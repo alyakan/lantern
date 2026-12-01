@@ -1,5 +1,5 @@
 import type { RemoteChat } from "../protocol/generated/RemoteChat";
-import { groups, matches, rows, sections, teamSummary } from "./home";
+import { groups, matches, rows, sections, teamSummary, withoutRole } from "./home";
 
 const NOW = 10_000_000;
 const chat = (over: Partial<RemoteChat> = {}): RemoteChat => ({ slot: "a", title: "Release 0.1.53", project: "lantern", status: "idle", last_seq: 1, active_at: NOW - 60_000, permissions: null, preset: null, project_color: null, workflow: null, ...over });
@@ -11,7 +11,7 @@ describe("a team on the phone", () => {
     const list = rows([lead(), agent("w1", { active_at: NOW - 7_200_000 }), agent("w2", { status: "working" }), chat({ slot: "c" })], NOW);
     expect(list.map((r) => r.slot)).toEqual(["lead", "c"]);
     expect(list[0].team?.agents.map((a) => a.slot)).toEqual(["w2", "w1"]);
-    expect(list[0].team?.agents[0]).toMatchObject({ title: "reviewer-w2", role: "Reviewer", initial: "R" });
+    expect(list[0].team?.agents[0]).toMatchObject({ title: "w2", role: "Reviewer", initial: "R" });
   });
 
   it("stands where its most pressing agent would: one that needs you takes the team up to what needs you", () => {
@@ -58,5 +58,13 @@ describe("a team on the phone", () => {
       ["a", "Release 0.1.53", undefined],
       ["b", "New chat", undefined],
     ]);
+  });
+
+  it("names an agent without its role at the front, which its row says under it", () => {
+    expect(withoutRole("qa-tester-builder-number-gate", "QA tester")).toBe("builder-number-gate");
+    expect(withoutRole("Reviewer-limits-ui", "Reviewer")).toBe("limits-ui");
+    expect(withoutRole("reviewer", "Reviewer")).toBe("reviewer");
+    expect(withoutRole("reviewers-gate", "Reviewer")).toBe("reviewers-gate");
+    expect(withoutRole("builder-gate", undefined)).toBe("builder-gate");
   });
 });

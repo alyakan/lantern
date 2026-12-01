@@ -145,6 +145,18 @@ export function byOrder(a: Row, b: Row): number {
 }
 
 /**
+ * An agent's name without its role at the front ("qa-tester-number-gate", a QA tester's, is "number-gate"): its row says the role
+ * under it, and the rest is what tells two agents of a role apart, which a long name would cut off. A name that is only its role
+ * stays as it is.
+ */
+export function withoutRole(name: string, role: string | undefined): string {
+  if (!role) return name;
+  const slug = role.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const rest = slug && name.toLowerCase().startsWith(`${slug}-`) ? name.slice(slug.length + 1).replace(/^[-_\s]+/, "") : "";
+  return rest || name;
+}
+
+/**
  * Every chat as a row, in the list's order (see `byOrder`). `workingSince` is when each working chat was first seen working.
  * A team's agents are not rows of their own: each is folded under its Lead's row (as the Mac's sidebar has them), and the Lead
  * stands where its most pressing one would (an agent that needs you takes the team up to what needs you). An agent whose Lead
@@ -153,7 +165,7 @@ export function byOrder(a: Row, b: Row): number {
 export function rows(chats: RemoteChat[], now: number, seen: Record<string, number> | null = null, workingSince: Record<string, number> = {}, pins: string[] = []): Row[] {
   const all = chats.map((c): Row => {
     const role = c.role?.trim() || undefined;
-    const title = c.title?.trim() || (role ?? (c.workflow === "team" ? "New team" : "New chat"));
+    const title = withoutRole(c.title?.trim() ?? "", role) || (role ?? (c.workflow === "team" ? "New team" : "New chat"));
     const sortAt = c.status === "working" ? workingSince[c.slot] ?? c.active_at : c.active_at;
     const spent = c.status === "working" ? ago(sortAt, now) : "now";
     const provider = c.provider || "Claude";
