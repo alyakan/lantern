@@ -12,14 +12,17 @@ export interface ChatActionsProps {
   unread: boolean | null;
   /** Closing needs a Mac that can; null when it cannot. */
   onClose: (() => void) | null;
-  onTogglePin: () => void;
+  /** What Close says ("Close chat…", "Close agent…"). */
+  closeLabel?: string;
+  /** Pinning, for a chat that is a row of its own (not a team's agent, which is listed under its Lead); null when it isn't. */
+  onTogglePin: (() => void) | null;
   onToggleUnread: (() => void) | null;
   onDismiss: () => void;
 }
 
 /** What can be done with a chat held down on Home: pin it to the top, mark it read or unread, close it. A swipe down, or a tap
  * outside, puts it away (a menu has no Cancel button of its own). */
-export function ChatActionsSheet({ title, project, pinned, unread, onClose, onTogglePin, onToggleUnread, onDismiss }: ChatActionsProps) {
+export function ChatActionsSheet({ title, project, pinned, unread, onClose, closeLabel = "Close chat…", onTogglePin, onToggleUnread, onDismiss }: ChatActionsProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   return (
@@ -34,14 +37,16 @@ export function ChatActionsSheet({ title, project, pinned, unread, onClose, onTo
               {project}
             </Txt>
           )}
-          <Button
-            label={pinned ? "Unpin from the top" : "Pin to the top"}
-            kind="ghost"
-            onPress={() => {
-              onTogglePin();
-              close();
-            }}
-          />
+          {onTogglePin && (
+            <Button
+              label={pinned ? "Unpin from the top" : "Pin to the top"}
+              kind="ghost"
+              onPress={() => {
+                onTogglePin();
+                close();
+              }}
+            />
+          )}
           {onToggleUnread && unread !== null && (
             <Button
               label={unread ? "Mark as read" : "Mark as unread"}
@@ -54,7 +59,7 @@ export function ChatActionsSheet({ title, project, pinned, unread, onClose, onTo
           )}
           {onClose && (
             <Button
-              label="Close chat…"
+              label={closeLabel}
               kind="ghost"
               style={{ borderColor: colors.stop }}
               onPress={() => {

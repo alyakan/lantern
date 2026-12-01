@@ -13,6 +13,7 @@ import { useController } from "../shell/hooks";
 import { useControls, useMacCan } from "../shell/useControls";
 import { ContextRow, UsageRow, WeekRow, WindowRow } from "./ChatExtras";
 import { CloseChatSheet } from "./CloseChat";
+import { teamKindOf } from "../view/teamClose";
 import { Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
 import { DangerButton, LOOKS, MenuRow, noteOf, PendingRow, SettingsSection, SheetHeader, SliderRow, type Choice, type Look } from "../ui/Settings";
@@ -22,6 +23,9 @@ import { radius, space, useColors } from "../ui/theme";
 import { UsageRing } from "../ui/UsageRing";
 import { accountName, accountsOf, autoNote, MODES, modeLabel, noAutoOn, presetName, whyNotNow, WORKFLOWS, workflowLabel } from "../view/controls";
 import { contextOf, usageOf } from "../view/plan";
+
+/** Why a team's chat has no choice of account: every chat of a team runs on its Lead's. */
+const TEAM_ACCOUNT = "A team runs on its Lead's account. Change it on your Mac.";
 
 /** How long "Switching…" waits for the chat to say it changed before it gives up and says so. */
 export const SWITCH_WAIT_MS = 20_000;
@@ -219,6 +223,7 @@ export function ChatSettings({ slot, chat, plan, providerUsage, context, pages, 
   }, [open, slot, chat?.provider, canConversation, sync]);
   const [closing, setClosing] = useState(false);
   const canClose = useMacCan("close");
+  const canTeamClose = useMacCan("teamclose");
   const canFlow = useMacCan("workflow");
   // A Mac that can change a working chat: it stops the turn and carries on, or waits for it, as asked.
   const canBusy = useMacCan("switchbusy");
@@ -271,9 +276,11 @@ export function ChatSettings({ slot, chat, plan, providerUsage, context, pages, 
         say(e.message);
       });
     });
-  // The Claude accounts a chat may be moved between: a chat on Claude Code that isn't a team's, on a Mac that lists them. Only while
-  // it is idle (a move is never held for later, so a working chat gets no choice, with the reason).
-  const accountChoices = canAccount && !chat.provider && chat.workflow !== "team" ? accountsOf(controls) : [];
+  // The Claude accounts a chat may be moved between: a chat on Claude Code, on a Mac that lists them. Only while it is idle (a move is
+  // never held for later, so a working chat gets no choice, with the reason). A team's chats all run on the Lead's account: it is
+  // shown, and moved only on the Mac.
+  const team = teamKindOf(chat);
+  const accountChoices = canAccount && !chat.provider ? accountsOf(controls) : [];
   const moveTo = (to: string) => {
     if (to === (chat.account ?? "")) return;
     setSwitching({ kind: "account", to });
@@ -323,9 +330,9 @@ export function ChatSettings({ slot, chat, plan, providerUsage, context, pages, 
           off={off}
           loading={!controls}
           accounts={accountChoices.length > 0 ? [{ value: "", label: "Default login" }, ...accountChoices.map((a) => ({ value: a.id, label: a.name }))] : []}
-          accountOff={whyNotNow(chat)}
+          accountOff={team ? TEAM_ACCOUNT : whyNotNow(chat)}
           onAccount={moveTo}
-          workflows={canFlow && (chat.workflow === "chat" || chat.workflow === "steps") ? WORKFLOWS.map((w) => ({ value: w.value, label: w.label, hint: w.hint, off })) : []}
+          workflows={canFlow && !team && (chat.workflow === "chat" || chat.workflow === "steps") ? WORKFLOWS.map((w) => ({ value: w.value, label: w.label, hint: w.hint, off })) : []}
           onWorkflow={(v) => v !== chat.workflow && pick("workflow", v)}
           // Another provider than Claude's has no Auto mode, and the Mac's presets are Claude Code's models: neither is offered for its chat.
           configuration={configuration}
@@ -339,15 +346,18 @@ export function ChatSettings({ slot, chat, plan, providerUsage, context, pages, 
           presets={(configuration ? !configuration.capabilities.supports_advisor : !!provider) ? [] : (controls?.presets ?? []).map((p) => ({ value: p.id, label: p.name, hint: p.summary, off }))}
           onMode={(v) => v !== chat.permissions && pick("mode", v)}
           onPreset={(v) => v !== chat.preset && pick("preset", v)}
-          onAskClose={canClose ? () => setClosing(true) : undefined}
+          onAskClose={canClose && (!team || canTeamClose) ? () => setClosing(true) : undefined}
           onClose={() => setOpen(false)}
         />
       )}
       {closing && (
         <CloseChatSheet
+          slot={slot}
           title={chat.title?.trim() || "this chat"}
-          why={chat.status === "working" || chat.status === "needs_you" ? "The agent is busy in this chat. Stop it first, then close it." : null}
-          onConfirm={() => sync.close(slot).then(() => onClosed?.())}
+          team={team}
+          // A team's chat is stopped as it closes, as on the Mac; any other is stopped first.
+          why={!team && (chat.status === "working" || chat.status === "needs_you") ? "The agent is busy in this chat. Stop it first, then close it." : null}
+          onConfirm={(agreed) => sync.close(slot, agreed).then(() => onClosed?.())}
           onClose={() => setClosing(false)}
         />
       )}

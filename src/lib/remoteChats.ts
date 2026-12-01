@@ -4,7 +4,7 @@ import { permissionsOf, workflowOf } from "./workflow";
 import { summary, type Preset } from "./preset";
 import type { ProjectOpen } from "./sidebar";
 import { CLAUDE, CLAUDE_CAPABILITIES, capabilitiesOf } from "./provider";
-import type { ModelOption, ProviderInfo, ProviderListing } from "../types";
+import type { CloseAgreed, ModelOption, ProviderInfo, ProviderListing } from "../types";
 import { choiceName, MODEL_CHOICES, modelLabel } from "./models";
 import { EFFORT_LEVELS } from "./effort";
 
@@ -291,6 +291,8 @@ export function checkRemoteSetAccount(account: unknown, target: AccountTarget, c
 /** What the backend asks of the window when a phone closes a chat (see remote::CloseRequest). */
 export interface RemoteClose {
   slot: string;
+  /** For a team's Lead or agent: what the person agreed each agent loses (the backend checked it against what closing it throws away). */
+  agreed?: Record<string, CloseAgreed>;
 }
 
 /** What the backend asks of the window when a phone picks the One project, or shows every project (null; see remote::SingleRequest). */
@@ -313,8 +315,10 @@ export interface RemoteRename {
 /** What the window knows of the chat a phone wants to close. */
 export interface CloseTarget {
   known: boolean;
-  /** A team's Lead or one of its agents: closing it is a decision about the whole team, made at the Mac. */
+  /** A team's Lead or one of its agents: closed as the sidebar closes it, and only with what the person agreed to lose (`agreed`). */
   team: boolean;
+  /** The phone said what the person agreed to lose (a phone that knows how to close a team's chat). */
+  agreed?: boolean;
   /** Working or waiting on someone: it is stopped first. */
   busy: boolean;
   /** Background tasks (a workflow, a subagent, a command) that closing would stop: the sidebar asks the user, and nobody is at the Mac to answer. */
@@ -324,7 +328,7 @@ export interface CloseTarget {
 /** Whether the window closes a chat for a phone, and why not (the backend has checked too; any window can emit what this one listens for). */
 export function checkRemoteClose(t: CloseTarget): string | null {
   if (!t.known) return "That chat isn't open on your Mac.";
-  if (t.team) return "That chat is part of a team: close it on your Mac.";
+  if (t.team) return t.agreed ? null : "That chat is part of a team: close it on your Mac.";
   if (t.busy) return "Claude is busy in this chat. Stop it first, then close it.";
   if (t.background > 0) return "This chat has background tasks running, which closing would stop.";
   return null;

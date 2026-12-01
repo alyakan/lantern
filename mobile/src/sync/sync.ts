@@ -3,6 +3,8 @@
  * re-render on every piece), the chats the user follows are subscribed again from where they were whenever a connection
  * comes up, and the user's sends and answers go to the Mac. React reads it with useSyncExternalStore.
  */
+import type { RemoteAgreed } from "../protocol/generated/RemoteAgreed";
+import type { RemoteCloseCheck } from "../protocol/generated/RemoteCloseCheck";
 import type { Held, OutboxStore } from "../outbox";
 import type { Request } from "../protocol/generated/Request";
 import type { Controls } from "../protocol/generated/Controls";
@@ -728,9 +730,20 @@ export class Sync {
     return this.ask({ op: "shell_stop", slot, id });
   }
 
-  /** Closes a chat on the Mac, as the window's sidebar does; rejects with why not (Claude is busy, a team's chat…). */
-  async close(slot: string): Promise<void> {
-    await this.ask({ op: "close", slot });
+  /**
+   * Closes a chat on the Mac, as the window's sidebar does; rejects with why not (Claude is busy, a team's chat…). A team's Lead or
+   * agent is closed with `agreed`: what closeCheck said each agent would throw away, which the person saw and accepted.
+   */
+  async close(slot: string, agreed?: Record<string, RemoteAgreed>): Promise<void> {
+    await this.ask(agreed ? { op: "close", slot, agreed } : { op: "close", slot });
+  }
+
+  /** What closing a team's Lead or agent would throw away, agent by agent (only for a Mac that lists "teamclose"). */
+  async closeCheck(slot: string): Promise<RemoteCloseCheck> {
+    const c = await this.ask<RemoteCloseCheck>({ op: "close_check", slot });
+    const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+    const agents = Array.isArray(c?.agents) ? c.agents.filter((a) => typeof a?.slot === "string") : [];
+    return { agents: agents.map((a) => ({ slot: a.slot, uncommitted: n(a.uncommitted), unmerged_commits: n(a.unmerged_commits), worktree: a.worktree !== false })) };
   }
 
   /** Names a chat on the Mac, as its History menu's Rename does (the chat's title everywhere changes with it); rejects with why not (no conversation yet, no name). */

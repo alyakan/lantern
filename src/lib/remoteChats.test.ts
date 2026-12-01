@@ -137,6 +137,13 @@ describe("checkRemoteClose", () => {
     expect(checkRemoteClose({ ...target, busy: true })).toContain("Stop it first");
     expect(checkRemoteClose({ ...target, background: 1 })).toContain("background tasks");
   });
+
+  it("lets a team's chat be closed, busy or not, only when the phone said what the person agreed to lose", () => {
+    expect(checkRemoteClose({ ...target, team: true, agreed: true })).toBeNull();
+    expect(checkRemoteClose({ ...target, team: true, agreed: true, busy: true })).toBeNull();
+    expect(checkRemoteClose({ ...target, team: true, agreed: false })).toContain("close it on your Mac");
+    expect(checkRemoteClose({ ...target, known: false, team: true, agreed: true })).toContain("isn't open");
+  });
 });
 
 describe("the workflow", () => {

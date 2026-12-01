@@ -1,5 +1,6 @@
-import { fireEvent, screen } from "@testing-library/react-native";
-import { chat, NOW, renderWith } from "../test/render";
+import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { chat, connectedWith, makeController, NOW, renderWith } from "../test/render";
+import { attachSession } from "../test/fakeSession";
 import { resetSeen } from "../seen";
 import { resetPins, setPinned } from "../pins";
 import { HomeScreen } from "./HomeScreen";
@@ -154,5 +155,22 @@ describe("a team on Home", () => {
     await fireEvent.changeText(screen.getByLabelText("Search chats"), "issues");
     expect(screen.getByText("submit-gate")).toBeTruthy();
     expect(screen.queryByText("Other")).toBeNull();
+  });
+});
+
+describe("closing a team's agent from Home", () => {
+  it("is held down under its Lead, says what it throws away, and closes with exactly that agreed", async () => {
+    const { controller } = makeController();
+    const check = { agents: [{ slot: "w1", uncommitted: 0, unmerged_commits: 1, worktree: true }] };
+    const { lastOf } = attachSession(controller, { close_check: check }, ["controls", "close", "teamclose"]);
+    const chats = [chat({ slot: "lead", title: "Number gate", workflow: "team" }), chat({ slot: "w1", title: "builder-submit-gate", lead: "lead", role: "Builder", status: "working" })];
+    await renderWith(<HomeScreen {...handlers()} />, { chats, connection: connectedWith(["controls", "close", "teamclose"]) }, controller);
+    await fireEvent.press(screen.getByRole("button", { name: /^Number gate's agents/ }));
+    await fireEvent(screen.getByRole("button", { name: /^submit-gate, Builder/ }), "longPress");
+    expect(screen.queryByText("Pin to the top")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Close agent…" }));
+    await waitFor(() => expect(screen.getByText("It has 1 commit that isn't merged. Closing it throws that away for good.")).toBeTruthy());
+    await fireEvent.press(screen.getByRole("button", { name: "Discard work and close" }));
+    await waitFor(() => expect(lastOf("close")).toEqual({ op: "close", slot: "w1", agreed: { w1: { uncommitted: 0, unmerged_commits: 1 } } }));
   });
 });
