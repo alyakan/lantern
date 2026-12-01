@@ -125,3 +125,34 @@ describe("the empty list", () => {
     expect(screen.getByText(/No chats are open on your Mac/)).toBeTruthy();
   });
 });
+
+describe("a team on Home", () => {
+  const team = () => [
+    chat({ slot: "lead", title: "Number gate", workflow: "team", status: "working" }),
+    chat({ slot: "w1", title: "reviewer-submit-gate", lead: "lead", role: "Reviewer", preview: "RESULT: issues 3", active_at: NOW - 5000 }),
+    chat({ slot: "w2", title: "builder-limits-ui", lead: "lead", role: "Builder", status: "needs_you" }),
+  ];
+
+  it("is the Lead's row, with its agents folded to a line that unfolds them, each opening its chat", async () => {
+    const h = handlers();
+    await renderWith(<HomeScreen {...h} />, { chats: team() });
+    expect(screen.getByRole("button", { name: /^Team: Number gate, Claude, lantern, needs you/ })).toBeTruthy();
+    expect(screen.queryByText("submit-gate")).toBeNull();
+    const fold = screen.getByRole("button", { name: "Number gate's agents: 2 agents · 1 needs you" });
+    await fireEvent.press(fold);
+    expect(screen.getByText("submit-gate")).toBeTruthy();
+    expect(screen.getByText("Reviewer")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: /^limits-ui, Builder/ }));
+    expect(h.onOpenChat).toHaveBeenCalledWith("w2");
+    await fireEvent.press(fold);
+    expect(screen.queryByText("submit-gate")).toBeNull();
+  });
+
+  it("opens by itself on a search that finds one of its agents", async () => {
+    await renderWith(<HomeScreen {...handlers()} />, { chats: [...team(), chat({ slot: "x", title: "Other", active_at: 5 }), chat({ slot: "y", title: "Another", active_at: 4 }), chat({ slot: "z", title: "Third", active_at: 3 })] });
+    await fireEvent.press(screen.getByRole("button", { name: "Search chats" }));
+    await fireEvent.changeText(screen.getByLabelText("Search chats"), "issues");
+    expect(screen.getByText("submit-gate")).toBeTruthy();
+    expect(screen.queryByText("Other")).toBeNull();
+  });
+});

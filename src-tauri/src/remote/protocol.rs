@@ -448,6 +448,15 @@ pub struct RemoteChat {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub pending: Option<RemotePending>,
+    /// For a team's agent: the slot of the Lead it reports to, which the phone lists it under. None for any other chat, and from a
+    /// Mac that doesn't say.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub lead: Option<String>,
+    /// For a team's agent: its role as the Mac names it ("Reviewer"). None when it has none.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub role: Option<String>,
 }
 
 /// When a change to a working chat's settings is made: `now` stops its turn first (and tells it to carry on), `finished` waits
@@ -756,8 +765,11 @@ impl From<crate::storage::phone::PhoneView> for RemoteStorage {
 
 impl From<super::hub::ChatInfo> for RemoteChat {
     fn from(c: super::hub::ChatInfo) -> Self {
-        let project = c.folder.as_deref().and_then(|f| std::path::Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
-        Self { slot: c.slot, title: c.title, project, status: c.status.into(), last_seq: c.last_seq, active_at: c.active_at, permissions: c.permissions.as_deref().and_then(RemotePermissions::parse), preset: c.preset, project_color: c.color, workflow: c.workflow.as_deref().and_then(RemoteWorkflow::parse), provider: c.provider, account: c.account, preview: c.preview, pending: c.pending }
+        // An agent's own folder is its worktree: it is shown in its Lead's project.
+        let folder = c.team.as_ref().and_then(|t| t.project.as_deref()).or(c.folder.as_deref());
+        let project = folder.and_then(|f| std::path::Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
+        let (lead, role) = c.team.map_or((None, None), |t| (Some(t.lead), t.role));
+        Self { slot: c.slot, title: c.title, project, status: c.status.into(), last_seq: c.last_seq, active_at: c.active_at, permissions: c.permissions.as_deref().and_then(RemotePermissions::parse), preset: c.preset, project_color: c.color, workflow: c.workflow.as_deref().and_then(RemoteWorkflow::parse), provider: c.provider, account: c.account, preview: c.preview, pending: c.pending, lead, role }
     }
 }
 
@@ -1628,7 +1640,7 @@ mod tests {
 
     #[test]
     fn a_chat_says_its_mode_and_preset_and_only_the_two_modes_are_taken() {
-        let info = |p: Option<&str>| crate::remote::hub::ChatInfo { slot: "a".into(), title: None, folder: None, session_id: None, status: crate::remote::hub::ChatStatus::Idle, last_seq: 0, active_at: 0, permissions: p.map(String::from), preset: Some("max".into()), color: None, workflow: None, provider: None, account: None, preview: None, pending: None };
+        let info = |p: Option<&str>| crate::remote::hub::ChatInfo { slot: "a".into(), title: None, folder: None, session_id: None, status: crate::remote::hub::ChatStatus::Idle, last_seq: 0, active_at: 0, permissions: p.map(String::from), preset: Some("max".into()), color: None, workflow: None, provider: None, account: None, preview: None, pending: None, team: None };
         let auto = RemoteChat::from(info(Some("auto")));
         assert_eq!((auto.permissions, auto.preset.as_deref()), (Some(RemotePermissions::Auto), Some("max")));
         assert_eq!(RemoteChat::from(info(Some("ask"))).permissions, Some(RemotePermissions::Ask));
@@ -1789,7 +1801,7 @@ mod tests {
 
     #[test]
     fn a_chat_is_listed_by_its_projects_name_not_its_path() {
-        let info = crate::remote::hub::ChatInfo { slot: "a".into(), title: Some("t".into()), folder: Some("/Users/me/dev/lantern".into()), session_id: Some("s".into()), status: crate::remote::hub::ChatStatus::NeedsYou, last_seq: 4, active_at: 9, permissions: Some("auto".into()), preset: Some("balanced".into()), color: Some("#5b5bd6".into()), workflow: Some("steps".into()), provider: None, account: None, preview: Some("Bash npm test".into()), pending: None };
+        let info = crate::remote::hub::ChatInfo { slot: "a".into(), title: Some("t".into()), folder: Some("/Users/me/dev/lantern".into()), session_id: Some("s".into()), status: crate::remote::hub::ChatStatus::NeedsYou, last_seq: 4, active_at: 9, permissions: Some("auto".into()), preset: Some("balanced".into()), color: Some("#5b5bd6".into()), workflow: Some("steps".into()), provider: None, account: None, preview: Some("Bash npm test".into()), pending: None, team: None };
         let chat = RemoteChat::from(info);
         assert_eq!((chat.project.as_deref(), chat.status), (Some("lantern"), ChatStatus::NeedsYou));
     }

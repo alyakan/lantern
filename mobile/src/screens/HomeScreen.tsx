@@ -23,7 +23,7 @@ import { radius, shadow, space, useColors } from "../ui/theme";
 import { countsOf, diffPreviewOf } from "../view/diffPreview";
 import { gutterFor } from "../view/layout";
 import { useLayout } from "../shell/useLayout";
-import { cards, groups, headline, matches, projectTint, rows, sections, type Card, type Grouping, type Group, type Row } from "../view/home";
+import { cards, groups, headline, matches, projectTint, rows, sections, teamSummary, type Card, type Grouping, type Group, type Row } from "../view/home";
 import type { Draft } from "./NewChatSheet";
 import type { ChatStart } from "../sync/reducer";
 import { HomeSearch } from "./HomeSearch";
@@ -150,9 +150,9 @@ function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset =
   const accent = useAccent();
   // The space between the row's own edge and its content.
   const pad = inset > 8 ? inset - 8 : inset;
-  const status = row.unread ? ", unread" : row.status === "needs_you" ? ", needs you" : row.status === "working" ? ", working" : row.status === "asleep" ? ", asleep" : row.status === "ended" ? ", stopped" : "";
+  const status = row.unread ? ", unread" : row.status === "needs_you" || row.team?.needsYou ? ", needs you" : row.status === "working" ? ", working" : row.status === "asleep" ? ", asleep" : row.status === "ended" ? ", stopped" : "";
   const body = (
-    <PressScale accessibilityRole="button" accessibilityLabel={`${row.title}, ${row.provider ?? "Claude"}${showProject && row.project ? `, ${row.project}` : ""}${status}${row.pinned ? ", pinned" : ""}${row.preview ? `, ${row.preview}` : ""}`} accessibilityState={{ selected }} onPress={onPress} onLongPress={onLongPress} accessibilityActions={onLongPress ? [{ name: "longpress", label: "More actions: pin, mark read, close" }] : undefined} onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onLongPress?.()} haptic="none" scaleTo={0.975} opacity={row.status === "asleep" ? 0.7 : 1} style={[{ flexDirection: "row", alignItems: "center", gap: 12, marginHorizontal: inset > 8 ? 8 : 0, paddingHorizontal: pad, paddingVertical: 9, minHeight: 56 }]}>
+    <PressScale accessibilityRole="button" accessibilityLabel={`${row.team ? "Team: " : ""}${row.title}${row.role ? `, ${row.role}` : ""}, ${row.provider ?? "Claude"}${showProject && row.project ? `, ${row.project}` : ""}${status}${row.pinned ? ", pinned" : ""}${row.preview ? `, ${row.preview}` : ""}`} accessibilityState={{ selected }} onPress={onPress} onLongPress={onLongPress} accessibilityActions={onLongPress ? [{ name: "longpress", label: "More actions: pin, mark read, close" }] : undefined} onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onLongPress?.()} haptic="none" scaleTo={0.975} opacity={row.status === "asleep" ? 0.7 : 1} style={[{ flexDirection: "row", alignItems: "center", gap: 12, marginHorizontal: inset > 8 ? 8 : 0, paddingHorizontal: pad, paddingVertical: 9, minHeight: 56 }]}>
       {/* The chat you are in: a bar of the accent down the row's left, which travels to the next chat you open. */}
       <OpenBar selected={selected} place={place} color={accent} />
       <View>
@@ -174,8 +174,19 @@ function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset =
           </Txt>
         )}
         {/* Where it is, in quiet words (a coloured dot, the project's name, and the provider only when it isn't Claude): no pills. */}
-        {((showProject && !!row.project) || (!!row.provider && row.provider !== "Claude")) && (
+        {((showProject && !!row.project) || !!row.role || (!!row.provider && row.provider !== "Claude")) && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 }}>
+            {/* A team's agent says what it does (its role), where a chat says its project. */}
+            {!!row.role && (
+              <Txt variant="tiny" numberOfLines={1} style={{ color: fg, fontWeight: "600" }}>
+                {row.role}
+              </Txt>
+            )}
+            {!!row.role && showProject && !!row.project && (
+              <Txt variant="tiny" tone="ink3" accessibilityElementsHidden>
+                ·
+              </Txt>
+            )}
             {showProject && !!row.project && <View accessibilityElementsHidden style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: fg }} />}
             {showProject && !!row.project && (
               <Txt variant="tiny" numberOfLines={1} style={{ flexShrink: 1, color: fg, fontWeight: "600" }}>
@@ -208,7 +219,7 @@ function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset =
         </View>
       ) : (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {row.status === "needs_you" && <PulseDot color={colors.hi} />}
+          {(row.status === "needs_you" || !!row.team?.needsYou) && <PulseDot color={colors.hi} />}
           <Txt variant="tiny" tone={row.unread ? "ink" : "ink3"} style={row.unread ? { fontWeight: "700" } : undefined}>
             {row.note}
           </Txt>
@@ -236,6 +247,38 @@ function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset =
         )}
       </FadeSlideIn>
     </Glide>
+  );
+}
+
+/** How far a team's agents sit in from its Lead's row: under the Lead's title, past its tile. */
+const AGENT_INDENT = 52;
+
+/**
+ * Under a team's Lead, its agents (as the Mac's sidebar has them): folded to one line of what they add up to ("6 agents · 2
+ * working · 1 needs you"), which unfolds them, each a row of its own that opens its chat. They are never rows of the list
+ * themselves, so a team of many agents is one entry, wherever its agents' worktrees are.
+ */
+function TeamFold({ row, open, onToggle, inset, background, selectedSlot, placeOf, onOpenChat }: { row: Row; open: boolean; onToggle: () => void; inset: number; background: string; selectedSlot?: string | null; placeOf: (slot: string) => Place; onOpenChat: (slot: string) => void }) {
+  const colors = useColors();
+  const team = row.team;
+  if (!team || team.agents.length === 0) return null;
+  const pad = inset > 8 ? inset - 8 : inset;
+  return (
+    <View testID={`team-${row.slot}`}>
+      <PressScale testID={`team-toggle-${row.slot}`} accessibilityRole="button" accessibilityLabel={`${row.title}'s agents: ${teamSummary(team)}`} accessibilityState={{ expanded: open }} onPress={onToggle} haptic="select" scaleTo={0.98} style={{ flexDirection: "row", alignItems: "center", gap: 6, marginHorizontal: inset > 8 ? 8 : 0, paddingLeft: pad + AGENT_INDENT - 4, paddingRight: pad, marginTop: -4, paddingBottom: 6, minHeight: 32 }}>
+        <Chevron open={open} size={7} />
+        <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
+          {teamSummary(team)}
+        </Txt>
+        {team.needsYou > 0 && !open && <PulseDot color={colors.hi} />}
+      </PressScale>
+      {open &&
+        team.agents.map((a, i) => (
+          <View key={a.slot} testID={`agent-row-${a.slot}`} style={{ paddingLeft: AGENT_INDENT }}>
+            <ChatRow row={a} index={i} showProject={false} inset={inset} background={background} selected={a.slot === selectedSlot} place={placeOf(a.slot)} onPress={() => onOpenChat(a.slot)} />
+          </View>
+        ))}
+    </View>
   );
 }
 
@@ -360,7 +403,7 @@ function GroupingSwitch({ value, onChange }: { value: Grouping; onChange: (g: Gr
  * the chats away when pressed, and the chats under it. The shadow is on the outer view, since clipping the corners would
  * clip it too.
  */
-function ProjectGroup({ group, open, onToggle, onOpenChat, onAskClose, swipeFor, selectedSlot, placeOf }: { group: Group; open: boolean; onToggle: () => void; onOpenChat: HomeProps["onOpenChat"]; onAskClose?: (r: Row) => void; swipeFor: (r: Row) => RowSwipe; selectedSlot?: string | null; placeOf: (slot: string) => Place }) {
+function ProjectGroup({ group, open, onToggle, onOpenChat, onAskClose, swipeFor, selectedSlot, placeOf, teamOpen, onToggleTeam }: { group: Group; open: boolean; onToggle: () => void; onOpenChat: HomeProps["onOpenChat"]; onAskClose?: (r: Row) => void; swipeFor: (r: Row) => RowSwipe; selectedSlot?: string | null; placeOf: (slot: string) => Place; teamOpen: (slot: string) => boolean; onToggleTeam: (slot: string) => void }) {
   const colors = useColors();
   const name = group.project || "No project";
   const { bg, fg } = projectTint(group.rows[0]?.projectColor ?? null, colors.plainTint);
@@ -387,6 +430,7 @@ function ProjectGroup({ group, open, onToggle, onOpenChat, onAskClose, swipeFor,
             // what is on it); no lines between one and the next.
             <View key={r.slot} testID={`card-row-${r.slot}`} style={{ marginHorizontal: CARD_INSET - 8 }}>
               <ChatRow row={r} index={i} showProject={false} inset={8} background={colors.card} swipe={swipeFor(r)} selected={r.slot === selectedSlot} place={placeOf(r.slot)} onPress={() => onOpenChat(r.slot)} onLongPress={onAskClose && (() => onAskClose(r))} />
+              <TeamFold row={r} open={teamOpen(r.slot)} onToggle={() => onToggleTeam(r.slot)} inset={8} background={colors.card} selectedSlot={selectedSlot} placeOf={placeOf} onOpenChat={onOpenChat} />
             </View>
           ))}
       </View>
@@ -446,6 +490,8 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
   // Read already (this app run): Home is drawn as it was left at once, not on the defaults and then again.
   const [grouping, setGrouping] = useState<Grouping>(known.grouping ?? "recent");
   const [folded, setFolded] = useState<string[]>(known.folded ?? []);
+  // The teams whose agents are unfolded under their Lead (by the Lead's slot), for as long as Home is open.
+  const [openTeams, setOpenTeams] = useState<string[]>([]);
   // Holding a chat down offers to close it (on the Mac too), for a Mac that can.
   const canClose = useMacCan("close");
   const [closing, setClosing] = useState<Row | null>(null);
@@ -503,8 +549,16 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
   // What is searched for narrows the list; while it is, the rest of Home (what waits on you) steps aside.
   const asked = searching ? query.trim() : "";
   const shown = asked ? list.filter((r) => matches(r, asked)) : list;
+  // A team's agents are folded under its Lead until it is opened; a search opens every team it finds, and a team whose agent is the
+  // open chat is opened too, so the chat you are in is always in view.
+  const teamOpen = (slot: string) => !!asked || openTeams.includes(slot) || (!!selectedSlot && !!list.find((r) => r.slot === slot)?.team?.agents.some((a) => a.slot === selectedSlot));
+  const toggleTeam = (slot: string) => {
+    if (!skips()) LayoutAnimation.configureNext(LayoutAnimation.create(220, "easeInEaseOut", "opacity"));
+    setOpenTeams((cur) => (cur.includes(slot) ? cur.filter((s) => s !== slot) : [...cur, slot]));
+  };
+  const withAgents = (r: Row) => [r, ...(r.team && teamOpen(r.slot) ? r.team.agents : [])];
   // The rows as drawn, top to bottom (a folded card's are not there): the open chat's bar travels by where they are.
-  const order = (grouping === "project" ? groups(shown).filter((g) => !folded.includes(g.project)).flatMap((g) => g.rows) : sections(shown).flatMap((x) => x.rows)).map((r) => r.slot);
+  const order = (grouping === "project" ? groups(shown).filter((g) => !folded.includes(g.project)).flatMap((g) => g.rows) : sections(shown).flatMap((x) => x.rows)).flatMap(withAgents).map((r) => r.slot);
   const selectedAt = selectedSlot ? order.indexOf(selectedSlot) : -1;
   // Where the open chat was before this one: set once this render is on the screen.
   const lastAt = useRef(-1);
@@ -678,7 +732,7 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
             </Txt>
           </View>
         ) : grouping === "project" ? (
-          groups(shown).map((g) => <ProjectGroup key={g.project} group={g} open={!folded.includes(g.project)} onToggle={() => toggle(g.project)} onOpenChat={onOpenChat} onAskClose={setActing} swipeFor={swipeFor} selectedSlot={selectedSlot} placeOf={placeOf} />)
+          groups(shown).map((g) => <ProjectGroup key={g.project} group={g} open={!folded.includes(g.project)} onToggle={() => toggle(g.project)} onOpenChat={onOpenChat} onAskClose={setActing} swipeFor={swipeFor} selectedSlot={selectedSlot} placeOf={placeOf} teamOpen={teamOpen} onToggleTeam={toggleTeam} />)
         ) : (
           // Labelled stretches (Pinned, Waiting on you, Working, Earlier, Asleep) once there is more than one of them.
           (() => {
@@ -688,7 +742,10 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
               <Fragment key={s.key}>
                 {parts.length > 1 && <SectionLabel label={s.label} count={s.rows.length} gutter={gutter} />}
                 {s.rows.map((r) => (
-                  <ChatRow key={r.slot} row={r} index={n++} inset={gutter} background={colors.paper} swipe={swipeFor(r)} selected={r.slot === selectedSlot} place={placeOf(r.slot)} onPress={() => onOpenChat(r.slot)} onLongPress={() => setActing(r)} />
+                  <Fragment key={r.slot}>
+                    <ChatRow row={r} index={n++} inset={gutter} background={colors.paper} swipe={swipeFor(r)} selected={r.slot === selectedSlot} place={placeOf(r.slot)} onPress={() => onOpenChat(r.slot)} onLongPress={() => setActing(r)} />
+                    <TeamFold row={r} open={teamOpen(r.slot)} onToggle={() => toggleTeam(r.slot)} inset={gutter} background={colors.paper} selectedSlot={selectedSlot} placeOf={placeOf} onOpenChat={onOpenChat} />
+                  </Fragment>
                 ))}
               </Fragment>
             ));

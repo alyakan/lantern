@@ -46,4 +46,13 @@ preview?: string | null,
 /**
  * A change to its settings that waits for it (made while it worked): None when there is none, and from a Mac that doesn't say.
  */
-pending?: RemotePending | null, };
+pending?: RemotePending | null, 
+/**
+ * For a team's agent: the slot of the Lead it reports to, which the phone lists it under. None for any other chat, and from a
+ * Mac that doesn't say.
+ */
+lead?: string | null, 
+/**
+ * For a team's agent: its role as the Mac names it ("Reviewer"). None when it has none.
+ */
+role?: string | null, };
