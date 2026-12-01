@@ -55,6 +55,16 @@ pub struct ChatInfo {
     pub preview: Option<String>,
     /// A change to its settings that waits for it, as the window holds it (None when there is none).
     pub pending: Option<super::protocol::RemotePending>,
+    /// For a team's agent, as the window says: the Lead's slot, its role, and the project folder the Lead is in (None otherwise).
+    pub team: Option<TeamOf>,
+}
+
+/// Whose team an agent is in, as the window says.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TeamOf {
+    pub lead: String,
+    pub role: Option<String>,
+    pub project: Option<String>,
 }
 
 /// What came after a number a client had.
@@ -122,6 +132,8 @@ struct Log {
     off_claude: bool,
     /// The change to its settings that waits for it (made while it worked), as the window last said.
     switch_pending: Option<super::protocol::RemotePending>,
+    /// The team it is an agent in, as the window last said.
+    team: Option<TeamOf>,
 }
 
 impl Log {
@@ -156,6 +168,7 @@ impl Log {
             account: self.account.clone(),
             preview: self.doing.clone().or_else(|| self.said.clone()),
             pending: self.switch_pending.clone(),
+            team: self.team.clone(),
         }
     }
 
@@ -614,6 +627,15 @@ impl SessionHub {
         // Only a chat that is listed: this must never make one appear.
         if let Some(log) = self.chats.lock().unwrap().get_mut(slot) {
             log.provider = name.map(|n| n.chars().take(60).collect());
+        }
+    }
+
+    /// The team the window says a chat is an agent in: its Lead's slot, its role and the Lead's project folder (no Lead: none).
+    /// Only for a chat the hub lists, and never a chat as its own Lead.
+    pub fn teamed(&self, slot: &str, lead: Option<&str>, role: Option<&str>, project: Option<&str>) {
+        if let Some(log) = self.chats.lock().unwrap().get_mut(slot) {
+            let short = |s: &str, n: usize| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>();
+            log.team = lead.filter(|l| !l.is_empty() && *l != slot).map(|lead| TeamOf { lead: lead.to_string(), role: role.map(|r| short(r, 40)).filter(|r| !r.is_empty()), project: project.map(str::to_string) });
         }
     }
 

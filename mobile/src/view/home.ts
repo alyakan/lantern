@@ -100,6 +100,23 @@ export interface Row {
   preview: string | null;
   /** How long it has been working ("4 min"), once it has been for a while; null when it isn't working or has only just begun. */
   elapsed: string | null;
+  /** A team's agent: its role as the Mac names it ("Reviewer"), when it has one. */
+  role?: string;
+  /** A team's Lead: its agents, folded under it in the list's order, and what they add up to. */
+  team?: Team;
+}
+
+/** A team's agents as its Lead's row holds them. */
+export interface Team {
+  agents: Row[];
+  working: number;
+  needsYou: number;
+}
+
+/** What a team's folded agents add up to, in a few words: "6 agents · 2 working · 1 needs you". */
+export function teamSummary(team: Team): string {
+  const n = team.agents.length;
+  return [n === 1 ? "1 agent" : `${n} agents`, ...(team.working ? [`${team.working} working`] : []), ...(team.needsYou ? [team.needsYou === 1 ? "1 needs you" : `${team.needsYou} need you`] : [])].join(" · ");
 }
 
 const STATUS_NOTE: Record<RemoteChat["status"], (c: RemoteChat, now: number) => string | null> = {
@@ -127,15 +144,38 @@ export function byOrder(a: Row, b: Row): number {
   return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || a.rank - b.rank || b.sortAt - a.sortAt || (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0);
 }
 
-/** Every chat as a row, in the list's order (see `byOrder`). `workingSince` is when each working chat was first seen working. */
+/**
+ * Every chat as a row, in the list's order (see `byOrder`). `workingSince` is when each working chat was first seen working.
+ * A team's agents are not rows of their own: each is folded under its Lead's row (as the Mac's sidebar has them), and the Lead
+ * stands where its most pressing one would (an agent that needs you takes the team up to what needs you). An agent whose Lead
+ * isn't listed is a row of its own.
+ */
 export function rows(chats: RemoteChat[], now: number, seen: Record<string, number> | null = null, workingSince: Record<string, number> = {}, pins: string[] = []): Row[] {
-  return chats
-    .map((c): Row => {
-      const title = c.title?.trim() || "New chat";
-      const sortAt = c.status === "working" ? workingSince[c.slot] ?? c.active_at : c.active_at;
-      const spent = c.status === "working" ? ago(sortAt, now) : "now";
-      const provider = c.provider || "Claude";
-      return { provider, preview: c.preview?.trim() || null, elapsed: spent === "now" ? null : spent, rank: RANK[c.status], sortAt, slot: c.slot, title, project: c.project ?? "", projectColor: projectColorOf(c.project_color), initial: ([...title][0] ?? "?").toUpperCase(), status: c.status, activeAt: c.active_at, note: STATUS_NOTE[c.status](c, now), unread: isUnread(c, seen), ...(pins.includes(c.slot) ? { pinned: true } : {}) };
+  const all = chats.map((c): Row => {
+    const role = c.role?.trim() || undefined;
+    const title = c.title?.trim() || (role ?? (c.workflow === "team" ? "New team" : "New chat"));
+    const sortAt = c.status === "working" ? workingSince[c.slot] ?? c.active_at : c.active_at;
+    const spent = c.status === "working" ? ago(sortAt, now) : "now";
+    const provider = c.provider || "Claude";
+    // An agent's tile is its role's letter: the agents of a team are told apart by what they do.
+    const initial = ([...(role ?? title)][0] ?? "?").toUpperCase();
+    return { provider, preview: c.preview?.trim() || null, elapsed: spent === "now" ? null : spent, rank: RANK[c.status], sortAt, slot: c.slot, title, project: c.project ?? "", projectColor: projectColorOf(c.project_color), initial, status: c.status, activeAt: c.active_at, note: STATUS_NOTE[c.status](c, now), unread: isUnread(c, seen), ...(pins.includes(c.slot) ? { pinned: true } : {}), ...(role ? { role } : {}) };
+  });
+  const bySlot = new Map(all.map((r) => [r.slot, r]));
+  const leadOf = new Map(chats.filter((c) => c.lead && c.lead !== c.slot && bySlot.has(c.lead)).map((c) => [c.slot, c.lead!]));
+  const agentsOf = new Map<string, Row[]>();
+  for (const [slot, lead] of leadOf) agentsOf.set(lead, [...(agentsOf.get(lead) ?? []), bySlot.get(slot)!]);
+  return all
+    .filter((r) => !leadOf.has(r.slot))
+    .map((r) => {
+      const agents = agentsOf.get(r.slot);
+      if (!agents) return r;
+      const sorted = [...agents].sort(byOrder);
+      const members = [r, ...sorted];
+      const rank = Math.min(...members.map((m) => m.rank));
+      const sortAt = Math.max(...members.filter((m) => m.rank === rank).map((m) => m.sortAt));
+      const team: Team = { agents: sorted, working: sorted.filter((a) => a.status === "working").length, needsYou: sorted.filter((a) => a.status === "needs_you").length };
+      return { ...r, rank, sortAt, team, unread: r.unread || sorted.some((a) => a.unread), ...(team.needsYou && r.status !== "working" ? { note: "Needs you" } : {}) };
     })
     .sort(byOrder);
 }
@@ -166,12 +206,12 @@ export function sections(list: Row[]): Section[] {
   return SECTION_ORDER.flatMap((key): Section[] => (by.has(key) ? [{ key, label: SECTION_LABEL[key], rows: by.get(key)! }] : []));
 }
 
-/** Whether a chat answers a search: every word typed is somewhere in its title, project or preview (case aside); nothing typed matches all. */
+/** Whether a chat answers a search: every word typed is somewhere in its title, project, role or preview (case aside); nothing typed matches all. A team answers when its Lead or one of its agents does. */
 export function matches(r: Row, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const text = `${r.title} ${r.project} ${r.preview ?? ""}`.toLowerCase();
-  return words.every((w) => text.includes(w));
+  const text = `${r.title} ${r.project} ${r.role ?? ""} ${r.preview ?? ""}`.toLowerCase();
+  return words.every((w) => text.includes(w)) || (r.team?.agents.some((a) => matches(a, query)) ?? false);
 }
 
 /** How Home lists the chats: all of them, the most recent first, or under their project. */
@@ -201,7 +241,7 @@ export function groups(list: Row[]): Group[] {
   return [...byProject]
     .map(([project, rs]): Group => {
       const sorted = [...rs].sort(byOrder);
-      return { project, rows: sorted, needsYou: rs.filter((r) => r.status === "needs_you").length, unread: rs.filter((r) => r.unread).length };
+      return { project, rows: sorted, needsYou: rs.reduce((n, r) => n + (r.status === "needs_you" ? 1 : 0) + (r.team?.needsYou ?? 0), 0), unread: rs.filter((r) => r.unread).length };
     })
     .sort(byName);
 }
