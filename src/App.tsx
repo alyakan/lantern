@@ -249,6 +249,10 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
   // The usage events are heard by a listener made once: it reads each chat's account from here.
   const accountBySlotRef = useRef(accountBySlot);
   accountBySlotRef.current = accountBySlot;
+  // A team's agent runs on its Lead's account (the backend starts it on the Lead's, and won't move it on its own): its usage and what a
+  // phone is told are the Lead's. Each agent's Lead, read by the listener above too.
+  const leadOfRef = useRef<Record<string, string>>({});
+  const accountSlot = (slot: string) => leadOfRef.current[slot] ?? slot;
   useEffect(() => setAccountNames(accounts), [accounts]);
   useEffect(() => {
     api.listAccounts().then((list) => {
@@ -290,6 +294,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
   const phoneFlow = useRef<Record<string, Workflow>>({});
   // Every open chat. The one on screen is `active`; the others keep running in the background.
   const [chats, dispatchChats] = useReducer(chatsReducer, undefined, () => initialChats({ ...initialState, ...(lastFolder ? { mode: launchFor(lastFolder).mode, autoApprove: launchFor(lastFolder).autoApprove } : {}) }));
+  leadOfRef.current = Object.fromEntries(Object.entries(chats.agents).map(([slot, a]) => [slot, a.parent]));
   const active = chats.active;
   const state = chats.slots[active];
   // An orchestra shows as a canvas of its agents or as one chat at a time. The canvas's layout is kept here, so going to a
@@ -450,7 +455,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     const unlisten = api.onUiEvent((slot, event) => {
       // The plan's usage is the account's, not the chat's: kept once per Claude account (the chat's own, see `claudeKey`), for
       // the top bar and the canvas.
-      const key = claudeKey(accountBySlotRef.current[slot]);
+      const key = claudeKey(accountBySlotRef.current[accountSlot(slot)]);
       if (event.kind === "provider_usage") setProviderUsage(event.usage.provider === "claude" ? { ...event.usage, provider: key } : event.usage);
       else if (event.kind === "plan_usage") setPlanUsage({ used: event.used, resetsAt: event.resets_at }, key);
       else if (event.kind === "week_usage") setWeekUsage({ used: event.used, resetsAt: event.resets_at }, key);
@@ -1238,15 +1243,25 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     };
   }, []);
   // A paired phone asked to close a chat (the backend checked it is listed and not busy): closed as the sidebar closes one, and
-  // nothing is asked of the user, so one with background tasks, or a team's, is left open.
-  const remoteCloseRef = useRef<(slot: string) => void>(() => {});
-  remoteCloseRef.current = (slot) => {
+  // nothing is asked of the user, so one with background tasks is left open. A team's Lead or agent closes as the sidebar's Close
+  // agent and Close team do, with what the person agreed on the phone to lose: an agent stopped, its worktree and branch removed
+  // and its Lead told; a Lead after each of its agents, one at a time. The orchestra measures each again against what was agreed.
+  const remoteCloseRef = useRef<(slot: string, agreed?: Record<string, CloseAgreed>) => void>(() => {});
+  remoteCloseRef.current = (slot, agreed) => {
     const s = chats.slots[slot];
-    const why = checkRemoteClose({ known: !!s, team: !!s && (!!s.orchestrator || !!chats.agents[slot]), busy: !!s && isBusy(s), background: s?.backgroundTasks.length ?? 0 });
-    if (!why) closeChats([slot]);
+    const team = !!s && (!!s.orchestrator || !!chats.agents[slot]);
+    const why = checkRemoteClose({ known: !!s, team, agreed: !!agreed, busy: !!s && isBusy(s), background: s?.backgroundTasks.length ?? 0 });
+    if (why) return;
+    if (!team) return closeChats([slot]);
+    const none: CloseAgreed = { uncommitted: 0, unmerged_commits: 0 };
+    if (chats.agents[slot]) return void doing.closeWorker(slot, agreed?.[slot] ?? none).catch(() => {});
+    const agents = Object.entries(chats.agents).filter(([, a]) => a.parent === slot).map(([a]) => a);
+    agents
+      .reduce((p, a) => p.then(() => doing.closeWorker(a, agreed?.[a] ?? none)), Promise.resolve())
+      .then(() => closeChats([slot]), () => {});
   };
   useEffect(() => {
-    const off = api.onRemoteClose((r) => remoteCloseRef.current(r.slot)).catch(() => null);
+    const off = api.onRemoteClose((r) => remoteCloseRef.current(r.slot, r.agreed)).catch(() => null);
     return () => {
       off.then((f) => f?.());
     };
@@ -3008,8 +3023,9 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
   // (A chat restored and not opened yet has no slot entry: it is on the account saved for its session.)
   const accountLabel = (slot: string) => {
     if (providerLabel(slot) !== null) return null;
-    const sid = chats.slots[slot]?.sessionId;
-    return (accountBySlot[slot] ?? (sid ? accountBySession[sid] : "")) || null;
+    const on = accountSlot(slot);
+    const sid = chats.slots[on]?.sessionId;
+    return (accountBySlot[on] ?? (sid ? accountBySession[sid] : "")) || null;
   };
   const hubList = windowChats(chats, openByProject, presetBySlot, projectColors, providerLabel, pendingOf, accountLabel);
   const hubKey = JSON.stringify(hubList);
@@ -3626,7 +3642,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
           onClearFailures={() => setClearedFailures({ ...clearedFailures, [active]: failedKey })}
           onShowFailure={showFailure}
           orchestra={{ view: showCanvas ? "canvas" : "chat", exists: inOrchestra, attention: attention.length, onView: setView }}
-          usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountBySlot[active] ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !state.orchestrator && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
+          usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountBySlot[accountSlot(active)] ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !state.orchestrator && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
           back={goBack && { run: goBack, label: backToProjects ? "Back to all projects" : backToDesk ? "Back to the Desk" : "Back to the previous chat" }}
           inset={sidebarHidden ? 0 : sidebarCompact ? SIDEBAR_BAR : sidebarWidth}
           sidebar={sidebarHidden ? { needs: needsYou(openByProject), onShow: () => setSidebarHidden(false) } : undefined}

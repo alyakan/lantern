@@ -458,7 +458,6 @@ describe("the Claude account", () => {
 
   const notOffered: [string, Parameters<typeof open>[0]][] = [
     ["a chat on another provider", { ...withAccounts, chatOver: { provider: "Ollama" } }],
-    ["a team's Lead", { ...withAccounts, chatOver: { workflow: "team" } }],
     ["a Mac that doesn't list accounts", { answers: withAccounts.answers }],
   ];
   it.each(notOffered)("is not offered for %s", async (_, opts) => {
@@ -468,5 +467,45 @@ describe("the Claude account", () => {
     expect(screen.getByText("Permissions")).toBeTruthy();
     expect(screen.queryByText("Account")).toBeNull();
     expect(screen.queryByText("Default login")).toBeNull();
+  });
+});
+
+describe("a team's chat", () => {
+  const accounts = [{ id: "work", name: "Work" }, { id: "home", name: "Home" }];
+  const teamFeatures = ["controls", "close", "workflow", "accounts", "teamclose"];
+  const answers = (over: Record<string, unknown> = {}) => ({ controls: { allow_auto: false, presets, accounts }, ...over }) as Parameters<typeof attachSession>[1];
+
+  it("shows the team's account, which is changed on the Mac", async () => {
+    await open({ features: teamFeatures, answers: answers(), chatOver: { lead: "lead", role: "Builder", account: "work" } });
+    await openSheet();
+    expect(screen.getByRole("menu", { name: "Account, Work" })).toBeTruthy();
+    expect(screen.getByText("A team runs on its Lead's account. Change it on your Mac.")).toBeTruthy();
+    // An agent's workflow is its Lead's to set.
+    expect(screen.queryByText("Workflow")).toBeNull();
+  });
+
+  it("shows a Lead's account too", async () => {
+    await open({ features: teamFeatures, answers: answers(), chatOver: { workflow: "team", account: "home" } });
+    await openSheet();
+    expect(screen.getByRole("menu", { name: "Account, Home" })).toBeTruthy();
+  });
+
+  it("closes an agent the Mac's way, saying first what it throws away and agreeing to exactly that, even while it works", async () => {
+    const check = { agents: [{ slot: "a", uncommitted: 3, unmerged_commits: 2, worktree: true }] };
+    const { lastOf, onClosed } = await open({ features: teamFeatures, answers: answers({ close_check: check }), chatOver: { lead: "lead", role: "Builder", title: "submit-gate", status: "working" } });
+    await openSheet();
+    await fireEvent.press(screen.getByRole("button", { name: "Close this chat" }));
+    await waitFor(() => expect(screen.getByText("Close this agent?")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("It has 3 uncommitted files and 2 commits that aren't merged. Closing it throws that away for good.")).toBeTruthy());
+    expect(screen.getByText("“submit-gate” stops, its worktree and branch are removed, and its Lead is told.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Discard work and close" }));
+    await waitFor(() => expect(lastOf("close")).toEqual({ op: "close", slot: "a", agreed: { a: { uncommitted: 3, unmerged_commits: 2 } } }));
+    await waitFor(() => expect(onClosed).toHaveBeenCalled());
+  });
+
+  it("isn't offered to close on a Mac that closes teams only itself", async () => {
+    await open({ features: ["controls", "close", "workflow"], chatOver: { workflow: "team" } });
+    await openSheet();
+    expect(screen.queryByRole("button", { name: "Close this chat" })).toBeNull();
   });
 });

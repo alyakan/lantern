@@ -258,7 +258,7 @@ const AGENT_INDENT = 52;
  * working · 1 needs you"), which unfolds them, each a row of its own that opens its chat. They are never rows of the list
  * themselves, so a team of many agents is one entry, wherever its agents' worktrees are.
  */
-function TeamFold({ row, open, onToggle, inset, background, selectedSlot, placeOf, onOpenChat }: { row: Row; open: boolean; onToggle: () => void; inset: number; background: string; selectedSlot?: string | null; placeOf: (slot: string) => Place; onOpenChat: (slot: string) => void }) {
+function TeamFold({ row, open, onToggle, inset, background, selectedSlot, placeOf, onOpenChat, onLongPress }: { row: Row; open: boolean; onToggle: () => void; inset: number; background: string; selectedSlot?: string | null; placeOf: (slot: string) => Place; onOpenChat: (slot: string) => void; /** An agent held down: what can be done with it (close it). */ onLongPress?: (agent: Row) => void }) {
   const colors = useColors();
   const team = row.team;
   if (!team || team.agents.length === 0) return null;
@@ -275,7 +275,7 @@ function TeamFold({ row, open, onToggle, inset, background, selectedSlot, placeO
       {open &&
         team.agents.map((a, i) => (
           <View key={a.slot} testID={`agent-row-${a.slot}`} style={{ paddingLeft: AGENT_INDENT }}>
-            <ChatRow row={a} index={i} showProject={false} inset={inset} background={background} selected={a.slot === selectedSlot} place={placeOf(a.slot)} onPress={() => onOpenChat(a.slot)} />
+            <ChatRow row={a} index={i} showProject={false} inset={inset} background={background} selected={a.slot === selectedSlot} place={placeOf(a.slot)} onPress={() => onOpenChat(a.slot)} onLongPress={onLongPress && (() => onLongPress(a))} />
           </View>
         ))}
     </View>
@@ -430,7 +430,7 @@ function ProjectGroup({ group, open, onToggle, onOpenChat, onAskClose, swipeFor,
             // what is on it); no lines between one and the next.
             <View key={r.slot} testID={`card-row-${r.slot}`} style={{ marginHorizontal: CARD_INSET - 8 }}>
               <ChatRow row={r} index={i} showProject={false} inset={8} background={colors.card} swipe={swipeFor(r)} selected={r.slot === selectedSlot} place={placeOf(r.slot)} onPress={() => onOpenChat(r.slot)} onLongPress={onAskClose && (() => onAskClose(r))} />
-              <TeamFold row={r} open={teamOpen(r.slot)} onToggle={() => onToggleTeam(r.slot)} inset={8} background={colors.card} selectedSlot={selectedSlot} placeOf={placeOf} onOpenChat={onOpenChat} />
+              <TeamFold row={r} open={teamOpen(r.slot)} onToggle={() => onToggleTeam(r.slot)} inset={8} background={colors.card} selectedSlot={selectedSlot} placeOf={placeOf} onOpenChat={onOpenChat} onLongPress={onAskClose} />
             </View>
           ))}
       </View>
@@ -494,6 +494,9 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
   const [openTeams, setOpenTeams] = useState<string[]>([]);
   // Holding a chat down offers to close it (on the Mac too), for a Mac that can.
   const canClose = useMacCan("close");
+  // A Mac that closes a team's chats the sidebar's way (to an older one, a team is closed on the Mac).
+  const canTeamClose = useMacCan("teamclose");
+  const mayClose = (r: Row) => canClose && (!r.teamKind || canTeamClose);
   const [closing, setClosing] = useState<Row | null>(null);
   // Holding a chat down also offers to pin it, and to mark it read or unread (on this phone only).
   const [acting, setActing] = useState<Row | null>(null);
@@ -573,7 +576,7 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
     onOpenChange: (o) => setOpenSlot((cur) => (o ? r.slot : cur === r.slot ? null : cur)),
     onPin: () => setPinned(r.slot, !r.pinned),
     onToggleUnread: r.status === "idle" ? () => (r.unread ? markSeen(r.slot, r.activeAt) : markUnread(r.slot)) : null,
-    onClose: canClose ? () => setClosing(r) : null,
+    onClose: mayClose(r) ? () => setClosing(r) : null,
   });
   const closeSearch = () => {
     setSearching(false);
@@ -744,7 +747,7 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
                 {s.rows.map((r) => (
                   <Fragment key={r.slot}>
                     <ChatRow row={r} index={n++} inset={gutter} background={colors.paper} swipe={swipeFor(r)} selected={r.slot === selectedSlot} place={placeOf(r.slot)} onPress={() => onOpenChat(r.slot)} onLongPress={() => setActing(r)} />
-                    <TeamFold row={r} open={teamOpen(r.slot)} onToggle={() => toggleTeam(r.slot)} inset={gutter} background={colors.paper} selectedSlot={selectedSlot} placeOf={placeOf} onOpenChat={onOpenChat} />
+                    <TeamFold row={r} open={teamOpen(r.slot)} onToggle={() => toggleTeam(r.slot)} inset={gutter} background={colors.paper} selectedSlot={selectedSlot} placeOf={placeOf} onOpenChat={onOpenChat} onLongPress={setActing} />
                   </Fragment>
                 ))}
               </Fragment>
@@ -772,17 +775,21 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
           project={acting.project}
           pinned={!!acting.pinned}
           unread={acting.status === "idle" ? acting.unread : null}
-          onTogglePin={() => setPinned(acting.slot, !acting.pinned)}
+          onTogglePin={acting.teamKind === "agent" ? null : () => setPinned(acting.slot, !acting.pinned)}
+          closeLabel={acting.teamKind === "agent" ? "Close agent…" : acting.teamKind === "lead" ? "Close team…" : undefined}
           onToggleUnread={acting.status === "idle" ? () => (acting.unread ? markSeen(acting.slot, acting.activeAt) : markUnread(acting.slot)) : null}
-          onClose={canClose ? () => setClosing(acting) : null}
+          onClose={mayClose(acting) ? () => setClosing(acting) : null}
           onDismiss={() => setActing(null)}
         />
       )}
       {closing && (
         <CloseChatSheet
+          slot={closing.slot}
           title={closing.title}
-          why={closing.status === "working" || closing.status === "needs_you" ? "Claude is busy in this chat. Stop it first, then close it." : null}
-          onConfirm={() => controller.sync.close(closing.slot)}
+          team={closing.teamKind ?? null}
+          // A team's chat is stopped as it closes, as on the Mac; any other is stopped first.
+          why={!closing.teamKind && (closing.status === "working" || closing.status === "needs_you") ? "Claude is busy in this chat. Stop it first, then close it." : null}
+          onConfirm={(agreed) => controller.sync.close(closing.slot, agreed)}
           onClose={() => setClosing(null)}
         />
       )}

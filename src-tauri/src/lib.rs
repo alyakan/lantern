@@ -858,7 +858,26 @@ impl remote::gateway::Host for RemoteHost {
     }
 
     fn close(&self, slot: &str) -> Result<(), String> {
-        self.app.emit("remote-close-chat", remote::CloseRequest { slot: slot.to_string() }).map_err(|e| e.to_string())
+        self.app.emit("remote-close-chat", remote::CloseRequest { slot: slot.to_string(), agreed: None }).map_err(|e| e.to_string())
+    }
+
+    fn close_check(&self, slot: String) -> remote::gateway::BoxFut<Result<Vec<(String, orchestra::CloseCheck)>, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let orchestra = app.state::<AppState>().orchestra.clone();
+            // An agent closes itself; a Lead closes with each of its agents.
+            let agents = if orchestra.is_worker(&slot) { vec![slot] } else if orchestra.is_main(&slot) { orchestra.workers_of(&slot) } else { vec![] };
+            let mut out = Vec::with_capacity(agents.len());
+            for a in agents {
+                let check = orchestra.close_check(&a).await?;
+                out.push((a, check));
+            }
+            Ok(out)
+        })
+    }
+
+    fn close_team(&self, slot: &str, agreed: std::collections::BTreeMap<String, orchestra::Agreed>) -> Result<(), String> {
+        self.app.emit("remote-close-chat", remote::CloseRequest { slot: slot.to_string(), agreed: Some(agreed) }).map_err(|e| e.to_string())
     }
 
     fn shell_run(&self, slot: String, id: String, command: String) -> remote::gateway::BoxFut<Result<(), String>> {

@@ -13,7 +13,12 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// What this Mac says it can do beyond protocol 1 (Welcome's `features`): a phone sends a request only if its name is here,
 /// since a Mac that doesn't know a request ends the connection.
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE];
+
+/// A team's Lead or agent may be closed from a phone, as the Mac's sidebar closes one (Request::CloseCheck, and Close's `agreed`):
+/// an agent's worktree and branch are removed and its Lead is told; a Lead closes with all its agents. To an older Mac a phone
+/// says a team is closed on the Mac.
+pub const TEAM_CLOSE: &str = "teamclose";
 
 /// A chat's settings may be changed while it works (a switch's `when`): the Mac stops it and carries on, or waits for its turn
 /// to end. A phone offers the choice only to a Mac that lists this; to an older one, a busy chat's settings stay shut.
@@ -402,6 +407,35 @@ impl From<super::hub::ChatStatus> for ChatStatus {
 pub struct EarlierPage {
     pub events: Vec<RemoteEvent>,
     pub hidden: u32,
+}
+
+/// What closing an agent would throw away, for the question a phone asks before it closes a team's chat (Request::CloseCheck).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemoteAgentLoss {
+    /// The agent's slot (what Close's `agreed` is keyed by).
+    pub slot: String,
+    /// Files changed in its worktree and not committed.
+    pub uncommitted: u32,
+    /// Commits on its branch that aren't merged where it started from.
+    pub unmerged_commits: u32,
+    /// It has a worktree of its own to remove (an agent in the Lead's folder is only stopped).
+    pub worktree: bool,
+}
+
+/// What closing a team's Lead or agent would throw away: each agent it closes (one for an agent, all of a Lead's for a Lead).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemoteCloseCheck {
+    pub agents: Vec<RemoteAgentLoss>,
+}
+
+/// What a person agreed to lose when they closed an agent from a phone: CloseCheck's numbers, as they were shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemoteAgreed {
+    pub uncommitted: u32,
+    pub unmerged_commits: u32,
 }
 
 /// One chat in the phone's list.
@@ -1144,7 +1178,20 @@ pub enum Request {
     /// Closes a chat on the Mac, as closing it in the window's sidebar does (its conversation stays in History). Refused while
     /// the chat is working or waiting on someone (stop it first), and for a team's Lead or agent (the window decides that).
     /// Only sent to a Mac whose Welcome lists "close" in `features`: an older Mac ends the connection at a request it doesn't know.
-    Close { slot: String },
+    ///
+    /// A team's Lead or agent is closed only with `agreed`: what CloseCheck said each of its agents would throw away, which the
+    /// person was shown and accepted (none: nothing may be lost). An agent is stopped, its worktree and branch removed and its Lead
+    /// told; a Lead closes with every agent, the agents first. Measured again on the Mac: more than was agreed is refused. A team's
+    /// chat may be closed while it works (it is stopped). Only with "teamclose" in `features`.
+    Close {
+        slot: String,
+        #[serde(default)]
+        #[ts(optional)]
+        agreed: Option<std::collections::BTreeMap<String, RemoteAgreed>>,
+    },
+    /// What closing a team's Lead or agent would throw away: for an agent, its own work; for a Lead, each of its agents'. Answered
+    /// with a RemoteCloseCheck (no agents for a chat that isn't a team's). Only sent to a Mac whose Welcome lists "teamclose".
+    CloseCheck { slot: String },
     /// Names a chat, as the History menu's Rename does on the Mac (the name beats every other title, and the window's chat takes it
     /// too). Refused for a chat that has no conversation yet, and for a name with nothing in it.
     /// Only sent to a Mac whose Welcome lists "rename" in `features`: an older Mac ends the connection at a request it doesn't know.

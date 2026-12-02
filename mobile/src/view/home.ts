@@ -2,6 +2,7 @@
 import type { RemoteChat } from "../protocol/generated/RemoteChat";
 import type { Waiting } from "../protocol/generated/Waiting";
 import { promptView, type PromptView } from "./prompts";
+import { teamKindOf, type TeamKind } from "./teamClose";
 
 /** "2 things" and "waiting on you"; with nothing waiting, "Nothing" and "waiting on you". */
 export function headline(waiting: number): { big: string; small: string } {
@@ -104,6 +105,8 @@ export interface Row {
   role?: string;
   /** A team's Lead: its agents, folded under it in the list's order, and what they add up to. */
   team?: Team;
+  /** A team's chat: an agent, or its Lead (closed the Mac's way, with what it would lose said first). */
+  teamKind?: TeamKind;
 }
 
 /** A team's agents as its Lead's row holds them. */
@@ -171,7 +174,8 @@ export function rows(chats: RemoteChat[], now: number, seen: Record<string, numb
     const provider = c.provider || "Claude";
     // An agent's tile is its role's letter: the agents of a team are told apart by what they do.
     const initial = ([...(role ?? title)][0] ?? "?").toUpperCase();
-    return { provider, preview: c.preview?.trim() || null, elapsed: spent === "now" ? null : spent, rank: RANK[c.status], sortAt, slot: c.slot, title, project: c.project ?? "", projectColor: projectColorOf(c.project_color), initial, status: c.status, activeAt: c.active_at, note: STATUS_NOTE[c.status](c, now), unread: isUnread(c, seen), ...(pins.includes(c.slot) ? { pinned: true } : {}), ...(role ? { role } : {}) };
+    const teamKind = teamKindOf(c);
+    return { provider, preview: c.preview?.trim() || null, elapsed: spent === "now" ? null : spent, rank: RANK[c.status], sortAt, slot: c.slot, title, project: c.project ?? "", projectColor: projectColorOf(c.project_color), initial, status: c.status, activeAt: c.active_at, note: STATUS_NOTE[c.status](c, now), unread: isUnread(c, seen), ...(pins.includes(c.slot) ? { pinned: true } : {}), ...(role ? { role } : {}), ...(teamKind ? { teamKind } : {}) };
   });
   const bySlot = new Map(all.map((r) => [r.slot, r]));
   const leadOf = new Map(chats.filter((c) => c.lead && c.lead !== c.slot && bySlot.has(c.lead)).map((c) => [c.slot, c.lead!]));

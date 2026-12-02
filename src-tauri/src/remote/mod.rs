@@ -130,9 +130,13 @@ pub struct SetPermissionsRequest {
 }
 
 /// What the window is asked when a phone closes a chat. The gateway has checked it is listed and not busy; the window checks again.
+/// For a team's Lead or agent, `agreed` is what the person accepted losing, per agent: the window closes it as the sidebar does
+/// (each agent's worktree and branch removed, measured again against what was agreed), and refuses a team's chat without it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CloseRequest {
     pub slot: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agreed: Option<std::collections::BTreeMap<String, crate::orchestra::Agreed>>,
 }
 
 /// What the window is asked when a phone names a chat. The gateway has checked the chat has a conversation and the name is one;

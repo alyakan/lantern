@@ -152,6 +152,16 @@ pub trait Host: Send + Sync + 'static {
     /// Asks the window to close a chat for a phone (the gateway has checked it is listed and idle, asleep or stopped; the window
     /// checks again, and refuses a team's Lead or agent).
     fn close(&self, slot: &str) -> Result<(), String>;
+    /// What closing a team's chat would throw away, per agent it closes (an agent: itself; a Lead: each of its agents); none for a
+    /// chat that isn't a team's (see orchestra::close_check).
+    fn close_check(&self, _slot: String) -> BoxFut<Result<Vec<(String, crate::orchestra::CloseCheck)>, String>> {
+        Box::pin(async { Err("Close a team's chats on your Mac.".to_string()) })
+    }
+    /// Asks the window to close a team's Lead or agent as its sidebar does, losing no more than `agreed` (the gateway has checked it
+    /// against close_check; the window and the orchestra check again).
+    fn close_team(&self, _slot: &str, _agreed: std::collections::BTreeMap<String, crate::orchestra::Agreed>) -> Result<(), String> {
+        Err("Close a team's chats on your Mac.".into())
+    }
     /// Asks the window to name a chat for a phone, as the History menu's Rename does (the gateway has checked the chat has a
     /// conversation and that `title` is a name; the window checks again).
     fn rename(&self, slot: &str, title: String) -> Result<(), String>;
@@ -333,6 +343,15 @@ pub struct Gateway {
     /// The starts each phone named (Request::NewChat's `start_id`), newest last, each with the chat made for it once there is one:
     /// asked again, it is that chat. Held while it is being made, so a second ask waits for the first instead of making another.
     starts: Mutex<HashMap<String, std::collections::VecDeque<(String, NamedStart)>>>,
+}
+
+/// Why a team's chat can't be closed with what the person agreed to lose (None: it can): an agent has work they weren't shown, or
+/// more of it than they were. Measured again by the orchestra when each agent closes.
+fn more_than_agreed(checks: &[(String, crate::orchestra::CloseCheck)], agreed: &std::collections::BTreeMap<String, protocol::RemoteAgreed>) -> Option<String> {
+    checks.iter().find_map(|(slot, c)| {
+        let ok = agreed.get(slot).map_or((0, 0), |a| (a.uncommitted as usize, a.unmerged_commits));
+        (c.uncommitted > ok.0 || c.unmerged_commits > ok.1).then(|| "An agent has more work than you were shown, which closing it would throw away. Close it again to see what is there.".to_string())
+    })
 }
 
 /// A start a phone named: the chat made for it, once it is made.
@@ -1421,9 +1440,24 @@ impl<'a> Session<'a> {
                 self.chat_known(&slot)?;
                 host.wake(&slot).map(|()| serde_json::Value::Null)
             }
-            Request::Close { slot } => {
+            Request::CloseCheck { slot } => {
+                self.gw.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+                let agents = host.close_check(slot).await?.into_iter().map(|(slot, c)| protocol::RemoteAgentLoss { slot, uncommitted: c.uncommitted.min(u32::MAX as usize) as u32, unmerged_commits: c.unmerged_commits, worktree: c.worktree }).collect();
+                serde_json::to_value(protocol::RemoteCloseCheck { agents }).map_err(|e| e.to_string())
+            }
+            Request::Close { slot, agreed } => {
                 use super::hub::ChatStatus as S;
                 let chat = self.gw.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+                // A team's chat closes the Mac's way, with what the person agreed to lose, whether it works or not (it is stopped).
+                if chat.team.is_some() || chat.workflow.as_deref() == Some("team") {
+                    let agreed = agreed.unwrap_or_default();
+                    let checks = host.close_check(slot.clone()).await?;
+                    if let Some(why) = more_than_agreed(&checks, &agreed) {
+                        return Err(why);
+                    }
+                    let agreed = checks.iter().map(|(a, _)| (a.clone(), agreed.get(a).map_or(crate::orchestra::Agreed { uncommitted: 0, unmerged_commits: 0 }, |g| crate::orchestra::Agreed { uncommitted: g.uncommitted as usize, unmerged_commits: g.unmerged_commits }))).collect();
+                    return host.close_team(&slot, agreed).map(|()| serde_json::Value::Null);
+                }
                 // A chat that is doing something is stopped first: closing it would drop the work and the question it asked.
                 if matches!(chat.status, S::Working | S::NeedsYou) {
                     return Err("Claude is busy in this chat. Stop it first, then close it.".into());
@@ -1828,6 +1862,9 @@ pub(crate) mod tests {
         pub desk_say: Mutex<String>,
         pub desk_history: Mutex<Vec<Vec<crate::desk::Exchange>>>,
         pub desk_summed: Mutex<Vec<String>>,
+        /// What closing each team's chat would throw away (slot: its agents and theirs), and the team closes it was asked for.
+        pub team_losses: Mutex<HashMap<String, Vec<(String, crate::orchestra::CloseCheck)>>>,
+        pub team_closed: Mutex<Vec<(String, std::collections::BTreeMap<String, crate::orchestra::Agreed>)>>,
     }
 
     impl Host for FakeHost {
@@ -1854,6 +1891,14 @@ pub(crate) mod tests {
         }
         fn close(&self, slot: &str) -> Result<(), String> {
             self.closed.lock().unwrap().push(slot.into());
+            Ok(())
+        }
+        fn close_check(&self, slot: String) -> BoxFut<Result<Vec<(String, crate::orchestra::CloseCheck)>, String>> {
+            let checks = self.team_losses.lock().unwrap().get(&slot).cloned().unwrap_or_default();
+            Box::pin(async move { Ok(checks) })
+        }
+        fn close_team(&self, slot: &str, agreed: std::collections::BTreeMap<String, crate::orchestra::Agreed>) -> Result<(), String> {
+            self.team_closed.lock().unwrap().push((slot.into(), agreed));
             Ok(())
         }
         fn rename(&self, slot: &str, title: String) -> Result<(), String> {
@@ -2641,6 +2686,43 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_phone_closes_a_teams_chat_with_what_it_was_shown_it_loses_even_while_it_works() {
+        use crate::orchestra::{Agreed, CloseCheck};
+        let r = rig();
+        r.hub.opened("lead", "/p");
+        r.hub.opened("w1", "/p-wt/w1");
+        r.hub.opened("w2", "/p-wt/w2");
+        r.hub.record(&BusEvent { slot: "w1".into(), seq: 1, event: user("go") });
+        r.hub.flow("lead", "team");
+        for w in ["w1", "w2"] {
+            r.hub.teamed(w, Some("lead"), Some("Builder"), Some("/p"));
+        }
+        let loss = |uncommitted: usize, unmerged_commits: u32| CloseCheck { worktree: true, gone: false, branch: Some("b".into()), uncommitted, unmerged_commits };
+        r.host.team_losses.lock().unwrap().insert("w1".into(), vec![("w1".into(), loss(3, 2))]);
+        r.host.team_losses.lock().unwrap().insert("lead".into(), vec![("w1".into(), loss(3, 2)), ("w2".into(), loss(0, 0))]);
+        let (_, mut p) = paired(&r).await;
+        // What it would lose, as the phone shows it.
+        let (v, err, _) = p.ask(Request::CloseCheck { slot: "lead".into() }).await;
+        assert!(err.is_none());
+        let check: protocol::RemoteCloseCheck = serde_json::from_value(v.unwrap()).unwrap();
+        assert_eq!(check.agents.iter().map(|a| (a.slot.as_str(), a.uncommitted, a.unmerged_commits)).collect::<Vec<_>>(), vec![("w1", 3, 2), ("w2", 0, 0)]);
+        // Not shown, or shown less than there is: refused.
+        let agreed = |u: u32, c: u32| Some([("w1".to_string(), protocol::RemoteAgreed { uncommitted: u, unmerged_commits: c })].into_iter().collect());
+        for a in [None, agreed(3, 1)] {
+            let (_, err, _) = p.ask(Request::Close { slot: "w1".into(), agreed: a }).await;
+            assert!(err.is_some_and(|e| e.contains("more work than you were shown")));
+        }
+        assert!(r.host.team_closed.lock().unwrap().is_empty());
+        // Agreed: closed the Mac's way, though the agent is working; the Lead with each of its agents, nothing lost given as nothing.
+        assert!(p.ask(Request::Close { slot: "w1".into(), agreed: agreed(3, 2) }).await.1.is_none());
+        assert!(p.ask(Request::Close { slot: "lead".into(), agreed: agreed(3, 2) }).await.1.is_none());
+        let closed = r.host.team_closed.lock().unwrap().clone();
+        assert_eq!(closed[0], ("w1".to_string(), [("w1".to_string(), Agreed { uncommitted: 3, unmerged_commits: 2 })].into_iter().collect()));
+        assert_eq!(closed[1].1.get("w2"), Some(&Agreed { uncommitted: 0, unmerged_commits: 0 }));
+        assert!(r.host.closed.lock().unwrap().is_empty(), "never the plain close, which would leave the worktrees and the Lead unknowing");
+    }
+
+    #[tokio::test]
     async fn a_phone_closes_a_chat_that_is_idle_asleep_or_stopped_and_not_one_that_is_busy() {
         let r = rig();
         r.hub.opened("idle", "/p");
@@ -2651,14 +2733,14 @@ pub(crate) mod tests {
         r.hub.record(&BusEvent { slot: "asks".into(), seq: 1, event: UiEvent::PermissionRequested { request_id: "q".into(), tool_name: "Bash".into(), input: json!({}) } });
         let (_, mut p) = paired(&r).await;
         for slot in ["idle", "asleep"] {
-            assert!(p.ask(Request::Close { slot: slot.into() }).await.1.is_none(), "{slot}");
+            assert!(p.ask(Request::Close { slot: slot.into(), agreed: None }).await.1.is_none(), "{slot}");
         }
         assert_eq!(*r.host.closed.lock().unwrap(), vec!["idle".to_string(), "asleep".to_string()]);
         for slot in ["busy", "asks"] {
-            let (_, err, _) = p.ask(Request::Close { slot: slot.into() }).await;
+            let (_, err, _) = p.ask(Request::Close { slot: slot.into(), agreed: None }).await;
             assert!(err.is_some_and(|e| e.contains("Stop it first")), "{slot}");
         }
-        let (_, err, _) = p.ask(Request::Close { slot: "nope".into() }).await;
+        let (_, err, _) = p.ask(Request::Close { slot: "nope".into(), agreed: None }).await;
         assert!(err.is_some_and(|e| e.contains("isn't open")));
         assert_eq!(r.host.closed.lock().unwrap().len(), 2, "nothing busy or unknown reached the app");
     }

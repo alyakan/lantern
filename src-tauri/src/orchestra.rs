@@ -90,7 +90,7 @@ pub struct SpawnRequest {
 }
 
 /// What the user agreed to lose when they confirmed closing a worker (see `Orchestra::close_worker`).
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Agreed {
     pub uncommitted: usize,
     pub unmerged_commits: u32,
