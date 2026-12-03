@@ -3,10 +3,13 @@
 //! goes (set in `ClaudeSession`'s command from `cfg.endpoint`) and what it can do, which is less.
 
 use super::claude_session::ClaudeSession;
+use super::gateway_auto::EndpointJudge;
 use super::{Capabilities, Provider, ProviderId};
+use crate::permission::judge::Judge;
 use crate::session::{EditHook, Session, SessionConfig};
 use crate::ui_event::Sink;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub struct GatewayProvider;
 
@@ -16,8 +19,9 @@ impl Provider for GatewayProvider {
     }
 
     /// What it keeps of Claude Code (skills, Lantern's tools: they are Claude Code's own) and what it loses: the advisor and
-    /// effort are Anthropic's models, and the dollars Claude Code reports are priced for Claude's. Auto is off here because its
-    /// classifier would run on the endpoint's own model: an endpoint the user allows it on has it (lib.rs `endpoint_capabilities`).
+    /// effort are Anthropic's models, and the dollars Claude Code reports are priced for Claude's. Auto is off here because it
+    /// is judged on the endpoint's own model (see `auto_judge`): an endpoint the user allows it on has it (lib.rs
+    /// `endpoint_capabilities`).
     /// A Lead is Claude's for now: a team's Lead starting agents on any model comes with mixed presets.
     fn capabilities(&self) -> Capabilities {
         Capabilities { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: true, supports_effort: false, model_switchable: true, supports_lantern_tools: true, can_lead_team: false, phone_approvals: true, supports_images: true, supports_compact: true, supports_clear: true, publishes_artifacts: false, supports_recap: false }
@@ -47,6 +51,18 @@ impl Provider for GatewayProvider {
         });
         ClaudeSession::spawn(cfg, forward, on_edit).map(Session::Claude)
     }
+
+    /// Its own Auto (see gateway_auto.rs): Claude Code's classifier won't run on an endpoint's model, so a chat on Auto, on an
+    /// endpoint the user allows it on, runs Claude Code on Ask's permissions (claude_session.rs) and has each request judged
+    /// on the endpoint's model.
+    fn auto_judge(&self, cfg: &SessionConfig) -> Option<Judge> {
+        judged_here(cfg).then(|| cfg.endpoint.as_ref().zip(cfg.model.as_deref()).map(|(e, model)| Arc::new(EndpointJudge::new(e, model)) as Judge)).flatten()
+    }
+}
+
+/// A gateway chat whose Auto is the provider's own: on Auto, on an endpoint that allows it.
+pub fn judged_here(cfg: &SessionConfig) -> bool {
+    cfg.endpoint.as_ref().is_some_and(|e| e.auto_mode) && crate::args::is_auto(cfg.mode, cfg.auto_approve)
 }
 
 #[cfg(test)]

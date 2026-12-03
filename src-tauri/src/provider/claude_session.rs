@@ -65,6 +65,11 @@ fn command(cfg: &SessionConfig) -> Command {
     if let Some(g) = &gateway {
         add_settings(&mut args, g.settings.clone());
     }
+    // A gateway chat's Auto is its provider's own (see gateway_auto.rs): Claude Code's would deny nearly everything on this
+    // model, so it runs on Ask's permissions and every request reaches Lantern, whose judge answers it.
+    if cfg.endpoint.is_some() {
+        unset_auto(&mut args);
+    }
     cmd.args(args).current_dir(&cfg.folder);
     if let Some(g) = &gateway {
         for k in g.remove {
@@ -108,6 +113,15 @@ fn command(cfg: &SessionConfig) -> Command {
         }
     }
     cmd
+}
+
+/// Claude Code's own auto mode in `args` swapped for Ask's permissions (`Mode::Ask`'s), when it is there.
+fn unset_auto(args: &mut [String]) {
+    if let Some(i) = args.iter().position(|a| a == "--permission-mode") {
+        if args.get(i + 1).is_some_and(|m| m == "auto") {
+            args[i + 1] = crate::args::Mode::Ask.cli_name().into();
+        }
+    }
 }
 
 /// What would make Claude Code run as someone other than the account a chat was given.
@@ -566,6 +580,42 @@ mod tests {
         let envs: std::collections::HashMap<String, Option<String>> = command(&cfg).as_std().get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
         assert_eq!(envs["ANTHROPIC_AUTH_TOKEN"].as_deref(), Some("sk-secret-value"));
         assert!(!envs.contains_key("CLAUDE_CONFIG_DIR"), "an account's folder must not reach an endpoint's chat");
+    }
+
+    /// A gateway chat on Auto: Claude Code's own auto mode would deny nearly everything on the endpoint's model, so it runs on
+    /// Ask's permissions and the gateway provider judges each request itself. A Claude chat on Auto keeps Claude Code's.
+    #[test]
+    fn a_gateway_chat_on_auto_runs_claude_code_on_asks_permissions_with_its_providers_judge() {
+        use crate::args::Mode;
+        use crate::endpoints::GatewayLaunch;
+        use crate::provider::ProviderId;
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |cfg: &SessionConfig| {
+            let args: Vec<String> = command(cfg).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            args[args.iter().position(|a| a == "--permission-mode").unwrap() + 1].clone()
+        };
+        let mut cfg = config("/bin/claude".into(), dir.path(), None);
+        cfg.mode = Mode::Auto;
+        assert_eq!(mode(&cfg), "auto");
+        assert!(ProviderId::Claude.provider().auto_judge(&cfg).is_none(), "Claude Code judges a Claude chat itself");
+
+        cfg.provider = ProviderId::Gateway;
+        cfg.model = Some("deepseek-v4-pro".into());
+        cfg.endpoint = Some(GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: true });
+        assert_eq!(mode(&cfg), "acceptEdits");
+        assert_eq!(ProviderId::Gateway.provider().auto_judge(&cfg).map(|j| j.name()).as_deref(), Some("deepseek-v4-pro"));
+        // Step by step with Permissions Auto is Auto too.
+        cfg.mode = Mode::Steps;
+        cfg.auto_approve = true;
+        assert_eq!(mode(&cfg), "acceptEdits");
+        assert!(ProviderId::Gateway.provider().auto_judge(&cfg).is_some());
+        // On Ask, or on an endpoint that doesn't allow Auto, there is no judge: every request is the user's.
+        cfg.mode = Mode::Ask;
+        cfg.auto_approve = false;
+        assert!(ProviderId::Gateway.provider().auto_judge(&cfg).is_none());
+        cfg.mode = Mode::Auto;
+        cfg.endpoint = Some(GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: false });
+        assert!(ProviderId::Gateway.provider().auto_judge(&cfg).is_none());
     }
 
     /// A gateway chat: the token is in the environment and never on the command line (any process of the user reads that),

@@ -177,6 +177,7 @@ export type UiEvent =
   | { kind: "permission_withdrawn"; request_id: string }
   | { kind: "permission_resolved"; request_id: string; allow: boolean; by: string }
   | { kind: "permission_auto_allowed"; request_id: string; tool_name: string; input: unknown; scope: RuleScope; rule: Rule }
+  | { kind: "permission_judged"; request_id: string; tool_name: string; input: unknown; by: string; allow: boolean; reason: string }
   | { kind: "session_ended"; code: number | null; stderr_tail: string }
   | { kind: "shell_started"; id: string; command: string }
   | { kind: "shell_output"; id: string; text: string }

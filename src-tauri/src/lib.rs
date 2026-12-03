@@ -1960,6 +1960,8 @@ async fn launch(app: &AppHandle, id: &str, slot: &Slot, mut cfg: SessionConfig, 
     slot.bridge.set_folder(&cfg.folder);
     // Set (or cleared) at every start of this chat's claude, so a slot that is reused never keeps the last one's scope.
     slot.bridge.set_read_git(read_git_scope(&cfg));
+    // The provider's own Auto, when Lantern runs it (a gateway chat's): set or cleared the same way.
+    slot.bridge.set_auto_judge(cfg.provider.provider().auto_judge(&cfg));
     if clear_changes {
         // A new conversation in this chat: the rules it made for its old one go. (A restart keeps them.)
         slot.bridge.clear_chat_rules();
@@ -2997,6 +2999,10 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
     publish(app, slot, ui_event::UiEvent::UserText { text: text.to_string(), at: now_ms(), sent_by: Some(sent_by.to_string()), images: images.len() as u32 });
+    // The user's own words, for a provider's own Auto to read (see permission/judge.rs). Never what Lantern sends in their place.
+    if hooks {
+        s.bridge.note_user_text(text);
+    }
     // Claude's own form of a picture in a message: a block that holds its bytes.
     let blocks = images.iter().map(|i| session::InputImage { media_type: i.media_type.clone(), data: i.data.clone() }).collect();
     // The user's hooks (see hooks.rs): the pre-hook goes in front of what Claude is sent, not of what the chat shows, and the

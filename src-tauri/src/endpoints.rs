@@ -36,8 +36,9 @@ pub struct Endpoint {
     /// The model ids it serves, as it names them (the first is a new chat's); a chat on it never starts with none.
     #[serde(default)]
     pub models: Vec<String>,
-    /// The user lets its chats run on Auto. Claude Code's auto-mode classifier then runs on the endpoint's own model, so that
-    /// model approves its own actions: off unless the user turns it on for this endpoint.
+    /// The user lets its chats run on Auto. Claude Code's own classifier won't run on a model that isn't Claude's, so the
+    /// gateway provider's own Auto judges each request on the endpoint's model (see provider/gateway.rs): that model approves
+    /// its own actions, which is why it is off unless the user turns it on for this endpoint.
     #[serde(default)]
     pub auto_mode: bool,
 }
@@ -324,8 +325,13 @@ pub struct GatewayEnv {
     pub set: Vec<(&'static str, String)>,
 }
 
+/// The token a gateway chat's requests carry: the endpoint's key, or a placeholder for a local server (never empty, see above).
+pub fn token_for(g: &GatewayLaunch) -> String {
+    g.key.as_ref().map(|k| k.expose().to_string()).unwrap_or_else(|| PLACEHOLDER_TOKEN.to_string())
+}
+
 pub fn gateway_env(g: &GatewayLaunch, model: &str) -> GatewayEnv {
-    let token = g.key.as_ref().map(|k| k.expose().to_string()).unwrap_or_else(|| PLACEHOLDER_TOKEN.to_string());
+    let token = token_for(g);
     GatewayEnv { settings: serde_json::json!({ "env": settings_env(&g.url, model) }), remove: REMOVED_ENV, set: vec![("ANTHROPIC_AUTH_TOKEN", token)] }
 }
 

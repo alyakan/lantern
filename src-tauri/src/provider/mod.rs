@@ -15,6 +15,7 @@ pub mod codex_events;
 pub mod codex_prompt;
 pub mod codex_session;
 pub mod gateway;
+pub mod gateway_auto;
 pub mod inference;
 pub mod gemini;
 pub mod gemini_events;
@@ -166,6 +167,13 @@ pub trait Provider: Send + Sync {
     /// Starts the CLI at `cfg.binary` on `cfg` and drives it from then on: its events go to `sink`, and every successful
     /// edit to `on_edit`.
     fn spawn(&self, cfg: &SessionConfig, sink: Sink, on_edit: EditHook) -> Result<Session, String>;
+
+    /// Its own Auto, when Lantern has to run it because its agent can't (see permission/judge.rs): the judge that answers a
+    /// chat's requests before a card is shown. None, as for every provider whose agent decides in Auto itself, leaves each
+    /// request that reaches Lantern to the user.
+    fn auto_judge(&self, _cfg: &SessionConfig) -> Option<crate::permission::judge::Judge> {
+        None
+    }
 }
 
 /// A CLI that is installed nowhere and does only what a Codex-like one would: no auto mode, advisor, dollar cost or skills.

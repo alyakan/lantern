@@ -330,6 +330,7 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
         | U::McpTools { .. }
         | U::Models { .. }
         | U::PermissionAutoAllowed { .. }
+        | U::PermissionJudged { .. }
         | U::ShellStarted { .. }
         | U::ShellOutput { .. }
         | U::ShellDone { .. }
