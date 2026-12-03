@@ -491,6 +491,14 @@ describe("reducer", () => {
     expect(s.items.some((it) => it.type === "permission" && it.decision === null)).toBe(false);
   });
 
+  it("a request the chat's own Auto judged is a decided card that says who decided and why, and is never waiting", () => {
+    let s = ev(running, { kind: "permission_judged", request_id: "perm-1", tool_name: "Bash", input: { command: "npm test" }, by: "deepseek-v4-pro", allow: true, reason: "runs the tests" });
+    s = ev(s, { kind: "permission_judged", request_id: "perm-2", tool_name: "Bash", input: { command: "rm -rf ~" }, by: "deepseek-v4-pro", allow: false, reason: "wipes home" });
+    expect(s.items[0]).toMatchObject({ type: "permission", id: "perm-1", decision: "allowed", judged: { by: "deepseek-v4-pro", reason: "runs the tests" } });
+    expect(s.items[1]).toMatchObject({ type: "permission", id: "perm-2", decision: "denied", judged: { by: "deepseek-v4-pro", reason: "wipes home" } });
+    expect(s.status).not.toBe("waiting");
+  });
+
   it("stop_requested denies undecided permission cards", () => {
     let s = ev(running, { kind: "permission_requested", request_id: "perm-1", tool_name: "Bash", input: {} });
     s = reducer(s, { type: "stop_requested" });

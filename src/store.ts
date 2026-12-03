@@ -125,8 +125,9 @@ export type ChatItem =
   | { type: "compact"; id: string; state: "running" | "done" | "ended" }
   | ToolItem
   | ShellItem
-  /** `autoRule`: a rule allowed it with no card (decision is then "allowed"); `scope` is where that rule applies. */
-  | { type: "permission"; id: string; toolName: string; input: unknown; decision: "allowed" | "denied" | null; note?: string; at?: number; autoRule?: { scope: RuleScope; rule: Rule }; provider?: string }
+  /** `autoRule`: a rule allowed it with no card (decision is then "allowed"); `scope` is where that rule applies.
+   *  `judged`: the chat's provider's own Auto decided it with no card: `by` (the model) and what it said. */
+  | { type: "permission"; id: string; toolName: string; input: unknown; decision: "allowed" | "denied" | null; note?: string; at?: number; autoRule?: { scope: RuleScope; rule: Rule }; judged?: { by: string; reason: string }; provider?: string }
   /** What the turn cost and used (see lib/cost.ts): each null when not known. */
   | { type: "turn"; id: string; isError: boolean; stopped: boolean; result: string | null; durationMs: number | null; denied: number; cost?: number | null; tokens?: number | null };
 
@@ -801,6 +802,12 @@ function applyEvent(state: State, ev: UiEvent): State {
       return {
         ...state,
         items: [...state.items, { type: "permission", id: ev.request_id, toolName: ev.tool_name, input: ev.input, decision: "allowed", autoRule: { scope: ev.scope, rule: ev.rule } }],
+      };
+    // Decided by the chat's provider's own Auto (a gateway chat's, on the endpoint's model), with no card.
+    case "permission_judged":
+      return {
+        ...state,
+        items: [...state.items, { type: "permission", id: ev.request_id, toolName: ev.tool_name, input: ev.input, decision: ev.allow ? "allowed" : "denied", judged: { by: ev.by, reason: ev.reason } }],
       };
     // Withdrawn while still pending (only those are: one answered in time never is), so the card says it wasn't allowed,
     // even one this window allowed a moment too late: that answer was refused, and nothing ran.

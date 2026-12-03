@@ -47,6 +47,22 @@ function ToolCard({ item, onDecide }: { item: PermissionItem; onDecide: Decide }
       </div>
     );
   }
+  // Decided by the chat's own Auto on its endpoint's model: who decided and why, then what it was.
+  if (item.decision !== null && item.judged) {
+    const allowed = item.decision === "allowed";
+    return (
+      <div className={`permission-done ${item.decision} auto`}>
+        <span className="decision">
+          {allowed ? "Allowed" : "Denied"} by {item.judged.by}:
+        </span>{" "}
+        {item.judged.reason}
+        <span className="permission-done-detail">
+          {" "}
+          · {item.toolName} · {detail.split("\n")[0]}
+        </span>
+      </div>
+    );
+  }
   if (item.decision !== null) {
     const allowed = item.decision === "allowed";
     return (

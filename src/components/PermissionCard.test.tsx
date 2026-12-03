@@ -76,6 +76,15 @@ describe("PermissionCard", () => {
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
   });
 
+  it("says which model's Auto decided a request and why, allowed or denied, with no buttons", () => {
+    const judged = { by: "deepseek-v4-pro", reason: "the user asked for the tests" };
+    const { container, rerender } = render(<PermissionCard item={{ ...item, decision: "allowed", judged }} onDecide={() => {}} />);
+    expect(container.textContent).toContain("Allowed by deepseek-v4-pro: the user asked for the tests · Bash · ");
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+    rerender(<PermissionCard item={{ ...item, decision: "denied", judged: { ...judged, reason: "wipes home" } }} onDecide={() => {}} />);
+    expect(container.textContent).toContain("Denied by deepseek-v4-pro: wipes home");
+  });
+
   describe("a chat on another agent (Codex)", () => {
     const codex = { ...item, provider: "codex", input: { provider: "codex", command: "/bin/zsh -lc \"npm test\"", cwd: "/p/web", network: "registry.npmjs.org (https)", description: "needs the network", warnings: ["Has characters that can pass for another one: а (U+0430)."] } };
 

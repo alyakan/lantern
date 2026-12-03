@@ -1,4 +1,5 @@
 use super::protocol::{BridgeRequest, BridgeResponse};
+use super::judge::{self, Judge, JudgeRequest, Verdict};
 use super::rules::{self, FolderRules, Rule, Scope};
 use crate::ui_event::{Sink, UiEvent};
 use serde_json::Value;
@@ -94,6 +95,10 @@ pub struct PermissionBridge {
     /// Set only while this chat's claude runs as a read-only agent: where its git tool runs (see read_git.rs). Every other
     /// chat's git calls are refused, whatever its helper offered.
     read_git: Mutex<Option<crate::read_git::Scope>>,
+    /// The chat's provider's own Auto, when it has one Lantern runs (see judge.rs): set or cleared at every start.
+    judge: Mutex<Option<Judge>>,
+    /// What the user said in this chat lately, for a judge to read (see `note_user_text`).
+    user_messages: Mutex<std::collections::VecDeque<String>>,
 }
 
 /// Whether the process with this pid, on the other end of the socket, is this chat's own helper. Every request is asked
@@ -142,6 +147,8 @@ impl PermissionBridge {
             network: Mutex::new(None),
             subagents: Mutex::new(Subagents::default()),
             read_git: Mutex::new(None),
+            judge: Mutex::new(None),
+            user_messages: Mutex::new(std::collections::VecDeque::new()),
         });
         let b = bridge.clone();
         let accept = tauri::async_runtime::spawn(async move {
@@ -266,6 +273,31 @@ impl PermissionBridge {
             }
             return;
         }
+        // The provider's own Auto answers it if it can: allowed or denied with no card, or left to the user. A helper that goes
+        // while it is being judged gets nothing (its claude has dropped the call).
+        let judge = self.judge.lock().unwrap().clone().filter(|_| judge::judged(&req.tool_name));
+        if let Some(judge) = judge {
+            let asked = JudgeRequest { tool_name: req.tool_name.clone(), input: req.input.clone(), folder: self.folder(), user_messages: self.user_messages.lock().unwrap().iter().cloned().collect() };
+            let verdict = tokio::select! {
+                v = judge.judge(asked) => v,
+                _ = closed(&mut read) => return,
+            };
+            let decided = match verdict {
+                Verdict::Ask => None,
+                Verdict::Allow(reason) => Some((true, reason)),
+                Verdict::Deny(reason) => Some((false, reason)),
+            };
+            if let Some((allow, reason)) = decided {
+                let by = judge.name();
+                let message = (!allow).then(|| format!("Denied by this chat's Auto ({by}): {reason} If the user wants it done, ask them in your message; don't try another way around it."));
+                sink(UiEvent::PermissionJudged { request_id: id, tool_name: req.tool_name, input: req.input, by, allow, reason });
+                let resp = BridgeResponse { allow, message, updated_input: None, failed: false };
+                if let Ok(json) = serde_json::to_string(&resp) {
+                    let _ = write.write_all(format!("{json}\n").as_bytes()).await;
+                }
+                return;
+            }
+        }
         let (tx, rx) = oneshot::channel();
         let asked = Pending { request_id: id.clone(), tool_name: req.tool_name.clone(), input: req.input.clone(), at: now_ms() };
         self.pending.lock().unwrap().insert(id.clone(), Waiting { tx, asked });
@@ -295,6 +327,21 @@ impl PermissionBridge {
     /// This chat's claude runs as a read-only agent whose git tool runs in `scope`, or (None) as anything else.
     pub fn set_read_git(&self, scope: Option<crate::read_git::Scope>) {
         *self.read_git.lock().unwrap() = scope;
+    }
+
+    /// The judge of this chat's provider's own Auto (see judge.rs), or (None) none: every request not answered by a rule is
+    /// then the user's.
+    pub fn set_auto_judge(&self, judge: Option<Judge>) {
+        *self.judge.lock().unwrap() = judge;
+    }
+
+    /// The user said `text` in this chat: a judge reads the last few of these to know what they asked for.
+    pub fn note_user_text(&self, text: &str) {
+        let mut kept = self.user_messages.lock().unwrap();
+        kept.push_back(judge::kept_message(text));
+        while kept.len() > judge::USER_MESSAGES_KEPT {
+            kept.pop_front();
+        }
     }
 
     /// Makes this the main agent's bridge: its helper's orchestra tool calls go to `handler`.
@@ -341,6 +388,8 @@ impl PermissionBridge {
     /// is the team's, not the conversation's: it stays.
     pub fn clear_chat_rules(&self) {
         self.chat_rules.lock().unwrap().clear();
+        // A new conversation: what the user asked for in the old one is no reason to allow anything now.
+        self.user_messages.lock().unwrap().clear();
     }
 
     /// Where the Lead's helpers run from now on.
@@ -1033,5 +1082,115 @@ mod tests {
         };
         assert!(bridge.respond(&id, false, None, None));
         assert!(!helper.await.unwrap().allow);
+    }
+
+    /// A judge that answers by the command, and keeps what it was shown.
+    struct ByCommand {
+        seen: Arc<Mutex<Vec<JudgeRequest>>>,
+    }
+
+    impl judge::AutoJudge for ByCommand {
+        fn name(&self) -> String {
+            "deepseek-v4-pro".into()
+        }
+
+        fn judge(&self, req: JudgeRequest) -> std::pin::Pin<Box<dyn std::future::Future<Output = Verdict> + Send>> {
+            self.seen.lock().unwrap().push(req.clone());
+            let verdict = match req.input["command"].as_str() {
+                Some("npm test") => Verdict::Allow("the user asked for the tests".into()),
+                Some("rm -rf ~") => Verdict::Deny("wipes the home folder".into()),
+                _ => Verdict::Ask,
+            };
+            Box::pin(async move { verdict })
+        }
+    }
+
+    type Seen = Arc<Mutex<Vec<JudgeRequest>>>;
+
+    fn judged_bridge() -> (Arc<PermissionBridge>, mpsc::UnboundedReceiver<UiEvent>, tempfile::TempDir, Seen) {
+        let (bridge, rx, dir) = setup();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        bridge.set_auto_judge(Some(Arc::new(ByCommand { seen: seen.clone() })));
+        (bridge, rx, dir, seen)
+    }
+
+    #[tokio::test]
+    async fn a_providers_own_auto_allows_or_denies_with_no_card_and_says_who_decided() {
+        let (bridge, mut rx, _dir, _) = judged_bridge();
+        let helper = ask_in_background(&bridge);
+        match next_event(&mut rx).await {
+            UiEvent::PermissionJudged { tool_name, by, allow, reason, .. } => assert_eq!((tool_name.as_str(), by.as_str(), allow, reason.as_str()), ("Bash", "deepseek-v4-pro", true, "the user asked for the tests")),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(helper.await.unwrap(), BridgeResponse { allow: true, message: None, updated_input: None, failed: false });
+
+        let helper = ask_tool_in_background(&bridge, "Bash", json!({"command": "rm -rf ~"}));
+        assert!(matches!(next_event(&mut rx).await, UiEvent::PermissionJudged { allow: false, .. }));
+        let r = helper.await.unwrap();
+        assert!(!r.allow && r.message.as_deref().is_some_and(|m| m.contains("wipes the home folder") && m.contains("ask them")), "{r:?}");
+        assert!(bridge.pending().is_empty());
+    }
+
+    #[tokio::test]
+    async fn what_the_judge_leaves_to_the_user_and_what_is_the_users_by_nature_get_the_card() {
+        let (bridge, mut rx, _dir, seen) = judged_bridge();
+        let helper = ask_tool_in_background(&bridge, "Bash", json!({"command": "git push"}));
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, .. } => request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert!(bridge.respond(&id, true, None, None));
+        assert!(helper.await.unwrap().allow);
+        // An approval card is never judged, even with an input the judge would allow.
+        let before = seen.lock().unwrap().len();
+        let helper = ask_tool_in_background(&bridge, crate::permission::helper::APPROVAL, json!({"action": "npm test", "command": "npm test"}));
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, tool_name, .. } => {
+                assert_eq!(tool_name, "Approval");
+                request_id
+            }
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(seen.lock().unwrap().len(), before, "the judge wasn't asked");
+        assert!(bridge.respond(&id, false, None, None));
+        assert!(!helper.await.unwrap().allow);
+    }
+
+    #[tokio::test]
+    async fn the_judge_reads_the_users_latest_words_and_a_new_conversation_forgets_them() {
+        let (bridge, mut rx, dir, seen) = judged_bridge();
+        bridge.set_folder(dir.path());
+        for i in 0..(judge::USER_MESSAGES_KEPT + 2) {
+            bridge.note_user_text(&format!("message {i}"));
+        }
+        let helper = ask_in_background(&bridge);
+        next_event(&mut rx).await;
+        helper.await.unwrap();
+        let asked = seen.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(asked.user_messages.len(), judge::USER_MESSAGES_KEPT);
+        assert_eq!(asked.user_messages.last().map(String::as_str), Some("message 7"));
+        assert_eq!(asked.user_messages.first().map(String::as_str), Some("message 2"));
+        assert!(asked.folder.is_some());
+        bridge.clear_chat_rules();
+        let helper = ask_in_background(&bridge);
+        next_event(&mut rx).await;
+        helper.await.unwrap();
+        assert!(seen.lock().unwrap().last().unwrap().user_messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_rule_still_answers_first_and_with_no_judge_every_request_is_the_users() {
+        let (bridge, mut rx, _dir, seen) = judged_bridge();
+        bridge.add_rule(Scope::Chat, prefix_rule("npm test")).unwrap();
+        let helper = ask_in_background(&bridge);
+        assert!(matches!(next_event(&mut rx).await, UiEvent::PermissionAutoAllowed { .. }));
+        assert!(helper.await.unwrap().allow);
+        assert!(seen.lock().unwrap().is_empty(), "a rule answered it, so the judge wasn't asked");
+        bridge.clear_chat_rules();
+        bridge.set_auto_judge(None);
+        let helper = ask_in_background(&bridge);
+        let id = next_request_id(&mut rx).await;
+        assert!(bridge.respond(&id, true, None, None));
+        assert!(helper.await.unwrap().allow);
     }
 }
