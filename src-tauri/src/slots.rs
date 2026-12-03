@@ -335,7 +335,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: crate::args::HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false },
+            helper: crate::args::HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default() },
             path_env: None,
             endpoint: None,
             config_dir: None,

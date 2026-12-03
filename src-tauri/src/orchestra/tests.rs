@@ -2255,3 +2255,48 @@ async fn the_main_agent_stopping_an_agent_in_setup_stops_the_setup_only() {
     o.setup_answer("w1", "start").await.unwrap();
     assert_eq!(host.spawned.lock().unwrap().len(), 1);
 }
+
+fn servers(names: &[&str]) -> Vec<String> {
+    names.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn a_lead_gives_an_agent_web_tools_and_its_own_mcp_tools_and_its_other_servers_are_hidden() {
+    let lead = servers(&["claude.ai Figma", "claude.ai Linear", "lantern", "linear"]);
+    let t = agent_tools(&json!(["mcp__claude_ai_Figma__get_screenshot", "WebFetch", "WebFetch", " mcp__claude_ai_Figma__get_design_context "]), Some(&lead), ProviderId::Claude).unwrap();
+    assert_eq!(t.granted, ["mcp__claude_ai_Figma__get_screenshot", "WebFetch", "mcp__claude_ai_Figma__get_design_context"]);
+    assert_eq!(t.hidden, ["mcp__claude_ai_Linear", "mcp__linear"], "Lantern's own server is never hidden");
+    // Web tools alone load no server, so there is nothing to hide; no tools at all is the agent as before.
+    assert_eq!(agent_tools(&json!(["WebSearch"]), None, ProviderId::Claude).unwrap(), crate::args::AgentTools { granted: vec!["WebSearch".into()], hidden: vec![] });
+    assert_eq!(agent_tools(&Value::Null, None, ProviderId::Codex).unwrap(), crate::args::AgentTools::default());
+}
+
+#[test]
+fn a_lead_cannot_give_a_tool_it_does_not_have_or_one_that_cannot_reach_an_agent() {
+    let lead = servers(&["claude.ai Figma", "plugin:figma:figma"]);
+    let err = |v: Value, s: Option<&[String]>, p| agent_tools(&v, s, p).unwrap_err();
+    assert!(err(json!(["mcp__claude_ai_Linear__get_issue"]), Some(&lead), ProviderId::Claude).contains("isn't one of your tools"));
+    assert!(err(json!(["mcp__plugin_figma_figma__get_screenshot"]), Some(&lead), ProviderId::Claude).contains("plugin"));
+    assert!(err(json!(["mcp__lantern__git"]), Some(&lead), ProviderId::Claude).contains("Lantern's own"));
+    assert!(err(json!(["Bash"]), Some(&lead), ProviderId::Claude).contains("not a tool you can give"));
+    assert!(err(json!(["mcp__claude_ai_Figma__x)|.*"]), Some(&lead), ProviderId::Claude).contains("not a tool you can give"), "nothing that could change the hook's pattern");
+    assert!(err(json!(["mcp__claude_ai_Figma__get_screenshot"]), None, ProviderId::Claude).contains("hasn't seen your MCP servers"));
+    assert!(err(json!(["WebFetch"]), Some(&lead), ProviderId::Codex).contains("Only an agent on Claude"));
+    assert!(err(json!("WebFetch"), Some(&lead), ProviderId::Claude).contains("a list"));
+    assert!(err(json!(vec!["WebFetch"; 41]), Some(&lead), ProviderId::Claude).contains("At most 40"));
+}
+
+#[tokio::test]
+async fn a_spawned_agent_gets_the_tools_its_lead_gave_it_and_the_canvas_keeps_them() {
+    let (host, o, _repo, _wt) = setup();
+    o.observe("s1", &UiEvent::McpTools { tools: vec![], servers: servers(&["claude.ai Figma", "claude.ai Linear", "lantern"]) });
+    let reply = call(&o, "spawn_agent", json!({"name": "design check", "brief": "Compare it", "isolation": "shared", "tools": ["mcp__claude_ai_Figma__get_screenshot"]})).await.unwrap();
+    assert!(reply.contains("It also has mcp__claude_ai_Figma__get_screenshot."), "{reply}");
+    let want = crate::args::AgentTools { granted: vec!["mcp__claude_ai_Figma__get_screenshot".into()], hidden: vec!["mcp__claude_ai_Linear".into()] };
+    assert_eq!(host.spawned.lock().unwrap()[0].tools, want);
+    let told = host.events_for("s1").into_iter().find_map(|e| if let UiEvent::AgentSpawned { tools, .. } = e { Some(tools) } else { None }).unwrap();
+    assert_eq!(told, want);
+    // A tool it hasn't got is refused before any agent is started.
+    assert!(call(&o, "spawn_agent", json!({"name": "x", "brief": "y", "isolation": "shared", "tools": ["mcp__claude_ai_Slack__send"]})).await.is_err());
+    assert_eq!(host.spawned.lock().unwrap().len(), 1);
+}

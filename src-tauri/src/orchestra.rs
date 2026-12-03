@@ -87,6 +87,63 @@ pub struct SpawnRequest {
     pub read_only: bool,
     /// The role it was started in, if any (see roles.rs).
     pub role: Option<RoleTag>,
+    /// The tools its Lead gave it beyond the core ones (spawn_agent's `tools`).
+    pub tools: crate::args::AgentTools,
+}
+
+/// The most tools a Lead may give one agent.
+const MAX_AGENT_TOOLS: usize = 40;
+
+/// spawn_agent's `tools`, checked: each is a web tool or one of the Lead's own MCP servers' tools (`servers`: the Lead's
+/// servers by name, None while Lantern hasn't seen them). The Lead's other servers come back as `hidden`, to be denied.
+pub fn agent_tools(asked: &Value, servers: Option<&[String]>, provider: ProviderId) -> Result<crate::args::AgentTools, String> {
+    use crate::args::{mcp_prefix, split_mcp_tool, AgentTools, WEB_TOOLS};
+    if asked.is_null() {
+        return Ok(AgentTools::default());
+    }
+    let list = asked.as_array().ok_or("`tools` is a list of tool names.")?;
+    if list.len() > MAX_AGENT_TOOLS {
+        return Err(format!("At most {MAX_AGENT_TOOLS} tools for one agent: give it only what its task needs."));
+    }
+    let mut granted: Vec<String> = Vec::new();
+    for t in list {
+        let t = t.as_str().map(str::trim).ok_or("`tools` is a list of tool names.")?;
+        if granted.iter().any(|g| g == t) {
+            continue;
+        }
+        if WEB_TOOLS.contains(&t) {
+            granted.push(t.to_string());
+            continue;
+        }
+        let shown = untrusted(t, 80);
+        let Some((server, _)) = split_mcp_tool(t) else {
+            return Err(format!("{shown:?} is not a tool you can give: name an MCP tool by its full name (mcp__server__tool) or {}. The core tools (Read, Edit, Bash…) come with every agent.", WEB_TOOLS.join(" or ")));
+        };
+        if server == "mcp__lantern" {
+            return Err(format!("{shown:?} is one of Lantern's own tools: an agent gets the ones it may use by itself, so leave them out."));
+        }
+        let Some(servers) = servers else {
+            return Err("Lantern hasn't seen your MCP servers yet, so it can't give an agent their tools. Try again in a moment.".into());
+        };
+        match servers.iter().find(|s| mcp_prefix(s) == server) {
+            None => return Err(format!("{shown:?} isn't one of your tools: give an agent only tools you have yourself, by their exact names.")),
+            Some(s) if s.starts_with("plugin:") => return Err(format!("{shown:?} comes from a plugin, and agents run without plugins, so it can't be given.")),
+            Some(_) => granted.push(t.to_string()),
+        }
+    }
+    if !granted.is_empty() && matches!(provider, ProviderId::Codex | ProviderId::Gemini | ProviderId::Antigravity) {
+        return Err(format!("Only an agent on Claude can be given tools; this one would run on {}.", provider.name()));
+    }
+    let given: Vec<&str> = granted.iter().filter_map(|t| split_mcp_tool(t)).map(|(s, _)| s).collect();
+    let mut hidden: Vec<String> = Vec::new();
+    if !given.is_empty() {
+        for p in servers.unwrap_or_default().iter().map(|s| mcp_prefix(s)) {
+            if p != "mcp__lantern" && !given.contains(&p.as_str()) && !hidden.contains(&p) {
+                hidden.push(p);
+            }
+        }
+    }
+    Ok(AgentTools { granted, hidden })
 }
 
 /// What the user agreed to lose when they confirmed closing a worker (see `Orchestra::close_worker`).
@@ -338,6 +395,8 @@ struct Inner {
     chains: Vec<review::Chain>,
     built: HashMap<String, review::Built>,
     next_chain: u64,
+    /// Each chat's MCP servers by name, as its claude last started with them: what a Lead may give its agents tools from.
+    servers: HashMap<String, Vec<String>>,
 }
 
 pub struct Orchestra {
@@ -594,6 +653,10 @@ impl Orchestra {
             None => None,
         };
         let provider = self.worker_provider(main, &args["provider"]).await?;
+        let tools = {
+            let inner = self.inner.lock().unwrap();
+            agent_tools(&args["tools"], inner.servers.get(main).map(Vec::as_slice), provider)?
+        };
         // A role's model is a Claude alias: another provider's agent runs on that provider's own default.
         let model = model.or_else(|| (provider == ProviderId::Claude).then(|| asked.as_ref().map_or(WORKER_MODEL, |r| r.model.as_str()).to_string()));
         let folder = self.host.main_folder(main)?;
@@ -697,10 +760,14 @@ impl Orchestra {
                 provider: Some(provider.info()),
                 role: role.clone(),
                 review_of: extra.review_of.clone(),
+                tools: tools.clone(),
             },
         );
         let read_only = worktree.is_none() || role.as_ref().is_some_and(|r| r.read_only);
-        let req = SpawnRequest { parent: main.to_string(), slot: id.clone(), name: name.clone(), brief, folder: run_folder.clone(), provider, model, mode, read_only, role };
+        if !tools.granted.is_empty() {
+            note.push_str(&format!(" It also has {}.", tools.granted.join(", ")));
+        }
+        let req = SpawnRequest { parent: main.to_string(), slot: id.clone(), name: name.clone(), brief, folder: run_folder.clone(), provider, model, mode, read_only, role, tools };
         // The user's setup for the project runs in a new worktree first (npm ci…), which can take minutes: it goes on by itself,
         // the agent starts when it is done, and the main agent is told if it fails.
         // A reviewer that only reads a copy of one commit has no use for installed dependencies: it starts at once.
@@ -1505,6 +1572,10 @@ impl Orchestra {
             inner.provider_usage.insert(usage.provider.clone(), usage.clone());
             drop(guard);
             self.kick();
+            return;
+        }
+        if let UiEvent::McpTools { servers, .. } = ev {
+            inner.servers.insert(slot.to_string(), servers.clone());
             return;
         }
         if let UiEvent::WeekUsage { used, resets_at } = ev {

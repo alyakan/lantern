@@ -43,6 +43,13 @@ describe("chatsToSave, for a team", () => {
     expect("agentRole" in (chatsToSave(team(), "s1", {}, {}, { s2: agent })[1].orchestra ?? {})).toBe(false);
   });
 
+  it("saves the tools its Lead gave an agent, so it comes back with them", () => {
+    const tools = { granted: ["mcp__claude_ai_Figma__get_screenshot", "WebFetch"], hidden: ["mcp__claude_ai_Linear"] };
+    const saved = chatsToSave(team(), "s1", {}, {}, { s2: { ...agent, tools } });
+    expect(saved[1].orchestra).toMatchObject({ role: "worker", tools });
+    expect("tools" in (chatsToSave(team(), "s1", {}, {}, { s2: agent })[1].orchestra ?? {})).toBe(false);
+  });
+
   it("saves the model an agent runs on, so it comes back on that and not on the project's own", () => {
     const saved = chatsToSave(team({ model: "claude-sonnet-5-5" }), "s1", {}, {}, { s2: agent });
     expect(saved.find((c) => c.sessionId === "w1")?.orchestra).toMatchObject({ role: "worker", model: "claude-sonnet-5-5" });
