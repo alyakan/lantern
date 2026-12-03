@@ -258,11 +258,16 @@ impl AgentTools {
         // list didn't have (added since, or only in the agent's folder) is refused too, not let through.
         // Names are only letters, digits, _ and - (see split_mcp_tool), so they need no escaping in the pattern.
         let granted: Vec<String> = mcp.iter().map(|(s, t)| format!("{}__{t}", &s[5..])).collect();
-        let matcher = format!("^mcp__(?!lantern__)(?!(?:{})$)", granted.join("|"));
+        // Lantern's own tools pass only as "mcp__lantern__<name>" with no "__" in the name (none of its tools has one): a
+        // user's server named "lantern__x" makes "mcp__lantern__x__tool", which must not pass for one of Lantern's.
+        let matcher = format!("^mcp__(?!{LANTERN_TOOL}$)(?!(?:{})$)", granted.join("|"));
         let output = serde_json::json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": AGENT_TOOL_REFUSED}});
         Some(serde_json::json!({"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [{"type": "command", "command": format!("printf '%s' '{output}'")}]}]}}))
     }
 }
+
+/// One of Lantern's own tools, after "mcp__", in the refusing hook's pattern: letters, digits, - and single underscores.
+const LANTERN_TOOL: &str = "lantern__[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*";
 
 /// Why an agent's call to a tool its Lead didn't give it was refused (no single quotes: it goes into a shell command).
 pub const AGENT_TOOL_REFUSED: &str = "Your lead did not give you this tool. Use the tools you were given, or say in your summary which tool you need and why.";
@@ -1131,7 +1136,7 @@ mod tests {
         let settings: serde_json::Value = serde_json::from_str(value_after(&a, "--settings").unwrap()).unwrap();
         assert_eq!(settings["enabledPlugins"], serde_json::json!({"p@m": false}), "plugins stay off");
         let hook = &settings["hooks"]["PreToolUse"][0];
-        assert_eq!(hook["matcher"], "^mcp__(?!lantern__)(?!(?:claude_ai_Figma__get_screenshot|claude_ai_Figma__get_design_context)$)");
+        assert_eq!(hook["matcher"], format!("^mcp__(?!{LANTERN_TOOL}$)(?!(?:claude_ai_Figma__get_screenshot|claude_ai_Figma__get_design_context)$)"));
         assert!(hook["hooks"][0]["command"].as_str().unwrap().contains("\"permissionDecision\":\"deny\""));
         let prompt = value_after(&a, "--append-system-prompt").unwrap();
         assert!(prompt.contains("Your lead also gave you these tools: mcp__claude_ai_Figma__get_screenshot, mcp__claude_ai_Figma__get_design_context."), "{prompt}");
@@ -1144,7 +1149,7 @@ mod tests {
         let matcher = hook["hooks"]["PreToolUse"][0]["matcher"].as_str().unwrap().to_string();
         // An allowlist: any MCP tool not named (another server's too, one the Lead's list never had) is refused, Lantern's
         // own aside. The pattern is a JavaScript lookahead, which Rust's regex can't run: a real claude checks it (see the PR).
-        assert_eq!(matcher, "^mcp__(?!lantern__)(?!(?:claude_ai_Figma__get_screenshot|linear__get_issue)$)");
+        assert_eq!(matcher, format!("^mcp__(?!{LANTERN_TOOL}$)(?!(?:claude_ai_Figma__get_screenshot|linear__get_issue)$)"));
         // Web tools alone need no hook, and keep --strict-mcp-config.
         let web = given(&["WebFetch", "WebSearch"], &["mcp__claude_ai_Linear"], false);
         assert!(web.agent_tools.refuse_others_hook().is_none());
@@ -1152,6 +1157,21 @@ mod tests {
         assert!(a.iter().any(|x| x == "--strict-mcp-config"));
         assert_eq!(value_after(&a, "--tools"), Some(format!("{WORKER_TOOLS},WebFetch,WebSearch").as_str()));
         assert_eq!(value_after(&a, "--disallowedTools"), Some("Agent,Task"), "nothing to hide when no server loads");
+    }
+
+    #[test]
+    fn every_one_of_lanterns_own_tools_fits_the_name_the_refusing_hook_lets_through() {
+        // The hook lets "mcp__lantern__<name>" through only when the name has no "__" (see LANTERN_TOOL): a tool of
+        // Lantern's with one would be refused to every agent given MCP tools. The pattern itself is JavaScript, so this
+        // checks the names against what it allows: letters, digits, - and single underscores.
+        use crate::permission::catalogue::{tool_list, Offer};
+        for (orchestrator, steps, git) in [(false, false, false), (true, false, false), (false, true, false), (false, false, true)] {
+            for t in tool_list(Offer { orchestrator, steps, git }, "2025-06-18") {
+                let name = t["name"].as_str().unwrap();
+                let ok = !name.is_empty() && !name.contains("__") && !name.starts_with('_') && !name.ends_with('_') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+                assert!(ok, "{name}");
+            }
+        }
     }
 
     #[test]
