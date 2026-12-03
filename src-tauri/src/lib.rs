@@ -2999,8 +2999,9 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
     publish(app, slot, ui_event::UiEvent::UserText { text: text.to_string(), at: now_ms(), sent_by: Some(sent_by.to_string()), images: images.len() as u32 });
-    // The user's own words, for a provider's own Auto to read (see permission/judge.rs). Never what Lantern sends in their place.
-    if hooks {
+    // The user's own words, for a provider's own Auto to read (see permission/judge.rs): typed on the Mac or a paired phone.
+    // Never what Lantern sends in their place, nor web Claude's work, which is another agent's words and could ask for anything.
+    if hooks && sent_by != SENT_BY_WEB_CLAUDE {
         s.bridge.note_user_text(text);
     }
     // Claude's own form of a picture in a message: a block that holds its bytes.
