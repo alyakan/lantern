@@ -161,7 +161,7 @@ export type UiEvent =
   | { kind: "commands"; commands: SlashCommand[] }
   | { kind: "todos"; parent: string | null; items: AgentTodo[] }
   | { kind: "models"; models: ModelOption[] }
-  | { kind: "mcp_tools"; tools: string[] }
+  | { kind: "mcp_tools"; tools: string[]; servers?: string[] }
   | { kind: "agent_model"; parent: string | null; model: string }
   | { kind: "agent_started"; tool_use_id: string; subagent_type: string; description: string; model: string | null }
   | { kind: "agent_progress"; tool_use_id: string; description: string; tokens: number; tool_uses: number; duration_ms: number }
@@ -184,7 +184,7 @@ export type UiEvent =
   | { kind: "shell_done"; id: string; code: number | null; stopped: boolean }
   | { kind: "shell_secret"; id: string; secret: boolean }
   /** On the main agent's chat: it started a worker, whose chat is the slot `worker` (open before its first event). */
-  | { kind: "agent_spawned"; worker: string; name: string; brief: string; folder: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; mode: Mode; provider?: ProviderInfo; role?: AgentRole; review_of?: string }
+  | { kind: "agent_spawned"; worker: string; name: string; brief: string; folder: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; mode: Mode; provider?: ProviderInfo; role?: AgentRole; review_of?: string; tools?: AgentTools }
   /** On the main agent's chat: a note from Lantern for it (a worker finished, crashed or waits on the user). */
   | { kind: "agent_wake"; text: string }
   /** On a worker: Lantern reviewed or tested a builder's work with it and closed it: its copy of the code is gone, its report stays. */
@@ -309,6 +309,12 @@ export interface CloseCheck {
 
 /** What the user agreed to lose by closing a worker: the numbers in the question they confirmed. */
 export type CloseAgreed = Pick<CloseCheck, "uncommitted" | "unmerged_commits">;
+
+/** The tools a Lead gave an agent beyond the core ones (exact names), and the Lead's other MCP servers, denied whole. */
+export interface AgentTools {
+  granted: string[];
+  hidden: string[];
+}
 
 /** What the user asks for when they start a worker from the canvas. */
 export interface NewWorker {

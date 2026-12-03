@@ -30,7 +30,7 @@ import { windowFocused } from "./lib/windowFocus";
 import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type Action, type ChangedFile, type ChatItem, type State, type Status } from "./store";
 import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionActions } from "./lib/sessionActions";
 import { chatsReducer, chatState, chatTitle, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type Chats } from "./sessions";
-import type { Account, Capabilities, ChatHit, Mode, ProviderInfo, ProviderListing, UiEvent } from "./types";
+import type { Account, AgentTools, Capabilities, ChatHit, Mode, ProviderInfo, ProviderListing, UiEvent } from "./types";
 import { modelOptionsFor } from "./lib/models";
 import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesOf, choicesOf, isGateway, modeOn, providerIdOf, providerName, wireProvider } from "./lib/provider";
 import { batchPerFrame } from "./lib/frameBatch";
@@ -179,7 +179,7 @@ function mergeOwner(chats: { slots: Record<string, { proposals: { worker: string
  */
 type TeamRole =
   | { role: "main"; review?: ReviewSetting }
-  | { role: "worker"; parent: string; name: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; agentRole?: AgentRole; hidden?: boolean; model?: string; parentReady?: Promise<boolean> };
+  | { role: "worker"; parent: string; name: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; agentRole?: AgentRole; tools?: AgentTools; hidden?: boolean; model?: string; parentReady?: Promise<boolean> };
 
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e));
 
@@ -1035,7 +1035,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     }
     to(slot)({ type: "orchestrator_set", on: team?.role === "main" });
     // A worker is part of its team from the start, not only once it has opened: until then it would be an ordinary chat in the sidebar.
-    if (team?.role === "worker") dispatchChats({ type: "adopt", slot, meta: { parent: team.parent, name: team.name, brief: "", folder, branch: team.branch, base: team.base, isolation: team.isolation, ...(team.agentRole ? { role: team.agentRole } : {}), ...(team.hidden ? { hidden: true } : {}) } });
+    if (team?.role === "worker") dispatchChats({ type: "adopt", slot, meta: { parent: team.parent, name: team.name, brief: "", folder, branch: team.branch, base: team.base, isolation: team.isolation, ...(team.agentRole ? { role: team.agentRole } : {}), ...(team.tools ? { tools: team.tools } : {}), ...(team.hidden ? { hidden: true } : {}) } });
     // Trying again later doesn't wait on a main agent that has long since opened (or not).
     const again: TeamRole | undefined = team?.role === "worker" ? { ...team, parentReady: undefined } : team;
     relaunch.current[slot] = () => void resumeIn(slot, folder, sessionId, reuse, again, title);
@@ -1048,7 +1048,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
         binary,
         folder,
         // An agent comes back on the model it had (or, on Claude, Sonnet, the agents' default), not on its project's own model.
-        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" ? { model: as.model ?? (providerId === CLAUDE ? AGENT_MODEL : null) } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.agentRole?.read_only, ...(as.agentRole ? { role: as.agentRole } : {}) } } : {}) },
+        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" ? { model: as.model ?? (providerId === CLAUDE ? AGENT_MODEL : null) } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.agentRole?.read_only, ...(as.agentRole ? { role: as.agentRole } : {}), ...(as.tools ? { tools: as.tools } : {}) } } : {}) },
         sessionId,
       );
     // A worker waits for its main agent: if that one didn't open, this one stays closed too, under it, where Retry can try again.
@@ -1329,7 +1329,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
       const parent = opened[o.parentSession] ?? openMainOf(o.parentSession);
       // An agent only comes back inside its team: without its main agent it stays closed, never an ordinary chat.
       if (!parent) return Promise.resolve(false);
-      team = { role: "worker", parent: parent.slot, name: o.name, branch: o.branch, base: o.base, isolation: o.isolation, agentRole: o.agentRole, hidden: o.hidden, model: o.model, parentReady: parent.ready };
+      team = { role: "worker", parent: parent.slot, name: o.name, branch: o.branch, base: o.base, isolation: o.isolation, agentRole: o.agentRole, tools: o.tools, hidden: o.hidden, model: o.model, parentReady: parent.ready };
     }
     if (c.sessionId) return resumeIn(slot, c.folder, c.sessionId, false, team, c.title);
     // Typed in the box but never sent: a new chat in its folder, as a main agent again if it was one.
@@ -1411,7 +1411,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
           // An agent is part of its team in the sidebar and on the canvas, asleep or not.
           const lead = o?.role === "worker" ? asleepLeads[o.parentSession] : undefined;
           if (o?.role === "worker" && lead) {
-            dispatchChats({ type: "adopt", slot, meta: { parent: lead, name: o.name, brief: "", folder: c.folder, branch: o.branch, base: o.base, isolation: o.isolation, ...(o.agentRole ? { role: o.agentRole } : {}), ...(o.hidden ? { hidden: true } : {}) } });
+            dispatchChats({ type: "adopt", slot, meta: { parent: lead, name: o.name, brief: "", folder: c.folder, branch: o.branch, base: o.base, isolation: o.isolation, ...(o.agentRole ? { role: o.agentRole } : {}), ...(o.tools ? { tools: o.tools } : {}), ...(o.hidden ? { hidden: true } : {}) } });
           }
         } else {
           const ready = restoreInto(slot, c, opened);

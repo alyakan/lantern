@@ -136,7 +136,9 @@ impl StreamParser {
                 };
                 // The MCP servers' tools it can use, for Settings ("mcp__server__tool").
                 let tools: Vec<String> = v["tools"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|t| t.starts_with("mcp__")).map(String::from).collect();
-                if v["tools"].is_array() { vec![started, UiEvent::McpTools { tools }] } else { vec![started] }
+                // Its MCP servers by name, whatever their state: a claude.ai connector is still "pending" here.
+                let servers: Vec<String> = v["mcp_servers"].as_array().into_iter().flatten().filter_map(|s| s["name"].as_str()).map(String::from).collect();
+                if v["tools"].is_array() { vec![started, UiEvent::McpTools { tools, servers }] } else { vec![started] }
             }
             "api_retry" => vec![UiEvent::Retrying {
                 attempt: v["attempt"].as_u64().unwrap_or(0),
@@ -747,7 +749,10 @@ mod tests {
     fn init_lists_the_mcp_tools() {
         let mut p = StreamParser::default();
         let evs = p.parse_line(r#"{"type":"system","subtype":"init","session_id":"s","model":"m","cwd":"/p","tools":["Read","mcp__claude_ai_Linear__create_issue","mcp__lantern__reproduce"]}"#);
-        assert_eq!(evs[1], UiEvent::McpTools { tools: vec!["mcp__claude_ai_Linear__create_issue".into(), "mcp__lantern__reproduce".into()] });
+        assert_eq!(evs[1], UiEvent::McpTools { tools: vec!["mcp__claude_ai_Linear__create_issue".into(), "mcp__lantern__reproduce".into()], servers: vec![] });
+        // Its servers by name too, a claude.ai connector that is still connecting among them.
+        let evs = p.parse_line(r#"{"type":"system","subtype":"init","session_id":"s","tools":[],"mcp_servers":[{"name":"lantern","status":"connected"},{"name":"claude.ai Figma","status":"pending"}]}"#);
+        assert_eq!(evs[1], UiEvent::McpTools { tools: vec![], servers: vec!["lantern".into(), "claude.ai Figma".into()] });
     }
 
     #[test]

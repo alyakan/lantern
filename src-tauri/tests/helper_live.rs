@@ -52,7 +52,7 @@ async fn a_real_claudes_helper_gets_through_and_nothing_else_does() {
         advisor: None,
         subagent_model: None,
         plugins_off: false,
-        helper: HelperConfig { exe: exe.display().to_string(), socket: bridge.socket_path.display().to_string(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false },
+        helper: HelperConfig { exe: exe.display().to_string(), socket: bridge.socket_path.display().to_string(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default() },
         path_env: std::env::var("PATH").ok(),
         endpoint: None,
         config_dir: None,
@@ -136,7 +136,7 @@ async fn a_real_claude_takes_the_servers_instructions_and_calls_a_tool() {
         advisor: None,
         subagent_model: None,
         plugins_off: false,
-        helper: HelperConfig { exe: exe.display().to_string(), socket: bridge.socket_path.display().to_string(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false },
+        helper: HelperConfig { exe: exe.display().to_string(), socket: bridge.socket_path.display().to_string(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default() },
         path_env: std::env::var("PATH").ok(),
         endpoint: None,
         config_dir: None,
@@ -155,7 +155,7 @@ async fn a_real_claude_takes_the_servers_instructions_and_calls_a_tool() {
     loop {
         let Ok(Some(ev)) = tokio::time::timeout_at(deadline, rx.recv()).await else { break };
         match ev {
-            UiEvent::McpTools { tools: t } => tools = t,
+            UiEvent::McpTools { tools: t, .. } => tools = t,
             UiEvent::ToolStarted { name, tool_use_id, .. } if name == "mcp__lantern__steps_guide" => guide_id = Some(tool_use_id),
             UiEvent::ToolFinished { tool_use_id, is_error, output, .. } if guide_id.as_deref() == Some(tool_use_id.as_str()) => guide = Some((is_error, output)),
             UiEvent::AssistantText { parent: None, text, .. } => reply = text,
@@ -206,7 +206,7 @@ async fn a_real_read_only_agent_has_a_git_tool_that_reads_and_no_shell_in_ask_an
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: exe.display().to_string(), socket: bridge.socket_path.display().to_string(), role: Role::Worker { name: "reader".into(), read_only: true }, providers: vec![], project_notes: None, publish_artifacts: false },
+            helper: HelperConfig { exe: exe.display().to_string(), socket: bridge.socket_path.display().to_string(), role: Role::Worker { name: "reader".into(), read_only: true }, providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default() },
             path_env: std::env::var("PATH").ok(),
             endpoint: None,
             config_dir: None,
@@ -226,7 +226,7 @@ async fn a_real_read_only_agent_has_a_git_tool_that_reads_and_no_shell_in_ask_an
         loop {
             let Ok(Some(ev)) = tokio::time::timeout_at(deadline, rx.recv()).await else { break };
             match ev {
-                UiEvent::McpTools { tools } => listed = tools,
+                UiEvent::McpTools { tools, .. } => listed = tools,
                 UiEvent::ToolStarted { name, tool_use_id, summary, .. } => {
                     eprintln!("[{mode:?}] tool: {name} {summary}");
                     tools.push((tool_use_id, name));
@@ -299,7 +299,7 @@ async fn a_chat_on_an_endpoint_raises_a_card_a_phone_can_see_and_answer() {
         advisor: None,
         subagent_model: None,
         plugins_off: false,
-        helper: HelperConfig { exe: exe.display().to_string(), socket: bridge.socket_path.display().to_string(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false },
+        helper: HelperConfig { exe: exe.display().to_string(), socket: bridge.socket_path.display().to_string(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default() },
         path_env: std::env::var("PATH").ok(),
         endpoint: Some(GatewayLaunch { id: "fake".into(), url, key: None, auto_mode: false }),
         config_dir: None,

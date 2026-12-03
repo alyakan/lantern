@@ -100,6 +100,11 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
+/// An agent was given no tools beyond the core ones: its agent_spawned leaves `tools` out.
+pub fn no_agent_tools(t: &crate::args::AgentTools) -> bool {
+    t.granted.is_empty()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UiEvent {
@@ -186,8 +191,13 @@ pub enum UiEvent {
     Offstream { tool_use_id: String, dir: Option<String> },
     /// What the turn cost per model (the main model, subagents', the advisor's): empty when the turn's share isn't known.
     ModelUsage { models: Vec<ModelCost> },
-    /// The MCP tools claude can use this session ("mcp__server__tool"), from its init message.
-    McpTools { tools: Vec<String> },
+    /// The MCP tools claude can use this session ("mcp__server__tool"), from its init message, and the names of its MCP
+    /// servers then (a claude.ai connector is listed before its tools have loaded): what a Lead may give its agents.
+    McpTools {
+        tools: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        servers: Vec<String>,
+    },
     /// The models it offers, in its own order: the recommended picks first, then older versions.
     Models { models: Vec<ModelOption> },
     /// `/clear` ran: the conversation starts over in the same process.
@@ -239,6 +249,9 @@ pub enum UiEvent {
         /// It was started by Lantern to review or test this builder's work (the builder's slot): it is placed next to it.
         #[serde(skip_serializing_if = "Option::is_none")]
         review_of: Option<String>,
+        /// The tools its Lead gave it beyond the core ones: kept with it, so it starts with them again after a restart.
+        #[serde(default, skip_serializing_if = "crate::ui_event::no_agent_tools")]
+        tools: crate::args::AgentTools,
     },
     /// On the main agent's slot: a note from Lantern for it (a worker finished, crashed or waits on the user), to be sent
     /// as a message when the main agent is idle. Several are joined into one.
@@ -290,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_spawned_worker_carries_its_provider_when_it_is_known_and_the_field_is_absent_otherwise() {
-        let ev = |provider| UiEvent::AgentSpawned { worker: "w1".into(), name: "n".into(), brief: "b".into(), folder: "/f".into(), branch: None, base: None, isolation: "shared".into(), mode: "ask".into(), provider, role: None, review_of: None };
+        let ev = |provider| UiEvent::AgentSpawned { worker: "w1".into(), name: "n".into(), brief: "b".into(), folder: "/f".into(), branch: None, base: None, isolation: "shared".into(), mode: "ask".into(), provider, role: None, review_of: None, tools: Default::default() };
         let with = serde_json::to_value(ev(Some(crate::provider::ProviderId::Claude.info()))).unwrap();
         assert_eq!(with["provider"]["id"], "claude");
         assert_eq!(with["provider"]["capabilities"]["supports_auto_mode"], true);

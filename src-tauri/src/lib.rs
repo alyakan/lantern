@@ -1405,6 +1405,7 @@ impl orchestra::Host for AppHost {
             // The worker's folder is a worktree, but it belongs to its Lead's project: it gets the notes the Lead started with.
             let notes = cfg.helper.project_notes.clone();
             cfg.helper = helper_config(&s, cfg.provider, Role::Worker { name: req.name, read_only: req.read_only }, notes)?;
+            cfg.helper.agent_tools = req.tools;
             cfg.path_env = login_path(&state).await;
             launch(&self.app, &req.slot, &s, cfg, true).await?;
             // The main agent's mode may have been lowered while this one started (the mode it was given was read before):
@@ -1910,7 +1911,7 @@ async fn storage_delete(state: State<'_, AppState>, ids: Vec<String>) -> Result<
 fn helper_config(slot: &Slot, provider: ProviderId, role: Role, project_notes: Option<String>) -> Result<HelperConfig, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let publish_artifacts = capabilities_of(provider).publishes_artifacts;
-    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts })
+    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts, agent_tools: Default::default() })
 }
 
 /// Where the git tool answers for a chat started with `cfg`: only for a read-only agent, and decided here from the role
@@ -2055,6 +2056,9 @@ struct WorkerSettings {
     /// The role it was started in, which decides whether a finished turn of its starts a review (see orchestra/review.rs).
     #[serde(default)]
     role: Option<roles::RoleTag>,
+    /// The tools its Lead gave it (see args::AgentTools), as the canvas saved them from its agent_spawned event.
+    #[serde(default)]
+    tools: args::AgentTools,
 }
 
 fn checked_effort(effort: Option<String>) -> Result<Option<String>, String> {
@@ -2151,6 +2155,7 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         Some(w) => state.slots.get(&w.parent).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(|c| c.helper.project_notes.clone())),
         None => settings.project_notes.as_deref().and_then(args::clean_project_notes),
     };
+    let agent_tools = settings.worker.as_ref().map(|w| w.tools.clone()).unwrap_or_default();
     let mut cfg = SessionConfig {
         provider: settings.provider,
         binary: claude_path.into(),
@@ -2177,6 +2182,7 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         endpoint,
         config_dir,
     };
+    cfg.helper.agent_tools = agent_tools;
     cap_mode(&mut cfg, ceiling);
     Ok(cfg)
 }
@@ -5236,7 +5242,7 @@ mod hooks_flow_tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default() },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -5489,7 +5495,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false },
+            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default() },
             path_env: None,
             endpoint: None,
             config_dir: None,
