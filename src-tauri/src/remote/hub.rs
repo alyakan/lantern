@@ -67,6 +67,25 @@ pub struct TeamOf {
     pub project: Option<String>,
 }
 
+/// What the window says of one of its chats besides whether it is asleep: its title and session, its controls, its project's
+/// colour, its workflow, what it runs on and on which account, the change waiting for it, and the team it is an agent in.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Told {
+    pub title: Option<String>,
+    /// Only a valid session id: it fills a gap, and claude's own word (the session's start) stands once it has come.
+    pub session_id: Option<String>,
+    pub permissions: Option<String>,
+    pub preset: Option<String>,
+    pub color: Option<String>,
+    pub workflow: Option<String>,
+    pub provider: Option<String>,
+    pub account: Option<String>,
+    pub pending: Option<super::protocol::RemotePending>,
+    pub lead: Option<String>,
+    pub role: Option<String>,
+    pub project: Option<String>,
+}
+
 /// What came after a number a client had.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Since {
@@ -137,6 +156,67 @@ struct Log {
 }
 
 impl Log {
+    /// Only "ask" or "auto" is taken as its permissions.
+    fn set_controls(&mut self, permissions: &str, preset: Option<&str>) {
+        if matches!(permissions, "ask" | "auto") {
+            self.permissions = Some(permissions.to_string());
+        }
+        self.preset = preset.map(String::from);
+    }
+
+    /// Only "#rrggbb" is taken; anything else leaves the chat with none.
+    fn set_color(&mut self, color: Option<&str>) {
+        let ok = |c: &str| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit());
+        self.color = color.filter(|c| ok(c)).map(str::to_string);
+    }
+
+    /// Only "chat", "steps" and "team" are taken.
+    fn set_flow(&mut self, workflow: &str) {
+        if matches!(workflow, "chat" | "steps" | "team") {
+            self.workflow = Some(workflow.to_string());
+        }
+    }
+
+    /// Never a chat as its own Lead; no Lead is no team.
+    fn set_team(&mut self, slot: &str, lead: Option<&str>, role: Option<&str>, project: Option<&str>) {
+        let short = |s: &str, n: usize| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>();
+        self.team = lead.filter(|l| !l.is_empty() && *l != slot).map(|lead| TeamOf { lead: lead.to_string(), role: role.map(|r| short(r, 40)).filter(|r| !r.is_empty()), project: project.map(str::to_string) });
+    }
+
+    fn set_account(&mut self, account: Option<&str>) {
+        self.account = account.map(|a| a.chars().take(40).collect());
+    }
+
+    fn set_provider(&mut self, name: Option<&str>) {
+        self.provider = name.map(|n| n.chars().take(60).collect());
+    }
+
+    /// Everything the window said of the chat (see `Told`). A provider other than Claude Code also marks it off Claude; only a
+    /// chat's start clears that.
+    fn take(&mut self, slot: &str, t: &Told) {
+        // The window's title beats the first prompt.
+        if let Some(title) = &t.title {
+            self.title = Some(title.clone());
+        }
+        if let Some(id) = &t.session_id {
+            self.session_id.get_or_insert_with(|| id.clone());
+        }
+        if let Some(p) = t.permissions.as_deref() {
+            self.set_controls(p, t.preset.as_deref());
+        }
+        self.set_color(t.color.as_deref());
+        self.set_team(slot, t.lead.as_deref(), t.role.as_deref(), t.project.as_deref());
+        self.switch_pending = t.pending.clone();
+        if let Some(w) = t.workflow.as_deref() {
+            self.set_flow(w);
+        }
+        self.set_provider(t.provider.as_deref());
+        self.set_account(t.account.as_deref());
+        if t.provider.is_some() {
+            self.off_claude = true;
+        }
+    }
+
     fn status(&self) -> ChatStatus {
         if self.asleep {
             ChatStatus::Asleep
@@ -369,6 +449,10 @@ pub const EFFORT_WORDS: &[&str] = &["minimal", "low", "medium", "high", "xhigh",
 
 pub struct SessionHub {
     chats: Mutex<HashMap<String, Log>>,
+    /// What the window last said of each chat it lists (see `window_said`): kept, because the window says it again only when
+    /// something in its list changes, and a chat it lists may not be listed here yet (its claude not started, or asleep and
+    /// not said so yet). The hub gives a chat all of it the moment it lists it.
+    told: Mutex<HashMap<String, Told>>,
     /// The presets the window offers (Settings › Models), as it last said.
     presets: Mutex<Vec<RemotePreset>>,
     /// Where the window lets a phone start a chat (Claude Code, and an endpoint or two), as it last said; empty when there is only Claude Code.
@@ -417,7 +501,7 @@ impl Default for SessionHub {
 
 impl SessionHub {
     pub fn with_cap(cap: usize) -> Self {
-        Self { chats: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap, now: now_ms }
+        Self { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap, now: now_ms }
     }
 
     /// Keeps an event the bus numbered, and what it says about where its chat stands.
@@ -429,7 +513,7 @@ impl SessionHub {
             _ => {}
         }
         let mut chats = self.chats.lock().unwrap();
-        let log = chats.entry(ev.slot.clone()).or_default();
+        let log = self.listed(&mut chats, &ev.slot);
         // Claude working in a chat the hub lists as asleep: a phone shows "Asleep" over its work (asleep outranks working). One line a turn.
         if log.asleep && !log.working && is_agent_work(&ev.event) {
             super::push_log::SLEEP.note(&format!("hub slot={} agent works while the hub has the chat asleep (first event: {})", ev.slot, event_name(&ev.event)));
@@ -443,7 +527,7 @@ impl SessionHub {
     /// A chat's claude starts in `folder` (it is listed from now on, before its first event).
     pub fn opened(&self, slot: &str, folder: &str) {
         let mut chats = self.chats.lock().unwrap();
-        let log = chats.entry(slot.to_string()).or_default();
+        let log = self.listed(&mut chats, slot);
         log.folder = Some(folder.to_string());
         log.active_at = log.active_at.max((self.now)());
     }
@@ -470,7 +554,7 @@ impl SessionHub {
     /// knows of it. It stays listed, and can be woken.
     pub fn asleep(&self, slot: &str, folder: &str, title: Option<String>, session_id: Option<String>) {
         let mut chats = self.chats.lock().unwrap();
-        let log = chats.entry(slot.to_string()).or_default();
+        let log = self.listed(&mut chats, slot);
         // The window put it to sleep while the hub still had it at work or waiting on the user: the case a phone can't tell from idle.
         if !log.asleep && (log.working || !log.pending.is_empty()) {
             super::push_log::SLEEP.note(&format!("hub slot={slot} asleep while working={} pending={} last_seq={}", log.working, log.pending.len(), log.last_seq));
@@ -503,28 +587,22 @@ impl SessionHub {
     /// "ask" or "auto" is taken as the first.
     pub fn controls(&self, slot: &str, permissions: &str, preset: Option<&str>) {
         if let Some(log) = self.chats.lock().unwrap().get_mut(slot) {
-            if matches!(permissions, "ask" | "auto") {
-                log.permissions = Some(permissions.to_string());
-            }
-            log.preset = preset.map(String::from);
+            log.set_controls(permissions, preset);
         }
     }
 
     /// The colour the window gives a chat's project (the one its sidebar shows), so a phone shows the same. Only "#rrggbb" is
     /// taken; anything else leaves the chat with none.
     pub fn colored(&self, slot: &str, color: Option<&str>) {
-        let ok = |c: &str| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit());
         if let Some(log) = self.chats.lock().unwrap().get_mut(slot) {
-            log.color = color.filter(|c| ok(c)).map(str::to_string);
+            log.set_color(color);
         }
     }
 
     /// The workflow the window says a chat is on. Only "chat", "steps" and "team" are taken, and only for a chat the hub lists.
     pub fn flow(&self, slot: &str, workflow: &str) {
         if let Some(log) = self.chats.lock().unwrap().get_mut(slot) {
-            if matches!(workflow, "chat" | "steps" | "team") {
-                log.workflow = Some(workflow.to_string());
-            }
+            log.set_flow(workflow);
         }
     }
 
@@ -618,7 +696,7 @@ impl SessionHub {
     /// The id of the Claude account a chat runs on, as the window says it; None for the default login. Only a chat that is listed.
     pub fn set_account_of(&self, slot: &str, account: Option<&str>) {
         if let Some(log) = self.chats.lock().unwrap().get_mut(slot) {
-            log.account = account.map(|a| a.chars().take(40).collect());
+            log.set_account(account);
         }
     }
 
@@ -626,7 +704,7 @@ impl SessionHub {
     pub fn set_provider(&self, slot: &str, name: Option<&str>) {
         // Only a chat that is listed: this must never make one appear.
         if let Some(log) = self.chats.lock().unwrap().get_mut(slot) {
-            log.provider = name.map(|n| n.chars().take(60).collect());
+            log.set_provider(name);
         }
     }
 
@@ -634,9 +712,32 @@ impl SessionHub {
     /// Only for a chat the hub lists, and never a chat as its own Lead.
     pub fn teamed(&self, slot: &str, lead: Option<&str>, role: Option<&str>, project: Option<&str>) {
         if let Some(log) = self.chats.lock().unwrap().get_mut(slot) {
-            let short = |s: &str, n: usize| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>();
-            log.team = lead.filter(|l| !l.is_empty() && *l != slot).map(|lead| TeamOf { lead: lead.to_string(), role: role.map(|r| short(r, 40)).filter(|r| !r.is_empty()), project: project.map(str::to_string) });
+            log.set_team(slot, lead, role, project);
         }
+    }
+
+    /// What the window says of every chat it lists (see `Told`): given now to each the hub lists, and kept for the rest, which
+    /// are given it the moment they are listed. Replaces what it said before: a chat it no longer lists keeps what it had.
+    pub fn window_said(&self, told: HashMap<String, Told>) {
+        let mut chats = self.chats.lock().unwrap();
+        for (slot, t) in &told {
+            if let Some(log) = chats.get_mut(slot) {
+                log.take(slot, t);
+            }
+        }
+        *self.told.lock().unwrap() = told;
+    }
+
+    /// The chat's log, listing it if it isn't yet, with what the window said of it (`chats` is the locked `self.chats`).
+    fn listed<'a>(&self, chats: &'a mut HashMap<String, Log>, slot: &str) -> &'a mut Log {
+        if !chats.contains_key(slot) {
+            let mut log = Log::default();
+            if let Some(t) = self.told.lock().unwrap().get(slot) {
+                log.take(slot, t);
+            }
+            chats.insert(slot.to_string(), log);
+        }
+        chats.get_mut(slot).expect("just listed")
     }
 
     /// The window's title for the chat (it beats the first prompt).
@@ -741,7 +842,7 @@ mod tests {
     use super::*;
 
     fn hub() -> SessionHub {
-        SessionHub { chats: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: CHAT_CAP, now: || 1000 }
+        SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: CHAT_CAP, now: || 1000 }
     }
 
     fn feed(hub: &SessionHub, slot: &str, events: Vec<UiEvent>) {
@@ -838,7 +939,7 @@ mod tests {
 
     #[test]
     fn a_chat_keeps_no_more_than_its_cap_and_a_client_too_far_behind_starts_again() {
-        let hub = SessionHub { chats: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 400, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 400, now: || 1 };
         let long = "x".repeat(150);
         feed(&hub, "a", (0..6).map(|_| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: long.clone() }).collect());
         let Some(Since::TooOld { kept }) = hub.since("a", 0) else { panic!("events 1.. are gone") };
@@ -851,14 +952,14 @@ mod tests {
 
     #[test]
     fn the_newest_event_is_kept_even_when_it_is_bigger_than_the_cap() {
-        let hub = SessionHub { chats: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         feed(&hub, "a", vec![user("a long message, longer than the cap")]);
         assert_eq!(events(hub.since("a", 0).unwrap()).len(), 1);
     }
 
     #[test]
     fn a_chats_steps_are_counted_and_its_real_title_is_never_the_stand_in() {
-        let hub = SessionHub { chats: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         let todo = |s: &str| crate::ui_event::Todo { content: "secret step".into(), status: s.into(), active_form: "a".into() };
         feed(&hub, "a", vec![UiEvent::UserText { text: "my first message".into(), at: None, sent_by: None, images: 0 }]);
         assert_eq!(hub.steps("a"), None, "no plan yet");
@@ -885,7 +986,7 @@ mod tests {
 
     #[test]
     fn the_latest_commands_plan_and_context_are_kept_past_the_events_cap() {
-        let hub = SessionHub { chats: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         let todo = |s: &str| crate::ui_event::Todo { content: "a".into(), status: s.into(), active_form: "a".into() };
         feed(&hub, "a", vec![UiEvent::Todos { parent: None, items: vec![todo("pending")] }, UiEvent::Todos { parent: None, items: vec![todo("completed")] }, UiEvent::ContextUsed { tokens: 50_000 }, UiEvent::PlanUsage { used: 0.2, resets_at: None, status: "allowed".into() }]);
         feed(&hub, "b", vec![UiEvent::PlanUsage { used: 0.3, resets_at: Some(5), status: "allowed".into() }]);
@@ -915,7 +1016,7 @@ mod tests {
 
     #[test]
     fn what_runs_in_the_background_is_told_until_it_ends_or_the_chat_sleeps() {
-        let hub = SessionHub { chats: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         let task = |d: &str| crate::ui_event::BackgroundTask { id: d.into(), task_type: "local_bash".into(), description: d.into() };
         use super::super::protocol::RemoteEvent as R;
         let background = |hub: &SessionHub| hub.extras("a").into_iter().find(|e| matches!(e, R::Background { .. }));
@@ -1152,7 +1253,7 @@ mod tests {
     #[test]
     fn chats_are_listed_most_recently_active_first() {
         static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let hub = SessionHub { chats: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: CHAT_CAP, now: || TICK.fetch_add(1, std::sync::atomic::Ordering::SeqCst) };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: CHAT_CAP, now: || TICK.fetch_add(1, std::sync::atomic::Ordering::SeqCst) };
         hub.opened("old", "/p");
         hub.opened("new", "/p");
         feed(&hub, "old", vec![user("again")]);
