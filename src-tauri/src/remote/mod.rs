@@ -493,6 +493,27 @@ pub struct WindowPending {
     pub preset: Option<String>,
 }
 
+impl WindowChat {
+    /// What the hub keeps of it besides where it stands. The provider is the name a phone shows, and also marks the chat off
+    /// Claude, so nothing said in it goes to Claude (cleared only when a chat starts, see `launch`).
+    fn told(&self) -> hub::Told {
+        hub::Told {
+            title: Some(self.title.clone()),
+            session_id: self.session_id.clone().filter(|id| crate::history::valid_id(id)),
+            permissions: self.permissions.clone(),
+            preset: self.preset.clone(),
+            color: self.color.clone(),
+            workflow: self.workflow.clone(),
+            provider: self.provider.clone(),
+            account: self.account.clone(),
+            pending: self.pending.as_ref().and_then(WindowPending::remote),
+            lead: self.lead.clone(),
+            role: self.role.clone(),
+            project: self.project.clone(),
+        }
+    }
+}
+
 impl WindowPending {
     /// What a phone is told: only a `when` and values it knows, its words one short line.
     fn remote(&self) -> Option<protocol::RemotePending> {
@@ -597,35 +618,17 @@ impl Remote {
 
     /// Takes in what the window knows of its open chats: the titles it shows, and which are asleep.
     pub fn window_chats(&self, chats: &[WindowChat]) {
+        // First what it says of each besides where it stands: a chat the hub doesn't list yet (asleep and listed just below, or
+        // its claude not started) is given it when it is listed, as the window says it again only once its list changes.
+        self.hub.window_said(chats.iter().map(|c| (c.slot.clone(), c.told())).collect());
         for c in chats {
-            if let Some(p) = c.permissions.as_deref() {
-                self.hub.controls(&c.slot, p, c.preset.as_deref());
-            }
-            self.hub.colored(&c.slot, c.color.as_deref());
-            self.hub.teamed(&c.slot, c.lead.as_deref(), c.role.as_deref(), c.project.as_deref());
-            self.hub.set_pending(&c.slot, c.pending.as_ref().and_then(WindowPending::remote));
-            if let Some(w) = c.workflow.as_deref() {
-                self.hub.flow(&c.slot, w);
-            }
             if c.asleep {
                 self.hub.asleep(&c.slot, &c.folder, Some(c.title.clone()), c.session_id.clone());
             } else {
-                self.hub.titled(&c.slot, &c.title);
-                // The window woke it (or it never slept): the hub hears no start from claude until its first message.
+                // The window woke it (or it never slept): the hub hears no start from claude until its first message. Its title
+                // and session (an awake chat resumed from History: claude names its session only with its first message, and
+                // without it the chat's transcript can't be found for a phone until then) came with the rest, above.
                 self.hub.awake(&c.slot);
-                // An awake chat the window resumed from History: claude names its session only with its first message, so
-                // without this the chat's transcript can't be found for a phone until then.
-                if let Some(id) = c.session_id.as_deref().filter(|id| crate::history::valid_id(id)) {
-                    self.hub.session(&c.slot, id);
-                }
-            }
-            // After it is listed (a chat restored and not opened yet has had no start to say what it runs on, and is listed just
-            // above): the name a phone shows, and that nothing said in it goes to Claude. A chat on Claude clears the name; the
-            // "not for Claude" mark is set here only, and cleared when a chat starts (see `launch`).
-            self.hub.set_provider(&c.slot, c.provider.as_deref());
-            self.hub.set_account_of(&c.slot, c.account.as_deref());
-            if c.provider.is_some() {
-                self.hub.set_off_claude(&c.slot, true);
             }
         }
     }
@@ -943,6 +946,24 @@ mod tests {
         assert_eq!(remote.hub.chat("lead").unwrap().team, None);
         remote.window_chats(&[chat("w1", "/work/app-wt/reviewer-gate-w1", None)]);
         assert_eq!(remote.hub.chat("w1").unwrap().team, None);
+    }
+
+    #[test]
+    fn what_the_window_says_reaches_a_chat_the_hub_lists_only_later() {
+        // The window says it once (again only when its list changes): a team restored asleep is listed by that same report, and
+        // an awake agent only once its claude starts. Each still comes to a phone under its Lead, in its project's colour.
+        let remote = Remote::default();
+        let chat = |slot: &str, asleep: bool, lead: Option<&str>| WindowChat { slot: slot.into(), folder: format!("/work/app-wt/{slot}"), title: format!("Agent {slot}"), asleep, session_id: Some(format!("0b1c2d3e-0000-4000-8000-00000000000{}", slot.len())), permissions: Some("auto".into()), preset: Some("balanced".into()), color: Some("#0f8a7e".into()), workflow: Some("chat".into()), provider: None, account: None, pending: None, lead: lead.map(String::from), role: lead.map(|_| "Reviewer".into()), project: lead.map(|_| "/work/app".into()) };
+        remote.window_chats(&[chat("lead", true, None), chat("w1", true, Some("lead")), chat("w22", false, Some("lead"))]);
+        assert!(remote.hub.chat("w22").is_none(), "an awake chat is listed once its claude starts");
+        let asleep = protocol::RemoteChat::from(remote.hub.chat("w1").unwrap());
+        assert_eq!((asleep.lead.as_deref(), asleep.role.as_deref(), asleep.project.as_deref(), asleep.project_color.as_deref()), (Some("lead"), Some("Reviewer"), Some("app"), Some("#0f8a7e")));
+        remote.hub.opened("w22", "/work/app-wt/w22");
+        let started = remote.hub.chat("w22").unwrap();
+        assert_eq!(started.title.as_deref(), Some("Agent w22"));
+        assert_eq!(started.session_id.as_deref(), Some("0b1c2d3e-0000-4000-8000-000000000003"));
+        let started = protocol::RemoteChat::from(started);
+        assert_eq!((started.lead.as_deref(), started.role.as_deref(), started.project_color.as_deref(), started.preset.as_deref()), (Some("lead"), Some("Reviewer"), Some("#0f8a7e"), Some("balanced")));
     }
 
     #[test]
