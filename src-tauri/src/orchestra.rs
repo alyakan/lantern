@@ -1395,7 +1395,9 @@ impl Orchestra {
     pub async fn close_check(self: &Arc<Self>, worker: &str) -> Result<CloseCheck, String> {
         let (main, wt, into, merging) = {
             let inner = self.inner.lock().unwrap();
-            let w = inner.workers.get(worker).ok_or(GONE)?;
+            // An agent the team doesn't hold (restored asleep and never woken, or already closed): closing it here removes
+            // nothing, so nothing is lost. Its chat closes, and any worktree it had stays on disk.
+            let Some(w) = inner.workers.get(worker) else { return Ok(CloseCheck { worktree: false, gone: false, branch: None, uncommitted: 0, unmerged_commits: 0 }) };
             (w.parent.clone(), w.worktree.clone(), w.proposed.as_ref().map(|p| p.into.clone()), w.merge == Merge::Merging)
         };
         if merging {
@@ -1445,7 +1447,9 @@ impl Orchestra {
     pub async fn close_worker(self: &Arc<Self>, worker: &str, agreed: Option<Agreed>) -> Result<(), String> {
         let (main, name, wt, folder) = {
             let inner = self.inner.lock().unwrap();
-            let w = inner.workers.get(worker).ok_or(GONE)?;
+            // An agent the team doesn't hold has nothing here to stop, remove or report: the window closes its chat, which
+            // stops its claude. Refusing would leave a Team that can't be closed (see `close_check`).
+            let Some(w) = inner.workers.get(worker) else { return Ok(()) };
             (w.parent.clone(), w.name.clone(), w.worktree.clone(), w.folder.clone())
         };
         let outcome = if wt.is_some() {

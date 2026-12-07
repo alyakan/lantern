@@ -1286,7 +1286,9 @@ async fn closing_checks_for_loose_files_and_commits_that_are_not_merged() {
     let check = o.close_check("w1").await.unwrap();
     assert_eq!((check.uncommitted, check.unmerged_commits), (2, 1));
     assert_eq!(check.lost_text(), "2 uncommitted files and 1 commit that isn't merged");
-    assert!(o.close_check("w9").await.unwrap_err().contains("no longer part"));
+    // An agent the team doesn't hold (restored asleep and never woken): nothing here to lose, so its Team can still close.
+    assert_eq!(o.close_check("w9").await.unwrap(), CloseCheck { worktree: false, gone: false, branch: None, uncommitted: 0, unmerged_commits: 0 });
+    o.close_worker("w9", None).await.unwrap();
 }
 
 #[tokio::test]
@@ -1316,7 +1318,9 @@ async fn closing_with_nothing_to_lose_removes_the_worktree_and_branch_and_the_wo
     o.observe("w1", &UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() });
     o.note_user_message("w1", "anyone there?");
     assert_eq!(host.wakes().len(), 1);
-    assert!(o.close_worker("w1", None).await.unwrap_err().contains("no longer part"));
+    // Closed again (a second window click, a phone): nothing left to do, and the Lead isn't told twice.
+    o.close_worker("w1", None).await.unwrap();
+    assert_eq!(host.wakes().len(), 1);
 }
 
 #[tokio::test]
