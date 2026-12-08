@@ -36,7 +36,7 @@ const PULLS_QUERY: &str = r#"query($owner: String!, $name: String!) {
         totalCommentsCount
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
         reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
-        reviewThreads(first: 100) { nodes { isResolved opener: comments(first: 1) { nodes { author { login } } } latest: comments(last: 1) { nodes { author { login } } } } }
+        reviewThreads(first: 100) { nodes { isResolved opener: comments(first: 1) { nodes { author { login } } } latest: comments(last: 1) { nodes { author { login } reactionGroups { viewerHasReacted } } } } }
       }
     }
   }
@@ -70,7 +70,8 @@ pub struct Pull {
     pub review_asked: bool,
     /// Review threads not resolved.
     pub threads_open: u32,
-    /// Of those, the ones waiting on you: someone else wrote the last word, on your pull request or in a thread you started.
+    /// Of those, the ones waiting on you: someone else wrote the last word and you haven't reacted to it, on your pull request
+    /// or in a thread you started.
     pub threads_waiting: u32,
     /// Commits on its base branch that its branch doesn't have; None when it wasn't asked or GitHub couldn't say.
     pub behind: Option<u32>,
@@ -156,11 +157,13 @@ fn parse_pulls(json: &[u8]) -> Result<Parsed, String> {
             let threads = p["reviewThreads"]["nodes"].as_array().cloned().unwrap_or_default();
             let open: Vec<_> = threads.iter().filter(|t| t["isResolved"].as_bool() == Some(false)).collect();
             let login = |t: &serde_json::Value, which: &str| t[which]["nodes"][0]["author"]["login"].as_str().unwrap_or("").to_string();
+            // An emoji on the last word is an answer too: you saw it and had nothing to add.
+            let reacted = |t: &serde_json::Value| t["latest"]["nodes"][0]["reactionGroups"].as_array().is_some_and(|g| g.iter().any(|r| r["viewerHasReacted"].as_bool() == Some(true)));
             let waiting = open
                 .iter()
                 .filter(|t| {
                     let (opener, latest) = (login(t, "opener"), login(t, "latest"));
-                    !me.is_empty() && !same(&latest, &me) && (mine || same(&opener, &me))
+                    !me.is_empty() && !same(&latest, &me) && !reacted(t) && (mine || same(&opener, &me))
                 })
                 .count();
             let review_asked = !me.is_empty()
@@ -304,6 +307,11 @@ mod tests {
         format!(r#"{{"isResolved":{resolved},"opener":{{"nodes":[{{"author":{{"login":"{opener}"}}}}]}},"latest":{{"nodes":[{{"author":{{"login":"{latest}"}}}}]}}}}"#)
     }
 
+    /// A thread whose last comment carries a reaction of yours (and one of someone else's, which doesn't count).
+    fn reacted(opener: &str, latest: &str, mine: bool) -> String {
+        thread(false, opener, latest).replace(r#""}}]}}"#, &format!(r#""}},"reactionGroups":[{{"viewerHasReacted":false}},{{"viewerHasReacted":{mine}}}]}}]}}}}"#))
+    }
+
     fn answer(nodes: &[String]) -> Vec<u8> {
         format!(r#"{{"data":{{"viewer":{{"login":"aly"}},"repository":{{"defaultBranchRef":{{"name":"main"}},"pullRequests":{{"nodes":[{}]}}}}}}}}"#, nodes.join(",")).into_bytes()
     }
@@ -319,6 +327,13 @@ mod tests {
         assert_eq!((p.threads_open, p.threads_waiting), (3, 2));
         assert_eq!((p.checks, p.comments, p.review.as_deref(), p.base.as_str()), ("pass", 9, Some("APPROVED"), "feat/a"));
         assert!(!p.review_asked);
+    }
+
+    #[test]
+    fn an_emoji_of_yours_on_the_last_word_answers_a_thread() {
+        let threads = [reacted("sara", "sara", true), reacted("sara", "sara", false), thread(false, "sara", "sara")].join(",");
+        let (_, _, pulls) = parse_pulls(&answer(&[pr(&format!(r#","reviewThreads":{{"nodes":[{threads}]}}"#))])).unwrap();
+        assert_eq!((pulls[0].threads_open, pulls[0].threads_waiting), (3, 2));
     }
 
     #[test]

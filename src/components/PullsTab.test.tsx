@@ -33,6 +33,14 @@ describe("PullsTab", () => {
     expect(screen.getByRole("button", { name: "Address 2 threads" })).toBeTruthy();
   });
 
+  it("names a stack by its ticket and the ticket's own title, and counts its threads as one", () => {
+    const pulls = [pr(1, { threads_waiting: 5 }), pr(2, { base: "feat/1", threads_waiting: 3 })];
+    render(<PullsTab view={view(data(pulls))} now={NOW} names={{ "API-1": "Rate limits" }} />);
+    const toggle = screen.getByRole("button", { name: /API-1.*Rate limits.*Stack of 2/ });
+    expect(toggle).toBeTruthy();
+    expect(screen.getByText("8 threads waiting on you")).toBeTruthy();
+  });
+
   it("hands a step to a chat and says where it went", () => {
     const onAct = vi.fn(() => 'Sent to "Fix it".');
     render(<PullsTab view={view(data([pr(9, { checks: "fail" })]))} now={NOW} onAct={onAct} />);

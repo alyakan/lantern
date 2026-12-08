@@ -10,6 +10,8 @@ interface Props {
   view: PullsView;
   /** Hands a step to a chat; what it says back (sent, queued, started) shows under the list. Absent: no chat to hand it to. */
   onAct?: (act: PullAct, data: ProjectPulls) => string;
+  /** Ticket titles by identifier (Linear's), to name a stack beside its ticket. */
+  names?: Record<string, string>;
   /** For tests: the time now. */
   now?: number;
 }
@@ -82,7 +84,7 @@ function PullLine({ row, now, onAct, review = false }: { row: PullRow; now: numb
   );
 }
 
-function StackLine({ row, now, onAct }: { row: StackRow; now: number; onAct?: (act: PullAct) => void }) {
+function StackLine({ row, now, onAct, name }: { row: StackRow; now: number; onAct?: (act: PullAct) => void; name?: string }) {
   const [open, setOpen] = useState(false);
   const first = row.pulls[0].pull.number;
   const last = row.pulls[row.pulls.length - 1].pull.number;
@@ -96,7 +98,10 @@ function StackLine({ row, now, onAct }: { row: StackRow; now: number; onAct?: (a
       <div className="pulls-main">
         <div className="pulls-line">
           <button className="pulls-stack-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-            <span className="pulls-title">{row.title}</span>
+            <span className="pulls-title">
+              {row.title}
+              {name && <span className="pulls-name">{name}</span>}
+            </span>
             <span className="pulls-count">Stack of {row.pulls.length}</span>
             <ChevronIcon up={open} />
           </button>
@@ -151,10 +156,10 @@ function StackLine({ row, now, onAct }: { row: StackRow; now: number; onAct?: (a
   );
 }
 
-function Rows({ rows, now, onAct }: { rows: Row[]; now: number; onAct?: (act: PullAct) => void }) {
+function Rows({ rows, now, onAct, names }: { rows: Row[]; now: number; onAct?: (act: PullAct) => void; names?: Record<string, string> }) {
   return (
     <ul className="pulls-list">
-      {rows.map((r) => (r.kind === "stack" ? <StackLine key={r.key} row={r} now={now} onAct={onAct} /> : <PullLine key={r.key} row={r} now={now} onAct={onAct} />))}
+      {rows.map((r) => (r.kind === "stack" ? <StackLine key={r.key} row={r} now={now} onAct={onAct} name={names?.[r.title]} /> : <PullLine key={r.key} row={r} now={now} onAct={onAct} />))}
     </ul>
   );
 }
@@ -163,7 +168,7 @@ function Rows({ rows, now, onAct }: { rows: Row[]; now: number; onAct?: (act: Pu
  * The project's pull requests: yours, a stack as one row that opens to it, then the ones whose review you are asked for. A
  * button hands the step to a chat on its branch (or a new one); merging still goes through the chat's approval card.
  */
-export function PullsTab({ view, onAct, now = Date.now() }: Props) {
+export function PullsTab({ view, onAct, names, now = Date.now() }: Props) {
   const [quietOpen, setQuietOpen] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const { data } = view;
@@ -186,7 +191,7 @@ export function PullsTab({ view, onAct, now = Date.now() }: Props) {
         {b.mine.length > 0 && (
           <section aria-label="Yours">
             <h3 className="pulls-section">Yours</h3>
-            <Rows rows={b.mine} now={now} onAct={act} />
+            <Rows rows={b.mine} now={now} onAct={act} names={names} />
           </section>
         )}
         {b.quiet.length > 0 && (
@@ -195,7 +200,7 @@ export function PullsTab({ view, onAct, now = Date.now() }: Props) {
               {b.quiet.length} quiet for over a month
               <ChevronIcon up={quietOpen} />
             </button>
-            {quietOpen && <Rows rows={b.quiet} now={now} onAct={act} />}
+            {quietOpen && <Rows rows={b.quiet} now={now} onAct={act} names={names} />}
           </section>
         )}
         {b.reviews.length > 0 && (

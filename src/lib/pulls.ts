@@ -228,7 +228,9 @@ function stackRow(github: string | null, pulls: PullInfo[], viewer: string | nul
       ? { ready: false, text: `Can't merge as a stack: #${theirs.pull.number} is @${theirs.pull.author}'s` }
       : { ready: false, text: `Not ready to merge as a stack · ${notReady.length} of ${members.length} not ready` };
   const updated = pulls.map((p) => p.updated_at).sort().pop() ?? "";
-  return { kind: "stack", key: `stack:${pulls[0].number}`, title: stackTitle(pulls), pulls: members, state: worst, headline, acts: acts.sort((a, b) => ACT_ORDER.indexOf(a.kind) - ACT_ORDER.indexOf(b.kind)), threads, updated };
+  // Threads are the stack's whole count, like its button, not the one pull request that has the most.
+  const state = worst.act?.kind === "threads" ? { ...worst, word: `${plural(threads, "thread")} waiting on you` } : worst;
+  return { kind: "stack", key: `stack:${pulls[0].number}`, title: stackTitle(pulls), pulls: members, state, headline, acts: acts.sort((a, b) => ACT_ORDER.indexOf(a.kind) - ACT_ORDER.indexOf(b.kind)), threads, updated };
 }
 
 const ACT_ORDER: PullAct["kind"][] = ["conflicts", "rebase", "threads", "changes", "checks", "merge", "review"];

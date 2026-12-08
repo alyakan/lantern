@@ -111,7 +111,7 @@ interface Props {
   /** Claude is in the middle of a turn in this chat. */
   chatBusy?: boolean;
   /** The Pull requests tab's buttons: hand a step to a chat on its branch, and say where it went (absent: no chat to ask). */
-  pulls?: { onAct: (act: PullAct, data: ProjectPulls) => string };
+  pulls?: { onAct: (act: PullAct, data: ProjectPulls) => string; names?: Record<string, string> };
   /** The Checks tab: what the checks loop knows about this folder's pull request, whether Claude is too busy to be sent the failure, and what the buttons do (absent: no chat to ask). */
   prChecks?: { view: PrView | undefined; busy: boolean; onSend: () => Promise<void>; onStop: () => void };
   /** Opens Ship it (commit, push, pull request) from the Changes tab's header (absent: no chat to ask). */
@@ -339,7 +339,7 @@ export function ReviewPanel(props: Props) {
       )}
       {tab === "pulls" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("pulls")}>
-          {props.folder ? <PullsTab view={pulls} onAct={props.pulls?.onAct} /> : <TabEmpty title="Pull requests">Open a folder to see its project's pull requests.</TabEmpty>}
+          {props.folder ? <PullsTab view={pulls} onAct={props.pulls?.onAct} names={props.pulls?.names} /> : <TabEmpty title="Pull requests">Open a folder to see its project's pull requests.</TabEmpty>}
         </div>
       )}
       {tab === "tests" && (

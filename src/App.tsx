@@ -3096,7 +3096,9 @@ export default function App() {
   const workWanted = phonesOn.length > 0;
   const { repos: allRepos, refresh: refreshRepos } = useDeskStatus(workWanted, deskFolders);
   // Linear's side of Your work, and the team each project's work is in (Settings → Linear).
-  const linear = useLinearWork(workWanted);
+  // Linear is read for the phone's Work, and for the Pull requests tab's stack names whenever a project is open.
+  const linear = useLinearWork(workWanted || !!state.folder);
+  const ticketNames = useMemo(() => Object.fromEntries((linear.work?.issues ?? []).map((i) => [i.identifier, i.title])), [linear.work]);
   const [linearTeams, setLinearTeams] = useState<TeamChoice>(loadTeams);
   const deskRepos = allRepos && allRepos.filter((r) => r.folders.some((f) => deskFolders.includes(f.folder)));
   // Your work for a phone's Work tab: the same items the Desk shows, told to the backend when they change. The phone is sent their
@@ -3550,7 +3552,7 @@ export default function App() {
                 files={paneFiles}
                 pageFocus={grouped ? { pageCount: pageFiles.length, total: shownFiles.length, all: allFiles, onToggle: () => setAllFiles((all) => !all) } : undefined}
                 chatBusy={state.status === "running"}
-                pulls={{ onAct: pullAct }}
+                pulls={{ onAct: pullAct, names: ticketNames }}
                 prChecks={state.folder ? { view: prChecks.views[activeWork!], busy: isBusy(state), onSend: () => prChecks.sendFailure(activeWork!, active), onStop: () => prChecks.stop(activeWork!) } : undefined}
                 onShip={state.folder ? () => setShipping(true) : undefined}
                 changesKey={peek?.key ?? (changesAsked || undefined)}

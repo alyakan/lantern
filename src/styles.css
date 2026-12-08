@@ -3427,6 +3427,8 @@ a.pulls-title:hover { text-decoration: underline; text-underline-offset: 2px; }
 .pulls-stack-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pulls-stack-toggle .pulls-title { flex: 0 1 auto; }
 .pulls-stack-toggle svg { flex: none; color: var(--text-2); }
+/* A stack's ticket, then the ticket's own title from Linear. */
+.pulls-name { margin-left: 0.5em; }
 .pulls-count { flex: none; color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
 .pulls-stack-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .pulls-headline { color: var(--text-2); font-weight: 600; }
