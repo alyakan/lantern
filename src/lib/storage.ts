@@ -153,12 +153,19 @@ export function rowWidth(bytes: number, biggest: number): number {
   return biggest <= 0 ? 0 : Math.min(100, Math.max(MIN_SEGMENT, (bytes / biggest) * 100));
 }
 
-/** "Total scanned 41.2 GB, selected to delete 5.0 GB (frees 3.0 GB; 2.0 GB goes to Trash first)". */
-export function summaryText(totalBytes: number, sel: Selection): string {
-  const scanned = `Total scanned ${sizeText(totalBytes)}`;
-  if (sel.ids.length === 0) return `${scanned}, nothing selected to delete`;
+/** The bottom bar's line: "2 selected · frees 3.0 GB, 2.0 GB goes to the Trash first", or "Nothing selected". */
+export function summaryText(sel: Selection): string {
+  if (sel.ids.length === 0) return "Nothing selected";
   const frees = `frees ${sel.sharedBytes > 0 ? "up to " : ""}${sizeText(sel.bytes - sel.toTrashBytes)}`;
-  return `${scanned}, selected to delete ${sizeText(sel.bytes)} (${sel.toTrashBytes > 0 ? `${frees}; ${sizeText(sel.toTrashBytes)} goes to Trash first` : frees})`;
+  return `${sel.ids.length} selected · ${sel.toTrashBytes > 0 ? `${frees}, ${sizeText(sel.toTrashBytes)} goes to the Trash first` : frees}`;
+}
+
+/** The ids from `anchor` to `id` in the order drawn, both included; just `id` when the anchor isn't drawn any more. */
+export function rangeOf(order: string[], anchor: string | null, id: string): string[] {
+  const from = anchor === null ? -1 : order.indexOf(anchor);
+  const to = order.indexOf(id);
+  if (from < 0 || to < 0) return [id];
+  return order.slice(Math.min(from, to), Math.max(from, to) + 1);
 }
 
 /** A share as the legend writes it: a kind with something in it never reads "0%". */

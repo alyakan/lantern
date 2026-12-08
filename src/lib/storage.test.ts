@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StorageItem } from "../types";
-import { diskBar, diskFigures, GROUPS, groupOf, idleText, isTicked, kindColour, layout, MIN_SEGMENT, outcomeText, rowWidth, segments, selection, shareText, sizeText, summaryText } from "./storage";
+import { diskBar, diskFigures, GROUPS, groupOf, idleText, isTicked, kindColour, layout, MIN_SEGMENT, outcomeText, rowWidth, segments, rangeOf, selection, shareText, sizeText, summaryText } from "./storage";
 
 const item = (id: string, over: Partial<StorageItem> = {}): StorageItem => ({
   id,
@@ -174,19 +174,31 @@ describe("an item's own bar", () => {
 });
 
 describe("the summary line", () => {
-  const sel = (over: Partial<ReturnType<typeof selection>>) => ({ ids: ["a"], bytes: 5 * GB, toTrashBytes: 0, sharedBytes: 0, permanent: 1, toTrash: 0, ...over });
+  const sel = (over: Partial<ReturnType<typeof selection>>) => ({ ids: ["a", "b"], bytes: 5 * GB, toTrashBytes: 0, sharedBytes: 0, permanent: 1, toTrash: 0, ...over });
 
-  it("says what was scanned, what is selected, what that frees and what goes to the Trash first", () => {
-    expect(summaryText(41.2 * GB, sel({}))).toBe("Total scanned 41.2 GB, selected to delete 5.0 GB (frees 5.0 GB)");
-    expect(summaryText(41.2 * GB, sel({ toTrashBytes: 2 * GB, toTrash: 1 }))).toBe("Total scanned 41.2 GB, selected to delete 5.0 GB (frees 3.0 GB; 2.0 GB goes to Trash first)");
+  it("says how many are selected, what that frees and what goes to the Trash first", () => {
+    expect(summaryText(sel({}))).toBe("2 selected · frees 5.0 GB");
+    expect(summaryText(sel({ toTrashBytes: 2 * GB, toTrash: 1 }))).toBe("2 selected · frees 3.0 GB, 2.0 GB goes to the Trash first");
   });
 
   it("says nothing is selected when nothing is", () => {
-    expect(summaryText(41.2 * GB, sel({ ids: [], bytes: 0 }))).toBe("Total scanned 41.2 GB, nothing selected to delete");
+    expect(summaryText(sel({ ids: [], bytes: 0 }))).toBe("Nothing selected");
   });
 
   it("says \"up to\" when some of what is selected may share its space with what stays", () => {
-    expect(summaryText(41.2 * GB, sel({ sharedBytes: 1 * GB }))).toBe("Total scanned 41.2 GB, selected to delete 5.0 GB (frees up to 5.0 GB)");
+    expect(summaryText(sel({ sharedBytes: 1 * GB }))).toBe("2 selected · frees up to 5.0 GB");
+  });
+});
+
+describe("a shift-click range", () => {
+  const order = ["a", "b", "c", "d", "e"];
+  it("runs from the last row clicked to this one, either way, both included", () => {
+    expect(rangeOf(order, "b", "d")).toEqual(["b", "c", "d"]);
+    expect(rangeOf(order, "d", "a")).toEqual(["a", "b", "c", "d"]);
+  });
+  it("is just this row with no last row, or one that is gone", () => {
+    expect(rangeOf(order, null, "c")).toEqual(["c"]);
+    expect(rangeOf(order, "gone", "c")).toEqual(["c"]);
   });
 });
 

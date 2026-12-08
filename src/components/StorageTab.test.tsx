@@ -36,24 +36,22 @@ describe("StorageTab", () => {
     expect(api.storageScan).toHaveBeenCalled();
   });
 
-  it("shows the disk in large numbers: used of total, free now, what deleting frees, purgeable, and free after deleting", () => {
+  it("shows the disk in one line: free of total, and free after deleting what is selected", () => {
     const items = [item("a", { ticked: true, bytes: 10 * GB }), item("b", { bytes: 5 * GB }), item("copy", { kind: "temp", ticked: true, shared: true, bytes: 1 * GB })];
     render(<StorageTab view={view({ items, free_bytes: 20 * GB, total_bytes: 500 * GB, purgeable_bytes: 3 * GB })} onAsk={null} />);
     const disk = screen.getByRole("region", { name: "Disk" });
-    expect(within(disk).getByText("480.0 GB")).toBeInTheDocument();
-    expect(within(disk).getByText(/used of 500\.0 GB/)).toBeInTheDocument();
-    const stat = (label: string) => within(disk).getByText(label).closest(".storage-stat") as HTMLElement;
-    expect(within(stat("Free now")).getByText("20.0 GB")).toBeInTheDocument();
+    expect(disk.querySelector(".storage-hero-used")).toHaveTextContent("20.0 GB free of 500.0 GB → up to 31.0 GB after deleting");
+    expect(within(disk).getByText("16.0 GB found to clear")).toBeInTheDocument();
+    expect(within(disk).getByText(/3\.0 GB more is purgeable/)).toBeInTheDocument();
     // A copy that may share its space makes the selection an upper bound.
-    expect(within(stat("Deleting frees")).getByText("up to 11.0 GB")).toBeInTheDocument();
-    expect(within(stat("Deleting frees")).getByText(/2 items ticked, some may share space/)).toBeInTheDocument();
-    expect(within(stat("Purgeable")).getByText("3.0 GB")).toBeInTheDocument();
-    expect(within(stat("Free after deleting")).getByText("up to 31.0 GB")).toBeInTheDocument();
+    expect(screen.getByText(/2 selected · frees up to 11\.0 GB/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Delete 11.0 GB…" })).toBeEnabled();
-    // Unticking changes the numbers at once.
+    // Unticking changes the numbers at once; with nothing selected, there's no "after".
     fireEvent.click(screen.getByRole("checkbox", { name: "Delete copy" }));
-    expect(within(stat("Deleting frees")).getByText("10.0 GB")).toBeInTheDocument();
-    expect(within(stat("Free after deleting")).getByText("30.0 GB")).toBeInTheDocument();
+    expect(disk.querySelector(".storage-hero-used")).toHaveTextContent("20.0 GB free of 500.0 GB → 30.0 GB after deleting");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Delete a" }));
+    expect(disk.querySelector(".storage-hero-used")).toHaveTextContent(/^20\.0 GB free of 500\.0 GB$/);
+    expect(screen.getByText(/Nothing selected/)).toBeInTheDocument();
   });
 
   it("reads the disk's free space again every few seconds while open, not only when a scan or a delete ends", async () => {
@@ -62,7 +60,7 @@ describe("StorageTab", () => {
       let free = 20 * GB;
       vi.mocked(api.menubarStats).mockImplementation(async () => ({ ram: null, disk_free: free, disk_total: 500 * GB }));
       render(<StorageTab view={view({ items: [item("a")], free_bytes: 8 * GB, total_bytes: 500 * GB })} onAsk={null} />);
-      const freeNow = () => (screen.getByText("Free now").closest(".storage-stat") as HTMLElement).querySelector("dd")!.textContent;
+      const freeNow = () => document.querySelector(".storage-hero-used strong")!.textContent;
       await act(async () => {});
       expect(freeNow()).toBe("20.0 GB");
       free = 12 * GB;
@@ -75,13 +73,13 @@ describe("StorageTab", () => {
     }
   });
 
-  it("says purgeable is measured by the next scan until one has, and ticks every safe item at once", () => {
+  it("says nothing of purgeable until a scan measured it, and selects every safe item at once", () => {
     const items = [item("a"), item("b", { kind: "archive", risk: "review", warning: "symbols" }), item("c", { kind: "temp" }), item("fresh", { kind: "build_output", warning: "Changed 0 day(s) ago: you may be working in this project." })];
     render(<StorageTab view={view({ items, purgeable_bytes: null })} onAsk={null} />);
-    expect(screen.getByText("Measured by the next scan")).toBeInTheDocument();
+    expect(screen.queryByText(/purgeable/)).toBeNull();
     expect(screen.getByRole("region", { name: "Xcode archives" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Temporary folder" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Tick all safe" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select all safe" }));
     expect(screen.getByRole("checkbox", { name: "Delete a" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Delete c" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Delete b" })).not.toBeChecked();
@@ -103,8 +101,7 @@ describe("StorageTab", () => {
     expect(screen.getByText("Claude: old project, 40 days idle")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Delete busy" })).toBeDisabled();
     expect(screen.getByText(/Can't be deleted: 2 uncommitted changes/)).toBeInTheDocument();
-    expect(screen.getByText(/Total scanned 6\.0 GB, selected to delete 4\.0 GB \(frees 4\.0 GB\)/)).toBeInTheDocument();
-    expect(screen.getByText(/2 ticked/)).toBeInTheDocument();
+    expect(screen.getByText(/2 selected · frees 4\.0 GB/)).toBeInTheDocument();
   });
 
   it("deletes the ticked ids after a confirmation, and says what was freed and what was refused", async () => {
@@ -169,95 +166,67 @@ describe("StorageTab", () => {
     expect(screen.queryByRole("button", { name: "Rescan" })).toBeNull();
   });
 
-  describe("the distribution bar", () => {
-    const seg = (kind: string) => document.querySelector(`.storage-seg[data-kind="${kind}"]`) as HTMLElement;
-
-    it("splits the whole scan by kind, each with its own colour, and says it in words too", () => {
+  describe("the list of kinds", () => {
+    it("lists each kind found, biggest first, with its colour and size", () => {
       render(<StorageTab view={view({ items: spread })} onAsk={null} />);
-      const bar = screen.getByRole("img", { name: /^Storage by kind\./ });
-      expect(bar).toHaveAccessibleName("Storage by kind. Git worktrees: 10.0 GB (50%). Build output: 6.0 GB (30%). Caches and logs: 3.0 GB (15%). Trash: 1.0 GB (5%)");
-      expect([...document.querySelectorAll(".storage-seg")].map((e) => (e as HTMLElement).dataset.kind)).toEqual(["worktree", "build_output", "cache", "trash"]);
-      expect(seg("worktree").style.getPropertyValue("--kind")).toBe("var(--storage-1)");
-      expect(seg("build_output").style.getPropertyValue("--kind")).toBe("var(--storage-3)");
-      expect(seg("trash").style.getPropertyValue("--kind")).toBe("var(--storage-7)");
-      expect(parseFloat(seg("worktree").style.width)).toBeCloseTo(50, 5);
-      expect(parseFloat(seg("trash").style.width)).toBeCloseTo(5, 5);
+      const kinds = screen.getByRole("list", { name: "Storage kinds" });
+      expect(within(kinds).getAllByRole("button").map((b) => b.textContent)).toEqual(["Git worktrees10.0 GB", "Build output6.0 GB", "Caches and logs3.0 GB", "Trash1.0 GB"]);
+      expect(within(kinds).getByRole("button", { name: /Build output/ }).style.getPropertyValue("--kind")).toBe("var(--storage-3)");
     });
 
-    it("has a legend with a swatch, the kind, its size and its share", () => {
-      render(<StorageTab view={view({ items: spread })} onAsk={null} />);
-      const legend = screen.getByRole("list", { name: "Storage kinds" });
-      const entry = within(legend).getByRole("button", { name: /Build output/ });
-      expect(entry).toHaveTextContent("Build output6.0 GB30%");
-      expect(entry.querySelector(".storage-swatch")).not.toBeNull();
-      expect(within(legend).getAllByRole("button")).toHaveLength(4);
-    });
-
-    it("reads a kind out when the pointer or the keyboard is on its segment or its legend entry, and dims the others", () => {
-      render(<StorageTab view={view({ items: spread })} onAsk={null} />);
-      expect(screen.getByText(/Hover a colour/)).toBeInTheDocument();
-      fireEvent.pointerEnter(seg("build_output"));
-      expect(screen.getByText("Build output: 6.0 GB (30%)")).toBeInTheDocument();
-      expect(seg("build_output")).toHaveClass("hot");
-      expect(seg("cache")).toHaveClass("dim");
-      expect(screen.getByRole("region", { name: "Build output" })).toHaveClass("hot");
-      fireEvent.pointerLeave(document.querySelector(".storage-chart")!);
-      expect(screen.getByText(/Hover a colour/)).toBeInTheDocument();
-      expect(seg("cache")).not.toHaveClass("dim");
-      act(() => screen.getByRole("button", { name: /Caches and logs/ }).focus());
-      expect(screen.getByText("Caches and logs: 3.0 GB (15%)")).toBeInTheDocument();
-      expect(seg("cache")).toHaveClass("hot");
-      act(() => screen.getByRole("button", { name: /Caches and logs/ }).blur());
-      expect(screen.getByText(/Hover a colour/)).toBeInTheDocument();
-    });
-
-    it("goes to the kind's list when its segment or legend entry is pressed", () => {
+    it("goes to the kind's list when pressed", () => {
       const scrollIntoView = vi.fn();
       Element.prototype.scrollIntoView = scrollIntoView;
       render(<StorageTab view={view({ items: spread })} onAsk={null} />);
-      fireEvent.click(seg("cache"));
-      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(screen.getByRole("list", { name: "Storage kinds" })).getByRole("button", { name: /Caches and logs/ }));
       expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole("region", { name: "Caches and logs" }));
-      fireEvent.click(screen.getByRole("button", { name: /Trash/ }));
-      expect(scrollIntoView.mock.contexts[1]).toBe(screen.getByRole("region", { name: "Trash" }));
-      // The group stays in the list whether or not anything scrolls (jsdom has no scrollIntoView).
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-      fireEvent.click(seg("cache"));
     });
 
-    it("gives a kind that is a hair of the scan a segment you can still see, and no bar when nothing was found", () => {
-      const { unmount } = render(<StorageTab view={view({ items: [item("big", { kind: "worktree", removal: "worktree", bytes: 900 * GB }), item("t", { kind: "trash", bytes: 1_000_000 })] })} onAsk={null} />);
-      expect(parseFloat(seg("trash").style.width)).toBe(2);
-      expect(screen.getByRole("button", { name: /Trash/ })).toHaveTextContent("<1%");
-      unmount();
+    it("is not drawn when nothing was found", () => {
       render(<StorageTab view={view({ items: [] })} onAsk={null} />);
-      expect(screen.queryByRole("img", { name: /Storage by kind/ })).toBeNull();
+      expect(screen.queryByRole("list", { name: "Storage kinds" })).toBeNull();
     });
   });
 
-  describe("each item's own bar", () => {
-    const fill = (name: string) => screen.getByRole("checkbox", { name: `Delete ${name}` }).closest("li")!.querySelector(".storage-rowbar span") as HTMLElement;
+  describe("selecting rows", () => {
+    const box = (name: string) => screen.getByRole("checkbox", { name: `Delete ${name}` });
+    const rows = [item("a"), item("b"), item("blocked", { risk: "blocked", warning: "in use" }), item("c"), item("d"), item("e")];
 
-    it("is sized against the biggest item of the scan and tinted with its kind's colour", () => {
-      render(<StorageTab view={view({ items: spread })} onAsk={null} />);
-      expect(fill("app/wt-1").style.width).toBe("100%");
-      expect(fill("web/node_modules").style.width).toBe("60%");
-      expect(fill("Xcode DerivedData").style.width).toBe("30%");
-      expect(fill("Trash").style.width).toBe("10%");
-      expect(screen.getByRole("region", { name: "Build output" }).style.getPropertyValue("--kind")).toBe("var(--storage-3)");
+    it("ticks a row from anywhere on it", () => {
+      render(<StorageTab view={view({ items: rows })} onAsk={null} />);
+      fireEvent.click(within(box("b").closest("li")!).getByText("b"));
+      expect(box("b")).toBeChecked();
+      expect(box("b").closest("li")).toHaveClass("ticked");
     });
 
-    it("is hidden from a screen reader, which reads the size beside it, and is stronger on a ticked row", () => {
-      render(<StorageTab view={view({ items: spread })} onAsk={null} />);
-      const row = screen.getByRole("checkbox", { name: "Delete web/node_modules" }).closest("li")!;
-      expect(row.querySelector(".storage-rowbar")).toHaveAttribute("aria-hidden", "true");
-      expect(within(row).getByText("6.0 GB")).toBeInTheDocument();
-      expect(row).toHaveClass("ticked");
-      expect(screen.getByRole("checkbox", { name: "Delete app/wt-1" }).closest("li")).not.toHaveClass("ticked");
+    it("shift-click ticks every row from the one clicked last, skipping one that can't be deleted", () => {
+      render(<StorageTab view={view({ items: rows })} onAsk={null} />);
+      fireEvent.click(box("a"));
+      fireEvent.click(box("d"), { shiftKey: true });
+      expect(["a", "b", "c", "d"].map((n) => (box(n) as HTMLInputElement).checked)).toEqual([true, true, true, true]);
+      expect(box("blocked")).not.toBeChecked();
+      expect(box("e")).not.toBeChecked();
+      expect(screen.getByText(/4 selected/)).toBeInTheDocument();
+    });
+
+    it("shift-click on a ticked row unticks the range, upwards too", () => {
+      render(<StorageTab view={view({ items: rows.map((i) => ({ ...i, ticked: i.risk !== "blocked" })) })} onAsk={null} />);
+      fireEvent.click(box("e"));
+      fireEvent.click(box("b"), { shiftKey: true });
+      expect(["a", "b", "c", "d", "e"].map((n) => (box(n) as HTMLInputElement).checked)).toEqual([true, false, false, false, false]);
+    });
+
+    it("says shift-click selects a range until a few are selected", () => {
+      render(<StorageTab view={view({ items: rows })} onAsk={null} />);
+      expect(screen.getByText(/Shift-click selects a range/)).toBeInTheDocument();
+      fireEvent.click(box("a"));
+      fireEvent.click(box("c"), { shiftKey: true });
+      expect(screen.queryByText(/Shift-click selects a range/)).toBeNull();
     });
   });
 
-  it("totals the scan from what is not inside another item, and says what is selected and what goes to the Trash first", () => {
+  it("totals what was found from what is not inside another item, and says what is selected and what goes to the Trash first", () => {
     const items = [
       item("wt", { kind: "worktree", removal: "worktree", bytes: 10 * GB }),
       item("inner", { kind: "build_output", bytes: 4 * GB, within: "wt" }),
@@ -265,7 +234,8 @@ describe("StorageTab", () => {
       item("c", { kind: "cache", bytes: 2 * GB, ticked: true }),
     ];
     render(<StorageTab view={view({ items })} onAsk={null} />);
-    expect(screen.getByText(/Total scanned 15\.0 GB, selected to delete 5\.0 GB \(frees 2\.0 GB; 3\.0 GB goes to Trash first\)/)).toBeInTheDocument();
+    expect(screen.getByText("15.0 GB found to clear")).toBeInTheDocument();
+    expect(screen.getByText(/2 selected · frees 2\.0 GB, 3\.0 GB goes to the Trash first/)).toBeInTheDocument();
   });
 
   it("counts what Claude suggested for the title bar's dot", () => {
