@@ -70,7 +70,6 @@ function PullLine({ row, now, onAct, review = false }: { row: PullRow; now: numb
       <div className="pulls-main">
         <div className="pulls-line">
           <Title pull={p} />
-          <Comments n={p.comments} />
         </div>
         <div className="pulls-meta">
           <span>#{p.number}</span>
@@ -79,7 +78,10 @@ function PullLine({ row, now, onAct, review = false }: { row: PullRow; now: numb
           <Word state={row.state} />
         </div>
       </div>
-      {onAct && row.state.act && <ActButton act={row.state.act} onAct={onAct} />}
+      <div className="pulls-end">
+        <Comments n={p.comments} />
+        {onAct && row.state.act && <ActButton act={row.state.act} onAct={onAct} />}
+      </div>
     </li>
   );
 }
@@ -105,7 +107,6 @@ function StackLine({ row, now, onAct, name }: { row: StackRow; now: number; onAc
             <span className="pulls-count">Stack of {row.pulls.length}</span>
             <ChevronIcon up={open} />
           </button>
-          <Comments n={comments} />
         </div>
         <div className="pulls-meta">
           <span>
@@ -151,7 +152,10 @@ function StackLine({ row, now, onAct, name }: { row: StackRow; now: number; onAc
           </div>
         )}
       </div>
-      {onAct && !open && row.acts[0] && <ActButton act={row.acts[0]} onAct={onAct} />}
+      <div className="pulls-end">
+        <Comments n={comments} />
+        {onAct && !open && row.acts[0] && <ActButton act={row.acts[0]} onAct={onAct} />}
+      </div>
     </li>
   );
 }
