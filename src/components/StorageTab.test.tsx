@@ -42,7 +42,7 @@ describe("StorageTab", () => {
     const disk = screen.getByRole("region", { name: "Disk" });
     expect(disk.querySelector(".storage-hero-used")).toHaveTextContent("20.0 GB free of 500.0 GB → up to 31.0 GB after deleting");
     expect(within(disk).getByText("16.0 GB found to clear")).toBeInTheDocument();
-    expect(within(disk).getByText(/3\.0 GB more is purgeable/)).toBeInTheDocument();
+    expect(screen.getByText(/3\.0 GB more is purgeable/)).toBeInTheDocument();
     // A copy that may share its space makes the selection an upper bound.
     expect(screen.getByText(/2 selected · frees up to 11\.0 GB/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Delete 11.0 GB…" })).toBeEnabled();
@@ -87,7 +87,7 @@ describe("StorageTab", () => {
     expect(screen.getByRole("checkbox", { name: "Delete fresh" })).not.toBeChecked();
   });
 
-  it("lists items by group with what the scan ticked, Claude's reason, and a blocked one that can't be ticked", () => {
+  it("lists items by group with what the scan ticked, Claude's reason, and folds away a blocked one that can't be ticked", () => {
     const items = [
       item("wt", { kind: "worktree", removal: "worktree", name: "app/wt-1", ticked: true }),
       item("busy", { kind: "worktree", removal: "worktree", risk: "blocked", warning: "2 uncommitted changes that exist nowhere else." }),
@@ -98,7 +98,11 @@ describe("StorageTab", () => {
     expect(screen.getByRole("region", { name: "Build output" })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Delete app/wt-1" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Delete web/node_modules" })).toBeChecked();
-    expect(screen.getByText("Claude: old project, 40 days idle")).toBeInTheDocument();
+    expect(screen.getByText(/old project, 40 days idle/)).toHaveTextContent("Claude old project, 40 days idle");
+    // What can't be deleted is folded under its group, and not counted in what was found.
+    expect(screen.queryByRole("checkbox", { name: "Delete busy" })).toBeNull();
+    expect(screen.getByText("4.0 GB found to clear")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /1 can't be deleted/ }));
     expect(screen.getByRole("checkbox", { name: "Delete busy" })).toBeDisabled();
     expect(screen.getByText(/Can't be deleted: 2 uncommitted changes/)).toBeInTheDocument();
     expect(screen.getByText(/2 selected · frees 4\.0 GB/)).toBeInTheDocument();
@@ -167,7 +171,7 @@ describe("StorageTab", () => {
   });
 
   describe("the list of kinds", () => {
-    it("lists each kind found, biggest first, with its colour and size", () => {
+    it("lists each kind that can be cleared, biggest first, with its colour and size", () => {
       render(<StorageTab view={view({ items: spread })} onAsk={null} />);
       const kinds = screen.getByRole("list", { name: "Storage kinds" });
       expect(within(kinds).getAllByRole("button").map((b) => b.textContent)).toEqual(["Git worktrees10.0 GB", "Build output6.0 GB", "Caches and logs3.0 GB", "Trash1.0 GB"]);
@@ -205,8 +209,9 @@ describe("StorageTab", () => {
       fireEvent.click(box("a"));
       fireEvent.click(box("d"), { shiftKey: true });
       expect(["a", "b", "c", "d"].map((n) => (box(n) as HTMLInputElement).checked)).toEqual([true, true, true, true]);
-      expect(box("blocked")).not.toBeChecked();
       expect(box("e")).not.toBeChecked();
+      fireEvent.click(screen.getByRole("button", { name: /1 can't be deleted/ }));
+      expect(box("blocked")).not.toBeChecked();
       expect(screen.getByText(/4 selected/)).toBeInTheDocument();
     });
 
@@ -223,6 +228,75 @@ describe("StorageTab", () => {
       fireEvent.click(box("a"));
       fireEvent.click(box("c"), { shiftKey: true });
       expect(screen.queryByText(/Shift-click selects a range/)).toBeNull();
+    });
+  });
+
+  describe("a group's own tick", () => {
+    const groupBox = (title: string) => screen.getByRole("checkbox", { name: `Select everything in ${title}` }) as HTMLInputElement;
+    const items = [item("a"), item("b", { risk: "review", warning: "symbols" }), item("busy", { risk: "blocked", warning: "in use" }), item("wt", { kind: "worktree", removal: "worktree" })];
+
+    it("selects everything in the group that can be deleted, review items too, and nothing in another group", () => {
+      render(<StorageTab view={view({ items })} onAsk={null} />);
+      fireEvent.click(groupBox("Caches and logs"));
+      expect(screen.getByRole("checkbox", { name: "Delete a" })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Delete b" })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Delete wt" })).not.toBeChecked();
+      expect(groupBox("Caches and logs").checked).toBe(true);
+      expect(screen.getByText(/2 selected/)).toBeInTheDocument();
+      // Pressed again, it selects nothing in the group.
+      fireEvent.click(groupBox("Caches and logs"));
+      expect(screen.getByText(/Nothing selected/)).toBeInTheDocument();
+    });
+
+    it("shows a dash when only some of the group is selected, and then selects the rest", () => {
+      render(<StorageTab view={view({ items })} onAsk={null} />);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Delete a" }));
+      expect(groupBox("Caches and logs").indeterminate).toBe(true);
+      expect(groupBox("Caches and logs").checked).toBe(false);
+      fireEvent.click(groupBox("Caches and logs"));
+      expect(groupBox("Caches and logs").indeterminate).toBe(false);
+      expect(screen.getByRole("checkbox", { name: "Delete b" })).toBeChecked();
+    });
+
+    it("says how much of the group is selected, and can't be pressed when nothing in it can be deleted", () => {
+      render(<StorageTab view={view({ items: [...items, item("x", { kind: "download", risk: "blocked", warning: "open" })] })} onAsk={null} />);
+      const head = () => screen.getByRole("region", { name: "Caches and logs" }).querySelector(".storage-group-size")!;
+      expect(head()).toHaveTextContent(/^4\.0 GB$/);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Delete a" }));
+      expect(head()).toHaveTextContent("2.0 GB of 4.0 GB");
+      expect(groupBox("Downloads")).toBeDisabled();
+    });
+
+    it("folds its group shut and opens it again", () => {
+      render(<StorageTab view={view({ items })} onAsk={null} />);
+      const toggle = within(screen.getByRole("region", { name: "Caches and logs" })).getByRole("button", { name: /Caches and logs/ });
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByRole("checkbox", { name: "Delete a" })).toBeNull();
+      fireEvent.click(toggle);
+      expect(screen.getByRole("checkbox", { name: "Delete a" })).toBeInTheDocument();
+    });
+  });
+
+  describe("the bar of kinds", () => {
+    it("has a piece per kind, biggest first, filled as far as that kind is selected", () => {
+      render(<StorageTab view={view({ items: [...spread, item("c2", { name: "more cache", bytes: 1 * GB, ticked: true })] })} onAsk={null} />);
+      const segs = [...document.querySelectorAll<HTMLElement>(".storage-seg")];
+      expect(segs.map((s) => s.dataset.kind)).toEqual(["worktree", "build_output", "cache", "trash"]);
+      const fill = (kind: string) => (document.querySelector(`.storage-seg[data-kind="${kind}"] .storage-seg-fill`) as HTMLElement).style.width;
+      expect([fill("worktree"), fill("build_output"), fill("cache"), fill("trash")]).toEqual(["0%", "100%", "25%", "100%"]);
+    });
+
+    it("names the kind the pointer is on in place of the total, and goes to its list when pressed", () => {
+      const scrollIntoView = vi.fn();
+      Element.prototype.scrollIntoView = scrollIntoView;
+      render(<StorageTab view={view({ items: spread })} onAsk={null} />);
+      const seg = document.querySelector('.storage-seg[data-kind="build_output"]')!;
+      fireEvent.pointerEnter(seg);
+      expect(screen.getByRole("region", { name: "Disk" })).toHaveTextContent("Build output · 6.0 GB of 6.0 GB selected");
+      fireEvent.click(seg);
+      expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole("region", { name: "Build output" }));
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     });
   });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StorageItem } from "../types";
-import { diskBar, diskFigures, GROUPS, groupOf, idleText, isTicked, kindColour, layout, MIN_SEGMENT, outcomeText, rowWidth, segments, rangeOf, selection, shareText, sizeText, summaryText } from "./storage";
+import { diskBar, diskFigures, GROUPS, groupOf, groupSelected, idleText, isTicked, kindColour, layout, MIN_SEGMENT, outcomeText, rowWidth, segments, rangeOf, selection, shareText, sizeText, summaryText, tickState } from "./storage";
 
 const item = (id: string, over: Partial<StorageItem> = {}): StorageItem => ({
   id,
@@ -61,6 +61,25 @@ describe("storage", () => {
     expect([g.items.length, g.bytes]).toEqual([2, 5]);
   });
 
+  it("splits a group into what can be ticked and what can't, and totals each", () => {
+    const g = groupOf([item("a", { bytes: 5 }), item("busy", { bytes: 9, risk: "blocked" }), item("r", { bytes: 3, risk: "review" })], "cache");
+    expect([g.open.map((i) => i.id), g.blocked.map((i) => i.id), g.bytes, g.blockedBytes]).toEqual([["a", "r"], ["busy"], 8, 9]);
+  });
+
+  it("says whether all, some or none of a group is ticked, ignoring what can't be", () => {
+    const g = groupOf([item("a", { ticked: true }), item("b"), item("busy", { risk: "blocked" })], "cache");
+    expect(tickState(g, new Map())).toBe("some");
+    expect(tickState(g, new Map([["b", true]]))).toBe("all");
+    expect(tickState(g, new Map([["a", false]]))).toBe("none");
+    expect(tickState(groupOf([item("busy", { risk: "blocked" })], "cache"), new Map())).toBe("none");
+  });
+
+  it("totals what is selected of a group, counting what sits inside a ticked worktree once", () => {
+    const items = [item("w", { kind: "worktree", bytes: 10, ticked: true }), item("nm", { kind: "build_output", bytes: 4, within: "w", ticked: true }), item("nm2", { kind: "build_output", bytes: 3, ticked: true })];
+    expect(groupSelected(groupOf(items, "build_output"), items, new Map())).toBe(3);
+    expect(groupSelected(groupOf(items, "worktree"), items, new Map())).toBe(10);
+  });
+
   it("says how long ago something changed", () => {
     expect([idleText(null), idleText(0), idleText(1), idleText(12), idleText(90), idleText(900)]).toEqual([null, "changed today", "idle 1 day", "idle 12 days", "idle 3 months", "idle 2 years"]);
   });
@@ -85,7 +104,7 @@ const GB = 1_000_000_000;
 const KINDS = GROUPS.map((g) => g.kind);
 
 describe("the stacked bar's segments", () => {
-  it("has one segment per kind with something in it, in the list's order, and counts what is inside another item once", () => {
+  it("has one segment per kind with something to clear, biggest first, and counts what is inside another item once", () => {
     const items = [
       item("c", { kind: "cache", bytes: 3 * GB }),
       item("w", { kind: "worktree", bytes: 5 * GB }),
@@ -97,6 +116,12 @@ describe("the stacked bar's segments", () => {
     expect(parts.map((p) => p.bytes)).toEqual([5 * GB, 3 * GB, 2 * GB]);
     expect(parts.map((p) => p.share)).toEqual([50, 30, 20]);
     expect(parts.map((p) => p.title)).toEqual(["Git worktrees", "Caches and logs", "Trash"]);
+  });
+
+  it("orders by size, leaves out what can't be deleted, and carries what of each kind is selected", () => {
+    const items = [item("t", { kind: "trash", bytes: 2 * GB }), item("c", { kind: "cache", bytes: 3 * GB, ticked: true }), item("busy", { kind: "download", bytes: 50 * GB, risk: "blocked" })];
+    const parts = segments(items, new Map([["t", true]]));
+    expect(parts.map((p) => [p.kind, p.bytes, p.selected])).toEqual([["cache", 3 * GB, 3 * GB], ["trash", 2 * GB, 2 * GB]]);
   });
 
   it("is empty when nothing was found", () => {

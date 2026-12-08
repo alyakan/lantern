@@ -61,10 +61,40 @@ export function selection(items: StorageItem[], touched: ReadonlyMap<string, boo
   return sel;
 }
 
-/** The items of one kind, with their total (inside-another-item ones left out of it). */
-export function groupOf(items: StorageItem[], kind: StorageKind): { items: StorageItem[]; bytes: number } {
+export interface Group {
+  /** Every item of the kind, as the scan listed them. */
+  items: StorageItem[];
+  /** The ones that can be ticked. */
+  open: StorageItem[];
+  /** The ones that can't be deleted (unsaved work, in use): folded away under the list. */
+  blocked: StorageItem[];
+  /** What can be cleared: the open items' total, inside-another-item ones left out. */
+  bytes: number;
+  /** What the blocked items hold, likewise. */
+  blockedBytes: number;
+}
+
+const sum = (items: StorageItem[]) => items.filter((i) => !i.within).reduce((n, i) => n + i.bytes, 0);
+
+/** The items of one kind, split into what can be ticked and what can't, with their totals. */
+export function groupOf(items: StorageItem[], kind: StorageKind): Group {
   const own = items.filter((i) => i.kind === kind);
-  return { items: own, bytes: own.filter((i) => !i.within).reduce((n, i) => n + i.bytes, 0) };
+  const open = own.filter((i) => i.risk !== "blocked");
+  const blocked = own.filter((i) => i.risk === "blocked");
+  return { items: own, open, blocked, bytes: sum(open), blockedBytes: sum(blocked) };
+}
+
+/** A group's own tick: all of what can be ticked is, some of it is, or none is. A group with nothing to tick is "none". */
+export function tickState(group: Group, touched: ReadonlyMap<string, boolean>): "all" | "some" | "none" {
+  const on = group.open.filter((i) => isTicked(i, touched)).length;
+  return on === 0 ? "none" : on === group.open.length ? "all" : "some";
+}
+
+/** What is selected of a group: its ticked items, counting one inside a ticked worktree or project once, never more than the group holds. */
+export function groupSelected(group: Group, items: StorageItem[], touched: ReadonlyMap<string, boolean>): number {
+  const holders = new Set(items.filter((i) => isTicked(i, touched)).map((i) => i.id));
+  const n = group.open.filter((i) => isTicked(i, touched) && !(i.within && holders.has(i.within))).reduce((t, i) => t + i.bytes, 0);
+  return Math.min(n, group.bytes);
 }
 
 /** "3 days", "today": how long ago something changed. */
@@ -111,6 +141,8 @@ export interface Segment {
   kind: StorageKind;
   title: string;
   bytes: number;
+  /** What of it is selected to delete. */
+  selected: number;
   /** Whole percent of the total, the ones shown; they add up to exactly 100. */
   share: number;
   /** How wide its piece of the bar is drawn, in percent: its share, but at least MIN_SEGMENT, the rest narrowed to make room. */
@@ -141,9 +173,15 @@ export function layout(sizes: number[]): { share: number; width: number }[] {
   return sizes.map((_, i) => ({ share: share[i], width: widths[i] }));
 }
 
-/** What each kind is of the scan, for the stacked bar and its legend: kinds with something in them, in GROUPS' order. */
-export function segments(items: StorageItem[]): Segment[] {
-  const kinds = GROUPS.map(({ kind, title }) => ({ kind, title, bytes: groupOf(items, kind).bytes })).filter((k) => k.bytes > 0);
+/** What each kind is of what can be cleared, for the stacked bar and its legend: kinds with something to clear, biggest first, each
+ * with what of it is selected. */
+export function segments(items: StorageItem[], touched: ReadonlyMap<string, boolean> = new Map()): Segment[] {
+  const kinds = GROUPS.map(({ kind, title }) => {
+    const g = groupOf(items, kind);
+    return { kind, title, bytes: g.bytes, selected: groupSelected(g, items, touched) };
+  })
+    .filter((k) => k.bytes > 0)
+    .sort((a, b) => b.bytes - a.bytes);
   const laid = layout(kinds.map((k) => k.bytes));
   return kinds.map((k, i) => ({ ...k, ...laid[i] }));
 }

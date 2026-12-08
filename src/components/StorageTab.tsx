@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api";
-import { diskBar, diskFigures, GROUPS, groupOf, idleText, isTicked, kindColour, outcomeText, rangeOf, selection, sizeText, summaryText, type DiskFigures } from "../lib/storage";
+import { diskFigures, GROUPS, groupOf, groupSelected, idleText, isTicked, kindColour, outcomeText, rangeOf, rowWidth, segments, selection, sizeText, summaryText, tickState, type DiskFigures, type Group, type Segment } from "../lib/storage";
 import { relativeTime } from "../lib/time";
 import type { StorageItem, StorageKind, StorageView } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { ChevronIcon } from "./icons";
 import { TabEmpty } from "./TabEmpty";
 
 /** The Storage panel's data: loaded when the app opens and again whenever the backend says the scan moved on. */
@@ -64,16 +65,33 @@ interface Props {
 export function StorageTab({ view, onAsk, busy = false }: Props) {
   // What the user ticked or unticked, by item id: it beats what the scan or Claude ticked, and outlives a rescan.
   const [touched, setTouched] = useState<Map<string, boolean>>(new Map());
+  // Groups showing all their rows (past SHOWN), groups folded shut, and groups whose blocked rows are unfolded.
   const [open, setOpen] = useState<Set<StorageKind>>(new Set());
+  const [folded, setFolded] = useState<Set<StorageKind>>(new Set());
+  const [showBlocked, setShowBlocked] = useState<Set<StorageKind>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [result, setResult] = useState<ReturnType<typeof outcomeText> | null>(null);
+  // The kind the pointer is on in the bar or the legend (the readout names it), and the one whose list is at the top of the scroll.
+  const [hot, setHot] = useState<StorageKind | null>(null);
+  const [current, setCurrent] = useState<StorageKind | null>(null);
   // The row clicked last: a shift-click selects from it to the row clicked.
   const anchor = useRef<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
   const items = useMemo(() => view?.items ?? [], [view]);
   const sel = useMemo(() => selection(items, touched), [items, touched]);
-  const total = useMemo(() => GROUPS.reduce((n, g) => n + groupOf(items, g.kind).bytes, 0), [items]);
+  const parts = useMemo(() => segments(items, touched), [items, touched]);
+  const biggest = useMemo(() => Math.max(0, ...items.map((i) => i.bytes)), [items]);
+  // The groups with anything in them, biggest first (what can be cleared), so the bar, its legend and the lists read in one order.
+  const groups = useMemo(
+    () =>
+      GROUPS.map((g) => ({ ...g, group: groupOf(items, g.kind) }))
+        .filter((g) => g.group.items.length > 0)
+        .sort((a, b) => b.group.bytes - a.group.bytes || b.group.blockedBytes - a.group.blockedBytes),
+    [items],
+  );
+  const total = useMemo(() => groups.reduce((n, g) => n + g.group.bytes, 0), [groups]);
   const live = useLiveDisk();
   const disk = useMemo(() => (view ? diskFigures({ total_bytes: live?.total ?? view.total_bytes, free_bytes: live?.free ?? view.free_bytes, purgeable_bytes: view.purgeable_bytes }, sel) : null), [view, sel, live]);
   const working = deleting || !!view?.deleting;
@@ -83,20 +101,43 @@ export function StorageTab({ view, onAsk, busy = false }: Props) {
     return items.filter((i) => ticked.has(i.id) && (i.risk === "review" || (i.suggestion !== null && !i.ticked)));
   }, [items, sel]);
 
+  // The sticky summary's height, so each group's header sticks just under it and a jump lands its group below it.
+  useLayoutEffect(() => {
+    const el = top.current;
+    const scroller = body.current;
+    if (!el || !scroller || typeof ResizeObserver === "undefined") return;
+    const fit = () => scroller.style.setProperty("--storage-top", `${el.offsetHeight}px`);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   if (!view) return <TabEmpty title="Storage">Looking at the disk…</TabEmpty>;
-  const goTo = (kind: StorageKind) => body.current?.querySelector(`section.storage-group[data-kind="${kind}"]`)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  const goTo = (kind: StorageKind) => {
+    setFolded((f) => new Set([...f].filter((k) => k !== kind)));
+    setCurrent(kind);
+    body.current?.querySelector(`section.storage-group[data-kind="${kind}"]`)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  };
+  // Which group's list is at the top of the scroll, under the summary: its colour is marked in the legend.
+  const spy = () => {
+    const scroller = body.current;
+    if (!scroller) return;
+    const line = scroller.getBoundingClientRect().top + (top.current?.offsetHeight ?? 0) + 8;
+    let at: StorageKind | null = null;
+    scroller.querySelectorAll<HTMLElement>("section.storage-group").forEach((s) => {
+      if (s.getBoundingClientRect().top <= line) at = s.dataset.kind as StorageKind;
+    });
+    setCurrent(at);
+  };
 
   const set = (ids: string[], on: boolean) => setTouched((t) => new Map([...t, ...ids.map((id) => [id, on] as const)]));
-  // The rows in the order drawn, for a shift-click's range; a blocked row in the range stays as it is.
-  const drawn = GROUPS.flatMap(({ kind }) => {
-    const g = groupOf(items, kind).items;
-    return open.has(kind) ? g : g.slice(0, SHOWN);
-  });
-  const blockedIds = new Set(items.filter((i) => i.risk === "blocked").map((i) => i.id));
+  const flip = (setter: typeof setOpen, kind: StorageKind) => setter((s) => (s.has(kind) ? new Set([...s].filter((k) => k !== kind)) : new Set([...s, kind])));
+  // The rows in the order drawn, for a shift-click's range: blocked rows can't be ticked, so they never count.
+  const drawn = groups.flatMap(({ kind, group }) => (folded.has(kind) ? [] : open.has(kind) ? group.open : group.open.slice(0, SHOWN)));
   const toggle = (item: StorageItem, range: boolean) => {
     const on = !isTicked(item, touched);
-    const ids = range ? rangeOf(drawn.map((i) => i.id), anchor.current, item.id) : [item.id];
-    set(ids.filter((id) => !blockedIds.has(id)), on);
+    set(range ? rangeOf(drawn.map((i) => i.id), anchor.current, item.id) : [item.id], on);
     anchor.current = item.id;
   };
   const scan = () => {
@@ -138,6 +179,7 @@ export function StorageTab({ view, onAsk, busy = false }: Props) {
     );
   }
 
+  const purgeable = view.purgeable_bytes !== null && disk && disk.purgeable > 0 ? disk.purgeable : 0;
   return (
     <>
       <div className="review-bar storage-bar">
@@ -168,11 +210,15 @@ export function StorageTab({ view, onAsk, busy = false }: Props) {
           </button>
         )}
       </div>
-      {/* One scroll for everything between the bars at the top and bottom, so the list keeps its room at the panel's usual size. */}
-      <div className="storage-body" ref={body}>
-        {disk ? <DiskSummary f={disk} found={total} purgeableKnown={view.purgeable_bytes !== null} /> : <div className="storage-notes">Free space unknown.</div>}
-        {(view.snapshots > 0 || view.notes.length > 0) && (
+      {/* One scroll for everything between the bars at the top and bottom; the disk and its colours stay at the top of it. */}
+      <div className="storage-body storage-disk" ref={body} onScroll={spy}>
+        <div className="storage-top" ref={top}>
+          {disk ? <DiskSummary f={disk} found={total} readout={parts.find((p) => p.kind === hot) ?? null} /> : <div className="storage-hero-head">Free space unknown.</div>}
+          {parts.length > 0 && <KindBar parts={parts} hot={hot} current={current} onHot={setHot} onPick={goTo} />}
+        </div>
+        {(view.snapshots > 0 || view.notes.length > 0 || purgeable > 0) && (
           <div className="storage-notes">
+            {purgeable > 0 && <p>{sizeText(purgeable)} more is purgeable: macOS frees it by itself when it needs the room.</p>}
             {view.snapshots > 0 && <p>{view.snapshots === 1 ? "A local Time Machine snapshot exists" : `${view.snapshots} local Time Machine snapshots exist`}: macOS keeps what they hold until it needs the room, so free space can lag behind what you delete.</p>}
             {view.notes.map((n) => (
               <p key={n}>{n}</p>
@@ -189,45 +235,57 @@ export function StorageTab({ view, onAsk, busy = false }: Props) {
             ))}
           </div>
         )}
-        {items.length > 0 && <Jump items={items} onPick={goTo} />}
         {items.length === 0 && !view.scanning && <div className="tests-note storage-empty">Nothing to clear was found.</div>}
-        {GROUPS.map(({ kind, title, hint }) => {
-          const g = groupOf(items, kind);
-          if (g.items.length === 0) return null;
+        {groups.map(({ kind, title, hint, group }) => {
+          const shut = folded.has(kind);
           const all = open.has(kind);
-          const rows = all ? g.items : g.items.slice(0, SHOWN);
-          const safe = g.items.filter((i) => i.risk === "safe").map((i) => i.id);
-          const anyTicked = g.items.some((i) => isTicked(i, touched));
+          const rows = all ? group.open : group.open.slice(0, SHOWN);
           return (
-            <section key={kind} className="storage-group" aria-label={title} data-kind={kind} style={{ "--kind": kindColour(kind) } as CSSProperties}>
-              <header className="storage-group-head">
-                <span className="storage-swatch" aria-hidden />
-                <span className="storage-group-title" title={hint}>
-                  {title}
-                </span>
-                <span className="storage-group-size">{sizeText(g.bytes)}</span>
-                <div className="spacer" />
-                {anyTicked ? (
-                  <button className="ghost" disabled={working} onClick={() => set(g.items.map((i) => i.id), false)} title={`Select nothing in ${title}`}>
-                    Clear
-                  </button>
-                ) : (
-                  safe.length > 0 && (
-                    <button className="ghost" disabled={working} onClick={() => set(safe, true)} title={`Select every safe item in ${title}`}>
-                      Select safe
+            <section key={kind} className={`storage-group${hot === kind ? " hot" : ""}`} aria-label={title} data-kind={kind} style={{ "--kind": kindColour(kind) } as CSSProperties}>
+              <GroupHead
+                title={title}
+                hint={hint}
+                group={group}
+                state={tickState(group, touched)}
+                selected={groupSelected(group, items, touched)}
+                shut={shut}
+                disabled={working}
+                onTick={(on) => set(group.open.map((i) => i.id), on)}
+                onFold={() => flip(setFolded, kind)}
+              />
+              {!shut && (
+                <>
+                  {rows.length > 0 && (
+                    <ul className="storage-list" aria-label={`${title}: shift-click to select a range`}>
+                      {rows.map((item) => (
+                        <Row key={item.id} item={item} biggest={biggest} ticked={isTicked(item, touched)} disabled={working} onToggle={(range) => toggle(item, range)} />
+                      ))}
+                    </ul>
+                  )}
+                  {group.open.length > SHOWN && (
+                    <button className="ghost storage-more" onClick={() => flip(setOpen, kind)}>
+                      {all ? "Show fewer" : `Show all ${group.open.length}`}
                     </button>
-                  )
-                )}
-              </header>
-              <ul className="storage-list" aria-label={`${title}: shift-click to select a range`}>
-                {rows.map((item) => (
-                  <Row key={item.id} item={item} ticked={isTicked(item, touched)} disabled={working} onToggle={(range) => toggle(item, range)} />
-                ))}
-              </ul>
-              {g.items.length > SHOWN && (
-                <button className="ghost storage-more" onClick={() => setOpen((o) => new Set(all ? [...o].filter((k) => k !== kind) : [...o, kind]))}>
-                  {all ? "Show fewer" : `Show all ${g.items.length}`}
-                </button>
+                  )}
+                  {group.blocked.length > 0 && (
+                    <div className="storage-blocked">
+                      <button className="storage-blocked-toggle" aria-expanded={showBlocked.has(kind)} onClick={() => flip(setShowBlocked, kind)}>
+                        <span className="storage-chevron" aria-hidden>
+                          <ChevronIcon />
+                        </span>
+                        {group.blocked.length} can't be deleted
+                        <span className="storage-blocked-size">{sizeText(group.blockedBytes)}</span>
+                      </button>
+                      {showBlocked.has(kind) && (
+                        <ul className="storage-list" aria-label={`${title} that can't be deleted`}>
+                          {group.blocked.map((item) => (
+                            <Row key={item.id} item={item} biggest={biggest} ticked={false} disabled onToggle={() => {}} />
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </section>
           );
@@ -269,62 +327,117 @@ export function StorageTab({ view, onAsk, busy = false }: Props) {
   );
 }
 
-/** The disk in one line and one bar: what is free now, what deleting the selection frees and what is free after; the bar shows what
- * stays, what is selected, what macOS can purge and what is free. What goes to the Trash frees nothing yet, so it isn't counted. */
-function DiskSummary({ f, found, purgeableKnown }: { f: DiskFigures; found: number; purgeableKnown: boolean }) {
-  const bar = diskBar(f);
+/** The disk in one line: what is free now and what is free once the selection is deleted, and on the right what the scan found to
+ * clear, or the kind the pointer is on. What goes to the Trash frees nothing yet, so it isn't counted. */
+function DiskSummary({ f, found, readout }: { f: DiskFigures; found: number; readout: Segment | null }) {
   const upTo = f.upTo && f.frees > 0 ? "up to " : "";
-  const pieces: { tone: string; width: number; label: string }[] = [
-    { tone: "stays", width: bar.stays, label: `Used and staying: ${sizeText((bar.stays / 100) * f.total)}` },
-    { tone: "selected", width: bar.selected, label: `Freed by deleting what is selected: ${upTo}${sizeText(f.frees)}` },
-    { tone: "purgeable", width: bar.purgeable, label: `Purgeable: ${sizeText(f.purgeable)}` },
-    { tone: "free", width: bar.free, label: `Free: ${sizeText(f.free)}` },
-  ];
   return (
     <section className="storage-hero" aria-label="Disk">
-      <div className="storage-hero-head">
-        <span className="storage-hero-used">
-          <strong>{sizeText(f.free)}</strong> free of {sizeText(f.total)}
-          {f.frees > 0 && (
-            <>
-              {" "}
-              → <strong className="storage-hero-after">{`${upTo}${sizeText(f.freeAfter)}`}</strong> after deleting
-            </>
-          )}
-        </span>
-        <span className="storage-hero-found">{sizeText(found)} found to clear</span>
-      </div>
-      <div className="storage-meter" role="img" aria-label={pieces.map((p) => p.label).join(". ")}>
-        {pieces.map((p) => p.width > 0 && <span key={p.tone} className={`storage-meter-${p.tone}`} style={{ width: `${p.width}%` }} title={p.label} />)}
-      </div>
-      {purgeableKnown && f.purgeable > 0 && <p className="storage-hero-note">{sizeText(f.purgeable)} more is purgeable: macOS frees it by itself when it needs the room.</p>}
+      <span className="storage-hero-used">
+        <strong>{sizeText(f.free)}</strong> free of {sizeText(f.total)}
+        {f.frees > 0 && (
+          <>
+            {" "}
+            → <strong className="storage-hero-after">{`${upTo}${sizeText(f.freeAfter)}`}</strong> after deleting
+          </>
+        )}
+      </span>
+      <span className="storage-hero-found" aria-live="polite">
+        {readout ? (
+          <>
+            <span className="storage-swatch" style={{ "--kind": kindColour(readout.kind) } as CSSProperties} aria-hidden />
+            {readout.title} · {readout.selected > 0 ? `${sizeText(readout.selected)} of ${sizeText(readout.bytes)} selected` : sizeText(readout.bytes)}
+          </>
+        ) : (
+          `${sizeText(found)} found to clear`
+        )}
+      </span>
     </section>
   );
 }
 
-/** The groups the scan found, biggest first, each a button that goes to its list. */
-function Jump({ items, onPick }: { items: StorageItem[]; onPick: (kind: StorageKind) => void }) {
-  const groups = GROUPS.map((g) => ({ ...g, bytes: groupOf(items, g.kind).bytes, count: groupOf(items, g.kind).items.length }))
-    .filter((g) => g.count > 0)
-    .sort((a, b) => b.bytes - a.bytes);
+/** What can be cleared as one bar split by kind, biggest first: the selected part of each kind is solid, the rest a wash of its colour.
+ * Under it, the kinds as chips. A colour or a chip goes to its list; the chip of the list at the top of the scroll is marked. */
+function KindBar({ parts, hot, current, onHot, onPick }: { parts: Segment[]; hot: StorageKind | null; current: StorageKind | null; onHot: (k: StorageKind | null) => void; onPick: (k: StorageKind) => void }) {
+  const text = (p: Segment) => `${p.title}: ${sizeText(p.bytes)}${p.selected > 0 ? `, ${sizeText(p.selected)} selected` : ""}`;
   return (
-    <ul className="storage-jump" aria-label="Storage kinds">
-      {groups.map((g) => (
-        <li key={g.kind}>
-          <button className="storage-jump-item" style={{ "--kind": kindColour(g.kind) } as CSSProperties} title={`Go to ${g.title}`} onClick={() => onPick(g.kind)}>
-            <span className="storage-swatch" aria-hidden />
-            <span className="storage-legend-name">{g.title}</span>
-            <span className="storage-legend-size">{sizeText(g.bytes)}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <div className="storage-kinds" onPointerLeave={() => onHot(null)}>
+      <div className="storage-stack" role="img" aria-label={`What can be cleared, by kind. ${parts.map(text).join(". ")}`}>
+        {parts.map((p) => (
+          <div
+            key={p.kind}
+            className={`storage-seg${hot === p.kind ? " hot" : ""}${hot && hot !== p.kind ? " dim" : ""}`}
+            data-kind={p.kind}
+            style={{ width: `${p.width}%`, "--kind": kindColour(p.kind) } as CSSProperties}
+            title={text(p)}
+            onPointerEnter={() => onHot(p.kind)}
+            onClick={() => onPick(p.kind)}
+          >
+            <span className="storage-seg-fill" style={{ width: `${p.bytes > 0 ? (p.selected / p.bytes) * 100 : 0}%` }} />
+          </div>
+        ))}
+      </div>
+      <ul className="storage-jump" aria-label="Storage kinds">
+        {parts.map((p) => (
+          <li key={p.kind}>
+            <button
+              className={`storage-jump-item${current === p.kind ? " current" : ""}${hot && hot !== p.kind ? " dim" : ""}`}
+              style={{ "--kind": kindColour(p.kind) } as CSSProperties}
+              title={`Go to ${p.title}`}
+              aria-current={current === p.kind ? "location" : undefined}
+              onPointerEnter={() => onHot(p.kind)}
+              onFocus={() => onHot(p.kind)}
+              onBlur={() => onHot(null)}
+              onClick={() => onPick(p.kind)}
+            >
+              <span className="storage-swatch" aria-hidden />
+              <span className="storage-legend-name">{p.title}</span>
+              <span className="storage-legend-size">{sizeText(p.bytes)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
-/** One line per item: tick, name, size, and under it what it is in a few words. A warning or Claude's reason gets its own line. The whole
- * row ticks, and a shift-click ticks (or unticks) every row from the one clicked last. */
-function Row({ item, ticked, disabled, onToggle }: { item: StorageItem; ticked: boolean; disabled: boolean; onToggle: (range: boolean) => void }) {
+/** A group's header: one tick for everything in it that can be deleted (a dash when only some is), its name, how much is selected of
+ * what it holds, and a chevron that folds it. It sticks under the summary while its list scrolls. */
+function GroupHead({ title, hint, group, state, selected, shut, disabled, onTick, onFold }: { title: string; hint: string; group: Group; state: "all" | "some" | "none"; selected: number; shut: boolean; disabled: boolean; onTick: (on: boolean) => void; onFold: () => void }) {
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (box.current) box.current.indeterminate = state === "some";
+  }, [state]);
+  const none = group.open.length === 0;
+  return (
+    <header className="storage-group-head">
+      <span className="storage-check">
+        <input ref={box} type="checkbox" checked={state === "all"} disabled={disabled || none} aria-label={`Select everything in ${title}`} title={none ? "Nothing here can be deleted" : state === "all" ? `Select nothing in ${title}` : `Select everything in ${title} that can be deleted`} onChange={() => onTick(state !== "all")} />
+      </span>
+      <button className="storage-group-toggle" aria-expanded={!shut} title={hint} onClick={onFold}>
+        <span className={`storage-chevron${shut ? " shut" : ""}`} aria-hidden>
+          <ChevronIcon />
+        </span>
+        <span className="storage-swatch" aria-hidden />
+        <span className="storage-group-title">{title}</span>
+        <span className="storage-group-count">{group.open.length}</span>
+      </button>
+      <span className="storage-group-size">
+        {selected > 0 ? (
+          <>
+            <strong>{sizeText(selected)}</strong> of {sizeText(group.bytes)}
+          </>
+        ) : (
+          sizeText(group.bytes)
+        )}
+      </span>
+    </header>
+  );
+}
+
+/** One item: tick, its name with what it is under it, a bar of its size against the biggest item of the scan, and its size. A warning
+ * or Claude's reason gets its own line. The whole row ticks, and a shift-click ticks (or unticks) every row from the one clicked last. */
+function Row({ item, biggest, ticked, disabled, onToggle }: { item: StorageItem; biggest: number; ticked: boolean; disabled: boolean; onToggle: (range: boolean) => void }) {
   const blocked = item.risk === "blocked";
   const idle = idleText(item.idle_days);
   const about = [item.note, idle, item.removal === "trash" ? "goes to the Trash" : null, item.within ? "inside another item" : null].filter(Boolean).join(" · ");
@@ -339,16 +452,22 @@ function Row({ item, ticked, disabled, onToggle }: { item: StorageItem; ticked: 
         <input type="checkbox" checked={ticked} disabled={blocked || disabled} aria-label={`Delete ${item.name}`} readOnly />
       </span>
       <div className="storage-main">
-        <div className="storage-line">
-          <span className="storage-name" title={item.path}>
-            {item.name}
-          </span>
-          <span className="storage-size">{sizeText(item.bytes)}</span>
-        </div>
+        <span className="storage-name" title={item.path}>
+          {item.name}
+        </span>
         {about && <div className="storage-meta">{about}</div>}
         {item.warning && <div className={`storage-warn risk-${item.risk}`}>{blocked ? `Can't be deleted: ${item.warning}` : item.warning}</div>}
-        {item.suggestion && <div className="storage-claude">Claude: {item.suggestion}</div>}
+        {item.suggestion && (
+          <div className="storage-claude">
+            <span className="storage-claude-tag">Claude</span> {item.suggestion}
+          </div>
+        )}
       </div>
+      {/* Its size against the biggest item of the scan; the number beside it is its text alternative. */}
+      <div className="storage-rowbar" aria-hidden>
+        <span style={{ width: `${rowWidth(item.bytes, biggest)}%` }} />
+      </div>
+      <span className="storage-size">{sizeText(item.bytes)}</span>
     </li>
   );
 }
