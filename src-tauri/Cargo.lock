@@ -2429,7 +2429,7 @@ dependencies = [
 
 [[package]]
 name = "lantern"
-version = "0.1.152"
+version = "0.1.153"
 dependencies = [
  "base64 0.22.1",
  "boringtun",
