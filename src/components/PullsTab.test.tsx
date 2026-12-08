@@ -6,7 +6,7 @@ import { PullsTab } from "./PullsTab";
 const NOW = Date.parse("2026-12-08T12:00:00Z");
 
 function pr(number: number, over: Partial<PullInfo> = {}): PullInfo {
-  return { number, title: `API-1: Pull ${number}`, url: `https://github.com/o/r/pull/${number}`, author: "ada", branch: `feat/${number}`, base: "main", draft: false, updated_at: "2026-12-08T06:00:00Z", checks: "pass", review: null, mergeable: "MERGEABLE", merge_state: "BLOCKED", comments: 3, review_asked: false, threads_open: 0, threads_waiting: 0, behind: 0, ...over };
+  return { number, title: `API-1: Pull ${number}`, url: `https://github.com/o/r/pull/${number}`, author: "ada", branch: `feat/${number}`, base: "main", fork: false, draft: false, updated_at: "2026-12-08T06:00:00Z", checks: "pass", review: null, mergeable: "MERGEABLE", merge_state: "BLOCKED", comments: 3, review_asked: false, threads_open: 0, threads_waiting: 0, behind: 0, ...over };
 }
 
 const data = (pulls: PullInfo[], over: Partial<ProjectPulls> = {}): ProjectPulls => ({ github: "o/r", gh: "ready", error: null, viewer: "ada", default_branch: "main", pulls, checkouts: [], ...over });

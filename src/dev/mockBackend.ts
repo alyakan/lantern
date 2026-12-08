@@ -2480,7 +2480,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           // you), two of your own besides, one quiet for months, and reviews asked of you. You are "ada". ?pulls=none: none open.
           const folder = String(a.folder ?? "");
           const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
-          const pr = (number: number, title: string, branch: string, base: string, more: Record<string, unknown> = {}) => ({ number, title, url: `https://github.com/acme/api/pull/${number}`, author: "ada", branch, base, draft: false, updated_at: ago(3), checks: "pass", review: null, mergeable: "MERGEABLE", merge_state: "BLOCKED", comments: 2, review_asked: false, threads_open: 0, threads_waiting: 0, behind: 0, ...more });
+          const pr = (number: number, title: string, branch: string, base: string, more: Record<string, unknown> = {}) => ({ number, title, url: `https://github.com/acme/api/pull/${number}`, author: "ada", branch, base, fork: false, draft: false, updated_at: ago(3), checks: "pass", review: null, mergeable: "MERGEABLE", merge_state: "BLOCKED", comments: 2, review_asked: false, threads_open: 0, threads_waiting: 0, behind: 0, ...more });
           const none = new URLSearchParams(location.search).get("pulls") === "none";
           return {
             github: "acme/api",

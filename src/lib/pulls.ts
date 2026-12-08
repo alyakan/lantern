@@ -142,8 +142,9 @@ export function stackTitle(pulls: PullInfo[]): string {
  * (one may have two above it); bottom first, then by how high each sits. One on its own is a group of one.
  */
 export function stacksOf(pulls: PullInfo[]): PullInfo[][] {
-  const byBranch = new Map(pulls.map((p) => [p.branch, p]));
-  const parent = (p: PullInfo) => (p.base !== p.branch ? byBranch.get(p.base) : undefined);
+  // Only branches in this repository stack: a fork's branch can be named like one here, so a fork's pull request stands alone.
+  const byBranch = new Map(pulls.filter((p) => !p.fork).map((p) => [p.branch, p]));
+  const parent = (p: PullInfo) => (!p.fork && p.base !== p.branch ? byBranch.get(p.base) : undefined);
   const rootOf = (p: PullInfo) => {
     const seen = new Set<number>();
     let at = p;

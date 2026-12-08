@@ -31,7 +31,7 @@ const PULLS_QUERY: &str = r#"query($owner: String!, $name: String!) {
       nodes {
         number title url isDraft updatedAt
         author { login }
-        headRefName baseRefName
+        headRefName baseRefName isCrossRepository
         mergeable mergeStateStatus reviewDecision
         totalCommentsCount
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
@@ -51,6 +51,8 @@ pub struct Pull {
     pub author: String,
     pub branch: String,
     pub base: String,
+    /// Its branch is in a fork, not this repository: it never joins a stack (a fork's branch can share a name with one here).
+    pub fork: bool,
     pub draft: bool,
     /// ISO 8601, as GitHub has it.
     pub updated_at: String,
@@ -170,6 +172,7 @@ fn parse_pulls(json: &[u8]) -> Result<Parsed, String> {
                 author,
                 branch: p["headRefName"].as_str().unwrap_or("").to_string(),
                 base: p["baseRefName"].as_str().unwrap_or("").to_string(),
+                fork: p["isCrossRepository"].as_bool().unwrap_or(false),
                 draft: p["isDraft"].as_bool().unwrap_or(false),
                 updated_at: p["updatedAt"].as_str().unwrap_or("").to_string(),
                 checks: checks_of(p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str()),
@@ -194,7 +197,7 @@ pub fn safe_ref(s: &str) -> bool {
 
 /// The pull requests whose distance from their base is asked: yours, with branch names safe to ask about, at most `COMPARE_MAX`.
 fn to_compare(pulls: &[Pull], viewer: &str) -> Vec<usize> {
-    pulls.iter().enumerate().filter(|(_, p)| same(&p.author, viewer) && safe_ref(&p.base) && safe_ref(&p.branch)).map(|(i, _)| i).take(COMPARE_MAX).collect()
+    pulls.iter().enumerate().filter(|(_, p)| !p.fork && same(&p.author, viewer) && safe_ref(&p.base) && safe_ref(&p.branch)).map(|(i, _)| i).take(COMPARE_MAX).collect()
 }
 
 /// The compare query for `picked` pull requests: one aliased `ref(…){compare(…)}` per pull request, the branch names as variables.
@@ -346,9 +349,9 @@ mod tests {
     #[test]
     fn asks_how_far_behind_only_your_pull_requests_with_safe_branch_names() {
         let p = |author: &str, base: &str, branch: &str| Pull {
-            number: 1, title: String::new(), url: String::new(), author: author.into(), branch: branch.into(), base: base.into(), draft: false, updated_at: String::new(), checks: "none", review: None, mergeable: None, merge_state: None, comments: 0, review_asked: false, threads_open: 0, threads_waiting: 0, behind: None,
+            number: 1, title: String::new(), url: String::new(), author: author.into(), branch: branch.into(), base: base.into(), fork: branch == "fork", draft: false, updated_at: String::new(), checks: "none", review: None, mergeable: None, merge_state: None, comments: 0, review_asked: false, threads_open: 0, threads_waiting: 0, behind: None,
         };
-        let pulls = [p("aly", "main", "feat/a"), p("bob", "main", "feat/x"), p("aly", "feat/a", "feat/b"), p("aly", "main", "-oops"), p("ALY", "feat/b", "x..y")];
+        let pulls = [p("aly", "main", "feat/a"), p("bob", "main", "feat/x"), p("aly", "feat/a", "feat/b"), p("aly", "main", "-oops"), p("ALY", "feat/b", "x..y"), p("aly", "main", "fork")];
         assert_eq!(to_compare(&pulls, "aly"), vec![0, 2]);
         let q = compare_query(2);
         assert!(q.contains("$b1: String!, $h1: String!"));

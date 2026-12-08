@@ -3150,20 +3150,6 @@ export default function App() {
       unlistenRefresh.then((f) => f?.());
     };
   }, []);
-  // A message goes to a chat as if typed there: now when the chat is free, queued behind its turn when it's working.
-  const deliver = (slot: string, text: string): { queued: boolean } | string => {
-    const s = chats.slots[slot];
-    if (!s) return "That chat is closed.";
-    if (s.status === "idle") {
-      sendIn(slot, text);
-      return { queued: false };
-    }
-    if (s.status === "running") {
-      to(slot)({ type: "queue_set", items: [...s.queued, text] });
-      return { queued: true };
-    }
-    return s.status === "asleep" ? "That chat is asleep. Open it to wake it, then send it again." : s.status === "starting" ? "That chat is still starting. Send it again in a moment." : "That chat isn't running.";
-  };
   // The Pull requests tab's buttons: the step goes to a chat working on its branch (an idle one, else queued behind a working
   // one's turn), else to a new chat in this project, which works on the branch in a worktree of its own. Only numbers and branch
   // names GitHub gave go into the message, never a title.
@@ -3173,10 +3159,12 @@ export default function App() {
     const list: PullChat[] = Object.entries(chats.slots).flatMap(([slot, s]) => (s.folder ? [{ slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), work: workBySlot[slot] ?? s.folder, state: s.status === "idle" ? ("idle" as const) : s.status === "running" ? ("running" as const) : ("other" as const) }] : []));
     const target = pullTarget(act, data, list, folder);
     const text = pullMessage(act, target);
+    // Sent by Lantern from a click, not typed: never the typed go-ahead a merge, push or force push needs (each step asks for
+    // it with request_approval). A queued message would go as typed, so a working chat isn't given one.
     if (target.kind === "chat") {
-      const done = deliver(target.slot, text);
-      if (typeof done === "string") return done;
-      return done.queued ? `Queued in "${target.title}": it goes once that chat's turn ends.` : `Sent to "${target.title}".`;
+      if (chats.slots[target.slot]?.status !== "idle") return `"${target.title}" is working. Send it again once its turn ends.`;
+      sendIn(target.slot, text, undefined, true);
+      return `Sent to "${target.title}".`;
     }
     if (!agentReady) return "No agent provider is set up yet.";
     startFresh(folder, false, false, text);

@@ -948,6 +948,8 @@ export interface PullInfo {
   author: string;
   branch: string;
   base: string;
+  /** Its branch is in a fork: it never joins a stack. */
+  fork: boolean;
   draft: boolean;
   /** ISO 8601. */
   updated_at: string;

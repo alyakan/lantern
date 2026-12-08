@@ -12,6 +12,7 @@ function pr(number: number, over: Partial<PullInfo> = {}): PullInfo {
     author: "aly",
     branch: `feat/${number}`,
     base: "main",
+    fork: false,
     draft: false,
     updated_at: "2026-12-08T10:00:00Z",
     checks: "pass",
@@ -73,6 +74,11 @@ describe("stacks", () => {
   it("groups pull requests based on each other, bottom first, and leaves the rest alone", () => {
     const pulls = [pr(3, { base: "feat/2" }), pr(9), pr(1), pr(2, { base: "feat/1" }), pr(4, { base: "feat/2" })];
     expect(stacksOf(pulls).map((g) => g.map((p) => p.number))).toEqual([[1, 2, 3, 4], [9]]);
+  });
+
+  it("never stacks a fork's pull request, even on a branch named like one here", () => {
+    const pulls = [pr(1), pr(2, { base: "feat/1" }), pr(3, { branch: "feat/1", fork: true }), pr(4, { base: "feat/3", fork: true })];
+    expect(stacksOf(pulls).map((g) => g.map((p) => p.number))).toEqual([[1, 2], [3], [4]]);
   });
 
   it("survives a loop of bases", () => {
