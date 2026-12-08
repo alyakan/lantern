@@ -452,6 +452,8 @@ export const api = {
   insights: (range: InsightsRange) => invoke<Insights>("insights", { range }),
   /** How the RAM is used and by which apps (read-only: process names, sizes and counts; nothing is stopped). */
   memorySnapshot: () => invoke<MemorySnapshot>("memory_snapshot"),
+  /** Quits (or stops, or shuts down) the Memory tab's row called `name`; says what was done. */
+  memoryQuit: (name: string) => invoke<string>("memory_quit", { name }),
   /** The menu bar item as the user chose it (mode, readout, alerts): pushed at launch and on every change. */
   setMenuBar: (config: { mode: "off" | "icon" | "full"; ram: boolean; disk: boolean; alerts: boolean }) => invoke<void>("set_menu_bar", { config }),
   /** The menu bar panel's numbers: RAM used and pressure, disk free and total (a few milliseconds). */

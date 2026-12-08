@@ -1513,30 +1513,37 @@ let mockStorageItems = [
 let mockStorageScannedAt: number | null = null;
 // The Memory tab's snapshot in the browser preview: a 16 GB Mac with the usual apps, sizes drifting a little on each read so the bars move.
 let mockMemoryReads = 0;
+// The rows quit in the preview: gone from the next reading.
+const mockMemoryQuit = new Set<string>();
 const mockMemory = () => {
   const n = mockMemoryReads++;
   const GiB = 1024 ** 3;
   const MiB = 1024 ** 2;
   const mb = (base: number, amp: number) => Math.round(base + Math.sin(n / 2 + base) * amp) * MiB;
+  // name, kind, processes, bytes, how it ends, and its programs as [name, share of the row, processes].
   const named = [
-    ["Google Chrome", "app", 11, mb(2100, 70)],
-    ["Lantern and its agents", "lantern", 9, mb(1900, 120)],
-    ["Xcode", "app", 14, mb(1650, 20)],
-    ["Slack", "app", 6, mb(780, 15)],
-    ["node", "app", 5, mb(620, 25)],
-    ["Figma", "app", 5, mb(540, 10)],
-    ["Docker Desktop", "app", 4, mb(480, 5)],
-    ["Spotify", "app", 5, mb(390, 8)],
-    ["Notion", "app", 4, mb(350, 6)],
-    ["zsh", "app", 7, mb(60, 2)],
-    ["Other apps", "other", 31, mb(800, 20)],
+    ["Google Chrome", "app", 11, mb(2100, 70), "quit", [["Google Chrome Helper (Renderer)", 0.7, 8], ["Google Chrome", 0.2, 1], ["Google Chrome Helper (GPU)", 0.1, 2]]],
+    ["Lantern and its agents", "lantern", 9, mb(1900, 120), null, [["claude", 0.62, 5], ["Lantern", 0.2, 1], ["node", 0.12, 2], ["vite", 0.06, 1]]],
+    ["iOS Simulators", "simulator", 210, mb(1750, 30), "shutdown", [["SpringBoard", 0.22, 3], ["backboardd", 0.15, 3], ["Lumiform", 0.14, 1], ["launchd_sim", 0.1, 3]]],
+    ["Xcode", "app", 14, mb(1650, 20), "quit", [["Xcode", 0.6, 1], ["SourceKitService", 0.3, 2], ["XCBBuildService", 0.1, 11]]],
+    ["Slack", "app", 6, mb(780, 15), "quit", [["Slack Helper (Renderer)", 0.65, 4], ["Slack", 0.35, 2]]],
+    ["node", "app", 5, mb(620, 25), "stop", [["node", 1, 5]]],
+    ["Figma", "app", 5, mb(540, 10), "quit", [["Figma Helper (Renderer)", 0.7, 3], ["Figma", 0.3, 2]]],
+    ["Docker Desktop", "app", 4, mb(480, 5), "quit", [["com.docker.backend", 0.8, 2], ["Docker Desktop", 0.2, 2]]],
+    ["Spotify", "app", 5, mb(390, 8), "quit", [["Spotify Helper (Renderer)", 0.6, 3], ["Spotify", 0.4, 2]]],
+    ["Notion", "app", 4, mb(350, 6), "quit", [["Notion Helper (Renderer)", 0.7, 3], ["Notion", 0.3, 1]]],
+    ["zsh", "app", 7, mb(60, 2), "stop", [["zsh", 1, 7]]],
+    ["Other apps", "other", 31, mb(800, 20), null, [["Raycast", 0.3, 1], ["1Password", 0.25, 2], ["Rectangle", 0.1, 1]]],
   ] as const;
   const total = 16 * GiB;
-  const used = Math.round(11.4 * GiB);
-  const cached = Math.round(3.1 * GiB);
-  const apps: { name: string; kind: string; processes: number; bytes: number; share: number }[] = named.map(([name, kind, processes, bytes]) => ({ name, kind, processes, bytes, share: bytes / total }));
+  const used = Math.round(13.4 * GiB);
+  const cached = Math.round(1.6 * GiB);
+  const programs = (bytes: number, list: readonly (readonly [string, number, number])[]) => list.map(([name, part, processes]) => ({ name, bytes: Math.round(bytes * part), processes }));
+  const apps: { name: string; kind: string; processes: number; bytes: number; share: number; quit: string | null; programs: { name: string; bytes: number; processes: number }[] }[] = named
+    .filter(([name]) => !mockMemoryQuit.has(name))
+    .map(([name, kind, processes, bytes, quit, list]) => ({ name, kind, processes, bytes, share: bytes / total, quit, programs: programs(bytes, list) }));
   const macos = used - apps.reduce((a, x) => a + x.bytes, 0);
-  apps.push({ name: "macOS", kind: "macos", processes: 380, bytes: macos, share: macos / total });
+  apps.push({ name: "macOS", kind: "macos", processes: 380, bytes: macos, share: macos / total, quit: null, programs: [{ name: "Kernel and memory no app holds", bytes: Math.round(macos * 0.4), processes: 0 }, { name: "Web pages (WebKit, for Safari, Mail, Lantern and other apps)", bytes: Math.round(macos * 0.25), processes: 6 }, { name: "WindowServer", bytes: Math.round(macos * 0.1), processes: 1 }, { name: "mds_stores", bytes: Math.round(macos * 0.05), processes: 1 }] });
   apps.sort((a, b) => (a.kind === "other" ? 1 : b.kind === "other" ? -1 : b.bytes - a.bytes));
   return { total_bytes: total, used_bytes: used, cached_bytes: cached, free_bytes: total - used - cached, compressed_bytes: Math.round(3.6 * GiB), swap_used_bytes: Math.round(2.3 * GiB), pressure: "normal", pressure_source: "kernel", scaled: false, apps };
 };
@@ -2302,6 +2309,11 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return undefined;
         case "memory_snapshot":
           return mockMemory();
+        case "memory_quit": {
+          const name = String(a.name);
+          mockMemoryQuit.add(name);
+          return name === "iOS Simulators" ? "Shut down the simulators." : `Asked ${name} to quit.`;
+        }
         case "insights":
           return mockInsights(a.range as "today" | "week" | "month");
         case "set_menu_bar":

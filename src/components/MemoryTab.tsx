@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api";
-import { appColours, memoryParts, memoryShare, memoryText, partText, pressureSource, processText, stableOrder, updatedText, type MemoryPart } from "../lib/memory";
+import { appColours, memoryParts, memoryShare, memoryText, partText, pressureSource, programsText, quitWords, stableOrder, updatedText, type MemoryPart } from "../lib/memory";
 import { rowWidth } from "../lib/storage";
 import type { MemoryApp, MemorySnapshot } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { TabEmpty } from "./TabEmpty";
 
 /** How often the numbers are read while the tab is on screen. */
@@ -64,15 +65,15 @@ export function useMemorySnapshot() {
   return { snapshot, error, at, now, refresh: load };
 }
 
-/** What Lantern's own row says it holds. */
-const LANTERN_NOTE = "Lantern, the agents it runs (claude, node, vite...) and everything they started. Lantern's web view runs in a macOS process, so it counts under macOS.";
+/** The one row that needs a word beyond its programs: Lantern can't be quit from inside itself. */
 const NOTES: Partial<Record<MemoryApp["kind"], string>> = {
-  lantern: LANTERN_NOTE,
-  macos: "The system's own processes, and memory no process owns, like the kernel's.",
-  other: "Everything outside the biggest apps.",
+  lantern: "Lantern and the agents it runs. Quit it from its own menu.",
 };
 
-/** The Storage panel's Memory tab: how the RAM is used and by which apps. View only: nothing here quits or stops anything. */
+/**
+ * The Storage panel's Memory tab: how the RAM is used, by which apps and, inside each, by which programs. An app the user runs can be
+ * quit (or stopped, or the simulators shut down) from its row, after a confirmation; Lantern, macOS and other users' processes can't.
+ */
 export function MemoryTab() {
   const { snapshot, error, at, now, refresh } = useMemorySnapshot();
   // The order the rows were last drawn in: the next refresh keeps it unless an app has moved far (see stableOrder).
@@ -86,6 +87,23 @@ export function MemoryTab() {
   const colours = useMemo(() => appColours(apps), [apps]);
   const biggest = Math.max(0, ...apps.map((a) => a.bytes));
   const [hot, setHot] = useState<string | null>(null);
+  const [asking, setAsking] = useState<MemoryApp | null>(null);
+  const [ending, setEnding] = useState(false);
+  const [outcome, setOutcome] = useState<{ text: string; failed: boolean } | null>(null);
+  const end = (a: MemoryApp) => {
+    setEnding(true);
+    api
+      .memoryQuit(a.name)
+      .then(
+        (text) => setOutcome({ text, failed: false }),
+        (e) => setOutcome({ text: `Couldn't end ${a.name}: ${e instanceof Error ? e.message : String(e)}`, failed: true }),
+      )
+      .finally(() => {
+        setEnding(false);
+        setAsking(null);
+        refresh();
+      });
+  };
 
   if (!snapshot) {
     return error ? (
@@ -110,9 +128,10 @@ export function MemoryTab() {
           Refresh
         </button>
       </div>
-      {error && (
-        <div className="storage-notes" role="alert">
-          <p className="storage-failure">Couldn't read memory: {error}. Showing the last reading.</p>
+      {(error || outcome) && (
+        <div className="storage-notes" role={error || outcome?.failed ? "alert" : "status"}>
+          {error && <p className="storage-failure">Couldn't read memory: {error}. Showing the last reading.</p>}
+          {outcome && <p className={outcome.failed ? "storage-failure" : undefined}>{outcome.text}</p>}
         </div>
       )}
       {snapshot.apps.length === 0 ? (
@@ -137,21 +156,30 @@ export function MemoryTab() {
               </ul>
             </div>
             <div role="group" aria-label="Memory by app">
-              <div className="memory-list-head">Resident memory by app, about</div>
+              <div className="memory-list-head">By app, and the programs inside it</div>
               <ul className="storage-list">
                 {apps.map((a) => (
-                  <Row key={a.name} app={a} biggest={biggest} colour={colours.get(a.name) ?? "var(--muted)"} />
+                  <Row key={a.name} app={a} biggest={biggest} colour={colours.get(a.name) ?? "var(--muted)"} onEnd={setAsking} />
                 ))}
               </ul>
-              <p className="memory-foot">
-                Sizes are resident memory: what each app holds in RAM right now. Shared pages count in every process that uses them, so{" "}
-                {snapshot.scaled ? "the apps were scaled down to fit what is used" : "the apps can add up to more than is used (they are scaled down if so)"}. macOS includes memory no process owns.
-              </p>
+              <p className="memory-foot">What each app holds in RAM now, about{snapshot.scaled ? " (shared memory counted once, so the apps add up to what is used)" : ""}.</p>
             </div>
           </div>
         </>
       )}
+      {asking && <EndDialog app={asking} busy={ending} onConfirm={() => end(asking)} onCancel={() => setAsking(null)} />}
     </>
+  );
+}
+
+function EndDialog({ app, busy, onConfirm, onCancel }: { app: MemoryApp; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+  const words = quitWords(app);
+  if (!words) return null;
+  return (
+    <ConfirmDialog title={words.title} confirmLabel={words.confirm} busyLabel={`${words.confirm}…`} busy={busy} onConfirm={onConfirm} onCancel={onCancel}>
+      <p>{words.body}</p>
+      <p className="storage-note">Frees about {memoryText(app.bytes)}.</p>
+    </ConfirmDialog>
   );
 }
 
@@ -179,18 +207,27 @@ function Legend({ part, dim, onHot }: { part: MemoryPart; dim: boolean; onHot: (
   );
 }
 
-function Row({ app, biggest, colour }: { app: MemoryApp; biggest: number; colour: string }) {
+function Row({ app, biggest, colour, onEnd }: { app: MemoryApp; biggest: number; colour: string; onEnd: (a: MemoryApp) => void }) {
   const note = NOTES[app.kind];
+  const words = quitWords(app);
+  const programs = programsText(app);
   return (
     <li className={`storage-row memory-row ${app.kind}`} style={{ "--kind": colour } as CSSProperties}>
       <div className="storage-main">
         <div className="storage-line">
           <span className="storage-swatch" aria-hidden />
           <span className="storage-name memory-name">{app.name}</span>
-          <span className="memory-count">{processText(app.processes)}</span>
           <span className="storage-size">{memoryText(app.bytes)}</span>
           <span className="storage-legend-share">{memoryShare(app.share)}</span>
+          <span className="memory-end">
+            {words && (
+              <button className="ghost" onClick={() => onEnd(app)} aria-label={`${words.button} ${app.name}`}>
+                {words.button}
+              </button>
+            )}
+          </span>
         </div>
+        {programs && <div className="memory-programs" title={programs}>{programs}</div>}
         {/* Its size against the biggest app's; the numbers above are its text alternative. */}
         <div className="storage-rowbar" aria-hidden>
           <span style={{ width: `${rowWidth(app.bytes, biggest)}%` }} />

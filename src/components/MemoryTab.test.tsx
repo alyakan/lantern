@@ -4,12 +4,22 @@ import { MemoryTab, POLL_MS } from "./MemoryTab";
 import { api } from "../api";
 import type { MemoryApp, MemorySnapshot } from "../types";
 
-vi.mock("../api", () => ({ api: { memorySnapshot: vi.fn() } }));
+vi.mock("../api", () => ({ api: { memorySnapshot: vi.fn(), memoryQuit: vi.fn() } }));
 
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
 const TOTAL = 16 * GB;
-const app = (name: string, mb: number, processes = 1, kind: MemoryApp["kind"] = "app"): MemoryApp => ({ name, bytes: mb * MB, processes, share: (mb * MB) / TOTAL, kind });
+const QUIT: Record<MemoryApp["kind"], MemoryApp["quit"]> = { app: "quit", lantern: null, simulator: "shutdown", macos: null, other: null };
+const app = (name: string, mb: number, processes = 1, kind: MemoryApp["kind"] = "app", over: Partial<MemoryApp> = {}): MemoryApp => ({
+  name,
+  bytes: mb * MB,
+  processes,
+  share: (mb * MB) / TOTAL,
+  kind,
+  programs: [{ name, bytes: mb * MB, processes }],
+  quit: QUIT[kind],
+  ...over,
+});
 const snapshot = (over: Partial<MemorySnapshot> = {}): MemorySnapshot => {
   const apps = [app("Google Chrome", 2100, 11), app("Lantern and its agents", 1900, 9, "lantern"), app("Xcode", 1600, 14), app("macOS", 1500, 380, "macos"), app("Slack", 780, 6), app("Other apps", 400, 30, "other")];
   const used = apps.reduce((n, a) => n + a.bytes, 0);
@@ -29,6 +39,7 @@ beforeEach(() => {
   visibility = "visible";
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
   vi.mocked(api.memorySnapshot).mockReset();
+  vi.mocked(api.memoryQuit).mockReset();
   vi.mocked(api.memorySnapshot).mockResolvedValue(snapshot());
 });
 afterEach(() => {
@@ -67,35 +78,84 @@ describe("MemoryTab", () => {
     expect(chip.getAttribute("title")).toMatch(/Estimated/);
   });
 
-  it("lists the apps by size with their process counts and shares, and Lantern and its agents stands out with what is in it", async () => {
+  it("lists the apps by size with their shares and the programs inside each, and Lantern and its agents stands out", async () => {
+    vi.mocked(api.memorySnapshot).mockResolvedValue(
+      snapshot({
+        apps: [
+          app("Google Chrome", 2100, 11, "app", { programs: [{ name: "Google Chrome Helper (Renderer)", bytes: 1500 * MB, processes: 8 }, { name: "Google Chrome", bytes: 600 * MB, processes: 1 }] }),
+          app("Lantern and its agents", 1900, 9, "lantern"),
+          app("Xcode", 1600, 14),
+          app("macOS", 1500, 380, "macos", { programs: [{ name: "Kernel and memory no app holds", bytes: 900 * MB, processes: 0 }] }),
+          app("Slack", 780, 6),
+          app("Other apps", 400, 30, "other"),
+        ],
+      }),
+    );
     render(<MemoryTab />);
     await settle();
     const list = screen.getByRole("group", { name: "Memory by app" });
     const rows = within(list).getAllByRole("listitem");
-    expect(rows.map((r) => within(r).getByText(/^(Google Chrome|Lantern and its agents|Xcode|macOS|Slack|Other apps)$/).textContent)).toEqual(["Google Chrome", "Lantern and its agents", "Xcode", "macOS", "Slack", "Other apps"]);
-    expect(within(rows[0]).getByText("11 processes")).toBeInTheDocument();
+    expect(rows.map((r) => r.querySelector(".memory-name")!.textContent)).toEqual(["Google Chrome", "Lantern and its agents", "Xcode", "macOS", "Slack", "Other apps"]);
     expect(within(rows[0]).getByText("2.1 GB")).toBeInTheDocument();
     expect(within(rows[0]).getByText("13%")).toBeInTheDocument();
+    // Which programs hold it, with how many processes each.
+    expect(within(rows[0]).getByText("Google Chrome Helper (Renderer) ×8 1.5 GB · Google Chrome 600 MB")).toBeInTheDocument();
+    expect(within(rows[3]).getByText("Kernel and memory no app holds 900 MB")).toBeInTheDocument();
     expect(rows[1]).toHaveClass("lantern");
-    expect(within(rows[1]).getByText(/the agents it runs \(claude, node, vite/)).toBeInTheDocument();
-    expect(within(rows[3]).getByText("380 processes")).toBeInTheDocument();
+    expect(within(rows[1]).getByText(/Quit it from its own menu/)).toBeInTheDocument();
     // Their bars are against the biggest app, and are not the only way to read them.
     expect(rows[0].querySelector(".storage-rowbar span")).toHaveStyle({ width: "100%" });
     expect(rows[0].querySelector(".storage-rowbar")).toHaveAttribute("aria-hidden", "true");
   });
 
-  it("says the sizes are resident memory and that shared pages are counted in each process", async () => {
+  it("says the sizes are what each app holds in RAM now", async () => {
     render(<MemoryTab />);
     await settle();
-    expect(screen.getByText(/resident memory/)).toBeInTheDocument();
-    expect(screen.getByText(/Shared pages count in every process/)).toBeInTheDocument();
-    expect(screen.getByText("Resident memory by app, about")).toBeInTheDocument();
+    expect(screen.getByText(/What each app holds in RAM now, about/)).toBeInTheDocument();
+    expect(screen.getByText("By app, and the programs inside it")).toBeInTheDocument();
   });
 
-  it("only shows: no button here quits, kills or stops anything", async () => {
+  it("offers to end only what can be ended: not Lantern, macOS or Other apps", async () => {
     render(<MemoryTab />);
     await settle();
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Refresh"]);
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Refresh", "Quit Google Chrome", "Quit Xcode", "Quit Slack"]);
+  });
+
+  it("asks first, then quits the app, says so and reads again", async () => {
+    vi.mocked(api.memoryQuit).mockResolvedValue("Asked Xcode to quit.");
+    render(<MemoryTab />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Quit Xcode" }));
+    expect(screen.getByText("Quit Xcode?")).toBeInTheDocument();
+    expect(api.memoryQuit).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Quit Xcode?" })).getByRole("button", { name: "Quit" }));
+    await settle();
+    expect(api.memoryQuit).toHaveBeenCalledWith("Xcode");
+    expect(screen.getByText("Asked Xcode to quit.")).toBeInTheDocument();
+    expect(screen.queryByText("Quit Xcode?")).not.toBeInTheDocument();
+    expect(api.memorySnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("does nothing when the question is cancelled", async () => {
+    render(<MemoryTab />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Quit Slack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("Quit Slack?")).not.toBeInTheDocument();
+    expect(api.memoryQuit).not.toHaveBeenCalled();
+  });
+
+  it("says Stop for a program that isn't an app, and Shut down for the simulators", async () => {
+    vi.mocked(api.memorySnapshot).mockResolvedValue(snapshot({ apps: [app("iOS Simulators", 3000, 200, "simulator"), app("node", 600, 5, "app", { quit: "stop" }), app("macOS", 1500, 380, "macos")] }));
+    vi.mocked(api.memoryQuit).mockRejectedValue("node isn't running any more.");
+    render(<MemoryTab />);
+    await settle();
+    expect(screen.getByRole("button", { name: "Shut down iOS Simulators" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop node" }));
+    expect(screen.getByText(/Its 5 processes are asked to stop/)).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Stop node?" })).getByRole("button", { name: "Stop" }));
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't end node: node isn't running any more.");
   });
 
   it("reads once at once, then every three seconds", async () => {

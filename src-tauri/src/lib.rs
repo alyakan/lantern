@@ -1898,6 +1898,14 @@ async fn memory_snapshot() -> Result<storage::memory::Snapshot, String> {
     tauri::async_runtime::spawn_blocking(storage::memory::snapshot).await.map_err(|e| e.to_string())?
 }
 
+/// Quits the app called `name` from the Memory tab, after the user confirmed it there: an app is asked to quit (it can ask to
+/// save first), a program with no app around it is asked to stop. Only the user's own apps, never macOS's or Lantern's own
+/// processes; what runs is found again by name now, so nothing the window says picks a process (see storage/memory.rs).
+#[tauri::command]
+async fn memory_quit(name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || storage::memory::quit(&name)).await.map_err(|e| e.to_string())?
+}
+
 /// Deletes the checked items, by the ids of the last scan. Each is checked again first, and the ones git or the file
 /// system say have changed are refused with a reason.
 #[tauri::command]
@@ -5078,6 +5086,7 @@ pub fn run() {
             storage_cancel,
             storage_delete,
             memory_snapshot,
+            memory_quit,
             menu_bar::set_menu_bar,
             menu_bar::menubar_stats,
             menu_bar::menubar_fit,

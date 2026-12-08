@@ -22,7 +22,7 @@ interface Props {
 /**
  * The disk scan, opened from the title bar's Storage button. A dialog like Settings: the same size, Escape or a press on
  * the backdrop closes it, and focus stays inside while it is open. Not tied to a chat or a folder. Two tabs: Disk (the scan) and
- * Memory (how the RAM is used, view only); the one last used is the one it opens on. Expand makes it nearly as big as the
+ * Memory (how the RAM is used, by which apps and programs, and a way to quit them); the one last used is the one it opens on. Expand makes it nearly as big as the
  * window, and it stays that way until it is shrunk again.
  */
 export function StoragePanel({ open, onClose, view, onAsk, busy }: Props) {

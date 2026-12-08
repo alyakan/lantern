@@ -13,7 +13,7 @@ const view = (over: Partial<StorageView> = {}): StorageView => ({ items: [], sca
 
 const memory: MemorySnapshot = {
   total_bytes: 16 * 1024 ** 3, used_bytes: 8 * 1024 ** 3, cached_bytes: 4 * 1024 ** 3, free_bytes: 4 * 1024 ** 3, compressed_bytes: 1024 ** 3, swap_used_bytes: 0, pressure: "normal", pressure_source: "kernel", scaled: false,
-  apps: [{ name: "Google Chrome", bytes: 3 * 1024 ** 3, processes: 11, share: 3 / 16, kind: "app" }, { name: "macOS", bytes: 5 * 1024 ** 3, processes: 300, share: 5 / 16, kind: "macos" }],
+  apps: [{ name: "Google Chrome", bytes: 3 * 1024 ** 3, processes: 11, share: 3 / 16, kind: "app", programs: [], quit: null }, { name: "macOS", bytes: 5 * 1024 ** 3, processes: 300, share: 5 / 16, kind: "macos", programs: [], quit: null }],
 };
 
 beforeEach(() => {

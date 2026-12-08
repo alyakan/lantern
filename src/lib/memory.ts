@@ -57,9 +57,9 @@ export function stableOrder(previous: string[], apps: MemoryApp[], slack = ROW_S
 }
 
 /** How many of the biggest apps get a colour of their own in the bar; the rest share "Other apps". */
-export const COLOURED_APPS = 4;
+export const COLOURED_APPS = 3;
 
-export type PartKey = "lantern" | "macos" | "other" | "cached" | "free" | `app:${string}`;
+export type PartKey = "lantern" | "simulator" | "macos" | "other" | "cached" | "free" | `app:${string}`;
 
 export interface MemoryPart {
   key: PartKey;
@@ -74,9 +74,9 @@ export interface MemoryPart {
 }
 
 // The Storage panel's own tokens, so every theme already has them at a readable contrast: the biggest apps one each, Lantern's green,
-// the rest in a muted pair. Cached and free are the quiet end of the bar.
-const APP_COLOURS = ["var(--storage-1)", "var(--storage-2)", "var(--storage-4)", "var(--storage-5)"];
-const COLOUR = { lantern: "var(--storage-3)", macos: "var(--storage-7)", other: "var(--storage-6)", cached: "color-mix(in srgb, var(--text) 28%, transparent)", free: "transparent" } as const;
+// the simulators their own, the rest in a muted pair. Cached and free are the quiet end of the bar.
+const APP_COLOURS = ["var(--storage-1)", "var(--storage-2)", "var(--storage-4)"];
+const COLOUR = { lantern: "var(--storage-3)", simulator: "var(--storage-5)", macos: "var(--storage-7)", other: "var(--storage-6)", cached: "color-mix(in srgb, var(--text) 28%, transparent)", free: "transparent" } as const;
 
 /** The colour an app's swatch and row bar have: its bar piece's, which for an app past the biggest few is the one of "Other apps". */
 export function appColours(apps: MemoryApp[]): Map<string, string> {
@@ -84,6 +84,7 @@ export function appColours(apps: MemoryApp[]): Map<string, string> {
   let rank = 0;
   for (const a of apps) {
     if (a.kind === "lantern") out.set(a.name, COLOUR.lantern);
+    else if (a.kind === "simulator") out.set(a.name, COLOUR.simulator);
     else if (a.kind === "macos") out.set(a.name, COLOUR.macos);
     else if (a.kind === "other") out.set(a.name, COLOUR.other);
     else out.set(a.name, rank < COLOURED_APPS ? APP_COLOURS[rank] : COLOUR.other);
@@ -92,13 +93,14 @@ export function appColours(apps: MemoryApp[]): Map<string, string> {
   return out;
 }
 
-/** The whole RAM as one stacked bar: the biggest apps, Lantern, macOS, the other apps, then cached and free. `apps` in the order drawn. */
+/** The whole RAM as one stacked bar: the biggest apps, Lantern, the simulators, macOS, the other apps, then cached and free. `apps` in the order drawn. */
 export function memoryParts(s: MemorySnapshot, apps: MemoryApp[]): MemoryPart[] {
   const colours = appColours(apps);
   const named = apps.filter((a) => a.kind === "app");
   const parts: Omit<MemoryPart, "share" | "width">[] = [
     ...named.slice(0, COLOURED_APPS).map((a) => ({ key: `app:${a.name}` as PartKey, title: a.name, bytes: a.bytes, colour: colours.get(a.name)! })),
     ...apps.filter((a) => a.kind === "lantern").map((a) => ({ key: "lantern" as PartKey, title: a.name, bytes: a.bytes, colour: COLOUR.lantern })),
+    ...apps.filter((a) => a.kind === "simulator").map((a) => ({ key: "simulator" as PartKey, title: a.name, bytes: a.bytes, colour: COLOUR.simulator })),
     ...apps.filter((a) => a.kind === "macos").map((a) => ({ key: "macos" as PartKey, title: a.name, bytes: a.bytes, colour: COLOUR.macos })),
     { key: "other", title: "Other apps", bytes: named.slice(COLOURED_APPS).reduce((n, a) => n + a.bytes, 0) + apps.filter((a) => a.kind === "other").reduce((n, a) => n + a.bytes, 0), colour: COLOUR.other },
     { key: "cached", title: "Cached", bytes: s.cached_bytes, colour: COLOUR.cached },
@@ -107,6 +109,23 @@ export function memoryParts(s: MemorySnapshot, apps: MemoryApp[]): MemoryPart[] 
   const present = parts.filter((p) => p.bytes > 0);
   const laid = layout(present.map((p) => p.bytes));
   return present.map((p, i) => ({ ...p, ...laid[i] }));
+}
+
+/** A row's programs in one line: "claude ×5 966 MB · node 70 MB". The memory no process holds has no count. */
+export const programsText = (a: MemoryApp): string => a.programs.map((p) => `${p.name}${p.processes > 1 ? ` ×${p.processes}` : ""} ${memoryText(p.bytes)}`).join(" · ");
+
+/** What a row's end button says, and what its confirmation asks and explains; null for a row that can't be ended. */
+export function quitWords(a: MemoryApp): { button: string; title: string; body: string; confirm: string } | null {
+  switch (a.quit) {
+    case "quit":
+      return { button: "Quit", title: `Quit ${a.name}?`, body: `${a.name} is asked to quit, as from the Dock. If it has unsaved work, it asks you first.`, confirm: "Quit" };
+    case "stop":
+      return { button: "Stop", title: `Stop ${a.name}?`, body: `${a.processes === 1 ? "Its process is" : `Its ${a.processes} processes are`} asked to stop. Anything it hasn't saved is lost.`, confirm: "Stop" };
+    case "shutdown":
+      return { button: "Shut down", title: "Shut down the iOS Simulators?", body: "Every booted simulator is shut down, as from Xcode, and the apps running in them close.", confirm: "Shut down" };
+    default:
+      return null;
+  }
 }
 
 /** What a part says in the legend, the tooltip and the bar's text alternative. */

@@ -804,9 +804,22 @@ export interface StorageOutcome {
   error: string | null;
 }
 
-export type MemoryKind = "app" | "lantern" | "macos" | "other";
+export type MemoryKind = "app" | "lantern" | "simulator" | "macos" | "other";
 
-/** One app's part of the RAM: name, size, process count and share only (no paths, pids or arguments reach the screen). */
+/** One program inside a row: an executable's name (no path), what its processes hold, and how many there are. */
+export interface MemoryProgram {
+  name: string;
+  bytes: number;
+  processes: number;
+}
+
+/**
+ * How a row can be ended: "quit" asks an app to quit as the Dock does (it can ask to save), "stop" asks a program's processes to
+ * stop, "shutdown" shuts every booted simulator down. Null for Lantern, macOS, Other apps and anything another user runs.
+ */
+export type MemoryQuit = "quit" | "stop" | "shutdown" | null;
+
+/** One app's part of the RAM: name, size, process count, share and its biggest programs (no paths, pids or arguments reach the screen). */
 export interface MemoryApp {
   name: string;
   /** Resident memory of its processes, scaled so every app together adds up to the used memory. */
@@ -815,6 +828,9 @@ export interface MemoryApp {
   /** Its part of the Mac's whole RAM, 0 to 1. */
   share: number;
   kind: MemoryKind;
+  /** Its biggest programs, largest first; for macOS, also the memory no process holds. */
+  programs: MemoryProgram[];
+  quit: MemoryQuit;
 }
 
 /** What the Storage panel's Memory tab shows (read-only). */

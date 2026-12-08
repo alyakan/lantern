@@ -30,11 +30,11 @@ const stats = (over: Partial<MenuBarStats> = {}): MenuBarStats => ({ ram: { tota
 const snapshot = (): MemorySnapshot => ({
   total_bytes: 16e9, used_bytes: 10e9, cached_bytes: 3e9, free_bytes: 3e9, compressed_bytes: 1e9, swap_used_bytes: null, pressure: "normal", pressure_source: "kernel", scaled: false,
   apps: [
-    { name: "Lantern and its agents", bytes: 3_100_000_000, processes: 14, share: 0.19, kind: "lantern" },
-    { name: "Google Chrome", bytes: 2_200_000_000, processes: 20, share: 0.13, kind: "app" },
-    { name: "Xcode", bytes: 1_400_000_000, processes: 6, share: 0.09, kind: "app" },
-    { name: "Slack", bytes: 900_000_000, processes: 5, share: 0.05, kind: "app" },
-    { name: "Other apps", bytes: 2_000_000_000, processes: 90, share: 0.12, kind: "other" },
+    { name: "Lantern and its agents", bytes: 3_100_000_000, processes: 14, share: 0.19, kind: "lantern", programs: [], quit: null },
+    { name: "Google Chrome", bytes: 2_200_000_000, processes: 20, share: 0.13, kind: "app", programs: [], quit: null },
+    { name: "Xcode", bytes: 1_400_000_000, processes: 6, share: 0.09, kind: "app", programs: [], quit: null },
+    { name: "Slack", bytes: 900_000_000, processes: 5, share: 0.05, kind: "app", programs: [], quit: null },
+    { name: "Other apps", bytes: 2_000_000_000, processes: 90, share: 0.12, kind: "other", programs: [], quit: null },
   ],
 });
 const chat = (slot: string, over: Partial<MenuBarChat> = {}): MenuBarChat => ({ slot, title: `Chat ${slot}`, project: "acme-api", state: "done", team: false, ...over });

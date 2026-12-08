@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { appColours, COLOURED_APPS, lastStorageTab, memoryParts, memoryShare, memoryText, partText, processText, rememberStorageTab, ROW_SLACK, stableOrder, summaryLine, updatedText } from "./memory";
+import { appColours, COLOURED_APPS, lastStorageTab, memoryParts, memoryShare, memoryText, partText, processText, programsText, quitWords, rememberStorageTab, ROW_SLACK, stableOrder, summaryLine, updatedText } from "./memory";
 import type { MemoryApp, MemorySnapshot } from "../types";
 
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
 const TOTAL = 16 * GB;
 
-const app = (name: string, mb: number, over: Partial<MemoryApp> = {}): MemoryApp => ({ name, bytes: mb * MB, processes: 1, share: (mb * MB) / TOTAL, kind: "app", ...over });
+const app = (name: string, mb: number, over: Partial<MemoryApp> = {}): MemoryApp => ({ name, bytes: mb * MB, processes: 1, share: (mb * MB) / TOTAL, kind: "app", programs: [], quit: null, ...over });
 const snapshot = (apps: MemoryApp[], over: Partial<MemorySnapshot> = {}): MemorySnapshot => {
   const used = apps.reduce((n, a) => n + a.bytes, 0);
   return { total_bytes: TOTAL, used_bytes: used, cached_bytes: 3 * GB, free_bytes: TOTAL - used - 3 * GB, compressed_bytes: 2 * GB, swap_used_bytes: 2.5 * GB, pressure: "normal", pressure_source: "kernel", scaled: false, apps, ...over };
@@ -104,10 +104,10 @@ describe("the stacked bar", () => {
 
   it("splits the whole RAM: the biggest apps, Lantern, macOS, the other apps, cached and free", () => {
     const p = parts();
-    expect(p.map((x) => x.key)).toEqual(["app:Chrome", "app:Xcode", "app:Slack", "app:node", "lantern", "macos", "other", "cached", "free"]);
+    expect(p.map((x) => x.key)).toEqual(["app:Chrome", "app:Xcode", "app:Slack", "lantern", "macos", "other", "cached", "free"]);
     // The apps past the coloured ones, with the backend's Other apps, are one piece.
-    expect(p.find((x) => x.key === "other")!.bytes).toBe((500 + 400) * MB);
-    expect(COLOURED_APPS).toBe(4);
+    expect(p.find((x) => x.key === "other")!.bytes).toBe((600 + 500 + 400) * MB);
+    expect(COLOURED_APPS).toBe(3);
   });
 
   it("adds up to the whole RAM and to exactly 100 percent", () => {
@@ -133,11 +133,32 @@ describe("the stacked bar", () => {
 
   it("gives each app the colour of its piece: its own for the biggest few, Other apps' for the rest", () => {
     const colours = appColours(apps);
-    const own = ["Chrome", "Xcode", "Slack", "node"].map((n) => colours.get(n));
-    expect(new Set(own).size).toBe(4);
-    expect(colours.get("Figma")).toBe(colours.get("Other apps"));
+    const own = ["Chrome", "Xcode", "Slack"].map((n) => colours.get(n));
+    expect(new Set(own).size).toBe(3);
+    expect(colours.get("node")).toBe(colours.get("Other apps"));
     expect(colours.get(lantern.name)).not.toBe(colours.get("macOS"));
     expect(own.every((c) => c !== colours.get("Other apps"))).toBe(true);
+  });
+});
+
+describe("a row's programs and its end", () => {
+  it("lists the programs with their counts, and none for memory no process holds", () => {
+    const a = app("macOS", 1500, { kind: "macos", programs: [{ name: "Kernel and memory no app holds", bytes: 900 * MB, processes: 0 }, { name: "mds_stores", bytes: 200 * MB, processes: 1 }, { name: "Web pages", bytes: 1200 * MB, processes: 6 }] });
+    expect(programsText(a)).toBe("Kernel and memory no app holds 900 MB · mds_stores 200 MB · Web pages ×6 1.2 GB");
+  });
+
+  it("words Quit, Stop and Shut down, and offers nothing for a row that can't end", () => {
+    expect(quitWords(app("Slack", 800, { quit: "quit" }))!.button).toBe("Quit");
+    expect(quitWords(app("cargo", 800, { quit: "stop", processes: 1 }))!.body).toMatch(/^Its process is asked to stop/);
+    expect(quitWords(app("iOS Simulators", 800, { kind: "simulator", quit: "shutdown" }))!.title).toBe("Shut down the iOS Simulators?");
+    expect(quitWords(app("macOS", 800, { kind: "macos" }))).toBeNull();
+  });
+
+  it("gives the simulators a colour of their own", () => {
+    const sims = app("iOS Simulators", 3000, { kind: "simulator" });
+    const list = [app("Chrome", 2100), sims, app("macOS", 1500, { kind: "macos" })];
+    expect(memoryParts(snapshot(list), list).map((x) => x.key)).toContain("simulator");
+    expect(appColours(list).get(sims.name)).toBe("var(--storage-5)");
   });
 });
 
