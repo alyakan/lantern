@@ -290,7 +290,7 @@ pub fn linked_worktrees(porcelain_z: &str, workers: Option<&Path>) -> Vec<Worktr
 }
 
 /// What a failed `gh` said, as a state: not logged in, or a failure that may pass.
-fn gh_failed(stderr: &str) -> (Gh, String) {
+pub(crate) fn gh_failed(stderr: &str) -> (Gh, String) {
     let lower = stderr.to_lowercase();
     if lower.contains("gh auth login") || lower.contains("not logged in") || lower.contains("authentication") {
         return (Gh::LoggedOut, "gh isn't logged in to GitHub.".into());

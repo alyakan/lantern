@@ -52,6 +52,7 @@ pub mod recap;
 pub mod titles;
 pub mod desk;
 pub mod desk_agent;
+pub mod pulls;
 pub mod status;
 pub mod linear;
 pub mod trash;
@@ -4066,6 +4067,15 @@ async fn list_open_prs(state: State<'_, AppState>, folder: String) -> Result<Vec
     tauri::async_runtime::spawn_blocking(move || pr::open_prs(&folder, path_env.as_deref())).await.map_err(|e| e.to_string())?
 }
 
+/// The open pull requests of the repository `folder` is in, for its chats' Pull requests tab (read-only: see `pulls.rs`).
+/// `fresh`: the tab's Refresh, which asks GitHub again rather than use what it said in the last 90 s (at most every 15 s).
+#[tauri::command]
+async fn project_pulls(state: State<'_, AppState>, folder: String, fresh: Option<bool>) -> Result<pulls::ProjectPulls, String> {
+    let path_env = login_path(&state).await;
+    let folder = std::path::PathBuf::from(folder);
+    tauri::async_runtime::spawn_blocking(move || pulls::project_pulls(&folder, fresh == Some(true), path_env.as_deref())).await.map_err(|e| e.to_string())
+}
+
 /// How the projects with a chat open stand, for the Desk's board (read-only: see `status.rs`). The folders are the hub's
 /// open chats', less the workers' and other agents' worktrees. `fresh`: the Desk's Refresh, which asks GitHub again rather
 /// than use what it said in the last 90 s (at most every 15 s).
@@ -4469,14 +4479,6 @@ async fn recap_session(state: State<'_, AppState>, claude_path: String, folder: 
     Ok(recap::generate(std::path::Path::new(&claude_path), std::path::Path::new(&folder), path_env.as_deref(), &session_id).await)
 }
 
-/// Where a message typed on the Desk goes (see desk.rs): one of `chats`, a new chat in one of `projects`, a question back to
-/// the user, or a search. The window sends the user's own words wherever that is.
-#[tauri::command]
-async fn desk_route(state: State<'_, AppState>, claude_path: String, text: String, chats: Vec<desk::Candidate>, projects: Vec<String>) -> Result<desk::Route, String> {
-    let path_env = login_path(&state).await;
-    Ok(desk::route(std::path::Path::new(&claude_path), path_env.as_deref(), &text, &chats, &projects).await)
-}
-
 /// What was said in each of `chats`, by id, read from their transcripts for the Desk's agent (the end of it). A chat on another
 /// provider gets a note instead: nothing said there is put to Claude.
 async fn desk_said(state: &AppState, chats: &[desk::Candidate]) -> std::collections::HashMap<String, String> {
@@ -4497,7 +4499,7 @@ async fn desk_said(state: &AppState, chats: &[desk::Candidate]) -> std::collecti
     out
 }
 
-/// Desk `desk` talking, from its agent (see desk_agent.rs): what it says back to `text`, and what it does with it, checked as the
+/// A phone's Desk `desk` talking, from its agent (see desk_agent.rs): what it says back to `text`, and what it does with it, checked as the
 /// router's choice is. `history` is the Desk's last few exchanges, told to an agent that was just started. What it says is only
 /// shown to the user.
 async fn desk_agent_talk(app: &tauri::AppHandle, claude: &str, desk: &str, text: &str, history: &[desk::Exchange], chats: &[desk::Candidate], projects: &[String]) -> desk::Talk {
@@ -4512,18 +4514,6 @@ async fn desk_agent_talk(app: &tauri::AppHandle, claude: &str, desk: &str, text:
     }
     let ask = desk_agent::Ask { binary: std::path::Path::new(claude), path_env: path_env.as_deref(), base: &base, desk, text, history, chats, projects, said: &said };
     state.desk_agents.clone().talk(ask).await
-}
-
-#[tauri::command]
-async fn desk_talk(app: tauri::AppHandle, claude_path: String, desk: String, text: String, history: Vec<desk::Exchange>, chats: Vec<desk::Candidate>, projects: Vec<String>) -> Result<desk::Talk, String> {
-    Ok(desk_agent_talk(&app, &claude_path, &desk, &text, &history, &chats, &projects).await)
-}
-
-/// A short summary of what a chat replied to a message sent from the Desk (see desk.rs `summary`), shown under it there.
-#[tauri::command]
-async fn desk_summary(state: State<'_, AppState>, claude_path: String, question: String, reply: String) -> Result<String, String> {
-    let path_env = login_path(&state).await;
-    desk::summary(std::path::Path::new(&claude_path), path_env.as_deref(), &question, &reply).await
 }
 
 /// The end of what was said in each of `chats` (the first few), read from their transcripts, for the Desk's answer: in their order,
@@ -4548,18 +4538,6 @@ async fn desk_sources(state: &AppState, chats: Vec<desk::PastChat>) -> Vec<desk:
     } else {
         Vec::new()
     }
-}
-
-/// The Desk's own answer to a question about how things stand, from the past chats the search found (see desk.rs `answer`). It is
-/// shown to the user only.
-#[tauri::command]
-async fn desk_answer(state: State<'_, AppState>, claude_path: String, question: String, chats: Vec<desk::PastChat>) -> Result<String, String> {
-    let sources = desk_sources(&state, chats).await;
-    if sources.is_empty() {
-        return Err("Those chats couldn't be read.".into());
-    }
-    let path_env = login_path(&state).await;
-    desk::answer(std::path::Path::new(&claude_path), path_env.as_deref(), &question, &sources).await
 }
 
 /// Folders the user has used Claude Code in lately, for the folder menu.
@@ -5131,6 +5109,7 @@ pub fn run() {
             list_open_prs,
             pr_watch,
             desk_status,
+            project_pulls,
             linear_connect,
             linear_disconnect,
             linear_work,
@@ -5161,10 +5140,6 @@ pub fn run() {
             session_events,
             title_session,
             recap_session,
-            desk_route,
-            desk_answer,
-            desk_talk,
-            desk_summary,
             open_session,
             relocations_list,
             folders_gone,

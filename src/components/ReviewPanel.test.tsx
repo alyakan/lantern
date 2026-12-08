@@ -345,18 +345,18 @@ const SAVED = "review.tabs";
 const saved = () => JSON.parse(localStorage.getItem(SAVED)!);
 
 describe("ReviewPanel's tabs", () => {
-  it("pins Changes, Files and Plan by default, with the rest in the ⋯ menu", () => {
+  it("pins Changes, Files, Plan and Pull requests by default, with the rest in the ⋯ menu", () => {
     localStorage.clear();
     const { rerender } = render(<ReviewPanel {...base} selected={null} follow />);
-    expect(tabs()).toEqual(["Changes2", "Files", "Plan"]);
+    expect(tabs()).toEqual(["Changes2", "Files", "Plan", "Pull requests"]);
     rerender(<ReviewPanel {...base} selected={null} follow summary={summary()} architecture={architecture()} />);
-    expect(tabs()).toEqual(["Changes2", "Files", "Plan"]);
+    expect(tabs()).toEqual(["Changes2", "Files", "Plan", "Pull requests"]);
     expect(screen.queryByRole("tab", { name: /Activity|Storage/ })).toBeNull();
     openMenu();
     const menu = screen.getByRole("menu", { name: "Side panel tabs" });
-    expect(within(menu).getAllByRole("menuitem").filter((i) => i.classList.contains("menu-row")).map((i) => i.textContent)).toEqual(["Changes2", "Files", "Plan", "Tests", "Checks", "Network", "Dashboard", "Artifacts", "Todos", "Reset to default"]);
+    expect(within(menu).getAllByRole("menuitem").filter((i) => i.classList.contains("menu-row")).map((i) => i.textContent)).toEqual(["Changes2", "Files", "Plan", "Pull requests", "Tests", "Checks", "Network", "Dashboard", "Artifacts", "Todos", "Reset to default"]);
     expect(within(menu).getAllByRole("menuitemcheckbox").map((c) => [c.getAttribute("aria-label"), c.getAttribute("aria-checked")])).toEqual([
-      ["Pin Changes", "true"], ["Pin Files", "true"], ["Pin Plan", "true"], ["Pin Tests", "false"], ["Pin Checks", "false"], ["Pin Network", "false"], ["Pin Dashboard", "false"], ["Pin Artifacts", "false"], ["Pin Todos", "false"],
+      ["Pin Changes", "true"], ["Pin Files", "true"], ["Pin Plan", "true"], ["Pin Pull requests", "true"], ["Pin Tests", "false"], ["Pin Checks", "false"], ["Pin Network", "false"], ["Pin Dashboard", "false"], ["Pin Artifacts", "false"], ["Pin Todos", "false"],
     ]);
     localStorage.clear();
   });
@@ -418,7 +418,7 @@ describe("ReviewPanel's tabs", () => {
   it("moves between the tabs with the arrow keys, and each tab's panel is labelled by it", () => {
     localStorage.clear();
     render(<ReviewPanel {...base} selected={null} follow summary={summary()} />);
-    const [changes, files, plan] = screen.getAllByRole("tab");
+    const [changes, files, plan, pulls] = screen.getAllByRole("tab");
     expect(changes).toHaveAttribute("tabindex", "0");
     expect(files).toHaveAttribute("tabindex", "-1");
     changes.focus();
@@ -426,9 +426,12 @@ describe("ReviewPanel's tabs", () => {
     expect(files).toHaveFocus();
     expect(files).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel", { name: "Files" })).toBeInTheDocument();
-    fireEvent.keyDown(files, { key: "End" });
+    fireEvent.keyDown(files, { key: "ArrowRight" });
     expect(plan).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel", { name: "Plan" })).toBeInTheDocument();
+    fireEvent.keyDown(plan, { key: "End" });
+    expect(pulls).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "Pull requests" })).toBeInTheDocument();
     localStorage.clear();
   });
 
@@ -547,11 +550,11 @@ describe("ReviewPanel's pinned tabs", () => {
     expect(screen.getByRole("menuitemcheckbox", { name: "Pin Tests" })).toHaveAttribute("aria-checked", "true");
     // The menu stays open to pin more.
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Pin Files" }));
-    expect(tabs()).toEqual(["Changes2", "Plan", "Tests"]);
-    expect(saved()).toEqual(["changes", "plan", "tests"]);
+    expect(tabs()).toEqual(["Changes2", "Plan", "Pull requests", "Tests"]);
+    expect(saved()).toEqual(["changes", "plan", "pulls", "tests"]);
     unmount();
     render(<ReviewPanel {...base} selected={null} follow />);
-    expect(tabs()).toEqual(["Changes2", "Plan", "Tests"]);
+    expect(tabs()).toEqual(["Changes2", "Plan", "Pull requests", "Tests"]);
     localStorage.clear();
   });
 
@@ -572,24 +575,24 @@ describe("ReviewPanel's pinned tabs", () => {
     render(<ReviewPanel {...base} selected={null} follow />);
     openMenu();
     expect(screen.getByRole("menuitem", { name: "Move Changes up" })).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByRole("menuitem", { name: "Move Plan down" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "Move Pull requests down" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("menuitem", { name: "Move Plan up" }));
-    expect(tabs()).toEqual(["Changes2", "Plan", "Files"]);
+    expect(tabs()).toEqual(["Changes2", "Plan", "Files", "Pull requests"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Move Changes down" }));
-    expect(tabs()).toEqual(["Plan", "Changes2", "Files"]);
-    expect(saved()).toEqual(["plan", "changes", "files"]);
+    expect(tabs()).toEqual(["Plan", "Changes2", "Files", "Pull requests"]);
+    expect(saved()).toEqual(["plan", "changes", "files", "pulls"]);
     // A tab that isn't pinned has no arrows.
     expect(screen.queryByRole("menuitem", { name: "Move Tests up" })).toBeNull();
     localStorage.clear();
   });
 
-  it("Reset to default puts back Changes, Files and Plan in that order", () => {
+  it("Reset to default puts back Changes, Files, Plan and Pull requests in that order", () => {
     localStorage.setItem(SAVED, JSON.stringify(["network", "plan"]));
     render(<ReviewPanel {...base} selected={null} follow />);
     expect(tabs()).toEqual(["Network", "Plan", "Changes2"]);
     openMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Reset to default" }));
-    expect(tabs()).toEqual(["Changes2", "Files", "Plan"]);
+    expect(tabs()).toEqual(["Changes2", "Files", "Plan", "Pull requests"]);
     localStorage.clear();
   });
 
@@ -597,7 +600,7 @@ describe("ReviewPanel's pinned tabs", () => {
     for (const bad of [null, "files", 3, [], ["storage", "activity"], {}]) {
       localStorage.setItem(SAVED, JSON.stringify(bad));
       const { unmount } = render(<ReviewPanel {...base} selected={null} follow />);
-      expect(tabs()).toEqual(["Changes2", "Files", "Plan"]);
+      expect(tabs()).toEqual(["Changes2", "Files", "Plan", "Pull requests"]);
       unmount();
     }
     localStorage.setItem(SAVED, JSON.stringify(["tests", "activity", "files", "tests", 7, "files"]));
@@ -611,12 +614,12 @@ describe("ReviewPanel's pinned tabs", () => {
     localStorage.clear();
     render(<ReviewPanel {...base} selected={null} follow />);
     openTab("Tests");
-    expect(tabs()).toEqual(["Changes2", "Files", "Plan", "Tests"]);
+    expect(tabs()).toEqual(["Changes2", "Files", "Plan", "Pull requests", "Tests"]);
     expect(selected()).toBe("Tests");
     // It was not pinned by being opened.
-    expect(saved()).toEqual(["changes", "files", "plan"]);
+    expect(saved()).toEqual(["changes", "files", "plan", "pulls"]);
     fireEvent.click(screen.getByRole("tab", { name: "Files" }));
-    expect(tabs()).toEqual(["Changes2", "Files", "Plan"]);
+    expect(tabs()).toEqual(["Changes2", "Files", "Plan", "Pull requests"]);
     localStorage.clear();
   });
 
@@ -625,10 +628,10 @@ describe("ReviewPanel's pinned tabs", () => {
     const { rerender } = render(<ReviewPanel {...base} selected={null} follow testRuns={[failedRun(2)]} />);
     rerender(<ReviewPanel {...base} selected={null} follow testRuns={[failedRun(2)]} focusRun={{ id: "r1", key: 1 }} />);
     expect(selected()).toBe("Tests2");
-    expect(tabs()).toEqual(["Changes2", "Files", "Plan", "Tests2"]);
+    expect(tabs()).toEqual(["Changes2", "Files", "Plan", "Pull requests", "Tests2"]);
     openMenu();
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Pin Plan" }));
-    expect(tabs()).toEqual(["Changes2", "Files", "Tests2"]);
+    expect(tabs()).toEqual(["Changes2", "Files", "Pull requests", "Tests2"]);
     localStorage.clear();
   });
 

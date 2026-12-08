@@ -1,9 +1,10 @@
 /** Every tab the side panel has. Only the pinned ones sit in its strip; the rest are in the ⋯ menu. */
-export type Tab = "changes" | "files" | "plan" | "tests" | "checks" | "network" | "dashboard" | "artifacts" | "todos";
+export type Tab = "changes" | "files" | "plan" | "pulls" | "tests" | "checks" | "network" | "dashboard" | "artifacts" | "todos";
 export const TABS: { id: Tab; label: string }[] = [
   { id: "changes", label: "Changes" },
   { id: "files", label: "Files" },
   { id: "plan", label: "Plan" },
+  { id: "pulls", label: "Pull requests" },
   { id: "tests", label: "Tests" },
   { id: "checks", label: "Checks" },
   { id: "network", label: "Network" },
@@ -11,7 +12,9 @@ export const TABS: { id: Tab; label: string }[] = [
   { id: "artifacts", label: "Artifacts" },
   { id: "todos", label: "Todos" },
 ];
-export const DEFAULT_PINNED: Tab[] = ["changes", "files", "plan"];
+export const DEFAULT_PINNED: Tab[] = ["changes", "files", "plan", "pulls"];
+/** Tabs added since pins were first saved, pinned once for everyone (the Desk's pull requests moved here); unpinning one sticks. */
+export const NEWLY_PINNED: Tab[] = ["pulls"];
 
 const isTab = (v: unknown): v is Tab => TABS.some((t) => t.id === v);
 
@@ -84,4 +87,36 @@ export function forgetChatTabs() {
 export function validPinned(saved: unknown): Tab[] {
   const pinned = Array.isArray(saved) ? saved.filter(isTab).filter((t, i, all) => all.indexOf(t) === i) : [];
   return pinned.length > 0 ? pinned : DEFAULT_PINNED;
+}
+
+/**
+ * Saved pins with the tabs added since pinned once: `seen` is the new tabs already offered (kept by the caller), so a tab
+ * unpinned after that stays unpinned. Returns the pins and what is now seen, or null when nothing changes.
+ */
+export function pinNewTabs(saved: unknown, seen: unknown): { pinned: Tab[]; seen: Tab[] } | null {
+  const was = Array.isArray(seen) ? seen.filter(isTab) : [];
+  const fresh = NEWLY_PINNED.filter((t) => !was.includes(t));
+  if (fresh.length === 0) return null;
+  const pinned = validPinned(saved);
+  return { pinned: [...pinned, ...fresh.filter((t) => !pinned.includes(t))], seen: [...was, ...fresh] };
+}
+
+const PINNED_KEY = "review.tabs";
+const SEEN_KEY = "review.tabs.seen";
+
+/**
+ * At start: pins saved before a tab was added get it once (see `pinNewTabs`). Nothing saved yet means the default, which has it.
+ */
+export function migratePinnedTabs() {
+  try {
+    const raw = localStorage.getItem(PINNED_KEY);
+    const seen = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]");
+    if (raw === null) return void localStorage.setItem(SEEN_KEY, JSON.stringify(NEWLY_PINNED));
+    const next = pinNewTabs(JSON.parse(raw), seen);
+    if (!next) return;
+    localStorage.setItem(PINNED_KEY, JSON.stringify(next.pinned));
+    localStorage.setItem(SEEN_KEY, JSON.stringify(next.seen));
+  } catch {
+    // Storage unavailable or unreadable: the pins stay as they are.
+  }
 }

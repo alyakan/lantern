@@ -52,6 +52,31 @@ export const BranchIcon = () => (
   </svg>
 );
 
+// A pull request: two branch ends, the arrow from one going over to the other.
+export const PullIcon = () => (
+  <svg width="12" height="13" viewBox="0 0 12 13" {...base}>
+    <circle cx="2.5" cy="2.5" r="1.5" />
+    <circle cx="2.5" cy="10.5" r="1.5" />
+    <circle cx="9.5" cy="10.5" r="1.5" />
+    <path d="M2.5 4v5M9.5 9V5c0-1.1-.9-2-2-2H5.5M7 1.5 5.5 3 7 4.5" />
+  </svg>
+);
+
+// A stack: three pull requests, one on another.
+export const StackIcon = () => (
+  <svg width="12" height="13" viewBox="0 0 12 13" {...base}>
+    <path d="M6 1.5 11 4 6 6.5 1 4Z" />
+    <path d="M1 6.5 6 9l5-2.5M1 9l5 2.5L11 9" />
+  </svg>
+);
+
+// A speech bubble: comments.
+export const CommentIcon = () => (
+  <svg width="13" height="12" viewBox="0 0 13 12" {...base}>
+    <path d="M2.5 1.5h8c.6 0 1 .4 1 1v5c0 .6-.4 1-1 1H6.5L3.5 11V8.5h-1c-.6 0-1-.4-1-1v-5c0-.6.4-1 1-1Z" />
+  </svg>
+);
+
 export const PlusIcon = () => (
   <svg width="13" height="13" viewBox="0 0 13 13" {...base}>
     <path d="M6.5 2v9M2 6.5h9" />
@@ -62,15 +87,6 @@ export const ClockIcon = () => (
   <svg width="14" height="14" viewBox="0 0 14 14" {...base}>
     <circle cx="7" cy="7" r="5.6" />
     <path d="M7 4v3.2l2.1 1.3" />
-  </svg>
-);
-
-// A desk lamp's shade over a desk: the Desk, every chat at once.
-export const DeskIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 14 14" {...base}>
-    <path d="M1.4 11.6h11.2" />
-    <path d="M3 11.6V8.4h8v3.2" />
-    <path d="M4.6 5.6 7 2.4l2.4 3.2z" />
   </svg>
 );
 

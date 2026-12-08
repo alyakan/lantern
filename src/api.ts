@@ -13,9 +13,9 @@ import type { ReviewSetting } from "./lib/reviewChain";
 import type { ArtifactListing } from "./lib/artifacts";
 import type { PastedImage } from "./lib/images";
 import type { TodoCount, TodoEdit, TodoListing, TodoReminder } from "./lib/todos";
-import type { Exchange, RouteCandidate, WindowDesk } from "./lib/desk";
+import type { WindowDesk } from "./lib/desk";
 import type { WindowWork } from "./lib/phoneWork";
-import type { AsideEvent, AuthState, CaptureStatus, ChatSearchResults, HermesStatus, DeskRoute, DeskTalk, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, FileDiff, FolderSessions, HistoryPage, FoundFile, GhAccess, HostedProvider, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, Account, Endpoint, EndpointStatus, OldLocation, OpenedSession, OpenPr, ProviderInfo, RepoStatus, LinearWork, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RuleEntry, SessionSummary, Settings, SetupSuggestion, ShipInfo, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, UiEvent, UpdateInfo, UpdateState } from "./types";
+import type { AsideEvent, AuthState, CaptureStatus, ChatSearchResults, HermesStatus, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, FileDiff, FolderSessions, HistoryPage, FoundFile, GhAccess, HostedProvider, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, Account, Endpoint, EndpointStatus, OldLocation, OpenedSession, OpenPr, ProjectPulls, ProviderInfo, RepoStatus, LinearWork, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RuleEntry, SessionSummary, Settings, SetupSuggestion, ShipInfo, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, UiEvent, UpdateInfo, UpdateState } from "./types";
 
 /** What the Changes pane compares against: the chat's start, the last message sent, or git's last commit. */
 export type ChangeScope = "session" | "turn" | "git" | "pr" | "branch" | "commit";
@@ -279,14 +279,6 @@ export const api = {
   stopTask: (slot: string, taskId: string) => invoke<void>("stop_task", { slot, taskId }),
   listSessions: (folder: string) => invoke<SessionSummary[]>("list_sessions", { folder }),
   searchHistory: (query: string) => invoke<ChatSearchResults>("search_history", { query }),
-  /** Where a message typed on the Desk goes (see desk.rs): the window then sends the user's own words there. */
-  deskRoute: (claudePath: string, text: string, chats: RouteCandidate[], projects: string[]) => invoke<DeskRoute>("desk_route", { claudePath, text, chats, projects }),
-  /** The Mac's Desk: what it says back to `text` (Sonnet), and what it does with it, given the last few exchanges. */
-  deskTalk: (claudePath: string, desk: string, text: string, history: Exchange[], chats: RouteCandidate[], projects: string[]) => invoke<DeskTalk>("desk_talk", { claudePath, desk, text, history, chats, projects }),
-  /** A short summary (Haiku) of what a chat replied to a message sent from the Desk. */
-  deskSummary: (claudePath: string, question: string, reply: string) => invoke<string>("desk_summary", { claudePath, question, reply }),
-  /** The Desk's own answer to `question` (Markdown, citing the chats as [1], [2] in order), from the past chats the search found. */
-  deskAnswer: (claudePath: string, question: string, chats: { id: string; folder: string; title: string; project: string }[]) => invoke<string>("desk_answer", { claudePath, question, chats }),
   /** Names a past session in Lantern (its History menu's Rename). The name beats every other title the session has. */
   renameSession: (sessionId: string, title: string) => invoke<void>("rename_session", { sessionId, title }),
   /** A past session's events, read from its transcript without starting claude (for Export as Markdown). */
@@ -313,9 +305,10 @@ export const api = {
   oldLocations: (folder: string) => invoke<OldLocation[]>("old_locations", { folder }),
   /** The open pull requests of the folder's repository (gh); rejects with a message for the user when gh is missing, logged out or the folder isn't on GitHub. */
   openPrs: (folder: string) => invoke<OpenPr[]>("list_open_prs", { folder }),
-  /** How the repositories with a chat open stand (branches, pull requests and checks, merges, releases), for the Desk. */
+  /** How the repositories with a chat open stand (branches, pull requests and checks, merges, releases), for a phone's Work tab. */
   /** `fresh`: ask GitHub again rather than use what it said in the last 90 s (the Mac allows it every 15 s). */
   deskStatus: (fresh = false) => invoke<RepoStatus[]>("desk_status", { fresh }),
+  projectPulls: (folder: string, fresh = false) => invoke<ProjectPulls>("project_pulls", { folder, fresh }),
   /** Checks a Linear API key and keeps it in the Keychain; it never comes back. */
   linearConnect: (key: string) => invoke<LinearWork>("linear_connect", { key }),
   linearDisconnect: () => invoke<void>("linear_disconnect"),

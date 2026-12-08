@@ -640,8 +640,4 @@ describe("themes", () => {
     expect(fixed.filter((px) => px > 2)).toEqual([]);
   });
 
-  it("colours a Desk project page's status words by their own classes, not a bare .review the Review pane already styles", () => {
-    expect(css).toMatch(/^\.dp-tone-review \{/m);
-    expect(css).not.toMatch(/\.dp-tone\.(safe|review|blocked)/);
-  });
 });

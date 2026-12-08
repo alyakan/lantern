@@ -2475,6 +2475,36 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return null;
         case "linear_work":
           return mockLinear ? mockLinearWork() : { connected: false, viewer: null, org: null, teams: [], issues: [], error: null };
+        case "project_pulls": {
+          // A project's open pull requests, as pulls.rs would find them: a stack of five (one behind its base, threads waiting on
+          // you), two of your own besides, one quiet for months, and reviews asked of you. You are "ada". ?pulls=none: none open.
+          const folder = String(a.folder ?? "");
+          const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+          const pr = (number: number, title: string, branch: string, base: string, more: Record<string, unknown> = {}) => ({ number, title, url: `https://github.com/acme/api/pull/${number}`, author: "ada", branch, base, draft: false, updated_at: ago(3), checks: "pass", review: null, mergeable: "MERGEABLE", merge_state: "BLOCKED", comments: 2, review_asked: false, threads_open: 0, threads_waiting: 0, behind: 0, ...more });
+          const none = new URLSearchParams(location.search).get("pulls") === "none";
+          return {
+            github: "acme/api",
+            gh: "ready",
+            error: null,
+            viewer: "ada",
+            default_branch: "main",
+            checkouts: [{ path: folder, branch: "main" }],
+            pulls: none
+              ? []
+              : [
+                  pr(141, "API-212: Read rate limits from the plan", "feat/api-212-limits-params", "main", { comments: 11, threads_open: 7, threads_waiting: 5, updated_at: ago(6) }),
+                  pr(142, "API-212: Rate limit rules", "feat/api-212-limits-rules", "feat/api-212-limits-params", { comments: 9, threads_open: 5, threads_waiting: 3, updated_at: ago(6) }),
+                  pr(143, "API-212: Rate limit messages", "feat/api-212-limits-messages", "feat/api-212-limits-rules", { comments: 4, checks: "fail", threads_open: 2, threads_waiting: 2, updated_at: ago(7) }),
+                  pr(144, "API-212: Return 429 with Retry-After", "feat/api-212-limits-429", "feat/api-212-limits-messages", { comments: 4, behind: 2, updated_at: ago(8) }),
+                  pr(145, "API-212: Cover rate limits in the smoke journey", "feat/api-212-limits-smoke", "feat/api-212-limits-429", { comments: 2, review: "APPROVED", merge_state: "CLEAN", updated_at: ago(8) }),
+                  pr(138, "API-198: Show translated plan names in lists", "feat/api-198-plan-names", "main", { comments: 11, checks: "fail", threads_open: 1, updated_at: ago(1) }),
+                  pr(139, "Retry fetchJson with backoff", "feat/retry-fetch", "main", { comments: 3, review: "APPROVED", merge_state: "CLEAN", updated_at: ago(30) }),
+                  pr(97, "API-101: Add delete-draft confirmation", "feat/api-101-delete-draft", "main", { comments: 1, mergeable: "CONFLICTING", merge_state: "DIRTY", updated_at: ago(24 * 70) }),
+                  pr(146, "Release/v4.2.0", "release/v4.2.0", "main", { author: "grace", review: "REVIEW_REQUIRED", review_asked: true, comments: 1, updated_at: ago(2) }),
+                  pr(140, "Move the settings screen to tabs", "feat/settings-tabs", "main", { author: "grace", review: "REVIEW_REQUIRED", comments: 6, threads_open: 2, threads_waiting: 1, updated_at: ago(20) }),
+                ],
+          };
+        }
         case "list_open_prs":
           // ?prs=missing shows what the picker says when gh isn't installed.
           if (new URLSearchParams(location.search).get("prs") === "missing") return Promise.reject("The GitHub CLI (gh) isn't installed. Install it from cli.github.com, then run `gh auth login` in a terminal.");
@@ -2499,60 +2529,6 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           }
           return new Promise((r) => setTimeout(() => r({ project_keys: ["allowedTools", "mcpServers"], memory_files: 3, rules: 2 }), 400));
         }
-        case "desk_route": {
-          // Like the Haiku router (desk.rs), a moment later: "which/where…?" searches, "new …" starts a chat in the first
-          // project, a word of a chat's title sends it there, and anything else is asked about.
-          const text = String(a.text);
-          const chats = (a.chats ?? []) as { id: string; title: string }[];
-          const projects = (a.projects ?? []) as string[];
-          const words = text.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
-          const hit = chats.find((c) => words.some((w) => c.title.toLowerCase().includes(w)));
-          const answer = /^(how|what's the status|where are we)\b/i.test(text)
-            ? { kind: "answer", terms: words.slice(-2).join(" ") }
-            : /^(which|where)\b/i.test(text)
-            ? { kind: "search", terms: words.slice(-2).join(" ") }
-            : /^new\b/i.test(text) && projects[0]
-              ? { kind: "start", project: projects[0], workflow: "chat" }
-              : hit
-                ? { kind: "route", chat: hit.id }
-                : { kind: "ask", chats: chats.slice(0, 3).map((c) => c.id), unsure: false };
-          return new Promise((r) => setTimeout(() => r(answer), 500));
-        }
-        case "desk_talk": {
-          // Like Sonnet on the Desk (desk.rs talk): a greeting or thanks is only answered; anything else is routed as the router
-          // above would, with a sentence saying what it understood.
-          const text = String(a.text);
-          const chats = (a.chats ?? []) as { id: string; title: string }[];
-          const projects = (a.projects ?? []) as string[];
-          if (/^(hi|hey|hello|thanks|thank you)\b/i.test(text))
-            return new Promise((r) => setTimeout(() => r({ say: `Hi! ${chats.length} chats are open on this Desk; tell me what you need.`, route: null }), 500));
-          const words = text.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
-          const hit = chats.find((c) => words.some((w) => c.title.toLowerCase().includes(w)));
-          const route = /^(how|what's the status|where are we)\b/i.test(text)
-            ? { kind: "answer", terms: words.slice(-2).join(" ") }
-            : /^(which|where)\b/i.test(text)
-              ? { kind: "search", terms: words.slice(-2).join(" ") }
-              : /^new\b/i.test(text) && projects[0]
-                ? { kind: "start", project: projects[0], workflow: "chat" }
-                : hit
-                  ? { kind: "route", chat: hit.id }
-                  : { kind: "ask", chats: chats.slice(0, 3).map((c) => c.id), unsure: false };
-          const say =
-            route.kind === "route" ? "On it: I'll pass that on and tell you what comes back." : route.kind === "start" ? "That's new work, so it gets a chat of its own." : route.kind === "ask" ? "Which chat is this for?" : route.kind === "search" ? "Let me look through your chats." : "Let me read what your chats say about it.";
-          return new Promise((r) => setTimeout(() => r({ say, route }), 500));
-        }
-        case "desk_summary":
-          // Like Haiku: a moment later, the start of the reply in a sentence.
-          return new Promise((r) => setTimeout(() => r(`Done: ${String(a.reply).split(/(?<=[.!?])\s/)[0].slice(0, 160)}`), 400));
-        case "desk_answer":
-          // Like the Sonnet call: a little later, one sentence, then Done / Open / Blocked citing the chats it was given.
-          return new Promise((r) =>
-            setTimeout(() => {
-              const chats = (a.chats ?? []) as { title: string }[];
-              const cite = (i: number) => `[${(i % Math.max(chats.length, 1)) + 1}]`;
-              r(`Mostly done: retries work, one test is still red.\n\n**Done**\n- Retry on 5xx with backoff ${cite(0)}\n- Cap the delay at 8 seconds ${cite(1)}\n\n**Open**\n- Log each retry once ${cite(0)}\n\n**Blocked**\n- The timeout test is flaky on CI ${cite(2)}`);
-            }, 900),
-          );
         case "recap_session":
           return new Promise((r) => setTimeout(() => r("You're adding retries to fetchJson, and the backoff is in with its tests. Next: decide whether a 429 should wait for Retry-After."), 800));
         case "title_session":

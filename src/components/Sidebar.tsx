@@ -5,7 +5,7 @@ import { ACTIONS, shortcutLabel } from "../lib/actions";
 import { PROJECT_COLORS, assignColors } from "../lib/projectColors";
 import { chipOf, compactGroups, markOf, projectFolders, type ChatDot, type CompactChip, type CompactGroup, type ProjectOpen, type SidebarChat, type SidebarItem } from "../lib/sidebar";
 import { lostText } from "../lib/orchestraView";
-import { ChevronIcon, ClockIcon, DeskIcon, FocusIcon, FolderOpenIcon, NoteIcon, PinIcon, PlusIcon, SidebarIcon, TeamIcon } from "./icons";
+import { ChevronIcon, ClockIcon, FocusIcon, FolderOpenIcon, NoteIcon, PinIcon, PlusIcon, SidebarIcon, TeamIcon } from "./icons";
 import { MovedNotice } from "./MovedFolders";
 import { Timeline } from "./Timeline";
 import type { TimelineEvent } from "../lib/timeline";
@@ -72,8 +72,6 @@ export interface SidebarHandlers {
   onHistory: () => void;
   onNewChatIn: (folder: string) => void;
   onNewTeamIn: (folder: string) => void;
-  /** Opens the project's page on the Desk: its work, pull requests, worktrees and to-dos. */
-  onOpenInDesk: (folder: string) => void;
   onBringOld: (folder: string) => void;
   /** Opens the project's notes: the text every new chat in it starts with. */
   onProjectNotes: (folder: string) => void;
@@ -142,8 +140,6 @@ interface Props extends SidebarHandlers {
   onSingle: (folder: string | null) => void;
   /** The projects that have notes: each is marked on its header. */
   noted?: string[];
-  /** The Desk (every chat at once): its button at the top, pressed while it is on screen, with how many things need you. */
-  desk?: { on: boolean; needs: number; onOpen: () => void };
   /** The timeline's events (see timelineEvents), asked for only while it is shown: without it there is no Chats | Timeline switch. */
   timeline?: () => TimelineEvent[];
 }
@@ -565,9 +561,6 @@ function ProjectMenu({ group, h, moves, finished, onOnly, onClose, onClosed }: {
   };
   return (
     <div className="menu sb-menu project-menu" role="menu" aria-label={`${group.label} actions`} ref={root} style={style} onKeyDown={menuKeys}>
-      <button role="menuitem" className="menu-row" title="Its page on the Desk: where its work, pull requests, worktrees and to-dos are" onClick={pick(() => h.onOpenInDesk(group.folder))}>
-        <span className="menu-row-title">Open in Desk</span>
-      </button>
       <button role="menuitem" className="menu-row" onClick={pick(() => h.onNewTeamIn(group.folder))}>
         <span className="menu-row-title">New team</span>
       </button>
@@ -1082,7 +1075,6 @@ export function Sidebar(props: Props) {
           onNewTeamIn: then(handlers.onNewTeamIn),
           onBringOld: then(handlers.onBringOld),
           onProjectNotes: then(handlers.onProjectNotes),
-          onOpenInDesk: then(handlers.onOpenInDesk),
           onSetup: then(handlers.onSetup),
           onOpenFolder: then(handlers.onOpenFolder),
           onNewChat: then(handlers.onNewChat),
@@ -1167,21 +1159,6 @@ export function Sidebar(props: Props) {
           )}
           {history}
           <SingleButton single={single} choices={choices} full={full} closing={phase === "closing"} onPick={setSingle} />
-          {props.desk && (
-            <button className={`icon sb-button desk-button${full ? " labelled" : ""}${props.desk.on ? " on" : ""}`} aria-label={props.desk.needs > 0 ? `Desk, ${props.desk.needs} waiting` : "Desk"} aria-pressed={props.desk.on} title="Desk: every chat at once" onClick={props.desk.onOpen}>
-              <DeskIcon />
-              {full && (
-                <Away across>
-                  <span aria-hidden>Desk</span>
-                </Away>
-              )}
-              {props.desk.needs > 0 && (
-                <span className="inbox-badge" aria-hidden>
-                  {props.desk.needs}
-                </span>
-              )}
-            </button>
-          )}
         </div>
         {full && timeline && (
           <Away className="sb-views-away">

@@ -1,14 +1,12 @@
 /**
- * The Desk as a board: an inbox with a row for every open chat (its last message, newest first, the unread ones marked) and a
- * table with a row for every project on the Desk. All of it is read from what the window already holds: nothing here asks
- * Claude anything, so nothing on the board is a guess.
+ * The chats as an inbox: a row for every open chat (its last message, newest first, the unread ones marked), which the phone's
+ * Work reads. All of it is read from what the window already holds: nothing here asks Claude anything.
  */
 
 import type { State } from "../store";
 import { chatState, type Chats } from "../sessions";
 import { clip, doing, plain } from "./desk";
 import { projectLabels, type ProjectOpen } from "./sidebar";
-import type { TodoCount } from "./todos";
 import { WORKFLOW_LABEL, workflowOf } from "./workflow";
 
 /** Where a chat stands, as its inbox row says it. */
@@ -88,39 +86,4 @@ export function deskInbox(chats: Chats, open: Record<string, ProjectOpen>): Inbo
     }),
   );
   return rows.sort((a, b) => (b.at ?? -1) - (a.at ?? -1));
-}
-
-/** A project on the Desk, as its table's row says it: only what Lantern knows for sure. */
-export interface ProjectRow {
-  folder: string;
-  label: string;
-  chats: number;
-  working: number;
-  waiting: number;
-  asleep: number;
-  unread: number;
-  /** Chats, agents, merges and failed checks waiting on you here. */
-  needs: number;
-  /** When something last happened in any of its chats (ms), when known. */
-  at: number | null;
-  /** Its to-do list's open and overdue counts, once read. */
-  todos: TodoCount | null;
-}
-
-/**
- * One row for each project on the Desk: the ones open on it (`open`), counted from the inbox's rows, and the ones only given to
- * it (`folders`), with nothing open. In order of name, so the tiles stay where they are as chats work, finish and ask: what needs
- * you is said on a project's own tile (and by the summary), not by moving it.
- */
-export function deskProjects(rows: InboxRow[], open: Record<string, ProjectOpen>, folders: string[], todos: Record<string, TodoCount>, needs: Record<string, number> = {}): ProjectRow[] {
-  const all = [...new Set([...Object.keys(open), ...folders])];
-  const labels = projectLabels(all);
-  return all
-    .map((folder, i): ProjectRow => {
-      const mine = rows.filter((r) => r.folder === folder);
-      const count = (state: RowState) => mine.filter((r) => r.state === state).length;
-      const at = mine.reduce<number | null>((max, r) => (r.at !== null && (max === null || r.at > max) ? r.at : max), null);
-      return { folder, label: labels[i], chats: mine.length, working: count("working"), waiting: count("waiting"), asleep: count("asleep"), unread: mine.filter((r) => r.unread).length, needs: needs[folder] ?? 0, at, todos: todos[folder] ?? null };
-    })
-    .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base", numeric: true }) || a.folder.localeCompare(b.folder));
 }

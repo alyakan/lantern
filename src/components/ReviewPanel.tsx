@@ -32,6 +32,10 @@ import { FileMenu } from "./FileMenu";
 import { revertFor, type RevertControls, type RevertRequest } from "../lib/revert";
 import { useMenuInside } from "../lib/useMenuInside";
 import { DEFAULT_PINNED, TABS, adoptSession, chatTabOf, keepChatTab, migrateTab, validPinned, type ChatKey, type Tab } from "../lib/reviewTabs";
+import { PullsTab } from "./PullsTab";
+import { useProjectPulls } from "../lib/useProjectPulls";
+import { board, type PullAct } from "../lib/pulls";
+import type { ProjectPulls } from "../types";
 import { PaneTabsMenu, type TabBadge } from "./PaneTabsMenu";
 import { commentsMessage, type CommentControls } from "../lib/diffComments";
 import { CommentBar } from "./DiffComments";
@@ -40,7 +44,7 @@ import { matchChanged, type PageFindings, type Verdict } from "../lib/review";
 const FullDiff = lazy(() => import("./FullDiff"));
 
 interface Props {
-  /** ⌘1 to ⌘9 open the strip's tabs (false while the panel is hidden behind the Desk). */
+  /** ⌘1 to ⌘9 open the strip's tabs (false while the panel is hidden). */
   keys?: boolean;
   /** One of them was pressed: the panel is to be shown, if it was put away. */
   onReveal?: () => void;
@@ -106,6 +110,8 @@ interface Props {
   todos?: { chats: Record<string, TodoChat>; onStart?: (todo: Todo) => void; onOpenChat: (slot: string) => void; openKey?: number };
   /** Claude is in the middle of a turn in this chat. */
   chatBusy?: boolean;
+  /** The Pull requests tab's buttons: hand a step to a chat on its branch, and say where it went (absent: no chat to ask). */
+  pulls?: { onAct: (act: PullAct, data: ProjectPulls) => string };
   /** The Checks tab: what the checks loop knows about this folder's pull request, whether Claude is too busy to be sent the failure, and what the buttons do (absent: no chat to ask). */
   prChecks?: { view: PrView | undefined; busy: boolean; onSend: () => Promise<void>; onStop: () => void };
   /** Opens Ship it (commit, push, pull request) from the Changes tab's header (absent: no chat to ask). */
@@ -164,6 +170,8 @@ export function ReviewPanel(props: Props) {
   // The pinned tabs (shared by every chat) are the strip; any other tab is in the ⋯ menu, and shows in the strip only while it is the one open.
   const [savedPinned, setPinned] = usePersistentState<unknown>("review.tabs", DEFAULT_PINNED);
   const pinned = validPinned(savedPinned);
+  // The project's pull requests: the tab lists them, and counts the ones that need you.
+  const pulls = useProjectPulls(props.folder);
   // With both a map and a plan (a Design chat), Plan shows one at a time: the map first.
   const [planView, setPlanView] = useState<"map" | "plan">("map");
   const [shownRun, setShownRun] = useState<string | null>(null);
@@ -203,6 +211,8 @@ export function ReviewPanel(props: Props) {
   if (count > 0) badges.changes = { text: `${count}`, failed: false, attention: false };
   if (latestRun?.outcome === "failed") badges.tests = { text: `${latestRun.failed || "!"}`, failed: true, attention: true };
   if (checkTotals && checkTotals.total > 0) badges.checks = { text: `${checkTotals.failed || checkTotals.total}`, failed: checkTotals.failed > 0, attention: checkTotals.failed > 0 };
+  const pullsNeed = board(pulls.data, Date.now()).needs;
+  if (pullsNeed > 0) badges.pulls = { text: `${pullsNeed}`, failed: false, attention: true };
   if (hasNetwork && network.items.length > 0) badges.network = { text: `${network.items.length}`, failed: false, attention: true };
   const openLocation = (location: string) => {
     const { path, line } = parseLocation(location, props.folder);
@@ -224,7 +234,7 @@ export function ReviewPanel(props: Props) {
   // The strip: the pinned tabs, then the open one if it isn't pinned, so you always see where you are.
   const strip = pinned.includes(tab) ? pinned : [...pinned, tab];
   // ⌘1 to ⌘9 open the strip's tabs in order, each named for its tab in the palette, and the panel with them when it is put
-  // away (as Xcode's navigator does). Not while it is hidden behind the Desk.
+  // away (as Xcode's navigator does). Not while it is hidden.
   const label = (n: number) => TABS.find((t) => t.id === strip[n - 1])?.label;
   const openTab = (n: number) => {
     const id = strip[n - 1];
@@ -327,6 +337,11 @@ export function ReviewPanel(props: Props) {
           <PlanTab {...props} view={planView} onView={setPlanView} />
         </div>
       )}
+      {tab === "pulls" && (
+        <div className="tab-body" role="tabpanel" aria-labelledby={tabId("pulls")}>
+          {props.folder ? <PullsTab view={pulls} onAct={props.pulls?.onAct} /> : <TabEmpty title="Pull requests">Open a folder to see its project's pull requests.</TabEmpty>}
+        </div>
+      )}
       {tab === "tests" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("tests")}>
           {runs.length > 0 ? <TestsTab runs={runs} selected={shownRun} onSelect={setShownRun} onOpenLocation={openLocation} /> : <TabEmpty title="Tests">Test runs show here when Claude runs your tests.</TabEmpty>}
@@ -381,6 +396,7 @@ const TAB_TITLE: Record<Tab, string | undefined> = {
   changes: undefined,
   files: undefined,
   plan: "The plan so far, and the architecture map in a Design chat",
+  pulls: "This project's open pull requests: yours, stacks as one row, and the reviews asked of you",
   tests: undefined,
   checks: "How the checks of this branch's pull request stand",
   network: "Requests matching this folder's watches, from Network Monitor",

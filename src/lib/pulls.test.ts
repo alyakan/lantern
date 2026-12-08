@@ -1,0 +1,150 @@
+import { describe, expect, it } from "vitest";
+import type { ProjectPulls, PullInfo } from "../types";
+import { board, pullMessage, pullState, pullTarget, stacksOf, stackTitle, updatedAgo, type StackRow } from "./pulls";
+
+const NOW = Date.parse("2026-12-08T12:00:00Z");
+
+function pr(number: number, over: Partial<PullInfo> = {}): PullInfo {
+  return {
+    number,
+    title: `LUM-1: Pull ${number}`,
+    url: `https://github.com/o/r/pull/${number}`,
+    author: "aly",
+    branch: `feat/${number}`,
+    base: "main",
+    draft: false,
+    updated_at: "2026-12-08T10:00:00Z",
+    checks: "pass",
+    review: null,
+    mergeable: "MERGEABLE",
+    merge_state: "BLOCKED",
+    comments: 0,
+    review_asked: false,
+    threads_open: 0,
+    threads_waiting: 0,
+    behind: 0,
+    ...over,
+  };
+}
+
+function data(pulls: PullInfo[], over: Partial<ProjectPulls> = {}): ProjectPulls {
+  return { github: "o/r", gh: "ready", error: null, viewer: "Aly", default_branch: "main", pulls, checkouts: [], ...over };
+}
+
+const mine = { github: "o/r", mine: true, stacked: false };
+
+describe("pullState", () => {
+  it("says the most pressing thing first", () => {
+    expect(pullState(pr(1, { mergeable: "CONFLICTING", threads_waiting: 2, checks: "fail" }), mine).word).toBe("Conflicts");
+    expect(pullState(pr(1, { threads_waiting: 2, checks: "fail" }), mine).word).toBe("2 threads waiting on you");
+    expect(pullState(pr(1, { threads_waiting: 1 }), mine).act?.button).toBe("Address threads");
+    expect(pullState(pr(1, { checks: "fail" }), mine)).toMatchObject({ word: "Checks failing", tone: "bad" });
+    expect(pullState(pr(1, { checks: "pending" }), mine)).toMatchObject({ word: "Checks running", act: null });
+    expect(pullState(pr(1, { review: "CHANGES_REQUESTED" }), mine).word).toBe("Changes requested");
+    expect(pullState(pr(1, { draft: true, checks: "fail" }), mine).word).toBe("Draft");
+    expect(pullState(pr(1), mine)).toMatchObject({ word: "Waiting for review", tone: "wait" });
+    expect(pullState(pr(1, { review: "APPROVED" }), mine).word).toBe("Approved · blocked");
+  });
+
+  it("is ready to merge when GitHub says it can, with a Merge button unless it is stacked", () => {
+    const ready = pullState(pr(1, { merge_state: "CLEAN" }), mine);
+    expect(ready).toMatchObject({ word: "Ready to merge", tone: "ready" });
+    expect(ready.act).toMatchObject({ kind: "merge", button: "Merge…", onBranch: false });
+    expect(ready.act!.text).toContain("request_approval");
+    expect(pullState(pr(1, { merge_state: "CLEAN" }), { ...mine, stacked: true })).toMatchObject({ word: "Ready", act: null });
+  });
+
+  it("needs rebasing when stacked and behind its base, but not for being behind main", () => {
+    expect(pullState(pr(2, { base: "feat/1", behind: 3 }), { ...mine, stacked: true })).toMatchObject({ word: "Needs rebase", tone: "bad" });
+    expect(pullState(pr(2, { base: "feat/1", behind: 3 }), { ...mine, stacked: true }).act!.text).toContain("by 3 commits");
+    expect(pullState(pr(1, { behind: 40 }), mine).word).toBe("Waiting for review");
+    expect(pullState(pr(1, { merge_state: "BEHIND" }), mine).word).toBe("Needs rebase");
+  });
+
+  it("only offers a review on someone else's", () => {
+    const s = pullState(pr(1, { author: "bob", review_asked: true, checks: "fail" }), { ...mine, mine: false });
+    expect(s).toMatchObject({ word: "Your review is asked", tone: "you" });
+    expect(s.act).toMatchObject({ kind: "review", onBranch: false });
+    expect(s.act!.text).toContain("only read it");
+  });
+});
+
+describe("stacks", () => {
+  it("groups pull requests based on each other, bottom first, and leaves the rest alone", () => {
+    const pulls = [pr(3, { base: "feat/2" }), pr(9), pr(1), pr(2, { base: "feat/1" }), pr(4, { base: "feat/2" })];
+    expect(stacksOf(pulls).map((g) => g.map((p) => p.number))).toEqual([[1, 2, 3, 4], [9]]);
+  });
+
+  it("survives a loop of bases", () => {
+    const pulls = [pr(1, { base: "feat/2" }), pr(2, { base: "feat/1" })];
+    expect(stacksOf(pulls).flat().length).toBe(2);
+  });
+
+  it("names a stack by the ticket its titles share", () => {
+    expect(stackTitle([pr(1, { title: "LUM-2679: Rules" }), pr(2, { title: "LUM-2679: Messages" })])).toBe("LUM-2679");
+    expect(stackTitle([pr(1, { title: "Rules" }), pr(2, { title: "LUM-2: Messages" })])).toBe("Rules");
+  });
+});
+
+describe("board", () => {
+  const stack = [pr(630), pr(631, { base: "feat/630", threads_waiting: 2 }), pr(632, { base: "feat/631", checks: "fail" }), pr(633, { base: "feat/632", behind: 1 })];
+
+  it("shows a stack as one row that opens to its pull requests, with steps for the stack", () => {
+    const b = board(data([...stack, pr(572, { checks: "fail", updated_at: "2026-12-08T11:00:00Z" })]), NOW);
+    expect(b.mine.map((r) => r.key)).toEqual(["stack:630", "pull:572"]);
+    const row = b.mine[0] as StackRow;
+    expect(row.pulls.map((m) => m.pull.number)).toEqual([630, 631, 632, 633]);
+    expect(row.state.word).toBe("Needs rebase");
+    expect(row.threads).toBe(2);
+    expect(row.acts.map((a) => a.button)).toEqual(["Rebase stack", "Address 2 threads", "Fix checks"]);
+    expect(row.acts[0].text).toContain("#633 is 1 commit behind its base");
+    expect(row.headline).toEqual({ ready: false, text: "Not ready to merge as a stack · 4 of 4 not ready" });
+    expect(b.needs).toBe(2);
+  });
+
+  it("offers Merge stack once every pull request in it is ready and yours", () => {
+    const ready = stack.map((p) => ({ ...p, threads_waiting: 0, checks: "pass" as const, behind: 0, merge_state: "CLEAN" }));
+    const row = board(data(ready), NOW).mine[0] as StackRow;
+    expect(row.headline.ready).toBe(true);
+    expect(row.acts.map((a) => a.button)).toEqual(["Merge stack…"]);
+    const theirs = board(data(ready.map((p, i) => (i === 0 ? { ...p, author: "bob" } : p))), NOW).mine[0] as StackRow;
+    expect(theirs.headline.text).toBe("Can't merge as a stack: #630 is @bob's");
+    expect(theirs.acts).toEqual([]);
+  });
+
+  it("puts pull requests quiet for a month apart, and lists the reviews asked of you", () => {
+    const b = board(data([pr(1, { updated_at: "2026-09-01T00:00:00Z" }), pr(2), pr(3, { author: "bob", review_asked: true }), pr(4, { author: "bob" })]), NOW);
+    expect(b.mine.map((r) => r.key)).toEqual(["pull:2"]);
+    expect(b.quiet.map((r) => r.key)).toEqual(["pull:1"]);
+    expect(b.reviews.map((r) => r.key)).toEqual(["pull:3"]);
+  });
+
+  it("calls nothing yours without knowing who you are", () => {
+    expect(board(data([pr(1)], { viewer: null }), NOW).mine).toEqual([]);
+    expect(board(null, NOW).mine).toEqual([]);
+  });
+});
+
+describe("targets", () => {
+  const act = pullState(pr(7, { checks: "fail" }), mine).act!;
+  const d = data([], { checkouts: [{ path: "/r", branch: "main" }, { path: "/r-wt/x", branch: "feat/7" }] });
+
+  it("goes to an idle chat on the branch, else a working one (queued), else a new chat told to use a worktree", () => {
+    const chats = [
+      { slot: "a", title: "A", work: "/r", state: "idle" as const },
+      { slot: "b", title: "B", work: "/r-wt/x", state: "running" as const },
+    ];
+    expect(pullTarget(act, d, chats, "/r")).toEqual({ kind: "chat", slot: "b", title: "B", queued: true });
+    expect(pullTarget(act, d, [...chats, { slot: "c", title: "C", work: "/r-wt/x", state: "idle" }], "/r")).toEqual({ kind: "chat", slot: "c", title: "C", queued: false });
+    const fresh = pullTarget(act, d, chats.slice(0, 1), "/r");
+    expect(fresh).toEqual({ kind: "new", folder: "/r" });
+    expect(pullMessage(act, fresh)).toContain("in a git worktree of your own");
+    expect(pullMessage(act, { kind: "chat", slot: "c", title: "C", queued: false })).toBe(act.text);
+  });
+});
+
+it("says when a pull request was updated", () => {
+  expect(updatedAgo("2026-12-08T06:00:00Z", NOW)).toBe("6h ago");
+  expect(updatedAgo("2026-12-07T06:00:00Z", NOW)).toBe("yesterday");
+  expect(updatedAgo("nope", NOW)).toBe("");
+});

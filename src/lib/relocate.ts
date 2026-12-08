@@ -49,11 +49,6 @@ export const OPEN_CHATS = "session.openChats";
 /** Every key the app saves that isn't about one folder (a session, a model, a setting). Listed so a new key is a decision. */
 export const NOT_FOLDER_KEYED = [
   // The sidebar's list: Chats or Timeline.
-  // How Your work is grouped (by feature, by project or not at all), which features are open, and whether Next is folded.
-  "desk.work.groupBy",
-  "desk.work.layout",
-  "desk.work.open",
-  "desk.work.nextClosed",
   "sidebar.view",
   "settings.modeBySession",
   "settings.harnessBySession",

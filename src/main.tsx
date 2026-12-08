@@ -7,6 +7,7 @@ import { MenuBarPanel } from "./components/MenuBarPanel";
 import { guardWindowClose } from "./lib/editStash";
 import { holdBackBrowserMenu } from "./lib/nativeMenu";
 import { applySaved } from "./lib/theme";
+import { migratePinnedTabs } from "./lib/reviewTabs";
 
 /** The menu bar item's panel is a second window loading this same page: it is told apart by its label (or `?menubar` in a browser). */
 function isMenuBarPanel(): boolean {
@@ -32,10 +33,12 @@ async function boot() {
   holdBackBrowserMenu();
   // Before the first paint, so a forced theme or a bigger text size doesn't flash the default.
   applySaved();
+  // Pins saved before the Pull requests tab came get it once.
+  if (!panel) migratePinnedTabs();
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <ErrorBoundary name={panel ? "menu bar panel" : "window"} reloadWindow>
-        {panel ? <MenuBarPanel /> : <App startOnDesk />}
+        {panel ? <MenuBarPanel /> : <App />}
       </ErrorBoundary>
     </React.StrictMode>,
   );

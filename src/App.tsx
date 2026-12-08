@@ -30,7 +30,7 @@ import { windowFocused } from "./lib/windowFocus";
 import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type Action, type ChangedFile, type ChatItem, type State, type Status } from "./store";
 import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionActions } from "./lib/sessionActions";
 import { chatsReducer, chatState, chatTitle, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type Chats } from "./sessions";
-import type { Account, AgentTools, Capabilities, ChatHit, Mode, ProviderInfo, ProviderListing, UiEvent } from "./types";
+import type { Account, AgentTools, Capabilities, Mode, ProjectPulls, ProviderInfo, ProviderListing, UiEvent } from "./types";
 import { modelOptionsFor } from "./lib/models";
 import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesOf, choicesOf, isGateway, modeOn, providerIdOf, providerName, wireProvider } from "./lib/provider";
 import { batchPerFrame } from "./lib/frameBatch";
@@ -60,7 +60,7 @@ import { applyTheme, readCustomTheme, readTheme, type TextSize } from "./lib/the
 import { THEMES, isThemeId, readCustom, type CustomTheme, type ThemeId } from "./lib/themes";
 import { notify } from "./lib/notify";
 import { useWebClaudeInbox } from "./lib/useWebClaude";
-import { parseTodoCommand, todoPrompt, useTodoCounts, useTodos, type Todo, type TodoReminder } from "./lib/todos";
+import { parseTodoCommand, todoPrompt, useTodos, type Todo, type TodoReminder } from "./lib/todos";
 import { TodoDoneBar, type TodoChat } from "./components/TodosTab";
 import { availableActions, runAction, useAction } from "./lib/actions";
 import { useChatHistory } from "./lib/chatHistory";
@@ -96,19 +96,16 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Hud, type HudEvent } from "./components/Hud";
 import { HistoryPopover, type HistoryProject } from "./components/HistoryPopover";
 import { Sidebar, SIDEBAR_BAR, SIDEBAR_DEFAULT, sidebarMemory } from "./components/Sidebar";
-import { needsYou, openProjects, projectLabels, sidebarProjects } from "./lib/sidebar";
-import { clip, deskHistory, FULL_MAX, LOG_MAX, readLog, replyOf, routeCandidates, windowDesk, type DeskEntry } from "./lib/desk";
-import { deskOf, NO_DESKS, openOn } from "./lib/desks";
-import { DeskView } from "./components/DeskView";
-import { DeskAsk } from "./components/DeskAsk";
-import { AskSheet } from "./components/AskSheet";
+import { needsYou, openProjects, sidebarProjects } from "./lib/sidebar";
+import { windowDesk } from "./lib/desk";
+import { NO_DESKS, openOn } from "./lib/desks";
 import { timelineEvents } from "./lib/timeline";
-import { deskInbox, deskProjects as projectRows } from "./lib/deskBoard";
+import { deskInbox } from "./lib/deskBoard";
 import { useDeskStatus } from "./lib/deskStatus";
 import { loadTeams, saveTeams, teamOfRepo, useLinearWork, type TeamChoice } from "./lib/linear";
 import { phoneWork } from "./lib/phoneWork";
-import { stepMessage, targetFor, unknownViewer, withLinear, yourWork } from "./lib/yourWork";
-import { markStepSent, PastChats, ProjectColors, stepSentTo } from "./components/YourWork";
+import { pullMessage, pullTarget, type PullAct, type PullChat } from "./lib/pulls";
+import { markStepSent, stepMessage, stepSentTo, targetFor, unknownViewer, withLinear, yourWork } from "./lib/yourWork";
 import { anythingWorking } from "./lib/awake";
 import { useRoutines } from "./lib/useRoutines";
 import { type Routine, routineTitle } from "./lib/routines";
@@ -186,8 +183,7 @@ const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error 
 // A stable empty list, so a chat with no skills loaded yet doesn't hand the composer a new one each render.
 const NO_SKILLS: SkillEntry[] = [];
 
-/** `startOnDesk`: the window opens on the Desk (every chat at once) once a chat is open, rather than on the last chat. */
-export default function App({ startOnDesk = false }: { startOnDesk?: boolean } = {}) {
+export default function App() {
   // What older Lanterns saved per project (one mode, Step by step's own auto-approve, how a team ran) becomes the two
   // settings below, before anything reads them.
   useState(() => migrateModeSettings(localStorage));
@@ -301,18 +297,8 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
   // chat and back finds the agents where they were; its chats are handed to it through a store, so each agent redraws only
   // for its own chat.
   const [view, setView] = useState<"chat" | "canvas">("chat");
-  // The Desk: every open chat at once, in place of the chat (see DeskView). Going to a chat puts it away.
-  const [desk, setDesk] = useState(startOnDesk);
-  // One Desk holds every project (see lib/desks.ts); the messages typed on it are kept across launches.
+  // Every project's chats, as a paired phone's Desk feed and Your work see them (lib/desks.ts); the Mac has no Desk of its own.
   const desks = NO_DESKS;
-  const [deskLog, setDeskLog] = useState<DeskEntry[]>(() => readLog(readStored("desk.log", [])));
-  useEffect(() => {
-    try {
-      localStorage.setItem("desk.log", JSON.stringify(deskLog.slice(-LOG_MAX)));
-    } catch {
-      // storage unavailable; the Desk's messages just won't survive a restart
-    }
-  }, [deskLog]);
   const canvasLayout = useRef(newLayout());
   const [chatStore] = useState(createChatStore);
   chatStore.assign(chats.slots);
@@ -354,15 +340,11 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
   const [canvasPanel, setCanvasPanel] = usePersistentState("review.canvasPanel", false);
   const reviewCollapsed = showCanvas ? !canvasPanel : ((state.folder ? collapsedBy[state.folder] : undefined) ?? collapsedDefault);
   const setReviewCollapsed = (collapsed: boolean) => {
-    // Opening it shows something of the chat (a file, Changes, a search): the Desk, whose right pane is Ask, steps aside for it.
-    if (!collapsed) setDesk(false);
     if (showCanvas) setCanvasPanel(!collapsed);
     else if (state.folder) setCollapsedBy({ ...collapsedBy, [state.folder]: collapsed });
     else setCollapsedDefault(collapsed);
   };
   const [splitRatio, setSplitRatio] = usePersistentState("review.ratio", 0.5);
-  // The Desk's Ask is a sheet over the board (⌘J): open or not is its own, and it never takes the board's width.
-  const [askSheet, setAskSheet] = useState(false);
   // The Changes pane's filter: everything this chat changed, or only what the last turn changed.
   const [changeScope, setChangeScope] = usePersistentState<ChangeScope>("review.scope", "session");
   const [turnFiles, setTurnFiles] = useState<ChangedFile[]>([]);
@@ -392,7 +374,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
   useAction("find-file", () => openSearch("files"), !!state.folder);
   useAction("search-files", () => openSearch("text"), !!state.folder);
   // ⌘F: find in the file the right pane shows (Monaco's find bar), from anywhere in the window.
-  useAction("find-in-file", () => void openFind(), !reviewCollapsed && !desk);
+  useAction("find-in-file", () => void openFind(), !reviewCollapsed);
   // Per chat: which failed steps the title bar's count was cleared for.
   const [clearedFailures, setClearedFailures] = useState<Record<string, string>>({});
   // A test run the chat asked the right pane to show.
@@ -675,7 +657,6 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     return left !== "canvas" && chats.slots[left] && teamMain(chats, left) === team ? left : "canvas";
   };
   const switchTo = (slot: string) => {
-    if (chats.slots[slot]) setDesk(false);
     if (slot === active || !chats.slots[slot]) return;
     const left = chats.slots[slot].orchestrator ? viewOf(slot) : null;
     const shown = left && left !== "canvas" ? left : slot;
@@ -687,23 +668,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
   };
   // Back (the title bar's arrow, ⌘[): the chats shown before this one, newest first, those still open.
   const chatHistory = useChatHistory(active, (slot) => !!chats.slots[slot], (slot) => switchTo(slot));
-  // The chat opened from the Desk (its timeline, a project's row, Needs you, a file): Back takes it back to the Desk. Putting the
-  // Desk away with its own button isn't opening a chat from it.
-  const [deskReturn, setDeskReturn] = useState<string | null>(null);
-  const deskByButton = useRef(false);
-  const wasDesk = useRef(desk);
-  useEffect(() => {
-    if (wasDesk.current && !desk) setDeskReturn(deskByButton.current ? null : active);
-    if (desk) setDeskReturn(null);
-    deskByButton.current = false;
-    wasDesk.current = desk;
-  }, [desk]);
-  // The project page open on the Desk (null: the Desk's own page, every project).
-  const [deskPage, setDeskPage] = useState<string | null>(null);
-  const backToDesk = deskReturn !== null && deskReturn === active && !desk;
-  // On a project's page, back (⌘[ and the title bar's arrow) is to every project, as the page's own link says.
-  const backToProjects = desk && deskPage !== null;
-  const goBack = backToProjects ? () => setDeskPage(null) : backToDesk ? () => setDesk(true) : chatHistory.canGoBack ? chatHistory.goBack : undefined;
+  const goBack = chatHistory.canGoBack ? chatHistory.goBack : undefined;
   useAction("go-back", () => goBack?.(), !!goBack);
 
   /**
@@ -2270,7 +2235,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     setReviewCollapsed(false);
   };
 
-  useAction("toggle-changes", () => (desk && Object.keys(chats.slots).length > 0 ? setAskSheet((open) => !open) : setReviewCollapsed(!reviewCollapsed)), !!state.folder || desk);
+  useAction("toggle-changes", () => setReviewCollapsed(!reviewCollapsed), !!state.folder);
 
   // The orchestra. Agents on the canvas are chats like any other, so what they can do is the app's own, for their slot.
   // Another agent is the one the rest of the app (the title bar, shortcuts) is about now. Unlike switching chats, this
@@ -2453,14 +2418,14 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (reviewCollapsed || desk || e.metaKey || e.ctrlKey || e.altKey || isTyping(document.activeElement)) return;
+      if (reviewCollapsed || e.metaKey || e.ctrlKey || e.altKey || isTyping(document.activeElement)) return;
       const delta = e.key === "j" ? 1 : e.key === "k" ? -1 : 0;
       const next = delta && stepFile(paneFiles, state.selectedFile, delta);
       if (next && next !== state.selectedFile) selectFile(next);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [reviewCollapsed, desk, paneFiles, state.selectedFile]);
+  }, [reviewCollapsed, paneFiles, state.selectedFile]);
 
   // The branch can change between turns (Claude may check out one), so re-read it whenever a turn ends.
   const idle = state.status === "idle";
@@ -2594,11 +2559,11 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     }
   }, [unreadBy]);
   const unread = useMemo(() => unreadBySlot(unreadBy, chats.slots), [unreadBy, chats.slots]);
-  // The chat on screen is read: once it is opened (a restored one too, once its session is known), or once the Desk in front of it is put away.
+  // The chat on screen is read: once it is opened (a restored one too, once its session is known).
   const activeSession = chats.slots[active]?.sessionId;
   useEffect(() => {
-    if (!desk) setUnreadBy((u) => markRead(u, active, chats.slots[active]));
-  }, [active, desk, activeSession]);
+    setUnreadBy((u) => markRead(u, active, chats.slots[active]));
+  }, [active, activeSession]);
   useEffect(() => {
     for (const [slot, s] of Object.entries(chats.slots)) {
       const a = attentionFor(s.items, s.folder, describeInput, agentName(s.provider));
@@ -2613,8 +2578,8 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
       // Settings can have this kind of event off, or paused: then neither a notification nor a toast.
       const wanted = shouldNotify(notifyPrefs, a.kind);
       if (wanted && (!windowFocused() || slot !== chats.active)) notify(a.title, a.body, a.kind);
-      // A chat finished that isn't on screen (the one last open isn't while the Desk is): unread until it is opened.
-      if ((slot !== chats.active || desk) && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));
+      // A chat finished that isn't on screen: unread until it is opened.
+      if (slot !== chats.active && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));
       // Another chat finished or needs an answer: say so in the window too, and let the toast take you there.
       if (slot !== chats.active) {
         const project = s.folder && s.folder !== state.folder ? basename(s.folder) : null;
@@ -3124,40 +3089,16 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
   const inbox = [...inboxItems(chats, openByProject, { unread, describe: describeInput }), ...prRows];
   // Web Claude's cards (claude.ai sign-ins and work to Run) go in the same inbox.
   const webInbox = useWebClaudeInbox();
-  // The Desk shows once something is open: until then the window's start (open a folder, chats to bring back) is what there is.
-  const deskShown = desk && Object.keys(openByProject).length > 0;
-  // What the Desk on screen has: its projects' chats only.
+  // Every open project, for Your work: a paired phone's Work tab, worked out here and sent to it.
   const deskOpen = openOn(desks, desks.on, openByProject);
-  const onThisDesk = (slot: string) => {
-    const folder = projectFolderOf(slot);
-    return folder !== null && deskOf(desks, folder) === desks.on;
-  };
-  // The projects a message on this Desk may start a chat in: the ones open on it, and the ones given to it.
-  const deskFolders = [...new Set([...Object.keys(deskOpen), ...(desks.on === "home" ? [] : (desks.list.find((d) => d.id === desks.on)?.projects ?? []))])];
-  // A project's own page on the Desk (its folder), kept while you are in one of its chats; the Desk's button goes back to all.
-  const pageOn = deskPage !== null && deskFolders.includes(deskPage) ? deskPage : null;
-  // Ask asks about that project only while its page is open: its chats to route to, and it to start one in. The board itself
-  // (to-dos, status) still covers the whole Desk.
-  const askOpen = pageOn ? (deskOpen[pageOn] ? { [pageOn]: deskOpen[pageOn] } : {}) : deskOpen;
-  const askFolders = pageOn ? [pageOn] : deskFolders;
-  const deskCandidates = routeCandidates(chats, askOpen);
-  const deskTargets = deskCandidates.map((c) => ({ slot: c.id, title: c.title, where: c.project }));
-  const deskProjects = askFolders.map((folder, i) => ({ folder, label: projectLabels(askFolders)[i] }));
-  // Ask is a sheet over the Desk: it goes with it.
-  useEffect(() => {
-    if (!deskShown) setAskSheet(false);
-  }, [deskShown]);
-  // The board's to-do counts, read only while the Desk is on screen.
-  const deskTodos = useTodoCounts(deskShown ? deskFolders : []);
-  // And how its repositories stand (branches, pull requests, releases): the Mac's, for this Desk's projects only.
-  // A paired phone with the Work tab asks for the same, so it is read while one is connected too, not only while the Desk is on screen.
-  const workWanted = !!deskShown || phonesOn.length > 0;
+  const deskFolders = Object.keys(deskOpen);
+  // And how their repositories stand (branches, pull requests, releases), read while a paired phone with the Work tab is connected.
+  const workWanted = phonesOn.length > 0;
   const { repos: allRepos, refresh: refreshRepos } = useDeskStatus(workWanted, deskFolders);
   // Linear's side of Your work, and the team each project's work is in (Settings → Linear).
   const linear = useLinearWork(workWanted);
   const [linearTeams, setLinearTeams] = useState<TeamChoice>(loadTeams);
   const deskRepos = allRepos && allRepos.filter((r) => r.folders.some((f) => deskFolders.includes(f.folder)));
-  const deskRows = deskShown ? deskInbox(chats, deskOpen) : [];
   // Your work for a phone's Work tab: the same items the Desk shows, told to the backend when they change. The phone is sent their
   // names and states, never the message a step sends.
   const workNow = Date.now();
@@ -3209,8 +3150,6 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
       unlistenRefresh.then((f) => f?.());
     };
   }, []);
-  const deskNeeds = inbox.filter((it) => onThisDesk(it.slot));
-  const deskEdit = (id: string, change: (e: DeskEntry) => DeskEntry) => setDeskLog((all) => all.map((e) => (e.id === id ? change(e) : e)));
   // A message goes to a chat as if typed there: now when the chat is free, queued behind its turn when it's working.
   const deliver = (slot: string, text: string): { queued: boolean } | string => {
     const s = chats.slots[slot];
@@ -3225,110 +3164,24 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     }
     return s.status === "asleep" ? "That chat is asleep. Open it to wake it, then send it again." : s.status === "starting" ? "That chat is still starting. Send it again in a moment." : "That chat isn't running.";
   };
-  const deskSendTo = (entry: DeskEntry, slot: string) => {
-    const done = deliver(slot, entry.text);
-    const title = deskTargets.find((t) => t.slot === slot)?.title ?? chatTitle(chats.slots[slot] ?? initialState, titles);
-    if (typeof done === "string") {
-      // What the Desk said it would do didn't happen: it goes, so it never claims what didn't happen.
-      if (entry.outcome.kind !== "sent") deskEdit(entry.id, (e) => ({ ...e, say: undefined, outcome: { kind: "failed", why: done } }));
-      else setHud({ key: Date.now(), kind: "warning", body: done });
-      return;
+  // The Pull requests tab's buttons: the step goes to a chat working on its branch (an idle one, else queued behind a working
+  // one's turn), else to a new chat in this project, which works on the branch in a worktree of its own. Only numbers and branch
+  // names GitHub gave go into the message, never a title.
+  const pullAct = (act: PullAct, data: ProjectPulls): string => {
+    const folder = state.folder;
+    if (!folder) return "Open a chat in this project first.";
+    const list: PullChat[] = Object.entries(chats.slots).flatMap(([slot, s]) => (s.folder ? [{ slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), work: workBySlot[slot] ?? s.folder, state: s.status === "idle" ? ("idle" as const) : s.status === "running" ? ("running" as const) : ("other" as const) }] : []));
+    const target = pullTarget(act, data, list, folder);
+    const text = pullMessage(act, target);
+    if (target.kind === "chat") {
+      const done = deliver(target.slot, text);
+      if (typeof done === "string") return done;
+      return done.queued ? `Queued in "${target.title}": it goes once that chat's turn ends.` : `Sent to "${target.title}".`;
     }
-    deskEdit(entry.id, (e) => (e.outcome.kind === "sent" ? { ...e, also: [...e.also, { slot, title }] } : { ...e, outcome: { kind: "sent", slot, title, started: false, queued: done.queued }, reply: { status: "waiting" } }));
+    if (!agentReady) return "No agent provider is set up yet.";
+    startFresh(folder, false, false, text);
+    return "Started a new chat for it.";
   };
-  const deskStartIn = (entry: DeskEntry, folder: string, workflow: "chat" | "steps" = "chat") => {
-    if (!agentReady) return deskEdit(entry.id, (e) => ({ ...e, say: undefined, outcome: { kind: "failed", why: "No agent provider is installed yet." } }));
-    const slot = takeSlot();
-    startIn(slot, folder, false, false, entry.text, undefined, undefined, workflow === "steps" ? { permissions: permissionsFor(folder), preset: null, workflow } : false);
-    deskEdit(entry.id, (e) => ({ ...e, outcome: { kind: "sent", slot, title: clip(entry.text, 60), started: true, queued: false }, reply: { status: "waiting" } }));
-  };
-  // The router answers after the chats may have changed: what it says is carried out with the newest of these.
-  const deskNow = useRef({ deskSendTo, deskStartIn });
-  deskNow.current = { deskSendTo, deskStartIn };
-  const desksNow = useRef(desks);
-  desksNow.current = desks;
-  const deskSend = (text: string, picked: string | null) => {
-    const entry: DeskEntry = { id: `desk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, desk: desks.on, at: Date.now(), text, outcome: { kind: "routing" }, also: [] };
-    setDeskLog((all) => [...all, entry].slice(-LOG_MAX));
-    if (picked) return deskSendTo(entry, picked);
-    // What the router is shown is kept: its answer is matched against this, whatever the Desk shows by the time it comes.
-    const sentTargets = deskTargets;
-    const sentProjects = deskProjects;
-    const deskId = desks.on;
-    const sentScope = pageOn;
-    const ask = (chats: string[], unsure: boolean) => {
-      const asked = chats.map((slot) => sentTargets.find((t) => t.slot === slot)).filter((t): t is (typeof sentTargets)[number] => !!t);
-      // Unsure, or nothing to pick from: a new chat is offered too. Unsure, what the Desk said it would do didn't happen.
-      deskEdit(entry.id, (e) => ({ ...e, ...(unsure ? { say: undefined } : {}), outcome: { kind: "ask", chats: asked, projects: unsure || asked.length === 0 ? sentProjects : [], unsure } }));
-    };
-    // The Desk talks (its Sonnet agent, which reads the chats): what it says back is shown to you only; what it does is checked as the router's choice is.
-    const history = deskHistory(deskLog, deskId);
-    api.deskTalk(state.claudePath ?? "", deskId, text, history, deskCandidates, sentProjects.map((p) => p.label)).then(
-      ({ say, route: r }) => {
-        const now = deskNow.current;
-        if (say) deskEdit(entry.id, (e) => ({ ...e, say }));
-        if (r === null) deskEdit(entry.id, (e) => ({ ...e, outcome: { kind: "talk" } }));
-        else if (r.kind === "route") now.deskSendTo(entry, r.chat);
-        else if (r.kind === "start") {
-          const folder = sentProjects.find((p) => p.label === r.project)?.folder;
-          if (folder) now.deskStartIn(entry, folder, r.workflow);
-          else ask([], true);
-        } else if (r.kind === "search" || r.kind === "answer") {
-          const answering = r.kind === "answer";
-          deskEdit(entry.id, (e) => ({ ...e, outcome: answering ? { kind: "answer", terms: r.terms, hits: null, text: null } : { kind: "search", terms: r.terms, hits: null } }));
-          // A question about how things stand: the Desk answers it from the chats found (only you are shown it).
-          // Never from a chat that ran on another provider: nothing said there is put to Claude.
-          const onClaude = (hits: ChatHit[]) => hits.slice(0, 5);
-          const answer = (hits: ChatHit[]) => {
-            const done = (text: string | null, error?: string) => deskEdit(entry.id, (e) => (e.outcome.kind === "answer" ? { ...e, outcome: { ...e.outcome, text, ...(error ? { error } : {}) } } : e));
-            if (hits.length === 0) return done("");
-            api.deskAnswer(state.claudePath ?? "", text, hits.map((h) => ({ id: h.id, folder: h.folder, title: h.title.map((p) => p.text).join(""), project: h.project }))).then(
-              (t) => done(t),
-              (err) => done(null, errText(err)),
-            );
-          };
-          // Found once and kept with the message. A newer search cancels this one: it looks again, once.
-          const found = (hits: ChatHit[] | "failed") => {
-            const kept = answering && hits !== "failed" ? onClaude(hits) : hits;
-            deskEdit(entry.id, (e) => (e.outcome.kind === "search" || e.outcome.kind === "answer" ? { ...e, outcome: { ...e.outcome, hits: kept } } : e));
-            if (answering && kept !== "failed") answer(kept);
-          };
-          const look = (again: boolean): Promise<void> =>
-            searchPast(r.terms).then((res) => (res.cancelled ? (again ? look(false) : found("failed")) : found(res.chats.filter((c) => deskOf(desksNow.current, c.folder) === deskId && (sentScope === null || c.folder === sentScope)).slice(0, 5))));
-          look(true).catch(() => found("failed"));
-        } else ask(r.chats, r.unsure);
-      },
-      (e) => deskEdit(entry.id, (x) => ({ ...x, outcome: { kind: "failed", why: errText(e) } })),
-    );
-  };
-  // What came back from the chat a Desk message went to: once its turn finishes, a short summary (Haiku) under the message.
-  // Each is asked for once (the in-flight set guards a redraw), and only for messages sent since the Desk talks; a chat on
-  // another provider gets none, as nothing said there is put to Claude.
-  const summarizing = useRef(new Set<string>());
-  useEffect(() => {
-    for (const e of deskLog) {
-      if (e.outcome.kind !== "sent" || e.reply?.status !== "waiting" || summarizing.current.has(e.id)) continue;
-      const slot = e.outcome.slot;
-      // Only a chat still on the Desk the message was typed on: no other Desk's chat is read for it.
-      const folder = projectFolderOf(slot);
-      if (folder === null || deskOf(desks, folder) !== e.desk) continue;
-      const s = chats.slots[slot];
-      const found = s ? replyOf(slot, s, e.text, e.at) : null;
-      if (!found) continue;
-      const full = found.said.slice(0, FULL_MAX);
-      const base = { key: found.key, full, outcome: found.outcome };
-      if (!full.trim()) {
-        deskEdit(e.id, (x) => ({ ...x, reply: { status: "done", ...base, summary: found.outcome === "done" ? "It finished without saying anything." : found.outcome === "failed" ? "It failed without saying why." : "It was stopped." } }));
-        continue;
-      }
-      summarizing.current.add(e.id);
-      deskEdit(e.id, (x) => ({ ...x, reply: { status: "summarizing", ...base } }));
-      api.deskSummary(state.claudePath ?? "", e.text, full).then(
-        (summary) => deskEdit(e.id, (x) => ({ ...x, reply: { status: "done", ...base, summary } })),
-        (err) => deskEdit(e.id, (x) => ({ ...x, reply: { status: "failed", ...base, why: errText(err) } })),
-      );
-    }
-  }, [chats, deskLog, desks]);
   useAction("toggle-sidebar", () => setSidebarHidden(!sidebarHidden), true, sidebarHidden ? "Show Sidebar" : "Hide Sidebar");
   useAction("toggle-compact", () => setSidebarCompact(!sidebarCompact), true, sidebarCompact ? "Expand Sidebar" : "Collapse Sidebar");
   useEffect(() => {
@@ -3352,9 +3205,6 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
   const toggleHistory = () => (history ? setHistory(null) : void openHistory());
   const canStart = !!state.folder && state.status !== "starting";
   useAction("session-history", toggleHistory, true);
-  useAction("show-desk", () => { setDeskPage(null); setDesk(true); }, Object.keys(openByProject).length > 0);
-  // The Desk's Ask, from anywhere on it; deskShown is settled by here.
-  useAction("ask-desk", () => setAskSheet((open) => !open), deskShown);
   useAction("new-session", () => state.folder && startFresh(state.folder), canStart);
   const openChatIds = Object.values(chats.slots).flatMap((s) => (s.sessionId ? [s.sessionId] : []));
   const inTeam = (team: string) => teamMain(chats, active) === team;
@@ -3363,7 +3213,6 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     onChat: switchTo,
     // Its canvas, unless the team was left with a chat full size, which it comes back to (a click while in it is the way back to the canvas).
     onTeam: (slot: string) => {
-      setDesk(false);
       const here = inTeam(slot);
       if (here) focusAgent(slot);
       else switchTo(slot);
@@ -3371,7 +3220,6 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     },
     // An agent is focused on its team's canvas, leaving the team's Lead where it is.
     onAgent: (slot: string, team: string) => {
-      setDesk(false);
       if (!inTeam(team)) switchTo(team);
       focusAgent(slot);
       setView("canvas");
@@ -3384,10 +3232,6 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     onNewTeamIn: (folder: string) => newOrchestra(folder),
     onBringOld: (folder: string) => setBringing({ destination: folder, from: null }),
     onProjectNotes: (folder: string) => setEditingNotes(folder),
-    onOpenInDesk: (folder: string) => {
-      setDeskPage(folder);
-      setDesk(true);
-    },
     onSetup: (folder: string) => setSettingUp(folder),
     onReveal: (folder: string) => void revealItemInDir(folder).catch(() => {}),
     onRemove: (folder: string) => setHiddenFolders([...hiddenFolders.filter((f) => f !== folder), folder]),
@@ -3404,33 +3248,9 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     const waiting = chats.slots[item.slot]?.items.some((it) => it.type === "permission" && it.id === item.requestId && it.decision === null);
     if (item.requestId && waiting) decideIn(item.slot, item.requestId, allow);
   };
-  // A request answered from its own card, opened on the Desk: only while that chat still waits on it.
-  const answerOnDesk = (slot: string, id: string, allow: boolean, note?: string, answered?: Record<string, unknown>, remember?: NewRule) => {
-    const waiting = chats.slots[slot]?.items.some((it) => it.type === "permission" && it.id === id && it.decision === null);
-    if (waiting) decideIn(slot, id, allow, note, answered, remember);
-  };
   // The inbox's Go: the same place the sidebar's row for it goes to.
   const goToInbox = (item: InboxItem) => (item.role === "agent" && item.team ? sidebarHandlers.onAgent(item.slot, item.team) : item.role === "lead" ? sidebarHandlers.onTeam(item.slot) : sidebarHandlers.onChat(item.slot));
-  // Starting something from the sidebar leaves the Desk for it.
-  const leaveDesk = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
-    setDesk(false);
-    run(...args);
-  };
-  // The Desk's work finds the last chat about a piece of work in History's search, and opens it (leaving the Desk). Held steady
-  // across renders, so an item's details search once when they open.
-  const pastRef = useRef({ searchPast, openPast: leaveDesk((id: string, folder: string) => openSession(id, folder)) });
-  pastRef.current = { searchPast, openPast: leaveDesk((id: string, folder: string) => openSession(id, folder)) };
-  const pastChats = useMemo(() => ({ find: (query: string) => pastRef.current.searchPast(query), open: (id: string, folder: string) => pastRef.current.openPast(id, folder) }), []);
-  const sidebarHandlers = {
-    ...sidebarBase,
-    onNewChatIn: leaveDesk(sidebarBase.onNewChatIn),
-    onNewTeamIn: leaveDesk(sidebarBase.onNewTeamIn),
-    onNewChat: leaveDesk(sidebarBase.onNewChat),
-    onNewTeam: leaveDesk(sidebarBase.onNewTeam),
-    onNewTeamTemplate: leaveDesk(sidebarBase.onNewTeamTemplate),
-    onReviewPr: leaveDesk(sidebarBase.onReviewPr),
-    onSetup: leaveDesk(sidebarBase.onSetup),
-  };
+  const sidebarHandlers = sidebarBase;
   // Picking something in the peeked sidebar takes you there and puts it away.
   const then = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
     sidebarPeek.close();
@@ -3473,15 +3293,6 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
     single: singleProject,
     onSingle: setSingleProject,
     noted: notedFolders(notesBy),
-    desk: {
-      on: deskShown,
-      needs: needsYou(openByProject),
-      onOpen: () => {
-        deskByButton.current = true;
-        setDeskPage(null);
-        setDesk(!deskShown);
-      },
-    },
     timeline: () => timelineEvents(chats, openByProject, inbox),
   };
 
@@ -3626,9 +3437,9 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
           folder={titleFolder}
           status={state.status}
           changeCount={state.changedFiles.length}
-          reviewCollapsed={deskShown ? !askSheet : reviewCollapsed}
+          reviewCollapsed={reviewCollapsed}
           onOpenFolder={openFolder}
-          onToggleReview={deskShown ? () => setAskSheet((open) => !open) : state.folder ? () => setReviewCollapsed(!reviewCollapsed) : undefined}
+          onToggleReview={state.folder ? () => setReviewCollapsed(!reviewCollapsed) : undefined}
           onOpenSettings={() => setSettingsAt("general")}
           storage={{ onOpen: () => setStorageOpen(true), suggested: suggestedCount(storage), open: storageOpen }}
           insights={{ onOpen: () => setInsightsOpen(true), open: insightsOpen }}
@@ -3643,7 +3454,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
           onShowFailure={showFailure}
           orchestra={{ view: showCanvas ? "canvas" : "chat", exists: inOrchestra, attention: attention.length, onView: setView }}
           usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountBySlot[accountSlot(active)] ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !state.orchestrator && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
-          back={goBack && { run: goBack, label: backToProjects ? "Back to all projects" : backToDesk ? "Back to the Desk" : "Back to the previous chat" }}
+          back={goBack && { run: goBack, label: "Back to the previous chat" }}
           inset={sidebarHidden ? 0 : sidebarCompact ? SIDEBAR_BAR : sidebarWidth}
           sidebar={sidebarHidden ? { needs: needsYou(openByProject), onShow: () => setSidebarHidden(false) } : undefined}
           inbox={{ items: inbox, onGo: goToInbox, onDecide: answerFromInbox, paused: guards.pause, onResume: guards.resume, onDismissPause: guards.dismiss, web: webInbox }}
@@ -3669,57 +3480,11 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
         {state.banner && <BannerView banner={state.banner} onRestart={() => (relaunch.current[active] ? relaunch.current[active]() : restart(active, state.mode))} onDismiss={() => dispatch({ type: "dismiss_banner" })} />}
         <SplitPane
           ratio={splitRatio}
-          collapsed={deskShown ? true : reviewCollapsed || !state.folder}
-          scope={deskShown ? "desk" : showCanvas ? "canvas" : (state.folder ?? "")}
+          collapsed={reviewCollapsed || !state.folder}
+          scope={showCanvas ? "canvas" : (state.folder ?? "")}
           onRatio={setSplitRatio}
           left={
-            deskShown ? (
-              <ErrorBoundary name="desk">
-                <PastChats.Provider value={pastChats}>
-                <ProjectColors.Provider value={projectColors}>
-                <DeskView
-                  chats={deskRows}
-                  projects={projectRows(
-                    deskRows,
-                    deskOpen,
-                    deskFolders,
-                    deskTodos,
-                    deskNeeds.filter((it) => it.needsYou).reduce<Record<string, number>>((n, it) => {
-                      const folder = projectFolderOf(it.slot);
-                      return folder ? { ...n, [folder]: (n[folder] ?? 0) + 1 } : n;
-                    }, {}),
-                  )}
-                  needs={deskNeeds}
-                  repos={deskRepos}
-                  page={pageOn}
-                  onPage={setDeskPage}
-                  onNewChat={sidebarHandlers.onNewChatIn}
-                  onStartChat={leaveDesk((folder: string, first: string) => startFresh(folder, false, false, first))}
-                  onStartTodo={leaveDesk(startTodo)}
-                  onOpen={switchTo}
-                  onGo={goToInbox}
-                  onDecide={answerFromInbox}
-                  onAnswer={answerOnDesk}
-                  onStep={(item, target) => {
-                    const text = stepMessage(item, target);
-                    // Sent by Lantern from a click, not typed: never the typed go-ahead a merge, push or publish needs (each
-                    // step asks for it with request_approval).
-                    if (target.kind === "chat") sendIn(target.slot, text, undefined, true);
-                    else if (target.kind === "new" && agentReady) startFresh(target.folder, false, false, text);
-                    else return false;
-                    return true;
-                  }}
-                  onRefreshRepos={() => {
-                    refreshRepos();
-                    linear.refresh();
-                  }}
-                  onAsk={() => setAskSheet(true)}
-                  linear={{ work: linear.work, teamOf: teamOfRepo(deskRepos, linear.work, linearTeams) }}
-                />
-                </ProjectColors.Provider>
-                </PastChats.Provider>
-              </ErrorBoundary>
-            ) : showCanvas ? (
+            showCanvas ? (
               <ChatStoreContext.Provider value={chatStore}>
                 <NodeActionsContext.Provider value={nodeActions}>
                   <ErrorBoundary name="canvas">
@@ -3785,11 +3550,9 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
           }
           right={
             <>
-            {/* Kept while the Desk is up (unsaved edits in Files live in it), only not shown. */}
-            <div className="review-slot" hidden={deskShown}>
+            <div className="review-slot">
             <ErrorBoundary name="review pane">
               <ReviewPanel
-                keys={!deskShown}
                 onReveal={() => reviewCollapsed && setReviewCollapsed(false)}
                 chat={{ slot: active, session: state.sessionId }}
                 architecture={archMap ? { map: archMap, current: shownCovers, pageNames: archPageNames, onOpenPage: openPageIn(active), openKey: archOpenKey, box: archBox, onUpdate: state.status === "idle" ? () => sendIn(active, UPDATE_MAP) : undefined } : undefined}
@@ -3799,6 +3562,7 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
                 files={paneFiles}
                 pageFocus={grouped ? { pageCount: pageFiles.length, total: shownFiles.length, all: allFiles, onToggle: () => setAllFiles((all) => !all) } : undefined}
                 chatBusy={state.status === "running"}
+                pulls={{ onAct: pullAct }}
                 prChecks={state.folder ? { view: prChecks.views[activeWork!], busy: isBusy(state), onSend: () => prChecks.sendFailure(activeWork!, active), onStop: () => prChecks.stop(activeWork!) } : undefined}
                 onShip={state.folder ? () => setShipping(true) : undefined}
                 changesKey={peek?.key ?? (changesAsked || undefined)}
@@ -3859,27 +3623,6 @@ export default function App({ startOnDesk = false }: { startOnDesk?: boolean } =
             </>
           }
         />
-        {deskShown && askSheet && (
-          <AskSheet onClose={() => setAskSheet(false)}>
-            <ErrorBoundary name="desk ask">
-              <DeskAsk
-                entries={deskLog.filter((e) => e.desk === desks.on)}
-                targets={deskTargets}
-                across={askFolders.length > 1}
-                about={pageOn ? deskProjects[0]?.label : undefined}
-                canSend={agentReady}
-                onSend={deskSend}
-                onSendTo={deskSendTo}
-                onStartIn={(entry, folder) => deskStartIn(entry, folder)}
-                onOpenPast={(hit) => {
-                  setDesk(false);
-                  openSession(hit.id, hit.folder);
-                }}
-                onOpen={switchTo}
-              />
-            </ErrorBoundary>
-          </AskSheet>
-        )}
         </div>
         </div>
         <SettingsView

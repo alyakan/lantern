@@ -484,22 +484,6 @@ export interface ChatHit {
   snippets: { role: "user" | "assistant"; pieces: ChatPiece[] }[];
 }
 
-/** Where the Desk's router sends a message (desk.rs's Route). */
-export type DeskRoute =
-  | { kind: "route"; chat: string }
-  | { kind: "start"; project: string; workflow: "chat" | "steps" }
-  /** `unsure`: the router couldn't be asked, or answered something unusable. */
-  | { kind: "ask"; chats: string[]; unsure: boolean }
-  | { kind: "search"; terms: string }
-  /** The Desk answers it itself, from the chats about `terms` (see deskAnswer). */
-  | { kind: "answer"; terms: string };
-
-/** What the Mac's Desk says back to a message, and what it does with it (null: it only replied). desk.rs's Talk. */
-export interface DeskTalk {
-  say: string;
-  route: DeskRoute | null;
-}
-
 export interface ChatSearchResults {
   /** Newest first. */
   chats: ChatHit[];
@@ -953,6 +937,46 @@ export interface RepoStatus {
   /** Local branches never pushed, newest commit first; `committed` in seconds. */
   branches: { name: string; ahead: number; committed: number }[];
   error: string | null;
+}
+
+/** One open pull request of a project, for its chats' Pull requests tab (pulls.rs). */
+export interface PullInfo {
+  number: number;
+  title: string;
+  /** GitHub's page for it (https://github.com/…), or empty. */
+  url: string;
+  author: string;
+  branch: string;
+  base: string;
+  draft: boolean;
+  /** ISO 8601. */
+  updated_at: string;
+  checks: "pass" | "fail" | "pending" | "none";
+  /** APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED. */
+  review: string | null;
+  /** MERGEABLE, CONFLICTING or UNKNOWN. */
+  mergeable: string | null;
+  /** GitHub's mergeStateStatus: CLEAN, BEHIND, BLOCKED, DIRTY, DRAFT, HAS_HOOKS, UNSTABLE or UNKNOWN. */
+  merge_state: string | null;
+  comments: number;
+  /** Your review is asked for. */
+  review_asked: boolean;
+  /** Review threads not resolved, and of those the ones waiting on you (someone else wrote the last word). */
+  threads_open: number;
+  threads_waiting: number;
+  /** Commits on its base its branch doesn't have (asked for yours only); null when not known. */
+  behind: number | null;
+}
+
+/** A project's open pull requests (pulls.rs): who you are on GitHub, and the repository's checkouts with their branches. */
+export interface ProjectPulls {
+  github: string | null;
+  gh: RepoStatus["gh"];
+  error: string | null;
+  viewer: string | null;
+  default_branch: string | null;
+  pulls: PullInfo[];
+  checkouts: { path: string; branch: string | null }[];
 }
 
 /** How a worker's tests went when the user ran them from its merge card. */

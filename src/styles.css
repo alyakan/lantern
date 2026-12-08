@@ -3398,6 +3398,55 @@ button.summary-main:hover:not(:disabled) { background: none; }
 .pr-fix { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; color: var(--text-2); }
 .pr-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .pr-problem { color: var(--del); font-size: calc(12px * var(--font-scale)); }
+/* Pull requests tab: a project's open pull requests, yours first, a stack as one row that opens to its pull requests. Calm: one
+   word per row, coloured only when it is blocked or yours to act on. */
+.pulls-tab { flex: 1; display: flex; flex-direction: column; min-height: 0; font-size: calc(12.5px * var(--font-scale)); color: var(--text); }
+.pulls-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 14px 6px; min-width: 0; }
+.pulls-repo { flex: 1; min-width: 0; color: var(--text-2); font-size: calc(12px * var(--font-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pulls-refresh { flex: none; }
+.pulls-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 12px; display: flex; flex-direction: column; gap: 14px; }
+.pulls-none { margin: 8px 0; color: var(--text-2); }
+.pulls-section { margin: 4px 0 6px; font-size: calc(11.5px * var(--font-scale)); font-weight: 600; color: var(--text-2); }
+.pulls-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
+.pulls-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; min-width: 0; }
+.pulls-row + .pulls-row { border-top: 1px solid var(--line); }
+.pulls-icon { flex: none; display: flex; padding-top: 2px; color: var(--add); }
+.pulls-stack .pulls-icon { color: var(--text-2); }
+.pulls-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pulls-line { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.pulls-title { flex: 1; min-width: 0; color: var(--text); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+a.pulls-title:hover { text-decoration: underline; text-underline-offset: 2px; }
+.pulls-comments { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
+.pulls-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
+.pulls-word { color: var(--text-2); }
+.pulls-bad { color: var(--del); font-weight: 600; }
+.pulls-you { color: var(--warn); font-weight: 600; }
+.pulls-ready { color: var(--add); font-weight: 600; }
+.pulls-act { flex: none; align-self: center; white-space: nowrap; }
+.pulls-act.small { padding: 1px 8px; font-size: calc(11.5px * var(--font-scale)); }
+.pulls-stack-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pulls-stack-toggle .pulls-title { flex: 0 1 auto; }
+.pulls-stack-toggle svg { flex: none; color: var(--text-2); }
+.pulls-count { flex: none; color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
+.pulls-stack-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.pulls-headline { color: var(--text-2); font-weight: 600; }
+.pulls-headline.ready { color: var(--add); }
+.pulls-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.pulls-ladder { list-style: none; margin: 0; padding: 0; position: relative; }
+/* The line that joins the stack, from its top down to the branch it merges into. */
+.pulls-ladder::before { content: ""; position: absolute; left: 3.5px; top: 12px; bottom: 12px; width: 1px; background: var(--line-strong); }
+.pulls-rung { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; min-width: 0; }
+.pulls-rung .pulls-title { font-weight: 500; }
+.pulls-dot { flex: none; position: relative; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 2px var(--pane); }
+.pulls-dot.pulls-bad { background: var(--del); }
+.pulls-dot.pulls-you { background: var(--warn); }
+.pulls-dot.pulls-ready { background: var(--add); }
+.pulls-dot.base { background: var(--pane); border: 1px solid var(--line-strong); }
+.pulls-base code { font-family: var(--mono); font-size: calc(11.5px * var(--font-scale)); color: var(--text-2); }
+.pulls-branch { min-width: 0; font-family: var(--mono); font-size: calc(11px * var(--font-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pulls-rung-end { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; max-width: 45%; text-align: right; font-size: calc(12px * var(--font-scale)); }
+.pulls-fold { display: flex; align-items: center; gap: 6px; padding: 0; margin: 0 0 6px; border: none; background: none; color: var(--text-2); font: inherit; font-weight: 600; font-size: calc(11.5px * var(--font-scale)); cursor: pointer; }
+.pulls-said { flex: none; padding: 8px 14px; border-top: 1px solid var(--line); color: var(--text-2); }
 .pr-dialog .revert-body { width: min(460px, calc(100vw - 48px)); }
 .pr-dialog .ship-warning, .settings-page .ship-warning { margin-left: 0; }
 .pr-modes { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: none; }
@@ -4052,14 +4101,14 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 
 /* The window below the title bar: the sidebar of projects, then the chat and the side panel. */
 .app-body { position: relative; flex: 1; display: flex; min-height: 0; }
-.app-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }  /* the Desk's Ask sheet is placed over it */
+.app-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
 /* Sidebar: one pane in three forms. Collapsed, it is a slim column with a square for each open chat and team; its panel keeps
    the column's 56px in the layout and opens over the chat from there, to the pinned width (--sb-open), the squares staying where
    they are and the names coming out beside them. Pinned, the panel is open at the saved width beside the chat, its edge a drag
    handle (its width never takes the room the chat and the side panel need: the window's minimum width is the sum of the three).
    A peek is the same open panel, slid in over the chat from the window's edge while the sidebar is hidden. */
-/* Its width is animated when it is pinned or collapsed (the same time and easing as the pane inside it), so the chat or Desk beside
+/* Its width is animated when it is pinned or collapsed (the same time and easing as the pane inside it), so the chat beside
    it glides to its place instead of jumping; not while its edge is being dragged. */
 .sidebar { position: relative; z-index: 15; flex: none; width: 56px; min-width: 0; --sb-close: 0.22s cubic-bezier(0.32, 0.72, 0, 1); transition: width var(--sb-close), min-width var(--sb-close); }
 .sidebar.pinned { min-width: 200px; max-width: max(200px, calc(100vw - 840px)); }
@@ -4475,34 +4524,9 @@ html.menubar-window, html.menubar-window body, html.menubar-window #root { backg
 .mb-link { padding: 2px 6px; border: none; border-radius: var(--radius); background: transparent; color: var(--text-2); font-size: calc(12px * var(--font-scale)); font-weight: 550; }
 .mb-link:hover { background: var(--bg-active); color: var(--text); }
 
-/* The Desk, a dashboard: what needs you and the projects. Ask is the right pane; what happened is the sidebar's Timeline. */
-.desk { position: relative; min-height: 0; }
-.desk-head { flex: none; padding: 12px 20px 10px; border-bottom: 0.5px solid var(--line); }
-.desk-title { margin: 0; font: 650 calc(15px * var(--font-scale)) var(--ui); color: var(--text); }
-.desk-h { margin: 0 0 8px; font: 650 calc(12.5px * var(--font-scale)) var(--ui); color: var(--muted-text); }
-/* The scroller is the whole pane, so its scrollbar sits at the pane's edge; the content is held to a column by the side padding. */
-.desk-main { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; width: 100%; padding: 16px max(24px, calc((100% - 932px) / 2)) 88px; box-sizing: border-box; }
-/* Its scrollbar is its theme's (a theme styles it, and a scrollbar-width of its own here would switch that off); only thinner where the default look is. */
-:where(:root:not([data-theme="posthog"])) .desk-main::-webkit-scrollbar { width: 6px; }
-/* While the pane is being resized (DeskView) no scrollbar is drawn, so the system's flash of one at each reflow isn't seen. Not in
-   the theme whose bar is always there: hiding it would be the flash, and move the pane's edge twice. */
-:where(:root:not([data-theme="posthog"])) .desk-main.resizing { scrollbar-width: none; }
-:where(:root:not([data-theme="posthog"])) .desk-main.resizing::-webkit-scrollbar { display: none; }
-.desk-side { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 16px 0 0; }
-.desk-side > .desk-h { padding: 0 16px; }
-.desk-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px 18px; }
-.desk-empty { margin: 32px auto 0; max-width: 260px; text-align: center; font-size: calc(13px * var(--font-scale)); }
-/* The review pane stays mounted under the Desk's Ask (its Files may hold unsaved edits), only not shown. */
+/* The review pane's slot: no box of its own; hidden, it is kept mounted (its Files may hold unsaved edits). */
 .review-slot { display: contents; }
 .review-slot[hidden] { display: none; }
-
-/* A project's chats, in its tile: each with its last message; an unread one bold with a dot. */
-.desk-unread-count { font-size: calc(11.5px * var(--font-scale)); color: var(--accent); font-weight: 600; }
-.desk-unread-dot { flex: none; align-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-.desk-state { padding: 0 6px; border-radius: var(--radius-pill); font-size: calc(11.5px * var(--font-scale)); font-weight: 600; }
-.desk-state.working { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
-.desk-state.waiting { background: color-mix(in srgb, var(--attn) 18%, transparent); color: var(--attn-text); }
-.desk-state.asleep { background: var(--seg-track); color: var(--muted-text); }
 
 /* The sidebar's Chats | Timeline switch, and the timeline: a line down the left, a dot per event, by day. */
 .sb-views { display: flex; gap: 2px; margin: 2px 12px 8px; padding: 2px; border-radius: var(--radius-pill); background: var(--seg-track); }
@@ -4535,416 +4559,35 @@ html.menubar-window, html.menubar-window body, html.menubar-window #root { backg
 .tl-bad { color: var(--del); }
 .tl-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; overflow-wrap: anywhere; }
 
-/* The projects: a row each, with only what Lantern knows for sure. A narrow window scrolls the table sideways rather than
-   running it past the pane, and a long project name is cut short (its title has the whole folder). */
-
-/* A project's own page on the Desk: a card per section (its title, a count, one action), and every row in a card the same
-   shape: a title with one short thing on its right, and one quiet line under it. Nothing floats or wraps into a column. */
-.desk-project-page { display: flex; flex-direction: column; gap: 14px; }
-.desk-back { display: inline-flex; align-items: center; height: 24px; padding: 0 9px 0 7px; border: 0.5px solid var(--glass-line); border-radius: var(--radius-pill); background: var(--glass); color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
-.desk-back:hover:not(:disabled) { background: var(--bg-active); color: var(--text); }
-/* A project's page opens on the project itself: its mark in the colour its sidebar gives it, where its checkout stands, and the
-   features its work is in, a chip each that opens it below. It is plainly a project's page, not the Desk. */
-.dp-project { --proj: var(--accent); position: relative; border-color: color-mix(in srgb, var(--proj) 26%, var(--line)); }
-.dp-project::before { content: ""; position: absolute; inset: 0 0 auto; height: 2px; background: color-mix(in srgb, var(--proj) 72%, transparent); }
-.dp-project-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px 0; }
-.dp-project-facts { display: inline-flex; align-items: baseline; gap: 14px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
-.dp-project-facts b { color: var(--text); font-weight: 650; }
-.dp-project-body { display: flex; align-items: center; gap: 12px; padding: 8px 14px 12px; }
-.dp-project-mark { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: var(--radius-md); border: 0.5px solid color-mix(in srgb, var(--proj) 38%, transparent); background: color-mix(in srgb, var(--proj) 16%, var(--pane)); color: var(--proj); font: 700 calc(13px * var(--font-scale)) var(--ui); }
-.dp-project-id { min-width: 0; }
-.dp-project-name { margin: 0; font: 700 calc(19px * var(--font-scale)) var(--ui); line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dp-project-meta { margin: 2px 0 0; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); overflow-wrap: anywhere; }
-.dp-muted { color: var(--muted); }
-.dp-project-features { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 9px 14px 10px; border-top: 0.5px solid color-mix(in srgb, var(--proj) 18%, var(--line)); background: color-mix(in srgb, var(--proj) 4%, var(--pane)); }
-.dp-project-features .yw-kicker { margin-right: 2px; }
-.dp-feature { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border: 0.5px solid color-mix(in srgb, var(--proj) 28%, var(--line)); border-radius: var(--radius-pill); background: var(--pane); font-size: calc(12px * var(--font-scale)); }
-.dp-feature:hover:not(:disabled) { border-color: color-mix(in srgb, var(--proj) 60%, var(--line)); background: color-mix(in srgb, var(--proj) 10%, var(--pane)); }
-.dp-feature-name { color: var(--text); font-weight: 550; }
-.dp-feature-n { color: var(--muted-text); font-size: calc(11px * var(--font-scale)); font-variant-numeric: tabular-nums; }
-.dp-card { border: 0.5px solid var(--line); border-radius: var(--radius-md); background: var(--pane); overflow: hidden; }
-.dp-card-head { display: flex; align-items: baseline; gap: 6px; padding: 10px 12px; border-bottom: 0.5px solid var(--line); }
-.dp-card-head :is(h2, h3) { margin: 0; font: 650 calc(12.5px * var(--font-scale)) var(--ui); color: var(--text); }
-.dp-count { font-size: calc(12px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
-.dp-card-act { margin-left: auto; }
-.dp-card-act .desk-more { margin: 0; padding: 0; }
-.dp-note { margin: 0; padding: 8px 12px; font-size: calc(12.5px * var(--font-scale)); color: var(--muted-text); }
-.dp-card .dp-foot { display: block; padding: 6px 12px 8px; margin: 0; }
-.dp-list { margin: 0; padding: 0; list-style: none; }
-.dp-list > li + li, .dp-note + .dp-list { border-top: 0.5px solid var(--line); }
-.dp-row { display: flex; flex-direction: column; gap: 2px; width: 100%; min-width: 0; padding: 7px 12px; font-size: calc(12.5px * var(--font-scale)); }
-.dp-click { border: none; border-radius: 0; background: none; color: var(--text); text-align: left; }
-.dp-click:hover { background: var(--bg-hover); }
-.dp-click.unread .dp-title { font-weight: 700; }
-.dp-row-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.dp-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
-.dp-title .desk-unread-dot { display: inline-block; margin-right: 6px; vertical-align: middle; }
-.dp-aside { flex: none; display: flex; align-items: center; gap: 6px; }
-.dp-aside button { height: 22px; padding: 0 10px; font-size: calc(12px * var(--font-scale)); }
-.dp-aside .desk-time { margin-left: 0; }
-.dp-meta { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-width: 0; overflow: hidden; overflow-wrap: anywhere; line-height: 1.4; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
-.dp-mono { font-family: var(--mono); }
-.dp-tone { font-weight: 600; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
-.dp-tone-safe { color: var(--add); }
-.dp-tone-review { color: var(--attn-text); }
-.dp-tone-blocked { color: var(--del); }
-.desk-pr-link { color: var(--text); text-decoration: none; }
-.desk-pr-link:hover { text-decoration: underline; }
-/* The Desk's main page: one grid of tiles that lock together. What waits on you and Your work take a whole row each; a wide tile
-   two columns when the pane has them (asked of the pane, so a one-column pane never scrolls sideways); the summary and each project one. A
-   project tile has its name and last activity, its branch, then each fact on a line of its own, its label on the left. Tiles on
-   one row are as tall as the tallest, their Chats button at the bottom; nothing opens inside a tile (its chats drop down over
-   the Desk), so a row never grows for one tile. */
-.desk-main { container-type: inline-size; }
-/* Two columns at most: a column is never narrower than half the pane (less half the gap), nor than 240px, where it is one. */
-.desk-bento { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(240px, calc((100% - 10px) / 2)), 1fr)); align-items: stretch; gap: 10px; }
-.desk-projects { display: contents; }
-.desk-bento > .desk-needs, .desk-bento > .yw-card { grid-column: 1 / -1; }
-@container (min-width: 500px) { .desk-bento > .desk-wide { grid-column: span 2; } }
-/* A whole tile is the way into its project's page: the name is the button, and a press anywhere in the card is the same press. */
-.desk-tile { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px; border: 0.5px solid var(--line); border-radius: var(--radius-md); background: var(--pane); font-size: calc(12.5px * var(--font-scale)); cursor: pointer; }
-.desk-tile:hover .desk-project { text-decoration: underline; }
-.desk-tile-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.desk-tile-head .desk-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13.5px * var(--font-scale)); }
-.desk-tile .desk-branch-line { margin-top: -4px; max-width: none; }
-.desk-tile .desk-branch { max-width: 100%; }
-.desk-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin: 2px 0 0; padding-top: 8px; border-top: 0.5px solid var(--line); }
-.desk-facts dt { color: var(--muted-text); }
-.desk-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.desk-tile-chats { position: relative; align-self: flex-start; margin-top: auto; }
-.desk-tile-chats > .desk-more { margin: 0; padding: 0; color: var(--accent); }
-.desk-tile-chats > .desk-more:hover:not(:disabled) { background: none; text-decoration: underline; }
-.desk-tile-chats > .desk-more:disabled { color: var(--muted-text); }
-.desk-chats-menu { top: calc(100% + 6px); left: -12px; width: 320px; max-height: 360px; overflow-y: auto; }
-.desk-chat-item { flex-direction: column; align-items: stretch; gap: 2px; padding: 7px 8px; }
-.desk-chat-item:hover { background: var(--bg-hover); }
-.desk-chat-item.unread .dp-title { font-weight: 700; }
-.desk-branch-line { display: block; margin-top: 2px; max-width: 200px; white-space: normal; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
-.desk-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0; border: none; background: none; color: var(--text); font-weight: 650; font-size: inherit; text-align: left; }
-.desk-project:hover { text-decoration: underline; }
-button.desk-project:hover:not(:disabled) { background: none; }
-.desk-attn { color: var(--attn-text); font-weight: 650; }
-.desk-changed { white-space: nowrap; }
-.desk-branch { display: inline-block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-family: var(--mono); }
-
-.desk-repo-num { color: var(--muted-text); font-variant-numeric: tabular-nums; }
-
 /* Your work: next steps, then where each piece stands as a row of nodes (Local › PR › Checks › Review › Merge › Release). A state
    has one colour, in its dot, its word and its node. Only what needs you is loud: blocked red, your call blue, a ticket to move
    amber; on its way slate, local only purple, Ready teal, done green. */
-.yw-tone-bad { --yw: var(--del); }
-.yw-tone-you { --yw: var(--yw-you); }
-.yw-tone-move { --yw: var(--attn-text); }
-.yw-tone-wait { --yw: var(--yw-wait); }
-.yw-tone-local { --yw: var(--yw-local); }
-.yw-tone-ready { --yw: var(--storage-5); }
-.yw-tone-done { --yw: var(--add); }
-.yw-tone-todo { --yw: var(--muted-text); }
 /* Several quiet pieces of work (Ready, or done) in one line that opens to them. */
-.yw-foldrow { padding-top: 7px; padding-bottom: 7px; }
-.yw-foldrow > .yw-fold { font: 600 calc(12px * var(--font-scale)) var(--ui); color: var(--muted-text); }
-.yw-foldrow > .yw-fold:hover { color: var(--text); }
-.yw-folded { margin: 8px -12px 0; border-top: 0.5px solid var(--line); }
 /* A step that goes around a rule (merging a pull request nobody approved) takes the warning colour over its state's. */
-.yw-row.yw-warn, .yw-detail.yw-warn { --yw: var(--warn); }
 /* Blue and purple from the chart palette every theme sets for its own pane. */
-.yw-card, .yw-cards, .desk-tile, .yw-detail { --yw-you: var(--storage-1); --yw-wait: color-mix(in srgb, var(--storage-1) 30%, var(--muted-text)); --yw-local: var(--storage-4); }
 /* Next stands apart from where things stand: its own card, edged and headed in blue. */
-.yw-next { border-color: color-mix(in srgb, var(--storage-1) 45%, var(--line)); }
-.yw-next > .dp-card-head { background: color-mix(in srgb, var(--storage-1) 9%, var(--pane)); border-bottom-color: color-mix(in srgb, var(--storage-1) 30%, var(--line)); }
 /* A group (a feature, or a project) is a box of its own on the card: a header band, then its work, each piece with a bar in its state's colour. */
-.yw-feature { margin: 10px 12px 0; border: 0.5px solid var(--line); border-radius: var(--radius-inner); overflow: hidden; }
-.yw-feature:last-of-type { margin-bottom: 12px; }
-.yw-feature-head { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: color-mix(in srgb, var(--text) 6%, var(--pane)); border-bottom: 0.5px solid var(--line); }
-.yw-head-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.yw-kicker { font: 600 calc(9.5px * var(--font-scale)) var(--ui); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-text); }
-.yw-feature-head h3 { margin: 0; font: 700 calc(14.5px * var(--font-scale)) var(--ui); color: var(--text); }
-.yw-feature-sum { margin-left: auto; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
-.yw-feature-head + .dp-list { border-top: none; }
-.yw-feature > .desk-more { margin: 0; }
-.yw-row { gap: 5px; padding: 10px 12px 8px 12px; border-left: 3px solid var(--yw); }
 /* The row answers the pointer, edge to edge, from its dot to its action. */
-.yw-row:hover { background: var(--bg-hover); }
 /* A row is one button that opens its details: two quiet lines, nothing else to aim at. */
-.yw-open { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.yw-row > .yw-open { width: 100%; }
-.yw-open:hover .yw-name { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text) 40%, transparent); }
 /* A button that is only a row's content draws no fill of its own under the pointer: the row it sits in does. */
-button.yw-open:hover:not(:disabled), button.yw-fold:hover:not(:disabled) { background: none; }
-.yw-fold:hover .yw-name, .yw-fold:hover .yw-head-text h3 { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text) 40%, transparent); }
-.dp-row-top > .yw-open { display: block; flex: 1 1 auto; }
 /* A stack's pull requests, together: a rail on the left joins each to the one under it. */
-.yw-row.yw-stacked { position: relative; padding-left: 26px; }
-.yw-row.yw-stacked::before { content: ""; position: absolute; left: 13px; top: 0; bottom: 0; width: 2px; background: color-mix(in srgb, var(--yw-you) 45%, var(--line)); }
-.yw-row.yw-stack-first::before { top: 50%; }
-.yw-row.yw-stack-last::before { bottom: 50%; }
-.yw-row.yw-stacked::after { content: ""; position: absolute; left: 10px; top: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%; background: var(--pane); border: 2px solid var(--yw); box-sizing: border-box; }
 /* A row's tags, under its name: its project, then where it stands. */
-.yw-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 /* Which project an item is in, where several are listed: its name on a tint of the project's sidebar colour. */
-.yw-project-tag { flex: none; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 7px; border-radius: var(--radius-chip); border: 0.5px solid color-mix(in srgb, var(--tag, var(--muted-text)) 45%, transparent); background: color-mix(in srgb, var(--tag, var(--muted-text)) 16%, var(--pane)); color: color-mix(in srgb, var(--tag, var(--muted-text)) 70%, var(--text)); font: 600 calc(11px * var(--font-scale)) var(--ui); vertical-align: 1px; }
 /* An item's details. */
-.yw-detail { width: min(520px, calc(100vw - 32px)); }
-.yw-detail .revert-title { overflow-wrap: anywhere; }
-.yw-detail-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; }
-.yw-detail-state .yw-word { padding: 1px 8px; border-radius: var(--radius-inner); background: color-mix(in srgb, var(--yw) 15%, var(--pane)); }
-.yw-detail .yw-nodes { margin: 6px 0; }
-.yw-detail .yw-node.yw-node { font-size: calc(10.5px * var(--font-scale)); gap: 3px; }
-.yw-detail-step { justify-content: space-between; padding: 8px 10px; border: 0.5px solid var(--line); border-radius: var(--radius-md); }
-.yw-detail-what { font-weight: 600; }
-.yw-detail-actions { flex-wrap: wrap; }
-.yw-detail-link { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border: 0.5px solid var(--line-strong); border-radius: var(--radius-md); color: var(--text); text-decoration: none; }
-.yw-detail-link:hover { background: var(--bg-hover); }
-.yw-row .dp-title { white-space: normal; font-weight: 600; font-size: calc(13.5px * var(--font-scale)); }
-.yw-row .yw-word { padding: 1px 8px; border-radius: var(--radius-inner); background: color-mix(in srgb, var(--yw) 15%, var(--pane)); }
-.yw-issue { display: inline-flex; align-items: baseline; align-self: flex-start; gap: 7px; max-width: 100%; padding: 2px 8px; border-radius: var(--radius-inner); background: color-mix(in srgb, var(--text) 7%, var(--pane)); font-size: calc(12px * var(--font-scale)); color: var(--text-2); text-decoration: none; }
-a.yw-issue:hover { background: color-mix(in srgb, var(--text) 12%, var(--pane)); }
-.yw-issue-id { flex: none; font-family: var(--mono); font-weight: 650; color: var(--text); }
-.yw-issue-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.yw-issue-in { flex: none; color: var(--muted-text); }
-.yw-kicker + h3 { margin-top: 0; }
 /* Where things stand: what groups it and which states it shows, then groups that fold. */
-.yw-bar { display: flex; flex-direction: column; gap: 7px; padding: 9px 12px 8px; border-bottom: 0.5px solid var(--line); }
 /* Grouping is a setting, not a filter: plain text that opens a menu, so it doesn't look like the state chips under it. */
-.yw-gby { position: relative; align-self: flex-start; }
-.yw-gby-btn { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: none; background: none; color: var(--muted-text); font: 500 calc(12px * var(--font-scale)) var(--ui); cursor: pointer; }
-.yw-gby-btn:hover, .yw-gby-btn[aria-expanded="true"] { color: var(--text); }
-.yw-stand { overflow: visible; }
-.yw-gmenu { top: calc(100% + 4px); left: -8px; min-width: 190px; }
-.yw-gmenu .menu-row:disabled { opacity: 0.45; }
-.yw-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.yw-pill { display: inline-flex; align-items: center; padding: 2px 9px 2px 7px; border: 0.5px solid var(--line); border-radius: var(--radius-inner); background: none; color: var(--text); font: 500 calc(11.5px * var(--font-scale)) var(--ui); cursor: pointer; font-variant-numeric: tabular-nums; }
-.yw-pill .yw-dot { width: 7px; height: 7px; margin-right: 5px; }
-.yw-pill.on { border-color: var(--yw); background: color-mix(in srgb, var(--yw) 14%, var(--pane)); }
-.yw-fold { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
 /* A row's path is quiet: only the node it is at is named (the rest say their stage on hover). */
-.yw-node:not(.yw-now) { font-size: 0; gap: 0; }
-.yw-sub { margin: 0; padding: 8px 12px 2px; font: 600 calc(10.5px * var(--font-scale)) var(--ui); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-text); }
-.yw-sub + .dp-list { border-top: none; }
-.yw-card section + section { border-top: 0.5px solid var(--line); }
-.yw-dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--yw); vertical-align: middle; }
-.yw-word { font-weight: 600; font-size: calc(11.5px * var(--font-scale)); color: var(--yw); white-space: nowrap; }
-.yw-num { color: var(--muted-text); font-family: var(--mono); font-size: calc(11.5px * var(--font-scale)); }
-.yw-sent { font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); white-space: nowrap; }
-.dp-aside button.yw-yours { border: 1px solid var(--yw); background: none; color: var(--yw); }
-.dp-aside button.yw-bypass { border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 14%, var(--pane)); color: var(--warn); font-weight: 600; }
-.yw-nodes { display: flex; margin: 4px 0 2px; padding: 0; list-style: none; }
-.yw-node { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; flex: 0 1 64px; min-width: 0; font-size: calc(10.5px * var(--font-scale)); color: var(--muted-text); }
-.yw-node > i { z-index: 1; box-sizing: border-box; width: 11px; height: 11px; border: 2px solid var(--line); border-radius: 50%; background: var(--pane); }
-.yw-node + .yw-node::before { content: ""; position: absolute; top: 4.5px; right: 50%; width: 100%; height: 2px; background: var(--line); }
-.yw-node.yw-past > i { border-color: var(--add); background: var(--add); }
-.yw-node.yw-past + .yw-node::before { background: var(--add); }
 /* A step the work never takes: a no-entry mark, where a dashed ring read as a scribble at 11px. */
-.yw-node.yw-skip > i { position: relative; border-color: var(--line-strong); }
-.yw-node.yw-skip > i::after { content: ""; position: absolute; left: -2px; right: -2px; top: 50%; height: 1.5px; background: var(--line-strong); transform: translateY(-50%) rotate(-45deg); }
-.yw-node.yw-skip + .yw-node::before { background: var(--line); }
-.yw-node.yw-now { color: var(--yw); font-weight: 650; }
-.yw-node.yw-now > i { width: 15px; height: 15px; margin-top: -2px; border: 3px solid var(--yw); background: color-mix(in srgb, var(--yw) 25%, var(--pane)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--yw) 18%, transparent); }
-.yw-dots { display: inline-flex; flex-wrap: wrap; gap: 10px; }
-.yw-chip { display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; }
-.yw-chip .yw-dot { width: 7px; height: 7px; margin-right: 4px; }
-.yw-projects { display: flex; flex-direction: column; gap: 1px; }
 .linear-connect, .linear-connected { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; }
 .linear-connect input { flex: 1 1 220px; min-width: 0; }
 .linear-connect .settings-row-sub, .linear-connected .settings-row-sub { flex-basis: 100%; }
 .linear-error { color: var(--del); }
 .linear-teams-title { margin: 18px 0 6px; font-size: calc(12.5px * var(--font-scale)); font-weight: 650; }
-.yw-project { overflow-wrap: anywhere; }
 /* Where things stand as cards: a card per feature that opens into tabs. Calm on purpose: no boxes inside boxes, and colour only on what needs you. */
-.yw-cards { display: flex; flex-direction: column; gap: 6px; }
-.yw-cards-head { display: flex; align-items: center; gap: 12px; }
-.yw-cards-head .desk-h { margin: 0; }
-.yw-view { margin-left: auto; display: inline-flex; padding: 2px; border-radius: var(--radius-pill); background: var(--seg-track); }
-.yw-view button { height: 22px; padding: 0 11px; border: none; border-radius: var(--radius-pill); background: none; color: var(--text-2); font: 600 calc(11.5px * var(--font-scale)) var(--ui); }
-.yw-view button.on { background: var(--seg-thumb); color: var(--text); box-shadow: var(--thumb-shadow); }
 /* A segment under the pointer hints at the thumb and never wears it: only the chosen one does. */
-.yw-view button:hover:not(.on):not(:disabled) { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
-.yw-view button.on:hover:not(:disabled) { background: var(--seg-thumb); }
-.yw-card .yw-view { margin: 0 0 0 4px; }
-.yw-quiet { margin: 0; color: var(--muted-text); font-size: calc(12.5px * var(--font-scale)); }
-.yw-fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 8px; }
-.yw-fcard { display: flex; flex-direction: column; align-items: stretch; gap: 10px; min-width: 0; padding: 16px 16px 14px; border: 0.5px solid var(--line); border-radius: var(--radius-float); background: var(--pane); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.yw-fcard:hover { border-color: var(--line-strong); background: color-mix(in srgb, var(--text) 2.5%, var(--pane)); }
-.yw-fcard-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.yw-fcard-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 650 calc(16px * var(--font-scale)) var(--ui); letter-spacing: -0.01em; }
-.yw-fcard-head .yw-quiet { white-space: nowrap; }
-.yw-go { margin-left: auto; color: var(--muted-text); }
-.yw-pieces { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.yw-pdot { display: inline-block; flex: none; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; background: var(--muted-text); opacity: 0.5; }
-.yw-pdot.yw-b-attn, .yw-frow.yw-b-attn > .yw-pdot { background: var(--yw); opacity: 1; }
-.yw-pdot.yw-b-start, .yw-frow.yw-b-start > .yw-pdot { background: transparent; border: 1.5px solid var(--muted-text); opacity: 1; }
-.yw-ask { font-size: calc(12.5px * var(--font-scale)); color: var(--text-2); overflow-wrap: anywhere; }
-.yw-ask b { color: var(--yw); font-weight: 650; }
 /* A feature's page: a card of its own in the colour of its project — its mark, its name, what is open — with a tab per state and
    the work under the one chosen, so the rows read as this feature's and not as rows loose on the page. */
-.yw-fpage { --yw: var(--muted-text); position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid color-mix(in srgb, var(--proj, var(--accent)) 24%, var(--line)); border-radius: var(--radius-float); background: var(--pane); }
-.yw-fpage::before { content: ""; position: absolute; inset: 0 0 auto; height: 2px; background: color-mix(in srgb, var(--proj, var(--accent)) 72%, transparent); }
-.yw-fhead { padding: 10px 16px 12px; }
-.yw-fhead-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 22px; }
-.yw-fcounts { display: inline-flex; align-items: baseline; gap: 14px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
-.yw-fcounts b { color: var(--text); font-weight: 650; }
-.yw-fhead-body { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
-.yw-fmark { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0.5px solid color-mix(in srgb, var(--proj, var(--accent)) 38%, transparent); border-radius: var(--radius-md); background: color-mix(in srgb, var(--proj, var(--accent)) 14%, var(--pane)); color: var(--proj, var(--accent)); font: 700 calc(12px * var(--font-scale)) var(--ui); }
-.yw-fhead-id { min-width: 0; }
-.yw-ftitle { margin: 1px 0 0; font: 700 calc(18px * var(--font-scale)) var(--ui); line-height: 1.25; letter-spacing: -0.01em; color: var(--text); overflow-wrap: anywhere; }
 /* The states as a segmented control, with each one's count: the shape of the feature's work at a glance. */
-.yw-tabs { display: inline-flex; align-self: flex-start; gap: 2px; margin: 0 16px 12px; padding: 2px; border-radius: var(--radius-pill); background: var(--seg-track); }
-.yw-tab { height: 26px; padding: 0 12px; border: none; border-radius: var(--radius-pill); background: none; color: var(--text-2); font: 600 calc(12.5px * var(--font-scale)) var(--ui); cursor: pointer; }
-.yw-tab.on { background: var(--seg-thumb); color: var(--text); box-shadow: var(--thumb-shadow); }
-/* A segment under the pointer hints at the thumb and never wears it: only the chosen one does. */
-button.yw-tab:hover:not(:disabled):not(.on) { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
-button.yw-tab.on:hover:not(:disabled) { background: var(--seg-thumb); }
-.yw-tab.zero:not(.on) { opacity: 0.45; }
-.yw-tab-n { margin-left: 6px; font-style: normal; font-weight: 650; color: var(--muted-text); font-variant-numeric: tabular-nums; }
-.yw-tab.on .yw-tab-n { color: var(--text); }
-.yw-empty { padding: 16px; border-top: 0.5px solid var(--line); }
-.yw-flist { margin: 0; padding: 0; list-style: none; border-top: 0.5px solid var(--line); }
-/* A piece of work here is taller than a list row: it carries its pipeline. */
-.yw-frow { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 16px; border-top: 0.5px solid var(--line); }
-/* The row answers the pointer, from the dot to the action, flush with its own rules. */
-.yw-frow:hover { background: var(--bg-hover); }
-.yw-frow:first-child { border-top: none; }
-.yw-frow > .yw-pdot { margin-top: 6px; }
-.yw-frow.yw-warn { --yw: var(--warn); }
-.yw-fmain { flex: 1; min-width: 0; gap: 4px; }
-.yw-fname { font: 600 calc(14.5px * var(--font-scale)) var(--ui); overflow-wrap: anywhere; }
-.yw-fmain:hover .yw-fname { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text) 40%, transparent); }
-.yw-fline { font-size: calc(12.5px * var(--font-scale)); color: var(--muted-text); }
-.yw-fline b { color: var(--yw); font-weight: 650; }
-.yw-fmain .yw-nodes { max-width: 560px; margin: 10px 0 0; }
-.yw-fstep { flex: none; align-self: center; }
-/* Next beside the cards: the same quiet rows (no colour bar, no tinted pill); colour stays on the state's word. */
-.yw-calm.yw-next > .dp-card-head { background: none; border-bottom-color: var(--line); }
-.yw-calm .yw-row { padding: 14px 14px 14px 14px; border-left: none; }
-.yw-calm .yw-row .yw-word { padding: 0; background: none; font-weight: 650; }
-.yw-calm .yw-tags { gap: 8px; }
-.desk-chat { min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: none; background: none; color: var(--text); font-size: calc(13px * var(--font-scale)); font-weight: 650; text-align: left; }
-.desk-chat:hover { text-decoration: underline; }
-.desk-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
-.desk-time { flex: none; margin-left: auto; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
-.desk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.desk-actions button { height: 30px; padding: 0 16px; font-size: calc(13px * var(--font-scale)); font-weight: 600; }
-.sb-button.desk-button { position: relative; }
-/* With its label beside it, the Desk's count sits after the word, not over the corner. */
-.sb-button.desk-button.labelled .inbox-badge { position: static; margin-left: 6px; }
-
-/* Needs you: one thing at a time, big; the next one peeks out behind it. */
-.desk-focus { position: relative; }
-.desk-focus.stacked { margin-bottom: 7px; }
-.desk-focus.stacked::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: -7px; height: 20px; border: 0.5px solid var(--line); border-radius: var(--radius-float); background: var(--field); z-index: 0; }
-.desk-need { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 6px; padding: 16px 18px 14px; border: 1px solid color-mix(in srgb, var(--attn) 60%, transparent); border-radius: var(--radius-float); background: var(--pane); box-shadow: 0 10px 28px -16px color-mix(in srgb, var(--attn) 60%, transparent); }
-.desk-who { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.desk-ask { margin: 2px 0 4px; font: 650 calc(17px * var(--font-scale)) / 1.3 var(--ui); letter-spacing: -0.01em; color: var(--text); overflow-wrap: anywhere; }
-.desk-detail { margin: 0 0 6px; max-height: 9em; overflow: auto; padding: 8px 10px; border-radius: var(--radius-inner); background: var(--code-bg, var(--field)); font: calc(12.5px * var(--font-scale)) / 1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.desk-actions .desk-next { margin-left: auto; padding: 0 4px; border: none; background: none; color: var(--muted-text); font-weight: 500; }
-.desk-actions .desk-next:hover { color: var(--text); }
-/* A request opened on the Desk: all of it, scrolled in its own box, over the chat's own card and its buttons. */
-.desk-request { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 8px; }
-.desk-request .desk-request-full { max-height: 22em; }
-.desk-request .permission { margin: 0; }
-/* Nothing needing you is a card like the rest of a page, not a band across it: the tick is what says it. */
-.desk-clear { padding: 10px 14px; border: 0.5px solid var(--line); border-radius: var(--radius-md); background: var(--pane); color: var(--add); font-weight: 600; font-size: calc(13px * var(--font-scale)); }
-
-/* Just finished: one quiet line each. */
-.desk-finished { display: flex; flex-direction: column; }
-.desk-line { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; margin: 0 -10px; padding: 6px 10px; border: none; border-radius: var(--radius-inner); background: none; color: var(--text-2); font-size: calc(13px * var(--font-scale)); text-align: left; }
-.desk-line:hover { background: var(--bg-hover); }
-.desk-mark { font-weight: 700; color: var(--add); }
-.desk-line.failed .desk-mark, .desk-bad { color: var(--del); }
-.desk-line.stopped .desk-mark { color: var(--muted-text); }
-.desk-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.desk-line-text b { color: var(--text); font-weight: 600; }
-.desk-more { align-self: flex-start; margin-top: 2px; padding: 2px 0; border: none; background: none; color: var(--accent); font-size: calc(12.5px * var(--font-scale)); }
-
-/* The Desks: tabs when there are several, and the editor that says which project is on which. */
-.desk-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.desk-tablist { display: flex; gap: 4px; padding: 2px; border-radius: var(--radius-pill); background: var(--seg-track); }
-.desk-tab { position: relative; height: 26px; padding: 0 12px; border: none; border-radius: var(--radius-pill); background: none; color: var(--text-2); font-size: calc(13px * var(--font-scale)); font-weight: 600; }
-.desk-tab.on { background: var(--seg-thumb); color: var(--text); box-shadow: var(--thumb-shadow); }
-/* A segment under the pointer hints at the thumb and never wears it: only the chosen one does. */
-button.desk-tab:hover:not(:disabled):not(.on) { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
-button.desk-tab.on:hover:not(:disabled) { background: var(--seg-thumb); }
-.desk-tab-badge { margin-left: 6px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--attn); color: var(--on-attn); font-size: calc(10px * var(--font-scale)); font-weight: 700; }
-.desk-edit { margin-left: auto; height: 24px; padding: 0 10px; font-size: calc(12px * var(--font-scale)); }
-.desk-editor { flex-basis: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 0.5px solid var(--line); border-radius: var(--radius-chip); background: var(--field); font-size: calc(12.5px * var(--font-scale)); }
-.desk-editor p { margin: 0; }
-.desk-editor-row { display: flex; gap: 6px; align-items: center; }
-.desk-editor-row input { flex: 1; min-width: 0; }
-.desk-editor-projects { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; max-height: 220px; overflow-y: auto; }
-.desk-editor-projects li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-
-/* You and the Desk: your words on the right, where they went under them; the Desk's answers across. */
-.desk-talk { display: flex; flex-direction: column; gap: 16px; }
-.desk-entry { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
-.desk-me { max-width: 80%; padding: 7px 13px; border-radius: var(--radius-hud) var(--radius-hud) var(--radius-inner) var(--radius-hud); background: var(--bg-user); color: var(--text); font-size: calc(13.5px * var(--font-scale)); white-space: pre-wrap; overflow-wrap: anywhere; }
-.desk-route { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 6px; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
-.desk-route .desk-time { margin-left: 4px; }
-/* What the Desk says back: on the left, as the other side of the conversation. */
-.desk-says { align-self: flex-start; max-width: 80%; padding: 7px 13px; border-radius: var(--radius-hud) var(--radius-hud) var(--radius-hud) var(--radius-inner); background: var(--field); border: 0.5px solid var(--line); color: var(--text); font-size: calc(13.5px * var(--font-scale)); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-/* What came back from the chat: the summary, then the whole answer on asking. */
-.desk-reply { align-self: stretch; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-left: 3px solid var(--add); border-radius: var(--radius-inner); background: var(--field); font-size: calc(13.5px * var(--font-scale)); color: var(--text); }
-.desk-reply.failed { border-left-color: var(--del); }
-.desk-reply.waiting { padding: 6px 14px; border-left-color: var(--line-strong); background: none; font-size: calc(12.5px * var(--font-scale)); }
-.desk-reply p { margin: 0; line-height: 1.45; }
-.desk-full { max-height: 360px; overflow-y: auto; padding: 8px 10px; border-radius: var(--radius-inner); background: var(--pane); border: 0.5px solid var(--line); }
-.desk-full > :first-child { margin-top: 0; }
-.desk-reply-actions { display: flex; gap: 6px; }
-.desk-reply-actions button { height: 26px; padding: 0 12px; font-size: calc(12px * var(--font-scale)); }
-.desk-chat.inline { max-width: none; font-size: inherit; font-weight: 600; color: var(--text-2); }
-.desk-failed { color: var(--del); }
-/* "Send it there too" waits until the message is pointed at. */
-.desk-too { height: 22px; max-width: 0; padding: 0; border: 0 solid var(--line-strong); border-radius: var(--radius-inner); background: var(--bg); color: var(--text); font: calc(11.5px * var(--font-scale)) var(--ui); opacity: 0; }
-.desk-entry:hover .desk-too, .desk-entry:focus-within .desk-too { max-width: 180px; padding: 0 8px; border-width: 0.5px; opacity: 1; }
-.desk-note { align-self: stretch; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 0.5px solid var(--line); border-radius: var(--radius-float); background: var(--field); font-size: calc(13.5px * var(--font-scale)); color: var(--text); }
-.desk-note .desk-actions { margin-top: 0; }
-.desk-note .desk-actions button { height: 28px; font-weight: 500; }
-.desk-hits { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.desk-hit { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 6px 8px; border: none; border-radius: var(--radius-inner); background: none; color: var(--text); text-align: left; }
-.desk-hit:hover { background: var(--bg-hover); }
-.desk-hit-title { font-weight: 600; }
-.desk-hit-snippet { font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
-.desk-hit-snippet mark { background: color-mix(in srgb, var(--attn) 30%, transparent); color: inherit; border-radius: 2px; }
-
-/* The Desk's own answer: the sentence that answers, Done / Open / Blocked, then the chats it read as chips. */
-.desk-answer { padding: 16px 18px; }
-.desk-answer > :first-child { margin-top: 0; }
-.desk-answer > p, .desk-answer > ul { margin: 0; }
-.desk-lead { margin: 0; font: 650 calc(16px * var(--font-scale)) / 1.35 var(--ui); letter-spacing: -0.005em; color: var(--text); }
-.desk-answer > .desk-from { margin: -4px 0 4px; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
-.desk-parts { display: flex; flex-direction: column; gap: 8px; margin: 0; }
-.desk-part { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 12px; }
-.desk-part dt { display: flex; align-items: center; gap: 6px; height: 1.45em; font-size: calc(12.5px * var(--font-scale)); font-weight: 650; }
-.desk-part dt::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.desk-part.done dt { color: var(--add); }
-.desk-part.open dt { color: var(--accent); }
-.desk-part.blocked dt { color: var(--del); }
-.desk-part dd { margin: 0; }
-.desk-part ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
-.desk-answer sup { margin-left: 2px; color: var(--accent); font-size: 0.7em; font-weight: 700; }
-.desk-sources { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
-.desk-source { display: inline-flex; align-items: center; gap: 5px; max-width: 240px; height: 24px; padding: 0 10px; border: 0.5px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--pane); color: var(--text-2); font-size: calc(12px * var(--font-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.desk-source:hover { color: var(--text); }
-.desk-source-n { flex: none; color: var(--accent); font-weight: 700; }
-.desk-source-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-
-/* The Desk's box: a card that floats at the foot of the sheet, its own glass, edge and lift, clear of the feed and the sheet's
-   sides: the message on a line of its own, and under it where it goes, beside Send. */
-.desk-box { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 10px 16px 16px; padding: 10px 10px 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-float); background: color-mix(in srgb, var(--field) 92%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); box-shadow: var(--card-shadow); box-sizing: border-box; }
-.desk-box textarea { flex: none; min-height: 32px; max-height: 160px; padding: 2px 2px 0 0; border: none; background: none; color: var(--text); font: calc(14px * var(--font-scale)) / 1.45 var(--ui); resize: none; field-sizing: content; outline: none; }
-.desk-box-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.desk-box-foot > button { flex: none; height: 30px; padding: 0 14px; border-radius: var(--radius-pill); }
-/* Where it sends: a quiet pill that opens the app's own menu upward, not the system's pull-down. */
-.desk-to { position: relative; flex: none; min-width: 0; margin-right: auto; }
-.desk-to-button { display: inline-flex; align-items: center; gap: 6px; max-width: 240px; height: 28px; padding: 0 9px 0 10px; border: 0.5px solid var(--line-strong); border-radius: var(--radius-pill); background: transparent; color: var(--text-2); font: calc(12px * var(--font-scale)) var(--ui); }
-.desk-to-button:hover:not(:disabled) { border-color: var(--muted); background: var(--bg-hover); color: var(--text); }
-.desk-to-button.picked { border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); color: var(--text); }
-.desk-to-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.desk-to-menu { bottom: calc(100% + 6px); left: 0; width: max-content; min-width: 260px; max-width: min(380px, calc(100vw - 32px)); max-height: 320px; overflow-y: auto; }
-.desk-to-menu .menu-row { align-items: center; }
-.desk-check { flex: none; width: 10px; color: var(--accent); font-weight: 700; }
-.desk-editor input, .desk-editor select { height: 26px; padding: 0 8px; border: 0.5px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--bg); color: var(--text); font: inherit; }
-.desk-editor select { height: 24px; }
-
 /* Where the keyboard is, on a field: the border swap alone (to --faint) is too faint to find. */
 .settings-page input:focus-visible, .settings-page textarea:focus-visible, .settings-page select:focus-visible,
 .notes-field:focus-visible, .setup-field:focus-visible, .skill-editor:focus-visible, .repro-input:focus-visible,
@@ -4956,52 +4599,6 @@ button.desk-tab.on:hover:not(:disabled) { background: var(--seg-thumb); }
 /* Native checkboxes and radios follow the app's neutral accent instead of macOS's system blue. */
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* A project tile's foot: its chats on the left, and the way to its page, where its work board lives. */
-.desk-tile-foot { margin-top: auto; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.desk-tile-foot .desk-tile-chats { margin-top: 0; align-self: auto; }
-.desk-tile-foot .desk-more { color: var(--accent); white-space: nowrap; }
-
-/* A folded feature's one-line summary: what is in it, under its name; and the whole board's Expand all. */
-.yw-peek { margin: 1px 0 6px 22px; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.yw-next-actions { display: inline-flex; align-items: center; gap: 6px; }
-
-/* The Desk in one line: what needs you, then the counts that matter, each a quiet phrase. */
-.desk-pulse { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 14px; border: 0.5px solid var(--line); border-radius: var(--radius-md); background: var(--pane); font-size: calc(12.5px * var(--font-scale)); color: var(--text-2); }
-.desk-pulse .pulse-lead { color: var(--add); font-weight: 600; margin-right: 4px; }
-.desk-pulse .pulse-lead.wait { color: var(--attn-text); }
-.desk-pulse b { color: var(--text); font-weight: 600; }
-.desk-pulse > span:not(.pulse-lead) + span:not(.pulse-lead)::before { content: "·"; margin-right: 10px; color: var(--muted); }
-.desk-pulse .pulse-bad { color: var(--del); }
-
-/* The Desk's Ask: a bar at the bottom of the board, opening a sheet over it (⌘J), instead of a third of the window. */
-/* A narrow bar that floats over the foot of the board, the cards passing under it: glass, a pill, and a lift of its own, so it
-   reads as over the board rather than as a band across the bottom of it. The board keeps room for it under its last card. */
-.desk-ask-bar { position: absolute; left: 50%; bottom: 16px; z-index: 3; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; width: min(560px, calc(100% - 48px)); height: 44px; padding: 0 14px 0 16px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--field) 90%, transparent); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); color: var(--muted); font-size: calc(13px * var(--font-scale)); text-align: left; box-shadow: var(--shadow); }
-.desk-ask-bar:hover { color: var(--text-2); border-color: var(--muted); background: color-mix(in srgb, var(--field) 97%, transparent); }
-.desk-ask-bar .desk-ask-key { margin-left: auto; font-size: calc(11px * var(--font-scale)); color: var(--muted); }
-.desk-ask-overlay { position: absolute; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; padding: 24px; background: var(--overlay); }
-.desk-ask-sheet { position: relative; width: min(980px, 100%); height: min(72%, 620px); display: flex; flex-direction: column; overflow: hidden; border: 0.5px solid var(--line-strong); border-radius: var(--radius-float); background: var(--pane); box-shadow: var(--shadow); }
-.desk-ask-sheet .desk-side { flex: 1; min-height: 0; }
-.desk-ask-close { position: absolute; top: 8px; right: 10px; z-index: 2; width: 24px; height: 24px; border: none; background: none; color: var(--muted-text); font-size: calc(16px * var(--font-scale)); }
-
-/* A project's page with nothing on its board: what is next, and a way to start a chat. */
-.dp-landing-hero { padding: 18px 16px 6px; }
-.dp-landing-title { margin: 0; font-size: calc(16px * var(--font-scale)); font-weight: 650; }
-.dp-landing-sub { margin: 4px 0 0; font-size: calc(12.5px * var(--font-scale)); color: var(--muted-text); }
-.dp-landing-head { margin: 0; padding: 10px 16px 4px; font: 650 calc(11px * var(--font-scale)) var(--ui); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-text); }
-.dp-landing-start { display: flex; flex-direction: column; gap: 8px; padding-bottom: 14px; }
-.dp-landing-start > :not(.dp-landing-head) { margin: 0 16px; }
-.dp-landing-start textarea { resize: none; padding: 8px 10px; border: 0.5px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--bg); color: var(--text); font: inherit; }
-.dp-landing-actions { display: flex; align-items: center; gap: 12px; }
-.dp-landing-actions .desk-more { align-self: center; margin: 0; }
-.dp-ideas { display: flex; flex-wrap: wrap; gap: 6px; }
-.dp-idea { height: 24px; padding: 0 10px; border: 0.5px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--field); color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
-.dp-idea:hover { background: var(--bg-hover); }
-.desk-ask-sheet { outline: none; }
-.desk-ask-sheet .desk-h { padding-right: 40px; }
-/* In a button's text (not a flex row) the chevron needs a box of its own, or its width and height are ignored. */
-.desk-more .chev { display: inline-block; vertical-align: 1px; margin: 0 0 0 5px; }
-/* A folded feature's peek lines up with its name, past the chevron. */
-.yw-feature > .yw-peek { margin-left: 27px; }
 
 /* The session recap above the box, quiet like the terminal's (see RecapLine). */
 .recap-line { flex: none; margin: 0 auto; width: 100%; max-width: calc(var(--col) + 80px); padding: 6px 24px 0; box-sizing: border-box; font-size: calc(12.5px * var(--font-scale)); color: var(--muted); font-style: italic; line-height: 1.45; }
@@ -5023,30 +4620,24 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 @keyframes caret-blink { to { visibility: hidden; } }
 .aside { animation: sheet-in var(--dur-2) var(--ease-out) backwards; }
 .queue-item { animation: view-in-sm var(--dur-2) var(--ease-out) backwards; }
-/* The Desk's home, a project's page, and the chat card: each mounts on its own, so each rises in once as it appears. */
-.desk-main > .desk-bento, .desk-project-page { animation: view-in var(--dur-3) var(--ease-out) backwards; }
+/* The chat card mounts on its own, so it rises in once as it appears. */
 .chat-pane { animation: view-in var(--dur-2) var(--ease-out) backwards; }
 /* The work board's cards, and one feature's page in their place; a review tab's body as it comes up; a chat as it is opened. */
-.yw-fgrid, .yw-fpage, .tab-body { animation: view-in-sm var(--dur-2) var(--ease-out) backwards; }
+.tab-body { animation: view-in-sm var(--dur-2) var(--ease-out) backwards; }
 .chat-wrap { animation: fade-in var(--dur-2) var(--ease-out) backwards; }
 /* A file opened in Files fades in, its editor with it (each file has one of its own, so it is a fresh mount). */
 .editable-editor { animation: fade-in var(--dur-2) var(--ease-out) backwards; }
 /* Menus and popovers open out of the control that asked for them; dialogs come up over a scrim that fades in first. */
 .menu, .mb-card, .usage-pop { animation: menu-in var(--dur-1) var(--ease-out) backwards; }
-.canvas-modal, .desk-ask-overlay { animation: fade-in var(--dur-2) var(--ease-out) backwards; }
-.confirm-dialog, .desk-ask-sheet { animation: sheet-in var(--dur-2) var(--ease-out) backwards; }
+.canvas-modal { animation: fade-in var(--dur-2) var(--ease-out) backwards; }
+.confirm-dialog { animation: sheet-in var(--dur-2) var(--ease-out) backwards; }
 /* What can be opened lifts a hair, and the ones safe to press answer the pointer; a tile lifts under the keyboard's focus too. */
-.yw-fcard, .desk-tile { transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out); }
-.yw-fcard:hover, .yw-fcard:focus-visible, .desk-tile:hover, .desk-tile:focus-within { transform: translateY(-1px); box-shadow: var(--shadow); }
-.dp-feature, .desk-back, .dp-click, .dp-card, .desk-pr-link { transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {
-  .desk-main > .desk-bento, .desk-project-page, .chat-pane, .yw-fgrid, .yw-fpage, .tab-body, .chat-wrap, .editable-editor, .menu, .mb-card, .usage-pop, .canvas-modal, .desk-ask-overlay, .confirm-dialog, .desk-ask-sheet, .chat .enter, .aside, .queue-item { animation: none; }
+  .chat-pane, .tab-body, .chat-wrap, .editable-editor, .menu, .mb-card, .usage-pop, .canvas-modal, .confirm-dialog, .chat .enter, .aside, .queue-item { animation: none; }
   .chev, .msg-actions, button.code-block-copy, .composer-box { transition: none; }
   .msg.assistant.streaming > :is(p, h1, h2, h3, h4):last-child::after { animation: none; }
-  button, .yw-fcard, .desk-tile, .dp-feature, .desk-back, .dp-click, .dp-card, .desk-pr-link, .sb-chip, .sb-chip::before { transition: none; }
-  .yw-fcard:hover, .yw-fcard:focus-visible, .desk-tile:hover, .desk-tile:focus-within { transform: none; }
+  button, .sb-chip, .sb-chip::before { transition: none; }
 }
-
 
 /* Calm chat, as the Claude app has it: your message is a soft bubble on the right (not a band across the card), Claude's words are
    set as a page in a serif, the work folds to quiet grey lines and the message box is one soft capsule. Themes that are a look of their
@@ -5099,7 +4690,7 @@ button.code-block-copy { opacity: 0.7; height: 22px; border-radius: var(--radius
 .sb-panel.expanded .sb-row.current { background: var(--bg-active); }
 .sb-row.current .sb-title { font-weight: 500; }
 .sb-new-button { border-radius: var(--radius-pill); }
-/* Settings, menus and the Desk: soft cards and pills, shadows instead of outlines. */
+/* Settings and menus: soft cards and pills, shadows instead of outlines. */
 .mode-guide { border-color: var(--line); border-radius: var(--radius-bubble); box-shadow: var(--card-shadow); }
 .mode-guide-nav { border-right: none; }
 .mode-guide-tab { border-radius: var(--radius-md); }
@@ -5107,11 +4698,6 @@ button.code-block-copy { opacity: 0.7; height: 22px; border-radius: var(--radius
 .settings-search:focus { border-color: var(--line-strong); background: var(--field); }
 .menu { border-color: var(--line); border-radius: var(--radius-float); }
 .menu-row { border-radius: var(--radius-md); }
-.desk-tile, .desk-clear, .yw-next { border-color: transparent; border-radius: var(--radius-float); box-shadow: var(--card-shadow); }
-.desk-head { border-bottom-color: transparent; }
-.desk-ask-bar { border-color: var(--line); }
-.yw-card { border-radius: var(--radius-float); overflow: hidden; }
-.yw-card.yw-next, .yw-next { border-color: var(--line); box-shadow: var(--card-shadow); }
 /* The right pane's search and the chat's tables: soft pills and cards, hairlines only between rows. */
 .file-search .menu-search { border-color: transparent; border-radius: var(--radius-pill); background: var(--bg-subtle); padding-left: 14px; }
 .file-search .menu-search:focus { border-color: var(--line-strong); background: var(--field); }

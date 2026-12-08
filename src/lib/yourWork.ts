@@ -813,3 +813,16 @@ export function stateCounts(items: WorkItem[]): Partial<Record<Tone, number>> {
 export function filterWork(items: WorkItem[], only: Tone[]): WorkItem[] {
   return only.length === 0 ? items : items.filter((i) => only.includes(i.tone));
 }
+
+/** Steps sent, by item, with the state the item was in: marked as sent until it moves on (kept while the window is open). */
+const sent = new Map<string, { sig: string; to: string }>();
+
+/** Forgets every step sent (for tests: each starts with none). */
+export const forgetSent = () => sent.clear();
+
+/** Where a step was sent, while the item is still in the state it was sent in, so a phone doesn't send the same step twice. */
+export const stepSentTo = (key: string, sig: string): string | null => {
+  const was = sent.get(key);
+  return was && was.sig === sig ? was.to : null;
+};
+export const markStepSent = (key: string, sig: string, to: string) => void sent.set(key, { sig, to });

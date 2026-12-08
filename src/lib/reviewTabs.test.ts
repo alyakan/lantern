@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PINNED, migrateTab, validPinned } from "./reviewTabs";
+import { DEFAULT_PINNED, migratePinnedTabs, migrateTab, pinNewTabs, validPinned } from "./reviewTabs";
 
 describe("migrateTab", () => {
   it("sends Summary and Map to Plan, and the tabs that left the pane (and anything unknown) to Changes", () => {
@@ -16,6 +16,29 @@ describe("validPinned", () => {
 
   it("is the default when nothing usable was saved", () => {
     for (const bad of [undefined, null, "plan", 1, {}, [], ["activity"], [1, 2]]) expect(validPinned(bad)).toEqual(DEFAULT_PINNED);
-    expect(DEFAULT_PINNED).toEqual(["changes", "files", "plan"]);
+    expect(DEFAULT_PINNED).toEqual(["changes", "files", "plan", "pulls"]);
+  });
+});
+
+describe("tabs added since the pins were saved", () => {
+  it("are pinned once, and stay unpinned after that", () => {
+    expect(pinNewTabs(["network", "plan"], [])).toEqual({ pinned: ["network", "plan", "pulls"], seen: ["pulls"] });
+    expect(pinNewTabs(["network", "pulls"], [])).toEqual({ pinned: ["network", "pulls"], seen: ["pulls"] });
+    expect(pinNewTabs(["network"], ["pulls"])).toBeNull();
+  });
+
+  it("are pinned in what was saved at start, and a first start just notes them", () => {
+    localStorage.clear();
+    migratePinnedTabs();
+    expect(localStorage.getItem("review.tabs")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("review.tabs.seen")!)).toEqual(["pulls"]);
+    localStorage.clear();
+    localStorage.setItem("review.tabs", JSON.stringify(["files"]));
+    migratePinnedTabs();
+    expect(JSON.parse(localStorage.getItem("review.tabs")!)).toEqual(["files", "pulls"]);
+    localStorage.setItem("review.tabs", JSON.stringify(["files"]));
+    migratePinnedTabs();
+    expect(JSON.parse(localStorage.getItem("review.tabs")!)).toEqual(["files"]);
+    localStorage.clear();
   });
 });
