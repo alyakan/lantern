@@ -112,6 +112,14 @@ describe("board", () => {
     expect(theirs.acts).toEqual([]);
   });
 
+  it("never points a chat at someone else's branch in a stack: no Rebase stack, and threads only on your own", () => {
+    const mixed = stack.map((p, i) => (i === 0 ? { ...p, author: "bob" } : { ...p, behind: 1 }));
+    const row = board(data(mixed), NOW).mine[0] as StackRow;
+    expect(row.kind).toBe("stack");
+    expect(row.acts.map((a) => a.kind)).toEqual(["threads"]);
+    for (const act of row.acts) expect(act.branches).not.toContain("feat/630");
+  });
+
   it("puts pull requests quiet for a month apart, and lists the reviews asked of you", () => {
     const b = board(data([pr(1, { updated_at: "2026-09-01T00:00:00Z" }), pr(2), pr(3, { author: "bob", review_asked: true }), pr(4, { author: "bob" })]), NOW);
     expect(b.mine.map((r) => r.key)).toEqual(["pull:2"]);

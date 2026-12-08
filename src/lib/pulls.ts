@@ -176,11 +176,13 @@ function stackRow(github: string | null, pulls: PullInfo[], viewer: string | nul
   const worst = [...members].sort((a, b) => a.state.rank - b.state.rank)[0].state;
   const nums = pulls.map((p) => `#${p.number}`).join(", ");
   const where = github ? ` in ${github}` : "";
-  const branches = pulls.map((p) => p.branch).filter(safeRef);
+  // A chat is only ever pointed at your own branches: someone else's is theirs to rebase or push.
+  const branches = pulls.filter((p) => same(p.author, viewer)).map((p) => p.branch).filter(safeRef);
   const threads = pulls.reduce((n, p) => n + p.threads_waiting, 0);
+  const theirs = members.find((m) => !same(m.pull.author, viewer));
   const acts: PullAct[] = [];
   const behind = members.filter((m, i) => needsRebase(m.pull, i > 0));
-  if (behind.length) {
+  if (behind.length && !theirs) {
     const from = behind[0].pull;
     acts.push({
       kind: "rebase",
@@ -196,17 +198,16 @@ function stackRow(github: string | null, pulls: PullInfo[], viewer: string | nul
   if (waiting.length) {
     acts.push({
       kind: "threads",
-      button: `Address ${plural(threads, "thread")}`,
+      button: `Address ${plural(waiting.reduce((n, m) => n + m.pull.threads_waiting, 0), "thread")}`,
       what: "Address the review threads on the stack",
       numbers: waiting.map((m) => m.pull.number),
       branches,
       onBranch: true,
-      text: `Review threads wait on me in the stack ${nums}${where}: ${waiting.map((m) => `${plural(m.pull.threads_waiting, "thread")} on #${m.pull.number}`).join(", ")}. They aren't resolved, and someone else wrote the last word. Read them with gh (each pull request's reviewThreads through gh api graphql), make the changes they ask for on the right branch, bottom of the stack first, rebase what sits above, and run the tests. Then write me a short reply for each thread to post myself: don't post or resolve anything on GitHub. ${ASK_PUSH}`,
+      text: `Review threads wait on me in the stack ${nums}${where}: ${waiting.map((m) => `${plural(m.pull.threads_waiting, "thread")} on #${m.pull.number}`).join(", ")}. They aren't resolved, and someone else wrote the last word. Read them with gh (each pull request's reviewThreads through gh api graphql), make the changes they ask for on the right branch (only the branches named here, which are mine), bottom of the stack first, rebase what sits above, and run the tests. Then write me a short reply for each thread to post myself: don't post or resolve anything on GitHub. ${ASK_PUSH}`,
     });
   }
   for (const m of members) if (m.state.act && !["threads", "rebase", "merge"].includes(m.state.act.kind)) acts.push(m.state.act);
   const notReady = members.filter((m) => m.state.tone !== "ready");
-  const theirs = members.find((m) => !same(m.pull.author, viewer));
   const ready = notReady.length === 0 && !theirs;
   if (ready) {
     const into = safeRef(pulls[0].base) ? ` (${pulls[0].base})` : "";
