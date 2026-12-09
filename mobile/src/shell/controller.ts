@@ -16,6 +16,7 @@ import { forgetDeskLog } from "../deskLog";
 import { forgetPins } from "../pins";
 import { forgetPlaces } from "../view/stepPlace";
 import { forgetPanels } from "../view/panelChoice";
+import { forgetKeptPulls } from "../view/pullsKept";
 import { Cache } from "../cache/cache";
 import { MemoryCacheStore, type CacheStore } from "../cache/store";
 import { forgetWorkSeen } from "../workBadge";
@@ -196,6 +197,7 @@ export class Controller {
     void forgetPins();
     forgetPlaces();
     forgetPanels();
+    forgetKeptPulls();
     void this.cache.clear();
     void forgetWorkSeen();
     // The key for the words of notifications was for this Mac: it goes with the pairing.

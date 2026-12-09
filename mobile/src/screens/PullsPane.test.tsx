@@ -1,10 +1,11 @@
 import "@shopify/flash-list/jestSetup";
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { Linking } from "react-native";
 import type { RemotePullRow } from "../protocol/generated/RemotePullRow";
 import type { RemotePulls } from "../protocol/generated/RemotePulls";
 import { attachSession } from "../test/fakeSession";
 import { chat, makeController, renderWith } from "../test/render";
+import { forgetKeptPulls, keepPulls } from "../view/pullsKept";
 import { PullsPane } from "./PullsPane";
 
 const row = (over: Partial<RemotePullRow>): RemotePullRow => ({ key: "pull:9", title: "Lonely", name: null, url: "https://github.com/o/r/pull/9", meta: ["#9", "updated 1h ago"], word: "Checks failing", tone: "bad", comments: 0, step: null, headline: null, steps: [], rungs: [], base: null, ...over });
@@ -47,10 +48,32 @@ async function pane(answers: Parameters<typeof attachSession>[1] = {}) {
   return { ...session, onHide };
 }
 
+beforeEach(() => forgetKeptPulls());
+
 describe("the Pull requests pane", () => {
+  it("opens on the list it had, marked as refreshing, until the new one comes", async () => {
+    keepPulls("a", { data: BOARD, at: Date.now() - 4 * 60_000 });
+    let answer: (d: unknown) => void = () => {};
+    await pane({ pulls: () => new Promise((r) => (answer = r)) });
+    // At once, before the Mac answers: the old list, and that it is being refreshed.
+    expect(screen.getByText("Lonely")).toBeTruthy();
+    expect(screen.getByText("o/r  ·  Refreshing…")).toBeTruthy();
+    await act(async () => answer({ ...BOARD, sections: [{ title: "Yours", folded: false, rows: [row({ title: "Newer" })] }] }));
+    expect(await screen.findByText("Newer")).toBeTruthy();
+    expect(screen.queryByText("Lonely")).toBeNull();
+    expect(screen.getByText("o/r  ·  Updated just now")).toBeTruthy();
+  });
+
+  it("keeps the list when a refresh fails, and says how old it is", async () => {
+    keepPulls("a", { data: BOARD, at: Date.now() - 4 * 60_000 });
+    await pane({ pulls: new Error("Your Mac didn't answer.") });
+    expect(await screen.findByText("Couldn't refresh, so this is the list from 4 min ago. Your Mac didn't answer.")).toBeTruthy();
+    expect(screen.getByText("Lonely")).toBeTruthy();
+  });
+
   it("draws the Mac's list: sections as cards, a stack as one row that opens to its pull requests top first", async () => {
     const { lastOf } = await pane();
-    expect(await screen.findByText("o/r")).toBeTruthy();
+    expect(await screen.findByText("o/r  ·  Updated just now")).toBeTruthy();
     expect(lastOf("pulls")).toEqual({ op: "pulls", slot: "a", fresh: false });
     // "Stack of N" sits by the chevron, not in the meta line; the meta line ends in where it stands.
     expect(screen.getByText("Stack of 2")).toBeTruthy();

@@ -10,7 +10,7 @@ function pr(number: number, over: Partial<PullInfo> = {}): PullInfo {
 }
 
 const data = (pulls: PullInfo[], over: Partial<ProjectPulls> = {}): ProjectPulls => ({ github: "o/r", gh: "ready", error: null, viewer: "ada", default_branch: "main", pulls, checkouts: [], ...over });
-const view = (d: ProjectPulls | null) => ({ data: d, folder: "/r", loading: false, refresh: vi.fn() });
+const view = (d: ProjectPulls | null, over: { loading?: boolean; at?: number | null; error?: string | null } = {}) => ({ data: d, folder: "/r", loading: false, at: null, error: null, refresh: vi.fn(), ...over });
 
 describe("PullsTab", () => {
   it("shows a stack as one row that opens to its pull requests, top first, with what waits on you", () => {
@@ -56,6 +56,21 @@ describe("PullsTab", () => {
     expect(sections.map((s) => s.getAttribute("aria-label"))).toEqual(["This chat", "Yours"]);
     expect(within(sections[0]).getByText("Mine here")).toBeTruthy();
     expect(within(sections[1]).queryByText("Mine here")).toBeNull();
+  });
+
+  it("keeps the list up while it is asked again, says so, and says how fresh it is", () => {
+    const { rerender } = render(<PullsTab view={view(data([pr(9, { title: "Lonely" })]), { loading: true, at: NOW - 600_000 })} now={NOW} />);
+    expect(screen.getByText("Lonely")).toBeTruthy();
+    expect(screen.getByText("Refreshing…")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh" })).toHaveProperty("disabled", true);
+    rerender(<PullsTab view={view(data([pr(9, { title: "Lonely" })]), { at: NOW - 240_000 })} now={NOW} />);
+    expect(screen.getByText("Updated 4m ago")).toBeTruthy();
+  });
+
+  it("keeps the list when GitHub can't be reached, and says how old it is", () => {
+    render(<PullsTab view={view(data([pr(9, { title: "Lonely" })]), { at: NOW - 720_000, error: "network down" })} now={NOW} />);
+    expect(screen.getByText("Lonely")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't reach GitHub just now, so this is the list from 12m ago.");
   });
 
   it("names a stack by its ticket and the ticket's own title, and counts its threads as one", () => {

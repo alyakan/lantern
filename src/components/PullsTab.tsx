@@ -185,10 +185,26 @@ export function PullsTab({ view, onAct, names, branch = null, now = Date.now() }
     <div className="pulls-tab">
       <div className="pulls-head">
         <span className="pulls-repo">{data.github}</span>
+        {/* The list stays while it is asked again: this says it is being refreshed, or how fresh it is. */}
+        <span className={`pulls-status${view.loading ? " busy" : ""}`} aria-live="polite">
+          {view.loading ? (
+            <>
+              <span className="spinner" aria-hidden />
+              Refreshing…
+            </>
+          ) : view.at ? (
+            `Updated ${updatedAgo(new Date(view.at).toISOString(), now)}`
+          ) : null}
+        </span>
         <button className="ghost pulls-refresh" disabled={view.loading} onClick={view.refresh} title="Ask GitHub again">
-          {view.loading ? "Refreshing…" : "Refresh"}
+          Refresh
         </button>
       </div>
+      {view.error && !view.loading && (
+        <p className="pulls-stale" role="alert">
+          Couldn't reach GitHub just now, so this is the list from {view.at ? updatedAgo(new Date(view.at).toISOString(), now) : "before"}.
+        </p>
+      )}
       <div className="pulls-scroll">
         {nothing && <p className="pulls-none">You have no open pull requests here, and no review is asked of you.</p>}
         {b.chat.length > 0 && (

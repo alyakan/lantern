@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Linking, ScrollView, View } from "react-native";
+import { ActivityIndicator, Linking, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { RemotePullRow } from "../protocol/generated/RemotePullRow";
 import type { RemotePulls } from "../protocol/generated/RemotePulls";
@@ -12,6 +12,7 @@ import { PressScale } from "../ui/motion";
 import { SheetPill } from "../ui/Sheet";
 import { DiffSkeleton } from "../ui/skeleton";
 import { radius, space, useColors } from "../ui/theme";
+import { agoShort, keepPulls, keptPulls } from "../view/pullsKept";
 import { FloatIcon } from "./ChangesPane";
 
 type Tone = "stop" | "cobalt" | "ink2" | "go" | "ink3";
@@ -36,7 +37,8 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { sync } = useController();
-  const [data, setData] = useState<RemotePulls | null>(null);
+  const [got, setGot] = useState<{ data: RemotePulls; at: number } | null>(() => keptPulls(slot));
+  const data = got?.data ?? null;
   const [problem, setProblem] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -56,7 +58,9 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
     try {
       const d = await sync.pulls(slot, fresh);
       if (!live.current) return;
-      setData(d);
+      const next = { data: d, at: Date.now() };
+      if (!d.empty) keepPulls(slot, next);
+      setGot(next);
       setProblem(null);
     } catch (e) {
       if (live.current) setProblem((e as Error).message || "The pull requests didn't come through.");
@@ -65,7 +69,7 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
     }
   };
   useEffect(() => {
-    setData(null);
+    setGot(keptPulls(slot));
     void load(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slot]);
@@ -215,10 +219,14 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
               Pull requests
             </Txt>
           )}
-          {data?.github && (
-            <Txt variant="small" tone="ink2">
-              {data.github}
-            </Txt>
+          {/* The list stays while it is asked again: this says it is being refreshed, or how fresh it is. */}
+          {(data?.github || loading) && (
+            <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
+                {[data?.github, loading ? (data ? "Refreshing…" : "Asking GitHub…") : got ? `Updated ${agoShort(got.at, Date.now())}` : null].filter(Boolean).join("  ·  ")}
+              </Txt>
+              {loading && <ActivityIndicator size="small" color={colors.ink2} />}
+            </View>
           )}
         </View>
         {float && (
@@ -231,8 +239,8 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: insets.bottom + 24, gap: space.xl }}>
         {problem && (
           <View style={{ gap: 4, alignItems: "flex-start" }}>
-            <Txt tone="stop" accessibilityRole="alert">
-              {problem}
+            <Txt tone={data ? "ink2" : "stop"} accessibilityRole="alert">
+              {data && got ? `Couldn't refresh, so this is the list from ${agoShort(got.at, Date.now())}. ${problem}` : problem}
             </Txt>
             <Button label="Try again" kind="ghost" onPress={() => void load(false)} />
           </View>
@@ -270,7 +278,7 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
         )}
         {data !== null && (
           <View style={{ alignItems: "flex-start" }}>
-            <Button label={loading ? "Asking GitHub…" : "Refresh"} kind="ghost" disabled={loading} onPress={() => void load(true)} />
+            <Button label="Refresh" kind="ghost" disabled={loading} onPress={() => void load(true)} />
           </View>
         )}
       </ScrollView>
