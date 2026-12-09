@@ -83,7 +83,14 @@ function StackLine({ row, now, onAct, name }: { row: StackRow; now: number; onAc
   const comments = row.pulls.reduce((n, m) => n + m.pull.comments, 0);
   const id = `pulls-stack-${row.key}`;
   return (
-    <li className={`pulls-row pulls-stack${open ? " open" : ""}`}>
+    // A click anywhere on the row opens or closes it, but not on its buttons and links, or inside the opened stack.
+    <li
+      className={`pulls-row pulls-stack${open ? " open" : ""}`}
+      onClick={(e) => {
+        if ((e.target as Element).closest("a, button, .pulls-stack-body")) return;
+        setOpen(!open);
+      }}
+    >
       <span className="pulls-icon" aria-hidden>
         <StackIcon />
       </span>

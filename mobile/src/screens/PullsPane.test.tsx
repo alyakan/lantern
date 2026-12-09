@@ -52,13 +52,19 @@ describe("the Pull requests pane", () => {
     const { lastOf } = await pane();
     expect(await screen.findByText("o/r")).toBeTruthy();
     expect(lastOf("pulls")).toEqual({ op: "pulls", slot: "a", fresh: false });
-    expect(screen.getByText("#1 → #2 · Stack of 2")).toBeTruthy();
+    // "Stack of N" sits by the chevron, not in the meta line; the meta line ends in where it stands.
+    expect(screen.getByText("Stack of 2")).toBeTruthy();
+    expect(screen.getByText("#1 → #2  ·  Needs rebase")).toBeTruthy();
+    expect(screen.getByLabelText("3 comments")).toBeTruthy();
     expect(screen.queryByText("Messages")).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "LUM-1 Number limits, Needs rebase" }));
+    await fireEvent.press(screen.getByRole("button", { name: "LUM-1 Number limits, stack of 2, Needs rebase" }));
     expect(screen.getByText("Not ready to merge as a stack · 2 of 2 not ready")).toBeTruthy();
-    expect(screen.getByText("#2  Messages")).toBeTruthy();
-    expect(screen.getByText("Waiting for review · 2 threads waiting on you")).toBeTruthy();
-    expect(screen.getByText("into main")).toBeTruthy();
+    expect(screen.getByText("Messages")).toBeTruthy();
+    expect(screen.getByText("#2  ·  feat/2")).toBeTruthy();
+    // Opened, its steps show in it, not under the row.
+    expect(screen.getAllByRole("button", { name: "Rebase stack" }).length).toBe(1);
+    expect(screen.getByText("Waiting for review  ·  2 threads waiting on you")).toBeTruthy();
+    expect(screen.getByText("main")).toBeTruthy();
     // The quiet ones are folded until asked for.
     expect(screen.queryByText("Old one")).toBeNull();
     await fireEvent.press(screen.getByText("Quiet for over a month  1"));
@@ -79,7 +85,7 @@ describe("the Pull requests pane", () => {
   });
 
   it("opens a pull request on GitHub, and nothing that isn't GitHub", async () => {
-    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
     await pane({ pulls: { ...BOARD, sections: [{ title: "Yours", folded: false, rows: [row({}), row({ key: "pull:8", title: "Elsewhere", url: "https://evil.example/x" })] }] } });
     await fireEvent.press(await screen.findByRole("button", { name: "Lonely, Checks failing" }));
     await fireEvent.press(screen.getByRole("button", { name: "Elsewhere, Checks failing" }));

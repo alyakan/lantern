@@ -6,6 +6,7 @@ import type { RemotePulls } from "../protocol/generated/RemotePulls";
 import type { RemotePullStep } from "../protocol/generated/RemotePullStep";
 import { useController } from "../shell/hooks";
 import { Chevron } from "../ui/Chevron";
+import { CommentIcon, PullIcon, StackIcon } from "../ui/PullIcons";
 import { Button, Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
 import { SheetPill } from "../ui/Sheet";
@@ -82,10 +83,13 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
     }
   };
 
+  // A hairline, as the Mac's rows are divided: the rule colour, faded.
+  const hairline = `${colors.rule}b3`;
+
   const stepButton = (s: RemotePullStep) => (
     <View key={s.key} style={{ gap: 4, alignItems: "flex-start" }}>
-      <PressScale accessibilityRole="button" accessibilityLabel={s.label} accessibilityState={{ disabled: !!sending, busy: sending === s.key }} disabled={!!sending} onPress={() => void step(s)} haptic="select" scaleTo={0.96} style={{ minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.rule, alignItems: "center", justifyContent: "center", opacity: sending && sending !== s.key ? 0.5 : 1 }}>
-        <Txt variant="small" style={{ fontWeight: "600" }}>
+      <PressScale accessibilityRole="button" accessibilityLabel={s.label} accessibilityState={{ disabled: !!sending, busy: sending === s.key }} disabled={!!sending} onPress={() => void step(s)} haptic="select" scaleTo={0.96} style={{ minHeight: 34, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.shape, alignItems: "center", justifyContent: "center", opacity: sending && sending !== s.key ? 0.5 : 1 }}>
+        <Txt variant="small" style={{ fontWeight: "500" }}>
           {sending === s.key ? "Sending…" : s.label}
         </Txt>
       </PressScale>
@@ -97,69 +101,102 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
     </View>
   );
 
+  // The meta line as the Mac's: its parts, then where it stands in its tone. The dot ends a part, so a wrapped line never opens on one.
+  const metaLine = (parts: string[], word: string, tone: string) => (
+    <Txt variant="small" tone="ink2">
+      {parts.map((m) => `${m}  ·  `).join("")}
+      <Txt variant="small" tone={toneOf(tone)} style={{ fontWeight: "500" }}>
+        {word}
+      </Txt>
+    </Txt>
+  );
+
   const row = (r: RemotePullRow, last: boolean) => {
     const stack = r.rungs.length > 0;
     const isOpen = !!open[r.key];
+    // "Stack of N" sits beside the chevron, as on the Mac (an older Mac also put it in the meta line).
+    const meta = stack ? r.meta.filter((m) => !/^Stack of \d+$/.test(m)) : r.meta;
     return (
-      <View key={r.key} style={{ paddingVertical: 14, paddingHorizontal: space.lg, gap: 6, borderBottomWidth: last ? 0 : 1, borderBottomColor: colors.rule }}>
+      <View key={r.key} style={{ borderBottomWidth: last ? 0 : 1, borderBottomColor: hairline }}>
+        {/* The whole top of the row is one target: a stack opens and closes, a pull request opens on GitHub. */}
         <PressScale
           accessibilityRole="button"
-          accessibilityLabel={`${r.title}${r.name ? ` ${r.name}` : ""}, ${r.word}`}
+          accessibilityLabel={`${r.title}${r.name ? ` ${r.name}` : ""}${stack ? `, stack of ${r.rungs.length}` : ""}, ${r.word}`}
           accessibilityHint={stack ? (isOpen ? "Closes the stack" : "Opens the stack") : r.url ? "Opens it on GitHub" : undefined}
           accessibilityState={stack ? { expanded: isOpen } : undefined}
           onPress={() => (stack ? setOpen((m) => ({ ...m, [r.key]: !isOpen })) : openGitHub(r.url))}
           haptic="select"
           scaleTo={0.99}
-          style={{ gap: 4 }}
+          style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingTop: 16, paddingBottom: r.step && !(stack && isOpen) ? 10 : 16, paddingHorizontal: space.lg }}
         >
-          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-            <Txt variant="body" numberOfLines={2} style={{ flex: 1, fontWeight: "600" }}>
-              {r.title}
-              {r.name ? <Txt variant="body" tone="ink2">{`  ${r.name}`}</Txt> : null}
-            </Txt>
-            {stack && (
-              <View style={{ paddingTop: 6, transform: [{ rotate: isOpen ? "180deg" : "0deg" }] }}>
-                <Chevron open color={colors.ink3} />
-              </View>
-            )}
+          <View style={{ paddingTop: 3 }}>{stack ? <StackIcon color={colors.ink2} /> : <PullIcon color={colors.go} />}</View>
+          <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+              <Txt variant="body" numberOfLines={3} style={{ flex: 1, fontWeight: "600" }}>
+                {r.name ? `${r.title} ${r.name}` : r.title}
+              </Txt>
+              {stack && (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 3 }}>
+                  <Txt variant="small" tone="ink2">
+                    {`Stack of ${r.rungs.length}`}
+                  </Txt>
+                  <View style={{ transform: [{ rotate: isOpen ? "180deg" : "0deg" }] }}>
+                    <Chevron open color={colors.ink2} />
+                  </View>
+                </View>
+              )}
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>{metaLine(meta, r.word, r.tone)}</View>
+              {r.comments > 0 && (
+                <View accessible accessibilityLabel={r.comments === 1 ? "1 comment" : `${r.comments} comments`} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                  <CommentIcon color={colors.ink2} size={14} />
+                  <Txt variant="small" tone="ink2">
+                    {String(r.comments)}
+                  </Txt>
+                </View>
+              )}
+            </View>
           </View>
-          {r.meta.length > 0 && (
-            <Txt variant="tiny" tone="ink3" numberOfLines={2}>
-              {r.meta.join(" · ")}
-            </Txt>
-          )}
-          <Txt variant="small" tone={toneOf(r.tone)} style={{ fontWeight: "500" }}>
-            {r.word}
-            {r.comments > 0 ? <Txt variant="small" tone="ink3">{`  ·  ${r.comments === 1 ? "1 comment" : `${r.comments} comments`}`}</Txt> : null}
-          </Txt>
         </PressScale>
-        {r.step && <View style={{ paddingTop: 4 }}>{stepButton(r.step)}</View>}
+        {r.step && !(stack && isOpen) && <View style={{ paddingLeft: space.lg + 27, paddingRight: space.lg, paddingBottom: 16 }}>{stepButton(r.step)}</View>}
         {stack && isOpen && (
-          <View style={{ gap: 10, paddingTop: 6 }}>
+          <View style={{ gap: 12, paddingLeft: space.lg + 27, paddingRight: space.lg, paddingBottom: 16 }}>
             {r.headline && (
               <Txt variant="small" tone={r.headline.ready ? "go" : "ink2"}>
                 {r.headline.text}
               </Txt>
             )}
             {r.steps.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{r.steps.map(stepButton)}</View>}
-            {/* The ladder: top first, down to the branch it merges into. */}
-            <View style={{ borderLeftWidth: 2, borderLeftColor: colors.rule, marginLeft: 4, paddingLeft: 12, gap: 12 }}>
+            {/* The ladder, as the Mac draws it: a dot in each one's tone on a thin line, top first, down to the branch it merges into. */}
+            <View accessibilityLabel={`${r.title}, top of the stack first`}>
+              <View style={{ position: "absolute", left: 6.5, top: 16, bottom: 16, width: 1, backgroundColor: colors.shape }} />
               {r.rungs.map((g) => (
-                <PressScale key={g.number} accessibilityRole={g.url ? "link" : undefined} accessibilityLabel={`#${g.number} ${g.title}, ${g.word}`} onPress={() => openGitHub(g.url)} disabled={!g.url} scaleTo={0.99} style={{ gap: 2 }}>
-                  <Txt variant="small" numberOfLines={2}>
-                    <Txt variant="small" tone="ink3">{`#${g.number}  `}</Txt>
-                    {g.title}
-                  </Txt>
-                  <Txt variant="tiny" tone={toneOf(g.tone)}>
-                    {g.word}
-                    {g.waiting ? ` · ${g.waiting}` : ""}
-                  </Txt>
+                <PressScale key={g.number} accessibilityRole={g.url ? "link" : undefined} accessibilityLabel={`#${g.number} ${g.title}, ${g.word}`} onPress={() => openGitHub(g.url)} disabled={!g.url} scaleTo={0.99} style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingVertical: 9 }}>
+                  <View style={{ width: 14, height: 14, marginTop: 3, borderRadius: 7, backgroundColor: colors[toneOf(g.tone)], borderWidth: 3, borderColor: colors.paper }} />
+                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <Txt variant="small" numberOfLines={2} style={{ fontWeight: "500" }}>
+                      {g.title}
+                    </Txt>
+                    <Txt variant="tiny" tone="ink2" numberOfLines={1}>
+                      {`#${g.number}  ·  ${g.branch}`}
+                    </Txt>
+                    <Txt variant="tiny" tone={toneOf(g.tone)} style={{ fontWeight: "500" }}>
+                      {g.word}
+                      {g.waiting ? <Txt variant="tiny" tone="cobalt">{`  ·  ${g.waiting}`}</Txt> : null}
+                    </Txt>
+                  </View>
                 </PressScale>
               ))}
               {r.base && (
-                <Txt variant="tiny" tone="ink3">
-                  {`into ${r.base}`}
-                </Txt>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 9 }}>
+                  <View style={{ width: 14, alignItems: "center" }}>
+                    <View style={{ width: 9, height: 9, borderRadius: 4.5, borderWidth: 1.5, borderColor: colors.ink3, backgroundColor: colors.paper }} />
+                  </View>
+                  <Txt variant="mono" tone="ink2">
+                    {r.base}
+                  </Txt>
+                </View>
               )}
             </View>
           </View>

@@ -33,6 +33,23 @@ describe("PullsTab", () => {
     expect(screen.getByRole("button", { name: "Address 2 threads" })).toBeTruthy();
   });
 
+  it("opens and closes a stack from anywhere on its row, but not from its buttons or from inside it", () => {
+    const pulls = [pr(1, { threads_waiting: 2 }), pr(2, { base: "feat/1" })];
+    const onAct = vi.fn(() => "Sent.");
+    render(<PullsTab view={view(data(pulls))} now={NOW} onAct={onAct} />);
+    const toggle = screen.getByRole("button", { name: /API-1.*Stack of 2/ });
+    // The meta line, nowhere near the title.
+    fireEvent.click(screen.getByText(/updated/));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByText(/Not ready to merge as a stack/));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Address 2 threads" }));
+    expect(onAct).toHaveBeenCalled();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByText(/updated/));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("names a stack by its ticket and the ticket's own title, and counts its threads as one", () => {
     const pulls = [pr(1, { threads_waiting: 5 }), pr(2, { base: "feat/1", threads_waiting: 3 })];
     render(<PullsTab view={view(data(pulls))} now={NOW} names={{ "API-1": "Rate limits" }} />);
