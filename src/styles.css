@@ -3442,7 +3442,7 @@ a.pulls-title:hover { color: var(--accent); }
 /* The whole row is what opens a stack: the toggle (kept for the keyboard) never draws a box of its own. */
 .pulls-stack:not(.open) { cursor: pointer; }
 .pulls-stack-toggle:hover:not(:disabled), .pulls-stack-toggle:active { background: none; }
-.pulls-stack-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.pulls-stack-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-inner); }
 /* A stack's ticket, then the ticket's own title from Linear. */
 .pulls-name { margin-left: 0.5em; }
 .pulls-count { flex: none; color: var(--text-2); font-size: calc(12.5px * var(--font-scale)); }

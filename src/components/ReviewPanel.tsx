@@ -34,7 +34,7 @@ import { useMenuInside } from "../lib/useMenuInside";
 import { DEFAULT_PINNED, TABS, adoptSession, chatTabOf, keepChatTab, migrateTab, validPinned, type ChatKey, type Tab } from "../lib/reviewTabs";
 import { PullsTab } from "./PullsTab";
 import { useProjectPulls } from "../lib/useProjectPulls";
-import { board, type PullAct } from "../lib/pulls";
+import { board, chatBranch, type PullAct } from "../lib/pulls";
 import type { ProjectPulls } from "../types";
 import { PaneTabsMenu, type TabBadge } from "./PaneTabsMenu";
 import { commentsMessage, type CommentControls } from "../lib/diffComments";
@@ -339,7 +339,7 @@ export function ReviewPanel(props: Props) {
       )}
       {tab === "pulls" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("pulls")}>
-          {props.folder ? <PullsTab view={pulls} onAct={props.pulls?.onAct} names={props.pulls?.names} /> : <TabEmpty title="Pull requests">Open a folder to see its project's pull requests.</TabEmpty>}
+          {props.folder ? <PullsTab view={pulls} onAct={props.pulls?.onAct} names={props.pulls?.names} branch={chatBranch(pulls.data, props.folder, props.worktree?.branch ?? null)} /> : <TabEmpty title="Pull requests">Open a folder to see its project's pull requests.</TabEmpty>}
         </div>
       )}
       {tab === "tests" && (

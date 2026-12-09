@@ -104,7 +104,7 @@ import { deskInbox } from "./lib/deskBoard";
 import { useDeskStatus } from "./lib/deskStatus";
 import { loadTeams, saveTeams, teamOfRepo, useLinearWork, type TeamChoice } from "./lib/linear";
 import { phoneWork } from "./lib/phoneWork";
-import { actFor, phonePulls, pullMessage, pullTarget, type PullAct, type PullChat } from "./lib/pulls";
+import { actFor, chatBranch, phonePulls, pullMessage, pullTarget, type PullAct, type PullChat } from "./lib/pulls";
 import { markStepSent, stepMessage, stepSentTo, targetFor, unknownViewer, withLinear, yourWork } from "./lib/yourWork";
 import { anythingWorking } from "./lib/awake";
 import { useRoutines } from "./lib/useRoutines";
@@ -3178,10 +3178,12 @@ export default function App() {
     const fail = (why: string) => void api.remotePullsDone(r.id, null, why).catch(() => {});
     const folder = chats.slots[r.slot]?.folder;
     if (!folder) return fail("That chat isn't open on your Mac.");
-    api.projectPulls(folder, r.fresh && !r.step).then(
-      (data) => {
+    // The chat's own worktree, if it went into one: its pull request goes first on the phone too.
+    const entered = api.workFolder(r.slot).then((v) => v?.branch ?? null, () => null);
+    Promise.all([api.projectPulls(folder, r.fresh && !r.step), entered]).then(
+      ([data, worktree]) => {
         const now = Date.now();
-        if (!r.step) return void api.remotePullsDone(r.id, JSON.stringify(phonePulls(data, now, ticketNames)), null).catch(() => {});
+        if (!r.step) return void api.remotePullsDone(r.id, JSON.stringify(phonePulls(data, now, ticketNames, chatBranch(data, folder, worktree))), null).catch(() => {});
         const act = actFor(data, now, r.step);
         if (!act) return fail("That step is gone: the pull request moved on since you looked. Look again.");
         void api.remotePullsDone(r.id, pullAct(act, data, folder), null).catch(() => {});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectPulls, PullInfo } from "../types";
-import { actFor, board, phonePulls, pullMessage, pullState, pullTarget, stacksOf, stackTitle, updatedAgo, type StackRow } from "./pulls";
+import { actFor, board, chatBranch, phonePulls, pullMessage, pullState, pullTarget, stacksOf, stackTitle, updatedAgo, type StackRow } from "./pulls";
 
 const NOW = Date.parse("2026-12-08T12:00:00Z");
 
@@ -133,6 +133,25 @@ describe("board", () => {
     expect(b.reviews.map((r) => r.key)).toEqual(["pull:3"]);
   });
 
+  it("puts the chat's own first, a whole stack when its branch is in one, and doesn't list it again", () => {
+    const pulls = [pr(1), pr(2, { base: "feat/1" }), pr(9), pr(5, { author: "bob", review_asked: true })];
+    const b = board(data(pulls), NOW, "feat/2");
+    expect(b.chat.map((r) => r.key)).toEqual(["stack:1"]);
+    expect(b.mine.map((r) => r.key)).toEqual(["pull:9"]);
+    const review = board(data(pulls), NOW, "feat/5");
+    expect(review.chat.map((r) => r.key)).toEqual(["pull:5"]);
+    expect(review.reviews).toEqual([]);
+    expect(board(data(pulls), NOW, "feat/77").chat).toEqual([]);
+  });
+
+  it("knows a chat's branch from the worktree it went into, else its folder's checkout, never the default branch", () => {
+    const d = data([], { checkouts: [{ path: "/r", branch: "main" }, { path: "/r-wt/x", branch: "feat/7" }] });
+    expect(chatBranch(d, "/r-wt/x")).toBe("feat/7");
+    expect(chatBranch(d, "/r", "feat/8")).toBe("feat/8");
+    expect(chatBranch(d, "/r")).toBeNull();
+    expect(chatBranch(d, "/elsewhere")).toBeNull();
+  });
+
   it("calls nothing yours without knowing who you are", () => {
     expect(board(data([pr(1)], { viewer: null }), NOW).mine).toEqual([]);
     expect(board(null, NOW).mine).toEqual([]);
@@ -184,6 +203,12 @@ describe("for a phone", () => {
     expect(actFor(d, NOW, key)?.kind).toBe("checks");
     expect(actFor(data([pr(9)]), NOW, key)).toBeNull();
     expect(actFor(d, NOW, "pull:9|merge|9")).toBeNull();
+  });
+
+  it("gives the chat's own a card of its own first, saying who someone else's is by", () => {
+    const out = phonePulls(data([pr(9), pr(5, { author: "grace", review_asked: true })]), NOW, {}, "feat/5");
+    expect(out.sections.map((s) => s.title)).toEqual(["This chat", "Yours"]);
+    expect(out.sections[0].rows[0].meta).toContain("by @grace");
   });
 
   it("says why there is no list", () => {

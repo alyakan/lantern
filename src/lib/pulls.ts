@@ -54,6 +54,8 @@ export interface StackRow {
 export type Row = PullRow | StackRow;
 
 export interface Board {
+  /** The chat's own: the pull request (or the stack) of the branch it works on, yours or one you review. Not listed again below. */
+  chat: Row[];
   mine: Row[];
   /** Yours, untouched for over a month: folded into one line. */
   quiet: Row[];
@@ -238,12 +240,21 @@ const ACT_ORDER: PullAct["kind"][] = ["conflicts", "rebase", "threads", "changes
 const updatedOf = (r: Row) => (r.kind === "stack" ? r.updated : r.pull.updated_at);
 const rankOf = (r: Row) => r.state.rank;
 
+/** The branch a chat works on: the worktree it went into, else the checkout at its folder; never the default branch. */
+export function chatBranch(data: ProjectPulls | null, folder: string | null | undefined, worktree?: string | null): string | null {
+  const branch = worktree ?? (folder ? data?.checkouts.find((c) => c.path === folder)?.branch : null) ?? null;
+  return branch && branch !== data?.default_branch ? branch : null;
+}
+
+const onBranch = (row: Row, branch: string) => (row.kind === "stack" ? row.pulls.some((m) => m.pull.branch === branch) : row.pull.branch === branch);
+
 /**
- * The tab's rows: yours (a stack as one row) by what is most pressing, then most recently updated; the ones untouched for a month
- * apart; then the pull requests asking for your review. Without knowing who you are nothing is yours.
+ * The tab's rows: the chat's own first (the pull request or stack of its branch), then yours (a stack as one row) by what is most
+ * pressing, then most recently updated; the ones untouched for a month apart; then the pull requests asking for your review.
+ * Without knowing who you are nothing is yours.
  */
-export function board(data: ProjectPulls | null, now: number): Board {
-  if (!data) return { mine: [], quiet: [], reviews: [], needs: 0 };
+export function board(data: ProjectPulls | null, now: number, branch: string | null = null): Board {
+  if (!data) return { chat: [], mine: [], quiet: [], reviews: [], needs: 0 };
   const { github, viewer } = data;
   const mine: Row[] = [];
   const reviews: PullRow[] = [];
@@ -258,12 +269,17 @@ export function board(data: ProjectPulls | null, now: number): Board {
       else if (p.review_asked || p.threads_waiting > 0) reviews.push({ kind: "pull", key: `pull:${p.number}`, pull: p, state: pullState(p, { github, mine: false, stacked: false }) });
     }
   }
+  const chat = branch ? [...mine, ...reviews].filter((r) => onBranch(r, branch)) : [];
+  if (chat.length) {
+    mine.splice(0, mine.length, ...mine.filter((r) => !chat.includes(r)));
+    reviews.splice(0, reviews.length, ...reviews.filter((r) => !chat.includes(r)));
+  }
   const order = (a: Row, b: Row) => rankOf(a) - rankOf(b) || time(updatedOf(b)) - time(updatedOf(a));
   const fresh = mine.filter((r) => now - time(updatedOf(r)) < QUIET_MS).sort(order);
   const quiet = mine.filter((r) => now - time(updatedOf(r)) >= QUIET_MS).sort((a, b) => time(updatedOf(b)) - time(updatedOf(a)));
   reviews.sort(order);
-  const needs = fresh.filter((r) => r.state.tone === "bad" || r.state.tone === "you").length + reviews.filter((r) => r.state.tone === "you").length;
-  return { mine: fresh, quiet, reviews, needs };
+  const needs = [...chat, ...fresh].filter((r) => r.state.tone === "bad" || r.state.tone === "you").length + reviews.filter((r) => r.state.tone === "you").length;
+  return { chat, mine: fresh, quiet, reviews, needs };
 }
 
 /** "6h ago", "3d ago", from an ISO time. */
@@ -390,11 +406,12 @@ function phoneRow(row: Row, now: number, names: Record<string, string>, review: 
 }
 
 /** The project's pull requests laid out for a phone, from the same board the Mac's tab draws. */
-export function phonePulls(data: ProjectPulls, now: number, names: Record<string, string> = {}): PhonePulls {
+export function phonePulls(data: ProjectPulls, now: number, names: Record<string, string> = {}, branch: string | null = null): PhonePulls {
   const empty = pullsEmpty(data);
   if (empty) return { github: data.github, empty, sections: [] };
-  const b = board(data, now);
+  const b = board(data, now, branch);
   const sections: PhonePulls["sections"] = [];
+  if (b.chat.length) sections.push({ title: "This chat", folded: false, rows: b.chat.map((r) => phoneRow(r, now, names, r.kind === "pull" && !same(r.pull.author, data.viewer))) });
   if (b.mine.length) sections.push({ title: "Yours", folded: false, rows: b.mine.map((r) => phoneRow(r, now, names, false)) });
   if (b.quiet.length) sections.push({ title: "Quiet for over a month", folded: true, rows: b.quiet.map((r) => phoneRow(r, now, names, false)) });
   if (b.reviews.length) sections.push({ title: "Review requested", folded: false, rows: b.reviews.map((r) => phoneRow(r, now, names, true)) });
@@ -404,7 +421,7 @@ export function phonePulls(data: ProjectPulls, now: number, names: Record<string
 /** The step a phone's key names, on the board as it is now; null when it is gone (done, moved on, or never there). */
 export function actFor(data: ProjectPulls, now: number, key: string): PullAct | null {
   const b = board(data, now);
-  for (const row of [...b.mine, ...b.quiet, ...b.reviews]) {
+  for (const row of [...b.chat, ...b.mine, ...b.quiet, ...b.reviews]) {
     const acts = row.kind === "stack" ? row.acts : row.state.act ? [row.state.act] : [];
     const found = acts.find((a) => actKey(row, a) === key);
     if (found) return found;

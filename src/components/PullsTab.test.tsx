@@ -50,6 +50,14 @@ describe("PullsTab", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("shows the chat's own pull request in a card of its own at the top", () => {
+    render(<PullsTab view={view(data([pr(9, { title: "Lonely" }), pr(4, { title: "Mine here" })]))} now={NOW} branch="feat/4" />);
+    const sections = screen.getAllByRole("region");
+    expect(sections.map((s) => s.getAttribute("aria-label"))).toEqual(["This chat", "Yours"]);
+    expect(within(sections[0]).getByText("Mine here")).toBeTruthy();
+    expect(within(sections[1]).queryByText("Mine here")).toBeNull();
+  });
+
   it("names a stack by its ticket and the ticket's own title, and counts its threads as one", () => {
     const pulls = [pr(1, { threads_waiting: 5 }), pr(2, { base: "feat/1", threads_waiting: 3 })];
     render(<PullsTab view={view(data(pulls))} now={NOW} names={{ "API-1": "Rate limits" }} />);

@@ -12,6 +12,8 @@ interface Props {
   onAct?: (act: PullAct, data: ProjectPulls) => string;
   /** Ticket titles by identifier (Linear's), to name a stack beside its ticket. */
   names?: Record<string, string>;
+  /** The branch the chat works on: its pull request (or stack) gets a card of its own at the top. */
+  branch?: string | null;
   /** For tests: the time now. */
   now?: number;
 }
@@ -157,10 +159,10 @@ function StackLine({ row, now, onAct, name }: { row: StackRow; now: number; onAc
   );
 }
 
-function Rows({ rows, now, onAct, names }: { rows: Row[]; now: number; onAct?: (act: PullAct) => void; names?: Record<string, string> }) {
+function Rows({ rows, now, onAct, names, viewer = null }: { rows: Row[]; now: number; onAct?: (act: PullAct) => void; names?: Record<string, string>; /** Set where someone else's may be listed: theirs say who it is by. */ viewer?: string | null }) {
   return (
     <ul className="pulls-list">
-      {rows.map((r) => (r.kind === "stack" ? <StackLine key={r.key} row={r} now={now} onAct={onAct} name={names?.[r.title]} /> : <PullLine key={r.key} row={r} now={now} onAct={onAct} />))}
+      {rows.map((r) => (r.kind === "stack" ? <StackLine key={r.key} row={r} now={now} onAct={onAct} name={names?.[r.title]} /> : <PullLine key={r.key} row={r} now={now} onAct={onAct} review={!!viewer && r.pull.author.toLowerCase() !== viewer.toLowerCase()} />))}
     </ul>
   );
 }
@@ -169,16 +171,16 @@ function Rows({ rows, now, onAct, names }: { rows: Row[]; now: number; onAct?: (
  * The project's pull requests: yours, a stack as one row that opens to it, then the ones whose review you are asked for. A
  * button hands the step to a chat on its branch (or a new one); merging still goes through the chat's approval card.
  */
-export function PullsTab({ view, onAct, names, now = Date.now() }: Props) {
+export function PullsTab({ view, onAct, names, branch = null, now = Date.now() }: Props) {
   const [quietOpen, setQuietOpen] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const { data } = view;
   if (!data) return <TabEmpty title="Pull requests">{view.loading ? "Asking GitHub…" : "This project's pull requests show here."}</TabEmpty>;
   const empty = pullsEmpty(data);
   if (empty) return <TabEmpty title="Pull requests">{empty}</TabEmpty>;
-  const b = board(data, now);
+  const b = board(data, now, branch);
   const act = onAct ? (a: PullAct) => setSaid(onAct(a, data)) : undefined;
-  const nothing = b.mine.length + b.quiet.length + b.reviews.length === 0;
+  const nothing = b.chat.length + b.mine.length + b.quiet.length + b.reviews.length === 0;
   return (
     <div className="pulls-tab">
       <div className="pulls-head">
@@ -189,6 +191,12 @@ export function PullsTab({ view, onAct, names, now = Date.now() }: Props) {
       </div>
       <div className="pulls-scroll">
         {nothing && <p className="pulls-none">You have no open pull requests here, and no review is asked of you.</p>}
+        {b.chat.length > 0 && (
+          <section aria-label="This chat">
+            <h3 className="pulls-section">This chat</h3>
+            <Rows rows={b.chat} now={now} onAct={act} names={names} viewer={data.viewer} />
+          </section>
+        )}
         {b.mine.length > 0 && (
           <section aria-label="Yours">
             <h3 className="pulls-section">Yours</h3>
