@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectPulls, PullInfo } from "../types";
-import { board, pullMessage, pullState, pullTarget, stacksOf, stackTitle, updatedAgo, type StackRow } from "./pulls";
+import { actFor, board, phonePulls, pullMessage, pullState, pullTarget, stacksOf, stackTitle, updatedAgo, type StackRow } from "./pulls";
 
 const NOW = Date.parse("2026-12-08T12:00:00Z");
 
@@ -161,4 +161,32 @@ it("says when a pull request was updated", () => {
   expect(updatedAgo("2026-12-08T06:00:00Z", NOW)).toBe("6h ago");
   expect(updatedAgo("2026-12-07T06:00:00Z", NOW)).toBe("yesterday");
   expect(updatedAgo("nope", NOW)).toBe("");
+});
+
+describe("for a phone", () => {
+  it("lays the board out as the Mac's tab does, a stack with its steps and rungs top first", () => {
+    const pulls = [pr(1, { threads_waiting: 2 }), pr(2, { base: "feat/1", behind: 1 }), pr(9, { checks: "fail", title: "Lonely" }), pr(5, { author: "grace", review_asked: true })];
+    const out = phonePulls(data(pulls), NOW, { "LUM-1": "Number limits" });
+    expect(out.empty).toBeNull();
+    expect(out.sections.map((s) => s.title)).toEqual(["Yours", "Review requested"]);
+    const [stack, lonely] = out.sections[0].rows;
+    expect(stack).toMatchObject({ title: "LUM-1", name: "Number limits", url: null, base: "main" });
+    expect(stack.meta).toEqual(["#1 → #2", "Stack of 2", expect.stringMatching(/^updated /)]);
+    expect(stack.rungs.map((r) => r.number)).toEqual([2, 1]);
+    expect(stack.steps.map((s) => s.label)).toEqual(["Rebase stack", "Address 2 threads"]);
+    expect(lonely).toMatchObject({ title: "Lonely", tone: "bad", step: { label: "Fix checks" } });
+    expect(out.sections[1].rows[0].meta).toContain("by @grace");
+  });
+
+  it("finds a step again by the key the phone was shown, and not once it is gone", () => {
+    const d = data([pr(9, { checks: "fail" })]);
+    const key = phonePulls(d, NOW).sections[0].rows[0].step!.key;
+    expect(actFor(d, NOW, key)?.kind).toBe("checks");
+    expect(actFor(data([pr(9)]), NOW, key)).toBeNull();
+    expect(actFor(d, NOW, "pull:9|merge|9")).toBeNull();
+  });
+
+  it("says why there is no list", () => {
+    expect(phonePulls(data([], { gh: "logged_out" }), NOW)).toMatchObject({ empty: expect.stringContaining("isn't logged in"), sections: [] });
+  });
 });

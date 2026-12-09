@@ -114,6 +114,17 @@ pub struct WorkStepRequest {
     pub sig: String,
 }
 
+/// What the window is asked when a phone opens a chat's Pull requests (`step` None), or taps one of its buttons (`step`, the key it
+/// was shown). The gateway has checked the chat is open; the window looks up its folder and lays the list out again.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PullsRequest {
+    /// Single-use: the window answers with it (`Remote::pulls_done`).
+    pub id: String,
+    pub slot: String,
+    pub fresh: bool,
+    pub step: Option<String>,
+}
+
 /// What the window is asked when a phone puts a chat on Chat or Step by step. The gateway has checked the chat; the window checks again.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SetWorkflowRequest {
@@ -562,6 +573,16 @@ impl Remote {
     /// A phone asked for a step of the user's work: an id for the window to answer with, and what that answer will be. Used once.
     pub fn expect_work_step(&self) -> (String, tokio::sync::oneshot::Receiver<Result<String, String>>) {
         self.expect("w-")
+    }
+
+    /// A phone asked for a chat's pull requests, or one of their steps: an id for the window to answer with. Used once.
+    pub fn expect_pulls(&self) -> (String, tokio::sync::oneshot::Receiver<Result<String, String>>) {
+        self.expect("p-")
+    }
+
+    /// The window's answer about pull requests: the list (as JSON) or what a step did, or why not. False for an id nobody waits for.
+    pub fn pulls_done(&self, id: &str, result: Result<String, String>) -> bool {
+        id.starts_with("p-") && self.answer(id, result)
     }
 
     fn answer(&self, id: &str, result: Result<String, String>) -> bool {

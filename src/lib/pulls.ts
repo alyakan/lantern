@@ -307,3 +307,107 @@ export function pullMessage(act: PullAct, target: PullTarget): string {
   const which = act.branches.length === 1 ? ` (${act.branches[0]})` : act.branches.length ? ` (${act.branches.join(", ")})` : "";
   return `${act.text}\n\nWork on the branch${act.branches.length > 1 ? "es" : ""}${which} in a git worktree of your own, and leave the branch and files of this checkout as they are.`;
 }
+
+/** Why there is no list to show (gh missing or logged out, not on GitHub, GitHub didn't answer); null when there is one. */
+export function pullsEmpty(data: ProjectPulls): string | null {
+  if (data.gh === "missing") return "Lantern reads pull requests with the GitHub CLI (gh), which isn't installed.";
+  if (data.gh === "logged_out") return "Lantern reads pull requests with the GitHub CLI (gh), which isn't logged in. Run gh auth login.";
+  if (data.gh === "not_github") return data.error ?? "This project's origin isn't on GitHub.";
+  if (data.gh === "failed") return `GitHub couldn't be asked: ${data.error ?? "gh failed"}.`;
+  if (!data.viewer) return "GitHub didn't say who you are, so none of these pull requests can be told to be yours.";
+  return null;
+}
+
+// MARK: - For a phone
+
+/** What a phone is sent (protocol.rs RemotePulls): the list laid out here, so the phone draws it and sends back only a step's key. */
+export interface PhonePulls {
+  github: string | null;
+  empty: string | null;
+  sections: { title: string; folded: boolean; rows: PhonePullRow[] }[];
+}
+
+export interface PhonePullStep {
+  key: string;
+  label: string;
+}
+
+export interface PhonePullRow {
+  key: string;
+  title: string;
+  name: string | null;
+  url: string | null;
+  meta: string[];
+  word: string;
+  tone: PullTone;
+  comments: number;
+  step: PhonePullStep | null;
+  headline: { ready: boolean; text: string } | null;
+  steps: PhonePullStep[];
+  rungs: { number: number; title: string; url: string | null; branch: string; word: string; tone: PullTone; waiting: string | null }[];
+  base: string | null;
+}
+
+/** The key a phone sends back for a step: the row, the step's kind and the pull requests it is for. */
+export const actKey = (row: Row, act: PullAct) => `${row.key}|${act.kind}|${act.numbers.join(",")}`;
+
+const ghUrl = (url: string) => (url.startsWith("https://github.com/") ? url : null);
+
+function phoneRow(row: Row, now: number, names: Record<string, string>, review: boolean): PhonePullRow {
+  const step = (act: PullAct): PhonePullStep => ({ key: actKey(row, act), label: act.button });
+  if (row.kind === "pull") {
+    const p = row.pull;
+    const meta = [`#${p.number}`, ...(review ? [`by @${p.author}`] : []), ...(p.updated_at ? [`updated ${updatedAgo(p.updated_at, now)}`] : [])];
+    return { key: row.key, title: p.title, name: null, url: ghUrl(p.url), meta, word: row.state.word, tone: row.state.tone, comments: p.comments, step: row.state.act ? step(row.state.act) : null, headline: null, steps: [], rungs: [], base: null };
+  }
+  const first = row.pulls[0].pull.number;
+  const last = row.pulls[row.pulls.length - 1].pull.number;
+  const meta = [`#${first} → #${last}`, `Stack of ${row.pulls.length}`, ...(row.updated ? [`updated ${updatedAgo(row.updated, now)}`] : [])];
+  const rungs = [...row.pulls].reverse().map(({ pull, state }) => ({
+    number: pull.number,
+    title: pull.title,
+    url: ghUrl(pull.url),
+    branch: pull.branch,
+    word: state.word,
+    tone: state.tone,
+    waiting: pull.threads_waiting > 0 && state.act?.kind !== "threads" ? `${plural(pull.threads_waiting, "thread")} waiting on you` : null,
+  }));
+  return {
+    key: row.key,
+    title: row.title,
+    name: names[row.title] ?? null,
+    url: null,
+    meta,
+    word: row.state.word,
+    tone: row.state.tone,
+    comments: row.pulls.reduce((n, m) => n + m.pull.comments, 0),
+    step: row.acts[0] ? step(row.acts[0]) : null,
+    headline: row.headline,
+    steps: row.acts.map(step),
+    rungs,
+    base: row.pulls[0].pull.base,
+  };
+}
+
+/** The project's pull requests laid out for a phone, from the same board the Mac's tab draws. */
+export function phonePulls(data: ProjectPulls, now: number, names: Record<string, string> = {}): PhonePulls {
+  const empty = pullsEmpty(data);
+  if (empty) return { github: data.github, empty, sections: [] };
+  const b = board(data, now);
+  const sections: PhonePulls["sections"] = [];
+  if (b.mine.length) sections.push({ title: "Yours", folded: false, rows: b.mine.map((r) => phoneRow(r, now, names, false)) });
+  if (b.quiet.length) sections.push({ title: "Quiet for over a month", folded: true, rows: b.quiet.map((r) => phoneRow(r, now, names, false)) });
+  if (b.reviews.length) sections.push({ title: "Review requested", folded: false, rows: b.reviews.map((r) => phoneRow(r, now, names, true)) });
+  return { github: data.github, empty: null, sections };
+}
+
+/** The step a phone's key names, on the board as it is now; null when it is gone (done, moved on, or never there). */
+export function actFor(data: ProjectPulls, now: number, key: string): PullAct | null {
+  const b = board(data, now);
+  for (const row of [...b.mine, ...b.quiet, ...b.reviews]) {
+    const acts = row.kind === "stack" ? row.acts : row.state.act ? [row.state.act] : [];
+    const found = acts.find((a) => actKey(row, a) === key);
+    if (found) return found;
+  }
+  return null;
+}

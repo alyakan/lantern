@@ -104,7 +104,7 @@ import { deskInbox } from "./lib/deskBoard";
 import { useDeskStatus } from "./lib/deskStatus";
 import { loadTeams, saveTeams, teamOfRepo, useLinearWork, type TeamChoice } from "./lib/linear";
 import { phoneWork } from "./lib/phoneWork";
-import { pullMessage, pullTarget, type PullAct, type PullChat } from "./lib/pulls";
+import { actFor, phonePulls, pullMessage, pullTarget, type PullAct, type PullChat } from "./lib/pulls";
 import { markStepSent, stepMessage, stepSentTo, targetFor, unknownViewer, withLinear, yourWork } from "./lib/yourWork";
 import { anythingWorking } from "./lib/awake";
 import { useRoutines } from "./lib/useRoutines";
@@ -3155,8 +3155,7 @@ export default function App() {
   // The Pull requests tab's buttons: the step goes to a chat working on its branch (an idle one, else queued behind a working
   // one's turn), else to a new chat in this project, which works on the branch in a worktree of its own. Only numbers and branch
   // names GitHub gave go into the message, never a title.
-  const pullAct = (act: PullAct, data: ProjectPulls): string => {
-    const folder = state.folder;
+  const pullAct = (act: PullAct, data: ProjectPulls, folder: string | null = state.folder): string => {
     if (!folder) return "Open a chat in this project first.";
     const list: PullChat[] = Object.entries(chats.slots).flatMap(([slot, s]) => (s.folder ? [{ slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), work: workBySlot[slot] ?? s.folder, state: s.status === "idle" ? ("idle" as const) : s.status === "running" ? ("running" as const) : ("other" as const) }] : []));
     const target = pullTarget(act, data, list, folder);
@@ -3172,6 +3171,28 @@ export default function App() {
     startFresh(folder, false, false, text);
     return "Started a new chat for it.";
   };
+  // A phone's Pull requests (see pulls.ts phonePulls): the chat's project's list laid out here, or a step done as this window's own
+  // button does it. The phone sends only a step's key; the step is found again on the list as it is now, and written here.
+  const pullsRef = useRef<(r: { id: string; slot: string; fresh: boolean; step: string | null }) => void>(() => {});
+  pullsRef.current = (r) => {
+    const fail = (why: string) => void api.remotePullsDone(r.id, null, why).catch(() => {});
+    const folder = chats.slots[r.slot]?.folder;
+    if (!folder) return fail("That chat isn't open on your Mac.");
+    api.projectPulls(folder, r.fresh && !r.step).then(
+      (data) => {
+        const now = Date.now();
+        if (!r.step) return void api.remotePullsDone(r.id, JSON.stringify(phonePulls(data, now, ticketNames)), null).catch(() => {});
+        const act = actFor(data, now, r.step);
+        if (!act) return fail("That step is gone: the pull request moved on since you looked. Look again.");
+        void api.remotePullsDone(r.id, pullAct(act, data, folder), null).catch(() => {});
+      },
+      (e) => fail(String(e)),
+    );
+  };
+  useEffect(() => {
+    const off = api.onRemotePulls((r) => pullsRef.current(r)).catch(() => null);
+    return () => void off.then((f) => f?.());
+  }, []);
   useAction("toggle-sidebar", () => setSidebarHidden(!sidebarHidden), true, sidebarHidden ? "Show Sidebar" : "Hide Sidebar");
   useAction("toggle-compact", () => setSidebarCompact(!sidebarCompact), true, sidebarCompact ? "Expand Sidebar" : "Collapse Sidebar");
   useEffect(() => {

@@ -13,7 +13,13 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// What this Mac says it can do beyond protocol 1 (Welcome's `features`): a phone sends a request only if its name is here,
 /// since a Mac that doesn't know a request ends the connection.
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS];
+
+/// A chat's project's pull requests, as the Mac's Pull requests tab shows them (Request::Pulls, Request::PullStep).
+pub const PHONE_PULLS: &str = "pulls";
+
+/// A chat's project's dashboards, to read what they run and trust them (Request::Dashboards, Request::DashboardTrust).
+pub const PHONE_DASHBOARDS: &str = "dashboards";
 
 /// A team's Lead or agent may be closed from a phone, as the Mac's sidebar closes one (Request::CloseCheck, and Close's `agreed`):
 /// an agent's worktree and branch are removed and its Lead is told; a Lead closes with all its agents. To an older Mac a phone
@@ -692,6 +698,114 @@ pub struct RemoteArtifact {
     pub modified: u64,
     #[ts(type = "number")]
     pub size: u64,
+}
+
+/// A chat's project's pull requests, as the Mac's Pull requests tab lays them out (the window builds it, from the same code): yours,
+/// those quiet for over a month, and the reviews asked of you. `empty` says why there is nothing (gh missing or logged out, not on
+/// GitHub), and is None when there is a list, even an empty one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemotePulls {
+    /// "owner/name" on GitHub.
+    pub github: Option<String>,
+    pub empty: Option<String>,
+    pub sections: Vec<RemotePullSection>,
+}
+
+/// "Yours", "Quiet for over a month" (shown folded) or "Review requested".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemotePullSection {
+    pub title: String,
+    pub folded: bool,
+    pub rows: Vec<RemotePullRow>,
+}
+
+/// One row: a pull request, or a stack of them (`rungs` set) that opens to its pull requests.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemotePullRow {
+    pub key: String,
+    /// The pull request's title, or a stack's ticket.
+    pub title: String,
+    /// A stack's ticket's own title (from Linear), when known.
+    pub name: Option<String>,
+    /// GitHub's page for a pull request (https://github.com/… only); None for a stack.
+    pub url: Option<String>,
+    /// The meta line's parts: "#138", "by @grace", "updated 1h ago".
+    pub meta: Vec<String>,
+    /// Where it stands ("Checks failing", "3 threads waiting on you"), and its tone: "bad", "you", "wait", "ready" or "quiet".
+    pub word: String,
+    pub tone: String,
+    pub comments: u32,
+    /// The step the row's button does, when there is one.
+    pub step: Option<RemotePullStep>,
+    /// A stack's: whether it can merge as one, and what stops it.
+    pub headline: Option<RemotePullHeadline>,
+    /// A stack's steps, shown when it is opened.
+    pub steps: Vec<RemotePullStep>,
+    /// A stack's pull requests, top first, down to the branch it merges into (`base`).
+    pub rungs: Vec<RemotePullRung>,
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemotePullHeadline {
+    pub ready: bool,
+    pub text: String,
+}
+
+/// A button: Request::PullStep sends its `key` back, and the Mac does the step it names, written there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemotePullStep {
+    pub key: String,
+    pub label: String,
+}
+
+/// One pull request in an opened stack.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemotePullRung {
+    pub number: u32,
+    pub title: String,
+    pub url: Option<String>,
+    pub branch: String,
+    pub word: String,
+    pub tone: String,
+    /// "2 threads waiting on you", when that isn't already its word.
+    pub waiting: Option<String>,
+}
+
+/// One of a chat's project's dashboards (`.lantern/dashboards/`), as the phone shows it to be trusted: what each form runs, whole.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemoteDashboard {
+    /// The file's name in `.lantern/dashboards/`.
+    pub file: String,
+    pub title: Option<String>,
+    /// SHA-256 of the bytes read: Request::DashboardTrust sends it back, and the Mac trusts only those bytes.
+    pub hash: String,
+    pub trusted: bool,
+    /// What is wrong with a file that can't be used (then it can't be trusted either).
+    pub problems: Vec<String>,
+    pub commands: Vec<RemoteDashboardCommand>,
+}
+
+/// A command a dashboard runs: a form's button ("action") or what loads a select's options ("options", for `field`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemoteDashboardCommand {
+    /// The form's title, or its id.
+    pub form: String,
+    pub kind: String,
+    pub field: Option<String>,
+    /// The program and its arguments, as written (`~` expanded); `{field}` is that field's value.
+    pub command: Vec<String>,
+    /// Where the program is on the Mac, or why it wasn't found.
+    pub program: Option<String>,
+    pub error: Option<String>,
 }
 
 /// Which changes the phone's Changes pane shows, as the Mac's Changes tab names them: "This chat", "Uncommitted", "This branch".
@@ -1413,6 +1527,22 @@ pub enum Request {
         #[serde(default)]
         project: Option<String>,
     },
+    /// The chat's project's pull requests, as RemotePulls; `fresh` asks GitHub again rather than what the Mac kept (it won't more
+    /// than every 15 seconds). Only sent to a Mac whose Welcome lists "pulls".
+    Pulls {
+        slot: String,
+        #[serde(default)]
+        fresh: bool,
+    },
+    /// Does the step behind a Pull requests button: the phone sends only the `key` it was shown; the Mac looks again and writes the
+    /// message itself (to the chat on that branch, or a new one). A step that is gone since is refused. The answer is what the Mac
+    /// did, as a sentence. Only sent to a Mac whose Welcome lists "pulls".
+    PullStep { slot: String, key: String },
+    /// The chat's project's dashboards, as a list of RemoteDashboard. Only sent to a Mac whose Welcome lists "dashboards".
+    Dashboards { slot: String },
+    /// Trusts the dashboard `file` as the phone showed it: `hash` must be what the file holds now. The phone asks Face ID first.
+    /// Only sent to a Mac whose Welcome lists "dashboards".
+    DashboardTrust { slot: String, file: String, hash: String },
     /// Insights for a stretch of time (crate::insights::Insights): where the usage goes, what got done, how the user works, whether
     /// the savings work. Only sent to a Mac whose Welcome lists "insights".
     Insights { range: crate::insights::InsightsRange },

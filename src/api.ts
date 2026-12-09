@@ -512,6 +512,10 @@ export const api = {
   onRemoteWorkRefresh: (cb: () => void): Promise<UnlistenFn> => listen("remote-work-refresh", () => cb()),
   /** The window's answer to a phone's step: "sent" to a chat or "started" one (and where), or why it didn't. */
   remoteWorkStepDone: (id: string, kind: "sent" | "started" | null, to: string | null, error: string | null) => invoke<void>("remote_work_step_done", { id, kind, to, error }),
+  /** A paired phone opened a chat's Pull requests (`step` null) or tapped one of its buttons (`step`: the key it was shown). */
+  onRemotePulls: (cb: (r: { id: string; slot: string; fresh: boolean; step: string | null }) => void): Promise<UnlistenFn> => listen<{ id: string; slot: string; fresh: boolean; step: string | null }>("remote-pulls", (e) => cb(e.payload)),
+  /** The window's answer to a phone's Pull requests: the list as JSON, or what a step did; or why not. */
+  remotePullsDone: (id: string, said: string | null, error: string | null) => invoke<void>("remote_pulls_done", { id, said, error }),
   /** The sidebar's One project (null: every project), for the phones that follow it. */
   remoteWindowSingle: (single: WindowSingle | null) => invoke<void>("remote_window_single", { single }),
   /** A phone connected or went: ask remoteSettings who is connected now. */

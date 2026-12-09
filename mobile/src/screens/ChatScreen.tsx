@@ -36,7 +36,9 @@ import { keepOffset, keepPage, placeOf } from "../view/stepPlace";
 import { changedFiles } from "../view/changes";
 import { ChangesPane } from "./ChangesPane";
 import { ArtifactsPane } from "./ArtifactsPane";
-import { ChangesIcon, PanelMenu, type Panel } from "./PanelMenu";
+import { ChangesIcon, PanelMenu, usePanelCan, type Panel } from "./PanelMenu";
+import { PullsPane } from "./PullsPane";
+import { DashboardsPane } from "./DashboardsPane";
 import { keepPanel, panelOf } from "../view/panelChoice";
 import { ReviewFilePage } from "./ReviewPage";
 import { ReviewFramePage } from "./ReviewFrame";
@@ -222,6 +224,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
   // What the sheet shows: the chat's changes, (a Mac that lists "artifacts") the artifacts of its folder, or (one that lists
   // "todos") its project's to-do list.
   const canArtifacts = useMacCan("artifacts");
+  const panelCan = usePanelCan();
   // Each chat's own: the one picked in it the last time, which the Changes button opens on.
   const [panel, setShownPanel] = useState<Panel>(() => panelOf(slot));
   const setPanel = (p: Panel) => {
@@ -1112,6 +1115,10 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
           <ArtifactsPane slot={slot} inSheet hideLabel="Close" title={<PanelMenu value="artifacts" artifacts todos={canTodos} onPick={setPanel} />} onHide={() => setChangesOpen(false)} />
         ) : panel === "todos" && canTodos ? (
           <TodosPane projectName={chat?.project ?? null} inSheet hideLabel="Close" title={<PanelMenu value="todos" artifacts={canArtifacts} todos onPick={setPanel} />} onHide={() => setChangesOpen(false)} />
+        ) : panel === "pulls" && panelCan("pulls") ? (
+          <PullsPane slot={slot} inSheet hideLabel="Close" title={<PanelMenu value="pulls" artifacts={canArtifacts} todos={canTodos} onPick={setPanel} />} onHide={() => setChangesOpen(false)} />
+        ) : panel === "dashboards" && panelCan("dashboards") ? (
+          <DashboardsPane slot={slot} inSheet hideLabel="Close" title={<PanelMenu value="dashboards" artifacts={canArtifacts} todos={canTodos} onPick={setPanel} />} onHide={() => setChangesOpen(false)} />
         ) : (
           <ChangesPane slot={slot} inSheet hideLabel="Close" title={<PanelMenu value="changes" artifacts={canArtifacts} todos={canTodos} onPick={setPanel} />} onHide={() => setChangesOpen(false)} />
         )}

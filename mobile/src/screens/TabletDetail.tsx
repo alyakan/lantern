@@ -15,7 +15,9 @@ import { ArtifactsPane } from "./ArtifactsPane";
 import { TodosPane } from "./TodosPane";
 import { ChangesDock, type DockMode } from "./ChangesDock";
 import { ChangesPane } from "./ChangesPane";
-import { PanelMenu, type Panel } from "./PanelMenu";
+import { PanelMenu, usePanelCan, type Panel } from "./PanelMenu";
+import { PullsPane } from "./PullsPane";
+import { DashboardsPane } from "./DashboardsPane";
 import { keepPanel, panelOf } from "../view/panelChoice";
 import { ChatScreen } from "./ChatScreen";
 import { DecideScreen } from "./DecideScreen";
@@ -85,7 +87,8 @@ export function TabletDetail({ slot, starting = null, startedAs, decide, layout,
     keepPanel(slot, p);
     setPicked({ slot, panel: p });
   };
-  const showing: Panel = panel === "artifacts" && canArtifacts ? "artifacts" : panel === "todos" && canTodos ? "todos" : "changes";
+  const panelCan = usePanelCan();
+  const showing: Panel = panelCan(panel) ? panel : "changes";
   // The pane stays once it was asked for (artifacts or to-dos picked, a file link tapped, its button), even on Changes with
   // nothing changed in the chat: the menu and the other views are in it.
   const [kept, setKept] = useState(false);
@@ -240,8 +243,12 @@ export function TabletDetail({ slot, starting = null, startedAs, decide, layout,
                   <ArtifactsPane key={slot} slot={slot} onHide={() => toggleChanges(false)} title={<PanelMenu value="artifacts" artifacts todos={canTodos} onPick={pick} />} float={{ floating, onToggle: toggleFloat }} />
                 ) : showing === "todos" ? (
                   <TodosPane key={slot} projectName={project} onHide={() => toggleChanges(false)} title={<PanelMenu value="todos" artifacts={canArtifacts} todos onPick={pick} />} float={{ floating, onToggle: toggleFloat }} />
+                ) : showing === "pulls" ? (
+                  <PullsPane key={slot} slot={slot} onHide={() => toggleChanges(false)} title={<PanelMenu value="pulls" artifacts={canArtifacts} todos={canTodos} onPick={pick} />} float={{ floating, onToggle: toggleFloat }} />
+                ) : showing === "dashboards" ? (
+                  <DashboardsPane key={slot} slot={slot} onHide={() => toggleChanges(false)} title={<PanelMenu value="dashboards" artifacts={canArtifacts} todos={canTodos} onPick={pick} />} float={{ floating, onToggle: toggleFloat }} />
                 ) : (
-                  <ChangesPane key={slot} slot={slot} focus={focus} onHide={() => toggleChanges(false)} title={canArtifacts || canTodos ? <PanelMenu value="changes" artifacts={canArtifacts} todos={canTodos} onPick={pick} /> : undefined} float={{ floating, onToggle: toggleFloat }} />
+                  <ChangesPane key={slot} slot={slot} focus={focus} onHide={() => toggleChanges(false)} title={canArtifacts || canTodos || panelCan("pulls") || panelCan("dashboards") ? <PanelMenu value="changes" artifacts={canArtifacts} todos={canTodos} onPick={pick} /> : undefined} float={{ floating, onToggle: toggleFloat }} />
                 )}
               </View>
             </CrossFade>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { View } from "react-native";
+import { useMacCan } from "../shell/useControls";
 import { Txt } from "../ui/components";
 import { Chevron } from "../ui/Chevron";
 import { PressScale } from "../ui/motion";
@@ -7,15 +8,23 @@ import { radius, shadow, useColors } from "../ui/theme";
 
 /**
  * What the chat's sheet beside it can show: what it changed, the artifacts of its folder (a Mac that lists "artifacts"), and its
- * project's to-do list (a Mac that lists "todos").
+ * project's to-do list (a Mac that lists "todos"), its pull requests ("pulls") and its dashboards ("dashboards").
  */
-export type Panel = "changes" | "artifacts" | "todos";
+export type Panel = "changes" | "artifacts" | "todos" | "pulls" | "dashboards";
 
 const PANELS: { value: Panel; label: string }[] = [
   { value: "changes", label: "Changes" },
   { value: "artifacts", label: "Artifacts" },
   { value: "todos", label: "To-dos" },
+  { value: "pulls", label: "Pull requests" },
+  { value: "dashboards", label: "Dashboards" },
 ];
+
+/** Whether the connected Mac can show a panel: Changes always. */
+export function usePanelCan(): (p: Panel) => boolean {
+  const can = { artifacts: useMacCan("artifacts"), todos: useMacCan("todos"), pulls: useMacCan("pulls"), dashboards: useMacCan("dashboards") };
+  return (p) => p === "changes" || can[p];
+}
 
 /** The title bar's icon for the sheet: a page with a line added and a line taken out. */
 export function ChangesIcon({ color }: { color: string }) {
@@ -36,8 +45,11 @@ export function ChangesIcon({ color }: { color: string }) {
 export function PanelMenu({ value, onPick, artifacts = false, todos = false }: { value: Panel; onPick?: (p: Panel) => void; /** Whether the Mac can show artifacts, and to-dos: a menu offers only what it can. */ artifacts?: boolean; todos?: boolean }) {
   const colors = useColors();
   const [open, setOpen] = useState(false);
+  const pulls = useMacCan("pulls");
+  const dashboards = useMacCan("dashboards");
   const label = PANELS.find((p) => p.value === value)?.label ?? value;
-  const panels = PANELS.filter((p) => (artifacts || p.value !== "artifacts") && (todos || p.value !== "todos"));
+  const offered: Record<Panel, boolean> = { changes: true, artifacts, todos, pulls, dashboards };
+  const panels = PANELS.filter((p) => offered[p.value] || p.value === value);
   return (
     <View style={{ alignSelf: "flex-start", zIndex: 2 }}>
       <PressScale accessibilityRole="button" accessibilityLabel={`Showing ${label}`} accessibilityHint="Choose what this sheet shows" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} haptic="select" scaleTo={0.97} hitSlop={8} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

@@ -100,9 +100,13 @@ const TEAM_ON_MAC: &str = "A team is started on your Mac.";
 const NO_STORAGE: &str = "This Mac can't show its storage.";
 const NO_TODOS: &str = "This Mac has no to-do lists.";
 const NO_ARTIFACTS: &str = "This Mac can't show artifacts.";
+const NO_PULLS: &str = "This Mac can't show pull requests. Update Lantern on it.";
+const NO_DASHBOARDS: &str = "This Mac can't show dashboards. Update Lantern on it.";
 const NO_SCOPES: &str = "This Mac can't show uncommitted or branch changes.";
 /// The longest an artifact's name may be, as the phone asks for it.
 const ARTIFACT_NAME_MAX: usize = 300;
+/// The longest Pull requests step key a phone may send back (the window makes them: a row and a step, with numbers).
+const PULL_KEY_MAX: usize = 300;
 
 /// The most ids a phone may name in one clear: a little over what it is ever shown.
 const STORAGE_IDS_MAX: usize = 80;
@@ -261,6 +265,22 @@ pub trait Host: Send + Sync + 'static {
     /// The Desk's own answer to `question`, from these past chats (see desk.rs `answer`). A host that can't ask says so.
     fn desk_answer(&self, _question: String, _chats: Vec<crate::desk::PastChat>) -> BoxFut<Result<String, String>> {
         Box::pin(async { Err("This Mac can't answer that.".to_string()) })
+    }
+    /// The chat's project's pull requests, laid out by the window as its Pull requests tab (see pulls.ts `phonePulls`).
+    fn pulls(&self, _slot: String, _fresh: bool) -> BoxFut<Result<protocol::RemotePulls, String>> {
+        Box::pin(async { Err(NO_PULLS.to_string()) })
+    }
+    /// Does the Pull requests step `key` for the chat's project, as its button on the Mac does; says what it did.
+    fn pull_step(&self, _slot: String, _key: String) -> BoxFut<Result<String, String>> {
+        Box::pin(async { Err(NO_PULLS.to_string()) })
+    }
+    /// The chat's project's dashboards, with what each runs and whether it is trusted (see dashboard.rs).
+    fn dashboards(&self, _slot: String) -> BoxFut<Result<Vec<protocol::RemoteDashboard>, String>> {
+        Box::pin(async { Err(NO_DASHBOARDS.to_string()) })
+    }
+    /// Trusts the chat's project's dashboard `file`, only if it still holds the bytes `hash` names.
+    fn dashboard_trust(&self, _slot: String, _file: String, _hash: String) -> BoxFut<Result<(), String>> {
+        Box::pin(async { Err(NO_DASHBOARDS.to_string()) })
     }
     /// The artifacts in the chat's folder, newest first (see artifacts.rs). A host with none says so.
     fn artifacts(&self, _slot: String) -> BoxFut<Result<Vec<protocol::RemoteArtifact>, String>> {
@@ -710,6 +730,42 @@ impl Gateway {
         serde_json::to_value(protocol::RemoteWorkStep { kind, to: to.chars().take(120).collect() }).map_err(|e| e.to_string())
     }
 
+    /// The chat's project's pull requests (Request::Pulls), as the Mac's window lays them out.
+    async fn pulls(&self, slot: String, fresh: bool) -> Result<serde_json::Value, String> {
+        self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+        let pulls = self.host.pulls(slot, fresh).await?;
+        serde_json::to_value(pulls).map_err(|e| e.to_string())
+    }
+
+    /// Does a Pull requests step (Request::PullStep). The phone sends only the key it was shown; the window looks again and writes
+    /// the message itself, so nothing the phone says goes into a chat.
+    async fn pull_step(&self, slot: String, key: String) -> Result<serde_json::Value, String> {
+        self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+        if key.is_empty() || key.len() > PULL_KEY_MAX || key.chars().any(char::is_control) {
+            return Err("That isn't a step your Mac showed.".into());
+        }
+        let said = self.host.pull_step(slot, key).await?;
+        Ok(serde_json::Value::String(said.chars().take(200).collect()))
+    }
+
+    /// The chat's project's dashboards (Request::Dashboards).
+    async fn dashboards(&self, slot: String) -> Result<serde_json::Value, String> {
+        self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+        let list = self.host.dashboards(slot).await?;
+        serde_json::to_value(list).map_err(|e| e.to_string())
+    }
+
+    /// Trusts a dashboard as the phone showed it (Request::DashboardTrust): the file must be a dashboard's name, and the Mac trusts
+    /// only the bytes `hash` names, which it checks against the file as it is now. The phone has asked Face ID.
+    async fn dashboard_trust(&self, slot: String, file: String, hash: String) -> Result<serde_json::Value, String> {
+        self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+        let name_ok = file.ends_with(".json") && !file.starts_with('.') && file.len() <= 200 && !file.contains(['/', '\\']) && !file.chars().any(char::is_control);
+        if !name_ok || hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err("That isn't a dashboard your Mac showed.".into());
+        }
+        self.host.dashboard_trust(slot, file, hash).await.map(|()| serde_json::Value::Null)
+    }
+
     /// Runs or declines web Claude's card `id` (Request::WebRun). Only a card that waits now. The project the phone picked is checked
     /// by the Mac against its own.
     async fn web_run(&self, id: String, run: bool, project: Option<String>) -> Result<serde_json::Value, String> {
@@ -1145,7 +1201,7 @@ impl<'a> Session<'a> {
                     let msg: ClientMessage = serde_json::from_slice(&plain).map_err(|e| e.to_string())?;
                     let ClientMessage::Request { id, request } = msg else { continue };
                     match request {
-                        Request::Suggest { .. } | Request::Cruise { .. } | Request::Insights { .. } | Request::ReviewDiff { .. } | Request::DeskRoute { .. } | Request::DeskTalk { .. } | Request::DeskReply { .. } | Request::WorkStep { .. } if slow.len() >= SLOW_AT_ONCE => {
+                        Request::Suggest { .. } | Request::Cruise { .. } | Request::Insights { .. } | Request::ReviewDiff { .. } | Request::DeskRoute { .. } | Request::DeskTalk { .. } | Request::DeskReply { .. } | Request::WorkStep { .. } | Request::Pulls { .. } | Request::PullStep { .. } | Request::Dashboards { .. } if slow.len() >= SLOW_AT_ONCE => {
                             respond(link, channel, id, Err("That is one thing at a time: wait for the others to finish first.".into()))?;
                         }
                         Request::Suggest { refresh } => slow.push(Box::pin(async move { (id, gw.suggest(refresh).await) })),
@@ -1161,6 +1217,9 @@ impl<'a> Session<'a> {
                             slow.push(Box::pin(async move { (id, host.insights(range).await.and_then(|i| serde_json::to_value(i).map_err(|e| e.to_string()))) }));
                         }
                         Request::WorkStep { key, sig } => slow.push(Box::pin(async move { (id, gw.work_step(key, sig).await) })),
+                        Request::Pulls { slot, fresh } => slow.push(Box::pin(async move { (id, gw.pulls(slot, fresh).await) })),
+                        Request::PullStep { slot, key } => slow.push(Box::pin(async move { (id, gw.pull_step(slot, key).await) })),
+                        Request::Dashboards { slot } => slow.push(Box::pin(async move { (id, gw.dashboards(slot).await) })),
                         // Like starting a chat: never refused for the others in flight.
                         Request::WebRun { id: card, run, project } => slow.push(Box::pin(async move { (id, gw.web_run(card, run, project).await) })),
                         // Never refused for the others in flight (suggestions, Insights…): starting a chat is what the person is
@@ -1669,6 +1728,10 @@ impl<'a> Session<'a> {
             Request::Desk => Ok(json(&self.gw.hub.desk.phone().0)),
             Request::Work => Ok(json(&self.gw.hub.work.phone().0)),
             Request::WorkStep { key, sig } => self.gw.work_step(key, sig).await,
+            Request::Pulls { slot, fresh } => self.gw.pulls(slot, fresh).await,
+            Request::PullStep { slot, key } => self.gw.pull_step(slot, key).await,
+            Request::Dashboards { slot } => self.gw.dashboards(slot).await,
+            Request::DashboardTrust { slot, file, hash } => self.gw.dashboard_trust(slot, file, hash).await,
             Request::WorkRefresh => host.work_refresh().map(|()| serde_json::Value::Null),
             Request::WebCards => Ok(json(&self.gw.hub.web.phone().0)),
             // Done beside the loop (see run); here only for completeness.
@@ -2049,6 +2112,15 @@ pub(crate) mod tests {
                 // The review leaves /p/a.rs alone: headers and no hunk, as phone_diff gives a file with no change.
                 Ok(if path == "/p/a.rs" { "--- /p/a.rs\n+++ /p/a.rs\n".into() } else { format!("@@ review {path} pr={:?} base={:?}", target.pr, target.base) })
             })
+        }
+        fn pulls(&self, slot: String, fresh: bool) -> BoxFut<Result<protocol::RemotePulls, String>> {
+            Box::pin(async move { Ok(protocol::RemotePulls { github: Some(format!("o/{slot}")), empty: fresh.then(|| "fresh".to_string()), sections: vec![] }) })
+        }
+        fn pull_step(&self, _slot: String, key: String) -> BoxFut<Result<String, String>> {
+            Box::pin(async move { Ok(format!("did {key}")) })
+        }
+        fn dashboard_trust(&self, _slot: String, file: String, _hash: String) -> BoxFut<Result<(), String>> {
+            Box::pin(async move { if file == "ops.json" { Ok(()) } else { Err("That dashboard is gone.".into()) } })
         }
         fn artifacts(&self, slot: String) -> BoxFut<Result<Vec<protocol::RemoteArtifact>, String>> {
             Box::pin(async move { Ok(vec![protocol::RemoteArtifact { name: format!("{slot}/map.html"), kind: "html".into(), modified: 7, size: 12 }]) })
@@ -2616,6 +2688,35 @@ pub(crate) mod tests {
             assert!(p.ask(Request::ArtifactRead { slot: "z".into(), name: bad.into() }).await.1.is_some(), "{bad:?}");
         }
         assert!(protocol::FEATURES.contains(&"artifacts"));
+    }
+
+    #[tokio::test]
+    async fn a_phone_reads_a_chats_pull_requests_and_sends_back_only_a_steps_key() {
+        let r = rig();
+        r.hub.asleep("z", "/p", Some("Review".into()), Some("s".into()));
+        let (_, mut p) = paired(&r).await;
+        assert_eq!(p.ask(Request::Pulls { slot: "z".into(), fresh: false }).await.0, Some(json!({"github": "o/z", "empty": null, "sections": []})));
+        assert_eq!(p.ask(Request::PullStep { slot: "z".into(), key: "pull:9|checks|9".into() }).await.0, Some(json!("did pull:9|checks|9")));
+        assert!(p.ask(Request::Pulls { slot: "unknown".into(), fresh: false }).await.1.is_some());
+        for bad in ["", "a\nb", &"x".repeat(PULL_KEY_MAX + 1)] {
+            assert!(p.ask(Request::PullStep { slot: "z".into(), key: bad.to_string() }).await.1.is_some(), "{bad:?}");
+        }
+        assert!(protocol::FEATURES.contains(&protocol::PHONE_PULLS));
+    }
+
+    #[tokio::test]
+    async fn a_phone_trusts_a_dashboard_only_by_a_plain_file_name_and_a_whole_hash() {
+        let r = rig();
+        r.hub.asleep("z", "/p", Some("Ops".into()), Some("s".into()));
+        let (_, mut p) = paired(&r).await;
+        let hash = "a".repeat(64);
+        let trust = |file: &str, hash: &str| Request::DashboardTrust { slot: "z".into(), file: file.into(), hash: hash.into() };
+        assert_eq!(p.ask(trust("ops.json", &hash)).await.1, None);
+        for (file, h) in [("../ops.json", hash.as_str()), ("a/ops.json", hash.as_str()), (".ops.json", hash.as_str()), ("ops.txt", hash.as_str()), ("ops.json", "abc"), ("ops.json", &"g".repeat(64))] {
+            assert!(p.ask(trust(file, h)).await.1.is_some(), "{file} {h}");
+        }
+        assert!(p.ask(Request::DashboardTrust { slot: "unknown".into(), file: "ops.json".into(), hash: hash.clone() }).await.1.is_some());
+        assert!(protocol::FEATURES.contains(&protocol::PHONE_DASHBOARDS));
     }
 
     #[test]

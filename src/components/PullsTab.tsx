@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { board, updatedAgo, type PullAct, type PullRow, type PullState, type Row, type StackRow } from "../lib/pulls";
+import { board, pullsEmpty, updatedAgo, type PullAct, type PullRow, type PullState, type Row, type StackRow } from "../lib/pulls";
 import type { PullsView } from "../lib/useProjectPulls";
 import type { ProjectPulls, PullInfo } from "../types";
 import { ExternalLink } from "./ExternalLink";
@@ -14,16 +14,6 @@ interface Props {
   names?: Record<string, string>;
   /** For tests: the time now. */
   now?: number;
-}
-
-/** Why there is nothing to list. */
-function emptyLine(data: ProjectPulls): string | null {
-  if (data.gh === "missing") return "Lantern reads pull requests with the GitHub CLI (gh), which isn't installed.";
-  if (data.gh === "logged_out") return "Lantern reads pull requests with the GitHub CLI (gh), which isn't logged in. Run gh auth login.";
-  if (data.gh === "not_github") return data.error ?? "This project's origin isn't on GitHub.";
-  if (data.gh === "failed") return `GitHub couldn't be asked: ${data.error ?? "gh failed"}.`;
-  if (!data.viewer) return "GitHub didn't say who you are, so none of these pull requests can be told to be yours.";
-  return null;
 }
 
 /** A row's status word, in its tone's colour (only blocked and yours to act on are coloured). */
@@ -177,7 +167,7 @@ export function PullsTab({ view, onAct, names, now = Date.now() }: Props) {
   const [said, setSaid] = useState<string | null>(null);
   const { data } = view;
   if (!data) return <TabEmpty title="Pull requests">{view.loading ? "Asking GitHub…" : "This project's pull requests show here."}</TabEmpty>;
-  const empty = emptyLine(data);
+  const empty = pullsEmpty(data);
   if (empty) return <TabEmpty title="Pull requests">{empty}</TabEmpty>;
   const b = board(data, now);
   const act = onAct ? (a: PullAct) => setSaid(onAct(a, data)) : undefined;

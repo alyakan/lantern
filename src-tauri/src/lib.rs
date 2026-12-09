@@ -1166,6 +1166,51 @@ impl remote::gateway::Host for RemoteHost {
         })
     }
 
+    fn pulls(&self, slot: String, fresh: bool) -> remote::gateway::BoxFut<Result<remote::protocol::RemotePulls, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let said = ask_window_pulls(&app, slot, fresh, None).await?;
+            serde_json::from_str(&said).map_err(|_| "Lantern sent a list this Mac couldn't read.".to_string())
+        })
+    }
+
+    fn pull_step(&self, slot: String, key: String) -> remote::gateway::BoxFut<Result<String, String>> {
+        let app = self.app.clone();
+        Box::pin(async move { ask_window_pulls(&app, slot, false, Some(key)).await })
+    }
+
+    fn dashboards(&self, slot: String) -> remote::gateway::BoxFut<Result<Vec<remote::protocol::RemoteDashboard>, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let state = app.state::<AppState>();
+            let folder = state.slots.get(&slot)?.folder()?;
+            let path_env = login_path(&state).await;
+            let runner = state.dashboards.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let root = std::path::Path::new(&folder);
+                let trusted = runner.state(&permission::rules::folder_key(root)).trusted;
+                Ok(dashboard::load(root).into_iter().map(|d| phone_dashboard(&d, root, path_env.as_deref(), &trusted)).collect())
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        })
+    }
+
+    fn dashboard_trust(&self, slot: String, file: String, hash: String) -> remote::gateway::BoxFut<Result<(), String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let state = app.state::<AppState>();
+            let folder = state.slots.get(&slot)?.folder()?;
+            let runner = state.dashboards.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let root = std::path::Path::new(&folder);
+                runner.trust(&permission::rules::folder_key(root), root, &file, &hash)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        })
+    }
+
     fn artifacts(&self, slot: String) -> remote::gateway::BoxFut<Result<Vec<remote::protocol::RemoteArtifact>, String>> {
         let app = self.app.clone();
         Box::pin(async move {
@@ -3989,6 +4034,54 @@ async fn request_work_step(app: &AppHandle, key: String, sig: String) -> Result<
     }
 }
 
+/// A dashboard as a phone reads it before trusting it: each command whole, where its program is, and any problems.
+fn phone_dashboard(d: &dashboard::Dashboard, root: &std::path::Path, path_env: Option<&str>, trusted: &[String]) -> remote::protocol::RemoteDashboard {
+    let commands = dashboard_run::commands(d, root, path_env)
+        .into_iter()
+        .map(|c| remote::protocol::RemoteDashboardCommand { form: c.title.clone().unwrap_or_else(|| c.form.clone()), kind: c.kind.to_string(), field: c.field, command: c.command, program: c.program, error: c.error })
+        .collect();
+    remote::protocol::RemoteDashboard {
+        file: d.file.clone(),
+        title: d.spec.as_ref().map(|s| s.title.clone()),
+        hash: d.hash.clone(),
+        trusted: d.spec.is_some() && trusted.contains(&d.hash),
+        problems: d.issues.iter().take(10).map(|i| if i.path.is_empty() { i.message.clone() } else { format!("{}: {}", i.path, i.message) }).collect(),
+        commands,
+    }
+}
+
+/// A phone asked for a chat's pull requests (`step` None) or one of their steps: the window is asked, since it lays the list out
+/// and knows which chat is on which branch. Its answer is the list as JSON, or what the step did.
+async fn ask_window_pulls(app: &AppHandle, slot: String, fresh: bool, step: Option<String>) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let (id, answer) = state.remote.expect_pulls();
+    if let Err(e) = app.emit("remote-pulls", &remote::PullsRequest { id: id.clone(), slot, fresh, step: step.clone() }) {
+        state.remote.forget_new_chat(&id);
+        return Err(e.to_string());
+    }
+    match tokio::time::timeout(PULLS_WAIT, answer).await {
+        Ok(Ok(result)) => result,
+        _ => {
+            state.remote.forget_new_chat(&id);
+            Err(if step.is_some() { "Lantern didn't answer in time. The step may still have been sent: look in your chats before trying again." } else { "Lantern didn't answer in time. Try again." }.into())
+        }
+    }
+}
+
+/// How long a phone waits for the window to lay out pull requests (it may ask GitHub first).
+const PULLS_WAIT: std::time::Duration = std::time::Duration::from_secs(40);
+
+/// The window's answer to `remote-pulls`: the list as JSON, what a step did, or why not.
+#[tauri::command]
+fn remote_pulls_done(state: State<'_, AppState>, id: String, said: Option<String>, error: Option<String>) {
+    let result = match (said, error) {
+        (Some(said), None) if said.len() <= 2_000_000 => Ok(said),
+        (_, Some(e)) => Err(e.chars().take(300).collect()),
+        _ => Err("Lantern didn't answer that.".to_string()),
+    };
+    state.remote.pulls_done(&id, result);
+}
+
 /// The window's answer to `remote-work-step`: what it did, or why not.
 #[tauri::command]
 fn remote_work_step_done(state: State<'_, AppState>, id: String, kind: Option<String>, to: Option<String>, error: Option<String>) {
@@ -5043,6 +5136,7 @@ pub fn run() {
             todos_edit,
             dashboards_state,
             dashboard_trust,
+            remote_pulls_done,
             dashboard_commands,
             dashboard_options,
             dashboard_load_options,

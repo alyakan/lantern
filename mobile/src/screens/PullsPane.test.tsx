@@ -1,0 +1,105 @@
+import "@shopify/flash-list/jestSetup";
+import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { Linking } from "react-native";
+import type { RemotePullRow } from "../protocol/generated/RemotePullRow";
+import type { RemotePulls } from "../protocol/generated/RemotePulls";
+import { attachSession } from "../test/fakeSession";
+import { chat, makeController, renderWith } from "../test/render";
+import { PullsPane } from "./PullsPane";
+
+const row = (over: Partial<RemotePullRow>): RemotePullRow => ({ key: "pull:9", title: "Lonely", name: null, url: "https://github.com/o/r/pull/9", meta: ["#9", "updated 1h ago"], word: "Checks failing", tone: "bad", comments: 0, step: null, headline: null, steps: [], rungs: [], base: null, ...over });
+
+const BOARD: RemotePulls = {
+  github: "o/r",
+  empty: null,
+  sections: [
+    {
+      title: "Yours",
+      folded: false,
+      rows: [
+        row({
+          key: "stack:1",
+          title: "LUM-1",
+          name: "Number limits",
+          url: null,
+          meta: ["#1 → #2", "Stack of 2"],
+          word: "Needs rebase",
+          headline: { ready: false, text: "Not ready to merge as a stack · 2 of 2 not ready" },
+          steps: [{ key: "stack:1|rebase|1,2", label: "Rebase stack" }],
+          rungs: [
+            { number: 2, title: "Messages", url: "https://github.com/o/r/pull/2", branch: "feat/2", word: "Needs rebase", tone: "bad", waiting: null },
+            { number: 1, title: "Rules", url: "https://github.com/o/r/pull/1", branch: "feat/1", word: "Waiting for review", tone: "wait", waiting: "2 threads waiting on you" },
+          ],
+          base: "main",
+        }),
+        row({ step: { key: "pull:9|checks|9", label: "Fix checks" }, comments: 3 }),
+      ],
+    },
+    { title: "Quiet for over a month", folded: true, rows: [row({ key: "pull:4", title: "Old one", word: "Draft", tone: "quiet" })] },
+  ],
+};
+
+async function pane(answers: Parameters<typeof attachSession>[1] = {}) {
+  const { controller } = makeController();
+  const session = attachSession(controller, { pulls: BOARD, pull_step: "Sent to “Fix checks” on feat/9.", ...answers }, ["pulls"]);
+  const onHide = jest.fn();
+  await renderWith(<PullsPane slot="a" onHide={onHide} />, { chats: [chat()], events: { a: [] } }, controller);
+  return { ...session, onHide };
+}
+
+describe("the Pull requests pane", () => {
+  it("draws the Mac's list: sections as cards, a stack as one row that opens to its pull requests top first", async () => {
+    const { lastOf } = await pane();
+    expect(await screen.findByText("o/r")).toBeTruthy();
+    expect(lastOf("pulls")).toEqual({ op: "pulls", slot: "a", fresh: false });
+    expect(screen.getByText("#1 → #2 · Stack of 2")).toBeTruthy();
+    expect(screen.queryByText("Messages")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "LUM-1 Number limits, Needs rebase" }));
+    expect(screen.getByText("Not ready to merge as a stack · 2 of 2 not ready")).toBeTruthy();
+    expect(screen.getByText("#2  Messages")).toBeTruthy();
+    expect(screen.getByText("Waiting for review · 2 threads waiting on you")).toBeTruthy();
+    expect(screen.getByText("into main")).toBeTruthy();
+    // The quiet ones are folded until asked for.
+    expect(screen.queryByText("Old one")).toBeNull();
+    await fireEvent.press(screen.getByText("Quiet for over a month  1"));
+    expect(screen.getByText("Old one")).toBeTruthy();
+  });
+
+  it("sends back only a step's key, and says where the Mac sent it", async () => {
+    const { lastOf } = await pane();
+    await fireEvent.press(await screen.findByRole("button", { name: "Fix checks" }));
+    await waitFor(() => expect(lastOf("pull_step")).toEqual({ op: "pull_step", slot: "a", key: "pull:9|checks|9" }));
+    expect(await screen.findByText("Sent to “Fix checks” on feat/9.")).toBeTruthy();
+  });
+
+  it("says why a step didn't go", async () => {
+    await pane({ pull_step: new Error("That step isn't there any more. Refresh the list.") });
+    await fireEvent.press(await screen.findByRole("button", { name: "Fix checks" }));
+    expect(await screen.findByText("That step isn't there any more. Refresh the list.")).toBeTruthy();
+  });
+
+  it("opens a pull request on GitHub, and nothing that isn't GitHub", async () => {
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
+    await pane({ pulls: { ...BOARD, sections: [{ title: "Yours", folded: false, rows: [row({}), row({ key: "pull:8", title: "Elsewhere", url: "https://evil.example/x" })] }] } });
+    await fireEvent.press(await screen.findByRole("button", { name: "Lonely, Checks failing" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Elsewhere, Checks failing" }));
+    expect(open.mock.calls).toEqual([["https://github.com/o/r/pull/9"]]);
+    open.mockRestore();
+  });
+
+  it("asks GitHub again on Refresh", async () => {
+    const { lastOf } = await pane();
+    await fireEvent.press(await screen.findByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(lastOf("pulls")).toEqual({ op: "pulls", slot: "a", fresh: true }));
+  });
+
+  it("says why there is no list", async () => {
+    await pane({ pulls: { github: null, empty: "GitHub's gh isn't logged in on your Mac.", sections: [] } });
+    expect(await screen.findByText("GitHub's gh isn't logged in on your Mac.")).toBeTruthy();
+  });
+
+  it("says why when the list doesn't come", async () => {
+    await pane({ pulls: new Error("That chat isn't open on your Mac.") });
+    expect(await screen.findByText("That chat isn't open on your Mac.")).toBeTruthy();
+  });
+});

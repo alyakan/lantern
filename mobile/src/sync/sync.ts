@@ -24,6 +24,8 @@ import type { RemoteDeskTalk } from "../protocol/generated/RemoteDeskTalk";
 import type { StartedChat } from "../protocol/generated/StartedChat";
 import type { PairOffer } from "../protocol/generated/PairOffer";
 import type { RemoteStorage } from "../protocol/generated/RemoteStorage";
+import type { RemotePulls } from "../protocol/generated/RemotePulls";
+import type { RemoteDashboard } from "../protocol/generated/RemoteDashboard";
 import type { RemoteUserTodos } from "../protocol/generated/RemoteUserTodos";
 import type { RemoteTodoEdit } from "../protocol/generated/RemoteTodoEdit";
 import type { Suggestions } from "../protocol/generated/Suggestions";
@@ -849,6 +851,33 @@ export class Sync {
    * Starts clearing these items on the Mac, those it still finds safe (it never takes the phone's word for what is: it ignores
    * any id that isn't). How many it started and about how many bytes; rejects with why not (the scan is old, nothing is safe).
    */
+  /**
+   * The pull requests of the chat's project, laid out by the Mac's Pull requests tab (`fresh` asks GitHub again rather than the
+   * Mac's 90 s copy). Only for a Mac that lists "pulls". The Mac asks GitHub, so this may take a while.
+   */
+  pulls(slot: string, fresh = false) {
+    if (!this.has("pulls")) return Promise.reject(new Error("Update Lantern on your Mac to see pull requests here."));
+    return this.ask<RemotePulls>({ op: "pulls", slot, fresh }, DESK_WAIT);
+  }
+
+  /** One of a row's steps, by the key the list gave: the Mac finds it again and hands it to a chat. Says where it went. */
+  pullStep(slot: string, key: string) {
+    if (!this.has("pulls")) return Promise.reject(new Error("Update Lantern on your Mac to do that from here."));
+    return this.ask<string>({ op: "pull_step", slot, key }, DESK_WAIT);
+  }
+
+  /** The chat's project's dashboards, each with the exact commands it runs and whether the Mac trusts it. Only for a Mac that lists "dashboards". */
+  dashboards(slot: string) {
+    if (!this.has("dashboards")) return Promise.reject(new Error("Update Lantern on your Mac to see dashboards here."));
+    return this.ask<RemoteDashboard[]>({ op: "dashboards", slot });
+  }
+
+  /** Trusts a dashboard's file as it was shown (its hash): a file changed since is not trusted. Face ID is asked first, by the screen. */
+  dashboardTrust(slot: string, file: string, hash: string) {
+    if (!this.has("dashboards")) return Promise.reject(new Error("Update Lantern on your Mac to do that from here."));
+    return this.ask<null>({ op: "dashboard_trust", slot, file, hash });
+  }
+
   storageClear(ids: string[]) {
     return this.ask<{ started: number; bytes: number }>({ op: "storage_clear", ids });
   }
