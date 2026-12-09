@@ -2489,8 +2489,9 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
             error: null,
             viewer: "ada",
             default_branch: "main",
-            // ?chatbranch=feat/api-212-limits-rules puts the chat on that branch, so its pull request (here, the stack) gets the top card.
-            checkouts: [{ path: folder, branch: new URLSearchParams(location.search).get("chatbranch") ?? "main" }],
+            // ?chatbranch=feat/api-212-limits-rules opens the chat in a linked worktree on that branch, so its pull request (here, the
+            // stack) gets the top card. The main checkout is never one chat's own.
+            checkouts: [{ path: "/mock/main-checkout", branch: "main" }, { path: folder, branch: new URLSearchParams(location.search).get("chatbranch") ?? "main" }],
             pulls: none
               ? []
               : [

@@ -152,6 +152,13 @@ describe("board", () => {
     expect(chatBranch(d, "/elsewhere")).toBeNull();
   });
 
+  it("never takes the main checkout's branch as a chat's own: every chat opened on the project shares it", () => {
+    const d = data([], { checkouts: [{ path: "/r", branch: "feat/2679" }, { path: "/r-wt/x", branch: "feat/7" }] });
+    expect(chatBranch(d, "/r")).toBeNull();
+    expect(chatBranch(d, "/r", "feat/7")).toBe("feat/7");
+    expect(chatBranch(d, "/r-wt/x")).toBe("feat/7");
+  });
+
   it("calls nothing yours without knowing who you are", () => {
     expect(board(data([pr(1)], { viewer: null }), NOW).mine).toEqual([]);
     expect(board(null, NOW).mine).toEqual([]);

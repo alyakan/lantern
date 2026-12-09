@@ -240,9 +240,14 @@ const ACT_ORDER: PullAct["kind"][] = ["conflicts", "rebase", "threads", "changes
 const updatedOf = (r: Row) => (r.kind === "stack" ? r.updated : r.pull.updated_at);
 const rankOf = (r: Row) => r.state.rank;
 
-/** The branch a chat works on: the worktree it went into, else the checkout at its folder; never the default branch. */
+/**
+ * The branch a chat works on: the worktree it went into, else its folder's checkout when that folder is a linked worktree of
+ * its own; never the default branch. The repository's main checkout (listed first) is every chat's opened on the project, so
+ * whatever branch it happens to be on is no one chat's.
+ */
 export function chatBranch(data: ProjectPulls | null, folder: string | null | undefined, worktree?: string | null): string | null {
-  const branch = worktree ?? (folder ? data?.checkouts.find((c) => c.path === folder)?.branch : null) ?? null;
+  const own = folder ? data?.checkouts.slice(1).find((c) => c.path === folder)?.branch : null;
+  const branch = worktree ?? own ?? null;
   return branch && branch !== data?.default_branch ? branch : null;
 }
 
