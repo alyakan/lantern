@@ -513,6 +513,10 @@ pub(crate) fn iso_ms(s: &str) -> Option<u64> {
 /// How many turns a reopened chat starts with, and how many each "Show earlier" brings. A long session replayed whole is
 /// hundreds of megabytes of messages in the window's memory.
 pub const PAGE_TURNS: usize = 25;
+/// How many events a page may hold before it stops taking more turns (it always takes one, and a page still under a fifth of
+/// this takes the next turn whatever its size, so Show earlier never brings a page of a few lines): 25 turns of agent work can be
+/// thousands of steps (a 134 MB session's were 2,860, a megabyte the window and a phone had to take in before showing anything).
+pub const PAGE_EVENTS: usize = 500;
 
 /// A run of a replay's events, whole turns of them.
 #[derive(Debug, PartialEq, Serialize)]
@@ -523,7 +527,8 @@ pub struct Page {
 }
 
 /// The last `count` turns of a replay's events (a turn is a message the user sent and all that followed it, up to the
-/// next one), or with `before` (the turns still not loaded, counted from the first) the `count` turns before those.
+/// next one), or with `before` (the turns still not loaded, counted from the first) the `count` turns before those. Fewer
+/// when they hold more than PAGE_EVENTS events, but always one whole turn.
 pub fn page(mut events: Vec<UiEvent>, before: Option<usize>, count: usize) -> Page {
     let starts: Vec<usize> = events.iter().enumerate().filter(|(_, e)| matches!(e, UiEvent::UserText { .. })).map(|(i, _)| i).collect();
     // Turns the session doesn't have (it was cleared and begun again since the count was taken): nothing to bring.
@@ -531,10 +536,19 @@ pub fn page(mut events: Vec<UiEvent>, before: Option<usize>, count: usize) -> Pa
         return Page { events: Vec::new(), hidden: 0 };
     }
     let end_turn = before.unwrap_or(starts.len());
-    let first = end_turn.saturating_sub(count);
+    let to = if end_turn >= starts.len() { events.len() } else { starts[end_turn] };
+    // Back from the end, a turn at a time, while the page has room (the first turn starts at the session's start).
+    let starts_at = |turn: usize| if turn == 0 { 0 } else { starts[turn] };
+    let mut first = end_turn;
+    while first > end_turn.saturating_sub(count) {
+        let start = starts_at(first - 1);
+        if first < end_turn && to - start > PAGE_EVENTS && to - starts_at(first) >= PAGE_EVENTS / 5 {
+            break;
+        }
+        first -= 1;
+    }
     // What came before the first message (the session starting) goes with the first page of turns.
     let from = if first == 0 { 0 } else { starts[first] };
-    let to = if end_turn >= starts.len() { events.len() } else { starts[end_turn] };
     // A checklist can have been written before the visible turns. Restore its latest value when opening
     // the chat, but never let loading older messages replace the current plan.
     let plan = if before.is_none() && !events[from..to].iter().any(|e| matches!(e, UiEvent::Todos { parent: None, .. } | UiEvent::ConversationReset)) {
@@ -642,7 +656,7 @@ mod tests {
         let all = replay(&path).events;
         println!("replay: {} events in {:?}", all.len(), began.elapsed());
         let full_bytes = serde_json::to_vec(&all).unwrap().len();
-        let (mut before, mut pages, mut total, mut sizes) = (None, 0, 0, Vec::new());
+        let (mut before, mut pages, mut total, mut sizes) = (None, 0, 0usize, Vec::new());
         loop {
             let began = std::time::Instant::now();
             let p = page(all.clone(), before, PAGE_TURNS);
@@ -669,7 +683,9 @@ mod tests {
             if !dangling.is_empty() {
                 println!("  e.g. {:?}", &dangling[..dangling.len().min(5)]);
             }
-            total += p.events.len();
+            // The opening page carries the latest checklist forward from before it: that one is counted where it was written.
+            let carried = usize::from(before.is_none() && p.hidden > 0 && matches!(p.events.first(), Some(UiEvent::Todos { .. })));
+            total += p.events.len() - carried;
             sizes.push(bytes);
             pages += 1;
             if p.hidden == 0 {
@@ -744,6 +760,32 @@ mod tests {
         // The start of the session comes with the first turns.
         assert!(matches!(first.events.first(), Some(UiEvent::ContextUsed { .. })));
         assert_eq!(first.events.len() + mid.events.len() + last.events.len(), all.len());
+    }
+
+    #[test]
+    fn a_page_of_long_turns_stops_at_its_event_budget_but_always_holds_one_whole_turn() {
+        // 10 turns of 200 events each: a page takes the last two (400) and leaves the third (600) for Show earlier.
+        let mut all = Vec::new();
+        for i in 0..10 {
+            all.push(UiEvent::UserText { text: format!("u{i}"), at: None, sent_by: None, images: 0 });
+            all.extend((0..199).map(|_| UiEvent::ContextUsed { tokens: 1 }));
+        }
+        let last = page(all.clone(), None, 25);
+        assert_eq!((users(&last), last.hidden), (vec!["u8".to_string(), "u9".to_string()], 8));
+        // Pages still run back to the start without gaps.
+        let mut seen = last.events.len();
+        let mut hidden = last.hidden;
+        while hidden > 0 {
+            let p = page(all.clone(), Some(hidden), 25);
+            assert!(!p.events.is_empty());
+            seen += p.events.len();
+            hidden = p.hidden;
+        }
+        assert_eq!(seen, all.len());
+        // One turn bigger than the budget still comes whole.
+        let mut huge = vec![UiEvent::UserText { text: "big".into(), at: None, sent_by: None, images: 0 }];
+        huge.extend((0..900).map(|_| UiEvent::ContextUsed { tokens: 1 }));
+        assert_eq!(page(huge, None, 25).events.len(), 901);
     }
 
     #[test]
