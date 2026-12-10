@@ -9,6 +9,7 @@ import { fonts, radius, replyHeading, replyLead, replyText, type as scale, useCo
 import { Txt } from "./components";
 import { PressScale } from "./motion";
 import { ToolIcon } from "./ToolIcon";
+import { Chevron } from "./Chevron";
 import { ArchitectureDiagram } from "./ArchitectureDiagram";
 import { NativeProse, nativeTextAvailable } from "./NativeProse";
 import { pieces, proseParagraphs, type ProseLook, type TextParagraph } from "../view/nativeText";
@@ -161,7 +162,8 @@ export function tokenColour(kind: TokenKind, colors: Palette): string | undefine
     case "keyword":
       return colors.cobalt;
     case "string":
-      return colors.go;
+      // On a dark page a warm peach, as Saffron & Ink colours a string; green on a light one.
+      return colors.isDark ? "#ffb68a" : colors.go;
     case "comment":
     case "meta":
       return colors.ink3;
@@ -248,37 +250,63 @@ function CodeBlock({ lang, text, tone, mark, onCard = false, native = false }: {
   const folded = folds && !open && !found;
   const shown = folded ? lines.slice(0, FOLDED_LINES) : lines;
   const hit = useHit();
+  // On a dark page, Saffron & Ink's code card: a ground a shade off black, a faint white edge, the language as a saffron eyebrow.
+  const dark = colors.isDark && tone === "ink";
+  const ground = dark ? CODE_GROUND : l.raised;
+  const edge = dark ? "#ffffff1a" : colors.rule;
+  const accent = useAccent();
+  // A one-line shell command is a pill to copy: a saffron $, the command, and Copy.
+  if (tone === "ink" && SHELL.has(lang.toLowerCase()) && total === 1 && text.trim().length <= 120) {
+    return (
+      <View testID="command-pill" style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48, paddingLeft: 14, paddingRight: 6, borderRadius: radius.pill, backgroundColor: ground, borderWidth: 1, borderColor: edge }}>
+        <Text style={{ fontFamily: fonts.mono, fontSize: 14, color: accent }}>$</Text>
+        <Text selectable numberOfLines={1} style={{ flex: 1, fontFamily: fonts.mono, fontSize: 14, color: l.code }}>
+          {text.trim().replace(/^\$\s*/, "")}
+        </Text>
+        <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy command"} onPress={copy} haptic="light" scaleTo={0.92} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 34, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: copied ? `${colors.go}26` : colors.raised }}>
+          {!copied && <ToolIcon name="copy" color={colors.ink} />}
+          <Txt variant="small" style={{ fontWeight: "600", color: copied ? colors.go : colors.ink }}>
+            {copied ? "Copied" : "Copy"}
+          </Txt>
+        </PressScale>
+      </View>
+    );
+  }
   return (
-    <View style={{ backgroundColor: l.raised, borderRadius: 14, overflow: "hidden", borderWidth: tone === "ink" ? StyleSheet.hairlineWidth : 0, borderColor: colors.rule }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingLeft: 12, paddingRight: 6, minHeight: 30 }}>
-        {/* As the Claude app has a code block's bar: the language in quiet words, and a small copy mark, not a word-button. */}
-        <Txt variant="tiny" tone={l.label}>
-          {lang}
+    <View style={{ backgroundColor: ground, borderRadius: 18, overflow: "hidden", borderWidth: tone === "ink" ? (dark ? 1 : StyleSheet.hairlineWidth) : 0, borderColor: edge }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 14, paddingRight: 6, minHeight: 40, borderBottomWidth: dark ? 1 : 0, borderBottomColor: "#ffffff12" }}>
+        {/* The language as an eyebrow (saffron on the dark page), how many lines, and a round copy button. */}
+        {!!lang && (
+          <Txt variant="eyebrow" tone={l.label} style={[{ fontSize: 12, lineHeight: 16 }, dark ? { color: colors.hi } : null]}>
+            {lang}
+          </Txt>
+        )}
+        <Txt variant="small" tone={l.label} numberOfLines={1} style={{ flex: 1 }}>
+          {total === 1 ? "1 line" : `${total} lines`}
         </Txt>
-        <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy code"} onPress={copy} hitSlop={8} haptic="light" scaleTo={0.9} style={{ paddingHorizontal: 8, paddingVertical: 4, minWidth: 30, alignItems: "center" }}>
+        <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy code"} onPress={copy} hitSlop={6} haptic="light" scaleTo={0.9} style={{ minWidth: 32, height: 32, paddingHorizontal: copied ? 10 : 0, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: dark ? colors.raised : "transparent" }}>
           {copied ? (
             <Txt variant="tiny" tone="go" style={{ fontWeight: "600" }}>
               Copied
             </Txt>
           ) : (
-            <ToolIcon name="copy" color={colors.ink3} />
+            <ToolIcon name="copy" color={dark ? colors.ink : colors.ink3} />
           )}
         </PressScale>
       </View>
-      {/* On your own (ink) bubble the block's ground is see-through: its edge fades into what that comes out as, so a cut line reads as one that scrolls. */}
       {/* Long lines wrap: the sideways scroll could not be dragged on the phone, and a line off the screen cannot be read. */}
-      <View style={{ paddingHorizontal: 12, paddingBottom: folds ? 6 : 12 }}>
+      <View style={{ paddingHorizontal: 14, paddingTop: dark ? 10 : 0, paddingBottom: folds ? 6 : 12 }}>
         {native ? (
-          <NativeProse paragraphs={codeParagraphs(shown, l.code, colors)} linkColor={l.code} />
+          <NativeProse paragraphs={codeParagraphs(shown, dark ? CODE_INK : l.code, colors)} linkColor={l.code} />
         ) : (
-        <Text selectable style={[scale.mono, { color: l.code }]}>
+        <Text selectable style={[scale.mono, { lineHeight: 20, color: dark ? CODE_INK : l.code }]}>
           {shown.map((line, i) => (
             <Fragment key={i}>
               {i > 0 ? "\n" : ""}
               {(mark ? markTokens(line, mark) : line.map((t) => ({ ...t, hit: false }))).map((t, j) => {
                 const colour = tokenColour(t.kind, colors);
                 return colour || t.hit ? (
-                  <Text key={j} style={t.hit ? hit : { color: colour }}>
+                  <Text key={j} style={t.hit ? hit : { color: colour, fontStyle: t.kind === "comment" ? "italic" : "normal" }}>
                     {t.text}
                   </Text>
                 ) : (
@@ -289,17 +317,42 @@ function CodeBlock({ lang, text, tone, mark, onCard = false, native = false }: {
           ))}
         </Text>
         )}
+        {/* A folded block fades into its ground at the cut. */}
+        {folded && (
+          <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 40 }}>
+            {[0.15, 0.45, 0.75, 0.95].map((a) => (
+              <View key={a} style={{ flex: 1, backgroundColor: `${ground.length === 7 ? ground : colors.paper}${Math.round(a * 255).toString(16).padStart(2, "0")}` }} />
+            ))}
+          </View>
+        )}
       </View>
       {folds && (
-        <PressScale accessibilityRole="button" accessibilityLabel={folded ? `Show ${total - FOLDED_LINES} more lines of code` : "Show less code"} accessibilityState={{ expanded: !folded }} onPress={() => setOpen((o) => !o)} haptic="select" scaleTo={0.97} style={{ paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: l.line }}>
-          <Txt variant="tiny" tone="cobalt" style={{ fontWeight: "700" }}>
-            {folded ? `Show ${total - FOLDED_LINES} more lines` : "Show less"}
+        <PressScale accessibilityRole="button" accessibilityLabel={folded ? `Show all ${total} lines of code` : "Show less code"} accessibilityState={{ expanded: !folded }} onPress={() => setOpen((o) => !o)} haptic="select" scaleTo={0.97} style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 44, borderTopWidth: 1, borderTopColor: dark ? "#ffffff12" : l.line }}>
+          <Txt variant="small" style={{ fontSize: 15, fontWeight: "600" }}>
+            {folded ? "Show all " : "Show less"}
           </Txt>
+          {folded && (
+            <Txt variant="num" style={{ fontSize: 15, color: colors.ink }}>
+              {total}
+            </Txt>
+          )}
+          {folded && (
+            <Txt variant="small" style={{ fontSize: 15, fontWeight: "600" }}>
+              lines
+            </Txt>
+          )}
+          <Chevron open={!folded} size={6} />
         </PressScale>
       )}
     </View>
   );
 }
+
+/** Saffron & Ink's code ground on a dark page, a shade off black, and its words: a soft white, so colour reads in it. */
+const CODE_GROUND = "#0e0e10";
+const CODE_INK = "#d1d1d6";
+/** The languages a one-line block is a command in. */
+const SHELL = new Set(["sh", "bash", "zsh", "shell", "console", "terminal"]);
 
 /** A column no wider than this (a cell wraps past it): on a phone the next column still shows the start of itself. */
 const COLUMN_MAX = 180;
