@@ -24,7 +24,7 @@ export interface ListMeta {
 export type Block =
   | { kind: "heading"; level: number; spans: Span[] }
   | { kind: "paragraph"; spans: Span[] }
-  | { kind: "code"; lang: string; text: string }
+  | { kind: "code"; lang: string; text: string; /** The file it is from, when the fence names one ("```rust lib.rs"). */ title?: string; /** The number of its first line, when the fence says it ("```rust lib.rs:94"). */ start?: number; /** Its last line's, when the fence gives a range ("lib.rs:94-97"). */ end?: number }
   | { kind: "list"; ordered: boolean; items: Span[][]; meta: ListMeta[] }
   | { kind: "quote"; spans: Span[] }
   | { kind: "table"; align: Align[]; head: Span[][]; rows: Span[][][] }
@@ -172,6 +172,19 @@ const BULLETS = ["•", "◦", "▪"];
 /** How far a line is indented (a tab counts as two spaces). */
 const indentOf = (s: string) => /^[ \t]*/.exec(s)![0].replace(/\t/g, "  ").length;
 
+/** A fence's opening line: its language, then what else it says (a file's name, and where in it the code starts). */
+const FENCE = /^```\s*([\w+-]*)(?:[\s:]+([^`]*?))?\s*$/;
+
+/** What a fence says after its language: `lib.rs`, `title="lib.rs"`, `lib.rs:94` (its first line is line 94), or nothing. */
+export function fenceTitle(rest: string | undefined): { title?: string; start?: number; end?: number } {
+  if (!rest) return {};
+  const named = /(?:title|file|filename)=["']?([^"'\s]+)["']?/.exec(rest);
+  const word = named ? named[1] : rest.split(/\s+/)[0];
+  if (!word || /[={}]/.test(word)) return {};
+  const at = /^(.+?):(\d+)(?:-(\d+))?$/.exec(word);
+  return at ? { title: at[1], start: Number(at[2]), ...(at[3] ? { end: Number(at[3]) } : {}) } : { title: word };
+}
+
 export function parseMarkdown(source: string): Block[] {
   const lines = source.replace(/\r\n/g, "\n").split("\n");
   const blocks: Block[] = [];
@@ -182,12 +195,12 @@ export function parseMarkdown(source: string): Block[] {
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const fence = /^```\s*([\w+-]*)\s*$/.exec(line.trim());
+    const fence = FENCE.exec(line.trim());
     if (fence) {
       endParagraph();
       const code: string[] = [];
       for (i++; i < lines.length && !/^```\s*$/.test(lines[i].trim()); i++) code.push(lines[i]);
-      blocks.push({ kind: "code", lang: fence[1], text: code.join("\n") });
+      blocks.push({ kind: "code", lang: fence[1], text: code.join("\n"), ...fenceTitle(fence[2]) });
       continue;
     }
     const heading = /^(#{1,6})\s+(.+?)\s*#*$/.exec(line);

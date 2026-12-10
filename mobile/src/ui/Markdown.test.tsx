@@ -134,6 +134,32 @@ describe("a code block", () => {
     expect(screen.getByRole("button", { name: "Show less code" })).toBeTruthy();
   });
 
+  it("names the file a fence names, with its length, as the board's header has it", async () => {
+    await render(<Markdown text={"```rust lib.rs\nlet a = 1;\nlet b = 2;\n```"} />);
+    expect(screen.getByText("RUST".toLowerCase())).toBeTruthy();
+    expect(screen.getByText("lib.rs · 2 lines")).toBeTruthy();
+  });
+
+  it("puts a diff's added and removed lines on a wash each, said as such", async () => {
+    await render(<Markdown text={"```diff\n cfg.provider = provider;\n+cfg.helper = helper_config();\n-cfg.old = 1;\n```"} />);
+    expect(StyleSheet.flatten(screen.getByLabelText("Added: cfg.helper = helper_config();").props.style).backgroundColor).toBe(`${lightColors.go}26`);
+    expect(StyleSheet.flatten(screen.getByLabelText("Removed: cfg.old = 1;").props.style).backgroundColor).toBe(`${lightColors.stop}26`);
+    expect(StyleSheet.flatten(screen.getByLabelText("Unchanged:  cfg.provider = provider;").props.style).backgroundColor).toBe("transparent");
+  });
+
+  it("opens a long one in full, numbered from where the fence says, to wrap or scroll and copy", async () => {
+    const text = Array.from({ length: 24 }, (_, i) => `line ${i + 94}`).join("\n");
+    await render(<Markdown text={"```rust claude_session.rs:94\n" + text + "\n```"} />);
+    expect(screen.getByText("claude_session.rs")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Open the code in full" }));
+    expect(screen.getByRole("header", { name: "claude_session.rs" })).toBeTruthy();
+    expect(screen.getByLabelText("Line 94: line 94")).toBeTruthy();
+    expect(screen.getByLabelText("Line 117: line 117")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("tab", { name: "Scroll" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Copy" }));
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith(text);
+  });
+
   it("does not fold a short one", async () => {
     await render(<Markdown text={"```\n" + long(9) + "\n```"} />);
     expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();

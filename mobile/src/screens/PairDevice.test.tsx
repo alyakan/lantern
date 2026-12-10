@@ -173,17 +173,17 @@ describe("the Mac's sheet", () => {
   it("offers to pair another device only when the Mac can make a code", async () => {
     const press = jest.fn();
     await sheet(connectedWith(["pair"]), press);
-    await fireEvent.press(screen.getByRole("button", { name: "Pair another device" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Pair a device" }));
     expect(press).toHaveBeenCalled();
   });
 
   it("doesn't offer it on an older Mac, which would end the connection at a request it doesn't know", async () => {
     await sheet(connectedWith(["controls", "shell"]), jest.fn());
-    expect(screen.queryByRole("button", { name: "Pair another device" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pair a device" })).toBeNull();
   });
 
   it("doesn't offer it while the Mac is out of reach", async () => {
     await sheet({ kind: "offline", reason: "x", retryInMs: 1000 } as never, jest.fn());
-    expect(screen.queryByRole("button", { name: "Pair another device" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pair a device" })).toBeNull();
   });
 });

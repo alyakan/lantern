@@ -167,6 +167,9 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
     return () => { current = false; };
   }, [slot, chat?.provider, canConversation, sync]);
   const canImages = macImages && (configuration?.capabilities.supports_images ?? !chat?.provider);
+  // A Mac that sends a chat's files: Add code can pick lines from one.
+  const canFiles = useMacCan("files");
+  const codeFiles = useMemo(() => (canFiles ? { find: (q: string) => sync.fileFind(slot, q), read: (p: string) => sync.fileRead(slot, p) } : undefined), [canFiles, sync, slot]);
   const canTodos = useMacCan("todos");
   const canRename = useMacCan("rename");
   const lock = useAppLock();
@@ -962,7 +965,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
       ) : (
         // Out of reach of the Mac, words can still be written: they wait, and go once it's back (photos and commands need it now:
         // a command still goes to Run, which says it couldn't).
-        <Composer todos={view.todos} draftKey={slot} draftFrom={startedAs} placeholder={online ? undefined : "Sends when your Mac is back"} canAttach={canImages && online} onSend={(text, images) => {
+        <Composer todos={view.todos} draftKey={slot} draftFrom={startedAs} placeholder={online ? undefined : "Sends when your Mac is back"} canAttach={canImages && online} files={online ? codeFiles : undefined} onSend={(text, images) => {
             // What you send is what you follow, even from far up the chat.
             setAway(null);
             list.current?.scrollToEnd({ animated: true });
