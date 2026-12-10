@@ -128,7 +128,7 @@ describe("what's new, after an update", () => {
     let answer: (id: string) => void = () => {};
     seen.mockReturnValue(new Promise<string>((r) => (answer = r)));
     await open();
-    await press("Aly's MacBook Pro, connected");
+    await press("Chats. Aly's MacBook Pro, connected");
     await act(async () => answer("0.1.0-14"));
     await settle();
     expect(heading()).toBeNull();
@@ -167,7 +167,7 @@ describe("what's new, from the Mac sheet", () => {
     seen.mockResolvedValue("0.1.0-15");
     await open();
     expect(heading()).toBeNull();
-    await press("Aly's MacBook Pro, connected");
+    await press("Chats. Aly's MacBook Pro, connected");
     await press("What's new");
     expect(heading()).toBeTruthy();
     expect(screen.getByText("The chat list holds still while chats work.")).toBeTruthy();

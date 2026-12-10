@@ -17,8 +17,7 @@ describe("a team on the phone", () => {
   it("stands where its most pressing agent would: one that needs you takes the team up to what needs you", () => {
     const list = rows([chat({ slot: "c", status: "working" }), lead(), agent("w1", { status: "needs_you" })], NOW);
     expect(sections(list).map((s) => [s.key, s.rows.map((r) => r.slot)])).toEqual([
-      ["needs_you", ["lead"]],
-      ["working", ["c"]],
+      ["working", ["lead", "c"]],
     ]);
     expect(list.find((r) => r.slot === "lead")?.note).toBe("Needs you");
   });

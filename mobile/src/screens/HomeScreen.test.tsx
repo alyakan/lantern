@@ -128,7 +128,7 @@ describe("Home", () => {
     const h = handlers();
     await renderWith(<HomeScreen {...h} />, { chats: [chat()], waiting: [waiting({ request_id: "late", at: 9, input: { command: "npm publish" } }), waiting({ request_id: "early", at: 2 })] });
     expect(screen.getByText("Needs you")).toBeTruthy();
-    expect(screen.getByLabelText("2 waiting on you")).toBeTruthy();
+    expect(screen.getByLabelText("1 chat waiting on you")).toBeTruthy();
     expect(screen.getByText("2 approvals in lantern")).toBeTruthy();
     // The detail of each is behind Review, not on the card.
     expect(screen.queryByText("git push origin release/0.1.53")).toBeNull();
@@ -160,9 +160,10 @@ describe("Home", () => {
     await renderWith(<HomeScreen {...h} />, {
       chats: [chat({ slot: "old", title: "Network tab filters", project: "network-monitor", status: "asleep", active_at: 1 }), chat({ slot: "w", title: "Mobile gateway design", status: "working" }), chat({ slot: "n", title: "Storage audit", status: "needs_you", active_at: 5 })],
     });
-    expect(screen.getAllByText("Asleep")).toHaveLength(2); // the section's label and the chat's note
-    expect(screen.getByText("Needs you")).toBeTruthy();
-    expect(screen.getByLabelText("Working")).toBeTruthy();
+    // The board's two stretches: what is mid-turn (waiting on you first), then what has finished, asleep among it.
+    expect(within(screen.getByTestId("section-working")).getByText("Working")).toBeTruthy();
+    expect(within(screen.getByTestId("section-earlier")).getByText("network-monitor · asleep")).toBeTruthy();
+    expect(screen.getByLabelText(/^Working/)).toBeTruthy();
     const names = screen.getAllByRole("button").map((b) => b.props.accessibilityLabel as string).filter((l) => /lantern|network-monitor/.test(l));
     expect(names[0]).toContain("Storage audit");
     expect(names[1]).toContain("Mobile gateway design");
@@ -176,10 +177,10 @@ describe("Home", () => {
     expect(screen.getByText(/No chats are open on your Mac/)).toBeTruthy();
   });
 
-  it("names the Mac, and opens its sheet", async () => {
+  it("opens the Mac's sheet (its settings and this phone's) from the title, which says which Mac it is", async () => {
     const h = handlers();
     await renderWith(<HomeScreen {...h} />, { chats: [] });
-    await fireEvent.press(screen.getByRole("button", { name: "Aly's MacBook Pro, connected" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Chats. Aly's MacBook Pro, connected" }));
     expect(h.onOpenMac).toHaveBeenCalled();
   });
 
@@ -217,10 +218,10 @@ describe("Home's chats by project", () => {
 
   it("lists the chats most recent first until Projects is chosen, then under each project with its count", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats });
-    expect(screen.getByRole("button", { name: "Recent, selected" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Recent", selected: true })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^lantern, 2 chats/ })).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
-    expect(screen.getByRole("button", { name: "Projects, selected" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
+    expect(screen.getByRole("tab", { name: "Projects", selected: true })).toBeTruthy();
     expect(screen.getByRole("button", { name: "prayers, 1 chat" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "lantern, 2 chats, 1 need you" })).toBeTruthy();
     // The project is in the heading, not repeated under every chat.
@@ -234,17 +235,17 @@ describe("Home's chats by project", () => {
       // Reading the Keychain would take a while: it isn't waited for.
       mockRemembered = "recent";
       await renderWith(<HomeScreen {...handlers()} />, { chats });
-      expect(screen.getByRole("button", { name: "Projects, selected" })).toBeTruthy();
+      expect(screen.getByRole("tab", { name: "Projects", selected: true })).toBeTruthy();
     } finally {
       resetKnown();
     }
   });
 
-  it("puts each project and its chats in a card of their own, its header tinted in the project's colour", async () => {
+  it("puts each project and its chats in a section of their own, its count in the project's colour", async () => {
     await renderWith(<HomeScreen {...handlers()} />, {
       chats: [chat({ slot: "a", title: "Release", project: "lantern", project_color: "#5b5bd6" }), chat({ slot: "b", title: "Prayers widget", project: "prayers", project_color: "#0f8a7e" }), chat({ slot: "c", title: "Fix sync", project: "lantern", project_color: "#5b5bd6" })],
     });
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
     const lantern = within(screen.getByTestId("project-card-lantern"));
     const prayers = within(screen.getByTestId("project-card-prayers"));
     // Each card holds its project's header and its chats, and nobody else's.
@@ -253,31 +254,27 @@ describe("Home's chats by project", () => {
     expect(lantern.getByRole("button", { name: "Fix sync, Claude" })).toBeTruthy();
     expect(lantern.queryByRole("button", { name: "Prayers widget, Claude" })).toBeNull();
     expect(prayers.getByRole("button", { name: "Prayers widget, Claude" })).toBeTruthy();
-    // The header is a band of the project's colour at about 15%.
-    expect(StyleSheet.flatten(lantern.getByRole("button", { name: "lantern, 2 chats" }).props.style).backgroundColor).toBe("#5b5bd626");
-    expect(StyleSheet.flatten(prayers.getByRole("button", { name: "prayers, 1 chat" }).props.style).backgroundColor).toBe("#0f8a7e26");
+    // The title is the project's name, and its count is in the project's colour (as Working's is cyan).
+    expect(StyleSheet.flatten(within(lantern.getByRole("button", { name: "lantern, 2 chats" })).getByText("2").props.style).color).toBe("#5b5bd6");
+    expect(StyleSheet.flatten(within(prayers.getByRole("button", { name: "prayers, 1 chat" })).getByText("1").props.style).color).toBe("#0f8a7e");
   });
 
   it("keeps a folded project's header in its card, with the chats gone from it", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats });
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
     await fireEvent.press(screen.getByRole("button", { name: "lantern, 2 chats, 1 need you" }));
     const lantern = within(screen.getByTestId("project-card-lantern"));
     expect(lantern.getByRole("button", { name: "lantern, 2 chats, 1 need you" })).toBeTruthy();
     expect(lantern.queryByRole("button", { name: "Release, Claude" })).toBeNull();
   });
 
-  it("holds every chat in a card in from the card's edges, with no lines between them", async () => {
+  it("holds a project's chats on one card, as the board's sections hold theirs, each row 16 in from its edge", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", title: "First", project: "lantern", active_at: NOW - 1_000 }), chat({ slot: "b", title: "Second", project: "lantern", active_at: NOW - 2_000 }), chat({ slot: "c", title: "Third", project: "lantern", active_at: NOW - 3_000 })] });
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
-    const rowStyle = (slot: string) => StyleSheet.flatten(screen.getByTestId(`card-row-${slot}`).props.style);
-    // In from the card's edge by 8, and 8 more inside the row (room around the open chat's wash): 16, as the header is.
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
     for (const [slot, title] of [["a", "First"], ["b", "Second"], ["c", "Third"]]) {
-      expect(rowStyle(slot).marginHorizontal).toBe(8);
-      expect(rowStyle(slot).borderTopWidth).toBeUndefined();
-      expect(StyleSheet.flatten(screen.getByRole("button", { name: `${title}, Claude` }).props.style).paddingHorizontal).toBe(8);
+      expect(within(screen.getByTestId("project-card-lantern")).getByTestId(`card-row-${slot}`)).toBeTruthy();
+      expect(StyleSheet.flatten(screen.getByRole("button", { name: `${title}, Claude` }).props.style).paddingHorizontal).toBe(16);
     }
-    expect(StyleSheet.flatten(screen.getByRole("button", { name: "lantern, 3 chats" }).props.style).paddingHorizontal).toBe(16);
   });
 
   it("marks the chat that is open with a bar of the accent down its left, and no background, in the list and in a card", async () => {
@@ -292,7 +289,7 @@ describe("Home's chats by project", () => {
     // No wash on the row (it did not clip to the row's shape), the open one or any other.
     expect(style(first()).backgroundColor).toBeUndefined();
     expect(style(screen.getByRole("button", { name: /^Second/ })).backgroundColor).toBeUndefined();
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
     expect(screen.getAllByTestId("selected-bar", { hidden: true })).toHaveLength(1);
     expect(style(screen.getByRole("button", { name: "First, Claude" })).backgroundColor).toBeUndefined();
     await view.unmount();
@@ -331,7 +328,7 @@ describe("Home's chats by project", () => {
 
   it("folds a project away and opens it again", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats });
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
     await fireEvent.press(screen.getByRole("button", { name: "lantern, 2 chats, 1 need you" }));
     expect(screen.queryByRole("button", { name: "Release, Claude" })).toBeNull();
     expect(screen.getByRole("button", { name: "Prayers widget, Claude" })).toBeTruthy();
@@ -342,14 +339,14 @@ describe("Home's chats by project", () => {
   it("opens a chat from under its project", async () => {
     const h = handlers();
     await renderWith(<HomeScreen {...h} />, { chats });
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
     await fireEvent.press(screen.getByRole("button", { name: "Prayers widget, Claude" }));
     expect(h.onOpenChat).toHaveBeenCalledWith("b");
   });
 
   it("remembers the choice for next time", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats });
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
     expect(mockRemembered).toBe("project");
   });
 
@@ -361,29 +358,32 @@ describe("Home's chats by project", () => {
 
   it("has no switch with a single chat: there is nothing to group", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat()] });
-    expect(screen.queryByRole("button", { name: "Projects" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Projects" })).toBeNull();
   });
 });
 
 describe("each chat's project, in its colour", () => {
-  const colorOf = (text: string) => StyleSheet.flatten(screen.getByText(text).props.style).color;
+  const colorOf = (text: string) => StyleSheet.flatten(screen.getByText(text, { hidden: true } as never).props.style).color;
 
-  it("is a tag in the colour the Mac gave the project, so which project a chat is in reads at a glance", async () => {
-    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", title: "Release", project: "lantern", project_color: "#c2255c" }), chat({ slot: "b", title: "Widget", project: "prayers", project_color: "#0f8a7e" })] });
-    expect(colorOf("lantern")).toBe("#c2255c");
-    expect(colorOf("prayers")).toBe("#0f8a7e");
+  it("is the project's letter on the chat's tile, in the colour the Mac gave the project, while the chat works or waits on you", async () => {
+    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", title: "Release", project: "lantern", project_color: "#c2255c", status: "working" }), chat({ slot: "b", title: "Widget", project: "prayers", project_color: "#0f8a7e", status: "needs_you" })] });
+    expect(colorOf("L")).toBe("#c2255c");
+    expect(colorOf("P")).toBe("#0f8a7e");
+    // The line under the title names the project, in grey as the board has it.
+    expect(screen.getByText(/^lantern/)).toBeTruthy();
   });
 
-  it("is a plain grey tag for a project the Mac gave no colour, and for garbage", async () => {
-    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", project: "lantern", project_color: null, workflow: null }), chat({ slot: "b", title: "Other", project: "site", project_color: "url(evil)" })] });
-    expect(colorOf("lantern")).toBe("#566272");
-    expect(colorOf("site")).toBe("#566272");
+  it("is a plain grey letter for a project the Mac gave no colour, for garbage, and once a chat has finished", async () => {
+    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", project: "lantern", project_color: null, workflow: null, status: "working" }), chat({ slot: "b", title: "Other", project: "site", project_color: "url(evil)", status: "working" }), chat({ slot: "c", title: "Done", project: "quiet", project_color: "#c2255c", status: "idle" })] });
+    expect(colorOf("L")).toBe("#566272");
+    expect(colorOf("S")).toBe("#566272");
+    expect(colorOf("Q")).not.toBe("#c2255c");
   });
 
-  it("colours the project's name above its chats in the Projects view", async () => {
+  it("colours the count beside the project's name in the Projects view", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", project: "lantern", project_color: "#5b5bd6" }), chat({ slot: "b", title: "Other", project: "lantern", project_color: "#5b5bd6" })] });
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
-    expect(colorOf("lantern")).toBe("#5b5bd6");
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
+    expect(StyleSheet.flatten(within(screen.getByRole("button", { name: "lantern, 2 chats" })).getByText("2").props.style).color).toBe("#5b5bd6");
   });
 });
 
@@ -470,7 +470,7 @@ describe("project cards that stay folded", () => {
 
   it("remembers a folded card, and an opened one is forgotten", async () => {
     const view = await renderWith(<HomeScreen {...handlers()} />, { chats });
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
     await fireEvent.press(screen.getByRole("button", { name: "lantern, 1 chat" }));
     await waitFor(() => expect(mockFolded).toEqual(["lantern"]));
     await fireEvent.press(screen.getByRole("button", { name: "prayers, 1 chat" }));
@@ -483,7 +483,7 @@ describe("project cards that stay folded", () => {
   it("opens with the cards folded the way they were left", async () => {
     mockFolded = ["lantern"];
     await renderWith(<HomeScreen {...handlers()} />, { chats });
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Release, Claude" })).toBeNull());
     expect(screen.getByRole("button", { name: "lantern, 1 chat" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Prayers widget, Claude" })).toBeTruthy();
@@ -536,7 +536,7 @@ describe("what is unread", () => {
     mockSeen = marks;
     mockFolded = ["lantern"];
     await renderWith(<HomeScreen {...handlers()} />, { chats: [read, fresh] });
-    await fireEvent.press(screen.getByRole("button", { name: "Projects" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Projects" }));
     const card = await screen.findByRole("button", { name: "lantern, 2 chats, 1 unread" });
     expect(within(card).getByTestId("unread-card-dot", HIDDEN)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Has news, Claude, lantern, unread" })).toBeNull();
