@@ -4,12 +4,6 @@ import type { Waiting } from "../protocol/generated/Waiting";
 import { promptView, type PromptView } from "./prompts";
 import { teamKindOf, type TeamKind } from "./teamClose";
 
-/** "2 things" and "waiting on you"; with nothing waiting, "Nothing" and "waiting on you". */
-export function headline(waiting: number): { big: string; small: string } {
-  if (waiting === 0) return { big: "Nothing", small: "waiting on you" };
-  return { big: waiting === 1 ? "1 thing" : `${waiting} things`, small: "waiting on you" };
-}
-
 /** A relative time in a few words: "now", "4 min", "2 h", "3 days". */
 export function ago(at: number, now: number): string {
   const s = Math.max(0, Math.round((now - at) / 1000));
@@ -40,6 +34,22 @@ export function cards(waiting: Waiting[], chats: RemoteChat[]): Card[] {
       const project = chat?.project;
       return { waiting: w, view: promptView(w.tool_name, w.input), from: project ? `${title}, in ${project}` : title, chat };
     });
+}
+
+/**
+ * What waits, in a line of counts by kind and project, as the Needs you card says it: "1 approval in lantern · 1 question in
+ * fuelfox". A plan and a question are named; everything else asks to be allowed, so it is an approval. The oldest's comes first.
+ */
+export function needsSummary(list: Card[]): string {
+  const parts = new Map<string, { kind: string; project: string; n: number }>();
+  for (const c of list) {
+    const kind = c.view.tag === "A question" ? "question" : c.view.tag === "A plan" ? "plan" : "approval";
+    const project = c.chat?.project || c.waiting.chat_title || "a chat";
+    const key = `${kind}\n${project}`;
+    const had = parts.get(key);
+    parts.set(key, { kind, project, n: (had?.n ?? 0) + 1 });
+  }
+  return [...parts.values()].map((p) => `${p.n} ${p.kind}${p.n === 1 ? "" : "s"} in ${p.project}`).join(" · ");
 }
 
 /** A colour the Mac sent for a project, if it is a plain "#rrggbb": what the phone shows is only ever that or nothing. */

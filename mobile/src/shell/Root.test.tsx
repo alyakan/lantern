@@ -88,7 +88,7 @@ describe("which screen is up", () => {
 
   it("shows Home once connected, with what waits on you", async () => {
     await open({ chats: [chat()], waiting: [waiting()] });
-    expect(screen.getByText("1 thing")).toBeTruthy();
+    expect(screen.getByLabelText("1 waiting on you")).toBeTruthy();
   });
 
   it("confirms a pairing link that arrived by itself, before anything pairs", async () => {
@@ -309,8 +309,8 @@ describe("moving around", () => {
     await waitFor(() => expect(screen.getByText("Denied.")).toBeTruthy());
     await press("Done");
     await settle();
-    // Back on Home: its headline, which counts what waits.
-    expect(screen.getByText(/^\d+ things?$/)).toBeTruthy();
+    // Back on Home: its head, and what waits (or that nothing does).
+    expect(screen.getByRole("header", { name: "Chats" })).toBeTruthy();
   });
 
   it("the system's back button goes back a screen before it leaves the app", async () => {

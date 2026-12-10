@@ -91,7 +91,6 @@ describe("Home before the Mac has sent anything", () => {
     expect(screen.getByLabelText("Loading your chats")).toBeTruthy();
     expect(screen.queryByText("Nothing")).toBeNull();
     expect(screen.queryByText(/No chats are open/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
     // And Claude isn't asked for suggestions on a guess either.
     expect(asked.filter((r) => r.op === "suggest")).toEqual([]);
   });
@@ -125,20 +124,18 @@ describe("Home", () => {
     expect(h.onNewChat).toHaveBeenCalledWith();
   });
 
-  it("leads with how many things wait on you, and the oldest as a card to review", async () => {
+  it("leads with how many things wait on you as a number, what they are and where, and Review opens the oldest", async () => {
     const h = handlers();
     await renderWith(<HomeScreen {...h} />, { chats: [chat()], waiting: [waiting({ request_id: "late", at: 9, input: { command: "npm publish" } }), waiting({ request_id: "early", at: 2 })] });
-    expect(screen.getByText("2 things")).toBeTruthy();
-    expect(screen.getByText("waiting on you")).toBeTruthy();
-    expect(screen.getByText("Run a command")).toBeTruthy();
-    expect(screen.getByText("Push the release branch")).toBeTruthy();
-    expect(screen.getByText("git push origin release/0.1.53")).toBeTruthy();
-    expect(screen.getByText("Release 0.1.53, in lantern")).toBeTruthy();
-    expect(screen.getByText("1 more after this one")).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByText("Needs you")).toBeTruthy();
+    expect(screen.getByLabelText("2 waiting on you")).toBeTruthy();
+    expect(screen.getByText("2 approvals in lantern")).toBeTruthy();
+    // The detail of each is behind Review, not on the card.
+    expect(screen.queryByText("git push origin release/0.1.53")).toBeNull();
+    const review = screen.getByRole("button", { name: "Review" });
+    expect(review.props.accessibilityHint).toBe("Push the release branch, Release 0.1.53, in lantern");
+    await fireEvent.press(review);
     expect(h.onReview).toHaveBeenCalledWith("a", "early");
-    await fireEvent.press(screen.getByRole("button", { name: "Open chat" }));
-    expect(h.onOpenChat).toHaveBeenCalledWith("a");
   });
 
   it("suggests nothing when nothing waits on you, nor asks Claude to (the Desk is where things start), with one way to start a chat: New chat", async () => {
@@ -200,10 +197,10 @@ describe("Home", () => {
     Platform.OS = original;
   });
 
-  it("shows a question as a question, to review", async () => {
+  it("counts a question as a question, to review", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat()], waiting: [waiting({ tool_name: "AskUserQuestion", input: { questions: [{ question: "Which channel?", header: "Channel", options: [{ label: "Stable" }] }] } })] });
-    expect(screen.getByText("A question")).toBeTruthy();
-    expect(screen.getByText("Which channel?")).toBeTruthy();
+    expect(screen.getByText("1 question in lantern")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Review" }).props.accessibilityHint).toMatch(/^Which channel\?/);
   });
 });
 
@@ -510,7 +507,7 @@ describe("what is unread", () => {
     expect(StyleSheet.flatten(within(news).getByText("Has news").props.style).fontWeight).toBe("700");
     const plain = screen.getByRole("button", { name: "Seen already, Claude, lantern" });
     expect(within(plain).queryByTestId("unread-dot", HIDDEN)).toBeNull();
-    expect(StyleSheet.flatten(within(plain).getByText("Seen already").props.style).fontWeight).toBe("400");
+    expect(StyleSheet.flatten(within(plain).getByText("Seen already").props.style).fontWeight).toBe("600");
   });
 
   it("calls nothing unread the first time, when it has no idea what was shown", async () => {
@@ -573,34 +570,31 @@ describe("the order of the chats", () => {
   });
 });
 
-describe("a file change waiting on you", () => {
-  it("says how big it is on the card", async () => {
-    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat()], waiting: [waiting({ request_id: "e1", tool_name: "Edit", input: { file_path: "/p/a.ts", old_string: "a", new_string: "b\nc" } })] });
-    expect(screen.getByTestId("deck-change")).toHaveTextContent(/^\+2 −1 lines/);
-  });
-});
-
 describe("the usage on Home", () => {
   const soon = () => Date.now() / 1000 + 3600;
 
-  it("is no line of its own: comfortably under, the Mac's dot is all there is, and it says the usage to a screen reader", async () => {
-    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat()], plan: { used: 0.4, resetsAt: soon(), status: "allowed" } });
-    expect(screen.queryByRole("button", { name: /^Claude usage/ })).toBeNull();
-    expect(screen.queryByTestId("usage-ring")).toBeNull();
+  it("is a ring and its number in a pill at the top, opening the usage in full, and the Mac's name says it to a screen reader", async () => {
+    const onOpenUsage = jest.fn();
+    await renderWith(<HomeScreen {...handlers()} onOpenUsage={onOpenUsage} />, { chats: [chat()], plan: { used: 0.4, resetsAt: soon(), status: "allowed" } });
+    expect(screen.getByTestId("usage-ring")).toBeTruthy();
+    expect(screen.getByText("40%")).toBeTruthy();
     expect(screen.getByRole("button", { name: /, connected\. Claude session 40% used, resets in/ })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: /^Usage: Claude session 40% used/ }));
+    expect(onOpenUsage).toHaveBeenCalled();
   });
 
-  it("rings the Mac's dot once a limit runs low", async () => {
-    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat()], plan: { used: 0.86, resetsAt: soon(), status: "allowed" } });
-    expect(screen.getByTestId("usage-ring")).toBeTruthy();
+  it("colours the number by how near the limit is: coral once it will run out", async () => {
+    await renderWith(<HomeScreen {...handlers()} onOpenUsage={jest.fn()} />, { chats: [chat()], plan: { used: 0.97, resetsAt: soon(), status: "allowed" } });
+    expect(StyleSheet.flatten(screen.getByText("97%").props.style).color).not.toBe(StyleSheet.flatten(screen.getByText("Chats").props.style).color);
   });
 });
 
-describe("Home's bar", () => {
-  it("stays put over the list instead of scrolling with it", async () => {
+describe("Home's head", () => {
+  it("is the page's name as a large title, with New chat beside it and the Mac it is on under it", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat()] });
-    const bar = screen.getByTestId("home-bar");
-    expect(bar).toHaveStyle({ position: "absolute" });
-    expect(within(bar).getByRole("button", { name: /connected/ })).toBeTruthy();
+    const head = screen.getByTestId("home-bar");
+    expect(within(head).getByRole("header", { name: "Chats" })).toBeTruthy();
+    expect(within(head).getByRole("button", { name: "New chat" })).toBeTruthy();
+    expect(within(head).getByRole("button", { name: /connected/ })).toBeTruthy();
   });
 });

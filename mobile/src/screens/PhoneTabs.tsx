@@ -69,6 +69,9 @@ export function PhoneTabs({ onComposeNew, ...home }: PhoneTabsProps) {
   if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
   // A tab tapped again while it is shown goes back to its start, as iOS's tabs do (a count, so each tap is news to the tab).
   const [again, setAgain] = useState<Record<Tab, number>>({ chats: 0, work: 0, insights: 0 });
+  // The chats' search: the tab bar's circle opens it (a count), and the bar steps aside while it is open.
+  const [searchAsk, setSearchAsk] = useState(0);
+  const [searching, setSearching] = useState(false);
   const pick = (t: Tab) => {
     if (t === tab) return setAgain((a) => ({ ...a, [t]: a[t] + 1 }));
     // A keyboard up in the tab being left (Home's search) goes with it.
@@ -90,7 +93,7 @@ export function PhoneTabs({ onComposeNew, ...home }: PhoneTabsProps) {
     <View style={{ flex: 1, backgroundColor: colors.paper }}>
       {opened.has("chats") && (
         <Kept shown={tab === "chats"}>
-          <HomeScreen {...home} tabbed toTop={again.chats} />
+          <HomeScreen {...home} tabbed toTop={again.chats} searchAsk={searchAsk} onSearching={setSearching} />
         </Kept>
       )}
       {canWork && opened.has("work") && (
@@ -103,7 +106,7 @@ export function PhoneTabs({ onComposeNew, ...home }: PhoneTabsProps) {
           <InsightsScreen top={<Header title="Insights" />} onOpenChat={home.onOpenChat} visible={tab === "insights"} toTop={again.insights} />
         </Kept>
       )}
-      <TabBar tabs={tabs} value={tab} onChange={pick} onCompose={() => onComposeNew(false)} onComposeVoice={() => onComposeNew(true)} />
+      {!(searching && tab === "chats") && <TabBar tabs={tabs} value={tab} onChange={pick} onCompose={() => onComposeNew(false)} onComposeVoice={() => onComposeNew(true)} onSearch={tab === "chats" ? () => setSearchAsk((n) => n + 1) : undefined} />}
     </View>
   );
 }

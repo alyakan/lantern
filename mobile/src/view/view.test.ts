@@ -1,6 +1,6 @@
 import type { RemoteChat } from "../protocol/generated/RemoteChat";
 import type { Waiting } from "../protocol/generated/Waiting";
-import { ago, groups, cards, headline, luminance, projectColorOf, projectTint, rows } from "./home";
+import { ago, groups, cards, luminance, needsSummary, projectColorOf, projectTint, rows } from "./home";
 import { parseInline, parseMarkdown, plainText, type Block } from "./markdown";
 import { livePage, readPage } from "./pages";
 import { approvalOf, fieldsOf, promptView, questionsOf } from "./prompts";
@@ -50,10 +50,13 @@ const chat = (over: Partial<RemoteChat>): RemoteChat => ({ slot: "a", title: "Re
 const wait = (over: Partial<Waiting>): Waiting => ({ slot: "a", chat_title: null, request_id: "p1", tool_name: "Bash", input: { command: "ls" }, at: 1, ...over });
 
 describe("the Home screen", () => {
-  it("counts what waits, and says so when nothing does", () => {
-    expect(headline(0)).toEqual({ big: "Nothing", small: "waiting on you" });
-    expect(headline(1).big).toBe("1 thing");
-    expect(headline(2).big).toBe("2 things");
+  it("says what waits in counts by kind and project, the oldest's first", () => {
+    const list = cards(
+      [wait({ request_id: "q", at: 1, slot: "b", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which?", header: "W", options: [{ label: "A" }] }] } }), wait({ request_id: "a1", at: 2 }), wait({ request_id: "a2", at: 3 }), wait({ request_id: "p", at: 4, tool_name: "ExitPlanMode", input: { plan: "x" } })],
+      [chat({}), chat({ slot: "b", project: "fuelfox" })],
+    );
+    expect(needsSummary(list)).toBe("1 question in fuelfox · 2 approvals in lantern · 1 plan in lantern");
+    expect(needsSummary([])).toBe("");
   });
 
   it("says times in a few words", () => {

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { StyleSheet } from "react-native";
 import { act, fireEvent, screen } from "@testing-library/react-native";
 import { Button } from "../ui/components";
@@ -18,23 +19,34 @@ jest.mock("../prefs", () => ({
 
 const chats = [chat({ slot: "a", title: "Approval cards" }), chat({ slot: "b", title: "Settings sidebar" }), chat({ slot: "c", title: "Games timer", project: "rayak" })];
 
+/** The tab bar's search circle, as PhoneTabs wires it: each press is a count Home opens its search on. */
+function Tabbed({ onSearching }: { onSearching?: (on: boolean) => void }) {
+  const [ask, setAsk] = useState(0);
+  return (
+    <>
+      <HomeScreen onOpenChat={jest.fn()} onReview={jest.fn()} onOpenMac={jest.fn()} onCompose={jest.fn()} onNewChat={jest.fn()} onSupport={jest.fn()} tabbed searchAsk={ask} onSearching={onSearching} />
+      <Button label="Tab bar search" onPress={() => setAsk((n) => n + 1)} />
+    </>
+  );
+}
+
 describe("search on a phone's Chats tab", () => {
-  it("is a circle beside the Mac's bar that grows into the field, narrows the list, and goes back", async () => {
+  it("opens from the tab bar's circle into a field, narrows the list, says so to the tab bar, and goes back", async () => {
     const { controller } = makeController();
     attachSession(controller, {}, []);
-    await renderWith(<HomeScreen onOpenChat={jest.fn()} onReview={jest.fn()} onOpenMac={jest.fn()} onCompose={jest.fn()} onNewChat={jest.fn()} onSupport={jest.fn()} tabbed />, { connection: connectedWith([]), chats, waiting: [] }, controller);
+    const onSearching = jest.fn();
+    await renderWith(<Tabbed onSearching={onSearching} />, { connection: connectedWith([]), chats, waiting: [] }, controller);
     await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
-    expect(screen.queryByLabelText("Search")).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "Search chats" }));
-    // The field grows once the keyboard starts coming, or after a moment without one.
-    await act(async () => void (await new Promise((r) => setTimeout(r, 500))));
-    await fireEvent.changeText(screen.getByLabelText("Search"), "rayak");
+    expect(screen.queryByLabelText("Search chats")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Tab bar search" }));
+    expect(onSearching).toHaveBeenLastCalledWith(true);
+    await fireEvent.changeText(screen.getByLabelText("Search chats"), "rayak");
     expect(screen.getByText("1 chat")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Older match" })).toBeNull();
     expect(screen.getByText("Games timer")).toBeTruthy();
     expect(screen.queryByText("Settings sidebar")).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Cancel search" }));
     expect(screen.getByText("Settings sidebar")).toBeTruthy();
+    expect(onSearching).toHaveBeenLastCalledWith(false);
   });
 });
 
