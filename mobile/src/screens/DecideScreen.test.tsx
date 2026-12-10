@@ -1,3 +1,4 @@
+import { resetQuestionLayout } from "../questionLayout";
 import { StyleSheet } from "react-native";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { attachSession } from "../test/fakeSession";
@@ -398,10 +399,30 @@ describe("a question", () => {
     expect(asked.filter((r) => r.op === "answer")).toHaveLength(1);
   });
 
-  it("numbers its options, as rows of one list, the last a row to write your own answer", async () => {
+  it("shows its options as rows of their own, the last a row to write your own answer", async () => {
     await decide(question);
-    expect(screen.getByRole("radio", { name: /Stable/ })).toHaveTextContent(/^1/);
-    expect(screen.getByRole("radio", { name: /Beta/ })).toHaveTextContent(/^2/);
+    expect(screen.getByRole("radio", { name: /Stable/ })).toHaveTextContent(/^StableEveryone gets it/);
+    expect(screen.getByRole("radio", { name: /Beta/ })).toHaveTextContent(/^BetaTesters first/);
+    expect(screen.getByPlaceholderText("Something else…")).toBeTruthy();
+  });
+
+  it("shows a few short options as tiles where the phone asks for them, Claude's pick dotted, and opens Something else to its field", async () => {
+    resetQuestionLayout("tiles");
+    const recommended = waiting({ request_id: "q3", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which channel?", header: "Channel", options: [{ label: "Stable (Recommended)", description: "Everyone gets it" }, { label: "Beta", description: "Testers first" }], multiSelect: false }] } });
+    await decide(recommended);
+    expect(screen.getByTestId("answer-tiles")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Stable, Claude's pick" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Beta" })).toBeTruthy();
+    expect(screen.queryByPlaceholderText("Something else…")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Write your own answer" }));
+    expect(screen.getByPlaceholderText("Something else…")).toBeTruthy();
+  });
+
+  it("keeps rows for a question with more than four options, tiles or not", async () => {
+    resetQuestionLayout("tiles");
+    const five = waiting({ request_id: "q4", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which?", header: "Which", options: ["A", "B", "C", "D", "E"].map((label) => ({ label, description: "" })), multiSelect: false }] } });
+    await decide(five);
+    expect(screen.queryByTestId("answer-tiles")).toBeNull();
     expect(screen.getByPlaceholderText("Something else…")).toBeTruthy();
   });
 
