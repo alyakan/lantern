@@ -282,6 +282,8 @@ fn window_remote(app: &AppHandle) -> remote::Remote {
         if let Ok(dir) = app.path().app_data_dir() {
             remote::push_log::set_path(dir.join("push.log"));
             remote::push_log::SLEEP.set_path(dir.join("sleep.log"));
+            // The approvals answered, for Insights (a time and where, nothing of what was asked).
+            insights::keep_approvals_in(dir.join("approvals.log"));
         }
     }
     let service = if dev_file.is_some() { "Lantern Remote control (dev)" } else { remote::keys::SERVICE };
@@ -4140,6 +4142,11 @@ async fn answer_prompt(state: &AppState, slot: &str, request_id: &str, allow: bo
         }
     }
     if answered {
+        // An approval (not a question's answers, which come as the tool's new input) is counted for Insights: on the Mac (the
+        // window, web Claude's) or on a phone (its device id).
+        if updated_input.is_none() {
+            insights::note_approval(now_ms().unwrap_or(0), by != remote::SENT_BY_DESKTOP && by != webclaude::store::SENT_BY);
+        }
         publish_state(state, slot, ui_event::UiEvent::PermissionResolved { request_id: request_id.to_string(), allow, by: by.to_string() });
         Ok(())
     } else {
