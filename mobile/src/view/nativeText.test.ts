@@ -1,0 +1,53 @@
+import { parseMarkdown } from "./markdown";
+import { FILE_LINK, isProse, pieces, proseParagraphs, spanRuns, type ProseLook } from "./nativeText";
+
+const look: ProseLook = { family: "Georgia", size: 18, lineHeight: 28, headingSize: 20, color: "#111111", quiet: "#555555", done: "#999999", codeBackground: "#eeeeee", accent: "#2f5bff", mono: "Menlo", monoSize: 13 };
+const prose = (md: string) => parseMarkdown(md).filter(isProse);
+
+describe("native text", () => {
+  it("puts each run of prose together, and keeps a code block in a box of its own", () => {
+    const p = pieces(parseMarkdown("One.\n\nTwo.\n\n```ts\nx\n```\n\n- a\n- b"));
+    expect(p.map((x) => x.kind)).toEqual(["prose", "block", "prose"]);
+    expect(p[0].kind === "prose" && p[0].blocks.length).toBe(2);
+  });
+
+  it("carries bold and italic into what they hold, and sets code in the mono on its wash", () => {
+    const [b] = parseMarkdown("**bold `x`** and *it*");
+    const runs = b.kind === "paragraph" ? spanRuns(b.spans, look, null) : [];
+    expect(runs).toEqual([
+      { bold: true, text: "bold " },
+      { bold: true, text: "x", mono: true, background: "#eeeeee" },
+      { text: " and " },
+      { italic: true, text: "it" },
+    ]);
+  });
+
+  it("makes code naming a file of the turn a link to its change, but not code inside a link", () => {
+    const fileOf = (code: string) => (code.endsWith(".ts") ? `src/${code}` : null);
+    const [p] = proseParagraphs(prose("See `a.ts` and [`b.ts`](https://x.dev)."), look, fileOf);
+    expect(p.runs.find((r) => r.text === "a.ts")).toMatchObject({ link: `${FILE_LINK}src/a.ts`, color: look.accent });
+    expect(p.runs.find((r) => r.text === "b.ts")).toMatchObject({ link: "https://x.dev" });
+  });
+
+  it("hangs a list item's lines past its mark, and spaces items closer than paragraphs", () => {
+    const ps = proseParagraphs(prose("Intro.\n\n- one\n  - deeper\n1. first"), look, null);
+    expect(ps.map((p) => p.runs[0].text)).toEqual(["Intro.", "•\t", "◦\t", "1.\t"]);
+    expect(ps[1]).toMatchObject({ indent: 0, hanging: 16, spacingBefore: 8 });
+    expect(ps[2]).toMatchObject({ indent: 18, hanging: 34, spacingBefore: 4 });
+    expect(ps[3]).toMatchObject({ hanging: 28, spacingBefore: 8 });
+  });
+
+  it("strikes a ticked task through in the quiet colour, and sets a heading bold and bigger", () => {
+    const ps = proseParagraphs(prose("## Done\n\n- [x] shipped\n- [ ] not yet"), look, null);
+    expect(ps[0]).toMatchObject({ size: 20, spacingBefore: 0 });
+    expect(ps[0].runs[0]).toMatchObject({ bold: true, text: "Done" });
+    expect(ps[1]).toMatchObject({ color: look.done });
+    expect(ps[1].runs).toEqual([{ text: "☑\t" }, { strike: true, text: "shipped" }]);
+    expect(ps[2].runs[0].text).toBe("☐\t");
+  });
+
+  it("sets a quote in the quiet colour, indented", () => {
+    const [q] = proseParagraphs(prose("> careful"), look, null);
+    expect(q).toMatchObject({ color: look.quiet, indent: 13, hanging: 13 });
+  });
+});

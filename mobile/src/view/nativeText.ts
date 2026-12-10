@@ -1,0 +1,164 @@
+/**
+ * Claude's words as styled paragraphs for the native text view (modules/lantern-text): one view holds a run of paragraphs,
+ * headings, lists and quotes, so a finger can select across them as it does in Notes, and the system's own Copy, Look Up
+ * and Share work on what it picked. Code blocks and tables keep their own boxes.
+ */
+import type { Block, Span } from "./markdown";
+
+/** A stretch of words in one style. `link` is a web address, or a file on the Mac as `FILE_LINK` + its path. */
+export interface TextRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  mono?: boolean;
+  strike?: boolean;
+  /** "#rrggbb" or "#rrggbbaa"; the paragraph's colour when left out. */
+  color?: string;
+  background?: string;
+  link?: string;
+}
+
+/** One paragraph: its words, its type, and how far in it sits (`hanging`: where its second line starts, past a list's mark). */
+export interface TextParagraph {
+  runs: TextRun[];
+  /** A font's name ("Georgia", "Menlo"); the system font when left out. */
+  family?: string;
+  size: number;
+  lineHeight: number;
+  color: string;
+  indent: number;
+  hanging: number;
+  /** Room above it: none for the first. */
+  spacingBefore: number;
+}
+
+/** What a link to a file on the Mac starts with: a tap on one opens its change, not a web page. */
+export const FILE_LINK = "lantern-file:";
+
+/** How Claude's words look: the serif body, a bold heading, the colours of the words, code and links. */
+export interface ProseLook {
+  family?: string;
+  size: number;
+  lineHeight: number;
+  headingSize: number;
+  color: string;
+  /** A quote's words, and a ticked task's. */
+  quiet: string;
+  done: string;
+  /** Behind code in the words. */
+  codeBackground: string;
+  accent: string;
+  mono: string;
+  monoSize: number;
+}
+
+/** The blocks one native view holds: everything but code, tables and rules, which keep boxes of their own. */
+export type Prose = Extract<Block, { kind: "heading" | "paragraph" | "list" | "quote" }>;
+export const isProse = (b: Block): b is Prose => b.kind === "heading" || b.kind === "paragraph" || b.kind === "list" || b.kind === "quote";
+
+/** How the room between blocks is set elsewhere in a message (Markdown's gap of 8, 4 between a list's items, a heading's 4 more). */
+const BLOCK_GAP = 8;
+const ITEM_GAP = 4;
+const HEADING_EXTRA = 4;
+/** A list's mark and the gap after it, as Markdown sets them: a bullet in 10, a number in 22, a task box in 22, then 6 (8 for a box). */
+const DEPTH = 18;
+
+/**
+ * The runs of a line of words. `fileOf` says which file a bit of code names (null: none); code in a link's own words is not a
+ * second link. Bold, italic and strikethrough carry into what they hold.
+ */
+export function spanRuns(spans: Span[], look: ProseLook, fileOf: ((code: string) => string | null) | null, carried: Omit<TextRun, "text"> = {}): TextRun[] {
+  const out: TextRun[] = [];
+  for (const s of spans) {
+    switch (s.kind) {
+      case "code": {
+        const file = fileOf && !carried.link ? fileOf(s.text) : null;
+        out.push({ ...carried, text: s.text, mono: true, background: look.codeBackground, ...(file ? { color: look.accent, link: FILE_LINK + file } : {}) });
+        break;
+      }
+      case "bold":
+      case "italic":
+      case "strike": {
+        const style = { ...carried, [s.kind]: true };
+        if (s.spans) out.push(...spanRuns(s.spans, look, fileOf, style));
+        else out.push({ ...style, text: s.text });
+        break;
+      }
+      case "link": {
+        const style = { ...carried, link: s.url, color: look.accent };
+        if (s.spans) out.push(...spanRuns(s.spans, look, fileOf, style));
+        else out.push({ ...style, text: s.text });
+        break;
+      }
+      case "file": {
+        // Opens its change where the message can show one; elsewhere it is just its words.
+        const style = fileOf ? { ...carried, link: FILE_LINK + (fileOf(s.path) ?? s.path), color: look.accent } : carried;
+        if (s.spans) out.push(...spanRuns(s.spans, look, fileOf, style));
+        else out.push({ ...style, text: s.text });
+        break;
+      }
+      default:
+        out.push({ ...carried, text: s.text });
+    }
+  }
+  return out;
+}
+
+/** Claude's prose blocks as paragraphs, spaced as the drawn-in-React message spaces them. */
+export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code: string) => string | null) | null): TextParagraph[] {
+  const out: TextParagraph[] = [];
+  const body = (runs: TextRun[], extra: Partial<TextParagraph> = {}): TextParagraph => ({
+    runs,
+    family: look.family,
+    size: look.size,
+    lineHeight: look.lineHeight,
+    color: look.color,
+    indent: 0,
+    hanging: 0,
+    spacingBefore: out.length ? BLOCK_GAP : 0,
+    ...extra,
+  });
+  for (const b of blocks) {
+    switch (b.kind) {
+      case "heading": {
+        const runs = spanRuns(b.spans, look, fileOf, { bold: true });
+        const big = b.level <= 2;
+        out.push(body(runs, { size: big ? look.headingSize : look.size, spacingBefore: out.length ? BLOCK_GAP + (big ? HEADING_EXTRA : 2) : 0 }));
+        break;
+      }
+      case "paragraph":
+        out.push(body(spanRuns(b.spans, look, fileOf)));
+        break;
+      case "quote":
+        out.push(body(spanRuns(b.spans, look, fileOf), { color: look.quiet, indent: 13, hanging: 13 }));
+        break;
+      case "list":
+        b.items.forEach((item, j) => {
+          const m = b.meta[j];
+          const task = m.checked !== null;
+          const left = m.depth * DEPTH;
+          const mark = task ? (m.checked ? "☑" : "☐") : m.marker;
+          const room = (task ? 22 + 8 : b.ordered ? 22 : 10) + 6;
+          const runs = spanRuns(item, look, fileOf, m.checked ? { strike: true } : {});
+          out.push(body([{ text: `${mark}\t` }, ...runs], { indent: left, hanging: left + room, color: m.checked ? look.done : look.color, spacingBefore: out.length ? (j === 0 ? BLOCK_GAP : ITEM_GAP) : 0 }));
+        });
+        break;
+    }
+  }
+  return out;
+}
+
+/** What one native view holds, in order: a run of prose blocks, or one block that keeps its own box. */
+export type Piece = { kind: "prose"; blocks: Prose[]; at: number } | { kind: "block"; block: Block; at: number };
+
+/** A message's blocks with each run of prose put together, so it reads (and selects) as one. `at` is where the piece starts. */
+export function pieces(blocks: Block[]): Piece[] {
+  const out: Piece[] = [];
+  blocks.forEach((b, i) => {
+    const last = out[out.length - 1];
+    if (isProse(b) && last?.kind === "prose") last.blocks.push(b);
+    else if (isProse(b)) out.push({ kind: "prose", blocks: [b], at: i });
+    else out.push({ kind: "block", block: b, at: i });
+  });
+  return out;
+}

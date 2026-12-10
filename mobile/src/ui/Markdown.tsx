@@ -10,12 +10,14 @@ import { Txt } from "./components";
 import { PressScale } from "./motion";
 import { ToolIcon } from "./ToolIcon";
 import { ArchitectureDiagram } from "./ArchitectureDiagram";
+import { NativeProse, nativeTextAvailable } from "./NativeProse";
+import { pieces, proseParagraphs, type ProseLook, type TextParagraph } from "../view/nativeText";
 
 /** The colour of the words: ink on the page, night or white on a dark background, on-ink on an ink one (your own message). */
 type Tone = "ink" | "night" | "white" | "on-ink";
 
 /** What a tone's surroundings look like: a raised box, a faint wash behind code, a hairline, and the colour of code. */
-function look(tone: Tone, colors: Palette) {
+function look_(tone: Tone, colors: Palette) {
   if (tone === "ink") return { raised: colors.paper, wash: colors.wash, line: colors.rule, code: colors.ink, label: "ink3" as const, quote: "ink2" as const, bar: colors.rule };
   // On your own (ink) bubble a raised box is see-through, so there is no one colour for an edge to fade into: it has none.
   if (tone === "on-ink") return { raised: `${colors.onInk}1f`, wash: `${colors.onInk}1f`, line: `${colors.onInk}30`, code: colors.onInk, label: "on-ink" as const, quote: "on-ink" as const, bar: `${colors.onInk}66` };
@@ -88,7 +90,7 @@ function Spans({ spans, tone, mark, inLink = false }: { spans: Span[]; tone: Ton
                 accessibilityRole={file ? "link" : undefined}
                 accessibilityHint={file ? "Shows what changed in this file" : undefined}
                 onPress={file ? () => links?.onFile(file) : undefined}
-                style={[{ fontFamily: fonts.mono, fontSize: 13, backgroundColor: look(tone, colors).wash }, file ? { color: accent } : null]}
+                style={[{ fontFamily: fonts.mono, fontSize: 13, backgroundColor: look_(tone, colors).wash }, file ? { color: accent } : null]}
               >
                 {mark
                   ? splitMarked(s.text, mark).map((p, j) => (
@@ -215,8 +217,14 @@ export function laidOver(top: string, under: string): string {
   return `#${[1, 3, 5].map((i) => channel(i).toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** A code block's lines as one paragraph for the native text view, each token in its colour. */
+function codeParagraphs(lines: ReturnType<typeof highlight>, code: string, colors: Palette): TextParagraph[] {
+  const runs = lines.flatMap((line, i) => [...(i > 0 ? [{ text: "\n" }] : []), ...line.map((t) => ({ text: t.text, color: tokenColour(t.kind, colors) }))]);
+  return [{ runs, family: fonts.mono, size: 13, lineHeight: 19, color: code, indent: 0, hanging: 0, spacingBefore: 0 }];
+}
+
 /** A code block: the language and a Copy on top, the code below (it scrolls sideways rather than wrapping), a long one folded until opened. */
-function CodeBlock({ lang, text, tone, mark, onCard = false }: { lang: string; text: string; tone: Tone; mark?: string; /** It sits on a card (your bubble), not on the page. */ onCard?: boolean }) {
+function CodeBlock({ lang, text, tone, mark, onCard = false, native = false }: { lang: string; text: string; tone: Tone; mark?: string; /** It sits on a card (your bubble), not on the page. */ onCard?: boolean; /** Drawn by the system's text view, so any part of it can be selected (see NativeProse). */ native?: boolean }) {
   const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -228,7 +236,7 @@ function CodeBlock({ lang, text, tone, mark, onCard = false }: { lang: string; t
     timer.current = setTimeout(() => setCopied(false), 1500);
   };
   const colors = useColors();
-  const base = look(tone, colors);
+  const base = look_(tone, colors);
   // A tile you can see against what it sits on, as the Claude app sets its code: a card on the page, the page's colour inside a
   // card (your bubble), and a hairline round it either way.
   const l = tone === "ink" ? { ...base, raised: onCard ? colors.paper : colors.card } : base;
@@ -260,6 +268,9 @@ function CodeBlock({ lang, text, tone, mark, onCard = false }: { lang: string; t
       {/* On your own (ink) bubble the block's ground is see-through: its edge fades into what that comes out as, so a cut line reads as one that scrolls. */}
       {/* Long lines wrap: the sideways scroll could not be dragged on the phone, and a line off the screen cannot be read. */}
       <View style={{ paddingHorizontal: 12, paddingBottom: folds ? 6 : 12 }}>
+        {native ? (
+          <NativeProse paragraphs={codeParagraphs(shown, l.code, colors)} linkColor={l.code} />
+        ) : (
         <Text selectable style={[scale.mono, { color: l.code }]}>
           {shown.map((line, i) => (
             <Fragment key={i}>
@@ -277,6 +288,7 @@ function CodeBlock({ lang, text, tone, mark, onCard = false }: { lang: string; t
             </Fragment>
           ))}
         </Text>
+        )}
       </View>
       {folds && (
         <PressScale accessibilityRole="button" accessibilityLabel={folded ? `Show ${total - FOLDED_LINES} more lines of code` : "Show less code"} accessibilityState={{ expanded: !folded }} onPress={() => setOpen((o) => !o)} haptic="select" scaleTo={0.97} style={{ paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: l.line }}>
@@ -305,7 +317,7 @@ function Table({ block, tone, mark, surface }: { block: Extract<Block, { kind: "
   const widths = block.head.map((h, c) => columnWidth(h, block.rows.map((r) => r[c] ?? [])));
   const textAlign = (a: Align) => a;
   const colors = useColors();
-  const { raised, line } = look(tone, colors);
+  const { raised, line } = look_(tone, colors);
   const row = (cells: Span[][], key: string, head: boolean, last: boolean) => (
     <View key={key} accessibilityRole={head ? "header" : undefined} style={{ flexDirection: "row", backgroundColor: head ? raised : "transparent", borderBottomWidth: last ? 0 : 1, borderBottomColor: line }}>
       {cells.map((cell, c) => (
@@ -331,76 +343,86 @@ function Table({ block, tone, mark, surface }: { block: Extract<Block, { kind: "
 const BULLET_WIDTH = 10;
 
 /** Claude's text: headings, paragraphs, lists, tables, quotes, rules and code blocks. Memoised per text, so only a streaming block redraws. */
-export const Markdown = memo(function Markdown({ text, tone = "ink", voice, selectable = true, mark, files, onFile, surface }: { text: string; tone?: Tone; /** Whose words these are, in a chat: Claude's are set in the serif at 18, yours at 17. Left out, the body type of a card or a page. */ voice?: "reply" | "you"; /** What the words sit on (a table's edge fades into it while it scrolls sideways): the page unless said. */ surface?: string; /** False where a long press means something else (a message's actions); code and tables stay selectable. */ selectable?: boolean; /** What a chat search looks for: marked wherever it is in the text. Leave it out when not searching, so the text is not drawn again. */ mark?: string; /** The files this message's turn edited: a path to one of them in the words is a link to its diff. */ files?: string[]; onFile?: (path: string) => void }) {
+export const Markdown = memo(function Markdown({ text, tone = "ink", voice, selectable = true, mark, files, onFile, surface, native = false, onQuote }: { text: string; tone?: Tone; /** Whose words these are, in a chat: Claude's are set in the serif at 18, yours at 17. Left out, the body type of a card or a page. */ voice?: "reply" | "you"; /** What the words sit on (a table's edge fades into it while it scrolls sideways): the page unless said. */ surface?: string; /** False where a long press means something else (a message's actions); code and tables stay selectable. */ selectable?: boolean; /** What a chat search looks for: marked wherever it is in the text. Leave it out when not searching, so the text is not drawn again. */ mark?: string; /** The files this message's turn edited: a path to one of them in the words is a link to its diff. */ files?: string[]; onFile?: (path: string) => void; /** Claude's words are drawn by the system's text view where this build has it (see NativeProse): holding selects any part of them. Not while searching, whose marks it doesn't draw. */ native?: boolean; /** The selection's menu offers Quote, which hands the picked words here. */ onQuote?: (text: string) => void }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   const colors = useColors();
+  const accent = useAccent();
   const set = voice === "reply" ? replyText : voice === "you" ? yourText : undefined;
   // Where a tap can open a change: a link to a file always can, and code naming one of the turn's files too.
   const links = useMemo(() => (onFile ? { files: files ?? NO_FILES, onFile } : null), [files, onFile]);
-  const body = (
-    <View style={{ gap: 8 }}>
-      {blocks.map((b, i) => {
-        switch (b.kind) {
-          case "heading":
-            return b.level <= 2 ? (
-              <Txt key={i} variant="heading" tone={tone} selectable={selectable} accessibilityRole="header" style={[voice === "reply" ? replyHeading : null, { marginTop: 4 }]}>
-                <Spans spans={b.spans} tone={tone} mark={mark} />
-              </Txt>
-            ) : (
-              <Txt key={i} variant="body" tone={tone} selectable={selectable} accessibilityRole="header" style={[set, { fontWeight: "700", marginTop: 2 }]}>
-                <Spans spans={b.spans} tone={tone} mark={mark} />
-              </Txt>
-            );
-          case "paragraph":
-            return (
-              <Txt key={i} variant="body" tone={tone} selectable={selectable} style={set}>
-                <Spans spans={b.spans} tone={tone} mark={mark} />
-              </Txt>
-            );
-          case "list":
-            return (
-              <View key={i} style={{ gap: 4 }}>
-                {b.items.map((item, j) => {
-                  const m = b.meta[j];
-                  return (
-                    <View key={j} style={{ flexDirection: "row", gap: m.checked !== null ? 8 : 6, paddingLeft: m.depth * 18 }}>
-                      {m.checked !== null ? (
-                        <View style={{ width: 22, alignItems: "flex-start" }}>
-                          <TaskBox checked={m.checked} />
-                        </View>
-                      ) : (
-                        <Txt variant="body" tone={tone} style={[set, { minWidth: b.ordered ? 22 : BULLET_WIDTH }]}>
-                          {m.marker}
-                        </Txt>
-                      )}
-                      <Txt variant="body" tone={m.checked ? "ink3" : tone} selectable={selectable} style={[set, { flexGrow: 1, flexShrink: 1, textDecorationLine: m.checked ? "line-through" : "none" }]}>
-                        <Spans spans={item} tone={tone} mark={mark} />
-                      </Txt>
+  const drawnNatively = native && !mark && voice === "reply" && nativeTextAvailable();
+  const look = useMemo<ProseLook>(
+    () => ({ family: replyText.fontFamily, size: replyText.fontSize ?? 18, lineHeight: replyText.lineHeight ?? 28, headingSize: replyHeading.fontSize ?? 20, color: colors[tone === "on-ink" ? "onInk" : tone === "ink" ? "ink" : "nightText"], quiet: colors.ink2, done: colors.ink3, codeBackground: look_(tone, colors).wash, accent, mono: fonts.mono, monoSize: 13 }),
+    [colors, tone, accent],
+  );
+  const fileOf = useMemo(() => (links ? (code: string) => fileNamed(code, links.files) ?? pathNamed(code) : null), [links]);
+  const block = (b: Block, i: number) => {
+    switch (b.kind) {
+      case "heading":
+        return b.level <= 2 ? (
+          <Txt key={i} variant="heading" tone={tone} selectable={selectable} accessibilityRole="header" style={[voice === "reply" ? replyHeading : null, { marginTop: 4 }]}>
+            <Spans spans={b.spans} tone={tone} mark={mark} />
+          </Txt>
+        ) : (
+          <Txt key={i} variant="body" tone={tone} selectable={selectable} accessibilityRole="header" style={[set, { fontWeight: "700", marginTop: 2 }]}>
+            <Spans spans={b.spans} tone={tone} mark={mark} />
+          </Txt>
+        );
+      case "paragraph":
+        return (
+          <Txt key={i} variant="body" tone={tone} selectable={selectable} style={set}>
+            <Spans spans={b.spans} tone={tone} mark={mark} />
+          </Txt>
+        );
+      case "list":
+        return (
+          <View key={i} style={{ gap: 4 }}>
+            {b.items.map((item, j) => {
+              const m = b.meta[j];
+              return (
+                <View key={j} style={{ flexDirection: "row", gap: m.checked !== null ? 8 : 6, paddingLeft: m.depth * 18 }}>
+                  {m.checked !== null ? (
+                    <View style={{ width: 22, alignItems: "flex-start" }}>
+                      <TaskBox checked={m.checked} />
                     </View>
-                  );
-                })}
-              </View>
-            );
-          case "quote":
-            return (
-              // In the quote's own tone: on your ink bubble a grey quote was dark on dark.
-              <View key={i} style={{ borderLeftWidth: 3, borderLeftColor: look(tone, colors).bar, paddingLeft: 10, opacity: tone === "on-ink" ? 0.8 : 1 }}>
-                <Txt variant="body" tone={look(tone, colors).quote} selectable={selectable} style={set}>
-                  <Spans spans={b.spans} tone={tone} mark={mark} />
-                </Txt>
-              </View>
-            );
-          case "table":
-            return <Table key={i} block={b} tone={tone} mark={mark} surface={surface ?? (tone === "ink" ? colors.paper : tone === "on-ink" ? "" : colors.night)} />;
-          case "rule":
-            return <View key={i} accessibilityElementsHidden style={{ height: 1, backgroundColor: look(tone, colors).line, marginVertical: 6 }} />;
-          case "code": {
-            const code = <CodeBlock key={i} lang={b.lang} text={b.text} tone={tone} mark={mark} onCard={voice === "you"} />;
-            return b.lang.toLowerCase() === "architecture" ? <ArchitectureDiagram key={i} text={b.text} fallback={code} /> : code;
-          }
-        }
-      })}
+                  ) : (
+                    <Txt variant="body" tone={tone} style={[set, { minWidth: b.ordered ? 22 : BULLET_WIDTH }]}>
+                      {m.marker}
+                    </Txt>
+                  )}
+                  <Txt variant="body" tone={m.checked ? "ink3" : tone} selectable={selectable} style={[set, { flexGrow: 1, flexShrink: 1, textDecorationLine: m.checked ? "line-through" : "none" }]}>
+                    <Spans spans={item} tone={tone} mark={mark} />
+                  </Txt>
+                </View>
+              );
+            })}
+          </View>
+        );
+      case "quote":
+        return (
+          // In the quote's own tone: on your ink bubble a grey quote was dark on dark.
+          <View key={i} style={{ borderLeftWidth: 3, borderLeftColor: look_(tone, colors).bar, paddingLeft: 10, opacity: tone === "on-ink" ? 0.8 : 1 }}>
+            <Txt variant="body" tone={look_(tone, colors).quote} selectable={selectable} style={set}>
+              <Spans spans={b.spans} tone={tone} mark={mark} />
+            </Txt>
+          </View>
+        );
+      case "table":
+        return <Table key={i} block={b} tone={tone} mark={mark} surface={surface ?? (tone === "ink" ? colors.paper : tone === "on-ink" ? "" : colors.night)} />;
+      case "rule":
+        return <View key={i} accessibilityElementsHidden style={{ height: 1, backgroundColor: look_(tone, colors).line, marginVertical: 6 }} />;
+      case "code": {
+        const code = <CodeBlock key={i} lang={b.lang} text={b.text} tone={tone} mark={mark} onCard={voice === "you"} native={drawnNatively} />;
+        return b.lang.toLowerCase() === "architecture" ? <ArchitectureDiagram key={i} text={b.text} fallback={code} /> : code;
+      }
+    }
+  };
+  const body = drawnNatively ? (
+    <View style={{ gap: 8 }}>
+      {pieces(blocks).map((p) => (p.kind === "prose" ? <NativeProse key={p.at} paragraphs={proseParagraphs(p.blocks, look, fileOf)} linkColor={accent} onFile={links?.onFile} onQuote={onQuote} /> : block(p.block, p.at)))}
     </View>
+  ) : (
+    <View style={{ gap: 8 }}>{blocks.map(block)}</View>
   );
   return links ? <FileLinks.Provider value={links}>{body}</FileLinks.Provider> : body;
 });
