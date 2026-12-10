@@ -1,21 +1,17 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Animated, PanResponder, ScrollView, StyleSheet, TextInput, View } from "react-native";
-import { GlassView } from "expo-glass-effect";
-import { useGlass } from "../ui/Glass";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useController, useSyncState } from "../shell/hooks";
-import { Button, Txt } from "../ui/components";
+import { Button, Eyebrow, Txt } from "../ui/components";
 import { AboveKeyboard, useKeyboardUp } from "../ui/keyboard";
 import { buzz, FadeSlideIn, PressScale } from "../ui/motion";
-import { Chevron } from "../ui/Chevron";
-import { SwipeToAllow } from "../ui/SwipeToAllow";
 import { Dots } from "../ui/skeleton";
-import { control, radius, space, useBody, useColors } from "../ui/theme";
+import { radius, useBody, useColors } from "../ui/theme";
 import { diffPreviewOf } from "../view/diffPreview";
 import { approvalOf, fieldsOf, promptView, type PromptView } from "../view/prompts";
 import { QuestionAsk } from "../ui/QuestionAsk";
-import { ago, projectColorOf, projectTint } from "../view/home";
+import { ago } from "../view/home";
 import { DiffPreviewCard } from "./DiffPreviewCard";
 import type { Waiting } from "../protocol/generated/Waiting";
 
@@ -42,17 +38,55 @@ export { answersFrom, LEAVE_MS, PICK_BEAT_MS } from "../ui/QuestionAsk";
 /** What the box with a prompt's detail is called, by the prompt's tag. */
 const DETAIL_LABEL: Record<string, string> = { "Run a command": "Command", "Write a file": "File", "Change a file": "File", "Read a file": "File", "Open a web page": "Address", "Search the web": "Search" };
 
-/** One part of the decision, under a small label, on a raised panel. */
-function Section({ label, children }: { label: string; children: ReactNode }) {
+/** The box with what runs, as the board draws it: black, rounded, the command in mono (or Claude's words, for an approval). */
+function Well({ label, children }: { label: string; children: ReactNode }) {
   const colors = useColors();
   return (
-    <View style={{ gap: 8, marginTop: 4 }}>
-      <Txt variant="eyebrow" tone="night">
-        {label.toUpperCase()}
-      </Txt>
-      {/* A well sunk into the sheet on a dark theme (Saffron & Ink's black), a raised panel on the others' night. */}
-      <View style={{ backgroundColor: colors.isDark ? "#0000008c" : colors.nightRaised, borderRadius: radius.block, paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>{children}</View>
+    <View accessibilityLabel={label} style={{ backgroundColor: colors.isDark ? "#000000" : colors.paper, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
+      {children}
     </View>
+  );
+}
+
+/** One fact about it (Tool, Folder, Waiting) as a row of the board's raised card: the name quiet at the left, the value at the right. */
+function Fact({ name, value, first, strong = false }: { name: string; value: string; first: boolean; strong?: boolean }) {
+  const colors = useColors();
+  return (
+    <View accessible accessibilityLabel={`${name}: ${value}`}>
+      {!first && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: 16 }} />}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 16, minHeight: 44, paddingVertical: 10, paddingHorizontal: 16 }}>
+        <Txt variant="body" tone="ink2" style={{ fontSize: 17, lineHeight: 22 }}>
+          {name}
+        </Txt>
+        <Txt variant="body" numberOfLines={2} style={{ flex: 1, textAlign: "right", fontSize: 17, lineHeight: 22, fontWeight: strong ? "700" : "400", fontVariant: strong ? ["tabular-nums"] : undefined }}>
+          {value}
+        </Txt>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * What a decision sits in, as the Approve board draws it: the chat left dimmed above (a tap there puts it away, and it keeps
+ * waiting), and a sheet from the bottom with its grabber, as tall as what is in it.
+ */
+function Frame({ onClose, pull, children }: { onClose: () => void; pull: { panHandlers: object; pulled: Animated.Value }; children: ReactNode }) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardUp();
+  return (
+    <AboveKeyboard style={{ flex: 1 }}>
+      <StatusBar style={colors.isDark ? "light" : "dark"} />
+      <PressScale accessibilityRole="button" accessibilityLabel="Minimize" accessibilityHint="Back to the chat. The decision keeps waiting." onPress={onClose} scaleTo={1} style={{ flex: 1, minHeight: insets.top + 40, backgroundColor: "#00000080" }}>
+        <View />
+      </PressScale>
+      <Animated.View testID="decide-sheet" style={{ maxHeight: "92%", backgroundColor: colors.card, borderTopLeftRadius: 38, borderTopRightRadius: 38, paddingBottom: keyboard ? 12 : Math.max(insets.bottom, 20), transform: [{ translateY: pull.pulled }] }}>
+        <View testID="decide-top" {...pull.panHandlers} style={{ height: 30, alignItems: "center", paddingTop: 10 }}>
+          <View accessibilityElementsHidden style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: colors.shapeStrong }} />
+        </View>
+        {children}
+      </Animated.View>
+    </AboveKeyboard>
   );
 }
 
@@ -61,24 +95,22 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
 const LOAD_WAIT_MS = 8000;
 /** How far its top is dragged down before it is put away when let go. */
 const PULL_AWAY = 120;
-/** The page fading out under the buttons' tray: strips from clear to the page's own colour. */
-const TRAY_FADE = [0, 0.35, 0.7, 0.9, 1];
+/** The sheet's side margins, as the board's. */
+const SIDE = 28;
 
 export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
   const colors = useColors();
   const body = useBody();
   const controller = useController();
   const { waiting, waitingLoaded, chats } = useSyncState();
-  const insets = useSafeAreaInsets();
-  const keyboard = useKeyboardUp();
   const [outcome, setOutcome] = useState<Outcome>({ kind: "none" });
   const [note, setNote] = useState("");
+  // "Deny and tell Claude why" was tapped: the field for why is open, and Deny sends it.
+  const [telling, setTelling] = useState(false);
+  const noteRef = useRef<ComponentRef<typeof TextInput>>(null);
   // Answering already: a pick that moves on, and Send pressed meanwhile, send once.
   const answering = useRef(false);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  // How tall the buttons are: they float over the end of the decision, which keeps that much room so its last words can be
-  // scrolled up clear of them.
-  const [footHeight, setFootHeight] = useState(0);
 
   // What was asked is kept as it was first seen: once answered it leaves the list, and the screen still says what it was.
   const live = waiting.find((w) => w.request_id === requestId);
@@ -100,7 +132,6 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
     return () => clearTimeout(t);
   }, [outcome, onClose]);
 
-  const glass = useGlass();
   const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
     if (waitingLoaded) return;
@@ -123,29 +154,33 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
     }),
   ).current;
 
+  const pull = { panHandlers: pullDown.panHandlers, pulled };
+
   // Opened from a notification as the app starts, what waits isn't known yet: that isn't "answered already". The Mac gets a few
   // seconds to say; then it is taken as gone (which has its Close), and it can be closed meanwhile.
   if (!asked && !waitingLoaded && !gaveUp) {
     return (
-      <View accessibilityLabel="Loading the decision" style={{ flex: 1, backgroundColor: colors.night, padding: space.xl, paddingTop: insets.top + 60, gap: 16 }}>
-        <StatusBar style="light" />
-        <Dots color={colors.nightText} />
-        <Button label="Close" kind="night-ghost" onPress={onClose} />
-      </View>
+      <Frame onClose={onClose} pull={pull}>
+        <View accessibilityLabel="Loading the decision" style={{ paddingHorizontal: SIDE, paddingTop: 8, gap: 16 }}>
+          <Dots color={colors.ink2} />
+          <Button label="Close" kind="ghost" onPress={onClose} />
+        </View>
+      </Frame>
     );
   }
   if (!asked) {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.night, padding: space.xl, paddingTop: insets.top + 60, gap: 16 }}>
-        <StatusBar style="light" />
-        <Txt variant="title" tone="white">
-          This was answered already
-        </Txt>
-        <Txt variant="body" tone="night">
-          It isn't waiting on you any more.
-        </Txt>
-        <Button label="Close" kind="night-ghost" onPress={onClose} />
-      </View>
+      <Frame onClose={onClose} pull={pull}>
+        <View style={{ paddingHorizontal: SIDE, paddingTop: 8, gap: 12 }}>
+          <Txt variant="heading" accessibilityRole="header">
+            This was answered already
+          </Txt>
+          <Txt variant="body" tone="ink2">
+            It isn't waiting on you any more.
+          </Txt>
+          <Button label="Close" kind="ghost" onPress={onClose} />
+        </View>
+      </Frame>
     );
   }
 
@@ -157,24 +192,24 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
   // A tool with no words of its own (an MCP tool) shows everything it was given, field by field, rather than its first line.
   const fields = view.kind === "allow" && view.tag === "Use a tool" ? fieldsOf(asked.input) : [];
   const project = chat?.project ?? null;
-  const dot = project ? projectTint(projectColorOf(chat?.project_color), colors.plainTint).fg : null;
-  const when = ago(asked.at, Date.now());
+  const waited = ago(asked.at, Date.now());
   // A file change is shown as the diff it would make, read from the prompt's own input, so what is approved is what is seen.
   const preview = view.kind === "allow" && !approval ? diffPreviewOf(asked.tool_name, asked.input) : null;
   const busy = outcome.kind === "sending";
+  const tool = asked.tool_name.startsWith("mcp__") ? asked.tool_name.split("__").slice(1).join(" ") : asked.tool_name;
+  const open = outcome.kind === "none" || outcome.kind === "sending" || outcome.kind === "failed";
 
   const answer = async (allow: boolean, withAnswers: Record<string, string> | null = null) => {
     if (answering.current) return;
     answering.current = true;
     setOutcome({ kind: "sending" });
     try {
-      // An approval's note goes with the answer, either way, as on the Mac's card.
-      await controller.sync.answer(slot, requestId, allow, withAnswers, approval && note.trim() ? note.trim() : null);
+      // A note goes with a denial (why), and with an approval either way, as on the Mac's card.
+      const said = note.trim() && (approval || !allow) ? note.trim() : null;
+      await controller.sync.answer(slot, requestId, allow, withAnswers, said);
       // A reply that comes late, after the Mac stopped listing it, doesn't undo that.
       setOutcome((o) => (o.kind === "elsewhere" ? o : { kind: "done", allowed: allow, swiped: allow && !withAnswers }));
-      // The swipe buzzes for itself; the rest say what it came to.
-      if (!allow) buzz("warning");
-      else if (withAnswers) buzz("success");
+      buzz(allow ? "success" : "warning");
     } catch (e) {
       answering.current = false;
       buzz("warning");
@@ -182,201 +217,159 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
     }
   };
 
+  const noteField = (
+    <TextInput
+      ref={noteRef}
+      accessibilityLabel={approval ? "A note for Claude" : "Why, for Claude"}
+      value={note}
+      onChangeText={setNote}
+      editable={!busy}
+      multiline
+      placeholder={approval ? "Add a note for Claude (optional)" : "Tell Claude why"}
+      placeholderTextColor={colors.ink3}
+      style={{ borderRadius: 18, borderWidth: 1.5, borderColor: note.trim() ? colors.hi : "transparent", backgroundColor: colors.isDark ? colors.raised : colors.paper, color: colors.ink, paddingHorizontal: 16, paddingVertical: 12, minHeight: 48, maxHeight: 120, fontSize: body.fontSize }}
+    />
+  );
 
   return (
-    // The keyboard (for "Something else") pushes the buttons up with it, and the list above gets shorter.
-    // It rises like a sheet and is put away like one: dragged down by its top (or the circle at its top left).
-    <Animated.View style={{ flex: 1, transform: [{ translateY: pulled }] }}>
-    <AboveKeyboard style={{ backgroundColor: colors.night, overflow: "hidden", paddingTop: insets.top + 60, paddingBottom: keyboard ? 12 : Math.max(insets.bottom, 20), paddingHorizontal: space.lg }}>
-      <StatusBar style="light" />
-      {/* The decision can be put away at any point (it keeps waiting, in the chat and on Home) and come back to with Review. */}
-      <View testID="decide-top" {...pullDown.panHandlers} style={{ position: "absolute", top: 0, left: 0, right: 0, height: insets.top + 60 }}>
-        <View accessibilityElementsHidden style={{ position: "absolute", top: insets.top - 2, alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.nightLine }} />
-        <PressScale accessibilityRole="button" accessibilityLabel="Minimize" accessibilityHint="Back to the chat. The decision keeps waiting." onPress={onClose} haptic="select" scaleTo={0.88} style={{ position: "absolute", top: insets.top + 8, left: space.lg }}>
-          <View style={{ width: control, height: control, borderRadius: control / 2, alignItems: "center", justifyContent: "center", backgroundColor: colors.nightRaised, borderWidth: 1, borderColor: colors.nightLine }}>
-            <Chevron open color={colors.white} />
-          </View>
-        </PressScale>
-      </View>
-      {/* The decision runs to the bottom, under its buttons, with nothing laid behind them. */}
-      <View style={{ flex: 1 }}>
-      <ScrollView ref={scroll} testID="decide-scroll" style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: footHeight + 16 }}>
-        {/* The parts of the decision arrive one after another as the screen rises. */}
-        {/* What sort of thing it is, as a saffron eyebrow, then what is asked, as the one big line. */}
-        <FadeSlideIn from={10} delay={80} style={{ alignSelf: "flex-start" }}>
-          <Txt variant="eyebrow" style={{ color: colors.hi }}>
-            {view.tag}
-          </Txt>
-        </FadeSlideIn>
-        <FadeSlideIn from={14} delay={130}>
-          <Txt variant="heading" tone="white" accessibilityRole="header">
-            {view.title}
-          </Txt>
-        </FadeSlideIn>
-        {/* Where it is asked from, and since when: the project (in its sidebar colour), the chat, how long it has waited. */}
-        <FadeSlideIn from={12} delay={180}>
-          <View testID="decide-where" style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: -4 }}>
-            {dot && <View accessibilityElementsHidden style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />}
-            {project && (
-              <Txt variant="small" tone="white" style={{ fontWeight: "600", fontSize: 15 }}>
-                {project}
+    <Frame onClose={onClose} pull={pull}>
+      <ScrollView ref={scroll} testID="decide-scroll" style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: SIDE, paddingTop: 8, paddingBottom: 8, gap: 16 }}>
+        {view.kind === "question" ? (
+          // The questions, one at a time, as the Question board asks them.
+          <QuestionAsk
+            tone="paper"
+            questions={view.questions}
+            busy={busy || outcome.kind === "done" || outcome.kind === "elsewhere"}
+            onSend={(all) => void answer(true, all)}
+            onSkip={() => void answer(false)}
+            onStepped={() => scroll.current?.scrollTo({ y: 0, animated: false })}
+          />
+        ) : (
+          <>
+            {/* What it is, as the board heads it: that it needs your OK, what it does, and the chat and project it is in. */}
+            <FadeSlideIn from={10} delay={60} style={{ gap: 6 }}>
+              <Eyebrow color={colors.hi}>{approval ? "Needs your approval" : plan ? "A plan to approve" : "Needs your OK"}</Eyebrow>
+              <Txt variant="heading" accessibilityRole="header" style={{ fontSize: 24, lineHeight: 30, fontWeight: "700" }}>
+                {view.title}
               </Txt>
+              <Txt testID="decide-where" variant="body" tone="ink2" numberOfLines={2} style={{ fontSize: 17, lineHeight: 22 }}>
+                {[chat?.title ?? asked.chat_title ?? "A chat on your Mac", project].filter(Boolean).join(" · ")}
+              </Txt>
+            </FadeSlideIn>
+            {fields.length === 0 && (view.detail || approval) && (
+              <FadeSlideIn from={12} delay={120}>
+                <Well label={approval ? "What Claude says" : plan ? "The plan" : DETAIL_LABEL[view.tag] ?? "Details"}>
+                  {view.detail ? (
+                    <Txt variant={approval || plan ? "body" : "mono"} selectable style={approval || plan ? undefined : { fontSize: 15, lineHeight: 21 }}>
+                      {view.detail}
+                    </Txt>
+                  ) : (
+                    <Txt variant="body" tone="ink2">
+                      Claude gave no details. Ask in the chat if you need to know more first.
+                    </Txt>
+                  )}
+                </Well>
+              </FadeSlideIn>
             )}
-            <Txt variant="small" tone="night" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15 }}>
-              {chat?.title ?? asked.chat_title ?? "A chat on your Mac"}
-            </Txt>
-            <Txt variant="small" tone="night" style={{ marginLeft: "auto", fontSize: 15 }}>
-              {when === "now" ? "just now" : `${when} ago`}
-            </Txt>
-          </View>
-        </FadeSlideIn>
-
-        {view.kind === "allow" && fields.length === 0 && (view.detail || approval) && (
-          <FadeSlideIn from={14} delay={240}>
-            <Section label={approval ? "What Claude says" : plan ? "The plan" : DETAIL_LABEL[view.tag] ?? "Details"}>
-              {view.detail ? (
-                <Txt variant={approval || plan ? "body" : "mono"} tone="white" selectable>
-                  {view.detail}
-                </Txt>
-              ) : (
-                <Txt variant="body" tone="night">
-                  Claude gave no details. Ask in the chat if you need to know more first.
-                </Txt>
-              )}
-            </Section>
-          </FadeSlideIn>
-        )}
-        {fields.length > 0 && (
-          <FadeSlideIn from={14} delay={240}>
-            <Section label="What it is given">
-              {fields.map((f) => (
-                <View key={f.label} style={{ gap: 2 }}>
-                  <Txt variant="tiny" tone="night" style={{ fontWeight: "700" }}>
-                    {f.label}
-                  </Txt>
-                  <Txt variant="mono" tone="white" selectable>
-                    {f.value}
-                  </Txt>
-                </View>
-              ))}
-            </Section>
-          </FadeSlideIn>
-        )}
-        {preview && (
-          <FadeSlideIn from={14} delay={270}>
-            <DiffPreviewCard preview={preview} file={null} />
-          </FadeSlideIn>
-        )}
-        {approval && outcome.kind !== "done" && (
-          <FadeSlideIn from={10} delay={290}>
-            <TextInput
-              accessibilityLabel="A note for Claude"
-              value={note}
-              onChangeText={setNote}
-              editable={!busy}
-              multiline
-              placeholder="Add a note for Claude (optional)"
-              placeholderTextColor={colors.nightText}
-              style={{ borderRadius: radius.inner, borderWidth: 1.5, borderColor: note.trim() ? colors.hi : colors.nightLine, color: colors.white, padding: 12, minHeight: 48, maxHeight: 120, fontSize: body.fontSize }}
-            />
-          </FadeSlideIn>
-        )}
-        {view.kind === "allow" && (
-          <FadeSlideIn from={10} delay={300}>
-            <Txt variant="small" tone="night">
-              {approval ? (
-                "Claude waits for your answer, and a yes covers this one action, nothing more."
-              ) : plan ? (
-                "Approving lets Claude start on it. Deny and it keeps planning."
-              ) : (
-                <>
-                  This runs on <Txt variant="small" style={{ color: colors.hi, fontWeight: "700" }}>your Mac</Txt>, not this phone.
-                </>
-              )}
-            </Txt>
-          </FadeSlideIn>
-        )}
-        {/* The questions, one at a time, as the Claude app asks them (the same as where the chat's message box was). */}
-        {view.kind === "question" && (
-          <FadeSlideIn from={12} delay={220}>
-            <QuestionAsk
-              tone="night"
-              kicker={false}
-              questions={view.questions}
-              busy={busy || outcome.kind === "done" || outcome.kind === "elsewhere"}
-              onSend={(all) => void answer(true, all)}
-              onSkip={() => void answer(false)}
-              onStepped={() => scroll.current?.scrollTo({ y: 0, animated: false })}
-            />
-          </FadeSlideIn>
+            {fields.length > 0 && (
+              <FadeSlideIn from={12} delay={120}>
+                <Well label="What it is given">
+                  {fields.map((f) => (
+                    <View key={f.label} style={{ gap: 2 }}>
+                      <Txt variant="tiny" tone="ink2" style={{ fontWeight: "700" }}>
+                        {f.label}
+                      </Txt>
+                      <Txt variant="mono" selectable>
+                        {f.value}
+                      </Txt>
+                    </View>
+                  ))}
+                </Well>
+              </FadeSlideIn>
+            )}
+            {preview && (
+              <FadeSlideIn from={12} delay={150}>
+                <DiffPreviewCard preview={preview} file={null} />
+              </FadeSlideIn>
+            )}
+            <FadeSlideIn from={12} delay={180}>
+              <View testID="decide-facts" style={{ backgroundColor: colors.isDark ? colors.raised : colors.paper, borderRadius: 22, overflow: "hidden" }}>
+                {[
+                  { name: "Tool", value: approval ? "Approval" : tool },
+                  ...(project ? [{ name: "Folder", value: project }] : []),
+                  { name: "Waiting", value: waited === "now" ? "just now" : waited, strong: true },
+                ].map((f, i) => (
+                  <Fact key={f.name} name={f.name} value={f.value} strong={f.strong} first={i === 0} />
+                ))}
+              </View>
+            </FadeSlideIn>
+            {open && (approval || telling) && <FadeSlideIn from={8}>{noteField}</FadeSlideIn>}
+          </>
         )}
       </ScrollView>
 
-      {/* Its buttons float over the end of the decision on a tray of glass, the page fading out under it, so they stand apart
-          from what scrolls beneath them. */}
-      {!(view.kind === "question" && (outcome.kind === "none" || outcome.kind === "sending")) && (
-      <View testID="decide-buttons" pointerEvents="box-none" onLayout={(e) => setFootHeight(e.nativeEvent.layout.height)} style={{ position: "absolute", left: -4, right: -4, bottom: 0 }}>
-      <View pointerEvents="none" style={{ position: "absolute", left: -space.lg, right: -space.lg, top: -28, bottom: -40 }}>
-        {TRAY_FADE.map((a, i) => (
-          <View key={i} style={{ flex: i === TRAY_FADE.length - 1 ? 6 : 1, backgroundColor: `${colors.night}${Math.round(a * 255).toString(16).padStart(2, "0")}` }} />
-        ))}
-      </View>
-      <View testID="decide-tray" style={{ borderRadius: 30, padding: 10, gap: 6, backgroundColor: `${colors.night}e6`, borderWidth: 1, borderColor: colors.nightLine, overflow: "hidden" }}>
-      {glass && <GlassView colorScheme="dark" glassEffectStyle="regular" pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 30 }]} />}
-      {outcome.kind === "failed" && (
-        <Txt variant="small" tone="white" style={{ backgroundColor: `${colors.stop}55`, padding: 10, borderRadius: radius.inner, marginBottom: 10 }} accessibilityRole="alert">
-          {outcome.why}
-        </Txt>
-      )}
-      {outcome.kind === "elsewhere" && (
-        <Txt variant="small" tone="night" style={{ marginBottom: 12 }} accessibilityRole="alert">
-          {outcome.ours ? "It isn't waiting any more." : "Answered on your Mac."}
-        </Txt>
-      )}
-      {/* An allowed permission says so under its circle instead (below), where Deny was. */}
-      {outcome.kind === "done" && !(outcome.allowed && view.kind !== "question") && (
-        <FadeSlideIn from={8}>
-          <Txt variant="small" tone="night" style={{ marginBottom: 12 }} accessibilityRole="alert">
-            {outcome.allowed ? (view.kind === "question" ? "Answer sent." : "Allowed.") : view.kind === "question" ? "Skipped." : "Denied."}
+      <View testID="decide-buttons" style={{ paddingHorizontal: SIDE, paddingTop: 12, gap: 10 }}>
+        {outcome.kind === "failed" && (
+          <Txt variant="small" tone="stop" accessibilityRole="alert" style={{ fontSize: 15, lineHeight: 20 }}>
+            {outcome.why}
           </Txt>
-        </FadeSlideIn>
-      )}
-
-      {outcome.kind === "none" || outcome.kind === "sending" || outcome.kind === "failed" ? (
-        view.kind === "question" ? null : (
-          <View style={{ gap: 8 }}>
-            {/* It stays up while the answer goes, and shows it was allowed (it can't be dragged again). */}
-            {/* A failed answer brings a fresh one back (the key), not the one that looks allowed. */}
-            <SwipeToAllow settle="center" key={outcome.kind === "failed" ? "again" : "first"} label={approval ? "Swipe to approve" : "Swipe to allow"} doneLabel={approval ? "Approved" : "Allowed"} onAllow={() => answer(true)} />
-            <Button label={approval ? "Don't approve" : "Deny"} kind="night-stop" disabled={busy} onPress={() => answer(false)} />
-          </View>
-        )
-      ) : outcome.kind === "done" && outcome.allowed && view.kind !== "question" ? (
-        <View testID="approved" style={{ gap: 8 }}>
-          {/* The same bar, now closed in to a circle with the check: it closes this by itself, and a tap on it does so at once. */}
-          {/* The same bar, closed in to a circle in the middle of the tray. */}
-          <SwipeToAllow settle="center" key="first" label={approval ? "Swipe to approve" : "Swipe to allow"} doneLabel={approval ? "Approved" : "Allowed"} onAllow={() => {}} onDone={onClose} />
-          {/* Deny's place is kept, so the circle isn't pushed down and the tray doesn't shrink under it; what it came to is said
-              there, under the circle, instead of in a corner over it. */}
-          <View>
-            <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}>
-              <Button label={approval ? "Don't approve" : "Deny"} kind="night-stop" disabled onPress={() => {}} />
+        )}
+        {outcome.kind === "elsewhere" && (
+          <Txt variant="small" tone="ink2" accessibilityRole="alert" style={{ fontSize: 15, lineHeight: 20 }}>
+            {outcome.ours ? "It isn't waiting any more." : "Answered on your Mac."}
+          </Txt>
+        )}
+        {outcome.kind === "done" && (
+          <FadeSlideIn from={6}>
+            <Txt variant="small" tone={outcome.allowed ? "go" : "ink2"} accessibilityRole="alert" style={{ fontSize: 15, lineHeight: 20, textAlign: "center" }}>
+              {outcome.allowed ? (view.kind === "question" ? "Answer sent." : approval ? "Approved." : "Allowed.") : view.kind === "question" ? "Skipped." : "Denied."}
+            </Txt>
+          </FadeSlideIn>
+        )}
+        {view.kind === "question" ? (
+          !open && <Button label="Done" kind="ghost" onPress={onClose} />
+        ) : open ? (
+          <>
+            {/* As the board has them: Deny and Allow side by side, Allow in saffron. */}
+            <View style={{ flexDirection: "row", gap: 12 }}>
+              <Choice label={approval ? "Don't approve" : telling && note.trim() ? "Deny and tell" : "Deny"} disabled={busy} onPress={() => void answer(false)} />
+              <Choice label={approval ? "Approve" : "Allow"} strong disabled={busy} onPress={() => void answer(true)} />
             </View>
-            <FadeSlideIn from={6} delay={260} style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]}>
-              <Txt variant="small" tone="night" style={{ textAlign: "center" }} accessibilityRole="alert">
-                {approval ? "Approved." : "Allowed."}
-              </Txt>
-            </FadeSlideIn>
-          </View>
-        </View>
-      ) : (
-        <Button label="Done" kind="night-ghost" onPress={onClose} />
-      )}
+            {!approval && !telling && (
+              <PressScale
+                accessibilityRole="button"
+                accessibilityLabel="Deny and tell Claude why"
+                disabled={busy}
+                onPress={() => {
+                  setTelling(true);
+                  setTimeout(() => noteRef.current?.focus(), 50);
+                }}
+                haptic="select"
+                scaleTo={0.97}
+                style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}
+              >
+                <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, color: colors.hi, textDecorationLine: "underline" }}>
+                  Deny and tell Claude why
+                </Txt>
+              </PressScale>
+            )}
+          </>
+        ) : (
+          <Button label="Done" kind="ghost" onPress={onClose} />
+        )}
       </View>
-      </View>
-      )}
-      </View>
-    </AboveKeyboard>
-    </Animated.View>
+    </Frame>
+  );
+}
+
+/** Deny or Allow, as the board draws them: a pill as wide as half the sheet, Allow in saffron with a light rim. */
+function Choice({ label, strong = false, disabled, onPress }: { label: string; strong?: boolean; disabled: boolean; onPress: () => void }) {
+  const colors = useColors();
+  return (
+    <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} opacity={disabled ? 0.5 : 1} onPress={onPress} haptic="select" scaleTo={0.96} style={{ flex: 1, minHeight: 52, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, backgroundColor: strong ? colors.hi : colors.isDark ? "#7676803d" : colors.wash, borderWidth: strong ? 1 : 0, borderColor: "#ffffff59" }}>
+      <Txt variant="body" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 19, lineHeight: 24, fontWeight: "700", color: strong ? "#1a1712" : colors.ink }}>
+        {label}
+      </Txt>
+    </PressScale>
   );
 }

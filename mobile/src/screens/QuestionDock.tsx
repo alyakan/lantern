@@ -2,8 +2,6 @@ import { useRef, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Item } from "../sync/reducer";
-import { COMPOSER_FILL, Glass, useGlass } from "../ui/Glass";
-import { barRoom } from "../ui/keyboard";
 import { buzz, FadeSlideIn } from "../ui/motion";
 import { QuestionAsk } from "../ui/QuestionAsk";
 import { useColors } from "../ui/theme";
@@ -19,7 +17,6 @@ const LIST_SHARE = 0.42;
  */
 export function QuestionDock({ item, onAnswer }: { item: Extract<Item, { kind: "prompt" }>; onAnswer: (allow: boolean, answers: Record<string, string> | null) => Promise<void> }) {
   const insets = useSafeAreaInsets();
-  const glass = useGlass();
   const colors = useColors();
   const { height } = useWindowDimensions();
   const [busy, setBusy] = useState(false);
@@ -39,10 +36,11 @@ export function QuestionDock({ item, onAnswer }: { item: Extract<Item, { kind: "
   };
   return (
     <FadeSlideIn from={16}>
-      <View testID="question-dock" style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: barRoom(insets.bottom), backgroundColor: glass ? "transparent" : colors.paper }}>
-        <Glass lift={0.12} fill={COMPOSER_FILL} style={{ borderRadius: 22, padding: 14 }}>
+      {/* As the Question boards draw it: a card of the sheet's grey, rounded as the screen's corners are, just off the screen's edges. */}
+      <View testID="question-dock" style={{ paddingHorizontal: 8, paddingTop: 8, paddingBottom: Math.max(8, insets.bottom - 26) }}>
+        <View style={{ borderRadius: 38, paddingHorizontal: 16, paddingTop: 20, paddingBottom: 16, backgroundColor: colors.card }}>
           <QuestionAsk tone="paper" questions={questionsOf(item.input)} busy={busy} maxListHeight={Math.round(height * LIST_SHARE)} onSend={(answers) => go(true, answers)} onSkip={() => go(false, null)} />
-        </Glass>
+        </View>
       </View>
     </FadeSlideIn>
   );

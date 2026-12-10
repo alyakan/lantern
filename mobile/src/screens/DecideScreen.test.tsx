@@ -32,91 +32,57 @@ async function decide(w = push, answers: Parameters<typeof attachSession>[1] = {
   return { controller, onClose, ...session };
 }
 
-const swipe = () => screen.getByLabelText("Swipe to allow");
-const activate = (node = swipe()) => fireEvent(node, "accessibilityAction", { nativeEvent: { actionName: "activate" } });
+const allow = () => fireEvent.press(screen.getByRole("button", { name: "Allow" }));
 
 describe("deciding", () => {
-  it("says what is asked and where it runs, with the command to read before allowing it", async () => {
+  it("says, as the Approve board does, that it needs your OK, what it does, where, the command, and the tool, folder and wait", async () => {
     await decide();
-    expect(screen.getByText("Run a command")).toBeTruthy();
-    expect(screen.getByText("Push the release branch")).toBeTruthy();
-    // Where: the project, the chat, and how long it has waited.
-    expect(screen.getByText("lantern")).toBeTruthy();
-    expect(screen.getByText("Release 0.1.53")).toBeTruthy();
-    expect(screen.getByText(/ ago$|^just now$/)).toBeTruthy();
-    expect(screen.getByText("COMMAND")).toBeTruthy();
+    expect(screen.getByText("Needs your OK")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Push the release branch" })).toBeTruthy();
+    expect(screen.getByText("Release 0.1.53 · lantern")).toBeTruthy();
+    expect(screen.getByLabelText("Command")).toBeTruthy();
     expect(screen.getByText("git push origin release/0.1.53")).toBeTruthy();
-    expect(screen.getByText(/This runs on/)).toBeTruthy();
+    expect(screen.getByLabelText("Tool: Bash")).toBeTruthy();
+    expect(screen.getByLabelText("Folder: lantern")).toBeTruthy();
+    expect(screen.getByLabelText(/^Waiting: /)).toBeTruthy();
   });
 
-  it("floats its buttons over the decision, with nothing laid behind them, and keeps room under the decision's last words", async () => {
+  it("is a sheet over the chat, with the chat dimmed above it", async () => {
     await decide();
-    const buttons = screen.getByTestId("decide-buttons");
-    const style = StyleSheet.flatten(buttons.props.style);
-    expect(style).toMatchObject({ position: "absolute", bottom: 0 });
-    expect(style.backgroundColor).toBeUndefined();
-    await act(async () => fireEvent(buttons, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 120 } } }));
-    expect(StyleSheet.flatten(screen.getByTestId("decide-scroll").props.contentContainerStyle).paddingBottom).toBe(136);
+    expect(StyleSheet.flatten(screen.getByTestId("decide-sheet").props.style)).toMatchObject({ borderTopLeftRadius: 38 });
+    expect(StyleSheet.flatten(screen.getByRole("button", { name: "Minimize" }).props.style).backgroundColor).toBe("#00000080");
   });
 
-  it("a tap on the swipe does not allow anything", async () => {
-    const { asked } = await decide();
-    await fireEvent.press(swipe());
-    await fireEvent.press(screen.getByTestId("swipe-knob"));
-    expect(asked.filter((r) => r.op === "answer")).toEqual([]);
-    expect(screen.queryByText("Allowed.")).toBeNull();
-  });
-
-  it("a screen reader's Allow action allows, once", async () => {
+  it("allows with a tap on Allow, once", async () => {
     const { lastOf, asked } = await decide();
-    const bar = swipe();
-    await activate(bar);
-    await activate(bar);
+    const button = screen.getByRole("button", { name: "Allow" });
+    await fireEvent.press(button);
+    await fireEvent.press(button);
     await waitFor(() => expect(screen.getByText("Allowed.")).toBeTruthy());
     expect(lastOf("answer")).toEqual({ op: "answer", slot: "a", request_id: "p1", allow: true, message: null, answers: null });
     expect(asked.filter((r) => r.op === "answer")).toHaveLength(1);
   });
 
-  it("keeps the bar on screen once allowed, closed in to a check circle that goes back to the chat, in place of Deny and Done", async () => {
-    const { onClose } = await decide();
-    await act(async () => activate());
-    await waitFor(() => expect(screen.getByText("Allowed.")).toBeTruthy());
-    expect(screen.queryByLabelText("Swipe to allow")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
-    await fireEvent.press(screen.getByRole("button", { name: "Allowed" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("an approval closes by itself after a second, the circle sooner, and what else this phone did after less", async () => {
+  it("once allowed, has Done in place of Deny and Allow, and closes by itself after a second", async () => {
     expect(APPROVED_CLOSE_MS).toBe(1000);
     expect(DONE_CLOSE_MS).toBeLessThan(APPROVED_CLOSE_MS);
     expect(CLOSE_AFTER_MS).toBe(1500);
     const { onClose } = await decide();
-    await activate();
+    await allow();
     await waitFor(() => expect(screen.getByText("Allowed.")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
     const allowedAt = Date.now();
-    expect(onClose).not.toHaveBeenCalled();
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1), { timeout: APPROVED_CLOSE_MS + 1500 });
     expect(Date.now() - allowedAt).toBeGreaterThanOrEqual(APPROVED_CLOSE_MS - 250);
     expect(Date.now() - allowedAt).toBeLessThan(CLOSE_AFTER_MS);
   });
 
-  it("closes in to the check and shows nothing going out over the screen: no ripple, for an approval or anything else", async () => {
-    await decide();
-    await act(async () => activate());
-    await waitFor(() => expect(screen.getByText("Allowed.")).toBeTruthy());
-    // Not even once the circle has been laid out, which is when the ripple used to start.
-    await act(async () => fireEvent(screen.getByTestId("approved"), "layout", { nativeEvent: { layout: { x: 22, y: 500, width: 346, height: 110 } } }));
-    expect(screen.queryByTestId("approve-ripple", { includeHiddenElements: true })).toBeNull();
-    expect(screen.queryByTestId("approve-frame", { includeHiddenElements: true })).toBeNull();
-  });
-
   it("an answer to a question, or a denial, closes sooner than an approval does, by itself", async () => {
     const { onClose } = await decide(question);
     await fireEvent.press(screen.getByText("Stable"));
-    await waitFor(() => expect(screen.getByText("Check your answer")).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText("Check your answer")).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "Send answer" }));
     await waitFor(() => expect(screen.getByText("Answer sent.")).toBeTruthy());
     const sentAt = Date.now();
@@ -124,64 +90,30 @@ describe("deciding", () => {
     expect(Date.now() - sentAt).toBeLessThan(APPROVED_CLOSE_MS);
   });
 
-  it("says what it came to in small, regular text, not a line of its own voice", async () => {
-    await decide();
-    await act(async () => activate());
-    await waitFor(() => expect(screen.getByText("Allowed.")).toBeTruthy());
-    const style = StyleSheet.flatten(screen.getByText("Allowed.").props.style);
-    expect(style).toMatchObject({ fontSize: 13 });
-    expect(style.fontWeight).toBeUndefined();
-  });
-
-  it("keeps the circle where the bar was: Deny's place is held, unseen, not given up", async () => {
-    await decide();
-    await act(async () => activate());
-    await waitFor(() => expect(screen.getByText("Allowed.")).toBeTruthy());
-    // Not there to a reader or a finger…
-    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
-    // …but still taking its room under the circle.
-    expect(screen.getByText("Deny", { includeHiddenElements: true })).toBeTruthy();
-  });
-
-  it("the circle can't be tapped away before the answer has gone", async () => {
-    let release: (v: unknown) => void = () => {};
-    const { controller } = makeController();
-    controller.sync.onSession({ welcome: { type: "welcome", protocol: 1, app_version: "t", mac_name: "Mac", epoch: 1 }, ask: () => new Promise((r) => (release = r)) } as never);
-    const onClose = jest.fn();
-    await renderWith(<DecideScreen slot="a" requestId="p1" onClose={onClose} />, { chats: [chat()], waiting: [waiting()] }, controller);
-    await act(async () => activate());
-    // The bar says it was allowed, but it is not yet something to press.
-    await fireEvent.press(screen.getByRole("button", { name: "Allowed" }));
-    expect(onClose).not.toHaveBeenCalled();
-    release(null);
-    await waitFor(() => expect(screen.getByText("Allowed.")).toBeTruthy());
-    await fireEvent.press(screen.getByRole("button", { name: "Allowed" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("brings a fresh swipe back when the answer failed, not one that looks allowed", async () => {
+  it("says why it failed, keeps Deny and Allow, and can be tried again", async () => {
     await decide(push, { answer: new Error("That was answered already, or Claude stopped asking.") });
-    await act(async () => activate());
+    await allow();
     await waitFor(() => expect(screen.getByText("That was answered already, or Claude stopped asking.")).toBeTruthy());
-    expect(screen.getByLabelText("Swipe to allow")).toBeTruthy();
-    expect(screen.queryByLabelText("Allowed")).toBeNull();
-    // And it can be tried again.
-    await act(async () => activate(screen.getByLabelText("Swipe to allow")));
+    expect(screen.queryByText("Allowed.")).toBeNull();
+    await allow();
     await waitFor(() => expect(screen.getAllByText("That was answered already, or Claude stopped asking.").length).toBeGreaterThan(0));
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
   });
 
   it("denies with one tap", async () => {
     const { lastOf } = await decide();
     await fireEvent.press(screen.getByRole("button", { name: "Deny" }));
     await waitFor(() => expect(screen.getByText("Denied.")).toBeTruthy());
-    expect(lastOf("answer")).toMatchObject({ allow: false, answers: null });
+    expect(lastOf("answer")).toMatchObject({ allow: false, answers: null, message: null });
   });
 
-  it("says why when it can't be answered (it was answered already), and stays so it can be closed", async () => {
-    await decide(push, { answer: new Error("That was answered already, or Claude stopped asking.") });
-    await fireEvent.press(screen.getByRole("button", { name: "Deny" }));
-    await waitFor(() => expect(screen.getByText("That was answered already, or Claude stopped asking.")).toBeTruthy());
-    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+  it("denies and tells Claude why, from the link under the buttons", async () => {
+    const { lastOf } = await decide();
+    expect(screen.queryByLabelText("Why, for Claude")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Deny and tell Claude why" }));
+    await fireEvent.changeText(screen.getByLabelText("Why, for Claude"), "  push after the review  ");
+    await fireEvent.press(screen.getByRole("button", { name: "Deny and tell" }));
+    await waitFor(() => expect(lastOf("answer")).toMatchObject({ allow: false, message: "push after the review" }));
   });
 
   it("closes by itself a moment after it is answered", async () => {
@@ -209,27 +141,26 @@ describe("deciding", () => {
   it("can be minimized once the answer failed, and for a question", async () => {
     const { onClose } = await decide(question, { answer: new Error("No reply from your Mac.") });
     await fireEvent.press(screen.getByText("Stable"));
-    await waitFor(() => expect(screen.getByText("Check your answer")).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText("Check your answer")).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "Send answer" }));
     await waitFor(() => expect(screen.getByText("No reply from your Mac.")).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "Minimize" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("an answer whose reply was lost (a timeout) is closed once the Mac stops listing it, not left with the swipe up", async () => {
+  it("an answer whose reply was lost (a timeout) is closed once the Mac stops listing it, not left with Allow up", async () => {
     const { controller, onClose } = await decide(push, { answer: new Error("No reply from your Mac.") });
-    await act(async () => activate());
+    await allow();
     await waitFor(() => expect(screen.getByText("No reply from your Mac.")).toBeTruthy());
-    expect(screen.getByLabelText("Swipe to allow")).toBeTruthy();
     // The Mac had the answer after all: the prompt leaves its list.
     await act(async () => controller.sync.apply({ type: "waiting", list: [] }));
     expect(screen.getByText("It isn't waiting any more.")).toBeTruthy();
-    expect(screen.queryByLabelText("Swipe to allow")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
     expect(screen.queryByText("No reply from your Mac.")).toBeNull();
     await waitFor(() => expect(onClose).toHaveBeenCalled(), { timeout: CLOSE_AFTER_MS + 1500 });
   });
 
-  it("a reply that fails after the prompt is gone doesn't bring the swipe back", async () => {
+  it("a reply that fails after the prompt is gone doesn't bring Allow back", async () => {
     let fail: (e: Error) => void = () => {};
     const { controller } = makeController();
     attachSession(controller);
@@ -238,12 +169,12 @@ describe("deciding", () => {
     const ask = live.ask;
     live.ask = (r) => (r.op === "answer" ? new Promise((_, reject) => (fail = reject)) : ask(r));
     await renderWith(<DecideScreen slot="a" requestId="p1" onClose={jest.fn()} />, { chats: [chat()], waiting: [push] }, controller);
-    await act(async () => activate());
+    await allow();
     await act(async () => controller.sync.apply({ type: "waiting", list: [] }));
     expect(screen.getByText("It isn't waiting any more.")).toBeTruthy();
     await act(async () => fail(new Error("No reply from your Mac.")));
     expect(screen.getByText("It isn't waiting any more.")).toBeTruthy();
-    expect(screen.queryByLabelText("Swipe to allow")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
   });
 
   it("says a prompt already gone was answered already", async () => {
@@ -266,13 +197,14 @@ describe("deciding", () => {
     expect(screen.getByText("This was answered already")).toBeTruthy();
   });
 
-  it("an approval says what it approves, and is approved with a swipe", async () => {
+  it("an approval says what it approves, and is approved with a tap", async () => {
     const approval = waiting({ request_id: "ap", tool_name: "mcp__lantern__request_approval", input: { action: "merge PR 12", reason: "CI is green" } });
     const { lastOf } = await decide(approval);
-    expect(screen.getByText("Approval")).toBeTruthy();
+    expect(screen.getByText("Needs your approval")).toBeTruthy();
     expect(screen.getByText("Approve merge PR 12?")).toBeTruthy();
     expect(screen.getByText("CI is green")).toBeTruthy();
-    await act(async () => void activate(screen.getByLabelText("Swipe to approve")));
+    expect(screen.queryByRole("button", { name: "Deny and tell Claude why" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(lastOf("answer")).toMatchObject({ request_id: "ap", allow: true }));
     expect(approvalOf("Bash", {})).toBeNull();
   });
@@ -282,11 +214,10 @@ describe("deciding", () => {
     const approval = waiting({ request_id: "ap", tool_name: "Approval", input: { action: "Merge PR #144", details } });
     const { lastOf } = await decide(approval);
     expect(screen.getByText("Approve Merge PR #144?")).toBeTruthy();
-    expect(screen.getByText("WHAT CLAUDE SAYS")).toBeTruthy();
+    expect(screen.getByLabelText("What Claude says")).toBeTruthy();
     expect(screen.getByText(details)).toBeTruthy();
-    expect(screen.queryByText(/This runs on/)).toBeNull();
     await fireEvent.changeText(screen.getByLabelText("A note for Claude"), "  after lunch  ");
-    await act(async () => void activate(screen.getByLabelText("Swipe to approve")));
+    await fireEvent.press(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(lastOf("answer")).toMatchObject({ request_id: "ap", allow: true, message: "after lunch" }));
   });
 
@@ -299,7 +230,7 @@ describe("deciding", () => {
 
   it("an MCP tool lists everything it is given, not only its first line", async () => {
     await decide(waiting({ request_id: "t", tool_name: "mcp__github__create_issue", input: { repo: "alyakan/lantern", title: "Bug", labels: ["mobile"] } }));
-    expect(screen.getByText("WHAT IT IS GIVEN")).toBeTruthy();
+    expect(screen.getByLabelText("What it is given")).toBeTruthy();
     expect(screen.getByText("alyakan/lantern")).toBeTruthy();
     expect(screen.getByText("Bug")).toBeTruthy();
     expect(screen.getByText(/"mobile"/)).toBeTruthy();
@@ -310,13 +241,12 @@ describe("deciding", () => {
 describe("a question", () => {
   it("shows its options, and sends the chosen one as the answer", async () => {
     const { lastOf } = await decide(question);
-    expect(screen.getByText("Claude has a question")).toBeTruthy();
     expect(screen.getByText("Which channel?")).toBeTruthy();
     expect(screen.getByText("Testers first")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Next" }).props.accessibilityState).toMatchObject({ disabled: true });
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
     await fireEvent.press(screen.getByText("Beta"));
     // The pick holds, the others dimmed, then a recap of it: nothing has gone yet.
-    await waitFor(() => expect(screen.getByText("Check your answer")).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText("Check your answer")).toBeTruthy());
     expect(screen.getByRole("button", { name: /Which channel\?: Beta/ })).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Send answer" }));
     await waitFor(() => expect(screen.getByText("Answer sent.")).toBeTruthy());
@@ -325,7 +255,8 @@ describe("a question", () => {
 
   it("a lone question's pick shows in a recap that can go back to change it, and goes from Send, once", async () => {
     const { asked } = await decide(question);
-    expect(screen.queryByTestId("question-steps")).toBeNull();
+    // One question: no bars.
+    expect(screen.queryByRole("button", { name: /^Question 1 of/ })).toBeNull();
     await fireEvent.press(screen.getByText("Stable"));
     await waitFor(() => expect(screen.getByTestId("question-recap")).toBeTruthy());
     expect(asked.some((r) => r.op === "answer")).toBe(false);
@@ -339,35 +270,32 @@ describe("a question", () => {
     expect(asked.filter((r) => r.op === "answer")).toEqual([expect.objectContaining({ answers: { "Which channel?": "Beta" } })]);
   });
 
-  it("asks several questions one at a time: a pick moves on, the arrows go back and on with the answers kept, and a recap sends them all", async () => {
+  it("asks several questions one at a time: a pick moves on, the bars go back and on with the answers kept, and a recap sends them all", async () => {
     const { asked, lastOf } = await decide(several);
-    expect(screen.getByText("Claude has questions")).toBeTruthy();
-    expect(screen.getByText("1 of 2")).toBeTruthy();
+    const bar = (n: number) => screen.getByRole("button", { name: `Question ${n} of 2` });
+    expect(bar(1).props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.getByText("Which channel?")).toBeTruthy();
     expect(screen.queryByText("Which platforms?")).toBeNull();
-    expect(screen.getByRole("button", { name: "Next" }).props.accessibilityState).toMatchObject({ disabled: true });
-    // The second can't be skipped to before it is reached, and there is none before the first.
-    expect(screen.getByRole("button", { name: "Next question" }).props.accessibilityState).toMatchObject({ disabled: true });
-    expect(screen.getByRole("button", { name: "Previous question" }).props.accessibilityState).toMatchObject({ disabled: true });
+    // A question with one answer has no Next: a pick moves on. The second can't be gone to before it is reached.
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    expect(bar(2).props.accessibilityState).toMatchObject({ disabled: true });
     await fireEvent.press(screen.getByText("Beta"));
     await waitFor(() => expect(screen.getByText("Which platforms?")).toBeTruthy());
     expect(screen.queryByText("Which channel?")).toBeNull();
-    expect(screen.getByText("2 of 2")).toBeTruthy();
+    expect(bar(2).props.accessibilityState).toMatchObject({ selected: true });
     // Several can be picked here: nothing moves on until Next.
     expect(screen.getByRole("button", { name: "Next" }).props.accessibilityState).toMatchObject({ disabled: true });
     await fireEvent.press(screen.getByText("iOS"));
     await fireEvent.press(screen.getByText("Android"));
     expect(asked.some((r) => r.op === "answer")).toBe(false);
-    await fireEvent.press(screen.getByRole("button", { name: "Previous question" }));
+    await fireEvent.press(bar(1));
     expect(screen.getByText("Which channel?")).toBeTruthy();
     expect(screen.getByRole("radio", { name: /Beta/ }).props.accessibilityState).toMatchObject({ checked: true });
-    expect(screen.getByRole("button", { name: "Previous question" }).props.accessibilityState).toMatchObject({ disabled: true });
-    await fireEvent.press(screen.getByRole("button", { name: "Next question" }));
+    await fireEvent.press(bar(2));
     expect(screen.getByText("Which platforms?")).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: /Android/ }).props.accessibilityState).toMatchObject({ checked: true });
     await fireEvent.press(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByText("Check your answers")).toBeTruthy();
-    expect(screen.getByText("Review")).toBeTruthy();
+    expect(screen.getByLabelText("Check your answers")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Which platforms\?: iOS, Android/ })).toBeTruthy();
     expect(asked.some((r) => r.op === "answer")).toBe(false);
     await fireEvent.press(screen.getByRole("button", { name: "Send answers" }));
@@ -380,7 +308,7 @@ describe("a question", () => {
     await fireEvent.changeText(screen.getByLabelText("Something else"), "Nightly");
     await fireEvent.press(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByText("Which platforms?")).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "Previous question" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Question 1 of 2" }));
     await fireEvent(screen.getByLabelText("Something else"), "submitEditing");
     expect(screen.getByText("Which platforms?")).toBeTruthy();
   });
@@ -403,7 +331,7 @@ describe("a question", () => {
     await decide(question);
     expect(screen.getByRole("radio", { name: /Stable/ })).toHaveTextContent(/^StableEveryone gets it/);
     expect(screen.getByRole("radio", { name: /Beta/ })).toHaveTextContent(/^BetaTesters first/);
-    expect(screen.getByPlaceholderText("Something else…")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Something else")).toBeTruthy();
   });
 
   it("shows a few short options as tiles where the phone asks for them, Claude's pick dotted, and opens Something else to its field", async () => {
@@ -413,9 +341,9 @@ describe("a question", () => {
     expect(screen.getByTestId("answer-tiles")).toBeTruthy();
     expect(screen.getByRole("radio", { name: "Stable, Claude's pick" })).toBeTruthy();
     expect(screen.getByRole("radio", { name: "Beta" })).toBeTruthy();
-    expect(screen.queryByPlaceholderText("Something else…")).toBeNull();
+    expect(screen.queryByPlaceholderText("Something else")).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Write your own answer" }));
-    expect(screen.getByPlaceholderText("Something else…")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Something else")).toBeTruthy();
   });
 
   it("keeps rows for a question with more than four options, tiles or not", async () => {
@@ -423,7 +351,7 @@ describe("a question", () => {
     const five = waiting({ request_id: "q4", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which?", header: "Which", options: ["A", "B", "C", "D", "E"].map((label) => ({ label, description: "" })), multiSelect: false }] } });
     await decide(five);
     expect(screen.queryByTestId("answer-tiles")).toBeNull();
-    expect(screen.getByPlaceholderText("Something else…")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Something else")).toBeTruthy();
   });
 
   it("can be skipped", async () => {
