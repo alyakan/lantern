@@ -45,15 +45,15 @@ beforeEach(() => {
 });
 
 describe("Insights on the phone", () => {
-  it("is a tab for a Mac that works them out, and answers each question in a sentence with its figures", async () => {
+  it("is a tab for a Mac that works them out, drawn as the board: its usage over the stretch, then figures in tiles", async () => {
     const session = await open(["insights"]);
     await fireEvent.press(screen.getByRole("tab", { name: "Insights" }));
     await waitFor(() => expect(screen.getByText("lantern takes 71% week.")).toBeTruthy());
     expect(session.lastOf("insights")).toEqual({ op: "insights", range: "week" });
-    expect(screen.getByText("Each call sends 29% less than the week before.")).toBeTruthy();
-    expect(screen.getByLabelText("context a call: 175k, down 29%")).toBeTruthy();
-    expect(screen.getByLabelText("a chat's start: 54k, about the same")).toBeTruthy();
-    expect(within(screen.getByLabelText("The chats that cost the most")).getByText("410k context")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Insights" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Week", selected: true })).toBeTruthy();
+    expect(screen.getByLabelText(/^Context a call: 175k, down 29%/)).toBeTruthy();
+    expect(within(screen.getByTestId("insights-heavy")).getByText(/410k context/)).toBeTruthy();
     expect(mockTab).toBe("insights");
   });
 

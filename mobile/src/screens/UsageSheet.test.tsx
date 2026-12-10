@@ -43,10 +43,17 @@ describe("the usage sheet", () => {
   });
 });
 
+it("puts the provider nearest its end first, and a provider that says nothing at the foot", async () => {
+  await render(<UsageSheet plan={{ used: 0.2, resetsAt: null, status: "allowed" }} providers={{ codex: { provider: "codex", updated_at: 1, windows: [{ label: "Week", minutes: 10080, used: 0.86, resets_at: null }] }, antigravity: { provider: "antigravity", updated_at: 1, windows: [] } }} onClose={jest.fn()} />);
+  expect(screen.getByRole("header", { name: "Usage" })).toBeTruthy();
+  expect(screen.getByText("Tightest limit first")).toBeTruthy();
+  expect(screen.getByLabelText("Antigravity: usage unavailable")).toBeTruthy();
+});
+
 it("keeps Claude exhaustion separate from Codex usage", async () => {
   await render(<UsageSheet plan={{ used: 1, resetsAt: null, status: "rejected" }} providers={{ codex: { provider: "codex", updated_at: 1, windows: [{ label: "5 hours", minutes: 300, used: .2, resets_at: null }] } }} onClose={jest.fn()} />);
   expect(screen.getByLabelText(/^Session: 100 percent used/)).toBeTruthy();
-  expect(screen.getByText("Limit reached")).toBeTruthy();
+  expect(screen.getByText("Session · Limit reached")).toBeTruthy();
   expect(screen.getByLabelText(/^Session: 20 percent used/)).toBeTruthy();
 });
 
@@ -65,6 +72,6 @@ it("keeps each provider's history separate", async () => {
 it("draws each window as a bar and says how long until it resets, not the full date", async () => {
   const soon = Date.now() / 1000 + 130 * 60 + 30;
   await render(<UsageSheet plan={{ used: 0.42, resetsAt: soon, status: "allowed" }} onClose={jest.fn()} />);
-  expect(screen.getByText("Five-hour window · resets in 2 h 10 min")).toBeTruthy();
+  expect(screen.getByText("Session · resets in 2 h 10 min")).toBeTruthy();
   expect(screen.queryByText(/\d{4}/)).toBeNull();
 });

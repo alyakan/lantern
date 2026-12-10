@@ -393,9 +393,9 @@ describe("the Mac's sheet", () => {
     await press(/^Claude usage, 40 percent used/);
     await settle();
     expect(screen.queryByText("Connected through 192.168.1.20")).toBeNull();
-    expect(screen.getByText("Usage by provider")).toBeTruthy();
+    expect(screen.getByText("Tightest limit first")).toBeTruthy();
     await act(async () => void backHandlers[backHandlers.length - 1]({ nativeEvent: {} } as never));
-    expect(screen.queryByText("Usage by provider")).toBeNull();
+    expect(screen.queryByText("Tightest limit first")).toBeNull();
   });
 
   it("opens this phone's voice typing once the sheet is away, saying which is in use", async () => {
