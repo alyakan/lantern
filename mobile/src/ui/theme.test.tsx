@@ -1,7 +1,7 @@
 import { Appearance, StyleSheet, View } from "react-native";
 import { act, render, renderHook, screen } from "@testing-library/react-native";
 import { Button, Tag, Txt } from "./components";
-import { darkColors, getThemeChoice, isThemeChoice, lightColors, MIN_TARGET, paletteFor, radius, setThemeChoice, THEME_CHOICES, useColors } from "./theme";
+import { darkColors, DEFAULT_THEME, getThemeChoice, isThemeChoice, lightColors, MIN_TARGET, paletteFor, radius, SAFFRON, setThemeChoice, THEME_CHOICES, useColors } from "./theme";
 
 /** A colour as the style gives it, for a node found by its label or text. */
 const style = (node: { props: { style?: unknown } }) => StyleSheet.flatten(node.props.style as never) as { color?: string; backgroundColor?: string };
@@ -59,9 +59,9 @@ describe("the palettes", () => {
 describe("the themes", () => {
   const presets = THEME_CHOICES.filter((t) => t.palette).map((t) => t.palette!);
 
-  it("are Follow system, Daylight, Night and the Mac's five new ones, each known by id", () => {
-    expect(THEME_CHOICES.map((t) => t.id)).toEqual(["system", "light", "dark", "gruvbox", "mocha", "tokyo", "rose", "latte"]);
-    expect(THEME_CHOICES.map((t) => t.label)).toEqual(["Follow system", "Daylight", "Night", "Gruvbox Dark", "Catppuccin Mocha", "Tokyo Night", "Rosé Pine", "Catppuccin Latte"]);
+  it("are Saffron & Ink, Follow system, Daylight, Night and the Mac's five new ones, each known by id", () => {
+    expect(THEME_CHOICES.map((t) => t.id)).toEqual(["saffron", "system", "light", "dark", "gruvbox", "mocha", "tokyo", "rose", "latte"]);
+    expect(THEME_CHOICES.map((t) => t.label)).toEqual(["Saffron & Ink", "Follow system", "Daylight", "Night", "Gruvbox Dark", "Catppuccin Mocha", "Tokyo Night", "Rosé Pine", "Catppuccin Latte"]);
     expect(isThemeChoice("tokyo")).toBe(true);
     expect(isThemeChoice("fallout")).toBe(false);
     expect(isThemeChoice(null)).toBe(false);
@@ -119,6 +119,21 @@ describe("the themes", () => {
     expect(paletteFor("dark", "latte")).toBe(THEME_CHOICES.find((t) => t.id === "latte")!.palette);
     expect(paletteFor("dark", "light")).toBe(lightColors);
     expect(paletteFor("light", "dark")).toBe(darkColors);
+  });
+});
+
+describe("Saffron & Ink", () => {
+  it("is what a phone draws in until its owner picks another, dark, on true black", () => {
+    expect(DEFAULT_THEME).toBe("saffron");
+    expect(paletteFor("light", "saffron")).toBe(SAFFRON);
+    expect(SAFFRON).toMatchObject({ isDark: true, paper: "#000000", card: "#1c1c1e", hi: "#f2b705", working: "#5ad8ff", stop: "#ff6a4d", go: "#30d158" });
+  });
+
+  it("gives every theme a raised step and a darker done green", () => {
+    for (const t of THEME_CHOICES.filter((c) => c.palette)) {
+      expect(t.palette!.raised).toMatch(/^#[0-9a-f]{6}$/);
+      expect(t.palette!.done).toMatch(/^#[0-9a-f]{6}$/);
+    }
   });
 });
 

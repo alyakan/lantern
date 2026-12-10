@@ -57,6 +57,10 @@ export interface Palette {
   plainTint: { bg: string; fg: string };
   /** A faint wash behind code in `ink` text. */
   wash: string;
+  /** A step above a card: a tile's icon square, a pill on a card, a segmented control's track. */
+  raised: string;
+  /** A finished stage on Work's track: a darker green than `go`, so the stage it is on still stands out. */
+  done: string;
 }
 
 export const lightColors: Palette = {
@@ -87,6 +91,8 @@ export const lightColors: Palette = {
   scrim: "#00000066",
   plainTint: { bg: "#dce2e8", fg: "#566272" },
   wash: "#0000000d",
+  raised: "#e4e9ee",
+  done: "#1a7f46",
 };
 
 /** Night: the page near-black with a cool cast, cards a step lighter (a shadow doesn't show on it, a lighter card does). */
@@ -118,6 +124,8 @@ export const darkColors: Palette = {
   scrim: "#000000aa",
   plainTint: { bg: "#27313c", fg: "#a7b2bf" },
   wash: "#ffffff14",
+  raised: "#202a35",
+  done: "#248a3d",
 };
 
 /** `fg` laid over `bg` at `alpha` (0 to 1), as #rrggbb. */
@@ -131,7 +139,15 @@ type Own = Pick<Palette, "paper" | "card" | "ink" | "ink2" | "ink3" | "onInk" | 
 
 /** A theme's palette: its own colours over Daylight's or Night's, the highlighter's wash made from its own highlighter and page. */
 function preset(isDark: boolean, own: Own): Palette {
-  return { ...(isDark ? darkColors : lightColors), ...own, isDark, hiSoft: blend(own.hi, own.paper, isDark ? 0.15 : 0.3), plainTint: { bg: own.rule, fg: own.ink2 } };
+  return {
+    ...(isDark ? darkColors : lightColors),
+    ...own,
+    isDark,
+    hiSoft: blend(own.hi, own.paper, isDark ? 0.15 : 0.3),
+    plainTint: { bg: own.rule, fg: own.ink2 },
+    raised: blend(own.ink, own.card, isDark ? 0.08 : 0.05),
+    done: blend(own.go, own.paper, 0.7),
+  };
 }
 
 // The Mac's themes, from their token blocks in src/styles.css: paper is --pane, card the surface a step off it, ink --text, the
@@ -143,12 +159,50 @@ const GRUVBOX = preset(true, { paper: "#282828", card: "#3c3836", ink: "#ebdbb2"
 const MOCHA = preset(true, { paper: "#221e30", card: "#342e48", ink: "#cdd6f4", ink2: "#bac2de", ink3: "#9fa0bd", onInk: "#221e30", onHi: "#221e30", onGo: "#221e30", rule: "#4b4563", hi: "#cba6f7", cobalt: "#cba6f7", go: "#a6e3a1", stop: "#f38ba8", working: "#fab387", night: "#1a1726", nightText: "#bac2de", nightStop: "#f38ba8", shape: "#4b4563", shapeStrong: "#5e5879" });
 const TOKYO = preset(true, { paper: "#16213a", card: "#20304f", ink: "#c0caf5", ink2: "#a9b1d6", ink3: "#8a96c0", onInk: "#16213a", onHi: "#0b1222", onGo: "#16213a", rule: "#34476b", hi: "#7aa2f7", cobalt: "#7aa2f7", go: "#9ece6a", stop: "#f7768e", working: "#ff9e64", night: "#101827", nightText: "#a9b1d6", nightStop: "#f7768e", shape: "#34476b", shapeStrong: "#4a5f88" });
 const ROSE = preset(true, { paper: "#251a2a", card: "#382538", ink: "#efdfe6", ink2: "#d3c0cd", ink3: "#aa94a8", onInk: "#251a2a", onHi: "#251a2a", onGo: "#251a2a", rule: "#4f3b57", hi: "#ebbcba", cobalt: "#ebbcba", go: "#7fb69a", stop: "#eb6f92", working: "#f6c177", night: "#1c131f", nightText: "#d3c0cd", nightStop: "#eb6f92", shape: "#4f3b57", shapeStrong: "#664d70" });
+/**
+ * Saffron & Ink: the phone's own look since the facelift. True black, iOS's grouped greys for cards, white words, and one warm
+ * saffron that means "this is yours to press or answer". Cyan is what is working, coral what failed or is running out, green
+ * what passed. Dark only: its whole point is the light of the few colours on the black.
+ */
+export const SAFFRON: Palette = {
+  isDark: true,
+  paper: "#000000",
+  card: "#1c1c1e",
+  ink: "#ffffff",
+  ink2: "#9a9aa1",
+  ink3: "#6e6e73",
+  onInk: "#000000",
+  onHi: "#1a1712",
+  onGo: "#000000",
+  rule: "#38383a",
+  hi: "#f2b705",
+  hiSoft: "#2a2104",
+  cobalt: "#f2b705",
+  go: "#30d158",
+  stop: "#ff6a4d",
+  working: "#5ad8ff",
+  white: "#ffffff",
+  night: "#1c1c1e",
+  nightText: "#e5e5ea",
+  nightRaised: "rgba(255,255,255,0.08)",
+  nightStop: "#ff6a4d",
+  shape: "#2c2c2e",
+  shapeStrong: "#48484a",
+  nightLine: "rgba(255,255,255,0.14)",
+  scrim: "#000000aa",
+  plainTint: { bg: "#2c2c2e", fg: "#9a9aa1" },
+  wash: "#ffffff14",
+  raised: "#2c2c2e",
+  done: "#248a3d",
+};
+
 const LATTE = preset(false, { paper: "#eff1f5", card: "#ffffff", ink: "#3f4259", ink2: "#545770", ink3: "#74778c", onInk: "#ffffff", onHi: "#1f2133", onGo: "#ffffff", rule: "#ccd0da", hi: "#f2b83a", cobalt: "#1452c4", go: "#1f6514", stop: "#b80c30", working: "#a34307", night: "#2c2f45", nightText: "#c3c8e0", nightStop: "#ff8b8b", shape: "#c9ceda", shapeStrong: "#a9afc0" });
 
 /** What Settings offers: "system" follows the iPhone's appearance; the rest are fixed (their `scheme` is what iOS is told, so its own parts match). */
-export type ThemeChoice = "system" | "light" | "dark" | "gruvbox" | "mocha" | "tokyo" | "rose" | "latte";
+export type ThemeChoice = "saffron" | "system" | "light" | "dark" | "gruvbox" | "mocha" | "tokyo" | "rose" | "latte";
 
 export const THEME_CHOICES: { id: ThemeChoice; label: string; scheme: "light" | "dark" | null; palette: Palette | null }[] = [
+  { id: "saffron", label: "Saffron & Ink", scheme: "dark", palette: SAFFRON },
   { id: "system", label: "Follow system", scheme: null, palette: null },
   { id: "light", label: "Daylight", scheme: "light", palette: lightColors },
   { id: "dark", label: "Night", scheme: "dark", palette: darkColors },
@@ -161,11 +215,14 @@ export const THEME_CHOICES: { id: ThemeChoice; label: string; scheme: "light" | 
 
 export const isThemeChoice = (v: unknown): v is ThemeChoice => THEME_CHOICES.some((t) => t.id === v);
 
+/** What a phone draws in until its owner picks another theme. */
+export const DEFAULT_THEME: ThemeChoice = "saffron";
+
 /** The palette for an appearance (Daylight unless it says dark), or for the theme chosen, which has its own whatever the appearance. */
 export const paletteFor = (scheme: "light" | "dark" | null | undefined, choice: ThemeChoice = "system"): Palette => THEME_CHOICES.find((t) => t.id === choice)?.palette ?? (scheme === "dark" ? darkColors : lightColors);
 
 // The theme chosen, kept here (not in a screen) so every component draws in it, and a change reaches them all at once.
-let chosen: ThemeChoice = "system";
+let chosen: ThemeChoice = DEFAULT_THEME;
 const listeners = new Set<() => void>();
 
 /** Makes a theme the phone's: its palette from the next draw, and iOS told its light or dark, so the keyboard, the status bar and the glass match. */
@@ -202,6 +259,8 @@ export const fonts = {
   display: "BricolageGrotesque_700Bold",
   displayBold: "BricolageGrotesque_800ExtraBold",
   mono: Platform.select({ ios: "Menlo", default: "monospace" }) as string,
+  /** The system's rounded face (SF Pro Rounded), for numbers that are the point of a row: 86%, 312 passed, 4m. */
+  rounded: Platform.select({ ios: "ui-rounded", default: undefined }) as string | undefined,
 };
 
 /** The names of the font files to load, as expo-font takes them. */
@@ -218,21 +277,27 @@ export const control = 44;
 export const barButton = control - 8;
 
 /** `block`: a card in a chat that holds words (a summary, a page, a prompt, a review): one size for all of them. */
-export const radius = { card: 24, inner: 14, pill: 999, sheet: 22, block: 18 } as const;
+export const radius = { card: 24, inner: 14, pill: 999, sheet: 40, block: 18, tile: 12 } as const;
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28 } as const;
 
-export type Variant = "headline" | "title" | "heading" | "body" | "small" | "tiny" | "mono";
+export type Variant = "headline" | "title" | "heading" | "body" | "small" | "tiny" | "mono" | "eyebrow" | "num";
 
-/** The type scale: sizes and line heights, display type for headings. */
+/**
+ * The type scale: iOS's own, bold where it heads something (Saffron & Ink sets a page's title as a large title, a section's as
+ * a title 2), so the phone reads like the phone. `eyebrow` is the small grey capitals over a card; `num` a number set in the
+ * rounded face (size it where it is used).
+ */
 export const type: Record<Variant, TextStyle> = {
-  headline: { fontFamily: fonts.displayBold, fontSize: 40, lineHeight: 42, letterSpacing: -1.2 },
-  title: { fontFamily: fonts.display, fontSize: 28, lineHeight: 31, letterSpacing: -0.8 },
-  heading: { fontFamily: fonts.display, fontSize: 19, lineHeight: 23, letterSpacing: -0.3 },
+  headline: { fontSize: 34, lineHeight: 41, fontWeight: "700", letterSpacing: 0.3 },
+  title: { fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: 0.2 },
+  heading: { fontSize: 22, lineHeight: 28, fontWeight: "700" },
   body: { fontSize: 17, lineHeight: 22 },
   small: { fontSize: 13, lineHeight: 18 },
   tiny: { fontSize: 11, lineHeight: 14 },
   mono: { fontFamily: fonts.mono, fontSize: 13, lineHeight: 19 },
+  eyebrow: { fontSize: 13, lineHeight: 18, fontWeight: "600", letterSpacing: 0.3, textTransform: "uppercase" },
+  num: { fontFamily: fonts.rounded, fontWeight: "700", fontVariant: ["tabular-nums"] },
 };
 
 /**

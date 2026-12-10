@@ -11,13 +11,13 @@ beforeEach(() => {
 });
 
 describe("the theme this phone draws in", () => {
-  it("follows the iPhone when nothing was chosen, what was saved is not a theme, or it can't be read", async () => {
+  it("is Saffron & Ink when nothing was chosen, what was saved is not a theme, or it can't be read", async () => {
     get.mockResolvedValue(null);
-    expect(await loadTheme()).toBe("system");
+    expect(await loadTheme()).toBe("saffron");
     get.mockResolvedValue("fallout");
-    expect(await loadTheme()).toBe("system");
+    expect(await loadTheme()).toBe("saffron");
     get.mockRejectedValue(new Error("locked"));
-    expect(await loadTheme()).toBe("system");
+    expect(await loadTheme()).toBe("saffron");
   });
 
   it("is what was chosen, on this phone only", async () => {

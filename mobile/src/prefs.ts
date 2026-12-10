@@ -1,7 +1,7 @@
 /** What the phone remembers about how Home looks, on this phone only (the Keychain or Keystore, like everything else it keeps). */
 import * as SecureStore from "expo-secure-store";
 import type { RemotePermissions } from "./protocol/generated/RemotePermissions";
-import { isThemeChoice, type ThemeChoice } from "./ui/theme";
+import { DEFAULT_THEME, isThemeChoice, type ThemeChoice } from "./ui/theme";
 import type { Grouping } from "./view/home";
 import { NOTES_UNREADABLE } from "./whatsNew";
 import { known } from "./prefsKnown";
@@ -247,13 +247,13 @@ export const resetVoiceChoice = () => void (voiceChosen = null);
 
 const THEME_KEY = "lantern.theme";
 
-/** The theme this phone draws in; it follows the iPhone's appearance when none was chosen, or it can't be read. */
+/** The theme this phone draws in; it is Saffron & Ink when none was chosen, or it can't be read. */
 export async function loadTheme(): Promise<ThemeChoice> {
   try {
     const saved = await SecureStore.getItemAsync(THEME_KEY, OPTIONS);
-    return isThemeChoice(saved) ? saved : "system";
+    return isThemeChoice(saved) ? saved : DEFAULT_THEME;
   } catch {
-    return "system";
+    return DEFAULT_THEME;
   }
 }
 
