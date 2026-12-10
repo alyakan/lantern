@@ -2,7 +2,9 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { PressScale } from "../ui/motion";
 import { Sheet, SheetBar } from "../ui/Sheet";
 import { Txt } from "../ui/components";
+import { CODE_GROUND } from "../ui/Markdown";
 import { fonts, space, useColors } from "../ui/theme";
+import { langTag, unfenced } from "../view/addCode";
 import { linesOf, previewOf } from "../view/paste";
 
 /** What a long paste is called on its card. */
@@ -19,8 +21,19 @@ export function PastedCards({ items, onOpen, onRemove }: { items: { id: string; 
   const colors = useColors();
   return (
     <ScrollView horizontal accessibilityLabel="Pasted text" showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: 6, paddingTop: 6, paddingBottom: 2 }} style={{ flexGrow: 0 }}>
-      {items.map((p, i) => (
-        <View key={p.id} style={{ width: 150, height: 88 }}>
+      {items.map((p, i) => {
+        const code = unfenced(p.text);
+        return (
+        <View key={p.id} style={{ width: code ? 200 : 150, height: 88 }}>
+          {code ? (
+            // Code added from the +: its own dark card, the language in saffron, its first lines in mono.
+            <PressScale accessibilityRole="button" accessibilityLabel={`Code ${i + 1}, ${langTag(code.lang)}, ${sizeOf(code.code)}`} accessibilityHint="Opens all of it" onPress={() => onOpen(p.id)} haptic="select" scaleTo={0.96} reach={false} style={{ flex: 1, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.rule, backgroundColor: colors.isDark ? CODE_GROUND : colors.card, padding: 10, gap: 4 }}>
+              <Text style={{ color: colors.hi, fontSize: 10, letterSpacing: 0.6, fontWeight: "700" }}>{`${langTag(code.lang).toUpperCase()} · ${sizeOf(code.code)}`}</Text>
+              <Text numberOfLines={3} style={{ color: colors.isDark ? "#d1d1d6" : colors.ink2, fontFamily: fonts.mono, fontSize: 11, lineHeight: 15 }}>
+                {code.code}
+              </Text>
+            </PressScale>
+          ) : (
           <PressScale accessibilityRole="button" accessibilityLabel={`Pasted text ${i + 1}, ${sizeOf(p.text)}`} accessibilityHint="Opens all of it" onPress={() => onOpen(p.id)} haptic="select" scaleTo={0.96} reach={false} style={{ flex: 1, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.rule, backgroundColor: colors.card, padding: 10, justifyContent: "space-between" }}>
             <Text numberOfLines={3} style={{ color: colors.ink2, fontSize: 12, lineHeight: 16 }}>
               {previewOf(p.text)}
@@ -29,12 +42,14 @@ export function PastedCards({ items, onOpen, onRemove }: { items: { id: string; 
               <Text style={{ color: colors.ink3, fontSize: 10, letterSpacing: 0.6, fontWeight: "600" }}>PASTED</Text>
             </View>
           </PressScale>
-          <PressScale accessibilityRole="button" accessibilityLabel={`Remove pasted text ${i + 1}`} onPress={() => onRemove(p.id)} hitSlop={12} haptic="light" scaleTo={0.85} reach={false} style={{ position: "absolute", top: 5, right: 5, width: 20, height: 20, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center" }}>
+          )}
+          <PressScale accessibilityRole="button" accessibilityLabel={code ? `Remove code ${i + 1}` : `Remove pasted text ${i + 1}`} onPress={() => onRemove(p.id)} hitSlop={12} haptic="light" scaleTo={0.85} reach={false} style={{ position: "absolute", top: 5, right: 5, width: 20, height: 20, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center" }}>
             <View accessibilityElementsHidden style={{ position: "absolute", width: 9, height: 1.5, borderRadius: 1, backgroundColor: "#ffffff", transform: [{ rotate: "45deg" }] }} />
             <View accessibilityElementsHidden style={{ position: "absolute", width: 9, height: 1.5, borderRadius: 1, backgroundColor: "#ffffff", transform: [{ rotate: "-45deg" }] }} />
           </PressScale>
         </View>
-      ))}
+        );
+      })}
     </ScrollView>
   );
 }

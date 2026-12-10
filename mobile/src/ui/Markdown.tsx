@@ -349,7 +349,7 @@ function CodeBlock({ lang, text, tone, mark, onCard = false, native = false }: {
 }
 
 /** Saffron & Ink's code ground on a dark page, a shade off black, and its words: a soft white, so colour reads in it. */
-const CODE_GROUND = "#0e0e10";
+export const CODE_GROUND = "#0e0e10";
 const CODE_INK = "#d1d1d6";
 /** The languages a one-line block is a command in. */
 const SHELL = new Set(["sh", "bash", "zsh", "shell", "console", "terminal"]);
