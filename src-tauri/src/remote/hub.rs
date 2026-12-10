@@ -519,6 +519,11 @@ impl SessionHub {
             super::push_log::SLEEP.note(&format!("hub slot={} agent works while the hub has the chat asleep (first event: {})", ev.slot, event_name(&ev.event)));
         }
         log.note(&ev.event);
+        // A log made afresh for a chat the bus has numbered before (it slept: closing it let the old log go, and the window listed it
+        // again) holds nothing from before its first event.
+        if log.last_seq == 0 && log.entries.is_empty() {
+            log.floor = ev.seq.saturating_sub(1);
+        }
         log.keep(ev, self.cap);
         log.last_seq = ev.seq;
         log.active_at = (self.now)();
@@ -833,7 +838,10 @@ impl SessionHub {
         let chats = self.chats.lock().unwrap();
         let log = chats.get(slot)?;
         let kept = |from: u64| log.entries.iter().filter(|(e, _)| e.seq > from).map(|(e, _)| e.clone()).collect();
-        Some(if after < log.floor { Since::TooOld { kept: kept(0) } } else { Since::Events(kept(after)) })
+        // A log can only vouch for what came after an event it saw. One made afresh after the chat slept never saw `after` (its
+        // numbers went on from the bus's): it would answer "nothing since", and a phone back from a while away kept the chat as it
+        // left it, missing its end, until the app was killed and the chat loaded whole.
+        Some(if after < log.floor || after > log.last_seq { Since::TooOld { kept: kept(0) } } else { Since::Events(kept(after)) })
     }
 }
 
@@ -948,6 +956,23 @@ mod tests {
         assert!(matches!(hub.since("a", first_kept - 1), Some(Since::Events(_))), "from right before what's kept, nothing is missing");
         assert_eq!(events(hub.since("a", 6).unwrap()), vec![]);
         assert!(hub.since("nope", 0).is_none());
+    }
+
+    #[test]
+    fn a_chat_listed_again_after_it_slept_cant_vouch_for_what_came_before() {
+        let hub = hub();
+        feed(&hub, "a", vec![delta("b", "one"), delta("b", "two"), delta("b", "three")]);
+        assert_eq!(events(hub.since("a", 2).unwrap()).len(), 1);
+        // It slept: closing it let its log go, and the window listed it again as asleep, with nothing kept.
+        hub.closed("a");
+        hub.asleep("a", "/p", Some("T".into()), Some("s1".into()));
+        assert!(matches!(hub.since("a", 2), Some(Since::TooOld { .. })), "a phone that saw up to 2 must start again, not be told nothing came");
+        assert!(matches!(hub.since("a", 3), Some(Since::TooOld { .. })), "nor can it vouch for 3: it never saw it");
+        // Woken, it goes on numbering from the bus's 4: it holds 4 on, and nothing before.
+        hub.record(&BusEvent { slot: "a".into(), seq: 4, event: delta("c", "four") });
+        assert!(matches!(hub.since("a", 2), Some(Since::TooOld { .. })));
+        assert_eq!(events(hub.since("a", 3).unwrap()).len(), 1, "from right before what it holds, nothing is missing");
+        assert_eq!(events(hub.since("a", 4).unwrap()), vec![]);
     }
 
     #[test]
