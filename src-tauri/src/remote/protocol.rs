@@ -13,7 +13,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// What this Mac says it can do beyond protocol 1 (Welcome's `features`): a phone sends a request only if its name is here,
 /// since a Mac that doesn't know a request ends the connection.
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE];
+/// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
+pub const FILES: &str = "files";
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE];
 
 /// A phone's messages go in a line of their own on the Mac (gateway::send_line): one sent while the link drops still goes, and
 /// sent again it waits for the first and is told how that went. A phone may send again what was lost with the link.
@@ -1437,6 +1439,13 @@ pub enum Request {
     /// One artifact's text, by the `name` Artifacts listed: Markdown and Mermaid as written; HTML and SVG with what makes a page
     /// reach a server on its own taken out (artifacts.rs `defuse`), for the phone to draw with scripts off. At most 1 MB.
     ArtifactRead { slot: String, name: String },
+    /// The files of the chat's folder whose path best matches `query` (by name first), as a list of paths from the folder:
+    /// at most files.rs PHONE_FIND_MAX, never one where keys or passwords are kept (files.rs `phone_secret`). Only sent to a
+    /// Mac whose Welcome lists "files".
+    FileFind { slot: String, query: String },
+    /// One file's text, by a path FileFind gave: only inside the chat's folder (not through a link out of it), never a secret,
+    /// at most files.rs PHONE_READ_MAX, and text. The phone shows it to pick lines from for a message ("Add code").
+    FileRead { slot: String, path: String },
     /// What a finished step of the chat printed (a command's output, a skill's, a helper's report, an MCP tool's), as text,
     /// cut to STEP_OUTPUT_MAX. Never what Claude read from a file or the web (hub.rs `output_may_be_read`). Only what the Mac
     /// still keeps of the chat: an older step may be gone, which is an error. Only sent to a Mac whose Welcome lists "output".

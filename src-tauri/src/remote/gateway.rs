@@ -100,6 +100,9 @@ const TEAM_ON_MAC: &str = "A team is started on your Mac.";
 const NO_STORAGE: &str = "This Mac can't show its storage.";
 const NO_TODOS: &str = "This Mac has no to-do lists.";
 const NO_ARTIFACTS: &str = "This Mac can't show artifacts.";
+const NO_FILES: &str = "This Mac can't send its files.";
+/// The longest search or path a phone may send for a file.
+const FILE_ASK_MAX: usize = 1000;
 const NO_PULLS: &str = "This Mac can't show pull requests. Update Lantern on it.";
 const NO_DASHBOARDS: &str = "This Mac can't show dashboards. Update Lantern on it.";
 const NO_SCOPES: &str = "This Mac can't show uncommitted or branch changes.";
@@ -289,6 +292,14 @@ pub trait Host: Send + Sync + 'static {
     /// One artifact's text, by a name `artifacts` listed (see artifacts::read_for_phone, which refuses any other).
     fn artifact_read(&self, _slot: String, _name: String) -> BoxFut<Result<String, String>> {
         Box::pin(async { Err(NO_ARTIFACTS.to_string()) })
+    }
+    /// The files of the chat's folder that match `query`, as paths from it (see files::phone_find). A host with none says so.
+    fn file_find(&self, _slot: String, _query: String) -> BoxFut<Result<Vec<String>, String>> {
+        Box::pin(async { Err(NO_FILES.to_string()) })
+    }
+    /// One file's text, by a path from the chat's folder (see files::phone_read, which refuses secrets and a way out).
+    fn file_read(&self, _slot: String, _path: String) -> BoxFut<Result<String, String>> {
+        Box::pin(async { Err(NO_FILES.to_string()) })
     }
     /// A page of the chat's transcript: its last turns (`before` None), or the turns before the `before` it hasn't
     /// shown yet (see history::page).
@@ -1738,6 +1749,20 @@ impl<'a> Session<'a> {
                 }
                 host.artifact_read(slot, name).await.map(serde_json::Value::String)
             }
+            Request::FileFind { slot, query } => {
+                self.chat_known(&slot)?;
+                if query.len() > FILE_ASK_MAX || query.chars().any(char::is_control) {
+                    return Err("That isn't a file's name.".into());
+                }
+                host.file_find(slot, query).await.map(|paths| json(&paths))
+            }
+            Request::FileRead { slot, path } => {
+                self.chat_known(&slot)?;
+                if path.is_empty() || path.len() > FILE_ASK_MAX || path.chars().any(|c| c.is_control() || c == '\\') {
+                    return Err("That isn't a file in this chat's folder.".into());
+                }
+                host.file_read(slot, path).await.map(serde_json::Value::String)
+            }
             Request::StepOutput { slot, tool_use_id } => {
                 self.chat_known(&slot)?;
                 self.gw.hub.step_output(&slot, &tool_use_id).map(serde_json::Value::String).ok_or_else(|| "That step's output isn't kept any more. It is on your Mac.".to_string())
@@ -2211,6 +2236,12 @@ pub(crate) mod tests {
         }
         fn artifact_read(&self, _: String, name: String) -> BoxFut<Result<String, String>> {
             Box::pin(async move { Ok(format!("text of {name}")) })
+        }
+        fn file_find(&self, _: String, query: String) -> BoxFut<Result<Vec<String>, String>> {
+            Box::pin(async move { Ok(vec![format!("src/{query}.ts")]) })
+        }
+        fn file_read(&self, _: String, path: String) -> BoxFut<Result<String, String>> {
+            Box::pin(async move { Ok(format!("text of {path}")) })
         }
         fn history(&self, _: String, _: Option<usize>) -> BoxFut<Result<crate::history::Page, String>> {
             let h = self.history.lock().unwrap().clone();
@@ -2772,6 +2803,21 @@ pub(crate) mod tests {
             assert!(p.ask(Request::ArtifactRead { slot: "z".into(), name: bad.into() }).await.1.is_some(), "{bad:?}");
         }
         assert!(protocol::FEATURES.contains(&"artifacts"));
+    }
+
+    #[tokio::test]
+    async fn a_phone_finds_and_reads_a_chats_files_only_for_a_chat_that_is_open_and_a_plain_path() {
+        let r = rig();
+        r.hub.asleep("z", "/p", Some("Review".into()), Some("s".into()));
+        let (_, mut p) = paired(&r).await;
+        assert_eq!(p.ask(Request::FileFind { slot: "z".into(), query: "connection".into() }).await.0, Some(json!(["src/connection.ts"])));
+        assert_eq!(p.ask(Request::FileRead { slot: "z".into(), path: "src/a.ts".into() }).await.0, Some(json!("text of src/a.ts")));
+        assert!(p.ask(Request::FileFind { slot: "unknown".into(), query: "a".into() }).await.1.is_some());
+        assert!(p.ask(Request::FileRead { slot: "unknown".into(), path: "a.ts".into() }).await.1.is_some());
+        for bad in ["", "a\nb", "a\\b", "a\u{0}b", &"x".repeat(FILE_ASK_MAX + 1)] {
+            assert!(p.ask(Request::FileRead { slot: "z".into(), path: bad.into() }).await.1.is_some(), "{bad:?}");
+        }
+        assert!(protocol::FEATURES.contains(&"files"));
     }
 
     #[tokio::test]

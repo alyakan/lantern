@@ -323,6 +323,17 @@ impl Host for FixtureHost {
         Box::pin(async move { Ok(vec![item("tonight.html", "html", 1_761_800_000_000, 900), item("release-flow.md", "markdown", 1_761_700_000_000, 300), item("architecture.mmd", "mermaid", 1_761_600_000_000, 120)]) })
     }
 
+    fn file_find(&self, _slot: String, query: String) -> BoxFut<Result<Vec<String>, String>> {
+        let all = ["mobile/src/net/connection.ts", "mobile/src/net/pairing.ts", "src-tauri/src/remote/gateway.rs"];
+        Box::pin(async move { Ok(all.iter().filter(|p| p.contains(query.trim())).map(|p| p.to_string()).collect()) })
+    }
+
+    fn file_read(&self, _slot: String, path: String) -> BoxFut<Result<String, String>> {
+        let lines: Vec<String> = (1..80).map(|i| format!("// line {i}")).collect();
+        let tail = "const PING_EVERY = 15_000;\n\nexport type Link = { socket?: WebSocket; mac: string; last: number };\n\nexport function resume(link: Link) {\n  if (link.socket) return link;\n  return open(link.mac);\n}\n\nfunction open(mac: string): Link {\n  const socket = new WebSocket(mac);\n  return { socket, mac, last: Date.now() };\n}\n";
+        Box::pin(async move { if path.ends_with(".ts") { Ok(format!("{}\n{tail}", lines.join("\n"))) } else { Err("That file is gone.".into()) } })
+    }
+
     fn artifact_read(&self, _slot: String, name: String) -> BoxFut<Result<String, String>> {
         Box::pin(async move {
             match name.as_str() {

@@ -1228,6 +1228,22 @@ impl remote::gateway::Host for RemoteHost {
         })
     }
 
+    fn file_find(&self, slot: String, query: String) -> remote::gateway::BoxFut<Result<Vec<String>, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let folder = app.state::<AppState>().slots.get(&slot)?.folder()?;
+            tauri::async_runtime::spawn_blocking(move || files::phone_find(std::path::Path::new(&folder), &query)).await.map_err(|e| e.to_string())
+        })
+    }
+
+    fn file_read(&self, slot: String, path: String) -> remote::gateway::BoxFut<Result<String, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let folder = app.state::<AppState>().slots.get(&slot)?.folder()?;
+            tauri::async_runtime::spawn_blocking(move || files::phone_read(std::path::Path::new(&folder), &path)).await.map_err(|e| e.to_string())?
+        })
+    }
+
     fn history(&self, slot: String, before: Option<usize>) -> remote::gateway::BoxFut<Result<history::Page, String>> {
         let app = self.app.clone();
         Box::pin(async move {
