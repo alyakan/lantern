@@ -1,5 +1,5 @@
 import type { RemoteChat } from "../protocol/generated/RemoteChat";
-import { matches, rows, sections } from "./home";
+import { doneWhen, matches, rows, sections, short } from "./home";
 
 const NOW = 10_000_000;
 const chat = (over: Partial<RemoteChat> = {}): RemoteChat => ({ slot: "a", title: "Release 0.1.53", project: "lantern", status: "idle", last_seq: 1, active_at: NOW - 60_000, permissions: null, preset: null, project_color: null, workflow: null, ...over });
@@ -33,27 +33,46 @@ describe("the labelled stretches of the recent list", () => {
       ["p"],
     );
 
-  it("are pinned first, then what needs you, what works, and the rest", () => {
+  it("are pinned first, then Working (what waits on you first), then Earlier, as the Chats board has them", () => {
     const parts = sections(list());
     expect(parts.map((s) => [s.label, s.rows.map((r) => r.slot)])).toEqual([
       ["Pinned", ["p"]],
-      ["Waiting on you", ["n"]],
-      ["Working", ["w"]],
+      ["Working", ["n", "w"]],
       ["Earlier", ["i", "z"]],
     ]);
   });
 
-  it("sets the asleep chats last, the most recent first", () => {
+  it("keeps the asleep and stopped chats in Earlier, the most recent first", () => {
     const parts = sections(rows([chat({ slot: "a", status: "asleep", active_at: 10 }), chat({ slot: "i", status: "idle", active_at: 1 }), chat({ slot: "b", status: "asleep", active_at: 20 }), chat({ slot: "e", status: "ended", active_at: 2 })], NOW));
-    expect(parts.map((s) => [s.label, s.rows.map((r) => r.slot)])).toEqual([
-      ["Earlier", ["e", "i"]],
-      ["Asleep", ["b", "a"]],
-    ]);
+    expect(parts.map((s) => [s.label, s.rows.map((r) => r.slot)])).toEqual([["Earlier", ["b", "a", "e", "i"]]]);
   });
 
   it("is one stretch when every chat is alike", () => {
     expect(sections(rows([chat({ slot: "a" }), chat({ slot: "b" })], NOW)).map((s) => s.key)).toEqual(["earlier"]);
     expect(sections([])).toEqual([]);
+  });
+});
+
+describe("a row's times, as the board writes them", () => {
+  it("are short at the right of a working chat", () => {
+    expect(short("4 min")).toBe("4m");
+    expect(short("12 min")).toBe("12m");
+    expect(short("3 h")).toBe("3h");
+    expect(short("1 day")).toBe("1d");
+    expect(short("6 days")).toBe("6d");
+  });
+
+  it("say when a finished chat was done: the time today, the day this week, the date before", () => {
+    const now = new Date(2026, 11, 10, 18, 0).getTime();
+    expect(doneWhen(new Date(2026, 11, 10, 15, 21).getTime(), now)).toBe("done 15:21");
+    expect(doneWhen(new Date(2026, 11, 8, 9, 5).getTime(), now)).toBe("done Tue");
+    expect(doneWhen(new Date(2026, 10, 3, 9, 5).getTime(), now)).toBe("done 3 Nov");
+  });
+
+  it("put the project's letter on a chat's tile, and an agent's role's", () => {
+    expect(rows([chat({ title: "Phone reconnect", project: "lantern" })], NOW)[0].initial).toBe("L");
+    expect(rows([chat({ title: "Phone reconnect", project: null })], NOW)[0].initial).toBe("P");
+    expect(rows([chat({ title: "x", project: "lantern", role: "Reviewer" })], NOW)[0].initial).toBe("R");
   });
 });
 

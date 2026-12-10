@@ -16,6 +16,20 @@ export function ago(at: number, now: number): string {
   return d === 1 ? "1 day" : `${d} days`;
 }
 
+/** A time in the fewest letters, as a row's right side says how long a chat has worked: "4 min" is "4m", "2 h" "2h", "3 days" "3d". */
+export function short(time: string): string {
+  return time.replace(/^(\d+) min$/, "$1m").replace(/^(\d+) h$/, "$1h").replace(/^(\d+) days?$/, "$1d");
+}
+
+/** When a chat finished, as its row says it: "done 15:21" today, "done Tue" this week, "done 3 Dec" before that. */
+export function doneWhen(at: number, now: number): string {
+  const d = new Date(at);
+  const today = new Date(now);
+  if (d.toDateString() === today.toDateString()) return `done ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (now - at < 6 * 86_400_000) return `done ${d.toLocaleDateString("en-GB", { weekday: "short" })}`;
+  return `done ${d.getDate()} ${d.toLocaleDateString("en-GB", { month: "short" })}`;
+}
+
 export interface Card {
   waiting: Waiting;
   view: PromptView;
@@ -92,7 +106,7 @@ export interface Row {
   project: string;
   /** The colour the Mac's window gives the project ("#rrggbb"), when it said. */
   projectColor: string | null;
-  /** The first letter of the title, for the tile. */
+  /** The tile's letter: the project's first (a team's agent: its role's), else the title's. */
   initial: string;
   status: RemoteChat["status"];
   /** When the chat was last active, for ordering groups. */
@@ -182,8 +196,9 @@ export function rows(chats: RemoteChat[], now: number, seen: Record<string, numb
     const sortAt = c.status === "working" ? workingSince[c.slot] ?? c.active_at : c.active_at;
     const spent = c.status === "working" ? ago(sortAt, now) : "now";
     const provider = c.provider || "Claude";
-    // An agent's tile is its role's letter: the agents of a team are told apart by what they do.
-    const initial = ([...(role ?? title)][0] ?? "?").toUpperCase();
+    // The tile is the project's letter (in its colour), so a chat is placed before it is read; an agent's is its role's letter,
+    // since the agents of a team are told apart by what they do.
+    const initial = ([...(role ?? (c.project?.trim() || title))][0] ?? "?").toUpperCase();
     const teamKind = teamKindOf(c);
     return { provider, preview: c.preview?.trim() || null, elapsed: spent === "now" ? null : spent, rank: RANK[c.status], sortAt, slot: c.slot, title, project: c.project ?? "", projectColor: projectColorOf(c.project_color), initial, status: c.status, activeAt: c.active_at, note: STATUS_NOTE[c.status](c, now), unread: isUnread(c, seen), ...(pins.includes(c.slot) ? { pinned: true } : {}), ...(role ? { role } : {}), ...(teamKind ? { teamKind } : {}) };
   });
@@ -207,7 +222,7 @@ export function rows(chats: RemoteChat[], now: number, seen: Record<string, numb
 }
 
 /** The labelled stretches of the recent list. */
-export type SectionKey = "pinned" | "needs_you" | "working" | "earlier" | "asleep";
+export type SectionKey = "pinned" | "working" | "earlier";
 
 export interface Section {
   key: SectionKey;
@@ -215,18 +230,18 @@ export interface Section {
   rows: Row[];
 }
 
-const SECTION_LABEL: Record<SectionKey, string> = { pinned: "Pinned", needs_you: "Waiting on you", working: "Working", earlier: "Earlier", asleep: "Asleep" };
-const SECTION_ORDER: SectionKey[] = ["pinned", "needs_you", "working", "earlier", "asleep"];
+const SECTION_LABEL: Record<SectionKey, string> = { pinned: "Pinned", working: "Working", earlier: "Earlier" };
+const SECTION_ORDER: SectionKey[] = ["pinned", "working", "earlier"];
 
 /**
- * The rows of the list (already in `byOrder`) cut into the stretches it is made of: pinned, then what needs you, what works,
- * the rest, and last the chats that are asleep, each the most recent first. Only this recent list sets the asleep ones apart;
- * under their projects they stay among their project's chats.
+ * The rows of the list (already in `byOrder`) cut into the stretches Saffron & Ink's Chats board has: Working (a chat that waits
+ * on you is mid-turn too, and comes first in it, as the list's order has it), then Earlier, everything that has finished (idle,
+ * asleep, stopped), the most recent first. Pinned chats, when there are any, are a stretch of their own above.
  */
 export function sections(list: Row[]): Section[] {
   const by = new Map<SectionKey, Row[]>();
   for (const r of list) {
-    const key: SectionKey = r.pinned ? "pinned" : r.rank === 0 ? "needs_you" : r.rank === 1 ? "working" : r.status === "asleep" ? "asleep" : "earlier";
+    const key: SectionKey = r.pinned ? "pinned" : r.rank <= 1 ? "working" : "earlier";
     by.set(key, [...(by.get(key) ?? []), r]);
   }
   return SECTION_ORDER.flatMap((key): Section[] => (by.has(key) ? [{ key, label: SECTION_LABEL[key], rows: by.get(key)! }] : []));

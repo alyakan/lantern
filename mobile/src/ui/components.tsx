@@ -5,7 +5,7 @@ import { Chevron } from "./Chevron";
 import { Glass } from "./Glass";
 import { PressScale, skips } from "./motion";
 import { projectTint } from "../view/home";
-import { MIN_TARGET, radius, space, type as scale, useBody, useColors, type Variant } from "./theme";
+import { MIN_TARGET, radius, shadow, space, type as scale, useBody, useColors, type Variant } from "./theme";
 
 /** Text in the type scale. Ink by default; `tone` picks another of the palette's. "white" is always white (on night, go and stop); "on-ink" is what is written on an ink fill. */
 /**
@@ -241,6 +241,28 @@ export function GroupCard({ title, count, countColor, children, inset = 68, styl
           </Fragment>
         ))}
       </View>
+    </View>
+  );
+}
+
+/**
+ * Saffron & Ink's segmented control (Insights' Today / Week / Month, the chats' Recent / Projects): a 36-point capsule of grey fill
+ * with its choices as tabs, the chosen one on a lighter round (white on a light page, with a shadow).
+ */
+export function Segmented<T extends string>({ value, options, onChange, label, style }: { value: T; options: { id: T; label: string }[]; onChange: (id: T) => void; label?: string; style?: StyleProp<ViewStyle> }) {
+  const colors = useColors();
+  return (
+    <View accessibilityRole="tablist" accessibilityLabel={label} style={[{ flexDirection: "row", gap: 2, padding: 2, minHeight: 36, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : "#7676801f" }, style]}>
+      {options.map((o) => {
+        const on = o.id === value;
+        return (
+          <PressScale key={o.id} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: on }} onPress={() => onChange(o.id)} haptic="select" scaleTo={0.95} hitSlop={{ top: 6, bottom: 6 }} style={[{ flex: 1, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, paddingVertical: 6 }, on ? (colors.isDark ? { backgroundColor: "#636366" } : [{ backgroundColor: "#ffffff" }, shadow.card, { shadowOpacity: 0.08 }]) : null]}>
+            <Txt variant="body" numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ fontSize: 15, lineHeight: 20, fontWeight: on ? "600" : "500" }}>
+              {o.label}
+            </Txt>
+          </PressScale>
+        );
+      })}
     </View>
   );
 }

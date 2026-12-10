@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import { chat, connectedWith, makeController, NOW, renderWith } from "../test/render";
 import { attachSession } from "../test/fakeSession";
 import { resetSeen } from "../seen";
@@ -30,13 +30,18 @@ const handlers = () => ({ onOpenChat: jest.fn(), onReview: jest.fn(), onOpenMac:
 describe("a chat's row on Home", () => {
   it("labels Codex chats and preserves a named provider", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "c", title: "Code review", provider: "Codex" }), chat({ slot: "g", title: "Local chat", provider: "my endpoint" })] });
-    expect(screen.getByText("Codex")).toBeTruthy();
-    expect(screen.getByText("my endpoint")).toBeTruthy();
+    expect(screen.getByText(/^lantern · Codex · /)).toBeTruthy();
+    expect(screen.getByText(/^lantern · my endpoint · /)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Code review, Codex, lantern" })).toBeTruthy();
   });
-  it("shows the line the Mac sent under the title, and says it to a screen reader", async () => {
+  it("shows what a working chat is doing under its title", async () => {
+    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "w", title: "Build", status: "working", preview: "running tests" })] });
+    expect(screen.getByText("lantern · running tests")).toBeTruthy();
+  });
+
+  it("shows when a finished chat was done, and says the Mac's line to a screen reader", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ title: "Storage audit", preview: "Want me to open a PR?" })] });
-    expect(screen.getByText("Want me to open a PR?")).toBeTruthy();
+    expect(screen.getByText(/^lantern · done /)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Storage audit, Claude, lantern, Want me to open a PR?" })).toBeTruthy();
   });
 
@@ -47,9 +52,10 @@ describe("a chat's row on Home", () => {
 
   it("says how long a working chat has been at it", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ title: "Build", status: "working", active_at: NOW - 7 * 60_000, preview: "Bash npm test" })] });
-    expect(screen.getByLabelText("Working")).toBeTruthy();
-    expect(screen.getByText("7 min")).toBeTruthy();
-    expect(screen.getByText("Bash npm test")).toBeTruthy();
+    // In the fewest letters, in cyan, as the board has it; said in full.
+    expect(screen.getByLabelText("Working, 7 min")).toBeTruthy();
+    expect(screen.getByText("7m")).toBeTruthy();
+    expect(screen.getByText("lantern · Bash npm test")).toBeTruthy();
   });
 
   it("marks a pinned chat with a pin, not an emoji, says so, and sets it first under its own label", async () => {
@@ -64,15 +70,15 @@ describe("a chat's row on Home", () => {
 });
 
 describe("the labelled stretches of the list", () => {
-  it("are there once the chats are in more than one", async () => {
+  it("are Working (what waits on you among it) and Earlier, as the Chats board has them", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "n", title: "Asks", status: "needs_you" }), chat({ slot: "i", title: "Idle", active_at: 5 })] });
-    expect(screen.getByText("Waiting on you")).toBeTruthy();
+    expect(within(screen.getByTestId("section-working")).getByRole("button", { name: /^Asks/ })).toBeTruthy();
     expect(screen.getByText("Earlier")).toBeTruthy();
   });
 
-  it("are left out when every chat is alike", async () => {
+  it("are titled even when every chat is in one", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", title: "One" }), chat({ slot: "b", title: "Two", active_at: 5 })] });
-    expect(screen.queryByText("Earlier")).toBeNull();
+    expect(screen.getByText("Earlier")).toBeTruthy();
   });
 });
 
@@ -142,7 +148,7 @@ describe("a team on Home", () => {
     const fold = screen.getByRole("button", { name: "Number gate's agents: 2 agents · 1 needs you" });
     await fireEvent.press(fold);
     expect(screen.getByText("submit-gate")).toBeTruthy();
-    expect(screen.getByText("Reviewer")).toBeTruthy();
+    expect(screen.getByText(/^Reviewer · /)).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: /^limits-ui, Builder/ }));
     expect(h.onOpenChat).toHaveBeenCalledWith("w2");
     await fireEvent.press(fold);

@@ -75,7 +75,7 @@ describe("the Home screen", () => {
     const now = 5 * 60_000 + 1000;
     const r = rows([chat({ slot: "old", title: "Network tab", status: "asleep", active_at: 10 }), chat({ slot: "now", title: "release", status: "working", active_at: 1000 }), chat({ slot: "idle", title: null, status: "idle", active_at: 1000 - 1 }), chat({ slot: "n", status: "needs_you", active_at: 500 })], now);
     expect(r.map((x) => [x.slot, x.note])).toEqual([["n", "Needs you"], ["now", null], ["idle", "5 min"], ["old", "Asleep"]]);
-    expect(r[1]).toMatchObject({ initial: "R", project: "lantern" });
+    expect(r[1]).toMatchObject({ initial: "L", project: "lantern" });
     expect(r[2]).toMatchObject({ title: "New chat" });
   });
 

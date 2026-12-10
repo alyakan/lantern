@@ -24,17 +24,20 @@ export function NeedsCard({ list, gutter, onReview }: { list: Card[]; gutter: nu
     );
   }
   const front = list[0];
+  // The board counts chats ("2 chats waiting"): a chat that asks two things in a row still waits as one.
+  const chats = new Set(list.map((c) => c.waiting.slot)).size;
+  const words = chats === 1 ? "chat waiting" : "chats waiting";
   return (
     <FadeSlideIn from={10} style={{ marginHorizontal: gutter, backgroundColor: colors.card, borderRadius: radius.card, padding: space.lg, gap: 14 }}>
       <View testID="needs-card" style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 12 }}>
         <View style={{ gap: 4, flexShrink: 1 }}>
           <Eyebrow color={colors.hi}>Needs you</Eyebrow>
-          <View accessible accessibilityLabel={`${list.length} waiting on you`} style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+          <View accessible accessibilityLabel={`${chats} ${words} on you`} style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
             <Num size={54} style={{ lineHeight: 56 }}>
-              {list.length}
+              {chats}
             </Num>
-            <Txt variant="body" tone="ink2" style={{ fontWeight: "600" }}>
-              waiting on you
+            <Txt variant="body" tone="ink2" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
+              {words}
             </Txt>
           </View>
         </View>

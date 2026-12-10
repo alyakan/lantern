@@ -88,7 +88,7 @@ describe("which screen is up", () => {
 
   it("shows Home once connected, with what waits on you", async () => {
     await open({ chats: [chat()], waiting: [waiting()] });
-    expect(screen.getByLabelText("1 waiting on you")).toBeTruthy();
+    expect(screen.getByLabelText("1 chat waiting on you")).toBeTruthy();
   });
 
   it("confirms a pairing link that arrived by itself, before anything pairs", async () => {
@@ -345,7 +345,7 @@ describe("the optional tips", () => {
 
   it("open from the Mac's sheet too, which gives way to them", async () => {
     await open({ chats: [chat()], waiting: [] });
-    await press("Aly's MacBook Pro, connected");
+    await press("Chats. Aly's MacBook Pro, connected");
     // Two: the card on Home and, on top of it, the sheet's own button.
     const buttons = screen.getAllByRole("button", { name: "Support development" });
     expect(buttons).toHaveLength(2);
@@ -376,7 +376,7 @@ describe("the Mac's sheet", () => {
   it("unpairs this phone from it, and the phone goes back to asking to pair", async () => {
     const { controller } = await open({ chats: [chat()] });
     const unpair = jest.spyOn(controller, "unpair").mockImplementation(async () => controller.setConnection({ kind: "unpaired" }));
-    await press("Aly's MacBook Pro, connected");
+    await press("Chats. Aly's MacBook Pro, connected");
     expect(screen.getByText("Connected through 192.168.1.20")).toBeTruthy();
     jest.spyOn(Alert, "alert").mockImplementationOnce((_t, _m, buttons) => buttons?.find((b) => b.style === "destructive")?.onPress?.());
     await press("Unpair this phone");
@@ -389,7 +389,7 @@ describe("the Mac's sheet", () => {
   it("shows each provider's usage, which opens it in full once the sheet is away, and the back button closes that", async () => {
     const { controller } = await open({ chats: [chat()] });
     await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "plan", used: 0.4, resets_at: null, status: "allowed" } }));
-    await press(/^Aly's MacBook Pro, connected/);
+    await press(/^Chats\. Aly's MacBook Pro, connected/);
     await press(/^Claude usage, 40 percent used/);
     await settle();
     expect(screen.queryByText("Connected through 192.168.1.20")).toBeNull();
@@ -400,7 +400,7 @@ describe("the Mac's sheet", () => {
 
   it("opens this phone's voice typing once the sheet is away, saying which is in use", async () => {
     await open({ chats: [chat()] });
-    await press(/^Aly's MacBook Pro, connected/);
+    await press(/^Chats\. Aly's MacBook Pro, connected/);
     await waitFor(() => expect(screen.getByRole("button", { name: /^Voice typing, / })).toBeTruthy());
     await press(/^Voice typing, /);
     await settle();
@@ -412,7 +412,7 @@ describe("the Mac's sheet", () => {
   it("picks this phone's theme from a menu in Settings, and the phone is drawn in it at once", async () => {
     try {
       await open({ chats: [chat()] });
-      await press(/^Aly's MacBook Pro, connected/);
+      await press(/^Chats\. Aly's MacBook Pro, connected/);
       await waitFor(() => expect(screen.getByRole("menu", { name: "Theme, Follow system" })).toBeTruthy());
       expect(screen.getAllByRole("menuitem").map((m) => m.props.accessibilityLabel)).toEqual(expect.arrayContaining(["Follow system", "Daylight", "Night", "Gruvbox Dark", "Catppuccin Mocha", "Tokyo Night", "Rosé Pine", "Catppuccin Latte"]));
       await act(async () => void fireEvent.press(screen.getByRole("menuitem", { name: "Tokyo Night" })));
@@ -425,7 +425,7 @@ describe("the Mac's sheet", () => {
 
   it("has no What's new when this build carries no notes (a development run)", async () => {
     await open({ chats: [chat()] });
-    await press("Aly's MacBook Pro, connected");
+    await press("Chats. Aly's MacBook Pro, connected");
     expect(screen.queryByRole("button", { name: "What's new" })).toBeNull();
   });
 });
