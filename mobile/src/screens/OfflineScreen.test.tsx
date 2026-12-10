@@ -117,11 +117,22 @@ describe("the reconnect pill", () => {
 });
 
 describe("the Mac's sheet", () => {
-  it("names the Mac, where it is connected through, and its version", async () => {
+  it("names the Mac, and says on pills that it is connected, how, and which Lantern", async () => {
     await render(<MacSheet state={connected} onClose={jest.fn()} onUnpair={jest.fn()} />);
-    expect(screen.getByText("Aly's MacBook Pro")).toBeTruthy();
-    expect(screen.getByText("Connected through 192.168.1.20")).toBeTruthy();
-    expect(screen.getByText("Lantern 0.1.53")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Aly's MacBook Pro" })).toBeTruthy();
+    expect(screen.getByText("Connected")).toBeTruthy();
+    expect(screen.getByText("Wi-Fi")).toBeTruthy();
+    expect(screen.getByText("0.1.53")).toBeTruthy();
+  });
+
+  it("puts what lives on the Mac in tiles, and opens each once the sheet is away", async () => {
+    const onStorage = jest.fn();
+    await render(<MacSheet state={connectedWith(["todos", "storage", "pair"])} onClose={jest.fn()} onUnpair={jest.fn()} onTodos={jest.fn()} onStorage={onStorage} onPairDevice={jest.fn()} />);
+    expect(screen.getByRole("button", { name: "To-dos" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pair a device" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Storage" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+    expect(onStorage).toHaveBeenCalledTimes(1);
   });
 
   it("offers the optional tips when it is given a way to open them, and not otherwise", async () => {
@@ -151,7 +162,7 @@ describe("the Mac's sheet", () => {
     const onUnpair = jest.fn();
     await render(<MacSheet state={{ kind: "offline", reason: "x", retryInMs: 1 }} onClose={onClose} onUnpair={onUnpair} />);
     expect(screen.getByText("Not connected")).toBeTruthy();
-    expect(screen.getByText(/also remove this phone in Lantern's Settings/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Unpair this phone" }).props.accessibilityHint).toMatch(/also remove this phone in Lantern's Settings/);
     answerAlert("Unpair");
     await fireEvent.press(screen.getByRole("button", { name: "Unpair this phone" }));
     await fireEvent.press(screen.getByRole("button", { name: "Close" }));
