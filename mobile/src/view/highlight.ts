@@ -190,9 +190,12 @@ export function highlight(text: string, fence: string): Token[][] {
   });
 }
 
-/** Past this many lines a code block is folded to `FOLDED_LINES` until it is opened. */
-export const FOLD_ABOVE = 18;
-export const FOLDED_LINES = 12;
+/**
+ * Past this many lines a code block is folded to `FOLDED_LINES` until it is opened: Saffron & Ink keeps a block to about six
+ * lines in the chat (a short one is shown whole, rather than folded to nearly all of itself).
+ */
+export const FOLD_ABOVE = 9;
+export const FOLDED_LINES = 6;
 
 /** How many lines of `text` there are, and whether a block of that length folds. */
 export function foldOf(text: string): { lines: number; folds: boolean } {

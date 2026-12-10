@@ -125,17 +125,27 @@ describe("a code block", () => {
   it("folds a long one until it is opened, and Copy still copies all of it", async () => {
     await render(<Markdown text={"```\n" + long(30) + "\n```"} />);
     expect(screen.queryByText(/line 30/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Show 18 more lines of code" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show all 30 lines of code" })).toBeTruthy();
+    expect(screen.getByText("30 lines")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Copy code" }));
     expect(Clipboard.setStringAsync).toHaveBeenCalledWith(long(30));
-    await fireEvent.press(screen.getByRole("button", { name: "Show 18 more lines of code" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Show all 30 lines of code" }));
     expect(screen.getByText(/line 30/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Show less code" })).toBeTruthy();
   });
 
   it("does not fold a short one", async () => {
-    await render(<Markdown text={"```\n" + long(10) + "\n```"} />);
-    expect(screen.queryByRole("button", { name: /more lines/ })).toBeNull();
+    await render(<Markdown text={"```\n" + long(9) + "\n```"} />);
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+
+  it("makes a one-line shell command a pill with a saffron $ and Copy", async () => {
+    await render(<Markdown text={"```sh\n$ cargo test publishes_artifacts\n```"} />);
+    expect(screen.getByTestId("command-pill")).toBeTruthy();
+    expect(screen.getByText("cargo test publishes_artifacts")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Copy command" }));
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith("$ cargo test publishes_artifacts");
+    expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
   });
 });
 
