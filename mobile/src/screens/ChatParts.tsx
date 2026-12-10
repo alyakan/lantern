@@ -31,6 +31,7 @@ import { bounce, buzz, FadeSlideIn, PopIn, PressScale, skips } from "../ui/motio
 import { Sheet, SheetBar } from "../ui/Sheet";
 import { isLong, pastedPart } from "../view/paste";
 import { LongMessage, PastedCards, PastedSheet } from "./PastedText";
+import { AddCodeSheet } from "./AddCode";
 import { PhotoViewer } from "./PhotoViewer";
 import { MoreMenu, type MenuItem } from "../ui/MessageMenu";
 import { DiffSkeleton, Dots } from "../ui/skeleton";
@@ -953,6 +954,7 @@ export function Composer({ todos = [], onSend, onRun, canAttach, disabled, place
   // Long pastes held above the box, and the one open to read.
   const [pasted, setPasted] = useState<{ id: string; text: string }[]>([]);
   const [readingPaste, setReadingPaste] = useState<string | null>(null);
+  const [addingCode, setAddingCode] = useState(false);
   const chosen = useRef<ImageSource | null>(null);
   useEffect(() => {
     if (choosing || !chosen.current) return;
@@ -1002,6 +1004,8 @@ export function Composer({ todos = [], onSend, onRun, canAttach, disabled, place
   const noMatch = !!search && search.query.trim().length >= 2 && search.count === 0;
   // What the + offers besides photos: the chat's search and its tools, as one menu (there is no row of tools to open).
   const menu = [
+    // Saffron & Ink's "Add code": code on its own card above the box, sent as a fenced block.
+    { label: "Code", symbol: "chevron.left.forwardslash.chevron.right" as SfName, onPress: () => setAddingCode(true) },
     ...(search ? [{ label: "Search this chat", symbol: "magnifyingglass" as SfName, onPress: searching.open }] : []),
     ...(tools ?? []).map((t) => ({ label: t.label, symbol: TOOL_SYMBOL[t.icon], disabled: t.disabled, onPress: t.onPress })),
   ];
@@ -1022,7 +1026,7 @@ export function Composer({ todos = [], onSend, onRun, canAttach, disabled, place
   // On an iPad's keyboard, Return sends (queued while Claude works, as Send does then) and Shift+Return is the new line.
   // Not while a sheet is over the box (the box may still have the keyboard behind it), and a half-typed "/command" is completed to
   // the first match rather than sent.
-  useReturnToSend(typing && !choosing && !marking && readingPaste === null, () => {
+  useReturnToSend(typing && !choosing && !marking && !addingCode && readingPaste === null, () => {
     const first = matches[0];
     if (first && text.trim() !== `/${first.name}`) {
       setText(`/${first.name} `);
@@ -1207,6 +1211,7 @@ export function Composer({ todos = [], onSend, onRun, canAttach, disabled, place
       {glow && <WorkGlow color={glow} radius={BOX_RADIUS} />}
       </View>
       {readingPaste !== null && <PastedSheet text={readingPaste} onClose={() => setReadingPaste(null)} />}
+      {addingCode && <AddCodeSheet onAdd={(block) => setPasted((p) => [...p, { id: `c${Date.now()}${p.length}`, text: block }])} onClose={() => setAddingCode(false)} />}
       {marking &&<MarkupSheet image={marking} onDone={(marked) => attach.replace(marking.id, marked)} onClose={() => setMarking(null)} />}
       {choosing && (
         <AttachSheet

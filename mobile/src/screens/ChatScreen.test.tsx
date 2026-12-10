@@ -193,6 +193,20 @@ describe("a chat", () => {
       expect(screen.queryByLabelText("Quick replies")).toBeNull();
     });
 
+    it("adds code from the +: it waits above the box as a code card, and goes as a fenced block before what is typed", async () => {
+      const { lastOf } = await withSession(talk);
+      await fireEvent.press(screen.getByRole("menuitem", { name: "Code" }));
+      await fireEvent.changeText(screen.getByLabelText("Code to add"), "const a = 1;\nexport function b() {}\n");
+      // The language is guessed from the code, and can be picked instead.
+      expect(screen.getByRole("radio", { name: "TypeScript", selected: true })).toBeTruthy();
+      await fireEvent.press(screen.getByRole("button", { name: "Add code" }));
+      expect(await screen.findByRole("button", { name: "Code 1, TS, 2 lines" })).toBeTruthy();
+      await fireEvent.changeText(screen.getByLabelText("Message"), "why is b empty?");
+      await fireEvent.press(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(lastOf("send")).toMatchObject({ op: "send", slot: "a", text: "```ts\nconst a = 1;\nexport function b() {}\n```\n\nwhy is b empty?" }));
+      expect(screen.queryByRole("button", { name: /^Code 1/ })).toBeNull();
+    });
+
     // The search is the first of the tools: Tools opens them, and Search turns the box into the field.
     const openSearch = async () => {
       await fireEvent.press(screen.getByRole("menuitem", { name: "Search this chat" }));
