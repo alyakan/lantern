@@ -40,6 +40,8 @@ export type SheetScroll = RefObject<any>;
 export function Sheet({ onClose, children, size = "content", wide = false }: { onClose: () => void; children: (close: () => void, scroll: SheetScroll) => ReactNode; size?: "content" | "large"; wide?: boolean }) {
   const sheet = useRef<TrueSheet>(null);
   const scroll: SheetScroll = useRef(null);
+  // A sheet is a solid card as the boards draw them (Settings, Code, Add code), not iOS 26's see-through glass.
+  const colors = useColors();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
   const gone = useRef(false);
@@ -61,7 +63,7 @@ export function Sheet({ onClose, children, size = "content", wide = false }: { o
   }, [covered]);
   if (blocked) return null;
   return (
-    <TrueSheet ref={sheet} style={size === "large" ? { flex: 1 } : undefined} detents={[size === "large" ? MOST : "auto"]} initialDetentIndex={0} maxContentHeight={height * MOST} maxContentWidth={wide ? wideSheet(width) : SHEET_MAX} grabber scrollableRef={scroll as never} onDidPresent={() => coveredNow.current && void sheet.current?.dismiss(false)} onDidDismiss={done}>
+    <TrueSheet ref={sheet} style={size === "large" ? { flex: 1 } : undefined} backgroundColor={colors.card} detents={[size === "large" ? MOST : "auto"]} initialDetentIndex={0} maxContentHeight={height * MOST} maxContentWidth={wide ? wideSheet(width) : SHEET_MAX} grabber scrollableRef={scroll as never} onDidPresent={() => coveredNow.current && void sheet.current?.dismiss(false)} onDidDismiss={done}>
       {/* The sheet already sits above the home indicator: what is in it keeps only a little room at its bottom. */}
       {/* VoiceOver's two-finger scrub puts any sheet away: a menu (a message's actions) has no Cancel of its own. */}
       <View style={size === "large" ? { flex: 1 } : { flexShrink: 1 }} accessibilityActions={[{ name: "escape" }]} onAccessibilityAction={(e) => e.nativeEvent.actionName === "escape" && close()}>

@@ -53,7 +53,7 @@ export function AddMenu({ anchor, items, onClose }: { anchor: Anchor; items: Add
   const tint: Record<AddIcon, string> = { photo: colors.working, code: colors.hi, file: colors.go, search: colors.ink2, tool: colors.ink2 };
   return (
     <Modal transparent visible animationType="fade" onRequestClose={onClose}>
-      <Pressable accessibilityLabel="Close the menu" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: "#00000073" }]} />
+      <Pressable accessibilityLabel="Close the menu" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: colors.isDark ? "#000000c7" : "#00000073" }]} />
       <View accessibilityRole="menu" accessibilityLabel="Add" style={{ position: "absolute", left: anchor.x, bottom: height - anchor.y + 12, width: 260, borderRadius: 26, overflow: "hidden", backgroundColor: colors.isDark ? colors.raised : colors.card, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.shapeStrong }}>
         {items.map((it, i) => (
           <View key={it.label}>
@@ -91,8 +91,8 @@ export function AddMenu({ anchor, items, onClose }: { anchor: Anchor; items: Add
       </View>
       {/* The + itself, turned into a saffron × over where it is. */}
       <PressScale accessibilityRole="button" accessibilityLabel="Close the menu" onPress={onClose} haptic="light" scaleTo={0.9} style={{ position: "absolute", left: anchor.x, top: anchor.y, width: anchor.width, height: anchor.height, borderRadius: anchor.width / 2, alignItems: "center", justifyContent: "center", backgroundColor: colors.hi }}>
-        <View accessibilityElementsHidden style={{ position: "absolute", width: 16, height: 2.2, borderRadius: 1, backgroundColor: "#1a1712", transform: [{ rotate: "45deg" }] }} />
-        <View accessibilityElementsHidden style={{ position: "absolute", width: 16, height: 2.2, borderRadius: 1, backgroundColor: "#1a1712", transform: [{ rotate: "-45deg" }] }} />
+        <View accessibilityElementsHidden style={{ position: "absolute", width: 18, height: 2.6, borderRadius: 1.3, backgroundColor: "#1a1712", transform: [{ rotate: "45deg" }] }} />
+        <View accessibilityElementsHidden style={{ position: "absolute", width: 18, height: 2.6, borderRadius: 1.3, backgroundColor: "#1a1712", transform: [{ rotate: "-45deg" }] }} />
       </PressScale>
     </Modal>
   );

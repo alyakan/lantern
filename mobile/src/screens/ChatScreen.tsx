@@ -776,6 +776,12 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
                   throw e;
                 })
               }
+              onDeny={() =>
+                sync.answer(slot, row.item.id, false).catch((e) => {
+                  fail(e);
+                  throw e;
+                })
+              }
             />
           );
         case "desktop":
@@ -859,11 +865,13 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
                   const tasks = asleep ? [] : view.background;
                   // Done in green once it has finished, as the board says it (a chat that waits for you says so in Needs you).
                   const finished = chat?.status === "idle" && view.items.some((it) => it.kind === "turn");
-                  const state = asleep ? "asleep" : working ? "working" : finished ? "done" : null;
+                  // Something waits on you (an approval, a question): "needs you" in saffron, as the Question board has it.
+                  const needs = !asleep && view.items.some((it) => it.kind === "prompt" && it.state === "open");
+                  const state = asleep ? "asleep" : needs ? "needs you" : working ? "working" : finished ? "done" : null;
                   const words = [chat?.project || null, state, line].filter(Boolean).join(" · ");
                   if (!words && !tasks.length) return null;
-                  const tint = working ? colors.working : asleep ? colors.ink3 : finished ? colors.go : colors.ink2;
-                  const said = [chat?.project || null, working ? "working" : finished ? "done" : null, tasks.length ? `${tasks.length} running in the background: ${tasks.join(", ")}` : null, asleep ? "asleep" : null, line].filter(Boolean).join(", ");
+                  const tint = needs ? colors.hi : working ? colors.working : asleep ? colors.ink3 : finished ? colors.go : colors.ink2;
+                  const said = [chat?.project || null, needs ? "needs you" : working ? "working" : finished ? "done" : null, tasks.length ? `${tasks.length} running in the background: ${tasks.join(", ")}` : null, asleep ? "asleep" : null, line].filter(Boolean).join(", ");
                   return (
                     <View accessible accessibilityLabel={said} style={{ flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" }}>
                       <BackgroundDot tasks={tasks} />

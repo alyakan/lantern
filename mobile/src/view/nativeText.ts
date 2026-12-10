@@ -51,7 +51,18 @@ export interface ProseLook {
   mono: string;
   monoSize: number;
   /** A summary's look (Saffron & Ink): its first paragraph as the lead, its headings as eyebrows, its bullets in this colour. */
-  summary?: { leadSize: number; leadLineHeight: number; eyebrowSize: number; eyebrowLineHeight: number; eyebrowColor: string; bullet: string };
+  summary?: {
+    leadSize: number;
+    leadLineHeight: number;
+    eyebrowSize: number;
+    eyebrowLineHeight: number;
+    eyebrowColor: string;
+    bullet: string;
+    /** The words after the lead, quieter than it (what is bold stays in the ink, as the board sets "**A dead link is noticed.** resume() checks…"). */
+    rest?: string;
+    /** A bullet under a heading of what wasn't done ("Not done"): grey, not saffron. */
+    quietBullet?: string;
+  };
 }
 
 /** The blocks one native view holds: everything but code, tables and rules, which keep boxes of their own. */
@@ -116,6 +127,12 @@ export function spanRuns(spans: Span[], look: ProseLook, fileOf: ((code: string)
   return out;
 }
 
+/** A summary's heading for what is left ("Not done", "Still to do", "Left"): its bullets are grey. */
+const LEFT_HEADING = /^(not done|not done yet|still to do|left to do|left|to do|todo|open questions?)$/i;
+
+/** In a summary, past the lead: the words quiet, what is bold and code in the ink. */
+const quieted = (runs: TextRun[], look: ProseLook): TextRun[] => (look.summary?.rest ? runs.map((r) => ((r.bold || r.mono) && !r.color ? { ...r, color: look.color } : r)) : runs);
+
 /** Claude's prose blocks as paragraphs, spaced as the drawn-in-React message spaces them. */
 export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code: string) => string | null) | null): TextParagraph[] {
   const out: TextParagraph[] = [];
@@ -130,9 +147,13 @@ export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code
     spacingBefore: out.length ? BLOCK_GAP : 0,
     ...extra,
   });
+  // Under a heading of what is left, a summary's bullets are grey.
+  let left = false;
+  const rest = look.summary?.rest;
   for (const b of blocks) {
     switch (b.kind) {
       case "heading": {
+        left = LEFT_HEADING.test(b.spans.map((s) => s.text).join("").trim().replace(/[:.]$/, ""));
         if (look.summary) {
           // An eyebrow: small grey capitals, the system's sans, set a little apart from what was before.
           const e = look.summary;
@@ -148,7 +169,7 @@ export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code
       case "paragraph":
         // A summary's first words are its lead: what the turn came to, bigger and bolder than the rest.
         if (look.summary && out.length === 0) out.push(body(spanRuns(b.spans, look, fileOf, { bold: true }), { size: look.summary.leadSize, lineHeight: look.summary.leadLineHeight }));
-        else out.push(body(spanRuns(b.spans, look, fileOf)));
+        else out.push(body(quieted(spanRuns(b.spans, look, fileOf), look), rest ? { color: rest } : {}));
         break;
       case "quote":
         // Its bar and the room after it are drawn around the view (see Markdown).
@@ -158,11 +179,14 @@ export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code
         b.items.forEach((item, j) => {
           const m = b.meta[j];
           const task = m.checked !== null;
-          const left = m.depth * DEPTH;
+          const at = m.depth * DEPTH;
           const mark = task ? (m.checked ? "☑" : "☐") : m.marker;
           const room = (task ? 22 + 8 : b.ordered ? 22 : 10) + 6;
-          const runs = spanRuns(item, look, fileOf, m.checked ? { strike: true } : {});
-          out.push(body([{ text: `${mark}\t`, ...(look.summary && !task ? { color: look.summary.bullet, bold: true } : {}) }, ...runs], { indent: left, hanging: left + room, color: m.checked ? look.done : look.color, spacingBefore: out.length ? (j === 0 ? BLOCK_GAP : ITEM_GAP) : 0 }));
+          // A bullet that starts with its point in bold has the rest of its words quiet; one that is all one thing stays in the ink.
+          const led = !!rest && item[0]?.kind === "bold";
+          const runs = led ? quieted(spanRuns(item, look, fileOf, m.checked ? { strike: true } : {}), look) : spanRuns(item, look, fileOf, m.checked ? { strike: true } : {});
+          const bullet = look.summary && left && look.summary.quietBullet ? look.summary.quietBullet : look.summary?.bullet;
+          out.push(body([{ text: `${mark}\t`, ...(look.summary && !task ? { color: bullet, bold: true } : {}) }, ...runs], { indent: at, hanging: at + room, color: m.checked ? look.done : led ? rest : look.color, spacingBefore: out.length ? (j === 0 ? BLOCK_GAP : ITEM_GAP) : 0 }));
         });
         break;
     }

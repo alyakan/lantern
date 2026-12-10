@@ -125,8 +125,8 @@ function useLastKnown(): LastKnown | null {
 export function LastKnownList({ known }: { known: LastKnown | null }) {
   const colors = useColors();
   if (!known || known.chats.length === 0) return null;
-  const shown = known.chats.slice(0, 5);
-  const more = known.chats.length - shown.length;
+  // Three, as the board has them: Unpair stays on the screen under them.
+  const shown = known.chats.slice(0, 3);
   return (
     <View testID="last-known" accessible accessibilityLabel={`Last time your Mac was here, ${ageText(known.at, Date.now())}: ${shown.map((c) => c.title).join(", ")}. Read only.`} style={{ alignSelf: "stretch", marginTop: 34, gap: 10 }}>
       <Eyebrow style={{ marginLeft: 6 }}>When it was last here</Eyebrow>
@@ -136,22 +136,17 @@ export function LastKnownList({ known }: { known: LastKnown | null }) {
             {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 14, backgroundColor: colors.isDark ? colors.shapeStrong : colors.rule }} />}
             <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingHorizontal: 14 }}>
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.shapeStrong }} />
-              <Txt variant="body" tone="ink2" numberOfLines={1} style={{ flex: 1, fontSize: 19, lineHeight: 24 }}>
+              <Txt variant="body" tone="ink2" numberOfLines={1} style={{ flex: 1, fontSize: 17, lineHeight: 22 }}>
                 {c.title}
               </Txt>
               {!!c.project && (
-                <Txt variant="small" tone="ink2" numberOfLines={1} style={{ maxWidth: 120, fontSize: 15, lineHeight: 20 }}>
+                <Txt variant="small" tone="ink2" numberOfLines={1} style={{ maxWidth: 120, fontSize: 14, lineHeight: 19 }}>
                   {c.project}
                 </Txt>
               )}
             </View>
           </View>
         ))}
-        {more > 0 && (
-          <Txt variant="small" tone="ink3" style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
-            and {more} more
-          </Txt>
-        )}
       </View>
     </View>
   );
@@ -203,11 +198,11 @@ export function OfflineScreen({ state, onRetry, onUnpair, onAddress }: { state: 
       ) : (
         <>
           <DarkLantern />
-          <Txt variant="title" style={{ textAlign: "center", fontSize: 34, lineHeight: 41, fontWeight: "800" }} accessibilityRole="header">
+          <Txt variant="title" style={{ textAlign: "center", fontSize: 28, lineHeight: 34, fontWeight: "800" }} accessibilityRole="header">
             Can't reach your Mac
           </Txt>
           {known && (
-            <Txt variant="body" tone="ink2" style={{ textAlign: "center", marginTop: 8, fontSize: 17, lineHeight: 22 }}>
+            <Txt variant="body" tone="ink2" style={{ textAlign: "center", marginTop: 8, fontSize: 16, lineHeight: 21 }}>
               {`${known.mac ?? "Your Mac"} · last seen ${ageText(known.at, Date.now())}`}
             </Txt>
           )}
@@ -220,7 +215,7 @@ export function OfflineScreen({ state, onRetry, onUnpair, onAddress }: { state: 
             {lastReason ?? "It may be asleep or offline. Away from home, check that Tailscale is on here and on the Mac, and that Remote control is on in Lantern."}
           </Txt>
           <PressScale accessibilityRole="button" accessibilityLabel="Try again" onPress={onRetry} haptic="select" scaleTo={0.97} style={{ alignSelf: "stretch", minHeight: 56, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: colors.hi, borderWidth: 1, borderColor: "#ffffff59" }}>
-            <Txt variant="body" style={{ fontSize: 20, lineHeight: 25, fontWeight: "700", color: "#1a1712" }}>
+            <Txt variant="body" style={{ fontSize: 19, lineHeight: 24, fontWeight: "700", color: "#1a1712" }}>
               Try again
             </Txt>
           </PressScale>

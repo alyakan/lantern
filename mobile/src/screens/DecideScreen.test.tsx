@@ -346,6 +346,20 @@ describe("a question", () => {
     expect(screen.getByPlaceholderText("Something else")).toBeTruthy();
   });
 
+  it("opens with Claude's pick picked where the phone asks for it, and goes on from a tap on it", async () => {
+    resetQuestionLayout("tiles", true);
+    try {
+      const recommended = waiting({ request_id: "q5", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which channel?", header: "Channel", options: [{ label: "Stable (Recommended)", description: "Everyone gets it" }, { label: "Beta", description: "Testers first" }], multiSelect: false }] } });
+      await decide(recommended);
+      expect(screen.getByRole("radio", { name: "Stable, Claude's pick" })).toBeSelected();
+      expect(screen.getByRole("radio", { name: "Beta" })).not.toBeSelected();
+      await fireEvent.press(screen.getByRole("radio", { name: "Stable, Claude's pick" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Send answer" })).toBeEnabled());
+    } finally {
+      resetQuestionLayout("tiles");
+    }
+  });
+
   it("keeps rows for a question with more than four options, tiles or not", async () => {
     resetQuestionLayout("tiles");
     const five = waiting({ request_id: "q4", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which?", header: "Which", options: ["A", "B", "C", "D", "E"].map((label) => ({ label, description: "" })), multiSelect: false }] } });
