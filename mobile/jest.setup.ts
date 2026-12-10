@@ -142,3 +142,10 @@ jest.mock("@expo/ui/swift-ui", () => {
     },
   };
 });
+
+// The tests were written against the palettes that follow the iPhone (Daylight, or Night): each starts there, not on Saffron &
+// Ink (the app's own default since the facelift), which its own tests choose by name.
+beforeEach(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  require("./src/ui/theme").setThemeChoice("system");
+});

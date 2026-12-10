@@ -36,6 +36,9 @@ export function useGlass(): boolean {
   return available() && !reduced;
 }
 
+/** The glass's edge on a dark page: a white hairline at about 16%, which catches the light the way Saffron & Ink draws it. */
+export const GLASS_EDGE = "#ffffff29";
+
 /** How much of the card's colour (hex alpha, about 15%) the surface keeps under its glass. */
 export const GLASS_FILL = "26";
 
@@ -64,7 +67,7 @@ export function Glass({ style, lift = 0.08, solid = false, fill = GLASS_FILL, ch
     // flat card. It is only a tint, enough for an edge.
     const radius = StyleSheet.flatten(style)?.borderRadius;
     return (
-      <View style={[{ backgroundColor: `${colors.card}${fill}`, borderWidth: StyleSheet.hairlineWidth * 2, borderColor: colors.rule }, style]} {...rest}>
+      <View style={[{ backgroundColor: `${colors.card}${fill}`, borderWidth: StyleSheet.hairlineWidth * 2, borderColor: colors.isDark ? GLASS_EDGE : colors.rule }, style]} {...rest}>
         {/* The glass is told which look the app is in, and is made again when that changes: left to follow the system by itself it has stayed clear (switching light and dark put it right). */}
         <GlassView key={scheme} colorScheme={scheme} pointerEvents="none" glassEffectStyle="regular" style={[StyleSheet.absoluteFill, radius === undefined ? null : { borderRadius: radius }]} />
         {children}
