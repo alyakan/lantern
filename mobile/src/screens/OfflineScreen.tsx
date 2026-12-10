@@ -1,3 +1,4 @@
+import { setQuestionLayout, useQuestionLayout, type QuestionLayout } from "../questionLayout";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Animated, Easing, ScrollView, Switch, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -297,6 +298,18 @@ const BADGES: { value: WorkBadge; label: string; hint: string }[] = [
   { value: "never", label: "Never", hint: "No number on the Work tab." },
 ];
 
+const LAYOUTS: { value: QuestionLayout; label: string; hint: string }[] = [
+  { value: "tiles", label: "Tiles", hint: "Answers two across. Questions with more than four answers, or long ones, always show as rows." },
+  { value: "rows", label: "Rows", hint: "One answer under another." },
+];
+
+/** How Claude's answers to pick from are drawn, on this phone. */
+function QuestionsRow() {
+  const layout = useQuestionLayout();
+  const chosen = LAYOUTS.find((o) => o.value === layout) ?? LAYOUTS[0];
+  return <MenuRow look={LOOKS.questions} title="Questions" value={chosen.label} detail={chosen.hint} choices={LAYOUTS} selected={layout} onPick={(v) => setQuestionLayout(v as QuestionLayout)} />;
+}
+
 /** What the Work tab's number counts, on this phone. */
 function WorkBadgeRow() {
   const { mode } = useWorkBadge();
@@ -374,6 +387,7 @@ export function MacSheet({ state, onClose, onUnpair, onUsage, onVoice, onSupport
                 <ThemeRow />
                 <LockRow />
                 {onVoice && <VoiceRow onPress={then(onVoice)} />}
+                <QuestionsRow />
                 {canWork && <WorkBadgeRow />}
               </SettingsSection>
               <SettingsSection label="Lantern">

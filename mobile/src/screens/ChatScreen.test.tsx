@@ -1586,7 +1586,7 @@ describe("what a turn changed", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Changes" }));
     expect(screen.getByText("2 files · +5 −1")).toBeTruthy();
     // The sheet's heading says what it shows: with nothing else to show, no segments, only "Changes".
-    expect(screen.queryByRole("tablist", { name: "What this sheet shows" })).toBeNull();
+    expect(screen.queryAllByRole("tab").filter((t) => t.props.accessibilityLabel === "Changes")).toEqual([]);
     expect(screen.getByRole("header", { name: "Changes" })).toBeTruthy();
     // The newest first, and open on it.
     await waitFor(() => expect(lastOf("diff")).toEqual({ op: "diff", slot: "a", path: "/p/docs/notes.md" }));

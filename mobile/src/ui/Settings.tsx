@@ -341,4 +341,5 @@ export const LOOKS = {
   whatsNew: { symbol: "sparkles", glyph: "✦", tint: "#d4693f" },
   support: { symbol: "heart.fill", glyph: "♥", tint: "#d14d7a" },
   badge: { symbol: "app.badge", glyph: "●", tint: "#d93b3b" },
+  questions: { symbol: "questionmark.bubble.fill", glyph: "?", tint: "#c98a00" },
 } satisfies Record<string, Look>;

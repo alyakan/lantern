@@ -149,3 +149,9 @@ beforeEach(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require("./src/ui/theme").setThemeChoice("system");
 });
+
+// The same for Claude's questions: the tests were written against their rows; tiles (the default) are chosen by name.
+beforeEach(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  require("./src/questionLayout").resetQuestionLayout("rows");
+});

@@ -4,6 +4,7 @@ import { Button, Txt } from "./components";
 import { PopIn, PressScale, run, skips } from "./motion";
 import { radius, useBody, useColors, type Palette } from "./theme";
 import type { Question } from "../view/prompts";
+import { fitsTiles, useQuestionLayout } from "../questionLayout";
 
 /**
  * How long a picked option shows as picked before the next question comes (long enough to see it, the other options dimming
@@ -37,8 +38,8 @@ export type QuestionTone = "night" | "paper";
 
 const look = (colors: Palette, tone: QuestionTone) =>
   tone === "night"
-    ? { text: "white" as const, sub: "night" as const, line: colors.nightLine, field: colors.nightRaised, on: `${colors.hi}2e`, num: colors.nightLine, numText: colors.nightText, input: colors.white, placeholder: colors.nightText, skip: "night-ghost" as const }
-    : { text: "ink" as const, sub: "ink2" as const, line: colors.rule, field: colors.card, on: colors.hiSoft, num: colors.wash, numText: colors.ink2, input: colors.ink, placeholder: colors.ink3, skip: "ghost" as const };
+    ? { text: "white" as const, sub: "night" as const, line: colors.nightLine, field: colors.nightRaised, choice: colors.nightRaised, on: `${colors.hi}2e`, num: colors.nightLine, numText: colors.nightText, input: colors.white, placeholder: colors.nightText, skip: "night-ghost" as const }
+    : { text: "ink" as const, sub: "ink2" as const, line: colors.rule, field: colors.card, choice: colors.raised, on: colors.isDark ? `${colors.hi}2e` : colors.hiSoft, num: colors.wash, numText: colors.ink2, input: colors.ink, placeholder: colors.ink3, skip: "ghost" as const };
 
 /** The question shown comes in from the side it is on: from the right going on, from the left going back. */
 function StepIn({ back, children }: { back: boolean; children: ReactNode }) {
@@ -47,8 +48,14 @@ function StepIn({ back, children }: { back: boolean; children: ReactNode }) {
   return <Animated.View style={{ opacity: p, transform: [{ translateX: p.interpolate({ inputRange: [0, 1], outputRange: [back ? -10 : 10, 0] }) }] }}>{children}</Animated.View>;
 }
 
-/** One answer to choose, a row of the list: its number, its words, and a check popping in once picked, the row taking the highlighter's wash. */
-function OptionRow({ n, on, multi, label, description, tone, first, dim, onPress }: { n: number; on: boolean; multi: boolean; label: string; description: string; tone: QuestionTone; first: boolean; /** Another option was just picked and is being shown: this one steps back. */ dim: boolean; onPress: () => void }) {
+/** The saffron dot Saffron & Ink puts on the answer Claude recommends ("(Recommended)" at the end of its label). */
+function PickDot({ style }: { style?: object }) {
+  const colors = useColors();
+  return <View accessibilityLabel="Claude's pick" style={[{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.hi }, style]} />;
+}
+
+/** One answer to choose as a row of its own: its words, Claude's pick marked, and a check popping in once picked, the row lit in saffron. */
+function OptionRow({ on, multi, label, description, tone, dim, onPress }: { on: boolean; multi: boolean; label: string; description: string; tone: QuestionTone; /** Another option was just picked and is being shown: this one steps back. */ dim: boolean; onPress: () => void }) {
   const colors = useColors();
   const l = look(colors, tone);
   const sel = useRef(new Animated.Value(on ? 1 : 0)).current;
@@ -62,35 +69,57 @@ function OptionRow({ n, on, multi, label, description, tone, first, dim, onPress
   return (
     <PressScale accessibilityRole={multi ? "checkbox" : "radio"} accessibilityState={{ selected: on, checked: on }} onPress={onPress} haptic="select" scaleTo={0.985}>
       <Animated.View style={{ opacity: fade }}>
-      <Animated.View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 52, borderTopWidth: first ? 0 : 1, borderTopColor: l.line, backgroundColor: sel.interpolate({ inputRange: [0, 1], outputRange: [`${l.field}00`, l.on] }) }}>
-        <View accessibilityElementsHidden style={{ width: 26, height: 26, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: on ? colors.hi : l.num }}>
-          <Txt variant="small" tone={on ? "on-hi" : l.sub} style={{ fontWeight: "700", fontVariant: ["tabular-nums"] }}>
-            {n}
-          </Txt>
-        </View>
-        <View style={{ flex: 1, gap: 2, paddingTop: 2 }}>
-          <Txt variant="body" tone={l.text} style={{ fontWeight: "600" }}>
-            {label.replace(RECOMMENDED, "")}
-            {recommended ? (
-              <Txt variant="small" tone={l.sub} style={{ fontWeight: "400" }}>
-                {"  ·  Recommended"}
-              </Txt>
-            ) : null}
-          </Txt>
-          {!!description && (
-            <Txt variant="small" tone={l.sub}>
-              {description}
+        <Animated.View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 10, minHeight: 62, borderRadius: 20, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: sel.interpolate({ inputRange: [0, 1], outputRange: [l.choice, l.on] }) }}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Txt variant="body" tone={l.text} style={{ fontWeight: "700", fontSize: 18, lineHeight: 22 }}>
+              {label.replace(RECOMMENDED, "")}
+              {recommended ? (
+                <Txt variant="small" tone={l.sub} style={{ fontWeight: "400" }}>
+                  {"  ·  Recommended"}
+                </Txt>
+              ) : null}
             </Txt>
-          )}
-        </View>
-        {on && (
-          <PopIn style={{ alignSelf: "center" }}>
-            <View accessibilityElementsHidden style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: colors.hi, alignItems: "center", justifyContent: "center" }}>
-              <View style={{ width: 10, height: 5, marginTop: -2, borderLeftWidth: 2.5, borderBottomWidth: 2.5, borderColor: colors.onHi, transform: [{ rotate: "-45deg" }] }} />
-            </View>
-          </PopIn>
-        )}
+            {!!description && (
+              <Txt variant="small" tone={l.sub}>
+                {description}
+              </Txt>
+            )}
+          </View>
+          {on ? (
+            <PopIn style={{ alignSelf: "center" }}>
+              <View accessibilityElementsHidden style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: colors.hi, alignItems: "center", justifyContent: "center" }}>
+                <View style={{ width: 10, height: 5, marginTop: -2, borderLeftWidth: 2.5, borderBottomWidth: 2.5, borderColor: colors.onHi, transform: [{ rotate: "-45deg" }] }} />
+              </View>
+            </PopIn>
+          ) : recommended ? (
+            <PickDot />
+          ) : null}
+        </Animated.View>
       </Animated.View>
+    </PressScale>
+  );
+}
+
+/** One answer as a tile, two across: its words big, the line under it small, Claude's pick dotted in the corner; lit in saffron once picked. */
+function OptionTile({ on, multi, label, description, tone, dim, onPress }: { on: boolean; multi: boolean; label: string; description: string; tone: QuestionTone; dim: boolean; onPress: () => void }) {
+  const colors = useColors();
+  const l = look(colors, tone);
+  const fade = useRef(new Animated.Value(dim ? 0.45 : 1)).current;
+  useEffect(() => run(fade, dim ? 0.45 : 1, 240), [dim, fade]);
+  const recommended = RECOMMENDED.test(label);
+  const words = label.replace(RECOMMENDED, "");
+  return (
+    <PressScale accessibilityRole={multi ? "checkbox" : "radio"} accessibilityLabel={recommended ? `${words}, Claude's pick` : words} accessibilityHint={description || undefined} accessibilityState={{ selected: on, checked: on }} onPress={onPress} haptic="select" scaleTo={0.97} style={{ width: "48.5%" }}>
+      <Animated.View style={{ opacity: fade, minHeight: 104, padding: 14, gap: 8, justifyContent: "space-between", borderRadius: 22, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? l.on : l.choice }}>
+        {recommended && <PickDot style={{ position: "absolute", top: 14, right: 14 }} />}
+        <Txt variant="body" tone={l.text} style={{ fontWeight: "700", fontSize: 19, lineHeight: 23, paddingRight: recommended ? 12 : 0 }}>
+          {words}
+        </Txt>
+        {!!description && (
+          <Txt variant="small" tone={l.sub} numberOfLines={3}>
+            {description}
+          </Txt>
+        )}
       </Animated.View>
     </PressScale>
   );
@@ -167,6 +196,9 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
   // A pick being shown before the panel moves on: the other options dim, and nothing else is picked meanwhile.
   const [settling, setSettling] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  // Tiles: the "Something else" tile opened to its field.
+  const [writing, setWriting] = useState(false);
+  const layout = useQuestionLayout();
   const leave = useRef(new Animated.Value(1)).current;
   const moving = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stopMoving = () => {
@@ -197,6 +229,7 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
       setLeaving(false);
       setSettling(false);
       setStep(to);
+      setWriting(!!typed[questions[to]?.question ?? ""]?.trim());
       setReached((r) => Math.max(r, to));
       leave.setValue(1);
       onStepped?.();
@@ -255,21 +288,10 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
     const picked = picks[q.question] ?? [];
     const own = typed[q.question] ?? "";
     const ready = hasAnswer(q, picks, typed);
-    hint = q.multiSelect ? "Pick any, then Next" : "Pick one, or write your own";
-    primary = <Button label="Next" kind="hi" disabled={!ready || busy || leaving} onPress={() => onward(picks, typed)} />;
-    shown = (
-      <View style={{ gap: 12 }}>
-        <Txt variant="heading" tone={l.text}>
-          {q.question}
-        </Txt>
-        {scrolls(
-          <View style={frame}>
-            {q.options.map((o, i) => {
-              const on = picked.includes(o.label) && !own.trim();
-              return <OptionRow key={o.label} n={i + 1} first={i === 0} on={on} dim={(settling || leaving) && !on} multi={q.multiSelect} label={o.label} description={o.description} tone={tone} onPress={() => toggle(o.label)} />;
-            })}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, minHeight: 52, borderTopWidth: q.options.length ? 1 : 0, borderTopColor: l.line, backgroundColor: own.trim() ? l.on : "transparent", opacity: (settling || leaving) && !own.trim() ? 0.45 : 1 }}>
-              <View accessibilityElementsHidden style={{ width: 26, alignItems: "center" }}>
+    const tiles = layout === "tiles" && fitsTiles(q.options);
+    const ownField = (focus: boolean) => (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, minHeight: 56, borderRadius: 20, borderWidth: 1.5, borderStyle: own.trim() ? "solid" : "dashed", borderColor: own.trim() ? colors.hi : tone === "night" ? colors.nightLine : colors.shapeStrong, backgroundColor: own.trim() ? l.on : "transparent", opacity: (settling || leaving) && !own.trim() ? 0.45 : 1 }}>
+              <View accessibilityElementsHidden style={{ width: 22, alignItems: "center" }}>
                 <Txt variant="body" tone={l.sub}>
                   ✎
                 </Txt>
@@ -287,10 +309,50 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
                 placeholderTextColor={l.placeholder}
                 returnKeyType="next"
                 onSubmitEditing={() => own.trim() && onward(picks, typed)}
+                autoFocus={focus}
                 style={{ flex: 1, color: l.input, paddingVertical: 14, fontSize: body.fontSize }}
               />
             </View>
-          </View>,
+    );
+    hint = q.multiSelect ? "Pick any, then Next" : "Pick one, or write your own";
+    primary = <Button label="Next" kind="hi" disabled={!ready || busy || leaving} onPress={() => onward(picks, typed)} />;
+    shown = (
+      <View style={{ gap: 12 }}>
+        <Txt variant="heading" tone={l.text} style={{ fontSize: 26, lineHeight: 31, letterSpacing: -0.2 }}>
+          {q.question}
+        </Txt>
+        {scrolls(
+          tiles ? (
+            <View style={{ gap: 10 }}>
+              <View testID="answer-tiles" accessibilityRole="radiogroup" accessibilityLabel="Answers" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 10 }}>
+                {q.options.map((o) => {
+                  const on = picked.includes(o.label) && !own.trim();
+                  return <OptionTile key={o.label} on={on} dim={(settling || leaving) && !on} multi={q.multiSelect} label={o.label} description={o.description} tone={tone} onPress={() => toggle(o.label)} />;
+                })}
+                {!writing && (
+                  <PressScale accessibilityRole="button" accessibilityLabel="Write your own answer" onPress={() => setWriting(true)} haptic="select" scaleTo={0.97} style={{ width: "48.5%" }}>
+                    <View style={{ minHeight: 104, padding: 14, gap: 8, justifyContent: "space-between", borderRadius: 22, borderWidth: 1.5, borderStyle: "dashed", borderColor: tone === "night" ? colors.nightLine : colors.shapeStrong, opacity: settling || leaving ? 0.45 : 1 }}>
+                      <Txt variant="heading" tone={l.sub} accessibilityElementsHidden>
+                        ✎
+                      </Txt>
+                      <Txt variant="body" tone={l.sub} style={{ fontWeight: "700", fontSize: 19, lineHeight: 23 }}>
+                        Something else
+                      </Txt>
+                    </View>
+                  </PressScale>
+                )}
+              </View>
+              {writing && ownField(true)}
+            </View>
+          ) : (
+            <View style={{ gap: 8 }}>
+              {q.options.map((o) => {
+                const on = picked.includes(o.label) && !own.trim();
+                return <OptionRow key={o.label} on={on} dim={(settling || leaving) && !on} multi={q.multiSelect} label={o.label} description={o.description} tone={tone} onPress={() => toggle(o.label)} />;
+              })}
+              {ownField(false)}
+            </View>
+          ),
         )}
       </View>
     );
@@ -328,6 +390,13 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
 
   return (
     <View style={{ gap: 12 }}>
+      {many && (
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", gap: 4 }}>
+          {questions.map((x, i) => (
+            <View key={x.question} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= at || recap ? colors.hi : tone === "night" ? colors.nightLine : colors.shapeStrong }} />
+          ))}
+        </View>
+      )}
       {(kicker || many) && (
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 30 }}>
           <Txt variant="small" tone={l.sub} style={{ fontWeight: "600" }}>
