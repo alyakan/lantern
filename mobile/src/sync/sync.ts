@@ -865,6 +865,19 @@ export class Sync {
     return text;
   }
 
+  /** The files of the chat's folder whose path best matches `query`, as paths from the folder (never a secret). Only for a Mac that lists "files". */
+  async fileFind(slot: string, query: string): Promise<string[]> {
+    const paths = await this.ask<unknown>({ op: "file_find", slot, query });
+    return Array.isArray(paths) ? paths.filter((p): p is string => typeof p === "string") : [];
+  }
+
+  /** One file's text, by a path `fileFind` gave, to pick lines from for a message. Only for a Mac that lists "files". */
+  async fileRead(slot: string, path: string): Promise<string> {
+    const text = await this.ask<unknown>({ op: "file_read", slot, path });
+    if (typeof text !== "string") throw new Error("That file didn't come through.");
+    return text;
+  }
+
   /**
    * A new one-time pairing code to show another device (rejects with why not). Any code the Mac's window is showing stops
    * working. Only for a Mac that lists "pair": an older one ends the connection at a request it doesn't know. The answer is

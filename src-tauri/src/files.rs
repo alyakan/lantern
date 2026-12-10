@@ -453,8 +453,78 @@ pub fn write_export(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
+/// The most files a phone's "Add code" search lists.
+pub const PHONE_FIND_MAX: usize = 30;
+/// The most of a file a phone is sent to pick lines from.
+pub const PHONE_READ_MAX: u64 = 512 * 1024;
+
+/// Files a phone is never sent, though they are in the chat's folder: where keys and passwords are kept (`.env` and its kin,
+/// private keys, a package registry's or a host's login).
+pub fn phone_secret(rel: &str) -> bool {
+    let name = rel.rsplit('/').next().unwrap_or(rel).to_lowercase();
+    name.starts_with(".env")
+        || [".pem", ".key", ".p8", ".p12", ".pfx", ".keystore", ".jks"].iter().any(|x| name.ends_with(x))
+        || [".npmrc", ".netrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "credentials", ".git-credentials"].contains(&name.as_str())
+        || rel.split('/').any(|part| part == ".ssh" || part == ".aws" || part == ".gnupg")
+}
+
+/// The files of `root` whose path best matches `query`, for a phone to add lines of: paths from `root`, never a secret
+/// (phone_secret). Nothing for an empty query.
+pub fn phone_find(root: &Path, query: &str) -> Vec<String> {
+    if query.trim().is_empty() {
+        return vec![];
+    }
+    let paths: Vec<String> = all_files(root).into_iter().filter(|p| !phone_secret(p)).collect();
+    find(root, &paths, query.trim(), PHONE_FIND_MAX).into_iter().map(|f| f.rel).collect()
+}
+
+/// The text of the file `rel` (a path from `root`, as phone_find gave it), for a phone: only inside `root`, never a secret,
+/// at most PHONE_READ_MAX, and text.
+pub fn phone_read(root: &Path, rel: &str) -> Result<String, String> {
+    if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") || rel.chars().any(|c| c.is_control() || c == '\\') {
+        return Err("That isn't a file in this chat's folder.".into());
+    }
+    if phone_secret(rel) || rel.split('/').any(|p| ALWAYS_HIDDEN.contains(&p)) {
+        return Err("That file isn't sent to a phone.".into());
+    }
+    let full = inside(root, &root.join(rel)).map_err(|_| "That file is gone.".to_string())?;
+    if !full.is_file() {
+        return Err("That isn't a file.".into());
+    }
+    if std::fs::metadata(&full).map_err(|e| e.to_string())?.len() > PHONE_READ_MAX {
+        return Err("That file is too big to pick lines from on the phone.".into());
+    }
+    read_file(root, &full)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_phone_finds_and_reads_files_of_the_folder_but_never_a_secret_or_a_way_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src/net")).unwrap();
+        std::fs::write(root.join("src/net/connection.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(root.join(".env.local"), "KEY=secret").unwrap();
+        std::fs::write(root.join("server.pem"), "-----BEGIN").unwrap();
+        assert_eq!(phone_find(root, "connection"), vec!["src/net/connection.ts".to_string()]);
+        assert!(phone_find(root, "env").is_empty());
+        assert!(phone_find(root, "pem").is_empty());
+        assert!(phone_find(root, "  ").is_empty());
+        assert_eq!(phone_read(root, "src/net/connection.ts").unwrap(), "export const a = 1;\n");
+        for bad in [".env.local", "server.pem", "../x", "/etc/passwd", "src/../.env.local", "", "src//net", ".git/config", "a\\b"] {
+            assert!(phone_read(root, bad).is_err(), "{bad:?}");
+        }
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("o.txt"), "out").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path().join("o.txt"), root.join("link.txt")).unwrap();
+        #[cfg(unix)]
+        assert!(phone_read(root, "link.txt").is_err());
+        std::fs::write(root.join("big.txt"), vec![b'a'; PHONE_READ_MAX as usize + 1]).unwrap();
+        assert!(phone_read(root, "big.txt").is_err());
+    }
+
     use super::*;
     use std::fs;
 
