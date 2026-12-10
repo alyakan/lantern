@@ -201,6 +201,9 @@ const LATTE = preset(false, { paper: "#eff1f5", card: "#ffffff", ink: "#3f4259",
 /** What Settings offers: "system" follows the iPhone's appearance; the rest are fixed (their `scheme` is what iOS is told, so its own parts match). */
 export type ThemeChoice = "saffron" | "system" | "light" | "dark" | "gruvbox" | "mocha" | "tokyo" | "rose" | "latte";
 
+/** Whether a palette is Saffron & Ink's, for the few colours it gives a meaning of its own (waiting is cyan there, your call saffron). */
+export const isSaffron = (c: Palette): boolean => c === SAFFRON || (c.hi === SAFFRON.hi && c.paper === SAFFRON.paper);
+
 export const THEME_CHOICES: { id: ThemeChoice; label: string; scheme: "light" | "dark" | null; palette: Palette | null }[] = [
   { id: "saffron", label: "Saffron & Ink", scheme: "dark", palette: SAFFRON },
   { id: "system", label: "Follow system", scheme: null, palette: null },

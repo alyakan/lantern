@@ -18,7 +18,7 @@ import { Sheet, SheetPill } from "../ui/Sheet";
 import { Dots } from "../ui/skeleton";
 import { Magnifier, RoundButton, SearchContents, SidebarIcon, type BarSearch } from "./SearchBar";
 import { TOP_BAR_GAP } from "../ui/TopBar";
-import { control, MIN_TARGET, radius, space, useColors, type Palette } from "../ui/theme";
+import { control, isSaffron, MIN_TARGET, radius, space, useColors, type Palette } from "../ui/theme";
 import { askOf, BUCKETS, bucketOf, featureFor, groupItems, lineUnder, linksOf, metaUnder, nextSteps, openBucket, pathOf, projectColors, stackWord, standing, toneOf, TONE_WORD, workGroups, type Bucket, type Tone, type WorkGroup } from "../view/work";
 
 export interface WorkProps {
@@ -48,11 +48,11 @@ function toneColor(tone: Tone, c: Palette): string {
     case "bad":
       return c.stop;
     case "you":
-      return c.cobalt;
+      return isSaffron(c) ? c.hi : c.cobalt;
     case "move":
       return c.isDark ? "#e0a43a" : "#a86b00";
     case "wait":
-      return c.isDark ? "#8b9bb4" : "#5b6b82";
+      return isSaffron(c) ? "#5ad8ff" : c.isDark ? "#8b9bb4" : "#5b6b82";
     case "ready":
       return c.isDark ? "#3fc1c6" : "#0f8a8f";
     case "local":
@@ -74,26 +74,21 @@ interface Outcome {
   bad: boolean;
 }
 
-/** Its pipeline, a node a stage (issue, branch, pull request, checks, review, merge, release): green behind it, ringed where it is, grey ahead. */
-function Path({ item, issues, named = false, tone }: { item: RemoteWorkItem; issues: boolean; /** Says the stage it is at, after the nodes. */ named?: boolean; tone?: string }) {
+/**
+ * Its pipeline as Saffron & Ink's track, a bar a stage (issue, branch, pull request, checks, review, merge, release): done green
+ * behind it, its state's colour where it is, quiet ahead (an issue stage skipped, for work with no Linear issue, is only an outline).
+ */
+function Path({ item, issues, named = false, tone }: { item: RemoteWorkItem; issues: boolean; /** Says the stage it is at, after the track. */ named?: boolean; tone?: string }) {
   const colors = useColors();
   const ring = tone ?? hueOf(item, colors);
   const nodes = pathOf(item, issues);
   const at = nodes.find((n) => n.state === "now") ?? nodes[nodes.length - 1];
+  const ahead = colors.isDark ? colors.shapeStrong : colors.rule;
   return (
     <View accessible accessibilityLabel={`At ${at.label}, ${TONE_WORD[toneOf(item)]}`} style={{ flexDirection: "row", alignItems: "center", marginTop: 8, marginRight: 6, gap: named ? 10 : 0 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
-        {nodes.map((n, i) => (
-          <View key={n.stage} style={{ flexDirection: "row", alignItems: "center", flex: i === 0 ? 0 : 1 }}>
-            {i > 0 && <View style={{ flex: 1, height: 2, backgroundColor: n.state === "past" || n.state === "now" ? colors.go : colors.rule }} />}
-            <View
-              style={
-                n.state === "now"
-                  ? { width: 15, height: 15, borderRadius: 8, borderWidth: 3, borderColor: ring, backgroundColor: colors.card }
-                  : { width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderStyle: n.state === "skip" ? "dashed" : "solid", borderColor: n.state === "past" ? colors.go : colors.rule, backgroundColor: n.state === "past" ? colors.go : colors.card }
-              }
-            />
-          </View>
+      <View style={{ flexDirection: "row", alignItems: "center", flex: 1, gap: 3 }}>
+        {nodes.map((n) => (
+          <View key={n.stage} style={{ flex: 1, height: 4, borderRadius: 2, ...(n.state === "skip" ? { borderWidth: 1, borderColor: ahead } : { backgroundColor: n.state === "past" ? colors.done : n.state === "now" ? ring : ahead }) }} />
         ))}
       </View>
       {named && (
@@ -140,7 +135,7 @@ function Item({ item, meta, lead, onOpen, children }: { item: RemoteWorkItem; me
 const Action = ({ label, hint, onPress }: { label: string; hint: string; onPress: () => void }) => {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.95} style={{ minHeight: MIN_TARGET, paddingHorizontal: 16, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.rule, alignItems: "center", justifyContent: "center" }}>
+    <PressScale accessibilityRole="button" accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.95} style={{ minHeight: MIN_TARGET, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: colors.isDark ? colors.raised : "transparent", borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, alignItems: "center", justifyContent: "center" }}>
       <Txt variant="small" style={{ fontWeight: "600" }}>
         {label}
       </Txt>
