@@ -667,9 +667,9 @@ describe("a chat", () => {
       await fireEvent.press(screen.getByRole("menuitem", { name: "To-dos" }));
       await waitFor(() => expect(lastOf("todos")).toEqual({ op: "todos", project: "/Users/me/lantern" }));
       expect(await screen.findByRole("button", { name: "To-dos of lantern" })).toBeTruthy();
-      // The sheet's heading is its menu, which goes back to the changes.
-      await fireEvent.press(screen.getByRole("button", { name: "Showing To-dos" }));
-      await fireEvent.press(screen.getByRole("menuitem", { name: "Changes" }));
+      // The sheet's heading is a segmented control, which goes back to the changes.
+      expect(screen.getByRole("tab", { name: "To-dos", selected: true })).toBeTruthy();
+      await fireEvent.press(screen.getByRole("tab", { name: "Changes" }));
       expect(screen.getByTestId("changes-pane")).toBeTruthy();
       expect(screen.queryByTestId("todos-pane")).toBeNull();
     });
@@ -1585,10 +1585,9 @@ describe("what a turn changed", () => {
     const { lastOf } = await withSession(more, {}, { diff: "--- /p/Cargo.toml\n+++ /p/Cargo.toml\n@@ -3 +3 @@\n-version = \"0.1.52\"\n+version = \"0.1.53\"\n" });
     await fireEvent.press(screen.getByRole("button", { name: "Changes" }));
     expect(screen.getByText("2 files · +5 −1")).toBeTruthy();
-    // The sheet's heading is a menu of what it can show: only Changes for now.
-    await fireEvent.press(screen.getByRole("button", { name: "Showing Changes" }));
-    expect(sheetItems().map((m) => m.props.accessibilityState)).toEqual([{ selected: true }]);
-    await fireEvent.press(sheetItems()[0]);
+    // The sheet's heading says what it shows: with nothing else to show, no segments, only "Changes".
+    expect(screen.queryByRole("tablist", { name: "What this sheet shows" })).toBeNull();
+    expect(screen.getByRole("header", { name: "Changes" })).toBeTruthy();
     // The newest first, and open on it.
     await waitFor(() => expect(lastOf("diff")).toEqual({ op: "diff", slot: "a", path: "/p/docs/notes.md" }));
     await fireEvent.press(screen.getByRole("button", { name: "Cargo.toml, 1 added, 1 removed" }));
@@ -1607,24 +1606,23 @@ describe("what a turn changed", () => {
     const first = await renderWith(<ChatScreen {...handlers()} />, state, controller);
     await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
     await fireEvent.press(screen.getByRole("button", { name: "Changes" }));
-    await fireEvent.press(screen.getByRole("button", { name: "Showing Changes" }));
-    expect(sheetItems().map((m) => m.props.accessibilityState)).toEqual([{ selected: true }, { selected: false }]);
-    await fireEvent.press(screen.getByRole("menuitem", { name: /Artifacts/ }));
+    expect(screen.getAllByRole("tab").filter((t) => ["Changes", "Artifacts"].includes(t.props.accessibilityLabel)).map((t) => t.props.accessibilityState)).toEqual([{ selected: true }, { selected: false }]);
+    await fireEvent.press(screen.getByRole("tab", { name: "Artifacts" }));
     expect(await screen.findByText("The map")).toBeTruthy();
     expect(lastOf("artifact_read")).toEqual({ op: "artifact_read", slot: "a", name: "map.md" });
     await fireEvent.press(screen.getByRole("button", { name: "Close" }));
     await fireEvent.press(screen.getByRole("button", { name: "Changes" }));
-    expect(screen.getByRole("button", { name: "Showing Artifacts" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Artifacts", selected: true })).toBeTruthy();
     await first.unmount();
     // Another chat has its own: nothing picked there, so its changes.
     const second = await renderWith(<ChatScreen {...handlers()} slot="b" />, state, controller);
     await fireEvent.press(screen.getByRole("button", { name: "Changes" }));
-    expect(screen.getByRole("button", { name: "Showing Changes" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Changes", selected: true })).toBeTruthy();
     await second.unmount();
     // The first chat opened again: its artifacts.
     await renderWith(<ChatScreen {...handlers()} />, state, controller);
     await fireEvent.press(screen.getByRole("button", { name: "Changes" }));
-    expect(screen.getByRole("button", { name: "Showing Artifacts" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Artifacts", selected: true })).toBeTruthy();
     forgetPanels();
   });
 
