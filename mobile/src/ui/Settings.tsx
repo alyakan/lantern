@@ -1,5 +1,5 @@
 import { Children, Fragment, useRef, useState, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { HStack, Host, Image, Menu, Button as MenuButton, Section as MenuSection, Slider, Spacer, Text as SwiftText } from "@expo/ui/swift-ui";
 import { accessibilityLabel, disabled as off, font, foregroundStyle, lineLimit, padding } from "@expo/ui/swift-ui/modifiers";
 import type { SFSymbol } from "sf-symbols-typescript";
@@ -51,14 +51,15 @@ export function SettingsSection({ label, footer, children }: { label?: string; f
   return (
     <View style={{ gap: 6 }}>
       {!!label && (
-        <Txt variant="small" tone="ink2" accessibilityRole="header" style={{ fontWeight: "600", marginLeft: 6, marginTop: 14 }}>
+        <Txt variant="eyebrow" tone="ink2" accessibilityRole="header" style={{ marginLeft: 6, marginTop: 14 }}>
           {label}
         </Txt>
       )}
-      <View style={{ backgroundColor: colors.card, borderRadius: 18, borderWidth: 1, borderColor: colors.rule, overflow: "hidden" }}>
+      {/* Saffron & Ink (and the other dark looks): a raised group on the sheet, no edge; a light look keeps its card's edge. */}
+      <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, overflow: "hidden" }}>
         {rows.map((row, i) => (
           <Fragment key={i}>
-            {i > 0 && <View style={{ height: 1, marginLeft: PAD + TILE + 11, backgroundColor: colors.rule }} />}
+            {i > 0 && <View style={{ height: colors.isDark ? StyleSheet.hairlineWidth : 1, marginLeft: PAD + TILE + 11, backgroundColor: colors.isDark ? colors.shapeStrong : colors.rule }} />}
             {row}
           </Fragment>
         ))}

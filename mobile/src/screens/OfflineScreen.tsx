@@ -1,6 +1,6 @@
 import { setQuestionLayout, useQuestionLayout, type QuestionLayout } from "../questionLayout";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Animated, Easing, ScrollView, Switch, TextInput, View } from "react-native";
+import { Alert, Animated, Easing, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ConnectionState } from "../net/connection";
 import { ageText, loadLastKnown, type LastKnown } from "../lastKnown";
@@ -114,27 +114,33 @@ export function LastKnownList() {
   const shown = known.chats.slice(0, 5);
   const more = known.chats.length - shown.length;
   return (
-    <View testID="last-known" accessible accessibilityLabel={`Last time your Mac was here, ${ageText(known.at, Date.now())}: ${shown.map((c) => c.title).join(", ")}. Read only.`} style={{ alignSelf: "stretch", marginTop: 22, padding: 14, borderRadius: radius.inner, backgroundColor: colors.card, gap: 8, opacity: 0.65 }}>
-      <Txt variant="small" tone="ink3" style={{ fontWeight: "700" }}>
+    <View testID="last-known" accessible accessibilityLabel={`Last time your Mac was here, ${ageText(known.at, Date.now())}: ${shown.map((c) => c.title).join(", ")}. Read only.`} style={{ alignSelf: "stretch", marginTop: 26, gap: 8 }}>
+      <Txt variant="eyebrow" tone="ink3" style={{ paddingHorizontal: 4 }}>
         {`${known.mac ?? "Your Mac"} · ${ageText(known.at, Date.now())}`}
       </Txt>
-      {shown.map((c, i) => (
-        <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Txt variant="small" numberOfLines={1} style={{ flex: 1 }}>
-            {c.title}
+      <View style={{ borderRadius: 18, backgroundColor: colors.card, overflow: "hidden" }}>
+        {shown.map((c, i) => (
+          <View key={i}>
+            {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 14, backgroundColor: colors.rule }} />}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingHorizontal: 14 }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.shapeStrong }} />
+              <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flex: 1 }}>
+                {c.title}
+              </Txt>
+              {!!c.project && (
+                <Txt variant="tiny" tone="ink2" numberOfLines={1} style={{ maxWidth: 110 }}>
+                  {c.project}
+                </Txt>
+              )}
+            </View>
+          </View>
+        ))}
+        {more > 0 && (
+          <Txt variant="tiny" tone="ink3" style={{ paddingHorizontal: 14, paddingBottom: 10 }}>
+            and {more} more
           </Txt>
-          {!!c.project && (
-            <Txt variant="tiny" tone="ink3" numberOfLines={1} style={{ maxWidth: 110 }}>
-              {c.project}
-            </Txt>
-          )}
-        </View>
-      ))}
-      {more > 0 && (
-        <Txt variant="tiny" tone="ink3">
-          and {more} more
-        </Txt>
-      )}
+        )}
+      </View>
     </View>
   );
 }
@@ -182,7 +188,7 @@ export function OfflineScreen({ state, onRetry, onUnpair, onAddress }: { state: 
               Trying again…
             </Txt>
           )}
-          <Button label="Try again" onPress={onRetry} style={{ alignSelf: "stretch" }} />
+          <Button label="Try again" kind="hi" onPress={onRetry} style={{ alignSelf: "stretch" }} />
           {onAddress && <AddressField onAddress={onAddress} />}
           <LastKnownList />
           <Button label="Unpair this phone" kind="ghost" onPress={() => askUnpair(onUnpair)} style={{ alignSelf: "stretch", marginTop: 10, backgroundColor: "transparent" }} />
