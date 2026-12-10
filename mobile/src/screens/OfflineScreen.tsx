@@ -335,7 +335,7 @@ function Badge({ text, tone = "quiet" }: { text: string; tone?: "go" | "quiet" }
 function MacTile({ big, bigTone, mark, label, hint, onPress }: { big?: string | null; bigTone?: string; mark: ReactNode; label: string; hint: string; onPress: () => void }) {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={big ? `${label}: ${big}` : label} accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1, minHeight: 88, padding: 12, justifyContent: "space-between", gap: 10, borderRadius: 22, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+    <PressScale accessibilityRole="button" accessibilityLabel={big ? `${label}, ${big} free` : label} accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1, minHeight: 88, padding: 12, justifyContent: "space-between", gap: 10, borderRadius: 22, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
       {big ? (
         <Num size={22} color={bigTone ?? colors.ink}>
           {big}

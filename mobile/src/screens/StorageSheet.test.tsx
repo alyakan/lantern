@@ -53,9 +53,10 @@ async function open(over: { answers?: Parameters<typeof attachSession>[1]; stren
 describe("the Mac's storage", () => {
   it("shows how much room the disk has, how fresh the scan is, and what is safe to clear with its sizes", async () => {
     await open();
-    expect(screen.getByText("62 GB free of 494 GB")).toBeTruthy();
+    expect(screen.getByLabelText("62 GB free of 494 GB")).toBeTruthy();
+    expect(screen.getByText("free of 494")).toBeTruthy();
     expect(screen.getByText("Scanned 5 min ago")).toBeTruthy();
-    expect(screen.getByText("Safe to clear: 12.5 GB")).toBeTruthy();
+    expect(screen.getByLabelText("Safe to clear: 12.5 GB")).toBeTruthy();
     expect(screen.getByText("lantern/target")).toBeTruthy();
     expect(screen.getByText("9.4 GB")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Clear safe items \(12\.5 GB\)/ })).toBeTruthy();
@@ -191,12 +192,12 @@ describe("the way in, from the Mac's sheet", () => {
     const onStorage = jest.fn();
     const base = { onClose: jest.fn(), onUnpair: jest.fn(), onStorage };
     await renderWith(<MacSheet state={connectedWith(["storage"])} {...base} />, {});
-    await fireEvent.press(screen.getByRole("button", { name: "Storage" }));
+    await fireEvent.press(screen.getByRole("button", { name: /^Storage/ }));
     expect(onStorage).toHaveBeenCalledTimes(1);
   });
 
   it("is not offered to an older Mac, which would end the connection at a request it doesn't know", async () => {
     await renderWith(<MacSheet state={connected} onClose={jest.fn()} onUnpair={jest.fn()} onStorage={jest.fn()} />, {});
-    expect(screen.queryByRole("button", { name: "Storage" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Storage/ })).toBeNull();
   });
 });
