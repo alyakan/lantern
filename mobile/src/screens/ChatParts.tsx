@@ -1,11 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from "react";
 import { useRecyclingState } from "@shopify/flash-list";
 import { useLayout } from "../shell/useLayout";
-import { ActivityIndicator, Animated, Easing, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
-import { Host, Image as SwiftImage, Menu, Button as MenuButton } from "@expo/ui/swift-ui";
-import { accessibilityLabel, disabled as disabledMod } from "@expo/ui/swift-ui/modifiers";
 import type { Item } from "../sync/reducer";
 import * as Clipboard from "expo-clipboard";
 import { useAccent } from "../ui/accent";
@@ -31,7 +29,8 @@ import { bounce, buzz, FadeSlideIn, PopIn, PressScale, skips } from "../ui/motio
 import { Sheet, SheetBar } from "../ui/Sheet";
 import { isLong, pastedPart } from "../view/paste";
 import { LongMessage, PastedCards, PastedSheet } from "./PastedText";
-import { AddCodeSheet } from "./AddCode";
+import { AddCodeSheet, type CodeFiles } from "./AddCode";
+import { AddMenu, type AddItem, type Anchor } from "./AddMenu";
 import { PhotoViewer } from "./PhotoViewer";
 import { MoreMenu, type MenuItem } from "../ui/MessageMenu";
 import { DiffSkeleton, Dots } from "../ui/skeleton";
@@ -884,7 +883,7 @@ const HANDOFF_MS = 300;
  * turns it into a terminal, as on the Mac: the "!" goes, a prompt takes its place, and what is typed is a command for the
  * Mac to run. `onRun` says whether it ran (it asks first); the box is only emptied when it did.
  */
-export function Composer({ todos = [], onSend, onRun, canAttach, disabled, placeholder = "Reply to Claude", seed, commands = [], draftKey, draftFrom, search, tools, working = false, onStop, glow = null }: { todos?: RemoteTodo[]; /** Claude is in the middle of a turn: Stop is beside Send, and Send queues what is typed. */ working?: boolean; /** The colour the box's edge glows in while the chat works (the title bar's), or none. */ glow?: string | null; /** Stops the turn. */ onStop?: () => void;  /** The chat's search: the box becomes its field. */ search?: BarSearch; /** The box's tools besides Search: its Tools button turns the row under the words into them. */ tools?: BarTool[];  /** A chat's slot: what is typed and not sent is kept for it on this phone, and put back when it is opened again. */ draftKey?: string; /** Another key whose draft this box takes over when it has none of its own (a new chat's starting page, now the chat). */ draftFrom?: string; /** `images`: the pictures attached, when any (then `text` may be empty). */ onSend: (text: string, images?: PickedImage[]) => void; onRun?: (command: string) => Promise<boolean>; /** The Mac takes pictures: a + offers the photo library and the camera. */ canAttach?: boolean; disabled?: boolean; placeholder?: string; /** Words to put in the box (a quote, a message to edit): each new seed once. */ seed?: ComposeSeed; /** What claude offers after a "/": typing one offers the matches. */ commands?: RemoteCommand[] }) {
+export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled, placeholder = "Reply to Claude", seed, commands = [], draftKey, draftFrom, search, tools, working = false, onStop, glow = null }: { todos?: RemoteTodo[]; /** Claude is in the middle of a turn: Stop is beside Send, and Send queues what is typed. */ working?: boolean; /** The colour the box's edge glows in while the chat works (the title bar's), or none. */ glow?: string | null; /** Stops the turn. */ onStop?: () => void;  /** The chat's search: the box becomes its field. */ search?: BarSearch; /** The box's tools besides Search: its Tools button turns the row under the words into them. */ tools?: BarTool[];  /** A chat's slot: what is typed and not sent is kept for it on this phone, and put back when it is opened again. */ draftKey?: string; /** Another key whose draft this box takes over when it has none of its own (a new chat's starting page, now the chat). */ draftFrom?: string; /** `images`: the pictures attached, when any (then `text` may be empty). */ onSend: (text: string, images?: PickedImage[]) => void; onRun?: (command: string) => Promise<boolean>; /** The Mac takes pictures: a + offers the photo library and the camera. */ canAttach?: boolean; /** The Mac sends a chat's files: Add code can pick lines from one. */ files?: CodeFiles; disabled?: boolean; placeholder?: string; /** Words to put in the box (a quote, a message to edit): each new seed once. */ seed?: ComposeSeed; /** What claude offers after a "/": typing one offers the matches. */ commands?: RemoteCommand[] }) {
   const colors = useColors();
   // The box's words are body type: 16 on a phone, 17 on a tablet. The hidden copy measures in the same size.
   const body = useBody();
@@ -954,7 +953,8 @@ export function Composer({ todos = [], onSend, onRun, canAttach, disabled, place
   // Long pastes held above the box, and the one open to read.
   const [pasted, setPasted] = useState<{ id: string; text: string }[]>([]);
   const [readingPaste, setReadingPaste] = useState<string | null>(null);
-  const [addingCode, setAddingCode] = useState(false);
+  // The Add code sheet, open on its Paste tab or on picking lines from a file.
+  const [addingCode, setAddingCode] = useState<"paste" | "file" | null>(null);
   const chosen = useRef<ImageSource | null>(null);
   useEffect(() => {
     if (choosing || !chosen.current) return;
@@ -1003,11 +1003,13 @@ export function Composer({ todos = [], onSend, onRun, canAttach, disabled, place
   const searching = useSearchOpening(search, () => input.current?.focus());
   const noMatch = !!search && search.query.trim().length >= 2 && search.count === 0;
   // What the + offers besides photos: the chat's search and its tools, as one menu (there is no row of tools to open).
-  const menu = [
+  const menu: AddItem[] = [
+    ...(canAttach ? [{ label: "Photo", icon: "photo" as const, disabled: attach.busy || attach.full, onPress: () => setChoosing(true) }] : []),
     // Saffron & Ink's "Add code": code on its own card above the box, sent as a fenced block.
-    { label: "Code", symbol: "chevron.left.forwardslash.chevron.right" as SfName, onPress: () => setAddingCode(true) },
-    ...(search ? [{ label: "Search this chat", symbol: "magnifyingglass" as SfName, onPress: searching.open }] : []),
-    ...(tools ?? []).map((t) => ({ label: t.label, symbol: TOOL_SYMBOL[t.icon], disabled: t.disabled, onPress: t.onPress })),
+    { label: "Code", icon: "code" as const, fresh: true, onPress: () => setAddingCode("paste") },
+    ...(files ? [{ label: "A file", icon: "file" as const, onPress: () => setAddingCode("file") }] : []),
+    ...(search ? [{ label: "Search this chat", icon: "search" as const, onPress: searching.open }] : []),
+    ...(tools ?? []).map((t) => ({ label: t.label, icon: "tool" as const, disabled: t.disabled, onPress: t.onPress })),
   ];
   const problem = dictation.problem ?? attach.problem;
   // Sends what is typed (and the pictures attached), and empties the box.
@@ -1148,15 +1150,7 @@ export function Composer({ todos = [], onSend, onRun, canAttach, disabled, place
         {/* One row, as the Claude app has its box: the + (photos, search, tools), the words, the microphone and Send. */}
         <View testID="chat-box-tools" style={{ flexDirection: "row", alignItems: "flex-end", gap: 4 }}>
           {(canAttach || menu.length > 0) && (
-            <PlusButton
-              busy={attach.busy}
-              full={attach.full}
-              canAttach={!!canAttach}
-              items={menu}
-              onPress={() => setChoosing(true)}
-              // The picker is a screen of its own, so it waits for the menu to have gone.
-              onPick={(source) => setTimeout(() => void attach.add(source), 350)}
-            />
+            <PlusButton busy={attach.busy} full={attach.full} items={menu} />
           )}
           <View style={{ flex: 1 }}>
             {/* The hidden copy, at the field's width and in its type: dictation writes words in without typing, and the box grows by this. */}
@@ -1211,7 +1205,7 @@ export function Composer({ todos = [], onSend, onRun, canAttach, disabled, place
       {glow && <WorkGlow color={glow} radius={BOX_RADIUS} />}
       </View>
       {readingPaste !== null && <PastedSheet text={readingPaste} onClose={() => setReadingPaste(null)} />}
-      {addingCode && <AddCodeSheet onAdd={(block) => setPasted((p) => [...p, { id: `c${Date.now()}${p.length}`, text: block }])} onClose={() => setAddingCode(false)} />}
+      {addingCode && <AddCodeSheet start={addingCode} files={files} onAdd={(block) => setPasted((p) => [...p, { id: `c${Date.now()}${p.length}`, text: block }])} onClose={() => setAddingCode(null)} />}
       {marking &&<MarkupSheet image={marking} onDone={(marked) => attach.replace(marking.id, marked)} onClose={() => setMarking(null)} />}
       {choosing && (
         <AttachSheet
@@ -1235,9 +1229,6 @@ export const BOX_RADIUS = 28;
 /** The words typed in the box. */
 export const FIELD = { fontSize: 17, lineHeight: 22 };
 
-/** The pictures of the tools in the + menu, from the system's own set. */
-export type SfName = NonNullable<ComponentProps<typeof MenuButton>["systemImage"]>;
-const TOOL_SYMBOL: Record<BarTool["icon"], SfName> = { compact: "arrow.down.right.and.arrow.up.left", clear: "trash", todos: "checklist", rename: "pencil", cruise: "sparkles", copy: "doc.on.doc", more: "ellipsis" };
 
 /**
  * Stop, while Claude works: a square on a dark circle, beside Send (a square, no words: the label is for a screen reader).
@@ -1356,43 +1347,37 @@ export function MicButton({ listening, ready, onPress }: { listening: boolean; r
  * On iOS it is the system's own menu, opening from the + with a symbol for each source, as Messages has it; elsewhere it
  * opens the sheet (`onPress`).
  */
-export function PlusButton({ busy, full, canAttach, items, onPress, onPick }: { busy: boolean; full: boolean; canAttach: boolean; /** What else the menu offers: the chat's search and tools. */ items: { label: string; symbol: SfName; disabled?: boolean; onPress: () => void }[]; onPress: () => void; /** A source picked from the iOS menu. */ onPick: (source: ImageSource) => void }) {
+export function PlusButton({ busy, full, items }: { busy: boolean; full: boolean; /** What the menu offers: a photo, code, a file's lines, the chat's search and its tools. */ items: AddItem[] }) {
   const colors = useColors();
-  const off = busy || full;
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  const { height } = useWindowDimensions();
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
   // A soft circle, as the Claude app draws it, in the box's own ink.
   const disc = { width: barButton, height: barButton, borderRadius: barButton / 2, backgroundColor: `${colors.ink}1F` };
-  if (Platform.OS === "ios")
-    return (
-      <View style={disc}>
-        {/* A SwiftUI host keeps out of the safe area, the keyboard's included, by default: with the keyboard up it moved the +
-            up inside its own frame, over the words (seen on an iPhone). It is a button in a row, so it ignores all of it. */}
-        <Host ignoreSafeArea="all" alignment="center" style={{ width: barButton, height: barButton }}>
-          <Menu modifiers={[accessibilityLabel("Attach and tools")]} label={<SwiftImage systemName="plus" size={18} color={colors.ink} />}>
-            {canAttach && <MenuButton label="Photo Library" systemImage="photo.on.rectangle" modifiers={off ? [disabledMod(true)] : []} onPress={() => onPick("library")} />}
-            {canAttach && <MenuButton label="Take Photo" systemImage="camera" modifiers={off ? [disabledMod(true)] : []} onPress={() => onPick("camera")} />}
-            {items.map((it) => (
-              <MenuButton key={it.label} label={it.label} systemImage={it.symbol} modifiers={it.disabled ? [disabledMod(true)] : []} onPress={it.onPress} />
-            ))}
-          </Menu>
-        </Host>
-      </View>
-    );
+  const open = () => {
+    // Open at once (where the + usually is), then where it really is once that is measured.
+    setAnchor({ x: 12, y: height - barButton - 34, width: barButton, height: barButton });
+    ref.current?.measureInWindow?.((x: number, y: number, width: number, h: number) => {
+      if (width > 0) setAnchor({ x, y, width, height: h || barButton });
+    });
+  };
   return (
-    <PressScale
-      accessibilityRole="button"
-      accessibilityLabel="Attach photos"
-      accessibilityHint={full ? `A message holds ${MAX_IMAGES} photos at most` : undefined}
-      accessibilityState={{ disabled: off, busy }}
-      disabled={off}
-      onPress={onPress}
-      haptic="light"
-      scaleTo={0.88}
-      opacity={off ? 0.4 : 1}
-      style={[disc, { alignItems: "center", justifyContent: "center" }]}
-    >
-      <View accessibilityElementsHidden style={{ position: "absolute", width: 14, height: 2, borderRadius: 1, backgroundColor: colors.ink }} />
-      <View accessibilityElementsHidden style={{ position: "absolute", width: 2, height: 14, borderRadius: 1, backgroundColor: colors.ink }} />
-    </PressScale>
+    <View ref={ref} collapsable={false}>
+      <PressScale
+        accessibilityRole="menu"
+        accessibilityLabel="Attach and tools"
+        accessibilityHint={full ? `A message holds ${MAX_IMAGES} photos at most` : undefined}
+        accessibilityState={{ busy, expanded: !!anchor }}
+        onPress={open}
+        haptic="light"
+        scaleTo={0.88}
+        style={[disc, { alignItems: "center", justifyContent: "center" }]}
+      >
+        <View accessibilityElementsHidden style={{ position: "absolute", width: 14, height: 2, borderRadius: 1, backgroundColor: colors.ink }} />
+        <View accessibilityElementsHidden style={{ position: "absolute", width: 2, height: 14, borderRadius: 1, backgroundColor: colors.ink }} />
+      </PressScale>
+      {anchor && <AddMenu anchor={anchor} items={items} onClose={() => setAnchor(null)} />}
+    </View>
   );
 }
 

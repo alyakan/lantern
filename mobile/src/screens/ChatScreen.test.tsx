@@ -1,4 +1,5 @@
 import "@shopify/flash-list/jestSetup";
+import { plusItem, maybePlusItem } from "../test/plus";
 import { Keyboard, StyleSheet, TextInput, type ViewProps, type ViewStyle } from "react-native";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import type { RemoteEvent } from "../protocol/generated/RemoteEvent";
@@ -195,7 +196,7 @@ describe("a chat", () => {
 
     it("adds code from the +: it waits above the box as a code card, and goes as a fenced block before what is typed", async () => {
       const { lastOf } = await withSession(talk);
-      await fireEvent.press(screen.getByRole("menuitem", { name: "Code" }));
+      await fireEvent.press(await plusItem("Code"));
       await fireEvent.changeText(screen.getByLabelText("Code to add"), "const a = 1;\nexport function b() {}\n");
       // The language is guessed from the code, and can be picked instead.
       expect(screen.getByRole("radio", { name: "TypeScript", selected: true })).toBeTruthy();
@@ -209,7 +210,7 @@ describe("a chat", () => {
 
     // The search is the first of the tools: Tools opens them, and Search turns the box into the field.
     const openSearch = async () => {
-      await fireEvent.press(screen.getByRole("menuitem", { name: "Search this chat" }));
+      await fireEvent.press(await plusItem("Search this chat"));
     };
 
     it("searches from the message box: it becomes the search field, which steps through the matches, and Cancel puts it all back", async () => {
@@ -557,7 +558,7 @@ describe("a chat", () => {
 
   it("can still be searched while Claude works, from Tools", async () => {
     await withSession(turn, {}, {}, { status: "working" });
-    await fireEvent.press(screen.getByRole("menuitem", { name: "Search this chat" }));
+    await fireEvent.press(await plusItem("Search this chat"));
     expect(screen.getByLabelText("Search")).toBeTruthy();
   });
 
@@ -578,21 +579,21 @@ describe("a chat", () => {
       await renderWith(<ChatScreen {...handlers()} />, { chats: [chat()], events: { a: turn }, connection: connectedWith(["cruise"]) }, controller);
       await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
       expect(screen.queryByRole("button", { name: /Cruise/ })).toBeNull();
-      await fireEvent.press(screen.getByRole("menuitem", { name: "Cruise" }));
+      await fireEvent.press(await plusItem("Cruise"));
       // On, its card shows over the box, with its way to stop.
       await waitFor(() => expect(screen.getByRole("button", { name: "Stop Cruise" })).toBeTruthy());
     });
 
     it("are in the + menu: Search, Compact and Clear, beside the photos, with Send kept in the row", async () => {
       await withSession(turn);
-      for (const name of ["Search this chat", "Compact", "Clear"]) expect(screen.getByRole("menuitem", { name })).toBeTruthy();
+      for (const name of ["Search this chat", "Compact", "Clear"]) expect(await plusItem(name)).toBeTruthy();
       expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
       expect(screen.getByLabelText("Message")).toBeTruthy();
     });
 
     it("compacts: Compact sends /compact", async () => {
       const { lastOf } = await withSession(turn);
-      await fireEvent.press(screen.getByRole("menuitem", { name: "Compact" }));
+      await fireEvent.press(await plusItem("Compact"));
       await waitFor(() => expect(lastOf("send")).toMatchObject({ op: "send", slot: "a", text: "/compact" }));
       await waitFor(() => expect(screen.getByRole("menu", { name: "Attach and tools" })).toBeTruthy());
     });
@@ -601,7 +602,7 @@ describe("a chat", () => {
       const { Alert } = jest.requireActual<typeof import("react-native")>("react-native");
       const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
       const { lastOf } = await withSession(turn);
-      await fireEvent.press(screen.getByRole("menuitem", { name: "Clear" }));
+      await fireEvent.press(await plusItem("Clear"));
       expect(alert).toHaveBeenCalledTimes(1);
       expect(lastOf("send")).toBeUndefined();
       const buttons = alert.mock.calls[0][2] as { text: string; onPress?: () => void }[];
@@ -613,13 +614,13 @@ describe("a chat", () => {
     it("has no Compact or Clear in Step by step, whose pages they would cut across, but the circle is still the tools circle, not a search circle", async () => {
       await withSession(turn, {}, {}, { workflow: "steps" });
       expect(screen.queryByRole("button", { name: "Search this chat" })).toBeNull();
-      expect(screen.getByRole("menuitem", { name: "Search this chat" })).toBeTruthy();
-      expect(screen.queryByRole("menuitem", { name: "Compact" })).toBeNull();
+      expect(await plusItem("Search this chat")).toBeTruthy();
+      expect(await maybePlusItem("Compact")).toBeNull();
     });
 
     it("opens the tools while Claude works in Step by step too", async () => {
       await withSession(turn, {}, {}, { workflow: "steps", status: "working" });
-      expect(screen.getByRole("menuitem", { name: "Search this chat" })).toBeTruthy();
+      expect(await plusItem("Search this chat")).toBeTruthy();
     });
 
     it("is the tools circle in a sleeping chat too, with Compact and Clear waiting for it to wake", async () => {
@@ -633,9 +634,9 @@ describe("a chat", () => {
 
     it("waits for the turn to end before Compact or Clear, as the Mac does", async () => {
       const { lastOf } = await withSession(turn, {}, {}, { status: "working" });
-      expect(screen.getByRole("menuitem", { name: "Compact" }).props.accessibilityState).toMatchObject({ disabled: true });
-      expect(screen.getByRole("menuitem", { name: "Clear" }).props.accessibilityState).toMatchObject({ disabled: true });
-      await fireEvent.press(screen.getByRole("menuitem", { name: "Compact" }));
+      expect((await plusItem("Compact")).props.accessibilityState).toMatchObject({ disabled: true });
+      expect((await plusItem("Clear")).props.accessibilityState).toMatchObject({ disabled: true });
+      await fireEvent.press(await plusItem("Compact"));
       expect(lastOf("send")).toBeUndefined();
     });
 
@@ -643,13 +644,13 @@ describe("a chat", () => {
       const { Alert } = jest.requireActual<typeof import("react-native")>("react-native");
       const prompt = jest.spyOn(Alert, "prompt").mockImplementation(() => {});
       const old = await withSession(turn);
-      expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+      expect(await maybePlusItem("Rename")).toBeNull();
       await old.unmount();
       const { controller } = makeController();
       const { lastOf } = attachSession(controller, { rename: null }, ["rename"]);
       await renderWith(<ChatScreen {...handlers()} />, { chats: [chat({ title: "Old name" })], events: { a: turn }, connection: connectedWith(["rename"]) }, controller);
       await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
-      await fireEvent.press(screen.getByRole("menuitem", { name: "Rename" }));
+      await fireEvent.press(await plusItem("Rename"));
       expect(prompt).toHaveBeenCalledTimes(1);
       expect(prompt.mock.calls[0][0]).toBe("Rename this chat");
       expect(prompt.mock.calls[0][3]).toBe("plain-text");
@@ -665,7 +666,7 @@ describe("a chat", () => {
 
     it("offers To-dos only from a Mac that keeps them, and opens this chat's list in its sheet, beside Changes", async () => {
       const quiet = await withSession(turn);
-      expect(screen.queryByRole("menuitem", { name: "To-dos" })).toBeNull();
+      expect(await maybePlusItem("To-dos")).toBeNull();
       await quiet.unmount();
       const { controller } = makeController();
       // ("another" comes first by name: the list opened is the chat's own project's, not the first.)
@@ -676,7 +677,7 @@ describe("a chat", () => {
       const { lastOf } = attachSession(controller, { projects, todos: { project: "/Users/me/lantern", name: "lantern", items: [] } }, ["todos"]);
       await renderWith(<ChatScreen {...handlers()} />, { chats: [chat()], events: { a: turn }, connection: connectedWith(["todos"]) }, controller);
       await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
-      await fireEvent.press(screen.getByRole("menuitem", { name: "To-dos" }));
+      await fireEvent.press(await plusItem("To-dos"));
       await waitFor(() => expect(lastOf("todos")).toEqual({ op: "todos", project: "/Users/me/lantern" }));
       expect(await screen.findByRole("button", { name: "To-dos of lantern" })).toBeTruthy();
       // The sheet's heading is a segmented control, which goes back to the changes.

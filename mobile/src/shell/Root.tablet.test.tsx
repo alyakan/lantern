@@ -1,4 +1,5 @@
 import "@shopify/flash-list/jestSetup";
+import { plusItem } from "../test/plus";
 import { BackHandler } from "react-native";
 import { StyleSheet } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
@@ -480,7 +481,7 @@ describe("the changed files, beside the chat or over it", () => {
     await settle();
     expect(screen.queryByTestId("todos-pane")).toBeNull();
     // The to-dos are an item of the + menu, beside the photos.
-    await fireEvent.press(screen.getByRole("menuitem", { name: "To-dos" }));
+    await fireEvent.press(await plusItem("To-dos"));
     await settle();
     expect(screen.getByTestId("todos-pane")).toBeTruthy();
     expect(lastOf("todos")).toMatchObject({ op: "todos" });

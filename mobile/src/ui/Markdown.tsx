@@ -11,6 +11,8 @@ import { PressScale } from "./motion";
 import { ToolIcon } from "./ToolIcon";
 import { Chevron } from "./Chevron";
 import { ArchitectureDiagram } from "./ArchitectureDiagram";
+import { CodeSheet } from "./CodeSheet";
+import Svg, { Path } from "react-native-svg";
 import { NativeProse, nativeTextAvailable } from "./NativeProse";
 import { pieces, proseParagraphs, type ProseLook, type TextParagraph } from "../view/nativeText";
 
@@ -226,9 +228,31 @@ function codeParagraphs(lines: ReturnType<typeof highlight>, code: string, color
 }
 
 /** A code block: the language and a Copy on top, the code below (it scrolls sideways rather than wrapping), a long one folded until opened. */
-function CodeBlock({ lang, text, tone, mark, onCard = false, native = false }: { lang: string; text: string; tone: Tone; mark?: string; /** It sits on a card (your bubble), not on the page. */ onCard?: boolean; /** Drawn by the system's text view, so any part of it can be selected (see NativeProse). */ native?: boolean }) {
+/** A path's last part: the file's own name. */
+const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/** A small tick, for Copied. */
+function Tick({ color }: { color: string }) {
+  return (
+    <Svg width={14} height={14} viewBox="0 0 14 14" accessibilityElementsHidden>
+      <Path d="M2.5 7.5l3 3 6-7" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+/** Two arrows apart, for opening a code block in full. */
+function Expand({ color }: { color: string }) {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 16 16" accessibilityElementsHidden>
+      <Path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, native = false }: { lang: string; text: string; tone: Tone; mark?: string; /** The file it is from, when the fence names one. */ title?: string; /** The number of its first line. */ start?: number; /** And of its last, when the fence gives a range. */ end?: number; /** It sits on a card (your bubble), not on the page. */ onCard?: boolean; /** Drawn by the system's text view, so any part of it can be selected (see NativeProse). */ native?: boolean }) {
   const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
   const copy = () => {
@@ -248,6 +272,8 @@ function CodeBlock({ lang, text, tone, mark, onCard = false, native = false }: {
   // What a search looks for in the folded part opens it: a match you can't see is no match to step to.
   const found = !!mark && folds && lines.slice(FOLDED_LINES).some((l) => hasMark(l.map((t) => t.text).join(""), mark));
   const folded = folds && !open && !found;
+  // A diff's lines go on a wash each, green for what was added and coral for what went, with its sign in a gutter.
+  const diff = tone === "ink" && lines.some((ln) => ln[0]?.kind === "add" || ln[0]?.kind === "del");
   const shown = folded ? lines.slice(0, FOLDED_LINES) : lines;
   const hit = useHit();
   // On a dark page, Saffron & Ink's code card: a ground a shade off black, a faint white edge, the language as a saffron eyebrow.
@@ -264,11 +290,48 @@ function CodeBlock({ lang, text, tone, mark, onCard = false, native = false }: {
           {text.trim().replace(/^\$\s*/, "")}
         </Text>
         <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy command"} onPress={copy} haptic="light" scaleTo={0.92} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 34, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: copied ? `${colors.go}26` : colors.raised }}>
-          {!copied && <ToolIcon name="copy" color={colors.ink} />}
+          {copied ? <Tick color={colors.go} /> : <ToolIcon name="copy" color={colors.ink} />}
           <Txt variant="small" style={{ fontWeight: "600", color: copied ? colors.go : colors.ink }}>
             {copied ? "Copied" : "Copy"}
           </Txt>
         </PressScale>
+      </View>
+    );
+  }
+  // In your own message, as the ComposeCode board draws it: a dark card with a pill on top (the language, the file and its lines)
+  // and the code under it, with no header or Copy (it is what you sent).
+  if (onCard && tone === "ink") {
+    return (
+      <View testID="your-code" style={{ backgroundColor: dark ? "#111113" : colors.paper, borderRadius: 22, padding: 12, gap: 10, overflow: "hidden" }}>
+        <View style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 11, paddingVertical: 4, borderRadius: 999, backgroundColor: dark ? "#1c1c1e" : colors.wash }}>
+          <Text style={{ color: dark ? colors.hi : colors.ink, fontSize: 15, fontWeight: "800" }}>{(lang || "code").toUpperCase()}</Text>
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.ink, fontSize: 15 }}>
+            {title ? fileName(title) : total === 1 ? "1 line" : `${total} lines`}
+            {title && start !== undefined ? (
+              <Text>
+                {" · "}
+                <Text style={{ fontWeight: "700", fontVariant: ["tabular-nums"] }}>{end !== undefined && end !== start ? `${start}–${end}` : String(start)}</Text>
+              </Text>
+            ) : null}
+          </Text>
+        </View>
+        <Text selectable style={[scale.mono, { fontSize: 14, lineHeight: 21, color: dark ? CODE_INK : l.code, paddingHorizontal: 4 }]}>
+          {lines.map((line, i) => (
+            <Fragment key={i}>
+              {i > 0 ? "\n" : ""}
+              {line.map((t, j) => {
+                const colour = tokenColour(t.kind, colors);
+                return colour ? (
+                  <Text key={j} style={{ color: colour, fontStyle: t.kind === "comment" ? "italic" : "normal" }}>
+                    {t.text}
+                  </Text>
+                ) : (
+                  t.text
+                );
+              })}
+            </Fragment>
+          ))}
+        </Text>
       </View>
     );
   }
@@ -282,13 +345,21 @@ function CodeBlock({ lang, text, tone, mark, onCard = false, native = false }: {
           </Txt>
         )}
         <Txt variant="small" tone={l.label} numberOfLines={1} style={{ flex: 1 }}>
-          {total === 1 ? "1 line" : `${total} lines`}
+          {title ? (start !== undefined && end !== undefined ? `${fileName(title)} · ${start}–${end}` : folds ? fileName(title) : `${fileName(title)} · ${total === 1 ? "1 line" : `${total} lines`}`) : total === 1 ? "1 line" : `${total} lines`}
         </Txt>
+        {folds && tone === "ink" && (
+          <PressScale accessibilityRole="button" accessibilityLabel="Open the code in full" onPress={() => setFull(true)} hitSlop={6} haptic="select" scaleTo={0.9} style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: dark ? colors.raised : "transparent" }}>
+            <Expand color={dark ? colors.ink : colors.ink3} />
+          </PressScale>
+        )}
         <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy code"} onPress={copy} hitSlop={6} haptic="light" scaleTo={0.9} style={{ minWidth: 32, height: 32, paddingHorizontal: copied ? 10 : 0, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: dark ? colors.raised : "transparent" }}>
           {copied ? (
-            <Txt variant="tiny" tone="go" style={{ fontWeight: "600" }}>
-              Copied
-            </Txt>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Tick color={colors.go} />
+              <Txt variant="tiny" tone="go" style={{ fontWeight: "600" }}>
+                Copied
+              </Txt>
+            </View>
           ) : (
             <ToolIcon name="copy" color={dark ? colors.ink : colors.ink3} />
           )}
@@ -296,7 +367,26 @@ function CodeBlock({ lang, text, tone, mark, onCard = false, native = false }: {
       </View>
       {/* Long lines wrap: the sideways scroll could not be dragged on the phone, and a line off the screen cannot be read. */}
       <View style={{ paddingHorizontal: 14, paddingTop: dark ? 10 : 0, paddingBottom: folds ? 6 : 12 }}>
-        {native ? (
+        {diff ? (
+          <View style={{ marginHorizontal: -14 }}>
+            {shown.map((line, i) => {
+              const k = line[0]?.kind;
+              const whole = line.map((t) => t.text).join("");
+              const sign = k === "add" || k === "del" ? whole.charAt(0) : " ";
+              const rest = k === "add" || k === "del" ? whole.slice(1) : whole;
+              return (
+                <View key={i} accessible accessibilityLabel={`${k === "add" ? "Added" : k === "del" ? "Removed" : "Unchanged"}: ${rest}`} style={{ flexDirection: "row", paddingHorizontal: 14, backgroundColor: k === "add" ? (dark ? "#0f3a1a" : `${colors.go}26`) : k === "del" ? (dark ? "#3d1712" : `${colors.stop}26`) : "transparent" }}>
+                  <Text accessibilityElementsHidden style={[scale.mono, { width: 18, lineHeight: 20, color: k === "add" ? colors.go : k === "del" ? colors.stop : colors.ink3 }]}>
+                    {sign}
+                  </Text>
+                  <Text selectable style={[scale.mono, { flex: 1, lineHeight: 20, color: k === "meta" ? colors.ink3 : dark ? CODE_INK : l.code }]}>
+                    {rest || " "}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : native ? (
           <NativeProse paragraphs={codeParagraphs(shown, dark ? CODE_INK : l.code, colors)} linkColor={l.code} />
         ) : (
         <Text selectable style={[scale.mono, { lineHeight: 20, color: dark ? CODE_INK : l.code }]}>
@@ -344,6 +434,7 @@ function CodeBlock({ lang, text, tone, mark, onCard = false, native = false }: {
           <Chevron open={!folded} size={6} />
         </PressScale>
       )}
+      {full && <CodeSheet lang={lang} title={title} start={start} text={text} lines={lines} ground={dark ? CODE_GROUND : l.raised} ink={dark ? CODE_INK : l.code} colourOf={tokenColour} onClose={() => setFull(false)} />}
     </View>
   );
 }
@@ -485,7 +576,7 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, summ
       case "rule":
         return <View key={i} accessibilityElementsHidden style={{ height: 1, backgroundColor: look_(tone, colors).line, marginVertical: 6 }} />;
       case "code": {
-        const code = <CodeBlock key={i} lang={b.lang} text={b.text} tone={tone} mark={mark} onCard={voice === "you"} native={drawnNatively} />;
+        const code = <CodeBlock key={i} lang={b.lang} text={b.text} title={b.title} start={b.start} end={b.end} tone={tone} mark={mark} onCard={voice === "you"} native={drawnNatively} />;
         return b.lang.toLowerCase() === "architecture" ? <ArchitectureDiagram key={i} text={b.text} fallback={code} /> : code;
       }
     }

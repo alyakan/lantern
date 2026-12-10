@@ -390,7 +390,7 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
               </Txt>
             )}
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: space.lg }}>
-              {canPhotos && <PlusButton busy={attach.busy} full={attach.full} canAttach={canPhotos} items={[]} onPress={() => void attach.add("library")} onPick={(source) => setTimeout(() => void attach.add(source), 350)} />}
+              {canPhotos && <PlusButton busy={attach.busy} full={attach.full} items={[{ label: "Photo Library", icon: "photo", disabled: attach.busy || attach.full, onPress: () => setTimeout(() => void attach.add("library"), 350) }, { label: "Take Photo", icon: "photo", disabled: attach.busy || attach.full, onPress: () => setTimeout(() => void attach.add("camera"), 350) }]} />}
               {dictation.available && (!hasWords || dictation.listening) && <MicButton listening={dictation.listening} ready={dictation.ready} onPress={() => (dictation.listening ? dictation.stop() : void dictation.start())} />}
               <View style={{ flex: 1 }} />
               <SendButton ready={ready} label={continueChat ? "Send" : "Start the chat"} onPress={start} />

@@ -33,18 +33,46 @@ export function guessLang(code: string): string {
   return "";
 }
 
-/** Code as the fenced block it is sent as: a fence longer than any run of backticks in it, so nothing in it closes it early. */
-export function fenced(code: string, lang: string): string {
+/** Where code came from: a file's path (from the chat's folder) and the lines of it, 1-based and inclusive. */
+export interface CodeFrom {
+  path: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Code as the fenced block it is sent as: a fence longer than any run of backticks in it, so nothing in it closes it early. Code
+ * from a file names it and its lines after the language ("```ts mobile/src/net/connection.ts:84-87"), which the chat's code
+ * card shows as its header.
+ */
+export function fenced(code: string, lang: string, from?: CodeFrom): string {
   const body = code.replace(/^\n+|\s+$/g, "");
   const longest = Math.max(0, ...(body.match(/`+/g) ?? []).map((r) => r.length));
   const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}${lang}\n${body}\n${fence}`;
+  const where = from ? ` ${from.path}:${from.start}-${from.end}` : "";
+  return `${fence}${lang || (from ? "text" : "")}${where}\n${body}\n${fence}`;
 }
 
-/** A fenced block taken apart again (for its card): its language and its lines; null when the text isn't one. */
-export function unfenced(text: string): { lang: string; code: string } | null {
+/** A fenced block taken apart again (for its card): its language, its lines, and the file and lines it is from; null when the text isn't one. */
+export function unfenced(text: string): { lang: string; code: string; path?: string; start?: number; end?: number } | null {
   const m = /^(`{3,})([^\n`]*)\n([\s\S]*)\n\1$/.exec(text);
-  return m ? { lang: m[2].trim(), code: m[3] } : null;
+  if (!m) return null;
+  const [lang, ...rest] = m[2].trim().split(/\s+/);
+  const at = /^(.+?):(\d+)-(\d+)$/.exec(rest.join(" "));
+  return at ? { lang: lang === "text" ? "" : lang, code: m[3], path: at[1], start: Number(at[2]), end: Number(at[3]) } : { lang: lang ?? "", code: m[3] };
+}
+
+/** A file's name and the folder it is in, from its path: "connection.ts", "mobile/src/net". */
+export function nameAndDir(path: string): { name: string; dir: string } {
+  const i = path.lastIndexOf("/");
+  return i < 0 ? { name: path, dir: "" } : { name: path.slice(i + 1), dir: path.slice(0, i) };
+}
+
+/** The fence word for a file, from its extension; "" when it isn't known. */
+export function langOfPath(path: string): string {
+  const ext = path.toLowerCase().split(".").pop() ?? "";
+  const known: Record<string, string> = { ts: "ts", tsx: "tsx", js: "js", jsx: "jsx", mjs: "js", swift: "swift", rs: "rust", py: "py", sh: "sh", zsh: "sh", bash: "sh", json: "json", md: "md", css: "css", html: "html", kt: "kotlin", java: "java", go: "go", rb: "ruby", yml: "yaml", yaml: "yaml", toml: "toml", sql: "sql", c: "c", h: "c", cpp: "cpp", m: "objc", mm: "objc" };
+  return known[ext] ?? "";
 }
 
 /** The label a language goes by on a card ("TS"), or "Code" for plain text. */

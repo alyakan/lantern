@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { plusItem, maybePlusItem } from "../test/plus";
 import type { Picked } from "../platformImages";
 import { pickImages } from "../platformImages";
 import { loadLastProject, saveLastProject } from "../prefs";
@@ -62,7 +63,7 @@ describe("composing a new chat", () => {
   it("sends photos with the first message to a Mac that takes them", async () => {
     pick.mockResolvedValue({ images: [{ id: "img-1", uri: "file:///1.jpg", data: "/9j/DATA", mediaType: "image/jpeg", width: 10, height: 10 }] });
     const { lastOf } = await open(["newchatimages"]);
-    await fireEvent.press(screen.getByRole("menuitem", { name: "Photo Library" }));
+    await fireEvent.press(await plusItem("Photo Library"));
     await waitFor(() => expect(screen.getByLabelText("Photo 1")).toBeTruthy());
     expect(pick).toHaveBeenCalledWith("library", expect.any(Number));
     await write("what's wrong on this screen?");
@@ -83,7 +84,7 @@ describe("composing a new chat", () => {
 
   it("offers no photos to a Mac that can't take them with a new chat, and sends none", async () => {
     const { lastOf } = await open();
-    expect(screen.queryByRole("menuitem", { name: "Photo Library" })).toBeNull();
+    expect(await maybePlusItem("Photo Library")).toBeNull();
     await write("fix it");
     await fireEvent.press(screen.getByRole("button", { name: "Start the chat" }));
     await waitFor(() => expect(lastOf("new_chat")).toBeTruthy());
