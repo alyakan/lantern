@@ -32,8 +32,6 @@ const openEdit = async (file: string) => {
 };
 
 /** The items of a sheet's own menu: not the + menu's (photos, search and the tools). */
-const sheetItems = () => screen.getAllByRole("menuitem").filter((m) => !["Photo Library", "Take Photo", "Search this chat", "Compact", "Clear", "To-dos", "Rename", "Cruise"].includes(m.props.accessibilityLabel));
-
 const handlers = () => ({ slot: "a", onBack: jest.fn(), onReview: jest.fn() });
 
 const turn: RemoteEvent[] = [

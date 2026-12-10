@@ -14,14 +14,14 @@ import { FadeSlideIn, PressScale } from "../ui/motion";
 import { Sheet } from "../ui/Sheet";
 import { Bar, Pulse } from "../ui/skeleton";
 import { SheetBar } from "../ui/Sheet";
-import { barButton, MIN_TARGET, radius, space, useColors } from "../ui/theme";
+import { MIN_TARGET, radius, space, useColors } from "../ui/theme";
 import { accountsOf, autoNote, MODES, noAutoOn, providersOf, WORKFLOWS } from "../view/controls";
 import { projectColorOf, projectTint } from "../view/home";
 import { loadLastProject, loadNewChatPermissions, saveLastProject, saveNewChatPermissions } from "../prefs";
 import { useAttachments } from "../ui/useAttachments";
 import { useDictation } from "../ui/useDictation";
 import { guessProject } from "../view/compose";
-import { BOX_RADIUS, FIELD, MicButton, PlusButton, SendButton, Thumbnails, type SfName } from "./ChatParts";
+import { MicButton, PlusButton, SendButton, Thumbnails, type SfName } from "./ChatParts";
 import { PastedCards, PastedSheet } from "./PastedText";
 import { pastedPart } from "../view/paste";
 import { MarkupSheet } from "./MarkupSheet";
@@ -278,36 +278,39 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
 
             {/* The chat's own message box: the words, and under them its row of tools, photos and options at the left, the
                 microphone and send at the right. */}
-            <View testID="new-chat-box" style={{ backgroundColor: colors.card, borderRadius: BOX_RADIUS, borderWidth: 1, borderColor: colors.rule, paddingHorizontal: 6, paddingTop: 3, paddingBottom: 9 }}>
+            {/* Saffron & Ink's new chat: the words big on the sheet itself, and under them the tools, photos and options at the left,
+                the microphone and Start at the right. */}
+            <View testID="new-chat-box" style={{ gap: 6 }}>
               {pasted.length > 0 && <PastedCards items={pasted} onOpen={(id) => setReadingPaste(pasted.find((p) => p.id === id)?.text ?? null)} onRemove={(id) => setPasted((l) => l.filter((x) => x.id !== id))} />}
               {attach.images.length > 0 && <Thumbnails images={attach.images} onRemove={attach.remove} onMarkUp={setMarking} />}
-              {/* One row, as the chat's box is: the + (photos, the options), the words, the microphone, and Send. */}
-              <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 4 }}>
+              <TextInput
+              accessibilityLabel="What to start with"
+              value={text}
+              {...list}
+              onChangeText={(t) => {
+                dictation.edited();
+                // A long paste is taken out of the box and held above it.
+                const out = pastedPart(text, t);
+                if (out) {
+                  setPasted((l) => [...l, { id: `p${Date.now()}${l.length}`, text: out.pasted }]);
+                  list.onChangeText(out.rest);
+                  return;
+                }
+                list.onChangeText(t);
+              }}
+              autoFocus={!listen}
+              placeholder={dictation.listening ? (dictation.ready ? "Listening\u2026" : "Getting ready\u2026") : chosen ? `What should ${chosen.name} start with?` : "What should the agent work on?"}
+              placeholderTextColor={colors.ink3}
+              multiline
+              editable
+              selectionColor={colors.hi}
+              cursorColor={colors.hi}
+              style={{ minHeight: 96, maxHeight: 220, color: colors.ink, fontSize: 24, lineHeight: 31, fontWeight: "600", letterSpacing: -0.2, paddingHorizontal: 8, paddingTop: 8, paddingBottom: 8, textAlignVertical: "top" }}
+              />
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 {(canPhotos || menu.length > 0) && <PlusButton busy={attach.busy} full={attach.full} canAttach={canPhotos} items={menu} onPress={() => void attach.add("library")} onPick={(source) => setTimeout(() => void attach.add(source), 350)} />}
-                <TextInput
-                  accessibilityLabel="What to start with"
-                  value={text}
-                  {...list}
-                  onChangeText={(t) => {
-                    dictation.edited();
-                    // A long paste is taken out of the box and held above it.
-                    const out = pastedPart(text, t);
-                    if (out) {
-                      setPasted((l) => [...l, { id: `p${Date.now()}${l.length}`, text: out.pasted }]);
-                      list.onChangeText(out.rest);
-                      return;
-                    }
-                    list.onChangeText(t);
-                  }}
-                  autoFocus={!listen}
-                  placeholder={dictation.listening ? (dictation.ready ? "Listening\u2026" : "Getting ready\u2026") : chosen ? `What should ${chosen.name} start with?` : "What should the agent work on?"}
-                  placeholderTextColor={colors.ink3}
-                  multiline
-                  editable
-                  style={{ flex: 1, minHeight: barButton, maxHeight: 200, color: colors.ink, ...FIELD, paddingHorizontal: 8, paddingTop: 14, paddingBottom: 8, textAlignVertical: "top" }}
-                />
-                {/* Once there are words, the box is for sending them: the microphone steps aside (unless it is listening). */}
                 {dictation.available && (!hasWords || dictation.listening) && <MicButton listening={dictation.listening} ready={dictation.ready} onPress={() => (dictation.listening ? dictation.stop() : void dictation.start())} />}
+                <View style={{ flex: 1 }} />
                 <SendButton ready={ready} label={continueChat ? "Send" : "Start the chat"} onPress={start} />
               </View>
             </View>
@@ -336,7 +339,7 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
                     No projects yet. Open a folder in Lantern on your Mac first.
                   </Txt>
                 ) : (
-                  <PressScale accessibilityRole="button" accessibilityLabel={`Project: ${projects.find((p) => p.id === project)?.name ?? "none"}${guessed ? ", guessed from what you said" : ""}`} accessibilityHint="Picks another project" accessibilityState={{ expanded: choosingProject }} onPress={() => setChoosingProject(!choosingProject)} haptic="select" scaleTo={0.95} hitSlop={{ top: 6, bottom: 6 }} style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 12, minHeight: 34, borderRadius: radius.pill, backgroundColor: colors.wash }}>
+                  <PressScale accessibilityRole="button" accessibilityLabel={`Project: ${projects.find((p) => p.id === project)?.name ?? "none"}${guessed ? ", guessed from what you said" : ""}`} accessibilityHint="Picks another project" accessibilityState={{ expanded: choosingProject }} onPress={() => setChoosingProject(!choosingProject)} haptic="select" scaleTo={0.95} hitSlop={{ top: 6, bottom: 6 }} style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 14, minHeight: 38, borderRadius: radius.pill, backgroundColor: colors.raised }}>
                     <View accessibilityElementsHidden style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colorOf(projects.find((p) => p.id === project)?.name ?? "") }} />
                     <Txt variant="small" numberOfLines={1} style={{ fontWeight: "700", flexShrink: 1, lineHeight: 18 }}>
                       {projects.find((p) => p.id === project)?.name ?? "Pick a project"}
@@ -374,12 +377,15 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
 
             {!continueChat && supported && controls && (
               <FadeSlideIn from={8}>
-                <Txt variant="tiny" tone="ink2">
-                  {note && !opened ? note : `Runs on ${summary}`}
-                </Txt>
+                <PressScale accessibilityRole="button" accessibilityState={{ expanded: opened }} accessibilityHint={opened ? "Hides the options" : "Shows where it runs, how it works, permissions and model"} onPress={() => setOpened((o) => !o)} haptic="select" scaleTo={0.97} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, minHeight: 38, borderRadius: radius.pill, backgroundColor: colors.raised }}>
+                  <Txt variant="small" tone="ink" numberOfLines={2} style={{ fontWeight: "600", flexShrink: 1 }}>
+                    {note && !opened ? note : `Runs on ${summary}`}
+                  </Txt>
+                  <Chevron open={opened} size={5} />
+                </PressScale>
                 {opened && (
                   <FadeSlideIn from={6} ms={180}>
-                    <View testID="new-chat-options" style={{ gap: 18, marginTop: 10, padding: 16, borderRadius: 22, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.rule }}>
+                    <View testID="new-chat-options" style={{ gap: 18, marginTop: 10, padding: 16, borderRadius: 22, backgroundColor: colors.isDark ? colors.paper : colors.card, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule }}>
                       {providers.length > 1 && (
                         <View>
                           <Caption>Provider</Caption>
@@ -491,7 +497,7 @@ const EFFORT_WORDS: Record<string, string> = { minimal: "Minimal", low: "Low", m
 /** A small label over a group of choices. */
 function Caption({ children }: { children: string }) {
   return (
-    <Txt variant="small" style={{ fontWeight: "600", marginBottom: 8 }}>
+    <Txt variant="eyebrow" tone="ink2" style={{ marginBottom: 8 }}>
       {children}
     </Txt>
   );
@@ -500,9 +506,9 @@ function Caption({ children }: { children: string }) {
 /** One choice of a group: filled when it is the one chosen. A radio for a screen reader, with what it means as its hint. */
 function Pill({ label, on, onPress, hint, disabled, dot }: { label: string; on: boolean; onPress: () => void; hint?: string; disabled?: boolean; /** A project's colour, as a dot before its name. */ dot?: string }) {
   const colors = useColors();
-  // The one chosen is a soft tint with an ink edge, not a solid black block; the rest are quiet outlines.
+  // Saffron & Ink: every choice a raised pill, the one chosen lit in saffron.
   return (
-    <PressScale accessibilityRole="radio" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ selected: on, checked: on, disabled: !!disabled }} disabled={disabled} opacity={disabled ? 0.45 : 1} onPress={onPress} haptic="select" scaleTo={0.94} style={{ backgroundColor: on ? `${colors.ink}14` : "transparent", borderRadius: radius.pill, paddingHorizontal: 14, minHeight: 36, justifyContent: "center", borderWidth: on ? 1.5 : 1, borderColor: on ? colors.ink : colors.rule }}>
+    <PressScale accessibilityRole="radio" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ selected: on, checked: on, disabled: !!disabled }} disabled={disabled} opacity={disabled ? 0.45 : 1} onPress={onPress} haptic="select" scaleTo={0.94} style={{ backgroundColor: on ? (colors.isDark ? `${colors.hi}2e` : colors.hiSoft) : colors.raised, borderRadius: radius.pill, paddingHorizontal: 14, minHeight: 38, justifyContent: "center", borderWidth: 1.5, borderColor: on ? colors.hi : "transparent" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
         {dot && <View accessibilityElementsHidden style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />}
         <Txt variant="small" tone={on ? "ink" : "ink2"} style={{ fontWeight: on ? "700" : "500", lineHeight: 18 }}>
