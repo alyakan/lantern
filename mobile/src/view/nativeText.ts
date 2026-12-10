@@ -69,13 +69,23 @@ const DEPTH = 18;
  * The runs of a line of words. `fileOf` says which file a bit of code names (null: none); code in a link's own words is not a
  * second link. Bold, italic and strikethrough carry into what they hold.
  */
+/** A path named in the words, as its chip says it: the file's name and the line it points at ("src/net/connection.ts:112" is "connection.ts:112"). */
+export function shortFile(code: string): string {
+  const name = code.trim();
+  const line = /:\d+(?:[:-]\d+)?$/.exec(name);
+  const path = line ? name.slice(0, line.index) : name;
+  return `${path.slice(path.lastIndexOf("/") + 1)}${line ? line[0] : ""}`;
+}
+
 export function spanRuns(spans: Span[], look: ProseLook, fileOf: ((code: string) => string | null) | null, carried: Omit<TextRun, "text"> = {}): TextRun[] {
   const out: TextRun[] = [];
   for (const s of spans) {
     switch (s.kind) {
       case "code": {
         const file = fileOf && !carried.link ? fileOf(s.text) : null;
-        out.push({ ...carried, text: s.text, mono: true, background: look.codeBackground, ...(file ? { color: look.accent, link: FILE_LINK + file } : {}) });
+        // As the board sets them: code on its own colour, and a file by its name and line alone ("connection.ts:112"), in the
+        // ink, opening its change.
+        out.push({ ...carried, text: file && look.summary ? shortFile(s.text) : s.text, mono: true, background: look.codeBackground, ...(file ? { link: FILE_LINK + file, ...(look.summary ? {} : { color: look.accent }) } : {}) });
         break;
       }
       case "bold":

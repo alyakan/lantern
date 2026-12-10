@@ -395,17 +395,21 @@ describe("a run of steps as one quiet line", () => {
   const line = (steps: Step[]) => activityLine(stepChips(steps));
   const edit = (id: string, path: string) => step(id, "Edit", { edits: [{ path, created: false, added: 3, removed: 1 }] });
 
-  it("says what changed and what ran first, and counts the rest", () => {
+  it("says what it did in the order it happened, as the board words it, and counts the rest", () => {
     const steps = [step("1", "Read"), step("2", "Grep"), edit("3", "a.ts"), edit("4", "b.ts"), step("5", "Bash", { summary: "tsc" }), step("6", "Bash", { summary: "lint" })];
-    expect(line(steps).text).toBe("Edited 2 files, ran 2 commands, read 1 file and 1 more");
+    expect(line(steps).text).toBe("Read 1 file · searched 1 time · edited 2 · 1 more");
   });
 
-  it("drops the +/− counts: the sheet holds them", () => {
-    expect(line([edit("1", "a.ts")]).text).toBe("Edited 1 file");
+  it("drops the +/− counts and the word files: the sheet holds them", () => {
+    expect(line([edit("1", "a.ts")]).text).toBe("Edited 1");
   });
 
   it("lists up to three kinds without a 'more'", () => {
-    expect(line([step("1", "Read"), step("2", "Grep")]).text).toBe("Read 1 file and searched 1 time");
+    expect(line([step("1", "Read"), step("2", "Grep")]).text).toBe("Read 1 file · searched 1 time");
+  });
+
+  it("leaves a passing run's numbers to the result pill", () => {
+    expect(line([step("1", "Read"), edit("2", "a.ts"), step("3", "Bash", { summary: "npm test", tests: { passed: 41, failed: 0, skipped: 0 } })]).text).toBe("Read 1 file · edited 1 · ran tests");
   });
 
   it("leads with a failure, and marks the line bad", () => {
