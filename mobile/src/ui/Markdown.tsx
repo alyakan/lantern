@@ -5,7 +5,7 @@ import { parseMarkdown, plainText, type Align, type Block, type Span } from "../
 import { foldOf, FOLDED_LINES, highlight, type TokenKind } from "../view/highlight";
 import { hasMark, markTokens, splitMarked } from "../view/mark";
 import { useAccent } from "./accent";
-import { fonts, radius, replyHeading, replyText, type as scale, useColors, yourText, type Palette } from "./theme";
+import { fonts, radius, replyHeading, replyLead, replyText, type as scale, useColors, yourText, type Palette } from "./theme";
 import { Txt } from "./components";
 import { PressScale } from "./motion";
 import { ToolIcon } from "./ToolIcon";
@@ -343,7 +343,7 @@ function Table({ block, tone, mark, surface }: { block: Extract<Block, { kind: "
 const BULLET_WIDTH = 10;
 
 /** Claude's text: headings, paragraphs, lists, tables, quotes, rules and code blocks. Memoised per text, so only a streaming block redraws. */
-export const Markdown = memo(function Markdown({ text, tone = "ink", voice, selectable = true, mark, files, onFile, surface, native = false, onQuote }: { text: string; tone?: Tone; /** Whose words these are, in a chat: Claude's are set in the serif at 18, yours at 17. Left out, the body type of a card or a page. */ voice?: "reply" | "you"; /** What the words sit on (a table's edge fades into it while it scrolls sideways): the page unless said. */ surface?: string; /** False where a long press means something else (a message's actions); code and tables stay selectable. */ selectable?: boolean; /** What a chat search looks for: marked wherever it is in the text. Leave it out when not searching, so the text is not drawn again. */ mark?: string; /** The files this message's turn edited: a path to one of them in the words is a link to its diff. */ files?: string[]; onFile?: (path: string) => void; /** Claude's words are drawn by the system's text view where this build has it (see NativeProse): holding selects any part of them. Not while searching, whose marks it doesn't draw. */ native?: boolean; /** The selection's menu offers Quote, which hands the picked words here. */ onQuote?: (text: string) => void }) {
+export const Markdown = memo(function Markdown({ text, tone = "ink", voice, summary = false, selectable = true, mark, files, onFile, surface, native = false, onQuote }: { text: string; /** A turn's summary: its first paragraph is the lead, its headings eyebrows, its bullets saffron (Saffron & Ink). */ summary?: boolean; tone?: Tone; /** Whose words these are, in a chat: Claude's are set in the serif at 18, yours at 17. Left out, the body type of a card or a page. */ voice?: "reply" | "you"; /** What the words sit on (a table's edge fades into it while it scrolls sideways): the page unless said. */ surface?: string; /** False where a long press means something else (a message's actions); code and tables stay selectable. */ selectable?: boolean; /** What a chat search looks for: marked wherever it is in the text. Leave it out when not searching, so the text is not drawn again. */ mark?: string; /** The files this message's turn edited: a path to one of them in the words is a link to its diff. */ files?: string[]; onFile?: (path: string) => void; /** Claude's words are drawn by the system's text view where this build has it (see NativeProse): holding selects any part of them. Not while searching, whose marks it doesn't draw. */ native?: boolean; /** The selection's menu offers Quote, which hands the picked words here. */ onQuote?: (text: string) => void }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   const colors = useColors();
   const accent = useAccent();
@@ -352,13 +352,33 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, sele
   const links = useMemo(() => (onFile ? { files: files ?? NO_FILES, onFile } : null), [files, onFile]);
   const drawnNatively = native && !mark && voice === "reply" && nativeTextAvailable();
   const look = useMemo<ProseLook>(
-    () => ({ family: replyText.fontFamily, size: replyText.fontSize ?? 18, lineHeight: replyText.lineHeight ?? 28, headingSize: replyHeading.fontSize ?? 20, color: colors[tone === "on-ink" ? "onInk" : tone === "ink" ? "ink" : "nightText"], quiet: colors.ink2, done: colors.ink3, codeBackground: look_(tone, colors).wash, accent, mono: fonts.mono, monoSize: 13 }),
-    [colors, tone, accent],
+    () => ({
+      family: replyText.fontFamily,
+      size: replyText.fontSize ?? 17,
+      lineHeight: replyText.lineHeight ?? 25,
+      headingSize: replyHeading.fontSize ?? 20,
+      color: colors[tone === "on-ink" ? "onInk" : tone === "ink" ? "ink" : "nightText"],
+      quiet: colors.ink2,
+      done: colors.ink3,
+      codeBackground: look_(tone, colors).wash,
+      accent,
+      mono: fonts.mono,
+      monoSize: 13,
+      ...(summary ? { summary: { leadSize: replyLead.fontSize ?? 20, leadLineHeight: replyLead.lineHeight ?? 27, eyebrowSize: scale.eyebrow.fontSize ?? 13, eyebrowLineHeight: scale.eyebrow.lineHeight ?? 18, eyebrowColor: colors.ink2, bullet: colors.hi } } : {}),
+    }),
+    [colors, tone, accent, summary],
   );
   const fileOf = useMemo(() => (links ? (code: string) => fileNamed(code, links.files) ?? pathNamed(code) : null), [links]);
   const block = (b: Block, i: number) => {
     switch (b.kind) {
       case "heading":
+        // A summary's headings are eyebrows: small grey capitals over what they head.
+        if (summary)
+          return (
+            <Txt key={i} variant="eyebrow" tone="ink2" selectable={selectable} accessibilityRole="header" style={{ marginTop: i > 0 ? 10 : 0 }}>
+              <Spans spans={b.spans} tone={tone} mark={mark} />
+            </Txt>
+          );
         return b.level <= 2 ? (
           <Txt key={i} variant="heading" tone={tone} selectable={selectable} accessibilityRole="header" style={[voice === "reply" ? replyHeading : null, { marginTop: 4 }]}>
             <Spans spans={b.spans} tone={tone} mark={mark} />
@@ -370,7 +390,7 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, sele
         );
       case "paragraph":
         return (
-          <Txt key={i} variant="body" tone={tone} selectable={selectable} style={set}>
+          <Txt key={i} variant="body" tone={tone} selectable={selectable} style={[set, summary && i === 0 ? replyLead : null]}>
             <Spans spans={b.spans} tone={tone} mark={mark} />
           </Txt>
         );
@@ -386,7 +406,7 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, sele
                       <TaskBox checked={m.checked} />
                     </View>
                   ) : (
-                    <Txt variant="body" tone={tone} style={[set, { minWidth: b.ordered ? 22 : BULLET_WIDTH }]}>
+                    <Txt variant="body" tone={tone} style={[set, { minWidth: b.ordered ? 22 : BULLET_WIDTH }, summary ? { color: colors.hi, fontWeight: "700" } : null]}>
                       {m.marker}
                     </Txt>
                   )}

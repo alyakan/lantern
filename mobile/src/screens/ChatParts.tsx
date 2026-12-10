@@ -44,7 +44,8 @@ import { approvalOf, fieldsOf, promptView } from "../view/prompts";
 import { DiffPreviewCard } from "./DiffPreviewCard";
 import { DiffView } from "./DiffView";
 import { MarkupSheet } from "./MarkupSheet";
-import { activityLine, lastLine, turnLine, type ActivityEntry, type Row, type StepChip } from "../view/timeline";
+import { activityLine, lastLine, turnLine, type ActivityEntry, type Row, type StepChip, type TurnResult } from "../view/timeline";
+import { hasResult, ResultMark, ResultPill } from "./TurnResult";
 import { markRanges } from "../view/mark";
 import { parseMarkdown, settledCuts } from "../view/markdown";
 import type { PageAction } from "../view/pages";
@@ -100,8 +101,8 @@ export const UserRow = memo(function UserRow({ menu, item, onActions, onRetry, q
         )}
         {/* Your own message is read as Claude's is: a list you typed is a list, code is code. */}
         {!!item.text && (
-          <View testID="your-bubble" style={{ backgroundColor: colors.card, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11, width: wide ? "85%" : undefined, maxWidth: "85%", borderWidth: failed ? 1.5 : 0, borderColor: colors.stop }}>
-            {long ? <LongMessage text={item.text} onOpen={() => setReading(true)} /> : <Markdown text={item.text} voice="you" surface={colors.card} selectable={!onActions} mark={mark} />}
+          <View testID="your-bubble" style={{ backgroundColor: colors.raised, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderBottomLeftRadius: 20, borderBottomRightRadius: 6, paddingHorizontal: 14, paddingVertical: 10, width: wide ? "85%" : undefined, maxWidth: "85%", borderWidth: failed ? 1.5 : 0, borderColor: colors.stop }}>
+            {long ? <LongMessage text={item.text} onOpen={() => setReading(true)} /> : <Markdown text={item.text} voice="you" surface={colors.raised} selectable={!onActions} mark={mark} />}
           </View>
         )}
       </Pressable>
@@ -158,7 +159,7 @@ const SUMMARY_LONG_CHARS = 600;
  * What a turn did, as a card: the turn's closing message when it did real work (see summaryOf), with how long it took, what
  * it changed and ran as chips (the edits one lists their diffs), a Copy, and a long one clipped to a few lines with Show all.
  */
-export const SummaryRow = memo(function SummaryRow({ menu, row, onFiles, onActions, mark, onFile, onQuote }: { menu?: MenuItem[]; row: Extract<Row, { kind: "summary" }>; onFiles: (files: string[]) => void; onActions?: () => void; /** Words picked in it were quoted from the selection's menu (native text only). */ onQuote?: (text: string) => void; /** What a chat search looks for: marked in the words, and the card shown whole so it can be seen. */ mark?: string; /** A file the turn edited, named in the words, was tapped. */ onFile?: (path: string) => void }) {
+export const SummaryRow = memo(function SummaryRow({ menu, row, onFiles, onActions, mark, onFile, onQuote, onResult }: { menu?: MenuItem[]; row: Extract<Row, { kind: "summary" }>; onFiles: (files: string[]) => void; /** The result pill was tapped: the screen opens "What this turn did" (a sheet drawn inside a list's cell would go with the cell). */ onResult?: (result: TurnResult, took: string | null) => void; onActions?: () => void; /** Words picked in it were quoted from the selection's menu (native text only). */ onQuote?: (text: string) => void; /** What a chat search looks for: marked in the words, and the card shown whole so it can be seen. */ mark?: string; /** A file the turn edited, named in the words, was tapped. */ onFile?: (path: string) => void }) {
   const colors = useColors();
   // Where the system draws the words, holding them selects (the message's actions are its three dots).
   const native = nativeTextAvailable() && !mark;
@@ -186,59 +187,48 @@ export const SummaryRow = memo(function SummaryRow({ menu, row, onFiles, onActio
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 1500);
   };
+  // As Saffron & Ink sets a summary: no card round it, the turn's result as one pill first, then the words with their first
+  // line as the lead, their headings as eyebrows and their bullets in saffron; a long one folds to Show all.
   return (
-    <View style={{ paddingHorizontal: space.lg, paddingTop: 12 }}>
-      <View accessibilityLabel="Summary of the work" style={[{ backgroundColor: colors.card, borderRadius: radius.block, overflow: "hidden", flexDirection: "row" }, shadow.card, { shadowOpacity: 0.06 }]}>
-        <View accessibilityElementsHidden style={{ width: 4, backgroundColor: colors.go }} />
-        <View style={{ flex: 1, padding: 14, gap: 10 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <View accessibilityElementsHidden style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: colors.go, alignItems: "center", justifyContent: "center" }}>
-              <View style={{ width: 9, height: 5, marginTop: -2, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: colors.white, transform: [{ rotate: "-45deg" }] }} />
-            </View>
-            <Txt variant="small" style={{ fontWeight: "700", flex: 1 }} accessibilityRole="header">
-              Summary
-            </Txt>
-            {took && (
-              <Txt variant="tiny" tone="ink3">
-                {took}
-              </Txt>
-            )}
+    <View style={{ paddingHorizontal: space.lg, paddingTop: 14 }}>
+      <View accessibilityLabel="Summary of the work" style={{ gap: 12 }}>
+        {hasResult(row.result) && <ResultPill result={row.result} onPress={() => (onResult ? onResult(row.result, took) : onFiles(row.result.files.map((f) => f.path)))} />}
+        <Pressable onLongPress={onActions && !native ? () => { buzz("select"); onActions(); } : undefined} delayLongPress={350} accessibilityHint={onActions && !native ? "Hold for copy, quote and more" : undefined} style={{ maxHeight: clipped ? SUMMARY_COLLAPSED : undefined, overflow: "hidden" }}>
+          <View testID="summary-words" onLayout={(e) => measured(e.nativeEvent.layout.height)}>
+            <Markdown text={row.item.text} voice="reply" summary selectable={!onActions} mark={mark} files={row.files} onFile={onFile} surface={colors.paper} native onQuote={onQuote} />
           </View>
-          <Pressable onLongPress={onActions && !native ? () => { buzz("select"); onActions(); } : undefined} delayLongPress={350} accessibilityHint={onActions && !native ? "Hold for copy, quote and more" : undefined} style={{ maxHeight: clipped ? SUMMARY_COLLAPSED : undefined, overflow: "hidden" }}>
-            <View testID="summary-words" onLayout={(e) => measured(e.nativeEvent.layout.height)}>
-              <Markdown text={row.item.text} voice="reply" selectable={!onActions} mark={mark} files={row.files} onFile={onFile} surface={colors.card} native onQuote={onQuote} />
+          {/* The cut is softened: strips of the page's own colour, more and more of it. */}
+          {long && clipped && (
+            <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 44 }}>
+              {[0.25, 0.5, 0.75, 0.95].map((a) => (
+                <View key={a} style={{ flex: 1, backgroundColor: `${colors.paper}${Math.round(a * 255).toString(16).padStart(2, "0")}` }} />
+              ))}
             </View>
-            {/* The cut is softened: strips of the card's own colour, more and more of it. */}
-            {long && clipped && (
-              <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 44 }}>
-                {[0.25, 0.5, 0.75, 0.95].map((a) => (
-                  <View key={a} style={{ flex: 1, backgroundColor: `${colors.card}${Math.round(a * 255).toString(16).padStart(2, "0")}` }} />
-                ))}
-              </View>
-            )}
-          </Pressable>
+          )}
+        </Pressable>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
           {long && (
-            <PressScale accessibilityRole="button" accessibilityLabel={full ? "Show less" : "Show all"} accessibilityState={{ expanded: full }} onPress={() => setFull(!full)} hitSlop={8} haptic="select" scaleTo={0.96} style={{ alignSelf: "flex-start" }}>
-              <Txt variant="small" tone="cobalt" style={{ fontWeight: "700" }}>
+            <PressScale accessibilityRole="button" accessibilityLabel={full ? "Show less" : "Show all"} accessibilityState={{ expanded: full }} onPress={() => setFull(!full)} hitSlop={6} haptic="select" scaleTo={0.96} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.card }}>
+              <Txt variant="small" tone="ink2" style={{ fontSize: 15 }}>
                 {full ? "Show less" : "Show all"}
               </Txt>
+              <Chevron open={full} size={6} />
             </PressScale>
           )}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-            {row.chips.map((c) => (
-              <Chip key={c.key} tone={c.tone} onPress={c.files ? () => onFiles(c.files!) : undefined}>
-                {c.label}
-              </Chip>
-            ))}
-            <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy summary"} onPress={copy} hitSlop={8} haptic="light" scaleTo={0.92} style={{ paddingHorizontal: 6, paddingVertical: 4 }}>
-              <Txt variant="small" tone={copied ? "go" : "cobalt"} style={{ fontWeight: "700" }}>
-                {copied ? "Copied" : "Copy"}
-              </Txt>
-            </PressScale>
-          </View>
+          <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy summary"} onPress={copy} hitSlop={6} haptic="light" scaleTo={0.92} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.card }}>
+            <ToolIcon name="copy" color={copied ? colors.go : colors.ink2} />
+            <Txt variant="small" style={{ fontSize: 15, color: copied ? colors.go : colors.ink2 }}>
+              {copied ? "Copied" : "Copy"}
+            </Txt>
+          </PressScale>
+          {!!took && (
+            <Txt variant="small" tone="ink3" style={{ fontSize: 15 }}>
+              {took}
+            </Txt>
+          )}
         </View>
       </View>
-      {/* The three dots sit under the card, at its left edge, not inside it. */}
+      {/* The three dots sit under it, at its left edge. */}
       {menu && (
         <View style={{ alignSelf: "flex-start", marginTop: 4 }}>
           <MoreMenu items={menu} color={colors.ink3} align="leading" />
@@ -412,17 +402,25 @@ const ActivityLine = memo(function ActivityLine({ chips, notes = NO_NOTES, files
   const marked = !!mark && notes.some((n) => markRanges(n, mark).length > 0);
   return (
     <View style={{ paddingHorizontal: inset, paddingTop: 4 }}>
-      <PressScale accessibilityRole="button" accessibilityLabel={`${line.text}. Open what happened`} onPress={onActivity} haptic="select" scaleTo={0.98} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 9 }}>
-        {line.running ? <View testID="activity-busy"><Dots /></View> :<Txt variant="small" tone="ink3">›_</Txt>}
-        <Txt tone="ink3" numberOfLines={1} style={{ flexShrink: 1 }}>
+      {/* The turn's steps as one pill, as Saffron & Ink draws them: its mark (still going, failed or done), what it did in a few
+          words, and a chevron to everything in order. */}
+      <PressScale accessibilityRole="button" accessibilityLabel={`${line.text}. Open what happened`} onPress={onActivity} haptic="select" scaleTo={0.97} style={{ alignSelf: "flex-start", maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 8, minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.card, marginVertical: 4 }}>
+        {line.running ? (
+          <View testID="activity-busy">
+            <Dots color={colors.working} />
+          </View>
+        ) : (
+          <ResultMark bad={line.bad} size={16} />
+        )}
+        <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 20 }}>
           {line.text}
         </Txt>
-        <Chevron open={false} size={7} />
         {!!took && (
-          <Txt variant="tiny" tone="ink3" accessibilityLabel={`Finished in ${took}`}>
+          <Txt variant="small" tone="ink3" accessibilityLabel={`Finished in ${took}`} style={{ fontSize: 15 }}>
             · {took}
           </Txt>
         )}
+        <Chevron open={false} size={6} />
       </PressScale>
       {marked && (
         // A chat search that finds its words in a message shows them here, marked, without opening the sheet.
@@ -1242,16 +1240,21 @@ const TOOL_SYMBOL: Record<BarTool["icon"], SfName> = { compact: "arrow.down.righ
  */
 function StopButton({ onPress }: { onPress: () => void }) {
   const colors = useColors();
+  const accent = useAccent();
+  const on = onAccent(colors, accent);
   return (
     // Room between it and Send, so a thumb going for one doesn't land on the other.
     <PopIn style={{ marginRight: 10 }}>
-      <PressScale accessibilityRole="button" accessibilityLabel="Stop" accessibilityHint="Stops what Claude is doing" onPress={onPress} haptic="light" scaleTo={0.88} style={{ width: barButton, height: barButton, borderRadius: barButton / 2, backgroundColor: colors.ink, alignItems: "center", justifyContent: "center" }}>
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 13, height: 13, borderRadius: 3, backgroundColor: colors.onInk }} />
+      <PressScale accessibilityRole="button" accessibilityLabel="Stop" accessibilityHint="Stops what Claude is doing" onPress={onPress} haptic="light" scaleTo={0.88} style={{ width: barButton, height: barButton, borderRadius: barButton / 2, backgroundColor: accent, borderWidth: StyleSheet.hairlineWidth * 2, borderColor: "#ffffff59", alignItems: "center", justifyContent: "center" }}>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 12, height: 12, borderRadius: 2.5, backgroundColor: on }} />
       </PressScale>
     </PopIn>
   );
 }
 
+
+/** What is written on the accent: the highlighter's dark where the accent is the highlighter (Saffron & Ink), white on any other. */
+export const onAccent = (colors: { hi: string; onHi: string; white: string }, accent: string) => (accent === colors.hi ? colors.onHi : colors.white);
 
 /**
  * The send button: grey until there is something to send, then it takes its colour with a little spring; pressing it
@@ -1288,10 +1291,10 @@ export function SendButton({ ready, queues = false, onPress, label = "Send" }: {
   return (
     <Animated.View style={{ transform: [{ scale: spring }] }}>
       <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityHint={queues ? "Sends it once Claude has finished" : undefined} accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={send} haptic="none" scaleTo={0.88} style={{ width: barButton, height: barButton, borderRadius: barButton / 2, overflow: "hidden" }}>
-        <Animated.View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: tint.interpolate({ inputRange: [0, 1], outputRange: [`${colors.ink}1F`, colors.ink] }) }}>
+        <Animated.View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: tint.interpolate({ inputRange: [0, 1], outputRange: [`${colors.ink}1F`, accent] }) }}>
           <Animated.View style={{ opacity: fly.interpolate({ inputRange: [-1, 0, 1], outputRange: [0, 1, 0] }), transform: [{ translateY: fly.interpolate({ inputRange: [-1, 0, 1], outputRange: [22, 0, -22] }) }] }}>
             {/* The arrow reads on the soft disc while there is nothing to send, and on the ink one once there is. */}
-            <Txt variant="heading" tone={ready ? "on-ink" : "ink3"}>
+            <Txt variant="heading" style={{ color: ready ? onAccent(colors, accent) : colors.ink3 }}>
               ↑
             </Txt>
           </Animated.View>

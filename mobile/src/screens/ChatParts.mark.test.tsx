@@ -41,14 +41,14 @@ describe("what a chat search looks for, in a page and a summary", () => {
 
   it("marks a summary's words", async () => {
     const item = { kind: "assistant", id: "a1", text: "Fixed the login bug in auth.ts.", streaming: false } as const;
-    const summary: Extract<Row, { kind: "summary" }> = { key: "a-a1", kind: "summary", item, chips: [], durationMs: null, files: [] };
+    const summary: Extract<Row, { kind: "summary" }> = { key: "a-a1", kind: "summary", item, chips: [], durationMs: null, files: [], result: { tests: null, files: [] } };
     await render(<SummaryRow row={summary} onFiles={() => {}} mark="login" />);
     expect(washed("login")).toHaveLength(1);
   });
 });
 
 describe("a summary card's height, as the list draws it", () => {
-  const summaryOf = (id: string, text: string): Extract<Row, { kind: "summary" }> => ({ key: `a-${id}`, kind: "summary", item: { kind: "assistant", id, text, streaming: false }, chips: [], durationMs: null, files: [] });
+  const summaryOf = (id: string, text: string): Extract<Row, { kind: "summary" }> => ({ key: `a-${id}`, kind: "summary", item: { kind: "assistant", id, text, streaming: false }, chips: [], durationMs: null, files: [], result: { tests: null, files: [] } });
   // The box its words are clipped by (the one that holds what onLayout measures).
   const clip = () => StyleSheet.flatten(screen.getByTestId("summary-words").parent!.props.style)?.maxHeight;
   const measure = async (h: number) => fireEvent(screen.getByTestId("summary-words"), "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 300, height: h } } });
@@ -171,10 +171,11 @@ describe("your own message's bubble", () => {
 });
 
 describe("the chat as the Claude app sets it", () => {
-  it("sets Claude's words in the serif at 18, and yours in the sans at 17", async () => {
+  it("sets Claude's words in the sans at 17 with room between the lines, and yours at 17", async () => {
     await render(<AssistantRow item={{ kind: "assistant", id: "a1", text: "Here is the answer.", streaming: false }} />);
     const reply = StyleSheet.flatten(screen.getByText("Here is the answer.").props.style);
-    expect(reply).toMatchObject({ fontFamily: "Georgia", fontSize: 18, lineHeight: 28 });
+    expect(reply).toMatchObject({ fontSize: 17, lineHeight: 25 });
+    expect(reply.fontFamily).toBeUndefined();
     await screen.unmount();
     await render(<UserRow item={{ kind: "user", id: "u1", text: "Fix it", at: null, sentBy: null }} />);
     expect(StyleSheet.flatten(screen.getByText("Fix it").props.style)).toMatchObject({ fontSize: 17, lineHeight: 24 });
