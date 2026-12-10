@@ -52,4 +52,15 @@ describe("native text", () => {
     const p = pieces(parseMarkdown("Before.\n\n> careful\n\nAfter."));
     expect(p.map((x) => x.kind === "prose" && x.quote)).toEqual([false, true, false]);
   });
+
+  it("sets a summary's first words as its lead, its headings as grey capitals, and its bullets in saffron", () => {
+    const summary = { leadSize: 20, leadLineHeight: 27, eyebrowSize: 13, eyebrowLineHeight: 18, eyebrowColor: "#9a9aa1", bullet: "#f2b705" };
+    const ps = proseParagraphs(prose("It works now.\n\n## What changed\n\n- a fix\n\nMore."), { ...look, summary }, null);
+    expect(ps[0]).toMatchObject({ size: 20, lineHeight: 27 });
+    expect(ps[0].runs[0]).toMatchObject({ bold: true, text: "It works now." });
+    expect(ps[1]).toMatchObject({ size: 13, color: "#9a9aa1", family: undefined });
+    expect(ps[1].runs[0].text).toBe("WHAT CHANGED");
+    expect(ps[2].runs[0]).toMatchObject({ text: "•\t", color: "#f2b705" });
+    expect(ps[3]).toMatchObject({ size: 18 });
+  });
 });

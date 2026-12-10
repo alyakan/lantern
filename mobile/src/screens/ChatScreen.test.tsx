@@ -111,11 +111,16 @@ describe("a chat", () => {
     ];
     await withSession(work);
     expect(screen.getByLabelText("Summary of the work")).toBeTruthy();
-    expect(screen.getByText("Summary")).toBeTruthy();
     expect(screen.getByText("3 min 12 s")).toBeTruthy();
     expect(screen.getByText("the gateway checks Auto")).toBeTruthy();
-    expect(screen.getAllByText("Edited 1 file +4 −1").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Copy summary" })).toBeTruthy();
+    // What it did is one pill, which opens "What this turn did": the tests in numbers with their command, each file with its lines.
+    const pill = screen.getByRole("button", { name: "9 tests passed, 1 file changed, 4 lines added, 1 removed" });
+    await fireEvent.press(pill);
+    expect(screen.getByText("What this turn did")).toBeTruthy();
+    expect(screen.getByLabelText("9 passed, 0 failed, in 3 min 12 s")).toBeTruthy();
+    expect(screen.getByText("npm test")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "/p/a.ts, 4 added, 1 removed" })).toBeTruthy();
   });
 
   describe("holding a message, searching, jumping and quick replies", () => {

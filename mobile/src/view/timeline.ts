@@ -21,7 +21,7 @@ export type Row =
   | { key: string; kind: "user"; item: Extract<Item, { kind: "user" }>; /** Its time is shown: the first message of its day, or one a while after the one before. */ showTime: boolean }
   | { key: string; kind: "assistant"; item: Extract<Item, { kind: "assistant" }>; /** The files its turn edited: a path in the words that names one opens its diff. */ files: string[] }
   | { key: string; kind: "page"; item: Extract<Item, { kind: "assistant" }>; page: Page; live: boolean; /** The files its turn edited (a Build step's): named in its words, each is a link to its change. */ files: string[] }
-  | { key: string; kind: "summary"; item: Extract<Item, { kind: "assistant" }>; chips: StepChip[]; durationMs: number | null; files: string[] }
+  | { key: string; kind: "summary"; item: Extract<Item, { kind: "assistant" }>; chips: StepChip[]; durationMs: number | null; files: string[]; /** What the turn did, in numbers: its pill and the sheet it opens. */ result: TurnResult }
   | { key: string; kind: "steps"; chips: StepChip[]; /** What it did and said, in the order it happened: what the Activity sheet lists. */ entries: ActivityEntry[]; /** How long the turn took, when it ended and this is its last row of steps ("42 s"). */ took: string | null; /** What the agent (Claude, Codex, Gemini…) said between these steps, folded into them (see `foldedNotes`). */ notes: string[]; /** The files its turn edited: a path in the notes that names one opens its diff. */ files: string[] }
   | { key: string; kind: "prompt"; item: Extract<Item, { kind: "prompt" }> }
   | { key: string; kind: "desktop"; item: Extract<Item, { kind: "desktop" }> }
@@ -165,6 +165,27 @@ export function activityLine(chips: StepChip[]): { text: string; bad: boolean; r
   return { text, bad: chips.some((c) => c.tone === "bad"), running: chips.some((c) => c.running) };
 }
 
+/** What a turn did, in numbers: its tests (all its runs added up, the last run's command) and each file it changed. */
+export interface TurnResult {
+  tests: { passed: number; failed: number; skipped: number; command: string } | null;
+  files: { path: string; added: number; removed: number; created: boolean }[];
+}
+
+/** A turn's steps as its result: the tests it ran and the files it changed, in the order it first touched them. */
+export function turnResult(steps: Step[]): TurnResult {
+  const tested = steps.filter((s) => s.tests);
+  const tests = tested.length
+    ? tested.reduce((t, s) => ({ passed: t.passed + s.tests!.passed, failed: t.failed + s.tests!.failed, skipped: t.skipped + s.tests!.skipped, command: s.summary || t.command }), { passed: 0, failed: 0, skipped: 0, command: "" })
+    : null;
+  const files = new Map<string, TurnResult["files"][number]>();
+  for (const s of steps)
+    for (const e of s.edits) {
+      const had = files.get(e.path);
+      files.set(e.path, { path: e.path, added: (had?.added ?? 0) + e.added, removed: (had?.removed ?? 0) + e.removed, created: (had?.created ?? false) || e.created });
+    }
+  return { tests, files: [...files.values()] };
+}
+
 /** What of a turn's work a summary card says (the rest is in the steps above it). */
 const SUMMARY_CHIPS = ["edits", "run", "tests", "failed"];
 
@@ -173,7 +194,7 @@ const SUMMARY_CHIPS = ["edits", "run", "tests", "failed"];
  * something (a few sentences, or a list): the card it is shown as carries what the turn did, in its chips. Null for an
  * ordinary message, one still streaming, or one a turn didn't end on.
  */
-export function summaryOf(items: Item[], i: number): { chips: StepChip[]; durationMs: number | null } | null {
+export function summaryOf(items: Item[], i: number): { chips: StepChip[]; durationMs: number | null; result: TurnResult } | null {
   const item = items[i];
   if (item?.kind !== "assistant" || item.streaming) return null;
   let j = i + 1;
@@ -187,7 +208,7 @@ export function summaryOf(items: Item[], i: number): { chips: StepChip[]; durati
   const worked = steps.length >= 3 || steps.some((s) => s.edits.length > 0);
   const says = text.length >= 160 || /^\s*(?:[-*•]|\d+[.)])\s/m.test(text);
   if (!worked || !says) return null;
-  return { chips: stepChips(steps).filter((c) => SUMMARY_CHIPS.includes(c.key)), durationMs: end.durationMs };
+  return { chips: stepChips(steps).filter((c) => SUMMARY_CHIPS.includes(c.key)), durationMs: end.durationMs, result: turnResult(steps) };
 }
 
 /** The shortest message said between steps that stays in the conversation (see `important`); the same as the Mac's. */

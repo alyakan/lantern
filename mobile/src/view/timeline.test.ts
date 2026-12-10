@@ -1,5 +1,5 @@
 import type { Item } from "../sync/reducer";
-import { activityLine, dayLabel, keepSame, lastLine, stepChips, stepEntry, summaryOf, timeline, turnLine } from "./timeline";
+import { activityLine, dayLabel, keepSame, lastLine, stepChips, stepEntry, summaryOf, timeline, turnLine, turnResult } from "./timeline";
 import { parseInline, settledCuts } from "./markdown";
 
 type Step = Extract<Item, { kind: "step" }>;
@@ -441,5 +441,25 @@ describe("the entries a run of steps leaves for the Activity sheet", () => {
   it("names an edit by its files, with what it changed", () => {
     const e = stepEntry(step("1", "Edit", { edits: [{ path: "src/a.ts", created: true, added: 9, removed: 0 }] }));
     expect(e).toMatchObject({ kind: "step", group: "edit", text: "Created a.ts", files: ["src/a.ts"], added: 9, removed: 0 });
+  });
+});
+
+describe("what a turn did, in numbers", () => {
+  it("adds up its test runs (the last run's command) and each file's lines, in the order first touched", () => {
+    const r = turnResult([
+      step("e1", "Edit", { edits: [{ path: "/p/b.ts", created: false, added: 3, removed: 1 }] }),
+      step("t1", "Bash", { summary: "npm test", tests: { passed: 10, failed: 2, skipped: 0 } }),
+      step("e2", "Write", { edits: [{ path: "/p/a.ts", created: true, added: 7, removed: 0 }, { path: "/p/b.ts", created: false, added: 1, removed: 4 }] }),
+      step("t2", "Bash", { summary: "npm test -- a", tests: { passed: 12, failed: 0, skipped: 1 } }),
+    ]);
+    expect(r.tests).toEqual({ passed: 22, failed: 2, skipped: 1, command: "npm test -- a" });
+    expect(r.files).toEqual([
+      { path: "/p/b.ts", added: 4, removed: 5, created: false },
+      { path: "/p/a.ts", added: 7, removed: 0, created: true },
+    ]);
+  });
+
+  it("is nothing for a turn that only looked around", () => {
+    expect(turnResult([step("r", "Read"), step("g", "Grep")])).toEqual({ tests: null, files: [] });
   });
 });

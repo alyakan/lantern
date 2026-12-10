@@ -316,12 +316,14 @@ export function useBody(): TextStyle {
 }
 
 /**
- * Claude's words in a chat, set as the Claude app sets them: a serif, a size up from the body, and room between the lines, so a
- * long answer reads like a page. Georgia, which every iPhone has (the app's own serif is not a name an app can ask for).
+ * Claude's words in a chat, as Saffron & Ink sets them: the system's sans at 17 with generous room between the lines (25), so a
+ * long answer reads like a page and the phone reads like the phone.
  */
-export const replyText: TextStyle = { fontFamily: Platform.select({ ios: "Georgia", default: "serif" }) as string, fontSize: 18, lineHeight: 28 };
-/** A heading inside Claude's words: the same serif, bold. */
-export const replyHeading: TextStyle = { ...replyText, fontWeight: "700", fontSize: 20, lineHeight: 28 };
+export const replyText: TextStyle = { fontSize: 17, lineHeight: 25 };
+/** A heading inside Claude's words: the same sans, a size up, bold. */
+export const replyHeading: TextStyle = { ...replyText, fontWeight: "700", fontSize: 20, lineHeight: 27 };
+/** A summary's first line, its lead: what the turn came to, at 20, semibold. */
+export const replyLead: TextStyle = { fontSize: 20, lineHeight: 27, fontWeight: "600" };
 /** Your own words in a chat: the sans, at 17, with the same room between lines. */
 export const yourText: TextStyle = { fontSize: 17, lineHeight: 24 };
 

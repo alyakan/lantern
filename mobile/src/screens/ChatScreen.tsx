@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { markSeen } from "../seen";
 import { useConnectionState, useController, useDeviceId, useSyncPick } from "../shell/hooks";
 import { emptyView, type Item } from "../sync/reducer";
-import { BackgroundDot, BAR_TEXT_SCALE, Button, ProjectTag, Txt, WorkGlow } from "../ui/components";
+import { BackgroundDot, BAR_TEXT_SCALE, Button, Txt, WorkGlow } from "../ui/components";
 import { useAccent } from "../ui/accent";
 import { barRoom, KEYBOARD_GAP, useTapAway } from "../ui/keyboard";
 import { buzz, FadeSlideIn, PopIn, PressScale } from "../ui/motion";
@@ -55,6 +55,8 @@ import { useMacCan } from "../shell/useControls";
 import { useAppLock } from "../shell/lockContext";
 import { ChatSettings } from "./ChatSettings";
 import { ActivitySheet } from "./ActivitySheet";
+import { TurnSheet } from "./TurnResult";
+import type { TurnResult } from "../view/timeline";
 import { AssistantRow, CompactRow, Composer, DayRow, DesktopRow, DiffSheet, HookRow, PageActionsFloat, PageRow, PromptRow, StepsRow, SummaryRow, TurnRow, UserRow } from "./ChatParts";
 import { activityOf, elapsed } from "../view/activity";
 import { RunCommandCard } from "./RunCommand";
@@ -215,6 +217,9 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
   const [files, setFiles] = useState<string[] | null>(null);
   // The run of steps whose Activity sheet is open (its row's key): drawn here, not in the row, which a list may reuse for another.
   const [activity, setActivity] = useState<string | null>(null);
+  // "What this turn did", opened from a turn's result pill: its numbers, and how long it took.
+  const [turnSheet, setTurnSheet] = useState<{ result: TurnResult; took: string | null } | null>(null);
+  const openTurn = useCallback((result: TurnResult, took: string | null) => setTurnSheet({ result, took }), []);
   // A Review page's file whose change is open, and the verdicts picked on each page not yet sent (by the page's message id).
   const [reviewed, setReviewed] = useState<string | null>(null);
   const [verdicts, setVerdicts] = useState<Record<string, Record<number, Verdict>>>({});
@@ -711,7 +716,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
         case "assistant":
           return <AssistantRow menu={mine(row.item.text, false, false)} item={row.item} mark={term} files={row.files} onFile={openFile} last={!working && row.key === lastReply} onQuote={quoteWords} onActions={steady(`${row.key}:actions`, () => setActions({ text: row.item.text, own: false, last: false }))} />;
         case "summary":
-          return <SummaryRow menu={mine(row.item.text, false, false)} row={row} onQuote={quoteWords} onFiles={openFiles} onFile={openFile} mark={term} onActions={steady(`${row.key}:actions`, () => setActions({ text: row.item.text, own: false, last: false }))} />;
+          return <SummaryRow menu={mine(row.item.text, false, false)} row={row} onResult={openTurn} onQuote={quoteWords} onFiles={openFiles} onFile={openFile} mark={term} onActions={steady(`${row.key}:actions`, () => setActions({ text: row.item.text, own: false, last: false }))} />;
         case "page": {
           // On a page of its own, a Review's Frame with Units or Risks is drawn as its totals, risks and route, as the Mac's is
           // (only in a chat that is a Review: another flavour's Frame may have a Risks section too, and reads as written).
@@ -827,21 +832,30 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
             // works, or runs something in the background, its edge glows in the project's colour (the accent with no project).
             <View style={{ flex: 1 }}>
               {/* At the phone's larger text sizes it grows to hold its words (to 1.8 times, no further) rather than clip them. */}
-              <Glass style={{ flex: 1, minHeight: control, borderRadius: control / 2, paddingHorizontal: 18, paddingVertical: 2, justifyContent: "center" }}>
-                <Txt variant="heading" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} accessibilityRole="header" style={{ lineHeight: 21 }}>
+              {/* As Saffron & Ink draws it: the title small and centred, and under it one line of where it is and what it is
+                  doing, in cyan while it works. */}
+              <Glass style={{ flex: 1, minHeight: control, borderRadius: control / 2, paddingHorizontal: 14, paddingVertical: 2, alignItems: "center", justifyContent: "center" }}>
+                <Txt variant="body" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} accessibilityRole="header" style={{ fontSize: 15, lineHeight: 18, fontWeight: "600", textAlign: "center" }}>
                   {chat?.title?.trim() || "Chat"}
                 </Txt>
-                {/* The project in its colour (the desktop sidebar's; "working" in words when there is no project), then whether it
-                    sleeps and what it runs on. */}
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  {!!chat?.project && <ProjectTag name={chat.project} color={projectColorOf(chat.project_color)} live={working} background={asleep ? [] : view.background} />}
-                  <BackgroundDot tasks={asleep ? [] : view.background} />
-                  {!!([asleep ? "asleep" : working && !chat?.project ? "working" : null, line].filter(Boolean).length) && (
-                    <Txt variant="small" tone="ink2" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ flexShrink: 1, lineHeight: 16 }}>
-                      {[asleep ? "asleep" : working && !chat?.project ? "working" : null, line].filter(Boolean).join(" · ")}
-                    </Txt>
-                  )}
-                </View>
+                {(() => {
+                  const tasks = asleep ? [] : view.background;
+                  const state = asleep ? "asleep" : working ? "working" : null;
+                  const words = [chat?.project || null, state, line].filter(Boolean).join(" · ");
+                  if (!words && !tasks.length) return null;
+                  const tint = working ? colors.working : asleep ? colors.ink3 : colors.ink2;
+                  const said = [chat?.project || null, working ? "working" : null, tasks.length ? `${tasks.length} running in the background: ${tasks.join(", ")}` : null, asleep ? "asleep" : null, line].filter(Boolean).join(", ");
+                  return (
+                    <View accessible accessibilityLabel={said} style={{ flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" }}>
+                      <BackgroundDot tasks={tasks} />
+                      {!!words && (
+                        <Txt variant="tiny" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ flexShrink: 1, lineHeight: 13, fontWeight: "600", color: tint }}>
+                          {words}
+                        </Txt>
+                      )}
+                    </View>
+                  );
+                })()}
               </Glass>
               {glowing && <WorkGlow color={glowColor} radius={control / 2} />}
             </View>
@@ -1138,6 +1152,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
         const run = activity === null ? undefined : rows.find((r) => r.key === activity);
         return run?.kind === "steps" ? <ActivitySheet entries={run.entries} took={run.took} mark={find?.query} files={run.files} onFile={openFile} loadDiff={loadDiff} loadOutput={canOutput ? loadOutput : undefined} onClose={() => setActivity(null)} /> : null;
       })()}
+      {turnSheet && <TurnSheet result={turnSheet.result} took={turnSheet.took} onFile={openFile} onAllFiles={openFiles} onClose={() => setTurnSheet(null)} />}
       {files && <DiffSheet files={files} load={loadDiff} onClose={() => setFiles(null)} />}
       {reviewed && <DiffSheet files={[reviewed]} load={loadReviewed} onClose={() => setReviewed(null)} />}
       {output && <StepOutputSheet title={output.text} load={() => sync.stepOutput(slot, output.id)} onClose={() => setOutput(null)} />}

@@ -31,12 +31,12 @@ const edited: RemoteEvent[] = [
 const done: RemoteEvent = { kind: "turn_done", is_error: false, result: "ok", duration_ms: 9000, context_window: null };
 
 describe("your messages", () => {
-  it("are on the right, in a rounded grey bubble with no tail, as the Claude app has them", async () => {
+  it("are on the right, in a rounded grey bubble with its corner by the sender tucked in", async () => {
     await withSession([asked]);
     expect(StyleSheet.flatten(screen.getByLabelText("You: Fix the login bug").props.style).alignItems).toBe("flex-end");
     const bubble = StyleSheet.flatten(screen.getByTestId("your-bubble").props.style);
-    expect(bubble.borderRadius).toBe(22);
-    expect(bubble.borderBottomRightRadius).toBeUndefined();
+    // Saffron & Ink's bubble: round, but for the corner nearest the message's sender, which is tucked in.
+    expect(bubble).toMatchObject({ borderTopLeftRadius: 20, borderTopRightRadius: 20, borderBottomLeftRadius: 20, borderBottomRightRadius: 6 });
   });
 
   it("can be shared, and say when they were sent when held down", async () => {

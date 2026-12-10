@@ -50,6 +50,8 @@ export interface ProseLook {
   accent: string;
   mono: string;
   monoSize: number;
+  /** A summary's look (Saffron & Ink): its first paragraph as the lead, its headings as eyebrows, its bullets in this colour. */
+  summary?: { leadSize: number; leadLineHeight: number; eyebrowSize: number; eyebrowLineHeight: number; eyebrowColor: string; bullet: string };
 }
 
 /** The blocks one native view holds: everything but code, tables and rules, which keep boxes of their own. */
@@ -121,13 +123,22 @@ export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code
   for (const b of blocks) {
     switch (b.kind) {
       case "heading": {
+        if (look.summary) {
+          // An eyebrow: small grey capitals, the system's sans, set a little apart from what was before.
+          const e = look.summary;
+          const runs = spanRuns(b.spans, look, fileOf, { bold: true }).map((r) => ({ ...r, text: r.text.toUpperCase() }));
+          out.push(body(runs, { family: undefined, size: e.eyebrowSize, lineHeight: e.eyebrowLineHeight, color: e.eyebrowColor, spacingBefore: out.length ? BLOCK_GAP + 10 : 0 }));
+          break;
+        }
         const runs = spanRuns(b.spans, look, fileOf, { bold: true });
         const big = b.level <= 2;
         out.push(body(runs, { size: big ? look.headingSize : look.size, spacingBefore: out.length ? BLOCK_GAP + (big ? HEADING_EXTRA : 2) : 0 }));
         break;
       }
       case "paragraph":
-        out.push(body(spanRuns(b.spans, look, fileOf)));
+        // A summary's first words are its lead: what the turn came to, bigger and bolder than the rest.
+        if (look.summary && out.length === 0) out.push(body(spanRuns(b.spans, look, fileOf, { bold: true }), { size: look.summary.leadSize, lineHeight: look.summary.leadLineHeight }));
+        else out.push(body(spanRuns(b.spans, look, fileOf)));
         break;
       case "quote":
         // Its bar and the room after it are drawn around the view (see Markdown).
@@ -141,7 +152,7 @@ export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code
           const mark = task ? (m.checked ? "☑" : "☐") : m.marker;
           const room = (task ? 22 + 8 : b.ordered ? 22 : 10) + 6;
           const runs = spanRuns(item, look, fileOf, m.checked ? { strike: true } : {});
-          out.push(body([{ text: `${mark}\t` }, ...runs], { indent: left, hanging: left + room, color: m.checked ? look.done : look.color, spacingBefore: out.length ? (j === 0 ? BLOCK_GAP : ITEM_GAP) : 0 }));
+          out.push(body([{ text: `${mark}\t`, ...(look.summary && !task ? { color: look.summary.bullet, bold: true } : {}) }, ...runs], { indent: left, hanging: left + room, color: m.checked ? look.done : look.color, spacingBefore: out.length ? (j === 0 ? BLOCK_GAP : ITEM_GAP) : 0 }));
         });
         break;
     }
