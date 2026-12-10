@@ -477,7 +477,7 @@ function Screens({ pendingLink, onClearLink, openSlot, onOpened, openTodos, onTo
       <RememberChats />
       <ChatToast toast={toast} onOpen={openChat} onDone={clearToast} />
       {pairingDevice && <PairDeviceSheet onClose={() => setPairingDevice(false)} />}
-      {storageOpen && <StorageSheet onClose={() => setStorageOpen(false)} />}
+      {storageOpen && <StorageSheet onClose={() => setStorageOpen(false)} onBack={() => setMacSheet(true)} />}
       {usageOpen && <UsageSheet plan={plan} providers={providerUsage} onClose={() => setUsageOpen(false)} />}
       {voiceOpen && <VoiceSheet onClose={() => setVoiceOpen(false)} />}
       {questionsOpen && <QuestionsSheet onClose={() => setQuestionsOpen(false)} />}
