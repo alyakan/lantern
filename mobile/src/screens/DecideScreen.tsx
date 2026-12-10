@@ -5,7 +5,7 @@ import { useGlass } from "../ui/Glass";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useController, useSyncState } from "../shell/hooks";
-import { Button, Tag, Txt } from "../ui/components";
+import { Button, Txt } from "../ui/components";
 import { AboveKeyboard, useKeyboardUp } from "../ui/keyboard";
 import { buzz, FadeSlideIn, PressScale } from "../ui/motion";
 import { Chevron } from "../ui/Chevron";
@@ -46,11 +46,12 @@ const DETAIL_LABEL: Record<string, string> = { "Run a command": "Command", "Writ
 function Section({ label, children }: { label: string; children: ReactNode }) {
   const colors = useColors();
   return (
-    <View style={{ gap: 6, marginTop: 4 }}>
-      <Txt variant="tiny" tone="night" style={{ fontWeight: "700", letterSpacing: 0.4 }}>
+    <View style={{ gap: 8, marginTop: 4 }}>
+      <Txt variant="eyebrow" tone="night">
         {label.toUpperCase()}
       </Txt>
-      <View style={{ backgroundColor: colors.nightRaised, borderRadius: radius.inner, padding: 14, gap: 10 }}>{children}</View>
+      {/* A well sunk into the sheet on a dark theme (Saffron & Ink's black), a raised panel on the others' night. */}
+      <View style={{ backgroundColor: colors.isDark ? "#0000008c" : colors.nightRaised, borderRadius: radius.block, paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>{children}</View>
     </View>
   );
 }
@@ -201,27 +202,30 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
       <View style={{ flex: 1 }}>
       <ScrollView ref={scroll} testID="decide-scroll" style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: footHeight + 16 }}>
         {/* The parts of the decision arrive one after another as the screen rises. */}
+        {/* What sort of thing it is, as a saffron eyebrow, then what is asked, as the one big line. */}
         <FadeSlideIn from={10} delay={80} style={{ alignSelf: "flex-start" }}>
-          <Tag>{view.tag}</Tag>
+          <Txt variant="eyebrow" style={{ color: colors.hi }}>
+            {view.tag}
+          </Txt>
         </FadeSlideIn>
         <FadeSlideIn from={14} delay={130}>
-          <Txt variant="title" tone="white" accessibilityRole="header">
+          <Txt variant="heading" tone="white" accessibilityRole="header">
             {view.title}
           </Txt>
         </FadeSlideIn>
         {/* Where it is asked from, and since when: the project (in its sidebar colour), the chat, how long it has waited. */}
         <FadeSlideIn from={12} delay={180}>
-          <View testID="decide-where" style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, backgroundColor: colors.nightRaised, borderRadius: radius.inner, paddingHorizontal: 12, paddingVertical: 10 }}>
+          <View testID="decide-where" style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: -4 }}>
             {dot && <View accessibilityElementsHidden style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />}
             {project && (
-              <Txt variant="small" tone="white" style={{ fontWeight: "700" }}>
+              <Txt variant="small" tone="white" style={{ fontWeight: "600", fontSize: 15 }}>
                 {project}
               </Txt>
             )}
-            <Txt variant="small" tone="night" numberOfLines={1} style={{ flexShrink: 1 }}>
+            <Txt variant="small" tone="night" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15 }}>
               {chat?.title ?? asked.chat_title ?? "A chat on your Mac"}
             </Txt>
-            <Txt variant="small" tone="night" style={{ marginLeft: "auto" }}>
+            <Txt variant="small" tone="night" style={{ marginLeft: "auto", fontSize: 15 }}>
               {when === "now" ? "just now" : `${when} ago`}
             </Txt>
           </View>
