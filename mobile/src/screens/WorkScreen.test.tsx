@@ -1,10 +1,9 @@
-import { Linking, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
+import { Linking, StyleSheet } from "react-native";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import type { RemoteWork } from "../protocol/generated/RemoteWork";
 import type { RemoteWorkItem } from "../protocol/generated/RemoteWorkItem";
 import { attachSession } from "../test/fakeSession";
 import { chat, connectedWith, makeController, NOW, renderWith } from "../test/render";
-import { BAR_TEXT_SCALE, Txt } from "../ui/components";
 import { PhoneTabs } from "./PhoneTabs";
 import { resetWorkBadge, setWorkBadge } from "../workBadge";
 import { resetKnown } from "../prefsKnown";
@@ -53,19 +52,6 @@ async function open(answers: Record<string, unknown> = {}, features = ["desk", "
   await renderWith(<PhoneTabs onOpenChat={onOpenChat} onReview={jest.fn()} onOpenMac={jest.fn()} onCompose={jest.fn()} onNewChat={jest.fn()} onSupport={jest.fn()} onComposeNew={jest.fn()} />, { connection: connectedWith(features), chats: [chat({ slot: "a" })] }, controller);
   await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
   return { session, controller };
-}
-
-/** Opens the feature cards of a project. */
-async function openProject(name: string) {
-  await fireEvent.press(screen.getByRole("button", { name: new RegExp(`^${name}, `) }));
-  return within(screen.getByLabelText("Project features"));
-}
-
-/** Opens one feature through its project. */
-async function openCard(project: string, feature = "Reliability") {
-  const features = await openProject(project);
-  await fireEvent.press(features.getByRole("button", { name: new RegExp(`^${feature}, `) }));
-  return within(screen.getByLabelText(feature));
 }
 
 describe("Your work on a tablet, beside its column", () => {
@@ -135,18 +121,6 @@ describe("Your work on the phone", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Work" })).toBeTruthy());
   });
 
-  it("goes back from a project's page when its tab is tapped again, as iOS's tabs do", async () => {
-    mockTab = "work";
-    await open();
-    await waitFor(() => expect(screen.getByLabelText("Your work")).toBeTruthy());
-    await openCard("lantern");
-    expect(screen.getByRole("button", { name: "Back to features" })).toBeTruthy();
-    await fireEvent.press(screen.getByRole("tab", { name: /^Work/ }));
-    await waitFor(() => expect(screen.queryByTestId("work-page-bar")).toBeNull());
-    // Still on Work.
-    expect(screen.getByRole("tab", { name: /^Work/ }).props.accessibilityState).toMatchObject({ selected: true });
-  });
-
   it("counts every step waiting, looked at or not, when the phone is set to Always, and none when set to Never", async () => {
     setWorkBadge("always");
     await open();
@@ -178,48 +152,41 @@ describe("Your work on the phone", () => {
     expect(mockTab).toBe("chats");
   });
 
-  it("doesn't repeat the project on the rows inside it, with a chip or in their line", async () => {
-    await open();
-    const page = await openCard("lantern");
-    // The project's page is underneath and the feature is the bar's title: the line says neither.
-    expect(page.queryAllByLabelText("lantern")).toHaveLength(0);
-    expect(page.getByText(/ENG-1 Retry on 429$/)).toBeTruthy();
-    expect(page.getByRole("button", { name: /^#7 Retry fetchJson, Checks failing, ENG-1 Retry on 429$/ })).toBeTruthy();
-  });
-
   it("leaves room under the list for the tab bar floating over it", async () => {
     await open();
     const { paddingBottom } = StyleSheet.flatten(screen.getByLabelText("Your work").props.contentContainerStyle);
     expect(paddingBottom).toBeGreaterThan(40);
   });
 
-  it("is a card for each project with Linear connected, with what it holds and the one thing that needs you, and how many things need you", async () => {
+  it("is one page, as the Work board draws it: Your move, Waiting and the shipped work, with no project or feature pages", async () => {
     await open();
-    expect(screen.getByText("2 things need you.")).toBeTruthy();
-    // Your call comes before blocked: the card names that, and says one more is waiting.
-    expect(screen.getByRole("button", { name: "lantern, 2 open, Ready to merge" })).toBeTruthy();
-    expect(screen.getByText(/Merge #8 Cache settings/)).toBeTruthy();
-    expect(screen.getByText("and 1 more")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "web, 1 open · 1 shipped" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Reliability, / })).toBeNull();
-    // No filters, grouping switch or list of states over the cards.
-    expect(screen.queryByText("Group by")).toBeNull();
-    expect(screen.queryByLabelText("Where things stand")).toBeNull();
+    const move = within(screen.getByTestId("work-your-move"));
+    expect(move.getByText("Your move")).toBeTruthy();
+    expect(move.getByText("2")).toBeTruthy();
+    expect(move.getByRole("button", { name: /^#7 Retry fetchJson, Checks failing/ })).toBeTruthy();
+    expect(move.getByRole("button", { name: /^#8 Cache settings, Ready to merge/ })).toBeTruthy();
+    const waiting = within(screen.getByTestId("work-waiting"));
+    expect(waiting.getByRole("button", { name: /^ENG-5 Rate limit, Todo/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Shipped, 1" })).toBeTruthy();
+    // No pages to go into, and no line of how many need you over a list that says it.
+    expect(screen.queryByLabelText("Project features")).toBeNull();
+    expect(screen.queryByText("2 things need you.")).toBeNull();
   });
 
-  it("opens a project then its feature on Needs you, and goes back through both levels", async () => {
+  it("filters the page to one project from its chips, each with how much is open in it", async () => {
     await open();
-    const page = await openCard("lantern");
-    expect(page.getByText("2 open, 0 shipped")).toBeTruthy();
-    expect(page.getByRole("tab", { name: "Needs you, 2" }).props.accessibilityState).toMatchObject({ selected: true });
-    expect(page.getByText(/Retry fetchJson/)).toBeTruthy();
-    expect(page.getByText(/Cache settings/)).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "Back to features" }));
-    await fireEvent.press(screen.getByRole("button", { name: "Back to Work" }));
-    expect(screen.getByRole("button", { name: /^web, / })).toBeTruthy();
+    const chips = within(screen.getByLabelText("Project"));
+    expect(chips.getByRole("tab", { name: "All projects" }).props.accessibilityState).toMatchObject({ selected: true });
+    await fireEvent.press(chips.getByRole("tab", { name: "web, 1 open" }));
+    expect(screen.queryByTestId("work-your-move")).toBeNull();
+    expect(within(screen.getByTestId("work-waiting")).getByRole("button", { name: /^ENG-5 Rate limit/ })).toBeTruthy();
+    // Inside a project, its rows don't say it again.
+    expect(within(screen.getByTestId("work-waiting")).queryByText(/· web/)).toBeNull();
+    await fireEvent.press(chips.getByRole("tab", { name: "All projects" }));
+    expect(screen.getByTestId("work-your-move")).toBeTruthy();
   });
 
-  it("lists what just finished on the Mac above the cards, and a line opens its chat; the chats tab doesn't", async () => {
+  it("lists what just finished on the Mac above the sections, and a line opens its chat; the chats tab doesn't", async () => {
     const onOpenChat = jest.fn();
     const { controller } = await open({}, ["desk", "work"], onOpenChat);
     const deskNow = { desks: [{ id: "home", name: "Desk", slots: ["a"], projects: [] }], cards: [{ key: "a:t1", desk: "home", slot: "a", title: "Release 0.1.53", project: "lantern", at: NOW - 60_000, asked: "Ship it", auto: false, said: "Shipped. All green.", outcome: "done" as const }] };
@@ -231,255 +198,104 @@ describe("Your work on the phone", () => {
     expect(screen.queryByRole("header", { name: "Just finished" })).toBeNull();
   });
 
-  it("lets go of a project's page once the project is gone, and doesn't open it again by itself when it comes back", async () => {
-    const { controller } = await open();
-    await openCard("lantern");
-    const without = { ...work, items: work.items.filter((i) => i.repo !== "lantern") };
-    await act(async () => controller.sync.apply({ type: "work", work: without }));
-    await act(async () => void (await new Promise((r) => setTimeout(r, 600))));
-    expect(screen.queryByRole("button", { name: "Back to Work" })).toBeNull();
-    await act(async () => controller.sync.apply({ type: "work", work }));
-    await act(async () => void (await new Promise((r) => setTimeout(r, 600))));
-    expect(screen.queryByRole("button", { name: "Back to Work" })).toBeNull();
-    expect(screen.getByRole("button", { name: /^lantern, / })).toBeTruthy();
+  it("can be pulled to refresh, which asks the Mac to look again", async () => {
+    const { session } = await open();
+    const list = screen.getByLabelText("Your work");
+    expect(list.props.refreshControl).toBeTruthy();
+    await act(async () => list.props.refreshControl.props.onRefresh());
+    expect(session.lastOf("work_refresh")).toEqual({ op: "work_refresh" });
   });
 
-  it("puts the way back beside the bar, as a chat's is: a glass circle with a finger's worth of a target", async () => {
-    await open();
-    const page = await openCard("lantern");
-    const back = within(screen.getByTestId("work-page-bar")).getByRole("button", { name: "Back to features" });
-    expect(StyleSheet.flatten(back.props.style).minHeight).toBe(44);
-    // It is the bar's, not the page's: the page's own heading no longer carries it, so it can't scroll away.
-    expect(page.queryByRole("button", { name: "Back to features" })).toBeNull();
+  it("puts the merged work waiting for a release under Ready to ship, a line a project with its release step", async () => {
+    const ready = (key: string) => item(key, { number: key === "r1" ? 11 : 12, title: `Ready ${key}`, tone: "ready", stage: "release", word: "Ready", feature: "Reliability", fold: "ready" });
+    const release = item("rel", { title: "Release lantern", step_only: true, tone: "you", stage: "release", word: "Release", next: step("Release", { yours: true, button: "Release" }) });
+    await open({ work: { ...work, items: [...work.items, ready("r1"), ready("r2"), release] } });
+    const ship = within(screen.getByTestId("work-ready"));
+    expect(ship.getByText("2 merged in lantern")).toBeTruthy();
+    expect(ship.getByText("Waiting for a release")).toBeTruthy();
+    expect(ship.getByRole("button", { name: /^Release / })).toBeTruthy();
   });
 
-  it("lets the page's name grow its capsule at the larger text sizes, to 1.8 times and no further", async () => {
-    await open();
-    await openCard("lantern");
-    const bar = within(screen.getByTestId("work-page-bar"));
-    const name = bar.getByRole("header", { name: "Reliability" });
-    expect(name.props.maxFontSizeMultiplier).toBe(BAR_TEXT_SCALE);
-    // The capsule is at least a button tall, and has no height of its own to clip the words at.
-    const capsule = StyleSheet.flatten(name.parent!.props.style);
-    expect(capsule.minHeight).toBe(44);
-    expect(capsule.height).toBeUndefined();
-  });
-
-  it("can still be pulled to refresh when everything is in one project", async () => {
-    await open({ work: { ...work, items: work.items.filter((i) => i.feature === "Reliability") } });
-    expect(screen.getByLabelText("Your work").props.refreshControl).toBeTruthy();
-  });
-
-  it("has four tabs, each with the rows of its state, and dims one with nothing in it", async () => {
-    await open();
-    const page = await openCard("lantern");
-    for (const label of ["Moving", "To start", "Shipped"]) expect(page.getByRole("tab", { name: label })).toBeTruthy();
-    expect(StyleSheet.flatten(page.getByText("Shipped").props.style).opacity).toBe(0.5);
-    expect(StyleSheet.flatten(page.getByText("Needs you").props.style).opacity).toBe(1);
-    await fireEvent.press(page.getByRole("tab", { name: "Moving" }));
-    expect(page.getByText("Nothing here.")).toBeTruthy();
-    expect(page.queryByText(/Retry fetchJson/)).toBeNull();
-  });
-
-  it("opens a project on its first populated tab and keeps shipped work in that project", async () => {
+  it("keeps what has shipped folded at the foot, and lists it when opened", async () => {
     const clock = jest.spyOn(Date, "now").mockReturnValue(NOW);
     await open();
-    const page = await openCard("web", "Dashboard");
-    expect(page.getByRole("tab", { name: "To start" }).props.accessibilityState).toMatchObject({ selected: true });
-    expect(page.getByText(/ENG-5 Rate limit/)).toBeTruthy();
-    expect(page.queryByText(/Retry fetchJson/)).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "Back to features" }));
-    await fireEvent.press(screen.getByRole("button", { name: /^No feature, / }));
-    const shipped = within(screen.getByLabelText("No feature"));
-    expect(shipped.getByRole("tab", { name: "Shipped" }).props.accessibilityState).toMatchObject({ selected: true });
-    expect(shipped.getByText(/Old merged/)).toBeTruthy();
-    expect(shipped.getByText(/merged 2 h ago/)).toBeTruthy();
+    expect(screen.queryByText(/Old merged/)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Shipped, 1" }));
+    expect(screen.getByText(/Old merged/)).toBeTruthy();
     clock.mockRestore();
   });
 
-  it("lists every shipped item on its tab, with no fold", async () => {
-    const ready = (key: string) => item(key, { title: `Ready ${key}`, tone: "ready", stage: "release", word: "Ready", feature: "Reliability", issue: key.toUpperCase(), fold: "ready" });
-    await open({ work: { ...work, items: [...work.items, ready("r1"), ready("r2")] } });
-    const page = await openCard("lantern");
-    await fireEvent.press(page.getByRole("tab", { name: "Shipped" }));
-    expect(page.getByText(/Ready r1/)).toBeTruthy();
-    expect(page.getByText(/Ready r2/)).toBeTruthy();
-    expect(page.queryByText(/Ready · merged, waiting for a release/)).toBeNull();
-  });
-
-  it("shows each item's pipeline, and the stage it is at", async () => {
+  it("shows each item's pipeline as a track, and the stage it is at", async () => {
     await open();
-    const page = await openCard("lantern");
     // Linear is connected, so the pipeline starts at the issue: Checks is where the blocked pull request is.
-    expect(page.getByLabelText("At Checks, blocked")).toBeTruthy();
-    expect(page.getByLabelText("At Merge, your call")).toBeTruthy();
-    expect(page.getByText("Checks")).toBeTruthy();
-    expect(page.getByText("Merge")).toBeTruthy();
+    expect(screen.getByLabelText("At Checks, blocked")).toBeTruthy();
+    expect(screen.getByLabelText("At Merge, your call")).toBeTruthy();
   });
 
   it("draws a merge that goes around the required review as Bypass & merge, outlined, and says what it does", async () => {
     const bypass = item("pr10", { number: 10, title: "Unreviewed", tone: "you", stage: "review", word: "Not approved", feature: "Reliability", next: step("Bypass review and merge", { yours: true, warn: true, button: "Bypass & merge…" }) });
     await open({ work: { ...work, items: [...work.items, bypass] } });
-    const page = await openCard("lantern");
-    const button = page.getByRole("button", { name: "Bypass review and merge #10" });
+    const button = screen.getByRole("button", { name: "Bypass review and merge #10" });
     expect(button.props.accessibilityHint).toMatch(/past the required review/);
     expect(StyleSheet.flatten(button.props.style)).toMatchObject({ borderWidth: 1 });
-    // The plain merge keeps its usual look.
-    const plain = page.getByRole("button", { name: "Merge #8" });
-    expect(StyleSheet.flatten(plain.props.style).borderWidth).toBeUndefined();
-  });
-
-  it("groups by project without Linear, with a card for each", async () => {
-    await open({ work: { ...work, issues: false, items: work.items.map((i) => ({ ...i, feature: null, issue: null })) } });
-    expect(screen.getByRole("button", { name: /^lantern, 2 open/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^web, / })).toBeTruthy();
-  });
-
-  it("shows a card even for one project, and navigates back to it", async () => {
-    await open({ work: { ...work, items: work.items.filter((i) => i.repo === "lantern") } });
-    expect(screen.getByRole("button", { name: /^lantern, 2 open/ })).toBeTruthy();
-    expect(screen.queryByRole("tab", { name: "Needs you, 2" })).toBeNull();
-    const page = await openCard("lantern");
-    expect(page.getByText(/Retry fetchJson/)).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "Back to features" }));
-    await fireEvent.press(screen.getByRole("button", { name: "Back to Work" }));
-    await waitFor(() => expect(screen.queryByTestId("work-page-bar")).toBeNull());
-    expect(screen.getByRole("button", { name: /^lantern, 2 open/ })).toBeTruthy();
-  });
-
-  it("lists only the project's features, then only the selected feature's items", async () => {
-    await open({ work: { ...work, items: [
-      ...work.items,
-      item("other-feature", { title: "Another feature", feature: "Dashboard", tone: "bad", word: "Blocked" }),
-      item("other-project", { title: "Same feature elsewhere", repo: "web", feature: "Reliability", tone: "bad", word: "Blocked" }),
-    ] } });
-    const features = await openProject("lantern");
-    expect(features.getByRole("button", { name: /^Reliability, 2 open/ })).toBeTruthy();
-    expect(features.getByRole("button", { name: /^Dashboard, 1 open/ })).toBeTruthy();
-    expect(screen.queryByRole("tab", { name: /^Needs you/ })).toBeNull();
-    await fireEvent.press(features.getByRole("button", { name: /^Reliability, / }));
-    const page = within(screen.getByLabelText("Reliability"));
-    expect(page.getByText(/Retry fetchJson/)).toBeTruthy();
-    expect(page.queryByText(/Another feature/)).toBeNull();
-    expect(page.queryByText(/Same feature elsewhere/)).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "Back to features" }));
-    await fireEvent.press(screen.getByRole("button", { name: /^Dashboard, / }));
-    expect(within(screen.getByLabelText("Dashboard")).getByText(/Another feature/)).toBeTruthy();
-  });
-
-  it("returns to the project's feature cards if the open feature disappears", async () => {
-    const { controller } = await open();
-    await openCard("lantern");
-    const more = { ...work, items: [...work.items, item("other-feature", { title: "Another feature", feature: "Dashboard", tone: "bad", word: "Blocked" })] };
-    await act(async () => controller.sync.apply({ type: "work", work: more }));
-    await act(async () => controller.sync.apply({ type: "work", work: { ...more, items: more.items.filter((i) => !(i.repo === "lantern" && i.feature === "Reliability")) } }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Back to features" })).toBeNull());
-    expect(screen.getByLabelText("Project features")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^Dashboard, / })).toBeTruthy();
-  });
-
-  it("opens a project with no features straight on its tabs, as there is nothing to choose", async () => {
-    await open({ work: { ...work, issues: false, items: work.items.map((i) => ({ ...i, feature: null })) } });
-    await fireEvent.press(screen.getByRole("button", { name: /^lantern, / }));
-    expect(screen.queryByLabelText("Project features")).toBeNull();
-    expect(screen.queryByRole("button", { name: /^No feature, / })).toBeNull();
-    const page = within(screen.getByLabelText("lantern"));
-    expect(page.getByRole("tab", { name: "Needs you, 2" }).props.accessibilityState).toMatchObject({ selected: true });
-    expect(page.getByText(/Retry fetchJson/)).toBeTruthy();
-    // The bar says the project, so its rows don't.
-    expect(page.queryAllByLabelText("lantern")).toHaveLength(0);
-    await fireEvent.press(screen.getByRole("button", { name: "Back to Work" }));
-    await waitFor(() => expect(screen.queryByTestId("work-page-bar")).toBeNull());
-    expect(screen.getByRole("button", { name: /^web, / })).toBeTruthy();
-  });
-
-  it("goes to a project's tabs when the last of its features goes, and lets go of the feature", async () => {
-    const { controller } = await open();
-    await openCard("web", "Dashboard");
-    await act(async () => controller.sync.apply({ type: "work", work: { ...work, items: work.items.filter((i) => i.feature !== "Dashboard") } }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Back to features" })).toBeNull());
-    const page = within(screen.getByLabelText("web"));
-    expect(page.getByRole("tab", { name: "Shipped" }).props.accessibilityState).toMatchObject({ selected: true });
-    expect(page.getByText(/Old merged/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Back to Work" })).toBeTruthy();
+    // A plain merge is saffron, as the board's Merge is.
+    const plain = StyleSheet.flatten(screen.getByRole("button", { name: "Merge #8" }).props.style);
+    expect(plain.backgroundColor).not.toBe(StyleSheet.flatten(button.props.style).backgroundColor);
   });
 
   it("asks the Mac to do a step by its key and what it showed, sends no words, and says where it went", async () => {
     const { session } = await open({ work_step: { kind: "sent", to: "Fix the checks" } });
-    const page = await openCard("lantern");
-    await fireEvent.press(page.getByRole("button", { name: "Fix failing checks on #7" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Fix failing checks on #7" }));
     await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
     expect(session.lastOf("work_step")).toEqual({ op: "work_step", key: "pr7", sig: "checks:fail" });
     expect(session.asked.filter((r) => r.op === "send" || r.op === "new_chat")).toEqual([]);
-    expect(page.getByText("Sent to “Fix the checks”")).toBeTruthy();
-    expect(page.queryByRole("button", { name: "Fix failing checks on #7" })).toBeNull();
+    expect(screen.getByText("Sent to “Fix the checks”")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Fix failing checks on #7" })).toBeNull();
   });
 
   it("says a step that gets prepared in a chat asks before anything happens, and where a new chat was started", async () => {
     await open({ work_step: { kind: "started", to: "lantern" } });
-    const page = await openCard("lantern");
-    await fireEvent.press(page.getByRole("button", { name: "Merge #8" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Merge #8" }));
     await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
-    expect(page.getByText("Started a chat in lantern. It asks you before anything happens.")).toBeTruthy();
+    expect(screen.getByText("Started a chat in lantern. It asks you before anything happens.")).toBeTruthy();
   });
 
   it("says why when the Mac refuses a step, and lets it be asked again", async () => {
     await open({ work_step: new Error("That moved on since you looked. Look again.") });
-    const page = await openCard("lantern");
-    await fireEvent.press(page.getByRole("button", { name: "Fix failing checks on #7" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Fix failing checks on #7" }));
     await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
-    expect(page.getByText("That moved on since you looked. Look again.")).toBeTruthy();
-    expect(page.getByRole("button", { name: "Fix failing checks on #7" })).toBeTruthy();
+    expect(screen.getByText("That moved on since you looked. Look again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Fix failing checks on #7" })).toBeTruthy();
   });
 
-  it("lists every step to take in a sheet from Review, and a step is asked from it as from a page", async () => {
-    const more = ["a", "b", "c"].map((k, n) => item(`more-${k}`, { number: 20 + n, title: `More ${k}`, tone: "bad", sig: `m${n}`, next: step("Fix failing checks on") }));
-    const { session } = await open({ work: { ...work, items: [...work.items, ...more] }, work_step: { kind: "sent", to: "Fix the checks" } });
-    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
-    const all = within(screen.getByLabelText("All next steps"));
-    expect(all.getByText(/More c/)).toBeTruthy();
-    expect(all.getAllByRole("button", { name: /^(Fix failing checks on|Merge|Start) (#\d+|.+)$/ }).filter((b) => b.props.accessibilityHint !== "Opens its details")).toHaveLength(6);
-    await fireEvent.press(all.getByRole("button", { name: "Fix failing checks on #22" }));
-    await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
-    expect(session.lastOf("work_step")).toEqual({ op: "work_step", key: "more-c", sig: "m2" });
-    expect(all.getByText("Sent to “Fix the checks”")).toBeTruthy();
-  });
-
-  it("asks the Mac to look again on Refresh", async () => {
-    const { session } = await open();
-    await fireEvent.press(screen.getByRole("button", { name: "Refresh" }));
-    expect(session.lastOf("work_refresh")).toEqual({ op: "work_refresh" });
-  });
-
-  it("opens an item's details from its row, with its pages on GitHub and Linear, and never a link that isn't one of them", async () => {
+  it("opens an item's sheet from its row: its stages, and its pages on GitHub and Linear, never a link that isn't one of them", async () => {
     const open_ = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
     const evil = { ...work, items: [...work.items, item("x", { title: "Sneaky", tone: "bad", feature: "Reliability", url: "https://evil.example/https://github.com/", issue_url: "https://evil.example/", next: step() })] };
     await open({ work: evil });
-    const page = await openCard("lantern");
-    await fireEvent.press(page.getByRole("button", { name: /^#7 Retry fetchJson/ }));
+    await fireEvent.press(screen.getByRole("button", { name: /^#7 Retry fetchJson/ }));
     const details = within(screen.getByLabelText("Details"));
-    await fireEvent.press(details.getByRole("button", { name: "GitHub" }));
+    expect(details.getByRole("header", { name: "Retry fetchJson" })).toBeTruthy();
+    expect(details.getByText("Checks")).toBeTruthy();
+    await fireEvent.press(details.getByRole("button", { name: "Pull request" }));
     expect(open_).toHaveBeenCalledWith("https://github.com/aly/lantern/pull/7");
+    // Its step is the sheet's one big button.
+    expect(details.getByRole("button", { name: "Fix failing checks on #7" })).toBeTruthy();
     await fireEvent.press(details.getByRole("button", { name: "Close" }));
-    await fireEvent.press(page.getByRole("button", { name: /^Sneaky/ }));
+    await fireEvent.press(screen.getByRole("button", { name: /^Sneaky/ }));
     const sneaky = within(screen.getByLabelText("Details"));
-    expect(sneaky.queryByRole("button", { name: "GitHub" })).toBeNull();
-    expect(sneaky.queryByRole("button", { name: "Linear" })).toBeNull();
+    expect(sneaky.queryByRole("button", { name: "Pull request" })).toBeNull();
+    expect(sneaky.queryByRole("button", { name: "Linear issue" })).toBeNull();
     open_.mockRestore();
   });
 
-  it("shows a stack's rows with their place, and opens the chat on an item's branch from its details", async () => {
+  it("shows a stack's rows with their place, and opens the chat on an item's branch from its sheet", async () => {
     const onOpenChat = jest.fn();
     const stacked = { ...work, issues: false, items: [item("s1", { number: 1, title: "Base", tone: "you", stack: { id: 1, pos: 1, of: 2, on: null } }), item("s2", { number: 2, title: "Top", stack: { id: 1, pos: 2, of: 2, on: 1 }, branch: "aly/top", chat: { slot: "a", title: "Top work" } })] };
     await open({ work: stacked }, ["desk", "work"], onOpenChat);
-    // Without Linear there are no features: the project opens on its tabs.
-    await fireEvent.press(screen.getByRole("button", { name: /^lantern, / }));
-    await fireEvent.press(screen.getByRole("tab", { name: "Moving" }));
-    const page = within(screen.getByLabelText("lantern"));
-    expect(page.getByRole("button", { name: /^#2 Top, Checks running, b · stack 2 of 2 · on #1$/ })).toBeTruthy();
-    await fireEvent.press(page.getByRole("button", { name: /^#2 Top/ }));
+    await fireEvent.press(screen.getByRole("button", { name: /^#2 Top/ }));
     const details = within(screen.getByLabelText("Details"));
-    expect(details.getByText(/aly\/top · stack 2 of 2 · on #1/)).toBeTruthy();
+    expect(details.getByText("aly/top")).toBeTruthy();
+    expect(details.getByText("Stack")).toBeTruthy();
     await fireEvent.press(details.getByRole("button", { name: "Open chat" }));
     expect(onOpenChat).toHaveBeenCalledWith("a");
   });
@@ -498,6 +314,6 @@ describe("Your work on the phone", () => {
   it("says which repositories it couldn't tell the owner of, with the work it could list", async () => {
     await open({ work: { ...work, blind: ["lantern", "web"] } });
     expect(screen.getByText(/Couldn't tell which GitHub account is yours in lantern, web/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^lantern, / })).toBeTruthy();
+    expect(screen.getByTestId("work-your-move")).toBeTruthy();
   });
 });

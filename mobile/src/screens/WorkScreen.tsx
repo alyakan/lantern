@@ -1,24 +1,22 @@
 import { tabBarRoom } from "../ui/TabBar";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { useToTop } from "../ui/useToTop";
-import { BackButton } from "../ui/BackButton";
 import { Host, Image as SwiftImage } from "@expo/ui/swift-ui";
-import { Keyboard, Linking, Platform, RefreshControl, ScrollView, TextInput, View, type ViewStyle } from "react-native";
+import { Keyboard, Linking, Platform, RefreshControl, ScrollView, StyleSheet, TextInput, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { RemoteWorkItem } from "../protocol/generated/RemoteWorkItem";
 import { useController, useSyncState } from "../shell/hooks";
 import { useAccent } from "../ui/accent";
 import { finished } from "../view/desk";
 import { JustFinished } from "./JustFinished";
-import { AnimatedStack, type StackItem } from "../ui/AnimatedStack";
-import { BAR_TEXT_SCALE, ProjectTag, Txt } from "../ui/components";
+import { GroupCard, Num, ProjectTag, Txt } from "../ui/components";
+import { Chevron } from "../ui/Chevron";
 import { PressScale } from "../ui/motion";
-import { Glass } from "../ui/Glass";
 import { Sheet, SheetPill } from "../ui/Sheet";
 import { Dots } from "../ui/skeleton";
 import { Magnifier, RoundButton, SearchContents, SidebarIcon, type BarSearch } from "./SearchBar";
 import { TOP_BAR_GAP } from "../ui/TopBar";
-import { control, isSaffron, MIN_TARGET, radius, space, useColors, type Palette } from "../ui/theme";
+import { fonts, isSaffron, MIN_TARGET, radius, space, useColors, type Palette } from "../ui/theme";
 import { askOf, BUCKETS, bucketOf, featureFor, groupItems, lineUnder, linksOf, metaUnder, nextSteps, openBucket, pathOf, projectColors, stackWord, standing, toneOf, TONE_WORD, workGroups, type Bucket, type Tone, type WorkGroup } from "../view/work";
 
 export interface WorkProps {
@@ -83,9 +81,9 @@ function Path({ item, issues, named = false, tone }: { item: RemoteWorkItem; iss
   const ring = tone ?? hueOf(item, colors);
   const nodes = pathOf(item, issues);
   const at = nodes.find((n) => n.state === "now") ?? nodes[nodes.length - 1];
-  const ahead = colors.isDark ? colors.shapeStrong : colors.rule;
+  const ahead = colors.isDark ? TRACK_AHEAD : colors.rule;
   return (
-    <View accessible accessibilityLabel={`At ${at.label}, ${TONE_WORD[toneOf(item)]}`} style={{ flexDirection: "row", alignItems: "center", marginTop: 8, marginRight: 6, gap: named ? 10 : 0 }}>
+    <View accessible accessibilityLabel={`At ${at.label}, ${TONE_WORD[toneOf(item)]}`} style={{ flexDirection: "row", alignItems: "center", gap: named ? 10 : 0 }}>
       <View style={{ flexDirection: "row", alignItems: "center", flex: 1, gap: 3 }}>
         {nodes.map((n) => (
           <View key={n.stage} style={{ flex: 1, height: 4, borderRadius: 2, ...(n.state === "skip" ? { borderWidth: 1, borderColor: ahead } : { backgroundColor: n.state === "past" ? colors.done : n.state === "now" ? ring : ahead }) }} />
@@ -96,6 +94,37 @@ function Path({ item, issues, named = false, tone }: { item: RemoteWorkItem; iss
           {at.label}
         </Txt>
       )}
+    </View>
+  );
+}
+
+/** A fact's words on an item's sheet, as the board sets them. */
+const FACT = { fontSize: 15, lineHeight: 20 };
+
+/** The stages still ahead on a track, on the night (the board's #39393d). */
+const TRACK_AHEAD = "#39393d";
+
+/** An item's sheet's track: taller bars, each stage named under its bar, the one it is at in its colour. */
+function Stages({ item, issues }: { item: RemoteWorkItem; issues: boolean }) {
+  const colors = useColors();
+  const hue = hueOf(item, colors);
+  const nodes = pathOf(item, issues);
+  const at = nodes.find((n) => n.state === "now") ?? nodes[nodes.length - 1];
+  const ahead = colors.isDark ? TRACK_AHEAD : colors.rule;
+  return (
+    <View accessible accessibilityLabel={`At ${at.label}, ${TONE_WORD[toneOf(item)]}`} style={{ gap: 6 }}>
+      <View style={{ flexDirection: "row", gap: 3 }}>
+        {nodes.map((n) => (
+          <View key={n.stage} style={{ flex: 1, height: 6, borderRadius: 3, ...(n.state === "skip" ? { borderWidth: 1, borderColor: ahead } : { backgroundColor: n.state === "past" ? colors.done : n.state === "now" ? hue : ahead }) }} />
+        ))}
+      </View>
+      <View style={{ flexDirection: "row", gap: 3 }}>
+        {nodes.map((n) => (
+          <Txt key={n.stage} variant="tiny" numberOfLines={1} style={{ flex: 1, textAlign: "center", fontSize: 11, lineHeight: 13, color: n.state === "past" ? colors.go : n.state === "now" ? hue : colors.ink2, fontWeight: n.state === "now" ? "700" : "400" }}>
+            {n.label}
+          </Txt>
+        ))}
+      </View>
     </View>
   );
 }
@@ -135,8 +164,8 @@ function Item({ item, meta, lead, onOpen, children }: { item: RemoteWorkItem; me
 const Action = ({ label, hint, onPress }: { label: string; hint: string; onPress: () => void }) => {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.95} style={{ minHeight: MIN_TARGET, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: colors.isDark ? colors.raised : "transparent", borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, alignItems: "center", justifyContent: "center" }}>
-      <Txt variant="small" style={{ fontWeight: "600" }}>
+    <PressScale accessibilityRole="button" accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.95} style={{ flex: 1, minHeight: MIN_TARGET, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : colors.wash, alignItems: "center", justifyContent: "center" }}>
+      <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
         {label}
       </Txt>
     </PressScale>
@@ -176,19 +205,6 @@ function RefreshGlyph() {
   );
 }
 
-/** The feature's pieces as dots, one each (shipped work has none): colour only on what needs you, a ring for what isn't started. */
-function Pieces({ items }: { items: RemoteWorkItem[] }) {
-  const colors = useColors();
-  return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", flexWrap: "wrap", gap: 7, alignItems: "center" }}>
-      {items.map((i) => {
-        const b = bucketOf(i);
-        return <View key={i.key} style={b === "start" ? { width: 9, height: 9, borderRadius: 5, borderWidth: 1.5, borderColor: colors.ink3 } : { width: 9, height: 9, borderRadius: 5, backgroundColor: b === "attn" ? hueOf(i, colors) : colors.ink3, opacity: b === "attn" ? 1 : 0.55 }} />;
-      })}
-    </View>
-  );
-}
-
 /** Where the user's work stands, and what to do next: the Mac works it out, this shows it, and a step is asked of the Mac. */
 export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, onShowChats, toTop }: WorkProps) {
   const lister = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -203,18 +219,11 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
   const done = desk ? desk.desks.flatMap((d) => finished(desk, d.id, [])).filter((c) => !single || c.project === single.name).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)) : [];
   const justFinished = done.length > 0 && onOpenChat ? <JustFinished list={done} onOpen={onOpenChat} /> : null;
   const colorOf = projectColors(chats);
-  // The project whose page is open on a phone. The tablet selects features through its column.
-  const [page, setPage] = useState<string | null>(null);
-  const [feature, setFeature] = useState<string | null>(null);
-  const back = () => {
-    if (feature !== null) setFeature(null);
-    else setPage(null);
-  };
-  useToTop(toTop, () => {
-    setFeature(null);
-    if (page !== null) setPage(null);
-    else lister.current?.scrollTo({ y: 0, animated: true });
-  });
+  // The phone's one page (Saffron & Ink): the project its chips show, or every project.
+  const [only, setOnly] = useState<string | null>(null);
+  // Shipped work is folded into one line until it is opened.
+  const [showShipped, setShowShipped] = useState(false);
+  useToTop(toTop, () => lister.current?.scrollTo({ y: 0, animated: true }));
   const [tab, setTab] = useState<Bucket | null>(null);
   const [nextOpen, setNextOpen] = useState(false);
   // The item whose details are open, by key: they follow it as it moves on, and close if it goes.
@@ -263,25 +272,16 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
   const listed = standing(items);
   const groups = beside ? workGroups(items, issues) : groupItems(listed, "project");
   const needing = listed.filter((i) => bucketOf(i) === "attn").length;
-  // Even a single project opens from a card, keeping the way into and out of its work consistent.
-  const open: WorkGroup | undefined = page !== null ? groups.find((g) => g.key === page) : undefined;
-  const features = open ? groupItems(open.items, "feature") : [];
-  // A project whose work is all in no feature (always so without Linear) has nothing to choose: it opens on its tabs and rows.
-  const direct = features.length === 1 && features[0].plain;
-  const openFeature = feature !== null && !direct ? features.find((g) => g.key === feature) : undefined;
+  // A chip's project that is gone lets go, so the page shows everything again.
   useEffect(() => {
-    if (feature !== null && !features.some((g) => g.key === feature)) setFeature(null);
-  }, [page, feature, features.map((g) => g.key).join("\n")]);
+    if (only !== null && !listed.some((i) => i.repo === only)) setOnly(null);
+  }, [only, listed.map((i) => i.repo).join("\n")]);
   // A tablet's page: the feature its column picked, or the one that needs you (the column highlights the same one).
   const shownFeature = beside ? featureFor(groups, beside.feature) : undefined;
   // Another feature opens on its own first tab, not on the tab the last one was left on.
   useEffect(() => {
     if (beside) setTab(null);
   }, [shownFeature?.key]);
-  // Let go of a project that disappears, so its page cannot reopen by itself if the project returns.
-  useEffect(() => {
-    if (page !== null && !groups.some((g) => g.key === page)) setPage(null);
-  }, [page, groups.map((g) => g.key).join("\n")]);
 
   const refresh = () => {
     setRefreshing(true);
@@ -361,59 +361,6 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
       </Item>
     </View>
   );
-
-  /** A project or feature card: its pieces and the one thing that needs you. */
-  const groupCard = (g: WorkGroup, onOpen: () => void, hint: string) => {
-    const live = g.items.filter((i) => bucketOf(i) !== "shipped");
-    const shipped = g.items.length - live.length;
-    const ask = askOf(g.items);
-    const top = ask[0];
-    const sum = [live.length > 0 && `${live.length} open`, shipped > 0 && `${shipped} shipped`].filter(Boolean).join(" · ");
-    return (
-      <PressScale
-        key={g.key}
-        accessibilityRole="button"
-        accessibilityLabel={`${g.label}, ${sum || "nothing open"}${top ? `, ${top.word}` : ""}`}
-        accessibilityHint={hint}
-        onPress={onOpen}
-        scaleTo={0.985}
-        style={{ backgroundColor: colors.card, borderRadius: radius.card, borderWidth: 1, borderColor: colors.rule, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 16, gap: 12 }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-          <Txt variant="heading" style={{ flexShrink: 1 }}>
-            {g.label}
-          </Txt>
-          <Txt variant="small" tone="ink3">
-            {sum}
-          </Txt>
-          <Txt variant="body" tone="ink3" style={{ marginLeft: "auto" }}>
-            ›
-          </Txt>
-        </View>
-        {live.length > 0 && <Pieces items={live} />}
-        {top ? (
-          <Txt variant="small" tone="ink2">
-            <Txt variant="small" style={{ color: hueOf(top, colors), fontWeight: "700" }}>
-              {top.next?.warn ? "Bypasses review" : top.word}
-            </Txt>
-            {"  "}
-            {top.next ? `${top.next.what} ` : ""}
-            {top.number !== null ? `#${top.number} ` : ""}
-            {top.title}
-          </Txt>
-        ) : (
-          <Txt variant="small" tone="ink3">
-            Nothing needs you.
-          </Txt>
-        )}
-        {ask.length > 1 && (
-          <Txt variant="small" tone="ink3">
-            and {ask.length - 1} more
-          </Txt>
-        )}
-      </PressScale>
-    );
-  };
 
   /** The tabs of a feature: what needs you (with how many), what is moving, what isn't started, and what shipped. One with nothing in it is dimmed, not gone, so the row never moves. */
   const tabs = (g: WorkGroup, on: Bucket) => (
@@ -526,122 +473,206 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
       </Txt>
     ) : null;
 
-  /** The Work screen: how many things need you, and a card for each project. */
-  // A refresh says it is going where its link was (the list's own pull spinner is hidden; a tap on the link showed nothing).
-  const refreshLink = refreshing ? (
-    <View accessible accessibilityRole="progressbar" accessibilityLabel="Refreshing" style={{ minHeight: 22, justifyContent: "center" }}>
-      <Dots />
-    </View>
-  ) : (
-    <Link label="Refresh" onPress={refresh} />
-  );
-  const overview = (
-    <View style={{ gap: 18 }}>
-      <View style={{ gap: 4 }}>
-        <Txt variant="title" accessibilityRole="header">
-          Work
+  /** A section's count: saffron for your move, green for ready to ship, quiet for the rest. */
+  const inView = only ? listed.filter((i) => i.repo === only) : listed;
+  const yourMove = askOf(inView);
+  const waiting = inView.filter((i) => bucketOf(i) === "moving" || bucketOf(i) === "start");
+  const shippedItems = inView.filter((i) => bucketOf(i) === "shipped");
+  const ready = shippedItems.filter((i) => i.fold === "ready" || toneOf(i) === "ready");
+  const doneItems = shippedItems.filter((i) => !ready.includes(i));
+  const readyRepos = [...new Set(ready.map((i) => i.repo))];
+
+  /** A step's button, at the right of its row (or the foot of its sheet, `big`): saffron when it is yours, raised when a chat does it, amber-outlined when it goes around a rule. */
+  const stepButton = (item: RemoteWorkItem, big = false) => {
+    if (!item.next) return null;
+    const out = outcomes[item.key];
+    if (out && out.sig === item.sig && !out.bad) return null;
+    const hue = hueOf(item, colors);
+    const look = item.next.warn ? { backgroundColor: `${hue}22`, borderWidth: 1, borderColor: hue } : item.next.yours || big ? { backgroundColor: colors.hi, borderWidth: 1, borderColor: "#ffffff59" } : { backgroundColor: colors.isDark ? "#7676803d" : colors.wash };
+    return (
+      <PressScale
+        accessibilityRole="button"
+        accessibilityLabel={`${item.next.what} ${item.number !== null ? `#${item.number}` : item.title}`}
+        accessibilityHint={item.next.warn ? "Asks a chat to merge it past the required review; it asks you before anything happens" : item.next.yours ? "Asks a chat to get it ready; it asks you before anything happens" : "Sends this to a chat on your Mac"}
+        accessibilityState={{ disabled: busy === item.key }}
+        disabled={busy === item.key}
+        onPress={() => run(item)}
+        haptic="select"
+        scaleTo={0.95}
+        style={{ alignSelf: big ? "stretch" : "center", minHeight: big ? 52 : 36, paddingHorizontal: big ? 16 : 14, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", opacity: busy === item.key ? 0.5 : 1, ...look }}
+      >
+        <Txt variant={big ? "body" : "small"} tone={item.next.warn ? undefined : item.next.yours || big ? "on-hi" : "ink"} style={{ fontWeight: "600", ...(big ? {} : { fontSize: 15, lineHeight: 20 }), ...(item.next.warn ? { color: hue } : {}) }}>
+          {busy === item.key ? "Asking your Mac…" : big ? item.next.button.replace(/…$/, "") : item.next.button}
         </Txt>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
-          <Txt variant="body" tone="ink2" style={{ flexShrink: 1 }}>
+      </PressScale>
+    );
+  };
+  /** What became of a step asked for, under its row. */
+  const outcomeLine = (item: RemoteWorkItem) => {
+    const out = outcomes[item.key];
+    return out && out.sig === item.sig ? (
+      <Txt variant="small" tone={out.bad ? "stop" : "go"} accessibilityLiveRegion="polite">
+        {out.text}
+      </Txt>
+    ) : null;
+  };
+
+  /** One piece of work on the phone's page: its name, its state and where it is, its track, and its step at the right. */
+  const workRow = (i: RemoteWorkItem, withStep: boolean) => {
+    const attn = bucketOf(i) === "attn";
+    const hue = hueOf(i, colors);
+    const where = [only === i.repo ? null : i.repo, i.number !== null ? `#${i.number}` : null].filter(Boolean).join(" ");
+    const rest = lineUnder(i, now, i.repo, true);
+    const said = [where, rest].filter(Boolean).join(" · ");
+    return (
+      <View key={i.key} style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <PressScale accessibilityRole="button" accessibilityLabel={`${i.number !== null ? `#${i.number} ` : ""}${i.title}, ${i.word}${said ? `, ${said}` : ""}`} accessibilityHint="Opens its details" onPress={() => setDetail(i.key)} scaleTo={0.99} style={{ flex: 1, gap: 6 }}>
+            <View>
+              <Txt variant="body" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
+                {i.title}
+              </Txt>
+              <Txt variant="small" tone="ink2" numberOfLines={2} style={{ fontSize: 15, lineHeight: 20 }}>
+                <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, color: attn ? hue : colors.ink2, fontWeight: attn ? "600" : "400" }}>
+                  {i.word}
+                </Txt>
+                {said ? ` · ${said}` : ""}
+              </Txt>
+            </View>
+            {bucketOf(i) !== "shipped" && <Path item={i} issues={issues} tone={attn ? hue : undefined} />}
+          </PressScale>
+          {withStep && stepButton(i)}
+        </View>
+        {outcomeLine(i)}
+      </View>
+    );
+  };
+
+  /** The projects as chips over the page: All, then each with how much is open in it. */
+  const chips =
+    groups.length > 1 ? (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" accessibilityLabel="Project" contentContainerStyle={{ gap: 8 }} style={{ flexGrow: 0, marginHorizontal: -space.lg }} contentInset={{ left: space.lg, right: space.lg }} contentOffset={{ x: -space.lg, y: 0 }}>
+        {[{ key: null as string | null, label: "All", n: 0 }, ...groups.map((g) => ({ key: g.key as string | null, label: g.label, n: g.items.filter((i) => bucketOf(i) !== "shipped").length }))].map((c) => {
+          const on = c.key === only;
+          return (
+            <PressScale key={c.key ?? "all"} accessibilityRole="tab" accessibilityLabel={c.key === null ? "All projects" : `${c.label}, ${c.n} open`} accessibilityState={{ selected: on }} onPress={() => setOnly(c.key)} haptic="select" scaleTo={0.95} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? (colors.isDark ? "#3a2e05" : colors.hiSoft) : colors.card }}>
+              <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: on ? "600" : "400", color: on ? (colors.isDark ? colors.hi : colors.ink) : colors.ink }}>
+                {c.label}
+              </Txt>
+              {c.key !== null && (
+                <Num size={15} color={colors.ink2}>
+                  {c.n}
+                </Num>
+              )}
+            </PressScale>
+          );
+        })}
+      </ScrollView>
+    ) : null;
+
+  // The board's head is the name alone: a pull refreshes (dots beside the name while it does), and the line of where things stand
+  // is said only when there is nothing to list under it.
+  const overview = (
+    <View style={{ gap: 14 }}>
+      <View style={{ gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <Txt variant="headline" accessibilityRole="header">
+            Work
+          </Txt>
+          {refreshing && (
+            <View accessible accessibilityRole="progressbar" accessibilityLabel="Refreshing">
+              <Dots />
+            </View>
+          )}
+        </View>
+        {(!looked || items.length === 0) && (
+          <Txt variant="body" tone="ink2">
             {standsLine}
           </Txt>
-          {next.length > 0 && <Link label="Review" hint="Lists every step to take" onPress={() => setNextOpen(true)} />}
-          <View style={{ marginLeft: "auto" }}>{refreshLink}</View>
-        </View>
+        )}
         {blindNote}
       </View>
+      {chips}
       {justFinished}
-      {groups.length > 0 && <View style={{ gap: 14 }}>{groups.map((g) => groupCard(g, () => {
-        setPage(g.key);
-        setFeature(null);
-        setTab(null);
-      }, "Opens its features"))}</View>}
-    </View>
-  );
-
-  /** A pushed page's bar: feature pages return to the project, project pages return to Work. */
-  const pageBar = (g: WorkGroup, featurePage = false) => (
-    <View testID="work-page-bar" style={{ backgroundColor: colors.paper, paddingTop: insets.top + TOP_BAR_GAP, paddingBottom: 10 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: space.lg }}>
-        <BackButton label={featurePage ? "Back to features" : "Back to Work"} hint={featurePage ? "Goes back to this project's features" : "Goes back to every project"} onPress={back} />
-        <View style={{ flex: 1 }}>
-          <Glass style={{ minHeight: control, borderRadius: control / 2, paddingHorizontal: 18, paddingVertical: 2, justifyContent: "center" }}>
-            <Txt variant="heading" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} accessibilityRole="header">
-              {g.label}
+      {yourMove.length > 0 && (
+        <GroupCard title="Your move" count={yourMove.length} countColor={colors.hi} inset={16} testID="work-your-move">
+          {yourMove.map((i) => workRow(i, true))}
+        </GroupCard>
+      )}
+      {waiting.length > 0 && (
+        <GroupCard title="Waiting" count={waiting.length} inset={16} testID="work-waiting">
+          {waiting.map((i) => workRow(i, !!i.next))}
+        </GroupCard>
+      )}
+      {readyRepos.length > 0 && (
+        <GroupCard title="Ready to ship" count={ready.length} countColor={colors.go} inset={16} testID="work-ready">
+          {readyRepos.map((repo) => {
+            const these = ready.filter((i) => i.repo === repo);
+            // The release is a step of its own (no row): its button sits on the project's line.
+            const release = items.find((i) => i.step_only && i.repo === repo && i.next);
+            return (
+              <View key={repo} style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                  <View accessible accessibilityLabel={`${these.length} merged in ${repo}, waiting for a release: ${these.map((i) => i.title).join(", ")}`} style={{ flex: 1 }}>
+                    <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
+                      {these.length} merged in {repo}
+                    </Txt>
+                    <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20 }}>
+                      Waiting for a release
+                    </Txt>
+                  </View>
+                  {release && stepButton(release)}
+                </View>
+                {release && outcomeLine(release)}
+              </View>
+            );
+          })}
+        </GroupCard>
+      )}
+      {doneItems.length > 0 && (
+        <View style={{ gap: 8 }}>
+          <PressScale accessibilityRole="button" accessibilityLabel={`Shipped, ${doneItems.length}`} accessibilityState={{ expanded: showShipped }} onPress={() => setShowShipped((o) => !o)} haptic="select" scaleTo={0.98} style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+            <Txt variant="heading" tone="ink2">
+              Shipped
             </Txt>
-          </Glass>
+            <Num size={22} color={colors.ink3}>
+              {doneItems.length}
+            </Num>
+            <View style={{ marginLeft: "auto", alignSelf: "center" }}>
+              <Chevron open={showShipped} color={colors.ink3} />
+            </View>
+          </PressScale>
+          {showShipped && <GroupCard inset={16}>{doneItems.map((i) => workRow(i, false))}</GroupCard>}
         </View>
-      </View>
+      )}
     </View>
   );
 
   /** The room a screen's list keeps round it. */
   const margins: ViewStyle = { paddingHorizontal: wide ? space.xl : space.lg, paddingBottom: tabbed ? tabBarRoom(insets.bottom) : insets.bottom + 40, gap: 14, ...(wide ? { width: "100%", maxWidth: COLUMN_MAX, alignSelf: "center" } : {}) };
 
-  // Projects, then a project's features, then a feature's items; each level stays underneath for back navigation.
-  const listScreen: StackItem = {
-    key: "work:list",
-    kind: "push",
-    element: (
-      <View style={{ flex: 1, backgroundColor: colors.paper }}>
-        <ScrollView
-          ref={lister}
-          accessibilityLabel="Your work"
-          style={{ flex: 1 }}
-          contentContainerStyle={{ ...margins, paddingTop: insets.top + 16 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="transparent" colors={["transparent"]} progressBackgroundColor="transparent" />}
-        >
-          {work === null ? (
-            <View accessibilityLabel="Loading your work" accessible style={{ alignItems: "center", paddingVertical: 40 }}>
-              <Dots />
-            </View>
-          ) : (
-            overview
-          )}
-        </ScrollView>
-        {/* The headline is the list's own, with no bar over it. The status bar's strip is paper, so words don't run under the clock. */}
-        <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height: insets.top, backgroundColor: colors.paper }} />
-      </View>
-    ),
-  };
-  const screens: StackItem[] = [listScreen];
-  if (open) {
-    screens.push({
-      key: JSON.stringify(["work", open.key]),
-      kind: "push",
-      element: (
-        <View style={{ flex: 1, backgroundColor: colors.paper }}>
-          {pageBar(open)}
-          {direct ? (
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ ...margins, paddingTop: 12 }}>
-              {groupPage(open)}
-            </ScrollView>
-          ) : (
-            <ScrollView accessibilityLabel="Project features" style={{ flex: 1 }} contentContainerStyle={{ ...margins, paddingTop: 12 }}>
-              {features.map((g) => groupCard(g, () => {
-                setFeature(g.key);
-                setTab(null);
-              }, "Opens its work items"))}
-            </ScrollView>
-          )}
-        </View>
-      ),
-    });
-    if (openFeature) {
-      screens.push({
-        key: JSON.stringify(["work", open.key, openFeature.key]),
-        kind: "push",
-        element: (
-          <View style={{ flex: 1, backgroundColor: colors.paper }}>
-            {pageBar(openFeature, true)}
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ ...margins, paddingTop: 12 }}>
-              {groupPage(openFeature, undefined, open.label)}
-            </ScrollView>
+  // One page: its headline is the list's own, with no bar over it.
+  const phonePage = (
+    <View style={{ flex: 1, backgroundColor: colors.paper }}>
+      <ScrollView
+        ref={lister}
+        accessibilityLabel="Your work"
+        style={{ flex: 1 }}
+        contentContainerStyle={{ ...margins, paddingTop: insets.top + 4 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="transparent" colors={["transparent"]} progressBackgroundColor="transparent" />}
+      >
+        {work === null ? (
+          <View accessibilityLabel="Loading your work" accessible style={{ alignItems: "center", paddingVertical: 40 }}>
+            <Dots />
           </View>
-        ),
-      });
-    }
-  }
+        ) : (
+          overview
+        )}
+      </ScrollView>
+      {/* The status bar's strip is paper, so words don't run under the clock. */}
+      <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height: insets.top, backgroundColor: colors.paper }} />
+    </View>
+  );
 
   /**
    * A tablet's page, beside the features in its column. Its header is words and round buttons, with no capsule round them: the
@@ -728,68 +759,95 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
   const metaOfShown = shown ? metaUnder(shown, now, null) : "";
   return (
     <View style={{ flex: 1, backgroundColor: colors.paper }}>
-      {beside ? besidePage : <AnimatedStack items={screens} onBack={back} />}
+      {beside ? besidePage : phonePage}
       {shown && (
         <Sheet onClose={() => setDetail(null)}>
           {(close, scroll) => {
             const { github, linear } = linksOf(shown);
-            const facts = [shown.repo, shown.branch, shown.stack ? stackWord(shown.stack) : null].filter(Boolean).join(" · ");
             const openUrl = (url: string) => void Linking.openURL(url).catch(() => {});
             return (
-              <ScrollView ref={scroll} accessibilityLabel="Details" contentContainerStyle={{ padding: space.xl, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 12 }}>
+              <ScrollView ref={scroll} accessibilityLabel="Details" contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 16 }}>
+                {/* Its state in its colour, its name big, and where it is; Close at the right. */}
                 <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
-                  <Txt variant="heading" style={{ flex: 1 }}>
-                    {shown.number !== null ? `#${shown.number} ` : ""}
-                    {shown.title}
-                  </Txt>
-                  <SheetPill label="Close" onPress={close} />
-                </View>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                  <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: `${hueOf(shown, colors)}22` }}>
-                    <Txt variant="small" style={{ color: hueOf(shown, colors), fontWeight: "700" }}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Txt variant="eyebrow" style={{ color: hueOf(shown, colors) }}>
                       {shown.word}
                     </Txt>
-                  </View>
-                  {!!facts && (
-                    <Txt variant="small" tone="ink3" style={{ flexShrink: 1 }}>
-                      {facts}
+                    <Txt variant="heading" accessibilityRole="header">
+                      {shown.title}
                     </Txt>
-                  )}
+                    <Txt variant="small" tone="ink2">
+                      {[shown.repo, shown.number !== null ? `#${shown.number}` : null, shown.issue].filter(Boolean).join(" · ")}
+                    </Txt>
+                  </View>
+                  <SheetPill label="Close" onPress={close} />
                 </View>
-                <Path item={shown} issues={issues} named />
-                {(shown.issue || shown.feature) && (
-                  <Txt variant="small" tone="ink2">
-                    {[shown.issue, shown.feature && `in ${shown.feature}`].filter(Boolean).join(" ")}
-                  </Txt>
-                )}
-                {!!metaOfShown && (
-                  <Txt variant="small" tone="ink3">
-                    {metaOfShown}
-                  </Txt>
-                )}
-                {shown.next && (
-                  <View style={{ borderWidth: 1, borderColor: colors.rule, borderRadius: radius.card, paddingVertical: 10, paddingRight: 14 }}>
-                    <Txt variant="small" style={{ fontWeight: "600", paddingLeft: 16 }}>
-                      {shown.next.what}…
-                    </Txt>
-                    {step(shown)}
-                  </View>
-                )}
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Stages item={shown} issues={issues} />
+                {/* Its facts as rows: branch, stack, feature, its chat (which opens), and the Mac's line. */}
+                <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, overflow: "hidden" }}>
+                  {[
+                    shown.branch ? { k: "Branch", v: shown.branch, mono: true } : null,
+                    shown.stack ? { k: "Stack", v: stackWord(shown.stack) } : null,
+                    shown.feature ? { k: "Feature", v: shown.feature } : null,
+                    metaOfShown ? { k: "Now", v: metaOfShown } : null,
+                  ]
+                    .filter((f): f is { k: string; v: string; mono?: boolean } => f !== null)
+                    .map((f, n) => (
+                      <View key={f.k}>
+                        {n > 0 && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: 14 }} />}
+                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 12 }}>
+                          <Txt variant="small" tone="ink2" style={FACT}>
+                            {f.k}
+                          </Txt>
+                          <Txt variant="small" style={[FACT, { flexShrink: 1, textAlign: "right" }, f.mono ? { fontFamily: fonts.mono, fontSize: 13 } : null]}>
+                            {f.v}
+                          </Txt>
+                        </View>
+                      </View>
+                    ))}
                   {onOpenChat && shown.chat && (
-                    <Action
-                      label="Open chat"
-                      hint={`Opens “${shown.chat.title}”, the chat on its branch`}
+                    <PressScale
+                      accessibilityRole="button"
+                      accessibilityLabel="Open chat"
+                      accessibilityHint={`Opens “${shown.chat.title}”, the chat on its branch`}
                       onPress={() => {
                         const slot = shown.chat!.slot;
                         close();
                         onOpenChat(slot);
                       }}
-                    />
+                    >
+                      {(shown.branch || shown.stack || shown.feature || metaOfShown) && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: 14 }} />}
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 12 }}>
+                        <Txt variant="small" tone="ink2" style={FACT}>
+                          Chat
+                        </Txt>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}>
+                          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.working }} />
+                          <Txt variant="small" numberOfLines={1} style={[FACT, { flexShrink: 1 }]}>
+                            {shown.chat.title}
+                          </Txt>
+                          <Chevron open={false} color={colors.ink3} />
+                        </View>
+                      </View>
+                    </PressScale>
                   )}
-                  {github && <Action label="GitHub" hint="Opens the pull request" onPress={() => openUrl(github)} />}
-                  {linear && <Action label="Linear" hint="Opens the issue" onPress={() => openUrl(linear)} />}
                 </View>
+                {(github || linear) && (
+                  <View style={{ flexDirection: "row", gap: 10 }}>
+                    {github && <Action label="Pull request" hint="Opens the pull request on GitHub" onPress={() => openUrl(github)} />}
+                    {linear && <Action label="Linear issue" hint="Opens the issue on Linear" onPress={() => openUrl(linear)} />}
+                  </View>
+                )}
+                {/* Its next step, at the foot: what it sends, and the one big button. */}
+                {shown.next && (
+                  <View style={{ gap: 8, marginTop: 6 }}>
+                    <Txt variant="small" tone="ink2" style={{ textAlign: "center", fontSize: 13, lineHeight: 18 }}>
+                      {shown.next.yours ? `${shown.next.what}: a chat gets it ready and asks you first` : `Sends “${shown.next.what.toLowerCase()}” to its chat on the Mac`}
+                    </Txt>
+                    {outcomeLine(shown)}
+                    {stepButton(shown, true)}
+                  </View>
+                )}
               </ScrollView>
             );
           }}
