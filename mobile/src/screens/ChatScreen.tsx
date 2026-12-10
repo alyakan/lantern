@@ -36,7 +36,7 @@ import { keepOffset, keepPage, placeOf } from "../view/stepPlace";
 import { changedFiles } from "../view/changes";
 import { ChangesPane } from "./ChangesPane";
 import { ArtifactsPane } from "./ArtifactsPane";
-import { ChangesIcon, PanelMenu, usePanelCan, type Panel } from "./PanelMenu";
+import { ChangesIcon, PanelMenu, SheetHead, usePanelCan, type Panel } from "./PanelMenu";
 import { PullsPane } from "./PullsPane";
 import { DashboardsPane } from "./DashboardsPane";
 import { keepPanel, panelOf } from "../view/panelChoice";
@@ -1137,15 +1137,15 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
       )}
       <PageSheet visible={changesOpen} onClose={() => setChangesOpen(false)}>
         {panel === "artifacts" && canArtifacts ? (
-          <ArtifactsPane slot={slot} inSheet hideLabel="Close" title={<PanelMenu value="artifacts" artifacts todos={canTodos} onPick={setPanel} />} onHide={() => setChangesOpen(false)} />
+          <ArtifactsPane slot={slot} inSheet hideLabel="Close" head={<SheetHead over={chat?.title || "This chat"} menu={<PanelMenu value="artifacts" artifacts todos={canTodos} onPick={setPanel} />} onClose={() => setChangesOpen(false)} />} onHide={() => setChangesOpen(false)} />
         ) : panel === "todos" && canTodos ? (
-          <TodosPane projectName={chat?.project ?? null} inSheet hideLabel="Close" title={<PanelMenu value="todos" artifacts={canArtifacts} todos onPick={setPanel} />} onHide={() => setChangesOpen(false)} />
+          <TodosPane projectName={chat?.project ?? null} inSheet hideLabel="Close" head={<SheetHead over={chat?.title || "This chat"} menu={<PanelMenu value="todos" artifacts={canArtifacts} todos onPick={setPanel} />} onClose={() => setChangesOpen(false)} />} onHide={() => setChangesOpen(false)} />
         ) : panel === "pulls" && panelCan("pulls") ? (
-          <PullsPane slot={slot} inSheet hideLabel="Close" title={<PanelMenu value="pulls" artifacts={canArtifacts} todos={canTodos} onPick={setPanel} />} onHide={() => setChangesOpen(false)} />
+          <PullsPane slot={slot} inSheet hideLabel="Close" head={<SheetHead over={chat?.title || "This chat"} menu={<PanelMenu value="pulls" artifacts={canArtifacts} todos={canTodos} onPick={setPanel} />} onClose={() => setChangesOpen(false)} />} onHide={() => setChangesOpen(false)} />
         ) : panel === "dashboards" && panelCan("dashboards") ? (
-          <DashboardsPane slot={slot} inSheet hideLabel="Close" title={<PanelMenu value="dashboards" artifacts={canArtifacts} todos={canTodos} onPick={setPanel} />} onHide={() => setChangesOpen(false)} />
+          <DashboardsPane slot={slot} inSheet hideLabel="Close" head={<SheetHead over={chat?.title || "This chat"} menu={<PanelMenu value="dashboards" artifacts={canArtifacts} todos={canTodos} onPick={setPanel} />} onClose={() => setChangesOpen(false)} />} onHide={() => setChangesOpen(false)} />
         ) : (
-          <ChangesPane slot={slot} inSheet hideLabel="Close" title={<PanelMenu value="changes" artifacts={canArtifacts} todos={canTodos} onPick={setPanel} />} onHide={() => setChangesOpen(false)} />
+          <ChangesPane slot={slot} inSheet hideLabel="Close" head={<SheetHead over={chat?.title || "This chat"} menu={<PanelMenu value="changes" artifacts={canArtifacts} todos={canTodos} onPick={setPanel} />} onClose={() => setChangesOpen(false)} />} onHide={() => setChangesOpen(false)} />
         )}
       </PageSheet>
       {(() => {

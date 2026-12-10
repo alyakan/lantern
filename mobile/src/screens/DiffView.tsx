@@ -10,8 +10,8 @@ import { parseInline, type Span } from "../view/markdown";
 /** A token's colour in a diff: the chat's, but strings are not green (an added line already is), so none of them sinks into its row. */
 const codeColour = (kind: TokenKind, colors: Palette) => (kind === "string" ? (colors.isDark ? "#c792ea" : "#8a3fbf") : tokenColour(kind, colors));
 
-/** A row's wash by what it is: green for an added line, red for a removed one, none for the rest. The line numbers sit on a stronger one. */
-const washOf = (kind: RowKind, colors: Palette, strong: boolean) => (kind === "add" ? `${colors.go}${strong ? "40" : "26"}` : kind === "del" ? `${colors.stop}${strong ? "40" : "26"}` : "transparent");
+/** A row's wash by what it is: green for an added line, red for a removed one, none for the rest (the board's deep ones on the night). */
+const washOf = (kind: RowKind, colors: Palette) => (kind === "add" ? (colors.isDark ? "#0f3a1a" : `${colors.go}26`) : kind === "del" ? (colors.isDark ? "#3d1810" : `${colors.stop}26`) : "transparent");
 
 const KIND_WORDS: Partial<Record<RowKind, string>> = { add: "Added", del: "Removed", ctx: "Unchanged" };
 
@@ -136,11 +136,12 @@ export function DiffView({ path, text = "", rows: given, named, wrap = false }: 
     );
   }
   // A diff with no numbers in it (see parseUnifiedDiff) gets no gutter.
-  const gutter = widest > 0 ? String(widest).length * 8 + 10 : 0;
-  // A View round the number, so its wash is as tall as the row when a markdown line wraps.
+  const gutter = widest > 0 ? String(widest).length * 8 + 14 : 0;
+  // One column of numbers, as the board has it: the line's in the new file, or in the old one for a line taken out; green or red
+  // with the line it numbers.
   const number = (n: number | null, row: DiffRow) => (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: gutter, backgroundColor: washOf(row.kind, colors, true) }}>
-      <Text maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[scale.mono, { textAlign: "right", paddingRight: 6, color: colors.ink3 }]}>{n ?? ""}</Text>
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: gutter }}>
+      <Text maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[scale.mono, { textAlign: "right", paddingRight: 8, color: row.kind === "add" ? colors.go : row.kind === "del" ? colors.stop : colors.ink3 }]}>{n ?? ""}</Text>
     </View>
   );
   const body = (
@@ -167,15 +168,14 @@ export function DiffView({ path, text = "", rows: given, named, wrap = false }: 
         const code = tokens?.[i] ?? [];
         const marked = !!named && row.kind !== "del" && row.newNo !== null && row.newNo >= named[0] && row.newNo <= named[1];
         return (
-          <View key={i} accessible accessibilityLabel={`${marked ? "Named by the finding. " : ""}${KIND_WORDS[row.kind]}${no ? `, line ${no}` : ""}: ${row.text.trim() ? row.text : "blank"}`} style={[{ flexDirection: "row", backgroundColor: washOf(row.kind, colors, false) }, named ? { borderLeftWidth: 3, borderLeftColor: marked ? colors.cobalt : "transparent" } : null]}>
-            {gutter > 0 && number(row.oldNo, row)}
-            {gutter > 0 && number(row.newNo, row)}
+          <View key={i} accessible accessibilityLabel={`${marked ? "Named by the finding. " : ""}${KIND_WORDS[row.kind]}${no ? `, line ${no}` : ""}: ${row.text.trim() ? row.text : "blank"}`} style={[{ flexDirection: "row", backgroundColor: washOf(row.kind, colors) }, named ? { borderLeftWidth: 3, borderLeftColor: marked ? colors.cobalt : "transparent" } : null]}>
+            {gutter > 0 && number(no ?? null, row)}
             {md ? (
               <View style={{ flex: 1, paddingLeft: 8, paddingRight: space.lg }}>
                 <MdText line={md} colors={colors} />
               </View>
             ) : (
-              <Text maxFontSizeMultiplier={MAX_TEXT_SCALE} selectable style={[scale.mono, { color: row.kind === "ctx" ? colors.ink2 : colors.ink, paddingLeft: 8, paddingRight: space.lg }, wrap ? { flex: 1 } : null]}>
+              <Text maxFontSizeMultiplier={MAX_TEXT_SCALE} selectable style={[scale.mono, { color: colors.ink, paddingLeft: 4, paddingRight: space.lg }, wrap ? { flex: 1 } : null]}>
                 {code.length === 0 || row.text === ""
                   ? row.text || " "
                   : code.map((t, j) => {

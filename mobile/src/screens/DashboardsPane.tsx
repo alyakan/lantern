@@ -33,7 +33,7 @@ export function trustOrder(list: RemoteDashboard[]): RemoteDashboard[] {
  * one can be read and trusted from the phone. Trust is Face ID first, every time, and the Mac trusts only the bytes that were shown
  * (their hash): a file changed since isn't trusted. Running a dashboard stays on the Mac.
  */
-export function DashboardsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, title, float }: { slot: string; onHide: () => void; hideLabel?: string; inSheet?: boolean; title?: ReactNode; float?: { floating: boolean; onToggle: () => void } }) {
+export function DashboardsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, title, head, float }: { slot: string; onHide: () => void; hideLabel?: string; inSheet?: boolean; title?: ReactNode; /** The phone sheet's own top (the chat's name, Close and the menu), in place of the pane's heading row. */ head?: ReactNode; float?: { floating: boolean; onToggle: () => void } }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { sync } = useController();
@@ -86,6 +86,7 @@ export function DashboardsPane({ slot, onHide, hideLabel = "Hide", inSheet = fal
 
   return (
     <View testID="dashboards-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: inSheet || float?.floating ? 16 : insets.top + 6 }}>
+      {head ?? (
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg, paddingBottom: 8 }}>
         <View style={{ flex: 1 }}>
           {title ?? (
@@ -104,6 +105,7 @@ export function DashboardsPane({ slot, onHide, hideLabel = "Hide", inSheet = fal
         )}
         <SheetPill label={hideLabel} onPress={onHide} />
       </View>
+      )}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: insets.bottom + 24, gap: space.lg }}>
         {problem && (
           <View style={{ gap: 4, alignItems: "flex-start" }}>
