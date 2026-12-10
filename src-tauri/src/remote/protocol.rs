@@ -13,7 +13,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// What this Mac says it can do beyond protocol 1 (Welcome's `features`): a phone sends a request only if its name is here,
 /// since a Mac that doesn't know a request ends the connection.
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE];
+
+/// A phone's messages go in a line of their own on the Mac (gateway::send_line): one sent while the link drops still goes, and
+/// sent again it waits for the first and is told how that went. A phone may send again what was lost with the link.
+pub const SEND_LINE: &str = "sendline";
 
 /// A chat's project's pull requests, as the Mac's Pull requests tab shows them (Request::Pulls, Request::PullStep).
 pub const PHONE_PULLS: &str = "pulls";

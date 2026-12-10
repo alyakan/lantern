@@ -3943,8 +3943,10 @@ fn request_wake(app: &AppHandle, state: &AppState, slot: &str) -> Result<(), Str
     app.emit("remote-wake", slot).map_err(|e| e.to_string())
 }
 
-/// How long the window has to open the chat a phone asked for, and then to list it where the phone can follow it.
-const NEW_CHAT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long the window has to open the chat a phone asked for, and then to list it where the phone can follow it. Generous: a
+/// window the Mac has put in the background can be slow to answer, and an answer that comes after this is lost (the chat is made
+/// all the same, and a phone's Try again then made a second one). A phone's named start doesn't hang on its link meanwhile.
+const NEW_CHAT_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// Asks the window to start a chat for a paired phone, and says which slot it made once the chat is listed where the phone
 /// can follow it. The window does it (it owns chats and what they start with), on Ask, without switching what it shows.

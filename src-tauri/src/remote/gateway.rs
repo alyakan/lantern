@@ -19,7 +19,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{broadcast, watch, Semaphore};
+use tokio::sync::{broadcast, mpsc, watch, Semaphore};
 
 pub type BoxFut<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
@@ -359,7 +359,9 @@ pub struct Gateway {
     /// Which phone started each command, so only that phone answers or stops it.
     shells: Mutex<ShellOwners>,
     /// The ids of each phone's latest messages, so one sent again (its answer was lost on the way) isn't sent twice.
-    sent: Mutex<HashMap<String, std::collections::VecDeque<String>>>,
+    sent: SentIds,
+    /// Each phone's line of messages to each chat (see send_line), by device and slot.
+    send_lines: Mutex<HashMap<String, mpsc::UnboundedSender<SendJob>>>,
     /// The starts each phone named (Request::NewChat's `start_id`), newest last, each with the chat made for it once there is one:
     /// asked again, it is that chat. Held while it is being made, so a second ask waits for the first instead of making another.
     starts: Mutex<HashMap<String, std::collections::VecDeque<(String, NamedStart)>>>,
@@ -376,6 +378,60 @@ fn more_than_agreed(checks: &[(String, crate::orchestra::CloseCheck)], agreed: &
 
 /// A start a phone named: the chat made for it, once it is made.
 type NamedStart = Arc<tokio::sync::Mutex<Option<String>>>;
+
+/// The ids of each phone's latest messages that went (see Gateway::sent).
+type SentIds = Arc<Mutex<HashMap<String, std::collections::VecDeque<String>>>>;
+
+/// A message a phone sent, waiting in its line: how to send it (only once it is its turn, and not at all when it went already), and who to tell how it went.
+struct SendJob {
+    client_id: String,
+    send: Box<dyn FnOnce() -> BoxFut<Result<(), String>> + Send>,
+    done: tokio::sync::oneshot::Sender<Result<(), String>>,
+}
+
+/// One phone's messages to one chat, sent one after another by a task of their own. Not on the phone's connection: a chat's
+/// first message waits for its agent to start (up to a minute and a half), and waited for there it held the connection up, so
+/// the phone's check that the Mac still answers failed, the phone hung up, and the message was dropped half way, already noted
+/// as sent: Try again was told it went, and the new chat stayed empty. In a line, it goes whatever becomes of the link, the
+/// connection answers meanwhile, and a message sent again waits behind the first, so "sent already" is only said once it went.
+fn send_line(sent: SentIds, device: String) -> mpsc::UnboundedSender<SendJob> {
+    let (line, mut jobs) = mpsc::unbounded_channel::<SendJob>();
+    tokio::spawn(async move {
+        while let Some(job) = jobs.recv().await {
+            // Sent already: the phone asks again when the answer to the first didn't reach it.
+            let went = if first_send(&sent, &device, &job.client_id) { (job.send)().await } else { Ok(()) };
+            if went.is_err() {
+                unsent(&sent, &device, &job.client_id);
+            }
+            let _ = job.done.send(went);
+        }
+    });
+    line
+}
+
+/// Notes a message `device` sends, or false when it sent this one already.
+fn first_send(sent: &SentIds, device: &str, client_id: &str) -> bool {
+    let mut sent = sent.lock().unwrap();
+    let ids = sent.entry(device.to_string()).or_default();
+    if ids.iter().any(|id| id == client_id) {
+        return false;
+    }
+    ids.push_back(client_id.to_string());
+    if ids.len() > SENT_IDS_MAX {
+        ids.pop_front();
+    }
+    true
+}
+
+/// Forgets a message that didn't go, so sending it again does.
+fn unsent(sent: &SentIds, device: &str, client_id: &str) {
+    if let Some(ids) = sent.lock().unwrap().get_mut(device) {
+        ids.retain(|id| id != client_id);
+    }
+}
+
+/// What a phone is told when its message's line ended before saying how it went (Lantern is shutting down).
+const SEND_LOST: &str = "Your Mac stopped before it said whether your message went.";
 
 /// How many of a phone's latest starts are remembered: a phone asks again moments after the start it repeats.
 const STARTS_MAX: usize = 32;
@@ -447,7 +503,8 @@ impl Gateway {
             suggester: Default::default(),
             cruiser: Default::default(),
             shells: Mutex::default(),
-            sent: Mutex::default(),
+            sent: SentIds::default(),
+            send_lines: Mutex::default(),
             starts: Mutex::default(),
         })
     }
@@ -675,17 +732,36 @@ impl Gateway {
             }
         };
         // One at a time per start: a second ask waits here for the first, and then has its chat.
-        let mut made = named.lock().await;
+        let mut made = named.lock_owned().await;
         if let Some(slot) = made.as_ref() {
             return serde_json::to_value(protocol::StartedChat { slot: slot.clone() }).map_err(|e| e.to_string());
         }
-        let answer = self.make_chat(device, project, text, permissions, preset, workflow, provider, images, model, true).await?;
-        *made = answer.get("slot").and_then(|s| s.as_str()).map(str::to_string);
-        Ok(answer)
+        let making = self.chat_to_make(device, project, text, permissions, preset, workflow, provider, images, model, true).await?;
+        // Made on its own, not as part of this connection: the phone's link may drop while the window makes the chat (a phone back
+        // from the pocket, or changing networks). It used to be dropped with the link, the window made the chat all the same, and
+        // nothing kept which chat that was: Try again made a second one, and the first stayed empty. Now what the window answers
+        // is kept for the start, and an ask over the next connection waits here for it.
+        let slot = tokio::spawn(async move {
+            let slot = making.await;
+            if let Ok(slot) = &slot {
+                *made = Some(slot.clone());
+            }
+            slot
+        })
+        .await
+        .map_err(|_| "Your Mac didn't start the chat.".to_string())??;
+        serde_json::to_value(protocol::StartedChat { slot }).map_err(|e| e.to_string())
     }
 
     #[allow(clippy::too_many_arguments)]
     async fn make_chat(&self, device: &str, project: String, text: String, permissions: Option<protocol::RemotePermissions>, preset: Option<String>, workflow: Option<protocol::RemoteWorkflow>, provider: Option<String>, images: Option<Vec<protocol::RemoteImage>>, model: NewChatModel, named: bool) -> Result<serde_json::Value, String> {
+        let slot = self.chat_to_make(device, project, text, permissions, preset, workflow, provider, images, model, named).await?.await?;
+        serde_json::to_value(protocol::StartedChat { slot }).map_err(|e| e.to_string())
+    }
+
+    /// Checks what a phone asked to start, and gives the window's making of it, not yet begun (see `start_chat`).
+    #[allow(clippy::too_many_arguments)]
+    async fn chat_to_make(&self, device: &str, project: String, text: String, permissions: Option<protocol::RemotePermissions>, preset: Option<String>, workflow: Option<protocol::RemoteWorkflow>, provider: Option<String>, images: Option<Vec<protocol::RemoteImage>>, model: NewChatModel, named: bool) -> Result<BoxFut<Result<String, String>>, String> {
         // With no message, a phone that named its start sends the first one itself once the chat is there. Unnamed, a chat needs its message.
         let sends_first = named && text.trim().is_empty();
         check_new_chat(&project, &text, sends_first)?;
@@ -709,8 +785,7 @@ impl Gateway {
         if !self.host.projects().await.iter().any(|(folder, _)| *folder == project) {
             return Err("That isn't one of your projects.".into());
         }
-        let slot = self.host.new_chat(project, text, device.to_string(), permissions, preset, workflow, provider, images, model).await?;
-        serde_json::to_value(protocol::StartedChat { slot }).map_err(|e| e.to_string())
+        Ok(self.host.new_chat(project, text, device.to_string(), permissions, preset, workflow, provider, images, model))
     }
 
     /// Does a step of the user's work for `device` (Request::WorkStep). The phone names the item and the state it saw it in, nothing
@@ -883,25 +958,38 @@ impl Gateway {
         }
     }
 
-    /// Notes a message `device` sends, or false when it sent this one already.
-    fn first_send(&self, device: &str, client_id: &str) -> bool {
-        let mut sent = self.sent.lock().unwrap();
-        let ids = sent.entry(device.to_string()).or_default();
-        if ids.iter().any(|id| id == client_id) {
-            return false;
+    /// Puts a message `device` sends to `slot` in that chat's line from this phone (see send_line), checked first; resolves once it
+    /// went, or with why not.
+    fn queue_send(&self, device: &str, slot: String, text: String, client_id: String, images: Option<Vec<protocol::RemoteImage>>) -> Result<tokio::sync::oneshot::Receiver<Result<(), String>>, String> {
+        self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+        let images = images.unwrap_or_default();
+        // Pictures may be all there is to a message.
+        if (text.trim().is_empty() && images.is_empty()) || text.len() > TEXT_MAX {
+            return Err("That message is empty, or too long.".into());
         }
-        ids.push_back(client_id.to_string());
-        if ids.len() > SENT_IDS_MAX {
-            ids.pop_front();
+        if client_id.is_empty() || client_id.len() > 64 || !client_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err("That message has no proper id.".into());
         }
-        true
-    }
-
-    /// Forgets a message that didn't go, so sending it again does.
-    fn unsent(&self, device: &str, client_id: &str) {
-        if let Some(ids) = self.sent.lock().unwrap().get_mut(device) {
-            ids.retain(|id| id != client_id);
-        }
+        protocol::check_images(&images)?;
+        let (done, went) = tokio::sync::oneshot::channel();
+        let host = self.host.clone();
+        let by = format!("{device}:{client_id}");
+        let target = slot.clone();
+        let send: Box<dyn FnOnce() -> BoxFut<Result<(), String>> + Send> = Box::new(move || host.send(target, text, by, images));
+        let job = SendJob { client_id, send, done };
+        let key = format!("{device}\u{1f}{slot}");
+        let mut lines = self.send_lines.lock().unwrap();
+        let job = match lines.get(&key) {
+            Some(line) => match line.send(job) {
+                Ok(()) => return Ok(went),
+                Err(mpsc::error::SendError(job)) => job,
+            },
+            None => job,
+        };
+        let line = send_line(self.sent.clone(), device.to_string());
+        let _ = line.send(job);
+        lines.insert(key, line);
+        Ok(went)
     }
 
     /// Whether a phone follows the chat right now.
@@ -1222,6 +1310,12 @@ impl<'a> Session<'a> {
                         Request::Dashboards { slot } => slow.push(Box::pin(async move { (id, gw.dashboards(slot).await) })),
                         // Like starting a chat: never refused for the others in flight.
                         Request::WebRun { id: card, run, project } => slow.push(Box::pin(async move { (id, gw.web_run(card, run, project).await) })),
+                        // In the chat's line from this phone (see send_line), and answered beside the loop: a chat's first message
+                        // waits for its agent to start, and the connection goes on answering meanwhile.
+                        Request::Send { slot, text, client_id, images } => match self.gw.queue_send(&self.device, slot, text, client_id, images) {
+                            Ok(went) => slow.push(Box::pin(async move { (id, went.await.unwrap_or_else(|_| Err(SEND_LOST.into())).map(|()| serde_json::Value::Null)) })),
+                            Err(why) => respond(link, channel, id, Err(why))?,
+                        },
                         // Never refused for the others in flight (suggestions, Insights…): starting a chat is what the person is
                         // waiting on.
                         Request::NewChat { project, text, permissions, preset, workflow, provider, images, model, effort, account, start_id } => {
@@ -1458,26 +1552,10 @@ impl<'a> Session<'a> {
                 self.unfollow(&slot);
                 Ok(serde_json::Value::Null)
             }
+            // Answered beside the loop (see `run`); here for completeness.
             Request::Send { slot, text, client_id, images } => {
-                self.chat_known(&slot)?;
-                let images = images.unwrap_or_default();
-                // Pictures may be all there is to a message.
-                if (text.trim().is_empty() && images.is_empty()) || text.len() > TEXT_MAX {
-                    return Err("That message is empty, or too long.".into());
-                }
-                if client_id.is_empty() || client_id.len() > 64 || !client_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-                    return Err("That message has no proper id.".into());
-                }
-                protocol::check_images(&images)?;
-                // Sent already: the phone asks again when the answer to the first didn't reach it.
-                if !self.gw.first_send(&self.device, &client_id) {
-                    return Ok(serde_json::Value::Null);
-                }
-                let sent = host.send(slot, text, format!("{}:{client_id}", self.device), images).await;
-                if sent.is_err() {
-                    self.gw.unsent(&self.device, &client_id);
-                }
-                sent.map(|()| serde_json::Value::Null)
+                let went = self.gw.queue_send(&self.device, slot, text, client_id, images)?;
+                went.await.unwrap_or_else(|_| Err(SEND_LOST.into())).map(|()| serde_json::Value::Null)
             }
             Request::Interrupt { slot } => {
                 self.chat_known(&slot)?;
@@ -1906,6 +1984,8 @@ pub(crate) mod tests {
         pub cruise_prompts: Mutex<Vec<String>>,
         pub cruise_replies: Mutex<Vec<Result<String, String>>>,
         pub new_chat_delay: Mutex<Duration>,
+        /// How long a message takes to go (a new chat's agent starting).
+        pub send_delay: Mutex<Duration>,
         /// Why the next chat a phone starts isn't made (taken by that start).
         pub new_chat_refusal: Mutex<Option<String>>,
         /// The steps of the user's work it was asked to do (key, sig), what it answers to them, and how often it was asked to look again.
@@ -1934,7 +2014,11 @@ pub(crate) mod tests {
         fn send(&self, slot: String, text: String, by: String, images: Vec<protocol::RemoteImage>) -> BoxFut<Result<(), String>> {
             self.sent.lock().unwrap().push((slot, text, by));
             self.sent_images.lock().unwrap().push(images);
-            Box::pin(async { Ok(()) })
+            let delay = *self.send_delay.lock().unwrap();
+            Box::pin(async move {
+                tokio::time::sleep(delay).await;
+                Ok(())
+            })
         }
         fn interrupt(&self, _: String) -> BoxFut<Result<(), String>> {
             Box::pin(async { Ok(()) })
@@ -2490,14 +2574,14 @@ pub(crate) mod tests {
         assert_eq!(sent.iter().map(|s| s.1.as_str()).collect::<Vec<_>>(), vec!["ship it", "and tag it"]);
 
         // Another phone's id is its own; one that didn't go can be sent again; only the latest ids are kept.
-        assert!(r.gw.first_send("phone-b", "m-1"));
-        r.gw.unsent("phone-b", "m-1");
-        assert!(r.gw.first_send("phone-b", "m-1"));
+        assert!(first_send(&r.gw.sent, "phone-b", "m-1"));
+        unsent(&r.gw.sent, "phone-b", "m-1");
+        assert!(first_send(&r.gw.sent, "phone-b", "m-1"));
         for i in 0..SENT_IDS_MAX {
-            assert!(r.gw.first_send("phone-b", &format!("x-{i}")));
+            assert!(first_send(&r.gw.sent, "phone-b", &format!("x-{i}")));
         }
-        assert!(r.gw.first_send("phone-b", "m-1"), "the oldest id is forgotten");
-        assert!(!r.gw.first_send("phone-b", &format!("x-{}", SENT_IDS_MAX - 1)));
+        assert!(first_send(&r.gw.sent, "phone-b", "m-1"), "the oldest id is forgotten");
+        assert!(!first_send(&r.gw.sent, "phone-b", &format!("x-{}", SENT_IDS_MAX - 1)));
     }
 
     #[tokio::test]
@@ -3689,6 +3773,49 @@ pub(crate) mod tests {
         assert!(p.ask(ask("", Some("../x"))).await.1.is_some());
         let with_photos = Request::NewChat { project: "/Users/me/app".into(), text: "".into(), permissions: None, preset: None, workflow: None, provider: None, images: Some(vec![protocol::RemoteImage { media_type: "image/png".into(), data: "aGk=".into() }]), model: None, effort: None, account: None, start_id: Some("start-p".into()) };
         assert!(p.ask(with_photos).await.1.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_named_start_whose_link_drops_while_it_is_made_is_still_that_chat_over_the_next_one() {
+        let r = rig();
+        *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
+        *r.host.new_chat_delay.lock().unwrap() = Duration::from_millis(300);
+        let (key, mut p) = paired(&r).await;
+        let ask = || Request::NewChat { project: "/Users/me/app".into(), text: "".into(), permissions: None, preset: None, workflow: None, provider: None, images: None, model: None, effort: None, account: None, start_id: Some("start-1".into()) };
+        p.send(&ClientMessage::Request { id: 1, request: ask() });
+        // The window is making it when the phone's link drops (it went into a pocket, or changed networks).
+        while r.host.started.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        drop(p);
+        // Back over a new link, Try again: the chat the window made, not a second (empty) one.
+        let mut again = phone(&r.gw, &key, None, PROTOCOL_VERSION).await.unwrap();
+        let (ok, err, _) = again.ask(ask()).await;
+        assert_eq!((ok, err), (Some(json!({"slot": "s9"})), None));
+        assert_eq!(r.host.started.lock().unwrap().len(), 1, "made once");
+    }
+
+    #[tokio::test]
+    async fn a_first_message_waiting_for_its_agent_neither_holds_the_connection_up_nor_is_lost_with_it() {
+        let r = rig();
+        talked(&r);
+        // The chat's agent is still starting: the message waits for it.
+        *r.host.send_delay.lock().unwrap() = Duration::from_millis(400);
+        let (key, mut p) = paired(&r).await;
+        let send = || Request::Send { slot: "a".into(), text: "Fix it".into(), client_id: "m-1".into(), images: None };
+        p.send(&ClientMessage::Request { id: 1, request: send() });
+        // Meanwhile the connection answers: the phone's check that the Mac is there doesn't fail and hang up on it.
+        let started = std::time::Instant::now();
+        assert!(p.ask(Request::ListWaiting).await.1.is_none());
+        assert!(started.elapsed() < Duration::from_millis(300), "answered beside the waiting message");
+        // The link drops while it waits (the phone hung up anyway, or changed networks).
+        drop(p);
+        // Sent again over the next link: told it went once it went, and it went once.
+        let mut again = phone(&r.gw, &key, None, PROTOCOL_VERSION).await.unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(again.ask(send()).await.1, None, "it went");
+        assert!(started.elapsed() > Duration::from_millis(100), "told so only once the first had gone");
+        assert_eq!(r.host.sent.lock().unwrap().len(), 1, "sent once, not dropped half way nor twice");
     }
 
     #[tokio::test]
