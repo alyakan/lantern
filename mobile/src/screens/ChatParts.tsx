@@ -26,6 +26,7 @@ import { useAttachments } from "../ui/useAttachments";
 import type { ImageSource } from "../platformImages";
 import { MAX_IMAGES, photos, type PickedImage } from "../view/attachments";
 import { Markdown, Marked } from "../ui/Markdown";
+import { nativeTextAvailable } from "../ui/NativeProse";
 import { bounce, buzz, FadeSlideIn, PopIn, PressScale, skips } from "../ui/motion";
 import { Sheet, SheetBar } from "../ui/Sheet";
 import { isLong, pastedPart } from "../view/paste";
@@ -157,8 +158,10 @@ const SUMMARY_LONG_CHARS = 600;
  * What a turn did, as a card: the turn's closing message when it did real work (see summaryOf), with how long it took, what
  * it changed and ran as chips (the edits one lists their diffs), a Copy, and a long one clipped to a few lines with Show all.
  */
-export const SummaryRow = memo(function SummaryRow({ menu, row, onFiles, onActions, mark, onFile }: { menu?: MenuItem[]; row: Extract<Row, { kind: "summary" }>; onFiles: (files: string[]) => void; onActions?: () => void; /** What a chat search looks for: marked in the words, and the card shown whole so it can be seen. */ mark?: string; /** A file the turn edited, named in the words, was tapped. */ onFile?: (path: string) => void }) {
+export const SummaryRow = memo(function SummaryRow({ menu, row, onFiles, onActions, mark, onFile, onQuote }: { menu?: MenuItem[]; row: Extract<Row, { kind: "summary" }>; onFiles: (files: string[]) => void; onActions?: () => void; /** Words picked in it were quoted from the selection's menu (native text only). */ onQuote?: (text: string) => void; /** What a chat search looks for: marked in the words, and the card shown whole so it can be seen. */ mark?: string; /** A file the turn edited, named in the words, was tapped. */ onFile?: (path: string) => void }) {
   const colors = useColors();
+  // Where the system draws the words, holding them selects (the message's actions are its three dots).
+  const native = nativeTextAvailable() && !mark;
   // A list cell drawn again for another summary starts that one afresh (see useRecyclingState).
   const [full, setFull] = useRecyclingState(false, [row.key]);
   const { width, fontScale } = useWindowDimensions();
@@ -201,9 +204,9 @@ export const SummaryRow = memo(function SummaryRow({ menu, row, onFiles, onActio
               </Txt>
             )}
           </View>
-          <Pressable onLongPress={onActions && (() => { buzz("select"); onActions(); })} delayLongPress={350} accessibilityHint={onActions ? "Hold for copy, quote and more" : undefined} style={{ maxHeight: clipped ? SUMMARY_COLLAPSED : undefined, overflow: "hidden" }}>
+          <Pressable onLongPress={onActions && !native ? () => { buzz("select"); onActions(); } : undefined} delayLongPress={350} accessibilityHint={onActions && !native ? "Hold for copy, quote and more" : undefined} style={{ maxHeight: clipped ? SUMMARY_COLLAPSED : undefined, overflow: "hidden" }}>
             <View testID="summary-words" onLayout={(e) => measured(e.nativeEvent.layout.height)}>
-              <Markdown text={row.item.text} voice="reply" selectable={!onActions} mark={mark} files={row.files} onFile={onFile} surface={colors.card} />
+              <Markdown text={row.item.text} voice="reply" selectable={!onActions} mark={mark} files={row.files} onFile={onFile} surface={colors.card} native onQuote={onQuote} />
             </View>
             {/* The cut is softened: strips of the card's own colour, more and more of it. */}
             {long && clipped && (
@@ -251,11 +254,13 @@ export function withCaret(text: string): string {
   return fences % 2 === 1 ? text : `${text.trimEnd()} ▍`;
 }
 
-export const AssistantRow = memo(function AssistantRow({ menu, item, onActions, mark, files, onFile, last = false }: { menu?: MenuItem[]; item: Extract<Item, { kind: "assistant" }>; onActions?: () => void; /** What a chat search looks for, marked in the words. */ mark?: string; /** The files its turn edited: a path to one of them in the words opens its diff. */ files?: string[]; onFile?: (path: string) => void; /** The chat's last reply, finished: Copy and More sit under it, as the Claude app has them. */ last?: boolean }) {
+export const AssistantRow = memo(function AssistantRow({ menu, item, onActions, mark, files, onFile, last = false, onQuote }: { menu?: MenuItem[]; item: Extract<Item, { kind: "assistant" }>; onActions?: () => void; /** Words picked in it were quoted from the selection's menu (native text only). */ onQuote?: (text: string) => void; /** What a chat search looks for, marked in the words. */ mark?: string; /** The files its turn edited: a path to one of them in the words opens its diff. */ files?: string[]; onFile?: (path: string) => void; /** The chat's last reply, finished: Copy and More sit under it, as the Claude app has them. */ last?: boolean }) {
   const colors = useColors();
+  // Where the system draws the words, holding them selects (the message's actions are its three dots, or More under the last).
+  const native = nativeTextAvailable() && !mark;
   return (
-    <Pressable accessibilityHint={onActions ? "Hold for copy, quote and more" : undefined} onLongPress={onActions && (() => { buzz("select"); onActions(); })} delayLongPress={350} style={{ paddingHorizontal: space.lg, paddingTop: 12 }}>
-      <Blocks text={item.text} streaming={!!item.streaming} selectable={!onActions} mark={mark} files={files} onFile={onFile} />
+    <Pressable accessibilityHint={onActions && !native ? "Hold for copy, quote and more" : undefined} onLongPress={onActions && !native ? () => { buzz("select"); onActions(); } : undefined} delayLongPress={350} style={{ paddingHorizontal: space.lg, paddingTop: 12 }}>
+      <Blocks text={item.text} streaming={!!item.streaming} selectable={!onActions} mark={mark} files={files} onFile={onFile} native onQuote={onQuote} />
       {last && !item.streaming && <ReplyActions text={item.text} onMore={onActions} menu={menu} />}
       {!last && !item.streaming && menu && <View style={{ alignSelf: "flex-start", marginTop: -4 }}><MoreMenu items={menu} color={colors.ink3} align="leading" /></View>}
     </Pressable>
@@ -300,7 +305,7 @@ function ReplyActions({ text, onMore, menu }: { text: string; onMore?: () => voi
  * that are done are parsed and laid out once, and only the last is again for each word. Spaced as one Markdown spaces its
  * blocks, and drawn this way when done too, so nothing moves when the reply ends.
  */
-function Blocks({ text, streaming, ...rest }: { text: string; streaming: boolean; selectable: boolean; mark?: string; files?: string[]; onFile?: (path: string) => void }) {
+function Blocks({ text, streaming, ...rest }: { text: string; streaming: boolean; selectable: boolean; mark?: string; files?: string[]; onFile?: (path: string) => void; native?: boolean; onQuote?: (text: string) => void }) {
   const starts = [0, ...settledCuts(text)];
   return (
     <View style={{ gap: 8 }}>
