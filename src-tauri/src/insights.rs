@@ -141,6 +141,70 @@ pub struct InsightsDone {
     pub releases: u32,
     /// Commits per project, most first.
     pub projects: Vec<InsightsShare>,
+    /// The chats the user wrote in, per bar (the usage chart's hours or days): how many each hour or day had.
+    #[serde(default)]
+    pub chat_bars: Vec<u32>,
+    /// The chats the user wrote in during the stretch before (None: no logs from then to compare with).
+    #[serde(default)]
+    pub chats_before: Option<u32>,
+    /// The project the user wrote in the most chats of, and how many (None: no chats).
+    #[serde(default)]
+    pub busiest: Option<InsightsCount>,
+    /// The approvals answered (allowed or not), and how many of them on a phone.
+    #[serde(default)]
+    pub approvals: u32,
+    #[serde(default)]
+    pub approvals_phone: u32,
+}
+
+/// A name and how many: the busiest project and its chats.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct InsightsCount {
+    pub name: String,
+    pub n: u32,
+}
+
+/// What the chats were in a stretch, for Insights' Chats card: how many, per bar, before, and where the most were.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChatCounts {
+    pub chats: u32,
+    pub bars: Vec<u32>,
+    pub before: Option<u32>,
+    pub busiest: Option<InsightsCount>,
+}
+
+/// Where the approvals answered are kept: a line per answer, "<ms> phone" or "<ms> mac", in the app's data folder.
+static APPROVALS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keep the approvals answered in `path` from now on (set once, when the app starts).
+pub fn keep_approvals_in(path: PathBuf) {
+    let _ = APPROVALS.set(path);
+}
+
+/// One approval answered, at `at`, on a phone or not. A failure to write is not the answer's: it only goes uncounted.
+pub fn note_approval(at: u64, phone: bool) {
+    let Some(path) = APPROVALS.get() else { return };
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{at} {}", if phone { "phone" } else { "mac" });
+    }
+}
+
+/// The approvals in `text` (the kept lines) between `from` and `to`, and how many were on a phone.
+pub fn approvals_between(text: &str, from: u64, to: u64) -> (u32, u32) {
+    let (mut all, mut phone) = (0, 0);
+    for line in text.lines() {
+        let mut parts = line.split(' ');
+        let Some(at) = parts.next().and_then(|a| a.parse::<u64>().ok()) else { continue };
+        if at >= from && at < to {
+            all += 1;
+            if parts.next() == Some("phone") {
+                phone += 1;
+            }
+        }
+    }
+    (all, phone)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -463,7 +527,7 @@ fn round_k(tokens: f64) -> String {
 }
 
 /// Usage, savings and habits from the chats' logs, for `[from, to)`; `before_from` starts the stretch the savings compare with.
-pub fn from_logs(sessions: &[Session], range: InsightsRange, from: u64, to: u64, offset: i64) -> (InsightsUsage, InsightsSavings, InsightsHabits, u32) {
+pub fn from_logs(sessions: &[Session], range: InsightsRange, from: u64, to: u64, offset: i64) -> (InsightsUsage, InsightsSavings, InsightsHabits, ChatCounts) {
     let before_from = from.saturating_sub(range.days() * DAY_MS);
     let inside = |at: u64| at >= from && at < to;
     let earlier = |at: u64| at >= before_from && at < from;
@@ -570,10 +634,23 @@ pub fn from_logs(sessions: &[Session], range: InsightsRange, from: u64, to: u64,
     let mut replies = vec![];
     let (mut away, mut calls) = (0u64, 0u64);
     let mut chats = 0u32;
+    let mut chat_bars = vec![0u32; bars_n];
+    let mut by_chats: HashMap<String, u32> = HashMap::new();
+    let (mut before, mut any_before) = (0u32, false);
     // Only the chats the user wrote in: a team's worker hears from its Lead, not from the user.
     for s in sessions.iter().filter(|s| s.yours) {
+        if s.calls.iter().any(|c| earlier(c.at)) || s.prompts.iter().any(|p| earlier(*p)) {
+            any_before = true;
+        }
+        if s.prompts.iter().any(|p| earlier(*p)) {
+            before += 1;
+        }
         let mut wrote = false;
+        // A chat counts once in each hour or day it was written in.
+        let mut in_bars: HashSet<usize> = HashSet::new();
         for &p in s.prompts.iter().filter(|p| inside(**p)) {
+            let i = if range == InsightsRange::Today { ((p - from) / HOUR_MS) as usize } else { ((day_start(p, offset).saturating_sub(day_start(from, offset))) / DAY_MS) as usize };
+            in_bars.insert(i);
             wrote = true;
             hours[(local(p, offset) % DAY_MS / HOUR_MS) as usize] += 1;
             // How long since Claude's last call before it: how long the chat waited on the user.
@@ -586,6 +663,12 @@ pub fn from_logs(sessions: &[Session], range: InsightsRange, from: u64, to: u64,
         }
         if wrote {
             chats += 1;
+            *by_chats.entry(s.project.clone()).or_default() += 1;
+        }
+        for i in in_bars {
+            if let Some(b) = chat_bars.get_mut(i) {
+                *b += 1;
+            }
         }
         for c in s.calls.iter().filter(|c| inside(c.at)) {
             calls += 1;
@@ -604,7 +687,10 @@ pub fn from_logs(sessions: &[Session], range: InsightsRange, from: u64, to: u64,
         (Some(h), None) => format!("You write most around {}.", hour_name(h as u64)),
     };
     let habits = InsightsHabits { headline: habits_headline, hours, reply_ms, away: away_share };
-    (InsightsUsage { headline: usage_headline, weighted, tokens, bars, projects, models, heavy }, savings, habits, chats)
+    // The busiest project: the most chats, and by name when two have as many.
+    let busiest = by_chats.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0))).map(|(name, n)| InsightsCount { name, n });
+    let counts = ChatCounts { chats, bars: chat_bars, before: any_before.then_some(before), busiest };
+    (InsightsUsage { headline: usage_headline, weighted, tokens, bars, projects, models, heavy }, savings, habits, counts)
 }
 
 /// "40 s", "6 min", "2 h".
@@ -732,7 +818,8 @@ fn repos(sessions: &[Session], path_env: Option<&str>) -> Vec<(String, PathBuf)>
     by_root.into_iter().map(|(root, name)| (name, root)).collect()
 }
 
-fn done_of(sessions: &[Session], from: u64, to: u64, chats: u32, path_env: Option<&str>) -> InsightsDone {
+fn done_of(sessions: &[Session], from: u64, to: u64, counts: ChatCounts, path_env: Option<&str>) -> InsightsDone {
+    let chats = counts.chats;
     let email = user_email(path_env);
     let mut total = RepoDone::default();
     let mut by: HashMap<String, u64> = HashMap::new();
@@ -761,7 +848,9 @@ fn done_of(sessions: &[Session], from: u64, to: u64, chats: u32, path_env: Optio
         s.push('.');
         s
     };
-    InsightsDone { headline, chats, commits: total.commits, added: total.added, removed: total.removed, merged: total.merged, releases: total.releases, projects }
+    let kept = APPROVALS.get().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let (approvals, approvals_phone) = approvals_between(&kept, from, to);
+    InsightsDone { headline, chats, commits: total.commits, added: total.added, removed: total.removed, merged: total.merged, releases: total.releases, projects, chat_bars: counts.bars, chats_before: counts.before, busiest: counts.busiest, approvals, approvals_phone }
 }
 
 /// Insights now, for `range`: from Claude Code's logs under `projects_root` and the git histories of the projects they ran in. It
@@ -771,8 +860,8 @@ pub fn insights(projects_root: &Path, range: InsightsRange, now: u64, path_env: 
     let to = now;
     let from = if range == InsightsRange::Today { day_start(now, offset) } else { day_start(now, offset).saturating_sub((range.days() - 1) * DAY_MS) };
     let sessions = sessions_since(projects_root, from.saturating_sub(range.days() * DAY_MS));
-    let (usage, savings, habits, chats) = from_logs(&sessions, range, from, to, offset);
-    let done = done_of(&sessions, from, to, chats, path_env);
+    let (usage, savings, habits, counts) = from_logs(&sessions, range, from, to, offset);
+    let done = done_of(&sessions, from, to, counts, path_env);
     Insights { range, from, to, before: range.name().into(), usage, savings, done, habits }
 }
 
@@ -835,7 +924,13 @@ mod tests {
             s("rayak", vec![call(from + 9 * HOUR_MS, 20_000, false)], vec![from + 9 * HOUR_MS - 1000]),
         ];
         let (usage, savings, habits, chats) = from_logs(&sessions, InsightsRange::Today, from, to, 0);
-        assert_eq!(chats, 2);
+        assert_eq!(chats.chats, 2);
+        // A chat counts once in each hour it was written in; the day before had one; lantern had more chats than rayak.
+        assert_eq!(chats.bars.len(), 24);
+        assert_eq!((chats.bars[13], chats.bars[15], chats.bars[8], chats.bars[3]), (1, 1, 1, 0));
+        assert_eq!(chats.before, Some(1));
+        // One chat each: the first by name.
+        assert_eq!(chats.busiest, Some(InsightsCount { name: "lantern".into(), n: 1 }));
         assert_eq!(usage.projects[0].name, "lantern");
         assert!(usage.projects[0].share > 0.8);
         assert!(usage.headline.contains("lantern takes"), "{}", usage.headline);
@@ -849,6 +944,13 @@ mod tests {
         assert_eq!(habits.hours.iter().sum::<u32>(), 3);
         // Claude's last call at 15:00, the user back at 15:30: a 30-minute wait.
         assert_eq!(habits.reply_ms, Some(30 * 60_000));
+    }
+
+    #[test]
+    fn approvals_count_in_their_stretch_and_say_which_were_on_a_phone() {
+        let kept = "100 mac\n150 phone\n200 phone\nnot a line\n300 mac\n";
+        assert_eq!(approvals_between(kept, 100, 300), (3, 2));
+        assert_eq!(approvals_between(kept, 0, 100), (0, 0));
     }
 
     #[test]

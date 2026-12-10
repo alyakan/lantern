@@ -18,7 +18,7 @@ const week: Insights = {
     heavy: [{ title: "Release 0.1.107", project: "lantern", weighted: 9_100_000, why: "410k context" }],
   },
   savings: { headline: "Each call sends 29% less than the week before.", per_call: { now: 175_000, before: 248_000 }, chat_start: { now: 54_000, before: 54_000 }, cached: { now: 0.91, before: 0.88 }, note: "Chats still start at 54k: a preset with plugins off starts lighter." },
-  done: { headline: "14 pull requests merged, 3 releases, 52 commits.", chats: 61, commits: 52, added: 4100, removed: 900, merged: 14, releases: 3, projects: [] },
+  done: { headline: "14 pull requests merged, 3 releases, 52 commits.", chats: 61, commits: 52, added: 4100, removed: 900, merged: 14, releases: 3, projects: [], chat_bars: [], chats_before: null, busiest: null, approvals: 0, approvals_phone: 0 },
   habits: { headline: "You write most around 3 pm.", hours: Array.from({ length: 24 }, (_, h) => (h === 15 ? 9 : 1)), reply_ms: 6 * 60_000, away: 0.4 },
 };
 

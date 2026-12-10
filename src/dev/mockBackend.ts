@@ -2719,7 +2719,7 @@ function mockInsights(range: "today" | "week" | "month") {
       heavy: [{ title: "Release 0.1.107", project: "lantern", weighted: 9_100_000, why: "410k context" }, { title: "Review team", project: "rayak", weighted: 7_400_000, why: "5 agents" }],
     },
     savings: { headline: "Each call sends 29% less than the week before.", per_call: { now: 175_000, before: 248_000 }, chat_start: { now: 54_000, before: 54_300 }, cached: { now: 0.91, before: 0.88 }, note: "Chats still start at 54k: a preset with plugins off starts lighter." },
-    done: { headline: "14 pull requests merged, 3 releases, 52 commits, most in lantern.", chats: 61, commits: 52, added: 4_120, removed: 960, merged: 14, releases: 3, projects: [{ name: "lantern", weighted: 40, share: 0.77 }, { name: "rayak", weighted: 12, share: 0.23 }] },
+    done: { headline: "14 pull requests merged, 3 releases, 52 commits, most in lantern.", chats: 61, commits: 52, added: 4_120, removed: 960, merged: 14, releases: 3, projects: [{ name: "lantern", weighted: 40, share: 0.77 }, { name: "rayak", weighted: 12, share: 0.23 }], chat_bars: [], chats_before: null, busiest: null, approvals: 0, approvals_phone: 0 },
     habits: { headline: "You write most around 3 pm. A finished chat waits about 6 min for you.", hours: Array.from({ length: 24 }, (_, h) => (h >= 9 && h <= 23 ? Math.round(10 + 8 * Math.sin(h / 3)) : 0)), reply_ms: 6 * 60_000, away: 0.38 },
   };
 }

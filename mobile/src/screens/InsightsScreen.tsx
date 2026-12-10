@@ -8,6 +8,7 @@ import { useToTop } from "../ui/useToTop";
 import { PixelRatio, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import Svg, { Circle, G } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { Insights } from "../protocol/generated/Insights";
 import type { InsightsBar } from "../protocol/generated/InsightsBar";
 import type { InsightsRange } from "../protocol/generated/InsightsRange";
 import type { ProviderUsage } from "../protocol/generated/ProviderUsage";
@@ -113,28 +114,90 @@ const RANGE_WORD: Record<InsightsRange, string> = { today: "today", week: "this 
  * Bars over time, as the board draws its week: grey bars with rounded tops on a dashed line, the latest in saffron with its label,
  * the highest full height.
  */
-function Bars({ bars, every }: { bars: InsightsBar[]; /** Label only every nth bar (a month has 30). */ every: number }) {
+function Bars({ bars, every, values, label, height = 110 }: { bars: InsightsBar[]; /** Label only every nth bar (a month has 30). */ every: number; /** What the bars are, when not the usage (the chats per day): one per bar. */ values?: number[]; /** What a screen reader hears. */ label?: string; height?: number }) {
   const colors = useColors();
-  const top = Math.max(1, ...bars.map((b) => b.weighted));
-  const H = 110;
+  const of = (i: number) => (values ? (values[i] ?? 0) : bars[i].weighted);
+  const top = Math.max(1, ...bars.map((_, i) => of(i)));
+  const H = height;
   const gap = bars.length > 12 ? 2 : 8;
+  const round = bars.length > 12 ? 2 : 8;
   return (
-    <View accessibilityLabel={`Usage over time. Highest: ${tokens(top)} weighted tokens.`} accessible style={{ gap: 6 }}>
+    <View accessibilityLabel={label ?? `Usage over time. Highest: ${tokens(top)} weighted tokens.`} accessible style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "flex-end", height: H, gap, borderBottomWidth: StyleSheet.hairlineWidth, borderStyle: "dashed", borderBottomColor: colors.rule }}>
-        {bars.map((b, i) => (
-          <View key={i} style={{ flex: 1, height: Math.max(2, (b.weighted / top) * H), borderTopLeftRadius: bars.length > 12 ? 2 : 6, borderTopRightRadius: bars.length > 12 ? 2 : 6, backgroundColor: i === bars.length - 1 ? colors.hi : b.weighted === 0 ? colors.rule : colors.shapeStrong }} />
+        {bars.map((_, i) => (
+          <View key={i} style={{ flex: 1, height: Math.max(2, (of(i) / top) * H), borderTopLeftRadius: round, borderTopRightRadius: round, backgroundColor: i === bars.length - 1 ? colors.hi : of(i) === 0 ? colors.rule : colors.shapeStrong }} />
         ))}
       </View>
       <View style={{ flexDirection: "row", gap }}>
         {/* A label is wider than its bar on a month's thirty: it is centred under it and runs over its neighbours, which have none. */}
         {bars.map((b, i) => (
           <View key={i} style={{ flex: 1, alignItems: "center" }}>
-            <Txt variant="tiny" numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ width: 44, textAlign: "center", fontSize: 11, lineHeight: 13, color: i === bars.length - 1 ? colors.hi : colors.ink2, fontWeight: i === bars.length - 1 ? "700" : "400" }}>
+            <Txt variant="tiny" numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ width: 44, textAlign: "center", fontSize: bars.length > 12 ? 11 : 14, lineHeight: bars.length > 12 ? 13 : 18, color: i === bars.length - 1 ? colors.hi : colors.ink2, fontWeight: i === bars.length - 1 ? "700" : "400" }}>
               {i % every === 0 || i === bars.length - 1 ? b.label : ""}
             </Txt>
           </View>
         ))}
       </View>
+    </View>
+  );
+}
+
+/** What the stretch before is called after "on": "on last week". */
+const BEFORE_WORD: Record<InsightsRange, string> = { today: "on yesterday", week: "on last week", month: "on last month" };
+
+/**
+ * The board's Chats finished card: how many chats the user wrote in, against the stretch before, and how many each day (or hour)
+ * had, the latest in saffron.
+ */
+function ChatsCard({ i }: { i: Insights }) {
+  const colors = useColors();
+  const n = i.done.chats;
+  const before = i.done.chats_before ?? null;
+  const diff = before === null ? null : n - before;
+  const bars = i.done.chat_bars ?? [];
+  return (
+    <View testID="insights-chats" style={{ backgroundColor: colors.card, borderRadius: radius.card, padding: 16, paddingTop: 18, gap: 18 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 12 }}>
+        <View accessible accessibilityLabel={`${n} ${n === 1 ? "chat" : "chats"} ${RANGE_WORD[i.range]}`} style={{ flex: 1, gap: 2 }}>
+          <Eyebrow>Chats finished</Eyebrow>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+            <Num size={40} style={{ lineHeight: 44 }}>
+              {`${n}`}
+            </Num>
+            <Txt variant="body" tone="ink2" style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
+              {RANGE_WORD[i.range]}
+            </Txt>
+          </View>
+        </View>
+        {diff !== null && (
+          <Txt variant="body" style={{ fontSize: 16, lineHeight: 21, fontWeight: "700", marginBottom: 6, color: diff > 0 ? colors.go : colors.ink2 }}>
+            {diff === 0 ? `Same as ${BEFORE_WORD[i.range].slice(3)}` : `${diff > 0 ? "▲" : "▼"} ${Math.abs(diff)} ${BEFORE_WORD[i.range]}`}
+          </Txt>
+        )}
+      </View>
+      {bars.length === i.usage.bars.length && bars.length > 0 && <Bars bars={i.usage.bars} values={bars} height={96} every={i.range === "month" ? 5 : i.range === "today" ? 6 : 1} label={`Chats over time. Most in one ${i.range === "today" ? "hour" : "day"}: ${Math.max(...bars)}.`} />}
+    </View>
+  );
+}
+
+/** One of the board's two tiles under the chats: an eyebrow, a big figure or name, and a line under it. */
+function BoardTile({ label, value, under, word = false, testID }: { label: string; value: string; under: string; /** A name rather than a number. */ word?: boolean; testID?: string }) {
+  const colors = useColors();
+  return (
+    <View testID={testID} accessible accessibilityLabel={`${label}: ${value}, ${under}`} style={{ flexGrow: 1, flexBasis: 0, minWidth: 140 * Math.min(PixelRatio.getFontScale(), 1.6), backgroundColor: colors.card, borderRadius: 22, paddingVertical: 16, paddingHorizontal: 14, gap: 4 }}>
+      <Eyebrow>{label}</Eyebrow>
+      {word ? (
+        <Txt variant="title" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={{ fontSize: 28, lineHeight: 36, fontWeight: "800" }}>
+          {value}
+        </Txt>
+      ) : (
+        <Num size={40} numberOfLines={1} style={{ lineHeight: 44 }}>
+          {value}
+        </Num>
+      )}
+      <Txt variant="small" tone="ink2" numberOfLines={1} style={{ fontSize: 16, lineHeight: 21 }}>
+        {under}
+      </Txt>
     </View>
   );
 }
@@ -192,6 +255,14 @@ export function InsightsScreen({ top, visible = true, toTop }: { top?: ReactNode
 
         {i && (
           <FadeSlideIn from={8} style={{ gap: 20 }}>
+            <ChatsCard i={i} />
+            {/* The board's pair: the approvals answered (a Mac that counts them), and the project with the most chats. */}
+            {(i.done.approvals !== undefined || i.done.busiest) && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+                {i.done.approvals !== undefined && <BoardTile testID="insights-approvals" label="Approvals" value={`${i.done.approvals}`} under={`${i.done.approvals_phone ?? 0} from the phone`} />}
+                {i.done.busiest && <BoardTile testID="insights-busiest" label="Busiest" value={i.done.busiest.name} word under={`${i.done.busiest.n} ${i.done.busiest.n === 1 ? "chat" : "chats"}`} />}
+              </View>
+            )}
             <View style={{ backgroundColor: colors.card, borderRadius: radius.card, padding: 16, gap: 12 }}>
               <View style={{ gap: 2 }}>
                 <Eyebrow>Usage</Eyebrow>
@@ -211,8 +282,9 @@ export function InsightsScreen({ top, visible = true, toTop }: { top?: ReactNode
             </View>
 
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-              <Tile label="Chats" value={`${i.done.chats}`} under={`${i.done.merged} merged · ${i.done.releases} released`} />
-              {busiest ? <Tile label="Busiest" value={busiest.name} small under={`${percent(busiest.share)} of the usage`} /> : <Tile label="Commits" value={`${i.done.commits}`} under={`+${i.done.added.toLocaleString()} −${i.done.removed.toLocaleString()} lines`} />}
+              <Tile label="Merged" value={`${i.done.merged}`} under={`${i.done.releases} released`} />
+              <Tile label="Commits" value={`${i.done.commits}`} under={`+${i.done.added.toLocaleString()} −${i.done.removed.toLocaleString()} lines`} />
+              {busiest && <Tile label="Most usage" value={busiest.name} small under={`${percent(busiest.share)} of the usage`} />}
               <Tile label="Context a call" value={tokens(i.savings.per_call.now)} delta={change(i.savings.per_call, true)} under={`compared with ${i.before}`} />
               <Tile label="From the cache" value={percent(i.savings.cached.now)} delta={change(i.savings.cached, false, true)} under={`compared with ${i.before}`} />
               <Tile label="A chat waits" value={i.habits.reply_ms === null ? "—" : wait(i.habits.reply_ms)} under="for your answer" />

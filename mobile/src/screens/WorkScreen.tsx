@@ -529,7 +529,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
           <PressScale accessibilityRole="button" accessibilityLabel={`${i.number !== null ? `#${i.number} ` : ""}${i.title}, ${i.word}${said ? `, ${said}` : ""}`} accessibilityHint="Opens its details" onPress={() => setDetail(i.key)} scaleTo={0.99} style={{ flex: 1, gap: 6 }}>
             <View>
-              <Txt variant="body" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
+              <Txt variant="body" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
                 {i.title}
               </Txt>
               <Txt variant="small" tone="ink2" numberOfLines={2} style={{ fontSize: 15, lineHeight: 20 }}>
@@ -614,7 +614,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
               <View key={repo} style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
                   <View accessible accessibilityLabel={`${these.length} merged in ${repo}, waiting for a release: ${these.map((i) => i.title).join(", ")}`} style={{ flex: 1 }}>
-                    <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
+                    <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
                       {these.length} merged in {repo}
                     </Txt>
                     <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20 }}>
