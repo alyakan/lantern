@@ -279,7 +279,7 @@ describe("a tablet with the chats pinned", () => {
     await settle();
     await press("Review");
     expect(screen.getByTestId("decision-pane")).toBeTruthy();
-    expect(screen.getByLabelText("Swipe to allow")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
     // The chat and its pane under it are out of the screen reader's reach until it is done.
     expect(screen.getByTestId("detail-under", { includeHiddenElements: true }).props.accessibilityElementsHidden).toBe(true);
     await press("Deny");

@@ -304,7 +304,7 @@ describe("moving around", () => {
   it("reviews a prompt from the stack, and comes back to Home when it is closed", async () => {
     await open({ chats: [chat()], waiting: [waiting()] });
     await press("Review");
-    expect(screen.getByLabelText("Swipe to allow")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
     await press("Deny");
     await waitFor(() => expect(screen.getByText("Denied.")).toBeTruthy());
     await press("Done");
