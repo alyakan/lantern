@@ -419,7 +419,18 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, sele
   };
   const body = drawnNatively ? (
     <View style={{ gap: 8 }}>
-      {pieces(blocks).map((p) => (p.kind === "prose" ? <NativeProse key={p.at} paragraphs={proseParagraphs(p.blocks, look, fileOf)} linkColor={accent} onFile={links?.onFile} onQuote={onQuote} /> : block(p.block, p.at)))}
+      {pieces(blocks).map((p) => {
+        if (p.kind === "block") return block(p.block, p.at);
+        const words = <NativeProse key={p.at} paragraphs={proseParagraphs(p.blocks, look, fileOf)} linkColor={accent} onFile={links?.onFile} onQuote={onQuote} />;
+        // A quote in its bar, as the React one has it.
+        return p.quote ? (
+          <View key={p.at} style={{ borderLeftWidth: 3, borderLeftColor: look_(tone, colors).bar, paddingLeft: 10 }}>
+            {words}
+          </View>
+        ) : (
+          words
+        );
+      })}
     </View>
   ) : (
     <View style={{ gap: 8 }}>{blocks.map(block)}</View>

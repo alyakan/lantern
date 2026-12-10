@@ -130,7 +130,8 @@ export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code
         out.push(body(spanRuns(b.spans, look, fileOf)));
         break;
       case "quote":
-        out.push(body(spanRuns(b.spans, look, fileOf), { color: look.quiet, indent: 13, hanging: 13 }));
+        // Its bar and the room after it are drawn around the view (see Markdown).
+        out.push(body(spanRuns(b.spans, look, fileOf), { color: look.quiet }));
         break;
       case "list":
         b.items.forEach((item, j) => {
@@ -148,16 +149,20 @@ export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code
   return out;
 }
 
-/** What one native view holds, in order: a run of prose blocks, or one block that keeps its own box. */
-export type Piece = { kind: "prose"; blocks: Prose[]; at: number } | { kind: "block"; block: Block; at: number };
+/**
+ * What one native view holds, in order: a run of prose blocks, or one block that keeps its own box. A quote is a run of its
+ * own, drawn inside its bar (the text view can't draw a bar beside a paragraph).
+ */
+export type Piece = { kind: "prose"; blocks: Prose[]; at: number; quote: boolean } | { kind: "block"; block: Block; at: number };
 
 /** A message's blocks with each run of prose put together, so it reads (and selects) as one. `at` is where the piece starts. */
 export function pieces(blocks: Block[]): Piece[] {
   const out: Piece[] = [];
   blocks.forEach((b, i) => {
     const last = out[out.length - 1];
-    if (isProse(b) && last?.kind === "prose") last.blocks.push(b);
-    else if (isProse(b)) out.push({ kind: "prose", blocks: [b], at: i });
+    const quote = b.kind === "quote";
+    if (isProse(b) && last?.kind === "prose" && last.quote === quote) last.blocks.push(b);
+    else if (isProse(b)) out.push({ kind: "prose", blocks: [b], at: i, quote });
     else out.push({ kind: "block", block: b, at: i });
   });
   return out;
