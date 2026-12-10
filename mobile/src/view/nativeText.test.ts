@@ -46,8 +46,10 @@ describe("native text", () => {
     expect(ps[2].runs[0].text).toBe("☐\t");
   });
 
-  it("sets a quote in the quiet colour, indented", () => {
+  it("sets a quote in the quiet colour, as a run of its own so it can sit in its bar", () => {
     const [q] = proseParagraphs(prose("> careful"), look, null);
-    expect(q).toMatchObject({ color: look.quiet, indent: 13, hanging: 13 });
+    expect(q).toMatchObject({ color: look.quiet, indent: 0 });
+    const p = pieces(parseMarkdown("Before.\n\n> careful\n\nAfter."));
+    expect(p.map((x) => x.kind === "prose" && x.quote)).toEqual([false, true, false]);
   });
 });
