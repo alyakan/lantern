@@ -94,6 +94,8 @@ export class FakeMac implements Transport {
           conn.channel = macChannel(this.c);
           return;
         }
+        // A socket the phone's system let go of while the app was away: writing to it fails on the phone itself.
+        if (this.broken) throw new Error("Socket is not connected");
         const plain = conn.channel!.open(frame);
         if (!plain) return;
         const msg = JSON.parse(utf8Decode(plain)) as ClientMessage;
@@ -133,6 +135,8 @@ export class FakeMac implements Transport {
 
   /** Stops answering without closing anything, as a link does that died while the phone was away (asleep, or off Wi-Fi). */
   silent = false;
+  /** Writing to a link fails on the phone (see the send callback). */
+  broken = false;
 
   /** Drops every connection, as a Mac going to sleep would. */
   dropAll() {

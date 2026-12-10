@@ -895,6 +895,18 @@ describe("a chat that has nothing to show yet", () => {
     expect(screen.getByText("Hello there")).toBeTruthy();
   });
 
+  it("keeps a chat it showed when asking again fails, but says it may be out of date, with Try again", async () => {
+    const { controller } = await open();
+    await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "reset", slot: "a", seq: 2, page: 0, done: true, hidden: 0, events: [{ kind: "user_text", text: "Hello there", at: 1, sent_by: "desktop" }] } }));
+    await act(async () => controller.sync.apply({ type: "load_failed", slot: "a", why: "Your Mac didn't answer in time." }));
+    expect(screen.getByText("Hello there")).toBeTruthy();
+    expect(screen.getByText("This may be out of date: Your Mac didn't answer in time.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    // Brought up to date, it says nothing more.
+    await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "reset", slot: "a", seq: 3, page: 0, done: true, hidden: 0, events: [{ kind: "user_text", text: "Hello there", at: 1, sent_by: "desktop" }] } }));
+    expect(screen.queryByTestId("stale-chat")).toBeNull();
+  });
+
   it("says it is waiting for the Mac, not that it failed, while the phone is not connected", async () => {
     const { controller } = makeController();
     await renderWith(<ChatScreen {...handlers()} />, { chats: [chat()], connection: { kind: "offline", reason: "No route to the Mac", retryInMs: 2000 } }, controller);

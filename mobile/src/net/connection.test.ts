@@ -232,6 +232,23 @@ describe("staying connected", () => {
     expect(r.mac.opened).not.toContain("192.168.1.99:47123");
   });
 
+  it("a Keychain that won't give the Mac's details (the phone is locked) is asked again, not given up on until the app is killed", async () => {
+    const r = rig(connectCase);
+    r.store.mac = paired(r.k);
+    const load = r.store.load.bind(r.store);
+    let locked = true;
+    r.store.load = async () => {
+      if (locked) throw new Error("User interaction is not allowed.");
+      return load();
+    };
+    await r.conn.start();
+    await flush();
+    expect(r.states.at(-1)).toMatchObject({ kind: "offline", retryInMs: expect.any(Number) });
+    locked = false;
+    for (let i = 0; i < 10; i++) await flush();
+    expect(r.states.at(-1)).toMatchObject({ kind: "connected" });
+  });
+
   it("forgetting the Mac stops and says it is unpaired", async () => {
     const r = rig();
     await r.conn.pair(offer(r.k));
@@ -346,6 +363,24 @@ describe("what goes wrong around a connection", () => {
     expect(r.mac.requests.map((q) => q.op)).toContain("list_waiting");
     // The sync store is told, so it follows its chats again over it.
     expect(stillUp).toHaveLength(1);
+    r.conn.stop();
+  });
+
+  it("coming back to the foreground on a link the phone can't write to any more dials again, rather than taking the failure for an answer", async () => {
+    const r = rig(connectCase);
+    r.store.mac = { macKey: toBase64Url(r.k.macKey), deviceKey: toBase64Url(r.k.device.privateKey), hosts: ["192.168.1.20"], port: 47123, macName: "Test Mac" };
+    (r.conn as unknown as { d: { probeWait: number } }).d.probeWait = 20;
+    await r.conn.start();
+    for (let i = 0; i < 10; i++) await flush();
+    const stillUp: unknown[] = [];
+    (r.conn as unknown as { d: { onStillUp: (s: unknown) => void } }).d.onStillUp = (s) => stillUp.push(s);
+    r.mac.broken = true;
+    r.conn.resume();
+    await flush();
+    r.mac.broken = false;
+    for (let i = 0; i < 30 && r.mac.opened.length < 2; i++) await flush();
+    expect(stillUp).toHaveLength(0);
+    expect(r.mac.opened).toHaveLength(2);
     r.conn.stop();
   });
 

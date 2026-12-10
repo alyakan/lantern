@@ -1,6 +1,6 @@
 import type { Request } from "../protocol/generated/Request";
-import { ANSWER_WAIT, UPLOAD_WAIT, type Pushed, type Session } from "../net/session";
-import { FIRST_SEND_WAIT, NEW_CHAT_WAIT, RESTARTED, Sync, SUGGESTIONS_KEPT_MS } from "./sync";
+import { ANSWER_WAIT, LinkLost, UPLOAD_WAIT, type Pushed, type Session } from "../net/session";
+import { FIRST_SEND_WAIT, LOST_SEND, NEW_CHAT_WAIT, RESTARTED, Sync, SUGGESTIONS_KEPT_MS } from "./sync";
 import type { Held, OutboxStore } from "../outbox";
 
 /** A session that records what it was asked and answers from a table. */
@@ -694,6 +694,76 @@ describe("what a phone may choose for a chat", () => {
       const sends = asked.filter((r) => r.op === "send");
       expect(sends).toHaveLength(2);
       expect(sends[1]).toEqual({ op: "send", slot: "s9", text: "look", client_id: "m-1", images: [{ media_type: "image/jpeg", data: "/9j/" }] });
+    });
+
+    /** A session whose `op` requests are lost with the link (the phone went into a pocket, or changed networks). */
+    const droppingSession = (features: string[], op: Request["op"]) => {
+      const asked: Request[] = [];
+      const session = {
+        welcome: { type: "welcome", protocol: 1, app_version: "t", mac_name: "Mac", epoch: 1, features },
+        ask: async (r: Request) => {
+          asked.push(r);
+          if (r.op === op) throw new LinkLost("The connection to your Mac closed.");
+          return r.op === "new_chat" ? { slot: "s9" } : null;
+        },
+      } as unknown as Session;
+      return { session, asked };
+    };
+
+    it("goes on by itself over the next connection when its ask was lost with the link, by the same id, so it is never made twice", async () => {
+      const { sync } = rig();
+      const first = droppingSession(["newchatstart"], "new_chat");
+      sync.onSession(first.session);
+      sync.startChat({ id: "start-1", project: "/p", projectName: "web", text: "hi" });
+      await settle();
+      sync.flush();
+      expect(sync.getState().starts[0]).toEqual(expect.objectContaining({ slot: null, problem: "The connection to your Mac closed." }));
+      // Back: nothing to tap. The Mac made it (or is making it) for that id, and answers with that chat.
+      const { session, asked } = fakeSession(1, { new_chat: { slot: "s9" } }, {}, ["newchatstart"]);
+      sync.onSession(session);
+      await settle();
+      sync.flush();
+      expect(asked.filter((r) => r.op === "new_chat")).toEqual([expect.objectContaining({ start_id: "start-1" })]);
+      expect(sync.getState().starts[0].slot).toBe("s9");
+      expect(asked.filter((r) => r.op === "send")).toEqual([{ op: "send", slot: "s9", text: "hi", client_id: "m-1" }]);
+    });
+
+    it("sends again by itself a first message lost with the link, and what was written after it, once a Mac that keeps a line of messages is back", async () => {
+      const { sync } = rig();
+      let n = 0;
+      (sync as unknown as { newId: () => string }).newId = () => `m-${++n}`;
+      const first = droppingSession(["newchatstart", "sendline"], "send");
+      sync.onSession(first.session);
+      sync.startChat({ id: "start-1", project: "/p", projectName: "web", text: "one" });
+      sync.queueStart("start-1", "two");
+      await settle();
+      sync.flush();
+      // Said for what it is, not as a failure to deal with.
+      expect(sync.getState().views.s9.items).toEqual([expect.objectContaining({ text: "one", failed: LOST_SEND }), expect.objectContaining({ text: "two", failed: LOST_SEND })]);
+      const { session, asked } = fakeSession(1, {}, {}, ["newchatstart", "sendline"]);
+      sync.onSession(session);
+      await settle();
+      sync.flush();
+      // Under their own ids, in order: the Mac sent each once, whatever became of the link.
+      expect(asked.filter((r) => r.op === "send")).toEqual([
+        { op: "send", slot: "s9", text: "one", client_id: "m-1" },
+        { op: "send", slot: "s9", text: "two", client_id: "m-2" },
+      ]);
+      expect(sync.getState().views.s9.items.every((it) => it.kind === "user" && !it.failed)).toBe(true);
+    });
+
+    it("leaves a message lost with the link to an older Mac for Try again: it might say it went when it didn't", async () => {
+      const { sync } = rig();
+      const first = droppingSession(["newchatstart"], "send");
+      sync.onSession(first.session);
+      sync.startChat({ id: "start-1", project: "/p", projectName: "web", text: "one" });
+      await settle();
+      sync.flush();
+      expect(sync.getState().views.s9.items).toEqual([expect.objectContaining({ failed: "The connection to your Mac closed." })]);
+      const { session, asked } = fakeSession(1, {}, {}, ["newchatstart"]);
+      sync.onSession(session);
+      await settle();
+      expect(asked.some((r) => r.op === "send")).toBe(false);
     });
 
     it("lets a start go: one the Mac then refuses says nothing, and what it had is given back first", async () => {

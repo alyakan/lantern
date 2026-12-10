@@ -35,6 +35,9 @@ export class Refused extends Error {}
 /** A request on an open connection got no answer in its time (an answer that is an error is not this). */
 export class NoReply extends Error {}
 
+/** A request that couldn't reach the Mac at all: the connection was gone, or closed while it waited. Never an answer from the Mac. */
+export class LinkLost extends Error {}
+
 function sendMessage(link: Link, channel: Channel, msg: ClientMessage) {
   for (const frame of channel.seal(utf8Encode(JSON.stringify(msg)))) link.send(frame);
 }
@@ -117,7 +120,7 @@ export class Session {
   /** Asks the Mac; resolves to its answer, rejects with its error (in words for the user). */
   ask<T = unknown>(request: Request, wait: number = ANSWER_WAIT): Promise<T> {
     // A connection that is gone answers at once, not after the wait for an answer that can't come.
-    if (this.closed) return Promise.reject(new Error("The connection to your Mac closed."));
+    if (this.closed) return Promise.reject(new LinkLost("The connection to your Mac closed."));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -130,7 +133,7 @@ export class Session {
       } catch (e) {
         clearTimeout(timer);
         this.answers.delete(id);
-        reject(e as Error);
+        reject(new LinkLost((e as Error)?.message || "The connection to your Mac closed."));
       }
     });
   }
@@ -153,10 +156,11 @@ export class Session {
         resolve(up);
       };
       this.hearing.add(heard);
-      // An answer that is an error is still an answer; a link that closed is the dialling loop's to deal with.
+      // An answer that is an error is still an answer. Nothing back, or a link that couldn't carry the question, is not: a
+      // connection that only looks open (its socket died while the app was away) is dialled again, not kept and trusted.
       this.ask({ op: "list_waiting" }, most).then(
         () => settle(true),
-        (e) => settle(!(e instanceof NoReply)),
+        (e) => settle(!(e instanceof NoReply || e instanceof LinkLost)),
       );
     });
   }
@@ -193,7 +197,7 @@ export class Session {
       this.link.close();
       for (const [, w] of this.answers) {
         clearTimeout(w.timer);
-        w.reject(new Error("The connection to your Mac closed."));
+        w.reject(new LinkLost("The connection to your Mac closed."));
       }
       this.answers.clear();
     }

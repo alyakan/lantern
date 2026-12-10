@@ -81,6 +81,8 @@ const FIND_WAIT = 1500;
 const PROBE_WAIT = 3000;
 /** See `watch`: short enough that a dead link is found within about half a minute, long enough to cost nothing. */
 const HEARTBEAT_MS = 15_000;
+/** How soon a Keychain that wouldn't give the Mac's details is asked again. */
+const KEYCHAIN_RETRY_MS = 2000;
 /** A connection that lasted less than this before it dropped counts as a failed try: the next one waits its turn. */
 const STEADY_MS = 10_000;
 
@@ -206,7 +208,27 @@ export class Connection {
   async start(): Promise<void> {
     if (this.looping || this.session) return;
     const my = ++this.gen;
-    const paired = await this.d.store.load();
+    let paired: PairedMac | null;
+    try {
+      paired = await this.d.store.load();
+    } catch {
+      // The Keychain can refuse while the phone is locked (a link that dropped with the app in the back dials from here). That
+      // used to end the dialling for good, with nothing left to try until the app was killed: it tries again shortly instead.
+      if (my !== this.gen) return;
+      this.d.onState({ kind: "offline", reason: "Couldn't read your Mac's details on this phone yet.", retryInMs: KEYCHAIN_RETRY_MS });
+      this.loopGen = my;
+      try {
+        await this.pause(KEYCHAIN_RETRY_MS);
+      } finally {
+        if (this.loopGen === my) {
+          this.loopGen = null;
+          this.wakeUp = null;
+        }
+      }
+      // Back in front (`resume`) cuts the pause short.
+      if (my === this.gen && !this.session) void this.start();
+      return;
+    }
     if (my !== this.gen) return;
     if (!paired) return this.d.onState({ kind: "unpaired" });
     void this.loop(paired, my);

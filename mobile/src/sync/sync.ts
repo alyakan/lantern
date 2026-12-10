@@ -35,7 +35,7 @@ import type { RemoteChanges } from "../protocol/generated/RemoteChanges";
 import type { RemoteChangeScope } from "../protocol/generated/RemoteChangeScope";
 import type { Insights } from "../protocol/generated/Insights";
 import type { InsightsRange } from "../protocol/generated/InsightsRange";
-import { UPLOAD_WAIT, type Pushed, type Session } from "../net/session";
+import { LinkLost, NoReply, UPLOAD_WAIT, type Pushed, type Session } from "../net/session";
 import { artifactList, type Artifact } from "../view/artifacts";
 import { newShellId } from "../view/shell";
 import type { PickedImage } from "../view/attachments";
@@ -57,10 +57,13 @@ interface KeptStart {
   queued: string[];
   /** Being asked of the Mac now. */
   going: boolean;
+  /** Its ask was lost with the link (not refused by the Mac): asked again, by the same id, once the next connection is up. */
+  linkLost: boolean;
 }
 
-/** How long the Mac has to make a new chat: its window opens it (a few seconds), and a slow Mac or a busy window takes longer. */
-export const NEW_CHAT_WAIT = 45_000;
+/** How long the Mac has to make a new chat: its window opens it (a few seconds), and a slow Mac or a busy window takes longer (the
+ * Mac gives its window 45 seconds). */
+export const NEW_CHAT_WAIT = 60_000;
 /** How long a chat's first message may take: the Mac holds it until the chat's agent is up, which it gives a minute and a half. */
 export const FIRST_SEND_WAIT = 120_000;
 
@@ -77,6 +80,9 @@ const NO_STORE: OutboxStore = { load: async () => ({ held: [], epoch: null }), s
 
 /** What a message that waited says when the Mac came back as another run: its chats are named afresh, so where it was for is unknown. */
 export const RESTARTED = "Your Mac restarted or this chat changed while it waited, so it wasn't sent. Copy it into the chat you meant.";
+
+/** What a message lost with the link says until the next connection sends it again (see Sync.lostSends). */
+export const LOST_SEND = "The connection dropped. It goes again when your Mac is back.";
 
 /** How long held messages wait for a new connection's chat list before they are checked against what is known. */
 const CHATS_WAIT = 4000;
@@ -191,6 +197,9 @@ export class Sync {
       this.keep();
     }
     if (!this.away) for (const slot of this.followed) void this.subscribeTo(slot);
+    // Starts whose ask was lost with the last link go on by themselves.
+    if (this.has("newchatstart")) for (const kept of [...this.starting.values()]) if (kept.linkLost) this.retryStart(kept.id);
+    this.resendLost();
     void this.sendHeld();
     void this.refreshWaiting();
     void this.refreshDesk();
@@ -200,7 +209,7 @@ export class Sync {
   };
 
   private ask<T>(request: Request, wait?: number): Promise<T> {
-    if (!this.session) return Promise.reject(new Error("Not connected to your Mac."));
+    if (!this.session) return Promise.reject(new LinkLost("Not connected to your Mac."));
     return this.session.ask<T>(request, wait);
   }
 
@@ -470,14 +479,32 @@ export class Sync {
    * Try again). In a chat whose first message is still going, it goes after that one. `wait`: how long the Mac has to answer.
    */
   async send(slot: string, text: string, images: PickedImage[] = [], clientId: string = this.newId(), wait?: number) {
+    // Sent again by hand (Try again): it isn't also sent again by itself.
+    this.lostSends = this.lostSends.filter((m) => m.clientId !== clientId);
     this.apply({ type: "sending", slot, clientId, text, at: this.now(), ...(images.length > 0 ? { thumbs: images.map((i) => i.uri) } : {}) });
     const first = this.firstGoing.get(slot);
     if (first) await first;
     await this.deliver(slot, text, images, clientId, wait);
   }
 
+  /**
+   * Messages lost with the link to a Mac that keeps a line of messages (`sendline`), in the order they were written: sent again,
+   * under their own ids, as soon as the next connection is up. That Mac sent each all the same, or tells why it didn't, and never
+   * sends one twice, so nothing waits for a Try again (a new chat's first message went this way, and the chat sat empty).
+   */
+  private lostSends: { slot: string; text: string; images: PickedImage[]; clientId: string }[] = [];
+
+  private resendLost() {
+    if (!this.has("sendline") || this.lostSends.length === 0) return;
+    const lost = this.lostSends.splice(0);
+    void (async () => {
+      for (const m of lost) await this.send(m.slot, m.text, m.images, m.clientId);
+    })();
+  }
+
   /** Sends a message already shown as sending: whether it went (if not, it says why, and its photos are kept for Try again). */
   private async deliver(slot: string, text: string, images: PickedImage[], clientId: string, wait?: number): Promise<boolean> {
+    const line = this.has("sendline");
     let carded = false;
     try {
       // Only to a Mac that says it takes them: an older one would send the words and say nothing of the pictures.
@@ -496,7 +523,9 @@ export class Sync {
     } catch (e) {
       if (images.length > 0) this.photos.set(clientId, images);
       if (carded) this.onFailed?.(clientId);
-      this.apply({ type: "send_failed", slot, clientId, error: (e as Error).message });
+      const lost = line && (e instanceof LinkLost || e instanceof NoReply);
+      if (lost && !this.lostSends.some((m) => m.clientId === clientId)) this.lostSends.push({ slot, text, images, clientId });
+      this.apply({ type: "send_failed", slot, clientId, error: lost ? LOST_SEND : (e as Error).message });
       return false;
     }
   }
@@ -581,7 +610,7 @@ export class Sync {
    */
   startChat(start: { id: string; project: string; projectName: string; text: string; choice?: NewChatChoice; images?: PickedImage[] }) {
     const images = start.images ?? [];
-    const kept: KeptStart = { id: start.id, project: start.project, text: start.text, choice: start.choice ?? {}, images, clientId: this.newId(), slot: null, queued: [], going: false };
+    const kept: KeptStart = { id: start.id, project: start.project, text: start.text, choice: start.choice ?? {}, images, clientId: this.newId(), slot: null, queued: [], going: false, linkLost: false };
     this.starting.set(start.id, kept);
     this.apply({ type: "start_added", start: { id: start.id, project: start.project, projectName: start.projectName, text: start.text, thumbs: images.map((i) => i.uri), at: this.now(), slot: null, problem: null, queued: [] } });
     void this.makeStart(kept);
@@ -591,6 +620,7 @@ export class Sync {
   retryStart(id: string) {
     const kept = this.starting.get(id);
     if (!kept || kept.going || kept.slot) return;
+    kept.linkLost = false;
     this.apply({ type: "start_again", id });
     void this.makeStart(kept);
   }
@@ -636,6 +666,9 @@ export class Sync {
       slot = (await this.ask<StartedChat>(request, !named && images.length > 0 ? UPLOAD_WAIT : NEW_CHAT_WAIT)).slot;
     } catch (e) {
       kept.going = false;
+      // Lost with the link, not refused: a Mac that names starts made it (or is making it) whatever became of the link, so it is
+      // asked again by the same id once the next connection is up, and has its chat, never a second one.
+      kept.linkLost = named && (e instanceof LinkLost || e instanceof NoReply);
       // Let go meanwhile: nothing is left to say it on.
       if (this.starting.get(kept.id) === kept) this.apply({ type: "start_failed", id: kept.id, problem: (e as Error)?.message || "Your Mac didn't start the chat." });
       return;
@@ -657,7 +690,11 @@ export class Sync {
       let ok = !named || (await this.deliver(slot, kept.text, kept.images, kept.clientId, FIRST_SEND_WAIT));
       for (const r of rest) {
         if (ok) ok = await this.deliver(slot, r.text, [], r.clientId);
-        else this.apply({ type: "send_failed", slot, clientId: r.clientId, error: "Not sent: the message before it didn't go." });
+        // The one before it was lost with the link and goes again with the next one: this goes after it, then.
+        else if (this.lostSends.length > 0) {
+          this.lostSends.push({ slot, text: r.text, images: [], clientId: r.clientId });
+          this.apply({ type: "send_failed", slot, clientId: r.clientId, error: LOST_SEND });
+        } else this.apply({ type: "send_failed", slot, clientId: r.clientId, error: "Not sent: the message before it didn't go." });
       }
     })();
     this.firstGoing.set(slot, chain);

@@ -869,6 +869,15 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
           </Txt>
         </Pressable>
       )}
+      {/* What was shown stays, but it isn't the chat as it is now: said, with a way to ask again, never passed off as up to date. */}
+      {view.loaded && !!view.loadError && online && (
+        <View testID="stale-chat" accessibilityRole="alert" style={{ marginHorizontal: gutter, marginBottom: 6, backgroundColor: colors.card, borderRadius: radius.inner, padding: 10, flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Txt variant="small" tone="ink2" style={{ flex: 1 }}>
+            This may be out of date: {view.loadError}
+          </Txt>
+          <Button label="Try again" kind="ghost" onPress={() => sync.retryLoad(slot)} />
+        </View>
+      )}
     </>
   );
   const foot = (
