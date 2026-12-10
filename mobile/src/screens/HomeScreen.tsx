@@ -1,7 +1,7 @@
 import { tightest, tightestText } from "../view/providerUsage";
 import { Fragment, useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { useToTop } from "../ui/useToTop";
-import { Animated, LayoutAnimation, Platform, RefreshControl, StyleSheet, View } from "react-native";
+import { Animated, LayoutAnimation, Platform, RefreshControl, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { loadFolded, loadGrouping, saveFolded, saveGrouping } from "../prefs";
 import { known } from "../prefsKnown";
@@ -10,7 +10,7 @@ import { setPinned, settlePins, usePins } from "../pins";
 import { useConnectionState, useController, useSyncState } from "../shell/hooks";
 import { useMacCan } from "../shell/useControls";
 import { useTipJar, useTips } from "../shell/tipsContext";
-import { Button, Tag, Tile, Txt } from "../ui/components";
+import { GlassPill, GroupCard, Num, Tile, Txt } from "../ui/components";
 import { FadeSlideIn, PressScale, PulseDot, run, skips } from "../ui/motion";
 import { useAccent } from "../ui/accent";
 import { Chevron } from "../ui/Chevron";
@@ -20,23 +20,19 @@ import { PinIcon } from "../ui/PinIcon";
 import { Dots, HomeSkeleton } from "../ui/skeleton";
 import { SwipeRow } from "../ui/SwipeRow";
 import { radius, shadow, space, useColors } from "../ui/theme";
-import { countsOf, diffPreviewOf } from "../view/diffPreview";
 import { gutterFor } from "../view/layout";
 import { useLayout } from "../shell/useLayout";
-import { cards, groups, headline, matches, projectTint, rows, sections, teamSummary, type Card, type Grouping, type Group, type Row } from "../view/home";
+import { cards, groups, matches, projectTint, rows, sections, teamSummary, type Grouping, type Group, type Row, type SectionKey } from "../view/home";
 import type { Draft } from "./NewChatSheet";
 import type { ChatStart } from "../sync/reducer";
 import { HomeSearch } from "./HomeSearch";
 
 import { ChatActionsSheet } from "./ChatActions";
 import { CloseChatSheet } from "./CloseChat";
-import { TOP_BAR_GAP, TOP_BAR_HEIGHT, TopBar } from "../ui/TopBar";
 import { UsageRing } from "../ui/UsageRing";
 import { tabBarRoom } from "../ui/TabBar";
 import { nextSteps } from "../view/work";
-import { SearchBar, type BarSearch } from "./SearchBar";
-import { COMPOSER_FILL } from "../ui/Glass";
-import { Deck } from "./NeedsDeck";
+import { NeedsCard } from "./NeedsCard";
 import { WebCards } from "./WebCards";
 import { FocusGlyph, SingleBanner, SingleSheet } from "./SingleProject";
 
@@ -72,6 +68,12 @@ export interface HomeProps {
   tabbed?: boolean;
   /** Its tab tapped again while shown (a count): back to the top of the list. */
   toTop?: number;
+  /** The usage in full: the sheet the ring pill at the top opens. */
+  onOpenUsage?: () => void;
+  /** On a phone, the tab bar's search circle was pressed (a count): the search opens over the bar. */
+  searchAsk?: number;
+  /** On a phone, whether the search is open: the tab bar steps aside for its field. */
+  onSearching?: (on: boolean) => void;
 }
 
 /** The sidebar, drawn: a window with its left third set apart, filled in when the chats are pinned beside the chat. */
@@ -80,6 +82,17 @@ function PinGlyph({ pinned }: { pinned: boolean }) {
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 24, height: 18, borderRadius: 5, borderWidth: 1.5, borderColor: pinned ? colors.ink : colors.ink3, flexDirection: "row", overflow: "hidden" }}>
       <View style={{ width: 8, backgroundColor: pinned ? colors.ink : "transparent", borderRightWidth: 1.5, borderRightColor: pinned ? colors.ink : colors.ink3 }} />
+    </View>
+  );
+}
+
+/** A plus, in two rounded bars: New chat. */
+export function Plus({ color, size = 18 }: { color: string; size?: number }) {
+  const bar = 2.4;
+  return (
+    <View accessibilityElementsHidden style={{ width: size, height: size }}>
+      <View style={{ position: "absolute", left: (size - bar) / 2, top: 0, width: bar, height: size, borderRadius: bar / 2, backgroundColor: color }} />
+      <View style={{ position: "absolute", top: (size - bar) / 2, left: 0, height: bar, width: size, borderRadius: bar / 2, backgroundColor: color }} />
     </View>
   );
 }
@@ -148,79 +161,57 @@ function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset =
   // The tile is the chat's project's colour (the desktop sidebar's), so a chat is placed by it before it is read.
   const { bg, fg } = projectTint(row.projectColor, colors.plainTint);
   const accent = useAccent();
-  // The space between the row's own edge and its content.
-  const pad = inset > 8 ? inset - 8 : inset;
   const status = row.unread ? ", unread" : row.status === "needs_you" || row.team?.needsYou ? ", needs you" : row.status === "working" ? ", working" : row.status === "asleep" ? ", asleep" : row.status === "ended" ? ", stopped" : "";
+  // Where it is and what it is doing, in one quiet line: a team agent's role and its project in the project's colour, the
+  // provider when it isn't Claude, then what it is doing or last said. Each is its own run of words, so each can be found.
+  const bits: { text: string; color?: string }[] = [
+    ...(row.role ? [{ text: row.role, color: fg }] : []),
+    ...(showProject && row.project ? [{ text: row.project, color: fg }] : []),
+    ...(row.provider && row.provider !== "Claude" ? [{ text: row.provider }] : []),
+    ...(row.preview ? [{ text: row.preview }] : []),
+  ];
+  const working = row.status === "working";
+  const needs = row.status === "needs_you" || !!row.team?.needsYou;
   const body = (
-    <PressScale accessibilityRole="button" accessibilityLabel={`${row.team ? "Team: " : ""}${row.title}${row.role ? `, ${row.role}` : ""}, ${row.provider ?? "Claude"}${showProject && row.project ? `, ${row.project}` : ""}${status}${row.pinned ? ", pinned" : ""}${row.preview ? `, ${row.preview}` : ""}`} accessibilityState={{ selected }} onPress={onPress} onLongPress={onLongPress} accessibilityActions={onLongPress ? [{ name: "longpress", label: "More actions: pin, mark read, close" }] : undefined} onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onLongPress?.()} haptic="none" scaleTo={0.975} opacity={row.status === "asleep" ? 0.7 : 1} style={[{ flexDirection: "row", alignItems: "center", gap: 12, marginHorizontal: inset > 8 ? 8 : 0, paddingHorizontal: pad, paddingVertical: 9, minHeight: 56 }]}>
+    <PressScale accessibilityRole="button" accessibilityLabel={`${row.team ? "Team: " : ""}${row.title}${row.role ? `, ${row.role}` : ""}, ${row.provider ?? "Claude"}${showProject && row.project ? `, ${row.project}` : ""}${status}${row.pinned ? ", pinned" : ""}${row.preview ? `, ${row.preview}` : ""}`} accessibilityState={{ selected }} onPress={onPress} onLongPress={onLongPress} accessibilityActions={onLongPress ? [{ name: "longpress", label: "More actions: pin, mark read, close" }] : undefined} onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onLongPress?.()} haptic="none" scaleTo={0.975} opacity={row.status === "asleep" ? 0.7 : 1} style={[{ flexDirection: "row", alignItems: "center", gap: 12, marginHorizontal: inset > 16 ? inset - 16 : 0, paddingHorizontal: inset > 16 ? 16 : inset, paddingVertical: 12, minHeight: 64 }]}>
       {/* The chat you are in: a bar of the accent down the row's left, which travels to the next chat you open. */}
       <OpenBar selected={selected} place={place} color={accent} />
       <View>
         <Tile letter={row.initial} bg={bg} fg={fg} />
-        {/* Something new in it: a dot on the tile (cut out from the page behind it), and the title in bold below. */}
+        {/* Something new in it: a dot on the tile (cut out from the card behind it), and the title in bold beside it. */}
         {row.unread && <View accessibilityElementsHidden testID="unread-dot" style={{ position: "absolute", top: -3, right: -3, width: 14, height: 14, borderRadius: 7, backgroundColor: accent, borderWidth: 2, borderColor: background }} />}
       </View>
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {row.pinned && <PinIcon />}
-          <Txt variant="body" numberOfLines={1} style={{ flexShrink: 1, fontWeight: row.unread ? "700" : "400" }}>
+          <Txt variant="body" numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: row.unread ? "700" : "600" }}>
             {row.title}
           </Txt>
         </View>
-        {/* What it is doing, or last said (a Mac that doesn't say leaves the row as it was). */}
-        {!!row.preview && (
-          <Txt variant="small" tone="ink2" numberOfLines={1} style={{ marginTop: 1 }}>
-            {row.preview}
+        {bits.length > 0 && (
+          <Txt variant="small" tone="ink2" numberOfLines={1} style={{ fontSize: 15, lineHeight: 20 }}>
+            {bits.map((b, i) => (
+              <Fragment key={i}>
+                {i > 0 && " · "}
+                <Txt variant="small" tone="ink2" style={[{ fontSize: 15, lineHeight: 20 }, b.color ? { color: b.color, fontWeight: "600" } : null]}>
+                  {b.text}
+                </Txt>
+              </Fragment>
+            ))}
           </Txt>
         )}
-        {/* Where it is, in quiet words (a coloured dot, the project's name, and the provider only when it isn't Claude): no pills. */}
-        {((showProject && !!row.project) || !!row.role || (!!row.provider && row.provider !== "Claude")) && (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 }}>
-            {/* A team's agent says what it does (its role), where a chat says its project. */}
-            {!!row.role && (
-              <Txt variant="tiny" numberOfLines={1} style={{ color: fg, fontWeight: "600" }}>
-                {row.role}
-              </Txt>
-            )}
-            {!!row.role && showProject && !!row.project && (
-              <Txt variant="tiny" tone="ink3" accessibilityElementsHidden>
-                ·
-              </Txt>
-            )}
-            {showProject && !!row.project && <View accessibilityElementsHidden style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: fg }} />}
-            {showProject && !!row.project && (
-              <Txt variant="tiny" numberOfLines={1} style={{ flexShrink: 1, color: fg, fontWeight: "600" }}>
-                {row.project}
-              </Txt>
-            )}
-            {!!row.provider && row.provider !== "Claude" && showProject && !!row.project && (
-              <Txt variant="tiny" tone="ink3" accessibilityElementsHidden>
-                ·
-              </Txt>
-            )}
-            {!!row.provider && row.provider !== "Claude" && (
-              <Txt variant="tiny" tone="ink3" numberOfLines={1}>
-                {row.provider}
-              </Txt>
-            )}
-          </View>
-        )}
       </View>
-      {row.status === "working" ? (
-        <View style={{ alignItems: "flex-end", gap: 4 }}>
+      {working ? (
+        <View style={{ alignItems: "flex-end", gap: 2 }}>
+          {/* How long it has been at it, in cyan; until that is known, the working dots. */}
           <View accessibilityLabel="Working" accessible>
-            <Dots size={3} color={colors.ink3} />
+            {row.elapsed ? <Num size={17} color={colors.working}>{row.elapsed}</Num> : <Dots size={3} color={colors.working} />}
           </View>
-          {!!row.elapsed && (
-            <Txt variant="tiny" tone="ink3">
-              {row.elapsed}
-            </Txt>
-          )}
         </View>
       ) : (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {(row.status === "needs_you" || !!row.team?.needsYou) && <PulseDot color={colors.hi} />}
-          <Txt variant="tiny" tone={row.unread ? "ink" : "ink3"} style={row.unread ? { fontWeight: "700" } : undefined}>
+          {needs && <PulseDot color={colors.hi} />}
+          <Txt variant="small" tone={row.unread ? "ink" : "ink3"} style={row.unread ? { fontWeight: "700" } : undefined}>
             {row.note}
           </Txt>
         </View>
@@ -322,20 +313,6 @@ function StartRow({ start, color, inset, background, onPress }: { start: ChatSta
         </PressScale>
       </FadeSlideIn>
     </Glide>
-  );
-}
-
-/** A quiet label over a stretch of the list ("Waiting on you", "Earlier"). */
-function SectionLabel({ label, count, gutter }: { label: string; count: number; gutter: number }) {
-  return (
-    <View accessibilityRole="header" style={{ flexDirection: "row", alignItems: "baseline", gap: 6, paddingHorizontal: gutter, paddingTop: 14, paddingBottom: 2 }}>
-      <Txt variant="small" tone="ink2" style={{ fontWeight: "600" }}>
-        {label}
-      </Txt>
-      <Txt variant="tiny" tone="ink3">
-        {count}
-      </Txt>
-    </View>
   );
 }
 
@@ -467,7 +444,7 @@ function SupportCard({ onPress }: { onPress: () => void }) {
 }
 
 /** Home: what waits on you, as a headline and a stack, then your chats. */
-export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewChat, onOpenStart, onSupport, selectedSlot, pinned = false, onTogglePin, column, onOpenInsights, insightsShown = false, tabbed = false, toTop }: HomeProps) {
+export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewChat, onOpenStart, onSupport, selectedSlot, pinned = false, onTogglePin, column, onOpenInsights, insightsShown = false, tabbed = false, toTop, onOpenUsage, searchAsk, onSearching }: HomeProps) {
   const canInsights = useMacCan("insights");
   const scroller = useRef<ComponentRef<typeof Animated.ScrollView>>(null);
   useToTop(toTop, () => scroller.current?.scrollTo({ y: 0, animated: true }));
@@ -501,13 +478,11 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
   // Holding a chat down also offers to pin it, and to mark it read or unread (on this phone only).
   const [acting, setActing] = useState<Row | null>(null);
   const pins = usePins();
-  // How tall the bar floating over the list is, once it is measured.
-  const [barHeight, setBarHeight] = useState(0);
   // The chat whose swipe buttons are out (one at a time), and the search of the list (what is typed narrows it).
   const [openSlot, setOpenSlot] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  // How far the page is scrolled: the headline fades and trails as it goes.
+  // How far the page is scrolled.
   const scrollY = useRef(new Animated.Value(0)).current;
   // Your work, for a Mac that has it: a tablet's is in its main area, where no chat is open (a phone's is a tab). Neither has a
   // Desk: what finished on the Mac is listed here, under what needs you.
@@ -543,12 +518,10 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
   }, []);
 
   const stack = cards(waiting, chats);
-  const head = headline(stack.length);
   const list = rows(chats, now, seen, workingSince, pins);
   const macName = connection.kind === "connected" ? connection.welcome.mac_name : null;
-  // The limit nearest its end, across the providers, as a ring round the Mac's dot: drawn only once it runs low or will run out.
+  // The limit nearest its end, across the providers: the ring pill at the top of the page.
   const usage = macName ? tightest(plan, providerUsage, now) : null;
-  const ringed = usage && usage.view.tone !== "ok" ? usage : null;
   // What is searched for narrows the list; while it is, the rest of Home (what waits on you) steps aside.
   const asked = searching ? query.trim() : "";
   const shown = asked ? list.filter((r) => matches(r, asked)) : list;
@@ -594,53 +567,67 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
     setRefreshing(false);
   };
 
-  // A phone's search: a glass circle beside the bar, which grows into the field over it as the chat bar's does.
-  const listSearch: BarSearch = { active: searching, query, count: shown.length, position: 0, onOpen: () => setSearching(true), onChange: setQuery, onStep: () => {}, onCancel: closeSearch, placeholder: "Search chats", list: true };
-  const topRow = (
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-        <PressScale accessibilityRole="button" accessibilityLabel={macName ? `${macName}, connected${usage ? `. ${tightestText(usage)}` : ""}` : "Your Mac"} onPress={onOpenMac} hitSlop={10} haptic="select" scaleTo={0.94} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, flexShrink: 1 }}>
-          {/* The ring says enough while it is there: the dot stops pulsing inside it. */}
-          <UsageRing fill={ringed ? ringed.window.used : null} tone={ringed?.view.tone ?? "ok"}>
-            {/* A refresh going is said in the dot's place: nothing beside the name comes and goes, so the name keeps its room. */}
-            {refreshing ? (
-              <View accessibilityLabel="Refreshing" accessibilityRole="progressbar" accessible>
-                <Dots size={3} color={colors.go} />
-              </View>
-            ) : !macName ? (
-              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.ink3 }} />
-            ) : ringed ? (
-              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.go }} />
-            ) : (
-              <PulseDot color={colors.go} size={8} ms={2600} />
-            )}
-          </UsageRing>
-          <Txt variant="small" tone="ink2" numberOfLines={1}>
-            {macName ?? "Your Mac"}
-          </Txt>
-        </PressScale>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+  // Searching from the tab bar's circle (a phone): each press opens it; the tab bar steps aside while it is open.
+  const lastAsk = useRef(searchAsk ?? 0);
+  useEffect(() => {
+    if (searchAsk === undefined || searchAsk === lastAsk.current) return;
+    lastAsk.current = searchAsk;
+    setSearching(true);
+  }, [searchAsk]);
+  useEffect(() => onSearching?.(searching), [searching, onSearching]);
+  const startChat = (voice = false) => (single ? onNewChat({ text: "", project: single.project, ...(voice ? { voice } : {}) }) : voice ? onNewChat({ text: "", voice }) : onNewChat());
+  const usageColor = usage ? (usage.view.tone === "stop" ? colors.stop : usage.view.tone === "warn" ? colors.hi : colors.go) : colors.ink2;
+  const usagePct = usage ? Math.round(Math.max(0, Math.min(1, usage.window.used)) * 100) : null;
+  // The page's head, as Saffron & Ink draws it: its name as a large title, and beside it in glass the tightest usage limit (a
+  // ring and its number, opening the usage in full) and New chat. Under the name, the Mac it is on, which opens the Mac's sheet.
+  const head = (
+    <View style={{ paddingHorizontal: gutter, gap: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+        <Txt variant="headline" accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1 }}>
+          Chats
+        </Txt>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           {canSingle && !single && (
-            <PressScale accessibilityRole="button" accessibilityLabel="One project" onPress={() => setPicking(true)} hitSlop={12} haptic="select" scaleTo={0.9} style={{ minHeight: 32, justifyContent: "center" }}>
-              <FocusGlyph color={colors.ink2} />
-            </PressScale>
+            <GlassPill round label="One project" onPress={() => setPicking(true)}>
+              <FocusGlyph color={colors.ink} />
+            </GlassPill>
           )}
           {/* A tablet's chats: beside the chat, or slid in when asked and away once a chat is chosen. */}
           {onTogglePin && (
-            <PressScale accessibilityRole="button" accessibilityLabel={pinned ? "Unpin the chats" : "Pin the chats beside the chat"} accessibilityState={{ selected: pinned }} onPress={onTogglePin} hitSlop={12} haptic="select" scaleTo={0.9} style={{ minHeight: 32, justifyContent: "center" }}>
+            <PressScale accessibilityRole="button" accessibilityLabel={pinned ? "Unpin the chats" : "Pin the chats beside the chat"} accessibilityState={{ selected: pinned }} onPress={onTogglePin} hitSlop={12} haptic="select" scaleTo={0.9} style={{ minHeight: 44, justifyContent: "center" }}>
               <PinGlyph pinned={pinned} />
             </PressScale>
           )}
+          {usage && usagePct !== null && onOpenUsage && (
+            <GlassPill testID="usage-pill" label={`Usage: ${tightestText(usage)}`} hint="Opens the usage of every account" onPress={onOpenUsage}>
+              <UsageRing fill={usage.window.used} tone={usage.view.tone} size={26} stroke={4}>
+                <View />
+              </UsageRing>
+              <Num size={15} color={usageColor}>
+                {usagePct}%
+              </Num>
+            </GlassPill>
+          )}
+          <GlassPill round label="New chat" hint={tabbed ? "Hold to talk" : undefined} onPress={() => startChat()} onLongPress={tabbed ? () => startChat(true) : undefined}>
+            <Plus color={colors.ink} />
+          </GlassPill>
         </View>
       </View>
-  );
-  const top = tabbed ? (
-    <View style={{ marginHorizontal: space.lg }}>
-      <SearchBar search={listSearch} capsule={{ minHeight: TOP_BAR_HEIGHT, borderRadius: radius.pill, paddingHorizontal: space.lg, paddingVertical: 6 }} fill={COMPOSER_FILL} lift={0.08}>
-        <View style={{ flex: 1, alignSelf: "stretch", justifyContent: "center" }}>{topRow}</View>
-      </SearchBar>
+      <PressScale accessibilityRole="button" accessibilityLabel={macName ? `${macName}, connected${usage ? `. ${tightestText(usage)}` : ""}` : "Your Mac"} onPress={onOpenMac} hitSlop={10} haptic="select" scaleTo={0.96} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32 }}>
+        {refreshing ? (
+          <View accessibilityLabel="Refreshing" accessibilityRole="progressbar" accessible>
+            <Dots size={3} color={colors.go} />
+          </View>
+        ) : macName ? (
+          <PulseDot color={colors.go} size={8} ms={2600} />
+        ) : (
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.ink3 }} />
+        )}
+        <Txt variant="small" tone="ink2" numberOfLines={1} style={{ fontSize: 15, lineHeight: 20 }}>
+          {macName ?? "Your Mac"}
+        </Txt>
+      </PressScale>
     </View>
-  ) : (
-    <TopBar>{topRow}</TopBar>
   );
 
   const banner = single && <SingleBanner single={single} onShowAll={() => void controller.sync.setSingle(null).catch(() => {})} />;
@@ -658,9 +645,11 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
         // Buttons a swipe laid out go back in when the list moves.
         onScrollBeginDrag={() => setOpenSlot(null)}
         // The list starts under the bar floating over it, and scrolls under it.
-        contentContainerStyle={{ paddingTop: (barHeight || insets.top + TOP_BAR_GAP + TOP_BAR_HEIGHT) + 4, paddingBottom: tabbed ? tabBarRoom(insets.bottom) : insets.bottom + 96 }}
+        contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: tabbed ? tabBarRoom(insets.bottom) : insets.bottom + 96 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="transparent" colors={["transparent"]} progressBackgroundColor="transparent" />}
       >
+        <View testID="home-bar">{head}</View>
+        {banner}
         {column && section !== "chats" ? (
           <FadeSlideIn key={section}>
             <SectionHead title={section === "work" ? "Work" : "Timeline"} onBack={() => column.onSection("chats")} />
@@ -678,36 +667,21 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
           <>
         {!asked && (
           <>
-            {/* The headline fades and trails behind as the page scrolls up over it. */}
-            <Animated.View accessibilityRole="header" style={{ paddingHorizontal: gutter, paddingTop: 14, paddingBottom: 16, opacity: scrollY.interpolate({ inputRange: [0, 110], outputRange: [1, 0.2], extrapolate: "clamp" }), transform: [{ translateY: scrollY.interpolate({ inputRange: [0, 130], outputRange: [0, 40], extrapolate: "clamp" }) }] }}>
-              <Txt variant="headline">{head.big}</Txt>
-              <Txt variant="headline" tone="ink3">
-                {head.small}
-              </Txt>
-            </Animated.View>
-
-            {stack.length > 0 && <Deck list={stack} onOpenChat={onOpenChat} onReview={onReview} />}
-            {stack.length > 1 && (
-              <Txt variant="small" tone="ink2" style={{ paddingHorizontal: gutter, paddingTop: 2 }}>
-                {stack.length - 1} more after this one
-              </Txt>
-            )}
+            <View style={{ paddingTop: 18 }}>
+              <NeedsCard list={stack} gutter={gutter} onReview={onReview} />
+            </View>
             {/* Work web Claude sent from claude.ai: it waits for a Run, here as on the Mac. */}
             <WebCards cards={webCards} gutter={gutter} />
           </>
         )}
 
         {/* At the larger text sizes the switch goes under the title rather than off the screen. */}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", rowGap: 8, columnGap: 10, paddingHorizontal: gutter, paddingTop: asked ? 14 : 22, paddingBottom: 6 }}>
-          <Txt variant="small" style={{ fontWeight: "700" }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", rowGap: 8, columnGap: 10, paddingHorizontal: gutter, paddingTop: asked ? 14 : 24, paddingBottom: 4 }}>
+          <Txt variant="eyebrow" tone="ink2">
             {asked ? "Results" : "All chats"}
           </Txt>
           {list.length > 1 && <GroupingSwitch value={grouping} onChange={group} />}
-          {!tabbed && <PressScale accessibilityRole="button" accessibilityLabel="New chat" onPress={() => (single ? onNewChat({ text: "", project: single.project }) : onNewChat())} hitSlop={8} scaleTo={0.92} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.rule }}>
-            <Txt variant="small" style={{ fontWeight: "700" }}>
-              + New chat
-            </Txt>
-          </PressScale>}
+
         </View>
         {/* Chats asked for from this phone, not listed yet: at the top, until each is a chat or let go. */}
         {!asked &&
@@ -737,20 +711,21 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
         ) : grouping === "project" ? (
           groups(shown).map((g) => <ProjectGroup key={g.project} group={g} open={!folded.includes(g.project)} onToggle={() => toggle(g.project)} onOpenChat={onOpenChat} onAskClose={setActing} swipeFor={swipeFor} selectedSlot={selectedSlot} placeOf={placeOf} teamOpen={teamOpen} onToggleTeam={toggleTeam} />)
         ) : (
-          // Labelled stretches (Pinned, Waiting on you, Working, Earlier, Asleep) once there is more than one of them.
+          // Labelled stretches (Pinned, Waiting on you, Working, Earlier, Asleep), each its rows on one card; the count is in the
+          // stretch's colour (saffron for what waits on you, cyan for what works).
           (() => {
             const parts = sections(shown);
+            const tint: Partial<Record<SectionKey, string>> = { needs_you: colors.hi, working: colors.working };
             let n = 0;
-            return parts.map((s) => (
-              <Fragment key={s.key}>
-                {parts.length > 1 && <SectionLabel label={s.label} count={s.rows.length} gutter={gutter} />}
-                {s.rows.map((r) => (
-                  <Fragment key={r.slot}>
-                    <ChatRow row={r} index={n++} inset={gutter} background={colors.paper} swipe={swipeFor(r)} selected={r.slot === selectedSlot} place={placeOf(r.slot)} onPress={() => onOpenChat(r.slot)} onLongPress={() => setActing(r)} />
-                    <TeamFold row={r} open={teamOpen(r.slot)} onToggle={() => toggleTeam(r.slot)} inset={gutter} background={colors.paper} selectedSlot={selectedSlot} placeOf={placeOf} onOpenChat={onOpenChat} onLongPress={setActing} />
-                  </Fragment>
+            return parts.map((sec) => (
+              <GroupCard key={sec.key} testID={`section-${sec.key}`} title={parts.length > 1 ? sec.label : undefined} count={sec.key === "earlier" || sec.key === "asleep" ? undefined : sec.rows.length} countColor={tint[sec.key]} style={{ marginHorizontal: gutter, marginTop: 16 }}>
+                {sec.rows.map((r) => (
+                  <View key={r.slot}>
+                    <ChatRow row={r} index={n++} inset={16} background={colors.card} swipe={swipeFor(r)} selected={r.slot === selectedSlot} place={placeOf(r.slot)} onPress={() => onOpenChat(r.slot)} onLongPress={() => setActing(r)} />
+                    <TeamFold row={r} open={teamOpen(r.slot)} onToggle={() => toggleTeam(r.slot)} inset={16} background={colors.card} selectedSlot={selectedSlot} placeOf={placeOf} onOpenChat={onOpenChat} onLongPress={setActing} />
+                  </View>
                 ))}
-              </Fragment>
+              </GroupCard>
             ));
           })()
         )}
@@ -760,14 +735,10 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
           </>
         )}
       </Animated.ScrollView>
-      {/* The bar stays put, floating over the list, which scrolls under its glass. The status bar's own strip is paper, so rows don't run under the clock. */}
+      {/* The status bar's own strip is the page, so rows don't run under the clock. */}
       <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height: insets.top, backgroundColor: colors.paper }} />
-      <View testID="home-bar" pointerEvents="box-none" onLayout={(e) => setBarHeight(e.nativeEvent.layout.height)} style={{ position: "absolute", top: 0, left: 0, right: 0, paddingTop: insets.top + TOP_BAR_GAP }}>
-        {top}
-        {banner}
-      </View>
       {/* The search circle: for a list long enough to need it (a few chats are all in view anyway), and whenever a search is going. */}
-      {!tabbed && section === "chats" && !loading && (list.length >= 4 || searching) && <HomeSearch active={searching} query={query} found={shown.length} lift={Platform.OS === "android" && list.length > 0 ? 70 : 0} onOpen={() => setSearching(true)} onChange={setQuery} onClose={closeSearch} />}
+      {section === "chats" && !loading && (tabbed ? searching : list.length >= 4 || searching) && <HomeSearch active={searching} query={query} found={shown.length} lift={Platform.OS === "android" && list.length > 0 ? 70 : 0} onOpen={() => setSearching(true)} onChange={setQuery} onClose={closeSearch} />}
       {picking && <SingleSheet chats={allChats} onDismiss={() => setPicking(false)} />}
       {acting && (
         <ChatActionsSheet

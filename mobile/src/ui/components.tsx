@@ -1,7 +1,8 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, useEffect, useRef, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Easing, StyleSheet, Text, View, type StyleProp, type TextProps, type ViewStyle } from "react-native";
 import { EMBER, useAccent, useRegular } from "./accent";
 import { Chevron } from "./Chevron";
+import { Glass } from "./Glass";
 import { PressScale, skips } from "./motion";
 import { projectTint } from "../view/home";
 import { MIN_TARGET, radius, space, type as scale, useBody, useColors, type Variant } from "./theme";
@@ -178,9 +179,68 @@ export function Tile({ letter, bg, fg }: { letter: string; bg: string; fg: strin
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: bg, alignItems: "center", justifyContent: "center" }}>
       {/* A 40-point tile holds a letter whatever the text size: it is decoration, and its chat says its name beside it. */}
-      <Txt variant="heading" maxFontSizeMultiplier={1.2} style={{ color: fg }}>
+      <Txt variant="body" maxFontSizeMultiplier={1.2} style={{ color: fg, fontWeight: "700" }}>
         {letter}
       </Txt>
+    </View>
+  );
+}
+
+/** The small grey capitals over a card ("NEEDS YOU", "THIS TURN"): `color` for the one that is the point of the page. */
+export function Eyebrow({ children, color, style }: { children: ReactNode; color?: string; style?: TextProps["style"] }) {
+  return (
+    <Txt variant="eyebrow" tone="ink2" maxFontSizeMultiplier={1.6} style={[color ? { color } : null, style]}>
+      {children}
+    </Txt>
+  );
+}
+
+/** A number that is the point of a row or a card, in the rounded face: `size` points, in `color` (ink unless said). */
+export function Num({ children, size = 17, color, style, ...rest }: TextProps & { children: ReactNode; size?: number; color?: string }) {
+  return <Txt variant="num" {...rest} style={[{ fontSize: size, lineHeight: Math.round(size * 1.15) }, color ? { color } : null, style]}>{children}</Txt>;
+}
+
+/**
+ * A capsule of glass that is a button: the facelift's way of putting a small fact or a way on at the top of a page (the usage
+ * ring and its number, New chat's plus). `round` makes it a circle of the same height.
+ */
+export function GlassPill({ children, onPress, onLongPress, label, hint, round = false, height = 44, testID }: { children: ReactNode; onPress: () => void; onLongPress?: () => void; label: string; hint?: string; round?: boolean; height?: number; testID?: string }) {
+  return (
+    <PressScale testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} onPress={onPress} onLongPress={onLongPress} delayLongPress={300} haptic="select" scaleTo={0.92} hitSlop={4}>
+      <Glass lift={0.12} style={{ height, minWidth: height, borderRadius: height / 2, paddingHorizontal: round ? 0 : 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }}>
+        {children}
+      </Glass>
+    </PressScale>
+  );
+}
+
+/**
+ * A section of a page as Saffron & Ink draws one: its title (a title 2, with a count in the section's colour), then its rows on
+ * one card, a hairline between each, held in past the rows' tiles (`inset`).
+ */
+export function GroupCard({ title, count, countColor, children, inset = 68, style, testID }: { title?: string; count?: number; countColor?: string; children: ReactNode; inset?: number; style?: StyleProp<ViewStyle>; testID?: string }) {
+  const colors = useColors();
+  const items = Children.toArray(children).filter((c) => isValidElement(c) || typeof c === "string");
+  return (
+    <View testID={testID} style={[{ gap: 8 }, style]}>
+      {!!title && (
+        <View accessibilityRole="header" style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+          <Txt variant="heading">{title}</Txt>
+          {count !== undefined && (
+            <Num size={22} color={countColor ?? colors.ink2}>
+              {count}
+            </Num>
+          )}
+        </View>
+      )}
+      <View style={{ backgroundColor: colors.card, borderRadius: radius.card, overflow: "hidden" }}>
+        {items.map((c, i) => (
+          <Fragment key={isValidElement(c) && c.key !== null ? c.key : i}>
+            {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: inset }} />}
+            {c}
+          </Fragment>
+        ))}
+      </View>
     </View>
   );
 }

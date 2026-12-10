@@ -10,6 +10,7 @@ import { useAccent } from "./accent";
 import { Txt } from "./components";
 import { Glass } from "./Glass";
 import { PressScale } from "./motion";
+import { Magnifier } from "../screens/SearchBar";
 import { radius, useColors } from "./theme";
 
 /** How tall the bar is, and how far it sits above the home indicator: a page keeps its last row clear of both. */
@@ -71,7 +72,7 @@ function Compose({ color }: { color: string }) {
   );
 }
 
-export function TabBar({ tabs, value, onChange, onCompose, onComposeVoice }: { tabs: TabChoice[]; value: Tab; onChange: (tab: Tab) => void; /** Starts a chat, typed. */ onCompose: () => void; /** Held down: starts a chat by talking. */ onComposeVoice: () => void }) {
+export function TabBar({ tabs, value, onChange, onCompose, onComposeVoice, onSearch }: { tabs: TabChoice[]; value: Tab; onChange: (tab: Tab) => void; /** Starts a chat, typed. */ onCompose: () => void; /** Held down: starts a chat by talking. */ onComposeVoice: () => void; /** On the chats, the circle searches them instead (New chat is at the top of the page there). */ onSearch?: () => void }) {
   const colors = useColors();
   // The chosen tab is tinted the way the app tints what is chosen and what is a way on: cobalt, or a regular's Ember.
   const accent = useAccent();
@@ -81,7 +82,7 @@ export function TabBar({ tabs, value, onChange, onCompose, onComposeVoice }: { t
       <Glass accessibilityRole="tablist" lift={0.12} style={{ flex: 1, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, flexDirection: "row", padding: 4 }}>
         {tabs.map((t) => {
           const on = t.id === value;
-          const tone = on ? accent : colors.ink2;
+          const tone = on ? accent : colors.ink;
           return (
             <PressScale key={t.id} accessibilityRole="tab" accessibilityLabel={t.badge ? `${t.label}, ${t.badge} waiting` : t.label} accessibilityState={{ selected: on }} onPress={() => onChange(t.id)} haptic="select" scaleTo={0.92} style={{ flex: 1, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: on ? colors.wash : "transparent" }}>
               <Glyph id={t.id} color={tone} />
@@ -101,11 +102,19 @@ export function TabBar({ tabs, value, onChange, onCompose, onComposeVoice }: { t
           );
         })}
       </Glass>
-      <PressScale accessibilityRole="button" accessibilityLabel="New chat" accessibilityHint="Hold to talk" onPress={onCompose} onLongPress={onComposeVoice} delayLongPress={300} accessibilityActions={[{ name: "longpress", label: "New chat by voice" }]} onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onComposeVoice()} haptic="light" scaleTo={0.9}>
-        <Glass lift={0.12} style={{ width: TAB_BAR_HEIGHT, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, alignItems: "center", justifyContent: "center" }}>
-          <Compose color={colors.ink} />
-        </Glass>
-      </PressScale>
+      {onSearch ? (
+        <PressScale accessibilityRole="button" accessibilityLabel="Search chats" onPress={onSearch} haptic="light" scaleTo={0.9}>
+          <Glass lift={0.12} style={{ width: TAB_BAR_HEIGHT, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, alignItems: "center", justifyContent: "center" }}>
+            <Magnifier color={colors.ink} />
+          </Glass>
+        </PressScale>
+      ) : (
+        <PressScale accessibilityRole="button" accessibilityLabel="New chat" accessibilityHint="Hold to talk" onPress={onCompose} onLongPress={onComposeVoice} delayLongPress={300} accessibilityActions={[{ name: "longpress", label: "New chat by voice" }]} onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onComposeVoice()} haptic="light" scaleTo={0.9}>
+          <Glass lift={0.12} style={{ width: TAB_BAR_HEIGHT, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, alignItems: "center", justifyContent: "center" }}>
+            <Compose color={colors.ink} />
+          </Glass>
+        </PressScale>
+      )}
     </View>
   );
 }
