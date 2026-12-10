@@ -27,9 +27,10 @@ async function open(answers: Parameters<typeof attachSession>[1] = { projects, n
   return { onClose, onStarted, controller, ...session };
 }
 
-/** The line that says what it runs on opens its options. */
-// (The options open from the + menu's "Options"; the line under the box says what it runs on.)
-const openOptions = () => fireEvent.press(screen.getByRole("menuitem", { name: "Options" }));
+/** The model chip opens "Run it on"; it says, to a screen reader, all of what the chat runs on. */
+const openOptions = () => fireEvent.press(screen.getByRole("button", { name: /^Runs on: / }));
+const runsOn = (summary: string) => screen.getByRole("button", { name: `Runs on: ${summary}` });
+const permissions = () => screen.getByRole("button", { name: /^Permissions: / });
 const write = (text: string) => fireEvent.changeText(screen.getByLabelText("What to start with"), text);
 /** The chip that says which project it starts in (a guess until one is picked), and picking another from it. */
 const chip = (name: string) => screen.getByRole("button", { name: new RegExp(`^Project: ${name}`) });
@@ -185,9 +186,9 @@ describe("starting a chat from the phone", () => {
     });
   });
 
-  it("closes from Cancel", async () => {
+  it("closes from Close", async () => {
     const { onClose } = await open();
-    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalled();
   });
 });
@@ -205,12 +206,10 @@ describe("choosing what a new chat runs on", () => {
 
   it("starts on Ask with the project's own models unless something else is chosen", async () => {
     const { lastOf } = await openWithControls(true);
-    // Said in a line first; the options are behind it.
-    expect(screen.getByText("Runs on Chat · Ask · Project's own")).toBeTruthy();
-    expect(screen.queryByRole("radio", { name: "Auto" })).toBeNull();
-    await openOptions();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Auto" })).toBeTruthy());
-    expect(screen.getByRole("radio", { name: "Ask" }).props.accessibilityState).toMatchObject({ selected: true });
+    // The chips say it: the project, the model (the project's own), Ask, and Chat.
+    expect(runsOn("Chat · Ask · Project's own")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Permissions: Ask" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "How it works: Chat" })).toBeTruthy();
     await write("Fix it");
     await fireEvent.press(screen.getByRole("button", { name: "Start the chat" }));
     await waitFor(() => expect(lastOf("new_chat")).toEqual({ op: "new_chat", project: "/Users/me/lantern", text: "Fix it", permissions: "ask", preset: null, workflow: null }));
@@ -218,12 +217,14 @@ describe("choosing what a new chat runs on", () => {
 
   it("starts on Auto with a preset when those are chosen and the Mac lets phones use Auto", async () => {
     const { lastOf } = await openWithControls(true);
-    await openOptions();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Auto" }).props.accessibilityState).toMatchObject({ disabled: false }));
-    await fireEvent.press(screen.getByRole("radio", { name: "Auto" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Permissions: Ask" })).toBeTruthy());
+    await fireEvent.press(permissions());
+    expect(screen.getByRole("button", { name: "Permissions: Auto" })).toBeTruthy();
     expect(screen.getByText(/starts on Auto/)).toBeTruthy();
+    await openOptions();
     await fireEvent.press(screen.getByRole("radio", { name: "Max" }));
-    expect(screen.getByText("Runs on Chat · Auto · Max")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+    expect(runsOn("Chat · Auto · Max")).toBeTruthy();
     await write("Fix it");
     await fireEvent.press(screen.getByRole("button", { name: "Start the chat" }));
     await waitFor(() => expect(lastOf("new_chat")).toEqual({ op: "new_chat", project: "/Users/me/lantern", text: "Fix it", permissions: "auto", preset: "max", workflow: null }));
@@ -231,18 +232,15 @@ describe("choosing what a new chat runs on", () => {
 
   it("can't pick Auto while the Mac's setting is off, and says where to turn it on", async () => {
     await openWithControls(false);
-    // The note is on the screen before anything is opened.
-    expect(screen.getByText(/Let paired phones use Auto/)).toBeTruthy();
-    await openOptions();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Auto" })).toBeTruthy());
-    expect(screen.getByRole("radio", { name: "Auto" }).props.accessibilityState).toMatchObject({ disabled: true });
+    await fireEvent.press(permissions());
+    expect(screen.getByRole("button", { name: "Permissions: Ask" })).toBeTruthy();
     expect(screen.getByText(/Let paired phones use Auto/)).toBeTruthy();
   });
 
   it("starts on Ask or Auto as the last chat was started, whatever the project, and remembers what this one starts on", async () => {
     loadPermissions.mockImplementation(async () => "auto");
     const { lastOf } = await openWithControls(true);
-    await waitFor(() => expect(screen.getByText("Runs on Chat · Auto · Project's own")).toBeTruthy());
+    await waitFor(() => expect(runsOn("Chat · Auto · Project's own")).toBeTruthy());
     await pick("website");
     await write("Fix it");
     await fireEvent.press(screen.getByRole("button", { name: "Start the chat" }));
@@ -254,9 +252,7 @@ describe("choosing what a new chat runs on", () => {
     loadPermissions.mockImplementation(async () => "auto");
     const { lastOf } = await openWithControls(false);
     await waitFor(() => expect(loadPermissions).toHaveBeenCalled());
-    // (Its note stands in for the line until the options are opened.)
-    await openOptions();
-    expect(screen.getByText("Runs on Chat · Ask · Project's own")).toBeTruthy();
+    expect(runsOn("Chat · Ask · Project's own")).toBeTruthy();
     await write("Fix it");
     await fireEvent.press(screen.getByRole("button", { name: "Start the chat" }));
     await waitFor(() => expect(lastOf("new_chat")).toMatchObject({ permissions: "ask" }));
@@ -266,7 +262,7 @@ describe("choosing what a new chat runs on", () => {
   it("offers nothing to choose from a Mac that can't say, and starts as before", async () => {
     const { lastOf } = await open();
     await projectsHere();
-    expect(screen.queryByRole("radio", { name: "Auto" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Permissions: / })).toBeNull();
     await write("Fix it");
     await fireEvent.press(screen.getByRole("button", { name: "Start the chat" }));
     await waitFor(() => expect(lastOf("new_chat")).toMatchObject({ op: "new_chat", permissions: null, preset: null, workflow: null }));
@@ -296,10 +292,9 @@ describe("choosing where a new chat runs", () => {
     const { lastOf } = await openWith({ allow_auto: true, presets, providers: [claude, ollama] });
     await openOptions();
     await waitFor(() => expect(screen.getByRole("radio", { name: "Ollama" })).toBeTruthy());
-    expect(screen.getAllByRole("radio").map((r) => r.props.accessibilityLabel)).toEqual(expect.arrayContaining(["As on your Mac", "Claude", "Ollama"]));
-    // Not the same name as the Models group's own, which a screen reader would read twice.
-    expect(screen.getAllByRole("radio", { name: "Project's own" })).toHaveLength(1);
-    expect(screen.getByText("As on your Mac uses this project’s selected provider.")).toBeTruthy();
+    expect(screen.getAllByRole("radio").map((r) => r.props.accessibilityLabel)).toEqual(expect.arrayContaining(["As on your Mac, the project's own", "Claude", "Ollama"]));
+    expect(screen.getByRole("radio", { name: "As on your Mac, the project's own" }).props.accessibilityState).toMatchObject({ selected: true });
+    await fireEvent.press(screen.getByRole("button", { name: "Done" }));
     const sent = (await start(lastOf)) as Record<string, unknown>;
     expect("provider" in sent).toBe(false);
   });
@@ -308,35 +303,35 @@ describe("choosing where a new chat runs", () => {
     const { lastOf } = await openWith({ allow_auto: true, presets, providers: [claude, ollama] });
     await openOptions();
     await fireEvent.press(await screen.findByRole("radio", { name: "Ollama" }));
-    expect(screen.getByText("Runs on Ollama · Chat · Ask")).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "Auto" }).props.accessibilityState).toMatchObject({ disabled: true });
-    expect(screen.getByText("Ollama has no Auto mode: it asks before it acts.")).toBeTruthy();
     // The Mac's presets are Claude Code's models: not offered for a provider that runs its own.
     expect(screen.queryByRole("radio", { name: "Max" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+    expect(runsOn("Ollama · Chat · Ask")).toBeTruthy();
+    await fireEvent.press(permissions());
+    expect(screen.getByRole("button", { name: "Permissions: Ask" })).toBeTruthy();
+    expect(screen.getByText("Ollama has no Auto mode: it asks before it acts.")).toBeTruthy();
     expect(await start(lastOf)).toEqual({ op: "new_chat", project: "/Users/me/lantern", text: "Fix it", permissions: "ask", preset: null, workflow: null, provider: "gateway:ollama" });
   });
 
   it("lets go of Auto and a preset chosen for Claude when the provider changes to one without them, and doesn't bring them back", async () => {
     const { lastOf } = await openWith({ allow_auto: true, presets, providers: [claude, ollama] });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Permissions: Ask" })).toBeTruthy());
+    await fireEvent.press(permissions());
     await openOptions();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Auto" }).props.accessibilityState).toMatchObject({ disabled: false }));
-    await fireEvent.press(screen.getByRole("radio", { name: "Auto" }));
     await fireEvent.press(screen.getByRole("radio", { name: "Max" }));
-    expect(screen.getByText("Runs on Chat · Auto · Max")).toBeTruthy();
+    expect(runsOn("Chat · Auto · Max")).toBeTruthy();
     await fireEvent.press(screen.getByRole("radio", { name: "Ollama" }));
-    expect(screen.getByText("Runs on Ollama · Chat · Ask")).toBeTruthy();
+    expect(runsOn("Ollama · Chat · Ask")).toBeTruthy();
     // Back to Claude: it is Ask and the project's own models, not the Auto and Max that were there before.
     await fireEvent.press(screen.getByRole("radio", { name: "Claude" }));
-    expect(screen.getByText("Runs on Claude · Chat · Ask · Project's own")).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "Ask" }).props.accessibilityState).toMatchObject({ selected: true });
+    expect(runsOn("Claude · Chat · Ask · Project's own")).toBeTruthy();
     expect(await start(lastOf)).toEqual({ op: "new_chat", project: "/Users/me/lantern", text: "Fix it", permissions: "ask", preset: null, workflow: null, provider: "claude" });
   });
 
   it("sends neither Auto nor a preset to a provider without them, however the choices were made", async () => {
     const { lastOf } = await openWith({ allow_auto: true, presets, providers: [claude, ollama] });
     await openOptions();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Auto" }).props.accessibilityState).toMatchObject({ disabled: false }));
-    await fireEvent.press(screen.getByRole("radio", { name: "Max" }));
+    await fireEvent.press(await screen.findByRole("radio", { name: "Max" }));
     await fireEvent.press(screen.getByRole("radio", { name: "Ollama" }));
     const sent = (await start(lastOf)) as Record<string, unknown>;
     expect(sent).toMatchObject({ permissions: "ask", preset: null, provider: "gateway:ollama" });
@@ -349,11 +344,9 @@ describe("choosing where a new chat runs", () => {
   ])("offers no provider when the Mac %s", async (_, controls) => {
     const { lastOf } = await openWith(controls);
     await openOptions();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Auto" })).toBeTruthy());
-    expect(screen.queryByText("Provider")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("run-tiles")).toBeTruthy());
+    expect(screen.queryByRole("radio", { name: /^As on your Mac/ })).toBeNull();
     expect(screen.queryByRole("radio", { name: "Ollama" })).toBeNull();
-    // Only the Models group's own "Project's own", as before.
-    expect(screen.getAllByRole("radio", { name: "Project's own" })).toHaveLength(1);
     const sent = (await start(lastOf)) as Record<string, unknown>;
     expect("provider" in sent).toBe(false);
   });
@@ -384,11 +377,13 @@ describe("choosing a new chat's model", () => {
   it("offers Claude's models, then the effort the one picked takes, then the presets; and sends the model and effort", async () => {
     const { lastOf } = await openWith({ allow_auto: false, presets, providers: [], models });
     await openOptions();
-    await fireEvent.press(await screen.findByRole("radio", { name: "Opus 5.5" }));
-    expect(screen.getByText("Presets: a model for each role")).toBeTruthy();
-    expect(screen.getAllByRole("radio").map((r) => r.props.accessibilityLabel)).toEqual(expect.arrayContaining(["Its own", "Low", "High", "Max", "Balanced"]));
-    await fireEvent.press(screen.getByRole("radio", { name: "High" }));
-    expect(screen.getByText("Runs on Chat · Ask · Opus 5.5, High")).toBeTruthy();
+    await fireEvent.press(await screen.findByRole("tab", { name: "Opus 5.5" }));
+    expect(screen.getAllByRole("tab", { name: /^(Low|High|Max)$/ }).map((t) => t.props.accessibilityLabel)).toEqual(["Low", "High", "Max"]);
+    expect(screen.getByRole("radio", { name: "Balanced" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("tab", { name: "High" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+    // The chip says it as the board does.
+    expect(screen.getByText("Opus 5.5 · High")).toBeTruthy();
     const sent = await start(lastOf);
     expect(sent).toMatchObject({ model: "opus", effort: "high", preset: null });
     expect("provider" in sent).toBe(false);
@@ -397,11 +392,11 @@ describe("choosing a new chat's model", () => {
   it("has no effort for a model that takes none, and a preset lets go of the model (and the other way round)", async () => {
     const { lastOf } = await openWith({ allow_auto: false, presets, providers: [], models });
     await openOptions();
-    await fireEvent.press(await screen.findByRole("radio", { name: "Haiku 4.5" }));
-    expect(screen.queryByText("Effort")).toBeNull();
+    await fireEvent.press(await screen.findByRole("tab", { name: "Haiku 4.5" }));
+    expect(screen.queryByRole("tablist", { name: "Effort" })).toBeNull();
     await fireEvent.press(screen.getByRole("radio", { name: "Max" }));
-    expect(screen.getByRole("radio", { name: "Haiku 4.5" }).props.accessibilityState).toMatchObject({ selected: false });
-    expect(screen.getByText("Runs on Chat · Ask · Max")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Haiku 4.5" }).props.accessibilityState).toMatchObject({ selected: false });
+    expect(runsOn("Chat · Ask · Max")).toBeTruthy();
     const sent = await start(lastOf);
     expect(sent).toMatchObject({ preset: "max" });
     expect("model" in sent || "effort" in sent).toBe(false);
@@ -411,11 +406,11 @@ describe("choosing a new chat's model", () => {
     const { lastOf } = await openWith({ allow_auto: false, presets, providers: [claude, ollama], models });
     await openOptions();
     await waitFor(() => expect(screen.getByText("Pick where it runs to pick its model.")).toBeTruthy());
-    expect(screen.queryByRole("radio", { name: "Opus 5.5" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Opus 5.5" })).toBeNull();
     await fireEvent.press(screen.getByRole("radio", { name: "Ollama" }));
-    expect(screen.queryByRole("radio", { name: "Opus 5.5" })).toBeNull();
-    expect(screen.queryByText("Presets: a model for each role")).toBeNull();
-    await fireEvent.press(screen.getByRole("radio", { name: "qwen3" }));
+    expect(screen.queryByRole("tab", { name: "Opus 5.5" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Balanced" })).toBeNull();
+    await fireEvent.press(screen.getByRole("tab", { name: "qwen3" }));
     expect(await start(lastOf)).toMatchObject({ provider: "gateway:ollama", model: "qwen3", preset: null });
   });
 
@@ -423,7 +418,7 @@ describe("choosing a new chat's model", () => {
     const { lastOf } = await openWith({ allow_auto: false, presets, providers: [claude, ollama], models });
     await openOptions();
     await fireEvent.press(await screen.findByRole("radio", { name: "Ollama" }));
-    await fireEvent.press(screen.getByRole("radio", { name: "qwen3" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "qwen3" }));
     await fireEvent.press(screen.getByRole("radio", { name: "Claude" }));
     const sent = await start(lastOf);
     expect(sent).toMatchObject({ provider: "claude" });
@@ -434,7 +429,7 @@ describe("choosing a new chat's model", () => {
     const { lastOf } = await openWith({ allow_auto: false, presets, providers: [], models }, ["controls", "workflow"]);
     await openOptions();
     await waitFor(() => expect(screen.getByRole("radio", { name: "Balanced" })).toBeTruthy());
-    expect(screen.queryByRole("radio", { name: "Opus 5.5" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Opus 5.5" })).toBeNull();
     expect("model" in (await start(lastOf))).toBe(false);
   });
 });
@@ -445,11 +440,9 @@ describe("starting a chat as Step by step", () => {
     const session = attachSession(controller, { projects, new_chat: { slot: "s9" }, controls: { allow_auto: false, presets: [] } }, ["controls", "workflow"]);
     await renderWith(<NewChatSheet onClose={jest.fn()} onStarted={jest.fn()} />, { connection: connectedWithControls }, controller);
     await projectsHere();
-    await openOptions();
-    expect(screen.getByText("Runs on Chat · Ask · Project's own")).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Step by step" })).toBeTruthy());
-    expect(screen.getByRole("radio", { name: "Chat" }).props.accessibilityState).toMatchObject({ selected: true });
-    await fireEvent.press(screen.getByRole("radio", { name: "Step by step" }));
+    expect(runsOn("Chat · Ask · Project's own")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "How it works: Chat" }));
+    expect(screen.getByRole("button", { name: "How it works: Step by step" })).toBeTruthy();
     await fireEvent.changeText(screen.getByLabelText("What to start with"), "Build it");
     await fireEvent.press(screen.getByRole("button", { name: "Start the chat" }));
     await waitFor(() => expect(session.lastOf("new_chat")).toMatchObject({ op: "new_chat", workflow: "steps", permissions: "ask" }));
@@ -478,32 +471,29 @@ describe("choosing a new chat's Claude account", () => {
   it("offers the default login and each account when Claude Code is the only provider, and sends none unless one is chosen", async () => {
     const { lastOf } = await openWith({ allow_auto: true, presets, providers: [], accounts });
     await openOptions();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Work" })).toBeTruthy());
-    expect(screen.getByRole("radio", { name: "Default login" })).toBeTruthy();
-    expect(screen.getByText("The chat uses your own Claude sign-in.")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Claude, Work" })).toBeTruthy());
+    expect(screen.getByRole("radio", { name: "Claude, Default login" }).props.accessibilityState).toMatchObject({ selected: true });
     const sent = await start(lastOf);
     expect("account" in sent).toBe(false);
   });
 
-  it("starts on the account that was chosen, and says whose sign-in it uses", async () => {
+  it("starts on the account that was chosen, and says so on the chip", async () => {
     const { lastOf } = await openWith({ allow_auto: true, presets, providers: [], accounts });
     await openOptions();
-    await fireEvent.press(await screen.findByRole("radio", { name: "Work" }));
-    expect(screen.getByText("The chat uses Work's sign-in and limits.")).toBeTruthy();
-    expect(screen.getByText("Runs on Work · Chat · Ask · Project's own")).toBeTruthy();
+    await fireEvent.press(await screen.findByRole("radio", { name: "Claude, Work" }));
+    expect(runsOn("Work · Chat · Ask · Project's own")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByText("Work")).toBeTruthy();
     expect(await start(lastOf)).toMatchObject({ op: "new_chat", account: "work" });
   });
 
-  it("offers no account for another provider, or where the project's own is unknown, and sends none from a choice made before", async () => {
+  it("lets go of the account when another provider is chosen", async () => {
     const { lastOf } = await openWith({ allow_auto: true, presets, providers: [claude, ollama], accounts });
     await openOptions();
-    // The project's own provider is the Mac's to know: no account until Claude is chosen.
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Ollama" })).toBeTruthy());
-    expect(screen.queryByRole("radio", { name: "Work" })).toBeNull();
-    await fireEvent.press(screen.getByRole("radio", { name: "Claude" }));
-    await fireEvent.press(await screen.findByRole("radio", { name: "Work" }));
+    // Each account is a tile of its own, which picks Claude with it.
+    await fireEvent.press(await screen.findByRole("radio", { name: "Claude, Work" }));
+    expect(runsOn("Claude · Work · Chat · Ask · Project's own")).toBeTruthy();
     await fireEvent.press(screen.getByRole("radio", { name: "Ollama" }));
-    expect(screen.queryByRole("radio", { name: "Work" })).toBeNull();
     const sent = await start(lastOf);
     expect(sent).toMatchObject({ provider: "gateway:ollama" });
     expect("account" in sent).toBe(false);
@@ -515,14 +505,14 @@ describe("choosing a new chat's Claude account", () => {
   ])("offers no account when the Mac %s", async (_, controls) => {
     await openWith(controls);
     await openOptions();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Auto" })).toBeTruthy());
-    expect(screen.queryByRole("radio", { name: "Default login" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Claude" })).toBeTruthy());
+    expect(screen.queryByRole("radio", { name: /Default login/ })).toBeNull();
   });
 
   it("offers no account to a Mac that doesn't list accounts, even if it sent some", async () => {
     await openWith({ allow_auto: true, presets, providers: [], accounts }, ["controls", "workflow"]);
     await openOptions();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Auto" })).toBeTruthy());
-    expect(screen.queryByRole("radio", { name: "Work" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Claude" })).toBeTruthy());
+    expect(screen.queryByRole("radio", { name: /Work/ })).toBeNull();
   });
 });

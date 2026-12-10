@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import Svg, { Circle, Path } from "react-native-svg";
 import { ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { RemoteProject } from "../protocol/generated/RemoteProject";
@@ -6,22 +7,21 @@ import type { RemotePermissions } from "../protocol/generated/RemotePermissions"
 import type { RemoteWorkflow } from "../protocol/generated/RemoteWorkflow";
 import { useController, useSyncState } from "../shell/hooks";
 import { useControls, useMacCan } from "../shell/useControls";
-import { Chevron } from "../ui/Chevron";
 import { Button, Txt } from "../ui/components";
 import { useKeyboardUp } from "../ui/keyboard";
 import { useListInput } from "../ui/useListInput";
 import { FadeSlideIn, PressScale } from "../ui/motion";
-import { Sheet } from "../ui/Sheet";
+import { Sheet, SheetPill } from "../ui/Sheet";
 import { Bar, Pulse } from "../ui/skeleton";
-import { SheetBar } from "../ui/Sheet";
-import { MIN_TARGET, radius, space, useColors } from "../ui/theme";
+import { RunItOnSheet } from "./RunItOnSheet";
+import { radius, space, useColors } from "../ui/theme";
 import { accountsOf, autoNote, MODES, noAutoOn, providersOf, WORKFLOWS } from "../view/controls";
 import { projectColorOf, projectTint } from "../view/home";
 import { loadLastProject, loadNewChatPermissions, saveLastProject, saveNewChatPermissions } from "../prefs";
 import { useAttachments } from "../ui/useAttachments";
 import { useDictation } from "../ui/useDictation";
 import { guessProject } from "../view/compose";
-import { MicButton, PlusButton, SendButton, Thumbnails, type SfName } from "./ChatParts";
+import { MicButton, PlusButton, SendButton, Thumbnails } from "./ChatParts";
 import { PastedCards, PastedSheet } from "./PastedText";
 import { pastedPart } from "../view/paste";
 import { MarkupSheet } from "./MarkupSheet";
@@ -130,7 +130,7 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
   const [model, setModel] = useState<string | null>(null);
   const [effort, setEffort] = useState<string | null>(null);
   // Where it runs, when the phone knows: the one chosen, or Claude Code when it is the only one (the project's own is the Mac's to know).
-  const runsOn = chosen?.id ?? (providers.length === 0 ? "claude" : null);
+  const runsOn = chosen?.id ?? (providers.length === 0 || (providers.length === 1 && providers[0].id === "claude") ? "claude" : null);
   const models = (canModel && runsOn ? controls?.models?.find((m) => m.provider === runsOn)?.models : null) ?? [];
   const pickedModel = models.find((m) => m.value === model) ?? null;
   const pickModel = (value: string | null) => {
@@ -251,11 +251,22 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
   const mode: RemotePermissions = note ? "ask" : permissions;
   const summary = [chosen?.name, chosenAccount?.name, canFlow ? workflowName : null, MODES.find((m) => m.value === mode)?.label, pickedModel || !chosen || chosen.presets ? modelLabel : null].filter(Boolean).join(" · ");
 
-  // What the + offers besides photos: the options behind "Runs on" (where it runs, how it works, permissions, model).
-  const menu: { label: string; symbol: SfName; onPress: () => void }[] = !continueChat && supported && controls ? [{ label: opened ? "Hide options" : "Options", symbol: "slider.horizontal.3", onPress: () => setOpened((o) => !o) }] : [];
+  // Which tile of "Run it on" is chosen: where it runs, and for Claude Code which account.
+  const [runOn, setRunOn] = useState(false);
+  const { plan, providerUsage } = useSyncState();
+  const allAccounts = canAccount ? accountsOf(controls) : [];
+  const tile = { provider, account: provider === "claude" || providers.length <= 1 ? account : null };
+  const pickTile = (t: { provider: string | null; account: string | null }) => {
+    if (t.provider !== provider) chooseProvider(t.provider);
+    setAccount(t.account);
+  };
+  // The model chip says the model and its effort ("Opus · High"), else the preset, where it runs, or the project's own.
+  const modelChip = pickedModel ? [pickedModel.name, effort ? EFFORT_WORDS[effort] ?? effort : null].filter(Boolean).join(" · ") : preset ? presetLabel : (chosenAccount?.name ?? chosen?.name ?? "Project's own");
+  const projectName = projects?.find((p) => p.id === project)?.name ?? null;
 
   return (
     <Sheet
+      size="large"
       onClose={() => {
         gone.current = true;
         if (started.current) onStarted(started.current);
@@ -265,24 +276,24 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
       {(close, scroll) => {
         closeSheet.current = close;
         return (
-        <View style={[{ flexShrink: 1 }]}>
-          {/* iOS's sheet bar: Cancel in glass at the left, the title in the middle (a swipe down closes it too). */}
-          <SheetBar title={continueChat ? "Carry on" : "New chat"} close={{ label: "Cancel", onPress: close }} />
-          {/* It scrolls when the keyboard leaves less room than it needs (a small phone). */}
-          <ScrollView ref={scroll} style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: keyboard ? 16 : Math.max(insets.bottom, 16) + 8, gap: 12 }}>
+        <View style={{ flex: 1 }}>
+          {/* As the New chat board has it: its name quiet at the left, Close at the right. */}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 14, paddingBottom: 4 }}>
+            <Txt variant="body" tone="ink2" accessibilityRole="header" style={{ flex: 1, fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
+              {continueChat ? "Carry on" : "New chat"}
+            </Txt>
+            <SheetPill label="Close" onPress={close} />
+          </View>
+          <ScrollView ref={scroll} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: 12, gap: 12 }}>
             {continueChat && (
               <Txt variant="small" tone="ink2" style={{ marginHorizontal: 4 }}>
                 This goes to “{continueChat.title}”. Read it first: you can change it.
               </Txt>
             )}
-
-            {/* The chat's own message box: the words, and under them its row of tools, photos and options at the left, the
-                microphone and send at the right. */}
-            {/* Saffron & Ink's new chat: the words big on the sheet itself, and under them the tools, photos and options at the left,
-                the microphone and Start at the right. */}
             <View testID="new-chat-box" style={{ gap: 6 }}>
               {pasted.length > 0 && <PastedCards items={pasted} onOpen={(id) => setReadingPaste(pasted.find((p) => p.id === id)?.text ?? null)} onRemove={(id) => setPasted((l) => l.filter((x) => x.id !== id))} />}
               {attach.images.length > 0 && <Thumbnails images={attach.images} onRemove={attach.remove} onMarkUp={setMarking} />}
+              {/* The words big, on the sheet itself. */}
               <TextInput
               accessibilityLabel="What to start with"
               value={text}
@@ -305,185 +316,108 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
               editable
               selectionColor={colors.hi}
               cursorColor={colors.hi}
-              style={{ minHeight: 96, maxHeight: 220, color: colors.ink, fontSize: 24, lineHeight: 31, fontWeight: "600", letterSpacing: -0.2, paddingHorizontal: 8, paddingTop: 8, paddingBottom: 8, textAlignVertical: "top" }}
+              style={{ minHeight: 120, color: colors.ink, fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.3, paddingHorizontal: 4, paddingTop: 8, paddingBottom: 8, textAlignVertical: "top" }}
               />
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                {(canPhotos || menu.length > 0) && <PlusButton busy={attach.busy} full={attach.full} canAttach={canPhotos} items={menu} onPress={() => void attach.add("library")} onPick={(source) => setTimeout(() => void attach.add(source), 350)} />}
-                {dictation.available && (!hasWords || dictation.listening) && <MicButton listening={dictation.listening} ready={dictation.ready} onPress={() => (dictation.listening ? dictation.stop() : void dictation.start())} />}
-                <View style={{ flex: 1 }} />
-                <SendButton ready={ready} label={continueChat ? "Send" : "Start the chat"} onPress={start} />
-              </View>
             </View>
-
-            {/* Where it goes: a guess until picked. While the projects come, one quiet pill holds its place. */}
-            {!continueChat && (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: MIN_TARGET, marginHorizontal: 4 }}>
-                {!(projects && projects.length === 0) && (
-                  <Txt variant="small" tone="ink2">
-                    In
-                  </Txt>
-                )}
-                {projects === null && projectsProblem ? (
-                  <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <Txt variant="small" tone="stop" accessibilityRole="alert" numberOfLines={2} style={{ flexShrink: 1 }}>
-                      {projectsProblem}
-                    </Txt>
-                    <Button label="Try again" kind="ghost" onPress={() => setAsks((n) => n + 1)} />
-                  </View>
-                ) : projects === null ? (
-                  <Pulse label="Looking at your projects">
-                    <Bar w={120} h={32} r={radius.pill} />
-                  </Pulse>
-                ) : projects.length === 0 ? (
-                  <Txt variant="small" tone="ink2" style={{ flex: 1 }}>
-                    No projects yet. Open a folder in Lantern on your Mac first.
-                  </Txt>
-                ) : (
-                  <PressScale accessibilityRole="button" accessibilityLabel={`Project: ${projects.find((p) => p.id === project)?.name ?? "none"}${guessed ? ", guessed from what you said" : ""}`} accessibilityHint="Picks another project" accessibilityState={{ expanded: choosingProject }} onPress={() => setChoosingProject(!choosingProject)} haptic="select" scaleTo={0.95} hitSlop={{ top: 6, bottom: 6 }} style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 14, minHeight: 38, borderRadius: radius.pill, backgroundColor: colors.raised }}>
-                    <View accessibilityElementsHidden style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colorOf(projects.find((p) => p.id === project)?.name ?? "") }} />
-                    <Txt variant="small" numberOfLines={1} style={{ fontWeight: "700", flexShrink: 1, lineHeight: 18 }}>
-                      {projects.find((p) => p.id === project)?.name ?? "Pick a project"}
-                    </Txt>
-                    {guessed && (
-                      <Txt variant="tiny" tone="ink3">
-                        guessed
-                      </Txt>
-                    )}
-                    <Chevron open={choosingProject} size={5} />
-                  </PressScale>
-                )}
-              </View>
-            )}
-            {!continueChat && !(supported && controls) && (
-              <Txt variant="small" tone="ink2" style={{ marginHorizontal: 4 }}>
-                It starts on Ask: the agent asks you before it runs anything, and its questions come to this phone.
-              </Txt>
-            )}
             {(dictation.problem ?? attach.problem) && (
               <Txt variant="small" tone="stop" accessibilityRole="alert">
                 {(dictation.problem ?? attach.problem)!.words}
               </Txt>
             )}
+          </ScrollView>
 
+          <View style={{ gap: 12, paddingTop: 8, paddingBottom: keyboard ? 12 : Math.max(insets.bottom, 16) + 4 }}>
+            {/* The projects to pick from, over the chips, while the project chip is open. */}
             {choosingProject && projects && projects.length > 0 && (
               <FadeSlideIn from={6} ms={180}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: space.lg }}>
                   {projects.map((p) => (
                     <Pill key={p.id} label={p.name} on={p.id === project} dot={colorOf(p.name)} onPress={() => pickProject(p.id)} />
                   ))}
                 </ScrollView>
               </FadeSlideIn>
             )}
-
-            {!continueChat && supported && controls && (
-              <FadeSlideIn from={8}>
-                <PressScale accessibilityRole="button" accessibilityState={{ expanded: opened }} accessibilityHint={opened ? "Hides the options" : "Shows where it runs, how it works, permissions and model"} onPress={() => setOpened((o) => !o)} haptic="select" scaleTo={0.97} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, minHeight: 38, borderRadius: radius.pill, backgroundColor: colors.raised }}>
-                  <Txt variant="small" tone="ink" numberOfLines={2} style={{ fontWeight: "600", flexShrink: 1 }}>
-                    {note && !opened ? note : `Runs on ${summary}`}
-                  </Txt>
-                  <Chevron open={opened} size={5} />
-                </PressScale>
-                {opened && (
-                  <FadeSlideIn from={6} ms={180}>
-                    <View testID="new-chat-options" style={{ gap: 18, marginTop: 10, padding: 16, borderRadius: 22, backgroundColor: colors.isDark ? colors.paper : colors.card, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule }}>
-                      {providers.length > 1 && (
-                        <View>
-                          <Caption>Provider</Caption>
-                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
-                            {[{ id: null as string | null, name: "As on your Mac" }, ...providers].map((p) => (
-                              <Pill key={p.id ?? "own"} label={p.name} on={p.id === provider} onPress={() => chooseProvider(p.id)} />
-                            ))}
-                          </ScrollView>
-                          <Txt variant="tiny" tone="ink2" style={{ marginTop: 6 }}>
-                            {chosen ? `The chat runs on ${chosen.name}.` : "As on your Mac uses this project’s selected provider."}
-                          </Txt>
-                        </View>
-                      )}
-                      {accounts.length > 0 && (
-                        <View>
-                          <Caption>Claude account</Caption>
-                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
-                            {[{ id: null as string | null, name: "Default login" }, ...accounts].map((a) => (
-                              <Pill key={a.id ?? "default"} label={a.name} on={a.id === (chosenAccount?.id ?? null)} onPress={() => setAccount(a.id)} />
-                            ))}
-                          </ScrollView>
-                          <Txt variant="tiny" tone="ink2" style={{ marginTop: 6 }}>
-                            {chosenAccount ? `The chat uses ${chosenAccount.name}'s sign-in and limits.` : "The chat uses your own Claude sign-in."}
-                          </Txt>
-                        </View>
-                      )}
-                      {canFlow && (
-                        <View>
-                          <Caption>How it works</Caption>
-                          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                            {WORKFLOWS.map((w) => (
-                              <Pill key={w.value} label={w.label} hint={w.hint} on={w.value === workflow} onPress={() => setWorkflow(w.value)} />
-                            ))}
-                          </View>
-                        </View>
-                      )}
-                      <View>
-                        <Caption>Permissions</Caption>
-                        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                          {MODES.map((m) => {
-                            const off = m.value === "auto" ? note : null; // (the Mac's setting, or the provider having none)
-                            return <Pill key={m.value} label={m.label} hint={off ?? m.hint} on={m.value === mode} disabled={!!off} onPress={() => {
-                              picked.current = true;
-                              setPermissions(m.value);
-                            }} />;
-                          })}
-                        </View>
-                        <Txt variant="tiny" tone="ink2" style={{ marginTop: 6 }}>
-                          {note ?? (mode === "auto" ? "It starts on Auto: a classifier approves most actions, so the agent rarely asks. Its questions come to this phone." : "It starts on Ask: the agent asks you before it runs anything, and its questions come to this phone.")}
-                        </Txt>
-                      </View>
-                      {(models.length > 0 || showPresets) && (
-                        <View>
-                          <Caption>Model</Caption>
-                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
-                            {[{ value: null as string | null, name: "Project's own" }, ...models].map((m) => (
-                              <Pill key={m.value ?? "own"} label={m.name} on={m.value === model && (m.value !== null || preset === null)} onPress={() => {
-                                pickModel(m.value);
-                                if (!m.value) pickPreset(null);
-                              }} />
-                            ))}
-                          </ScrollView>
-                          {pickedModel && pickedModel.effort_levels.length > 0 && (
-                            <View style={{ marginTop: 10 }}>
-                              <Caption>Effort</Caption>
-                              <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                                {[null, ...pickedModel.effort_levels].map((e) => (
-                                  <Pill key={e ?? "own"} label={e ? (EFFORT_WORDS[e] ?? e) : "Its own"} on={e === effort} onPress={() => setEffort(e)} />
-                                ))}
-                              </View>
-                            </View>
-                          )}
-                          {showPresets && (
-                            <View style={{ marginTop: 10 }}>
-                              <Caption>Presets: a model for each role</Caption>
-                              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
-                                {controls.presets.map((p) => (
-                                  <Pill key={p.id} label={p.name} hint={p.summary} on={p.id === preset} onPress={() => pickPreset(p.id === preset ? null : p.id)} />
-                                ))}
-                              </ScrollView>
-                            </View>
-                          )}
-                          {canModel && models.length === 0 && providers.length > 0 && !chosen && (
-                            <Txt variant="tiny" tone="ink2" style={{ marginTop: 6 }}>
-                              Pick where it runs to pick its model.
-                            </Txt>
-                          )}
-                        </View>
-                      )}
-                    </View>
-                  </FadeSlideIn>
-                )}
-              </FadeSlideIn>
+            {!continueChat && supported && controls && opened && (
+              <Txt variant="small" tone="ink2" style={{ paddingHorizontal: space.lg + 4, fontSize: 13, lineHeight: 18 }}>
+                {note ?? (mode === "auto" ? "It starts on Auto: a classifier approves most actions, so the agent rarely asks. Its questions come to this phone." : "It starts on Ask: the agent asks you before it runs anything, and its questions come to this phone.")}
+              </Txt>
             )}
-
-          </ScrollView>
+            {!continueChat && (
+              // The board's chips: where it goes, what it runs on, Ask or Auto, and how it works; they scroll past the sheet's edge.
+              <ScrollView testID="new-chat-chips" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingHorizontal: space.lg }}>
+                {projects === null && projectsProblem ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Txt variant="small" tone="stop" accessibilityRole="alert" numberOfLines={2} style={{ maxWidth: 220 }}>
+                      {projectsProblem}
+                    </Txt>
+                    <Button label="Try again" kind="ghost" onPress={() => setAsks((n) => n + 1)} />
+                  </View>
+                ) : projects === null ? (
+                  <Pulse label="Looking at your projects">
+                    <Bar w={120} h={40} r={radius.pill} />
+                  </Pulse>
+                ) : projects.length === 0 ? (
+                  <Txt variant="small" tone="ink2" style={{ maxWidth: 260 }}>
+                    No projects yet. Open a folder in Lantern on your Mac first.
+                  </Txt>
+                ) : (
+                  <Chip icon={<Sparkle color={colorOf(projectName ?? "")} />} label={projectName ?? "Pick a project"} a11y={`Project: ${projectName ?? "none"}${guessed ? ", guessed from what you said" : ""}`} hint="Picks another project" expanded={choosingProject} onPress={() => setChoosingProject(!choosingProject)} />
+                )}
+                {supported && controls && (
+                  <>
+                    <Chip icon={<Gauge color={colors.ink} />} label={modelChip} a11y={`Runs on: ${summary}`} hint="Picks where it runs, its model and effort" onPress={() => setRunOn(true)} />
+                    <Chip
+                      icon={<Shield color={colors.ink2} />}
+                      label={MODES.find((m) => m.value === mode)?.label ?? "Ask"}
+                      a11y={`Permissions: ${MODES.find((m) => m.value === mode)?.label ?? "Ask"}`}
+                      hint={note ? "Says why Auto can't be chosen" : mode === "ask" ? "Switches to Auto" : "Switches to Ask"}
+                      onPress={() => {
+                        // Where Auto can't be had, a tap says why instead (under the chips).
+                        setOpened(true);
+                        if (note) return;
+                        picked.current = true;
+                        setPermissions(mode === "ask" ? "auto" : "ask");
+                      }}
+                    />
+                    {canFlow && <Chip label={workflowName} a11y={`How it works: ${workflowName}`} hint={workflow === "chat" ? "Switches to Step by step" : "Switches to Chat"} onPress={() => setWorkflow(workflow === "chat" ? "steps" : "chat")} />}
+                  </>
+                )}
+              </ScrollView>
+            )}
+            {!continueChat && !(supported && controls) && (
+              <Txt variant="small" tone="ink2" style={{ paddingHorizontal: space.lg + 4 }}>
+                It starts on Ask: the agent asks you before it runs anything, and its questions come to this phone.
+              </Txt>
+            )}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: space.lg }}>
+              {canPhotos && <PlusButton busy={attach.busy} full={attach.full} canAttach={canPhotos} items={[]} onPress={() => void attach.add("library")} onPick={(source) => setTimeout(() => void attach.add(source), 350)} />}
+              {dictation.available && (!hasWords || dictation.listening) && <MicButton listening={dictation.listening} ready={dictation.ready} onPress={() => (dictation.listening ? dictation.stop() : void dictation.start())} />}
+              <View style={{ flex: 1 }} />
+              <SendButton ready={ready} label={continueChat ? "Send" : "Start the chat"} onPress={start} />
+            </View>
+          </View>
           {readingPaste !== null && <PastedSheet text={readingPaste} onClose={() => setReadingPaste(null)} />}
           {marking && <MarkupSheet image={marking} onDone={(marked) => attach.replace(marking.id, marked)} onClose={() => setMarking(null)} />}
+          {runOn && controls && (
+            <RunItOnSheet
+              providers={providers}
+              accounts={allAccounts}
+              plan={plan}
+              usage={providerUsage}
+              tile={tile}
+              onTile={pickTile}
+              models={models}
+              model={model}
+              onModel={pickModel}
+              effort={effort}
+              onEffort={setEffort}
+              presets={showPresets ? controls.presets : []}
+              preset={preset}
+              onPreset={pickPreset}
+              pickFirst={canModel && providers.length > 0 && !chosen}
+              onClose={() => setRunOn(false)}
+            />
+          )}
         </View>
         );
       }}
@@ -491,17 +425,49 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
   );
 }
 
-/** Effort's levels as words ("xhigh" is "Extra high"), as the chat's settings say them. */
-const EFFORT_WORDS: Record<string, string> = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
-
-/** A small label over a group of choices. */
-function Caption({ children }: { children: string }) {
+/** One of the board's chips under the words: an icon and a word or two on a raised pill. */
+function Chip({ icon, label, a11y, hint, expanded, disabled = false, onPress }: { icon?: ReactNode; label: string; a11y: string; hint?: string; expanded?: boolean; disabled?: boolean; onPress: () => void }) {
+  const colors = useColors();
   return (
-    <Txt variant="eyebrow" tone="ink2" style={{ marginBottom: 8 }}>
-      {children}
-    </Txt>
+    <PressScale accessibilityRole="button" accessibilityLabel={a11y} accessibilityHint={hint} accessibilityState={{ expanded, disabled }} disabled={disabled} opacity={disabled ? 0.55 : 1} onPress={onPress} haptic="select" scaleTo={0.95} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+      {icon}
+      <Txt variant="body" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", maxWidth: 220 }}>
+        {label}
+      </Txt>
+    </PressScale>
   );
 }
+
+/** The project chip's mark: a four-pointed star, in the project's colour. */
+function Sparkle({ color }: { color: string }) {
+  return (
+    <Svg width={14} height={14} viewBox="0 0 14 14" accessibilityElementsHidden>
+      <Path d="M7 0.5 8.3 5.7 13.5 7 8.3 8.3 7 13.5 5.7 8.3 0.5 7 5.7 5.7Z" fill={color} />
+    </Svg>
+  );
+}
+
+/** The model chip's mark: a ring most of the way round, as the board draws it. */
+function Gauge({ color }: { color: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 18 18" accessibilityElementsHidden>
+      <Circle cx={9} cy={9} r={7} stroke={color} strokeOpacity={0.25} strokeWidth={2.4} fill="none" />
+      <Path d="M9 2a7 7 0 1 1-6.06 3.5" stroke={color} strokeWidth={2.4} fill="none" strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+/** The permissions chip's mark: a shield. */
+function Shield({ color }: { color: string }) {
+  return (
+    <Svg width={15} height={17} viewBox="0 0 15 17" accessibilityElementsHidden>
+      <Path d="M7.5 1 13.5 3.3v4.4c0 3.8-2.6 6.6-6 8.3-3.4-1.7-6-4.5-6-8.3V3.3Z" stroke={color} strokeWidth={1.8} fill="none" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+/** Effort's levels as words ("xhigh" is "Extra high"), as the chat's settings say them. */
+const EFFORT_WORDS: Record<string, string> = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
 /** One choice of a group: filled when it is the one chosen. A radio for a screen reader, with what it means as its hint. */
 function Pill({ label, on, onPress, hint, disabled, dot }: { label: string; on: boolean; onPress: () => void; hint?: string; disabled?: boolean; /** A project's colour, as a dot before its name. */ dot?: string }) {
