@@ -1,8 +1,6 @@
-import { useState } from "react";
 import { View } from "react-native";
 import { useMacCan } from "../shell/useControls";
 import { Txt } from "../ui/components";
-import { Chevron } from "../ui/Chevron";
 import { PressScale } from "../ui/motion";
 import { radius, shadow, useColors } from "../ui/theme";
 
@@ -41,53 +39,46 @@ export function ChangesIcon({ color }: { color: string }) {
   );
 }
 
-/** The sheet's heading as a menu: what it shows, and (opened) what else it can. */
-export function PanelMenu({ value, onPick, artifacts = false, todos = false }: { value: Panel; onPick?: (p: Panel) => void; /** Whether the Mac can show artifacts, and to-dos: a menu offers only what it can. */ artifacts?: boolean; todos?: boolean }) {
+/** The segments' short names: a phone's sheet fits four across. */
+const SHORT: Record<Panel, string> = { changes: "Changes", artifacts: "Artifacts", todos: "To-dos", pulls: "PRs", dashboards: "Dashboards" };
+
+/**
+ * The sheet's heading as a segmented control (Saffron & Ink): what it shows, beside what else it can. To-dos have their own
+ * place now, so they show as a segment only while the sheet is on them.
+ */
+export function PanelMenu({ value, onPick, artifacts = false }: { value: Panel; onPick?: (p: Panel) => void; /** Whether the Mac can show artifacts, and to-dos: the control offers only what it can. */ artifacts?: boolean; todos?: boolean }) {
   const colors = useColors();
-  const [open, setOpen] = useState(false);
   const pulls = useMacCan("pulls");
   const dashboards = useMacCan("dashboards");
-  const label = PANELS.find((p) => p.value === value)?.label ?? value;
-  const offered: Record<Panel, boolean> = { changes: true, artifacts, todos, pulls, dashboards };
+  const offered: Record<Panel, boolean> = { changes: true, artifacts, todos: false, pulls, dashboards };
   const panels = PANELS.filter((p) => offered[p.value] || p.value === value);
+  if (panels.length < 2)
+    return (
+      <Txt variant="heading" accessibilityRole="header">
+        {PANELS.find((p) => p.value === value)?.label ?? value}
+      </Txt>
+    );
   return (
-    <View style={{ alignSelf: "flex-start", zIndex: 2 }}>
-      <PressScale accessibilityRole="button" accessibilityLabel={`Showing ${label}`} accessibilityHint="Choose what this sheet shows" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} haptic="select" scaleTo={0.97} hitSlop={8} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Txt variant="heading" accessibilityRole="header">
-          {label}
-        </Txt>
-        {/* Down while closed, as a menu's is; up while it is open. */}
-        <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
-          <Chevron open color={colors.ink2} />
-        </View>
-      </PressScale>
-      {open && (
-        <View accessibilityRole="menu" style={[{ position: "absolute", top: 32, left: -8, minWidth: 200, backgroundColor: colors.card, borderRadius: radius.inner, borderWidth: 1, borderColor: colors.rule, paddingVertical: 4 }, shadow.card]}>
-          {panels.map((p) => (
-            <PressScale
-              key={p.value}
-              accessibilityRole="menuitem"
-              accessibilityState={{ selected: p.value === value }}
-              onPress={() => {
-                setOpen(false);
-                onPick?.(p.value);
-              }}
-              haptic="select"
-              scaleTo={0.98}
-              style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 10, paddingHorizontal: 14 }}
-            >
-              <Txt variant="body" style={{ fontWeight: p.value === value ? "700" : "400" }}>
-                {p.label}
-              </Txt>
-              {p.value === value && (
-                <Txt variant="body" tone="cobalt">
-                  ✓
-                </Txt>
-              )}
-            </PressScale>
-          ))}
-        </View>
-      )}
+    <View accessibilityRole="tablist" accessibilityLabel="What this sheet shows" style={{ flexDirection: "row", alignSelf: "stretch", padding: 3, gap: 2, borderRadius: radius.pill, backgroundColor: colors.raised }}>
+      {panels.map((p) => {
+        const on = p.value === value;
+        return (
+          <PressScale
+            key={p.value}
+            accessibilityRole="tab"
+            accessibilityLabel={p.label}
+            accessibilityState={{ selected: on }}
+            onPress={() => !on && onPick?.(p.value)}
+            haptic="select"
+            scaleTo={0.96}
+            style={[{ flex: 1, minHeight: 32, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, backgroundColor: on ? (colors.isDark ? colors.shapeStrong : colors.card) : "transparent" }, on && !colors.isDark && shadow.card]}
+          >
+            <Txt variant="small" numberOfLines={1} tone={on ? "ink" : "ink2"} style={{ fontWeight: on ? "700" : "500" }}>
+              {SHORT[p.value]}
+            </Txt>
+          </PressScale>
+        );
+      })}
     </View>
   );
 }
