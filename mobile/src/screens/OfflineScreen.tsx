@@ -1,25 +1,25 @@
-import { setQuestionLayout, useQuestionLayout, type QuestionLayout } from "../questionLayout";
-import { useEffect, useRef, useState } from "react";
+import { useQuestionLayout, type QuestionLayout } from "../questionLayout";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import Svg, { Path } from "react-native-svg";
+import { releaseNotes } from "../whatsNew";
 import { Alert, Animated, Easing, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { ConnectionState } from "../net/connection";
+import { isTailnetHost, type ConnectionState } from "../net/connection";
 import { ageText, loadLastKnown, type LastKnown } from "../lastKnown";
-import { useSyncState } from "../shell/hooks";
+import { ControllerContext } from "../shell/hooks";
 import { useAppLock, useLockState } from "../shell/lockContext";
 import { EMBER, useRegular } from "../ui/accent";
-import { Button, Txt } from "../ui/components";
+import { Button, Eyebrow, Num, Txt } from "../ui/components";
 import { AboveKeyboard } from "../ui/keyboard";
 import { DarkLantern } from "../ui/lanterns";
-import { FadeSlideIn, skips } from "../ui/motion";
-import { Sheet } from "../ui/Sheet";
+import { FadeSlideIn, PressScale, skips } from "../ui/motion";
+import { Sheet, SheetPill } from "../ui/Sheet";
 import { Dots } from "../ui/skeleton";
 import { TOP_BAR_GAP, TOP_BAR_HEIGHT } from "../ui/TopBar";
-import { DangerButton, LOOKS, MenuRow, SettingsRow, SettingsSection, SheetHeader } from "../ui/Settings";
+import { MenuRow, SettingsRow, SettingsSection } from "../ui/Settings";
 import { setWorkBadge, useWorkBadge, type WorkBadge } from "../workBadge";
 import { radius, setThemeChoice, space, THEME_CHOICES, useBody, useColors, useThemeChoice, type ThemeChoice } from "../ui/theme";
 import { loadVoiceEngine, saveTheme, type VoiceEngine } from "../prefs";
-import { currentUsageWindows, readingOf, USAGE_PROVIDERS } from "../view/providerUsage";
-import { ProviderStrip } from "./ChatExtras";
 
 /** A lantern being lit: its glow swells and settles, over and over, while the phone finds the Mac. */
 function LitLantern() {
@@ -248,22 +248,6 @@ export function ReconnectPill({ state }: { state: ConnectionState }) {
   );
 }
 
-/** Each provider's limit nearest its end, a line each with when it resets or runs out: the whole of it (the chart) on a press. */
-function UsageCard({ onPress }: { onPress: () => void }) {
-  const colors = useColors();
-  const { plan, providerUsage } = useSyncState();
-  const now = Date.now();
-  const shown = USAGE_PROVIDERS.map((p) => ({ ...p, windows: currentUsageWindows(readingOf(p.id, plan, providerUsage), now) })).filter((p) => p.windows.length > 0);
-  if (shown.length === 0) return null;
-  return (
-    <View accessibilityLabel="Usage" style={{ padding: 14, gap: 12, borderRadius: radius.inner, backgroundColor: colors.wash }}>
-      {shown.map((p) => (
-        <ProviderStrip key={p.id} name={p.name} windows={p.windows} onPress={onPress} />
-      ))}
-    </View>
-  );
-}
-
 /** The lock's switch, as a row of "This phone": Face ID (or the phone's passcode) before Lantern shows anything. It asks first, to turn it on or off. */
 function LockRow() {
   const colors = useColors();
@@ -272,9 +256,8 @@ function LockRow() {
   return (
     <View>
       <SettingsRow
-        look={LOOKS.lock}
-        title={`Lock with ${method}`}
-        detail={available || enabled ? `Asks for ${method} when you come back to Lantern after half a minute away. Your phone's passcode works too.` : "Set a passcode on this phone to use this."}
+        title={`${method} lock`}
+        detail={available || enabled ? null : "Set a passcode on this phone to use this."}
         right={<Switch accessibilityLabel={`Lock with ${method}`} value={enabled} disabled={authenticating || (!available && !enabled)} onValueChange={(on) => void (on ? lock.enable() : lock.disable())} trackColor={{ true: colors.go, false: colors.rule }} />}
       />
       {problem && (
@@ -295,7 +278,7 @@ function ThemeRow() {
     setThemeChoice(next);
     void saveTheme(next);
   };
-  return <MenuRow look={LOOKS.theme} title="Theme" value={THEME_CHOICES.find((t) => t.id === theme)?.label ?? ""} choices={choices} selected={theme} onPick={pick} />;
+  return <MenuRow title="Theme" value={THEME_CHOICES.find((t) => t.id === theme)?.label ?? ""} choices={choices} selected={theme} onPick={pick} />;
 }
 
 const BADGES: { value: WorkBadge; label: string; hint: string }[] = [
@@ -309,18 +292,18 @@ const LAYOUTS: { value: QuestionLayout; label: string; hint: string }[] = [
   { value: "rows", label: "Rows", hint: "One answer under another." },
 ];
 
-/** How Claude's answers to pick from are drawn, on this phone. */
-function QuestionsRow() {
+/** How Claude's answers to pick from are drawn, on this phone: a row that opens its sheet (a picture of each way). */
+function QuestionsRow({ onPress }: { onPress: () => void }) {
   const layout = useQuestionLayout();
   const chosen = LAYOUTS.find((o) => o.value === layout) ?? LAYOUTS[0];
-  return <MenuRow look={LOOKS.questions} title="Questions" value={chosen.label} detail={chosen.hint} choices={LAYOUTS} selected={layout} onPick={(v) => setQuestionLayout(v as QuestionLayout)} />;
+  return <SettingsRow title="Questions" value={chosen.label} chevron={false} onPress={onPress} accessibilityHint="Picks how Claude's answers to choose from are drawn." />;
 }
 
 /** What the Work tab's number counts, on this phone. */
 function WorkBadgeRow() {
   const { mode } = useWorkBadge();
   const chosen = BADGES.find((b) => b.value === mode) ?? BADGES[0];
-  return <MenuRow look={LOOKS.badge} title="Work badge" value={chosen.label} detail={chosen.hint} choices={BADGES} selected={mode} onPick={(v) => setWorkBadge(v as WorkBadge)} />;
+  return <MenuRow title="Work badge" value={chosen.label} choices={BADGES} selected={mode} onPick={(v) => setWorkBadge(v as WorkBadge)} />;
 }
 
 /** What turns speech into text on this phone, as a row of "This phone" that opens its sheet. */
@@ -333,22 +316,103 @@ function VoiceRow({ onPress }: { onPress: () => void }) {
       live = false;
     };
   }, []);
-  return <SettingsRow look={LOOKS.voice} title="Voice typing" value={engine === null ? null : engine === "server" ? "Apple's service" : "On the phone"} onPress={onPress} accessibilityHint="Picks what turns your words into text in the message box." />;
+  return <SettingsRow title="Voice typing" value={engine === null ? null : engine === "server" ? "Apple's service" : "On the phone"} chevron={false} onPress={onPress} accessibilityHint="Picks what turns your words into text in the message box." />;
+}
+
+/** A word on a pill under the Mac's name (Connected, how, which Lantern), as the Settings board has them. */
+function Badge({ text, tone = "quiet" }: { text: string; tone?: "go" | "quiet" }) {
+  const colors = useColors();
+  return (
+    <View style={{ paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999, backgroundColor: tone === "go" ? (colors.isDark ? "#0f3a1a" : `${colors.go}24`) : colors.isDark ? colors.raised : colors.wash }}>
+      <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: tone === "go" ? colors.go : colors.ink2 }}>
+        {text}
+      </Txt>
+    </View>
+  );
+}
+
+/** One of "On your Mac"'s tiles: a big number (or its mark) at the top, its name at the foot. */
+function MacTile({ big, bigTone, mark, label, hint, onPress }: { big?: string | null; bigTone?: string; mark: ReactNode; label: string; hint: string; onPress: () => void }) {
+  const colors = useColors();
+  return (
+    <PressScale accessibilityRole="button" accessibilityLabel={big ? `${label}: ${big}` : label} accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1, minHeight: 88, padding: 12, justifyContent: "space-between", gap: 10, borderRadius: 22, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+      {big ? (
+        <Num size={22} color={bigTone ?? colors.ink}>
+          {big}
+        </Num>
+      ) : (
+        mark
+      )}
+      <Txt variant="small" tone="ink2" numberOfLines={2} style={{ fontSize: 15, lineHeight: 20 }}>
+        {big ? `free · ${label}` : label}
+      </Txt>
+    </PressScale>
+  );
+}
+
+/** Marks for the tiles with no number: a to-do list, a disk, a pairing code. */
+function TileMark({ kind }: { kind: "todos" | "storage" | "pair" }) {
+  const colors = useColors();
+  const c = colors.ink;
+  return (
+    <Svg width={24} height={24} viewBox="0 0 24 24" accessibilityElementsHidden>
+      {kind === "pair" && <Path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM19 19h2v2h-2z" fill="none" stroke={c} strokeWidth={2} strokeLinejoin="round" />}
+      {kind === "todos" && <Path d="M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M12 20h8M5 20h1" fill="none" stroke={c} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />}
+      {kind === "storage" && <Path d="M4 7c0-2 16-2 16 0v10c0 2-16 2-16 0zM4 7c0 2 16 2 16 0M4 12c0 2 16 2 16 0" fill="none" stroke={c} strokeWidth={2} strokeLinejoin="round" />}
+    </Svg>
+  );
+}
+
+/** Bytes as the boards say them: "24 GB". */
+const gb = (bytes: number) => `${bytes >= 10e9 ? Math.round(bytes / 1e9) : (bytes / 1e9).toFixed(1)} GB`;
+
+/** One of the two tiles at the foot (What's new, Support): a word in bold, a line under it. */
+function FootTile({ title, line, lineColor, label, onPress }: { title: string; line: string; lineColor?: string; label: string; onPress: () => void }) {
+  const colors = useColors();
+  return (
+    <PressScale accessibilityRole="button" accessibilityLabel={label} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1, padding: 14, gap: 2, borderRadius: 22, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+      <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
+        {title}
+      </Txt>
+      <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, color: lineColor ?? colors.ink2 }}>
+        {line}
+      </Txt>
+    </PressScale>
+  );
 }
 
 /**
- * The Mac, as a sheet, which is the app's settings: the Mac and how it is connected, its providers' usage, then what lives on
- * the Mac (to-dos, storage, pairing another device), this phone's own (the lock, voice typing), Lantern's (what's new, the
- * tips), and unpairing, in red at the bottom.
+ * The Mac, as a sheet, which is the app's settings, as the Settings board draws it: the Mac's name with a green dot and Close, how it
+ * is connected; "On your Mac" as tiles (to-dos, its free room, pairing another device); this phone's own settings; What's new and
+ * Support as two tiles; and Unpair, in coral, at the foot.
  */
-export function MacSheet({ state, onClose, onUnpair, onUsage, onVoice, onSupport, onPairDevice, onStorage, onTodos, onWhatsNew }: { state: ConnectionState; onClose: () => void; onUnpair: () => void; /** Opens the usage in full: every limit, and each day's highest. */ onUsage?: () => void; /** Opens this phone's voice typing settings. */ onVoice?: () => void; /** Opens the optional tips. */ onSupport?: () => void; /** Shows a pairing code for another device (Face ID first). Offered only to a Mac that lists "pair". */ onPairDevice?: () => void; /** Opens the Mac's storage (its disk, and what is safe to clear). Offered only to a Mac that lists "storage". */ onStorage?: () => void; /** Opens your to-do lists (kept on the Mac). Offered only to a Mac that lists "todos". */ onTodos?: () => void; /** Opens what changed in this build; given only when there is something to say. */ onWhatsNew?: () => void }) {
+export function MacSheet({ state, onClose, onUnpair, onVoice, onQuestions, onSupport, onPairDevice, onStorage, onTodos, onWhatsNew }: { state: ConnectionState; onClose: () => void; onUnpair: () => void; /** Kept for callers that pass it: usage opens from Chats now. */ onUsage?: () => void; /** Opens this phone's voice typing settings. */ onVoice?: () => void; /** Opens how questions' answers are drawn. */ onQuestions?: () => void; /** Opens the optional tips. */ onSupport?: () => void; /** Shows a pairing code for another device (Face ID first). Offered only to a Mac that lists "pair". */ onPairDevice?: () => void; /** Opens the Mac's storage (its disk, and what is safe to clear). Offered only to a Mac that lists "storage". */ onStorage?: () => void; /** Opens your to-do lists (kept on the Mac). Offered only to a Mac that lists "todos". */ onTodos?: () => void; /** Opens what changed in this build; given only when there is something to say. */ onWhatsNew?: () => void }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const canPair = state.kind === "connected" && state.welcome.features?.includes("pair") === true && !!onPairDevice;
-  const canStorage = state.kind === "connected" && state.welcome.features?.includes("storage") === true && !!onStorage;
-  const canTodos = state.kind === "connected" && state.welcome.features?.includes("todos") === true && !!onTodos;
-  const canWork = state.kind === "connected" && state.welcome.features?.includes("work") === true;
-  const where = state.kind === "connected" ? `Connected through ${state.host}` : state.kind === "offline" ? "Not connected" : state.kind === "connecting" ? "Connecting…" : "Not paired";
+  const regular = useRegular();
+  // The controller, when there is one (a sheet drawn on its own has none, and no free room to show).
+  const sync = useContext(ControllerContext)?.sync ?? null;
+  const connected = state.kind === "connected";
+  const canPair = connected && state.welcome.features?.includes("pair") === true && !!onPairDevice;
+  const canStorage = connected && state.welcome.features?.includes("storage") === true && !!onStorage;
+  const canTodos = connected && state.welcome.features?.includes("todos") === true && !!onTodos;
+  const canWork = connected && state.welcome.features?.includes("work") === true;
+  // The Mac's free room, for its tile: what the Mac kept from its last look (nothing is scanned for this).
+  const [free, setFree] = useState<number | null>(null);
+  useEffect(() => {
+    if (!canStorage || !sync) return;
+    let live = true;
+    sync.storage().then(
+      (s) => {
+        if (live) setFree(s.free_bytes ?? null);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [canStorage, sync]);
+  const how = connected ? (isTailnetHost(state.host) ? "Tailscale" : "Wi-Fi") : null;
   // What a button opens comes once this sheet is away: iOS shows no sheet while another is still going.
   const next = useRef<(() => void) | null>(null);
   return (
@@ -365,42 +429,49 @@ export function MacSheet({ state, onClose, onUnpair, onUsage, onVoice, onSupport
         };
         return (
           <View style={{ flexShrink: 1 }}>
-            <SheetHeader onDone={close} />
-            <ScrollView ref={scroll} style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: insets.bottom + space.lg, gap: 6 }}>
-              <View style={{ alignItems: "center", gap: 3, paddingBottom: 8 }}>
-                <Txt variant="heading" accessibilityRole="header">
-                  {state.kind === "connected" ? state.welcome.mac_name : "Your Mac"}
+            <ScrollView ref={scroll} style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 14, paddingBottom: insets.bottom + space.lg, gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <View accessibilityElementsHidden style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: connected ? colors.go : colors.ink3 }} />
+                <Txt variant="title" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ flex: 1, fontSize: 28, lineHeight: 34, fontWeight: "800" }}>
+                  {connected ? state.welcome.mac_name : "Your Mac"}
                 </Txt>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: state.kind === "connected" ? colors.go : colors.ink3 }} />
-                  <Txt variant="small" tone="ink2">
-                    {where}
-                  </Txt>
-                </View>
-                {state.kind === "connected" && (
-                  <Txt variant="tiny" tone="ink3">
-                    Lantern {state.welcome.app_version}
-                  </Txt>
-                )}
+                <SheetPill label="Close" onPress={close} />
               </View>
-              {state.kind === "connected" && onUsage && <UsageCard onPress={then(onUsage)} />}
-              <SettingsSection label="On your Mac">
-                {canTodos && <SettingsRow look={LOOKS.todos} title="To-dos" onPress={then(onTodos)} accessibilityHint="Shows the to-do list of each project on your Mac." />}
-                {canStorage && <SettingsRow look={LOOKS.storage} title="Storage" onPress={then(onStorage)} accessibilityHint="Shows how much room your Mac has, and what is safe to clear." />}
-                {canPair && <SettingsRow look={LOOKS.pair} title="Pair another device" onPress={then(onPairDevice)} accessibilityHint="Shows a code for your iPad or another phone to scan. Asks for Face ID first." />}
-              </SettingsSection>
-              <SettingsSection label="This phone">
-                <ThemeRow />
-                <LockRow />
-                {onVoice && <VoiceRow onPress={then(onVoice)} />}
-                <QuestionsRow />
-                {canWork && <WorkBadgeRow />}
-              </SettingsSection>
-              <SettingsSection label="Lantern">
-                {onWhatsNew && <SettingsRow look={LOOKS.whatsNew} title="What's new" onPress={then(onWhatsNew)} />}
-                {onSupport && <SettingsRow look={LOOKS.support} title="Support development" onPress={then(onSupport)} />}
-              </SettingsSection>
-              <DangerButton label="Unpair this phone" onPress={() => askUnpair(then(onUnpair))} footer="Unpairing forgets this Mac on this phone. To stop it for good, also remove this phone in Lantern's Settings, under Remote control." />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+                <Badge text={connected ? "Connected" : state.kind === "offline" ? "Not connected" : state.kind === "connecting" ? "Connecting…" : "Not paired"} tone={connected ? "go" : "quiet"} />
+                {how && <Badge text={how} />}
+                {connected && <Badge text={state.welcome.app_version} />}
+              </View>
+              {(canTodos || canStorage || canPair) && (
+                <>
+                  <Eyebrow style={{ marginLeft: 6, marginTop: 18, marginBottom: 4 }}>On your Mac</Eyebrow>
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    {canTodos && <MacTile mark={<TileMark kind="todos" />} label="To-dos" hint="Shows the to-do list of each project on your Mac." onPress={then(onTodos)} />}
+                    {canStorage && <MacTile big={free === null ? null : gb(free)} bigTone={free !== null && free < 30e9 ? colors.stop : colors.ink} mark={<TileMark kind="storage" />} label="Storage" hint="Shows how much room your Mac has, and what is safe to clear." onPress={then(onStorage)} />}
+                    {canPair && <MacTile mark={<TileMark kind="pair" />} label="Pair a device" hint="Shows a code for your iPad or another phone to scan. Asks for Face ID first." onPress={then(onPairDevice)} />}
+                  </View>
+                </>
+              )}
+              <View style={{ marginTop: 12 }}>
+                <SettingsSection label="This phone" plain>
+                  <ThemeRow />
+                  <LockRow />
+                  {onVoice && <VoiceRow onPress={then(onVoice)} />}
+                  {onQuestions && <QuestionsRow onPress={then(onQuestions)} />}
+                  {canWork && <WorkBadgeRow />}
+                </SettingsSection>
+              </View>
+              {(onWhatsNew || onSupport) && (
+                <View style={{ flexDirection: "row", gap: 8, marginTop: 14 }}>
+                  {onWhatsNew && <FootTile title="What's new" line={releaseNotes.build > 0 ? `Build ${releaseNotes.build}` : "This build"} label="What's new" onPress={then(onWhatsNew)} />}
+                  {onSupport && <FootTile title="Support" line={regular ? "🔥 Ember" : "Tips, if you like it"} lineColor={regular ? colors.hi : undefined} label="Support development" onPress={then(onSupport)} />}
+                </View>
+              )}
+              <PressScale accessibilityRole="button" accessibilityLabel="Unpair this phone" accessibilityHint="Forgets this Mac on this phone. To stop it for good, also remove this phone in Lantern's Settings, under Remote control." onPress={() => askUnpair(then(onUnpair))} haptic="select" scaleTo={0.97} style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: 12, marginTop: 28 }}>
+                <Txt variant="body" style={{ fontSize: 19, lineHeight: 24, fontWeight: "700", color: colors.stop }}>
+                  Unpair this phone
+                </Txt>
+              </PressScale>
             </ScrollView>
           </View>
         );

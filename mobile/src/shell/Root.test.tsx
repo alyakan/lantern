@@ -352,7 +352,7 @@ describe("the optional tips", () => {
     await fireEvent.press(buttons[buttons.length - 1]);
     await settle();
     expect(screen.getByRole("header", { name: "Support development" })).toBeTruthy();
-    expect(screen.queryByText("Connected through 192.168.1.20")).toBeNull();
+    expect(screen.queryByRole("header", { name: "Aly's MacBook Pro" })).toBeNull();
   });
 
   it("go when a notification opens a chat, rather than staying over it", async () => {
@@ -377,7 +377,7 @@ describe("the Mac's sheet", () => {
     const { controller } = await open({ chats: [chat()] });
     const unpair = jest.spyOn(controller, "unpair").mockImplementation(async () => controller.setConnection({ kind: "unpaired" }));
     await press("Chats. Aly's MacBook Pro, connected");
-    expect(screen.getByText("Connected through 192.168.1.20")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Aly's MacBook Pro" })).toBeTruthy();
     jest.spyOn(Alert, "alert").mockImplementationOnce((_t, _m, buttons) => buttons?.find((b) => b.style === "destructive")?.onPress?.());
     await press("Unpair this phone");
     await settle();
@@ -386,16 +386,16 @@ describe("the Mac's sheet", () => {
     expect(connected.kind).toBe("connected");
   });
 
-  it("shows each provider's usage, which opens it in full once the sheet is away, and the back button closes that", async () => {
-    const { controller } = await open({ chats: [chat()] });
-    await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "plan", used: 0.4, resets_at: null, status: "allowed" } }));
+  it("opens how questions' answers are drawn once the sheet is away, a picture of each to pick, and the back button closes it", async () => {
+    await open({ chats: [chat()] });
     await press(/^Chats\. Aly's MacBook Pro, connected/);
-    await press(/^Claude usage, 40 percent used/);
+    await press(/^Questions, /);
     await settle();
-    expect(screen.queryByText("Connected through 192.168.1.20")).toBeNull();
-    expect(screen.getByText("Tightest limit first")).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Aly's MacBook Pro" })).toBeNull();
+    expect(screen.getByRole("header", { name: "Questions" })).toBeTruthy();
+    expect(screen.getAllByRole("radio").map((r) => r.props.accessibilityLabel)).toEqual(["Tiles", "Rows"]);
     await act(async () => void backHandlers[backHandlers.length - 1]({ nativeEvent: {} } as never));
-    expect(screen.queryByText("Tightest limit first")).toBeNull();
+    expect(screen.queryByRole("header", { name: "Questions" })).toBeNull();
   });
 
   it("opens this phone's voice typing once the sheet is away, saying which is in use", async () => {
@@ -404,7 +404,7 @@ describe("the Mac's sheet", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /^Voice typing, / })).toBeTruthy());
     await press(/^Voice typing, /);
     await settle();
-    expect(screen.queryByText("Connected through 192.168.1.20")).toBeNull();
+    expect(screen.queryByRole("header", { name: "Aly's MacBook Pro" })).toBeNull();
     expect(screen.getByRole("header", { name: "Voice typing" })).toBeTruthy();
     expect(screen.getAllByRole("radio")).toHaveLength(2);
   });

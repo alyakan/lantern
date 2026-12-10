@@ -20,6 +20,9 @@ import { SheetBar } from "./Sheet";
 const ROW = 46;
 const TILE = 28;
 const PAD = 12;
+/** A plain row's side margin and height, as the Settings board draws them. */
+const PLAIN_PAD = 14;
+const PLAIN_ROW = 48;
 
 /**
  * A row's mark: the setting's symbol in quiet ink, with no coloured square behind it (the Claude app's settings have none: the
@@ -44,7 +47,7 @@ export function Tile({ symbol, glyph, size = TILE }: { symbol: SFSymbol; glyph: 
 }
 
 /** A label over a card of rows, with a line under it when there is something to say. */
-export function SettingsSection({ label, footer, children }: { label?: string; footer?: string | null; children: ReactNode }) {
+export function SettingsSection({ label, footer, plain = false, children }: { label?: string; footer?: string | null; /** Rows with no squares (the Settings board's): the hairline starts at their words. */ plain?: boolean; children: ReactNode }) {
   const colors = useColors();
   const rows = Children.toArray(children).filter(Boolean);
   if (rows.length === 0) return null;
@@ -59,7 +62,7 @@ export function SettingsSection({ label, footer, children }: { label?: string; f
       <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, overflow: "hidden" }}>
         {rows.map((row, i) => (
           <Fragment key={i}>
-            {i > 0 && <View style={{ height: colors.isDark ? StyleSheet.hairlineWidth : 1, marginLeft: PAD + TILE + 11, backgroundColor: colors.isDark ? colors.shapeStrong : colors.rule }} />}
+            {i > 0 && <View style={{ height: colors.isDark ? StyleSheet.hairlineWidth : 1, marginLeft: plain ? PLAIN_PAD : PAD + TILE + 11, backgroundColor: colors.isDark ? colors.shapeStrong : colors.rule }} />}
             {row}
           </Fragment>
         ))}
@@ -85,11 +88,11 @@ export interface Look {
  */
 export function SettingsRow({ look, title, detail, value, right, onPress, chevron = !!onPress, tone = "ink", accessibilityHint }: { look?: Look; title: string; detail?: string | null; value?: string | null; right?: ReactNode; onPress?: () => void; chevron?: boolean; tone?: "ink" | "stop"; accessibilityHint?: string }) {
   const body = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: ROW, paddingHorizontal: PAD, paddingVertical: 8 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: look ? ROW : PLAIN_ROW, paddingHorizontal: look ? PAD : PLAIN_PAD, paddingVertical: 8 }}>
       {/* Beside a name with a line under it, the square stays by the name, at the top. */}
       {look && <View style={detail ? { alignSelf: "flex-start" } : undefined}><Tile {...look} /></View>}
       <View style={{ flex: 1, gap: 1, paddingTop: detail ? 3 : 0 }}>
-        <Txt variant="body" tone={tone} style={tone === "stop" ? { fontWeight: "600" } : undefined}>
+        <Txt variant="body" tone={tone} style={[tone === "stop" ? { fontWeight: "600" } : null, look ? null : { fontSize: 17, lineHeight: 22 }]}>
           {title}
         </Txt>
         {!!detail && (
@@ -99,7 +102,7 @@ export function SettingsRow({ look, title, detail, value, right, onPress, chevro
         )}
       </View>
       {!!value && (
-        <Txt variant="body" tone="ink3" numberOfLines={1} style={{ flexShrink: 1, maxWidth: "55%" }}>
+        <Txt variant="body" tone={look ? "ink3" : "ink2"} numberOfLines={1} style={[{ flexShrink: 1, maxWidth: "55%" }, look ? null : { fontSize: 17, lineHeight: 22 }]}>
           {value}
         </Txt>
       )}
@@ -200,7 +203,8 @@ export interface MenuSectionOf {
  * ("Older models"). `section`: more choices of another kind after them, under a title of their own and with their own tick (the
  * presets after the models). Android has no such menu: the row opens the list under it.
  */
-export function MenuRow({ look, title, value, detail, choices, selected, onPick, shown, moreLabel = "More", disabled = false, section }: { look: Look; title: string; value: string; detail?: string | null; choices: Choice[]; selected: string; onPick: (value: string) => void; shown?: number; moreLabel?: string; disabled?: boolean; section?: MenuSectionOf }) {
+export function MenuRow({ look, title, value, detail, choices, selected, onPick, shown, moreLabel = "More", disabled = false, section }: { look?: Look; title: string; value: string; detail?: string | null; choices: Choice[]; selected: string; onPick: (value: string) => void; shown?: number; moreLabel?: string; disabled?: boolean; section?: MenuSectionOf }) {
+  const INDENT = look ? PAD + TILE + 11 : PLAIN_PAD;
   const colors = useColors();
   const [open, setOpen] = useState(false);
   const first = shown === undefined ? choices : choices.filter((c, i) => i < shown || c.value === selected);
@@ -210,17 +214,17 @@ export function MenuRow({ look, title, value, detail, choices, selected, onPick,
   if (Platform.OS === "ios") {
     return (
       <View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: ROW, paddingLeft: PAD }}>
-        <Tile {...look} />
-        <Host style={{ flex: 1, height: ROW }} alignment="leading">
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: look ? ROW : PLAIN_ROW, paddingLeft: look ? PAD : PLAIN_PAD }}>
+        {look && <Tile {...look} />}
+        <Host style={{ flex: 1, height: look ? ROW : PLAIN_ROW }} alignment="leading">
           <Menu
             modifiers={[accessibilityLabel(`${title}, ${value}`), ...(disabled ? [off(true)] : [])]}
             label={
-              <HStack spacing={8} modifiers={[padding({ trailing: PAD })]}>
-                <SwiftText modifiers={[font({ size: 15 }), foregroundStyle(colors.ink)]}>{title}</SwiftText>
+              <HStack spacing={8} modifiers={[padding({ trailing: look ? PAD : PLAIN_PAD })]}>
+                <SwiftText modifiers={[font({ size: look ? 15 : 17 }), foregroundStyle(colors.ink)]}>{title}</SwiftText>
                 <Spacer />
-                <SwiftText modifiers={[font({ size: 15 }), foregroundStyle(colors.ink3), lineLimit(1)]}>{value}</SwiftText>
-                <Image systemName="chevron.up.chevron.down" size={11} color={colors.ink3} />
+                <SwiftText modifiers={[font({ size: look ? 15 : 17 }), foregroundStyle(look ? colors.ink3 : colors.ink2), lineLimit(1)]}>{value}</SwiftText>
+                {look && <Image systemName="chevron.up.chevron.down" size={11} color={colors.ink3} />}
               </HStack>
             }
           >
@@ -231,7 +235,7 @@ export function MenuRow({ look, title, value, detail, choices, selected, onPick,
         </Host>
       </View>
       {!!detail && (
-        <Txt variant="tiny" tone="ink3" style={{ paddingLeft: PAD + TILE + 11, paddingRight: PAD, paddingBottom: 9, marginTop: -6 }}>
+        <Txt variant="tiny" tone="ink3" style={{ paddingLeft: INDENT, paddingRight: PAD, paddingBottom: 9, marginTop: -6 }}>
           {detail}
         </Txt>
       )}
@@ -241,8 +245,8 @@ export function MenuRow({ look, title, value, detail, choices, selected, onPick,
   return (
     <View>
       <PressScale accessibilityRole="button" accessibilityLabel={`${title}, ${value}`} accessibilityState={{ expanded: open, disabled }} disabled={disabled} onPress={() => setOpen(!open)} haptic="select" scaleTo={0.99}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: ROW, paddingHorizontal: PAD }}>
-          <Tile {...look} />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: look ? ROW : PLAIN_ROW, paddingHorizontal: look ? PAD : PLAIN_PAD }}>
+          {look && <Tile {...look} />}
           <Txt variant="body" style={{ flex: 1 }}>
             {title}
           </Txt>
@@ -253,7 +257,7 @@ export function MenuRow({ look, title, value, detail, choices, selected, onPick,
       </PressScale>
       {open &&
         [...first, ...rest].map((c) => (
-          <PressScale key={c.value} accessibilityRole="radio" accessibilityLabel={c.label} accessibilityState={{ checked: c.value === selected, disabled: !!c.off }} disabled={!!c.off} opacity={c.off ? 0.45 : 1} onPress={() => { setOpen(false); if (c.value !== selected) onPick(c.value); }} style={{ paddingVertical: 10, paddingLeft: PAD + TILE + 11, paddingRight: PAD, flexDirection: "row" }}>
+          <PressScale key={c.value} accessibilityRole="radio" accessibilityLabel={c.label} accessibilityState={{ checked: c.value === selected, disabled: !!c.off }} disabled={!!c.off} opacity={c.off ? 0.45 : 1} onPress={() => { setOpen(false); if (c.value !== selected) onPick(c.value); }} style={{ paddingVertical: 10, paddingLeft: INDENT, paddingRight: PAD, flexDirection: "row" }}>
             <Txt variant="body" style={{ flex: 1 }}>
               {c.label}
             </Txt>
@@ -262,13 +266,13 @@ export function MenuRow({ look, title, value, detail, choices, selected, onPick,
         ))}
       {open && section && section.choices.length > 0 && (
         <>
-          <Txt variant="tiny" tone="ink3" accessibilityRole="header" style={{ paddingTop: 8, paddingLeft: PAD + TILE + 11, paddingRight: PAD, fontWeight: "600" }}>
+          <Txt variant="tiny" tone="ink3" accessibilityRole="header" style={{ paddingTop: 8, paddingLeft: INDENT, paddingRight: PAD, fontWeight: "600" }}>
             {section.title}
           </Txt>
           {section.choices.map((c) => {
             const offNow = !!c.off || !!section.disabled;
             return (
-              <PressScale key={`section-${c.value}`} accessibilityRole="radio" accessibilityLabel={c.label} accessibilityState={{ checked: c.value === section.selected, disabled: offNow }} disabled={offNow} opacity={offNow ? 0.45 : 1} onPress={() => { setOpen(false); if (c.value !== section.selected) section.onPick(c.value); }} style={{ paddingVertical: 10, paddingLeft: PAD + TILE + 11, paddingRight: PAD, flexDirection: "row" }}>
+              <PressScale key={`section-${c.value}`} accessibilityRole="radio" accessibilityLabel={c.label} accessibilityState={{ checked: c.value === section.selected, disabled: offNow }} disabled={offNow} opacity={offNow ? 0.45 : 1} onPress={() => { setOpen(false); if (c.value !== section.selected) section.onPick(c.value); }} style={{ paddingVertical: 10, paddingLeft: INDENT, paddingRight: PAD, flexDirection: "row" }}>
                 <Txt variant="body" style={{ flex: 1 }}>
                   {c.label}
                 </Txt>
@@ -279,7 +283,7 @@ export function MenuRow({ look, title, value, detail, choices, selected, onPick,
         </>
       )}
       {!!detail && (
-        <Txt variant="tiny" tone="ink3" style={{ paddingLeft: PAD + TILE + 11, paddingBottom: 8 }}>
+        <Txt variant="tiny" tone="ink3" style={{ paddingLeft: INDENT, paddingBottom: 8 }}>
           {detail}
         </Txt>
       )}
