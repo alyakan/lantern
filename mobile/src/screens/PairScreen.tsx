@@ -10,6 +10,8 @@ import { NARROW_MAX } from "../view/layout";
 import { Button, Txt } from "../ui/components";
 import { AboveKeyboard } from "../ui/keyboard";
 import { Dots } from "../ui/skeleton";
+import { PressScale } from "../ui/motion";
+import Svg, { Path } from "react-native-svg";
 import { lightColors, radius, space, useBody, useColors } from "../ui/theme";
 
 /** How long a code the camera has seen and refused is ignored, so one bad code isn't refused thirty times a second. */
@@ -19,7 +21,29 @@ const IGNORE_MS = 3000;
 const FRAME_PHONE = 220;
 const FRAME_TABLET = 300;
 
-const Corner = ({ style }: { style: object }) => <View style={[{ position: "absolute", width: 38, height: 38, borderColor: lightColors.hi, borderWidth: 4 }, style]} />;
+const Corner = ({ style }: { style: object }) => <View style={[{ position: "absolute", width: 50, height: 50, borderColor: lightColors.hi, borderWidth: 5 }, style]} />;
+
+/** A step of the way on the Mac, on a pill: "Settings", "Remote control", and the last, lit, "Scan this code". */
+function Step({ text, lit = false }: { text: string; lit?: boolean }) {
+  const colors = useColors();
+  return (
+    <View style={{ minHeight: 34, paddingHorizontal: 12, borderRadius: radius.pill, justifyContent: "center", backgroundColor: lit ? (colors.isDark ? "#3a2e05" : colors.hiSoft) : colors.isDark ? colors.raised : colors.wash }}>
+      <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "700", color: lit ? (colors.isDark ? colors.hi : colors.ink) : colors.ink }}>
+        {text}
+      </Txt>
+    </View>
+  );
+}
+
+/** The small chevron between two steps. */
+function StepChevron() {
+  const colors = useColors();
+  return (
+    <Svg width={8} height={12} viewBox="0 0 8 12" accessibilityElementsHidden>
+      <Path d="M2 2l4 4-4 4" fill="none" stroke={colors.ink3} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
 
 /**
  * Pairing: the camera reads the code the Mac shows, or the link is pasted. The code is the user's own act (they pointed the
@@ -72,10 +96,10 @@ export function PairScreen({ initialPaste = false }: { initialPaste?: boolean })
         ) : null}
         {camera && (
           <View testID="pair-frame" accessibilityElementsHidden pointerEvents="none" style={{ width: frame, height: frame }}>
-            <Corner style={{ top: 0, left: 0, borderRightWidth: 0, borderBottomWidth: 0, borderTopLeftRadius: 14 }} />
-            <Corner style={{ top: 0, right: 0, borderLeftWidth: 0, borderBottomWidth: 0, borderTopRightRadius: 14 }} />
-            <Corner style={{ bottom: 0, left: 0, borderRightWidth: 0, borderTopWidth: 0, borderBottomLeftRadius: 14 }} />
-            <Corner style={{ bottom: 0, right: 0, borderLeftWidth: 0, borderTopWidth: 0, borderBottomRightRadius: 14 }} />
+            <Corner style={{ top: 0, left: 0, borderRightWidth: 0, borderBottomWidth: 0, borderTopLeftRadius: 18 }} />
+            <Corner style={{ top: 0, right: 0, borderLeftWidth: 0, borderBottomWidth: 0, borderTopRightRadius: 18 }} />
+            <Corner style={{ bottom: 0, left: 0, borderRightWidth: 0, borderTopWidth: 0, borderBottomLeftRadius: 18 }} />
+            <Corner style={{ bottom: 0, right: 0, borderLeftWidth: 0, borderTopWidth: 0, borderBottomRightRadius: 18 }} />
           </View>
         )}
         {!camera && !paste && permission && !permission.granted && (
@@ -92,12 +116,12 @@ export function PairScreen({ initialPaste = false }: { initialPaste?: boolean })
         testID="pair-panel"
         style={
           tablet
-            ? { backgroundColor: colors.paper, borderRadius: 24, padding: 24, width: "100%", maxWidth: NARROW_MAX, alignSelf: "center", marginBottom: Math.max(insets.bottom, 24) + 8 }
-            : { backgroundColor: colors.paper, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: Math.max(insets.bottom, 24) + 8 }
+            ? { backgroundColor: colors.isDark ? colors.card : colors.paper, borderRadius: 24, padding: 24, width: "100%", maxWidth: NARROW_MAX, alignSelf: "center", marginBottom: Math.max(insets.bottom, 24) + 8 }
+            : { backgroundColor: colors.isDark ? colors.card : colors.paper, borderRadius: 38, marginHorizontal: 8, marginBottom: Math.max(insets.bottom - 26, 8), padding: 22, paddingTop: 26, paddingBottom: 22 }
         }
       >
         <View testID="pair-column" style={{ width: "100%", gap: 12 }}>
-          <Txt variant="title" accessibilityRole="header">
+          <Txt variant="title" accessibilityRole="header" style={{ fontSize: 34, lineHeight: 41, fontWeight: "800" }}>
             Pair with your Mac
           </Txt>
           {paste ? (
@@ -114,10 +138,23 @@ export function PairScreen({ initialPaste = false }: { initialPaste?: boolean })
             </>
           ) : (
             <>
-              <Txt variant="body" tone="ink2">
-                In Lantern on your Mac, open Settings, then Remote control, and turn it on. Then point your camera at the code it shows.
-              </Txt>
-              <Button label="Paste the link instead" kind="ghost" onPress={() => setPaste(true)} />
+              <View accessible accessibilityLabel="In Lantern on your Mac, open Settings, then Remote control, and turn it on. Then point your camera at the code it shows." style={{ gap: 10 }}>
+                <Txt variant="body" tone="ink2" style={{ fontSize: 19, lineHeight: 24 }}>
+                  In Lantern on your Mac, open
+                </Txt>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                  <Step text="Settings" />
+                  <StepChevron />
+                  <Step text="Remote control" />
+                  <StepChevron />
+                  <Step text="Scan this code" lit />
+                </View>
+              </View>
+              <PressScale accessibilityRole="button" accessibilityLabel="Paste the link instead" onPress={() => setPaste(true)} haptic="select" scaleTo={0.97} style={{ minHeight: 52, marginTop: 10, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: colors.shapeStrong, backgroundColor: colors.isDark ? colors.raised : "transparent" }}>
+                <Txt variant="body" style={{ fontSize: 19, lineHeight: 24, fontWeight: "700" }}>
+                  Paste the link instead
+                </Txt>
+              </PressScale>
             </>
           )}
           {busy && (

@@ -47,7 +47,7 @@ describe("the Offline screen", () => {
     const state: ConnectionState = { kind: "offline", reason: "Can't reach Aly's Mac.", retryInMs: 2000 };
     await render(<OfflineScreen state={state} onRetry={jest.fn()} onUnpair={jest.fn()} onAddress={onAddress} />);
     expect(screen.queryByLabelText("Your Mac's address")).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "Enter your Mac's address" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Enter the Mac's address" }));
     await fireEvent.changeText(screen.getByLabelText("Your Mac's address"), "nope");
     await fireEvent.press(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByText("That isn't an address.")).toBeTruthy();
@@ -62,7 +62,7 @@ describe("the Offline screen", () => {
     const onAddress = jest.fn(async () => null);
     const state: ConnectionState = { kind: "offline", reason: "Can't reach Aly's Mac.", retryInMs: 2000 };
     await render(<OfflineScreen state={state} onRetry={jest.fn()} onUnpair={jest.fn()} onAddress={onAddress} />);
-    await fireEvent.press(screen.getByRole("button", { name: "Enter your Mac's address" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Enter the Mac's address" }));
     const field = screen.getByLabelText("Your Mac's address");
     expect(field.props.returnKeyType).toBe("done");
     await fireEvent.changeText(field, "100.90.157.106");
@@ -77,7 +77,7 @@ describe("the Offline screen", () => {
     const props = { onRetry: jest.fn(), onUnpair: jest.fn(), onAddress: jest.fn(async () => null) };
     const offline: ConnectionState = { kind: "offline", reason: "Can't reach Aly's Mac.", retryInMs: 2000 };
     const view = await render(<OfflineScreen state={offline} {...props} />);
-    await fireEvent.press(screen.getByRole("button", { name: "Enter your Mac's address" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Enter the Mac's address" }));
     await fireEvent.changeText(screen.getByLabelText("Your Mac's address"), "100.90");
     await view.rerender(<OfflineScreen state={{ kind: "connecting" }} {...props} />);
     expect(screen.queryByLabelText("Connecting to your Mac")).toBeNull();
@@ -177,7 +177,7 @@ describe("what the Mac listed last time", () => {
     jest.spyOn(lastKnown, "loadLastKnown").mockResolvedValue({ at: Date.now() - 5 * 60_000, mac: "Aly's Mac", chats: [{ title: "Release 0.1.53", project: "lantern" }, { title: "Fix the toast", project: null }] });
     const state: ConnectionState = { kind: "offline", reason: "Can't reach Aly's Mac.", retryInMs: 2000 };
     await render(<OfflineScreen state={state} onRetry={jest.fn()} onUnpair={jest.fn()} />);
-    expect(await screen.findByText("Aly's Mac · 5 min ago")).toBeTruthy();
+    expect(await screen.findByText("Aly's Mac · last seen 5 min ago")).toBeTruthy();
     expect(screen.getByText("Release 0.1.53")).toBeTruthy();
     expect(screen.getByText("Fix the toast")).toBeTruthy();
     // Read only: nothing in it can be pressed.

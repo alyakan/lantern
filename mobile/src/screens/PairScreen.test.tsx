@@ -60,8 +60,8 @@ describe("the pairing screen on a tablet", () => {
   it("keeps the phone's frame on a phone, and in a narrow Split View pane", async () => {
     await renderWith(<PairScreen />, { connection: { kind: "unpaired" } });
     expect(style("pair-frame")).toMatchObject({ width: 220, height: 220 });
-    // A phone's words are a sheet at the foot, edge to edge.
-    expect(style("pair-panel")).toMatchObject({ borderTopLeftRadius: 24 });
+    // A phone's words are a card floating at the foot, as the Pair board draws it.
+    expect(style("pair-panel")).toMatchObject({ borderRadius: 38, marginHorizontal: 8 });
     expect(style("pair-panel").maxWidth).toBeUndefined();
   });
 });
@@ -133,7 +133,7 @@ describe("pairing by pasting the link", () => {
   it("goes back to the camera", async () => {
     await renderWith(<PairScreen initialPaste />, { connection: { kind: "unpaired" } });
     await fireEvent.press(screen.getByRole("button", { name: "Use the camera" }));
-    expect(screen.getByText(/point your camera at the code/)).toBeTruthy();
+    expect(screen.getByLabelText(/point your camera at the code/)).toBeTruthy();
   });
 });
 
