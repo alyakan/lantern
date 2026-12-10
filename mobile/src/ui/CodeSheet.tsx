@@ -47,8 +47,9 @@ export function CodeSheet({ lang, title, start = 1, text, lines, ground, ink, co
             {line.length === 0 ? " " : null}
             {line.map((t, j) => {
               const c = colourOf(t.kind, colors);
+              const bold = t.kind === "call";
               return c ? (
-                <Text key={j} style={{ color: c, fontStyle: t.kind === "comment" ? "italic" : "normal" }}>
+                <Text key={j} style={{ color: c, fontWeight: bold ? "700" : undefined, fontStyle: t.kind === "comment" ? "italic" : "normal" }}>
                   {t.text}
                 </Text>
               ) : (

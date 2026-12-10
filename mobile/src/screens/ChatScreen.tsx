@@ -1,7 +1,7 @@
 import { chatUsage } from "../view/providerUsage";
 import type { ConversationSettings } from "../sync/sync";
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, Pressable, Share, StyleSheet, View, type ScrollViewProps } from "react-native";
+import { Alert, Animated, AppState, Pressable, Share, StyleSheet, View, type ScrollViewProps } from "react-native";
 import * as ExpoClipboard from "expo-clipboard";
 import { KeyboardChatScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
@@ -9,17 +9,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { markSeen } from "../seen";
 import { useConnectionState, useController, useDeviceId, useSyncPick } from "../shell/hooks";
 import { emptyView, type Item } from "../sync/reducer";
-import { BackgroundDot, BAR_TEXT_SCALE, Button, Txt, WorkGlow } from "../ui/components";
-import { useAccent } from "../ui/accent";
+import { BackgroundDot, BAR_TEXT_SCALE, Button, Txt } from "../ui/components";
 import { barRoom, KEYBOARD_GAP, useTapAway } from "../ui/keyboard";
-import { buzz, FadeSlideIn, PopIn, PressScale } from "../ui/motion";
-import { ChatSkeleton, Dots } from "../ui/skeleton";
+import { buzz, FadeSlideIn, PopIn, PressScale, skips } from "../ui/motion";
+import { ChatSkeleton } from "../ui/skeleton";
 import { COMPOSER_FILL, Glass, useGlass } from "../ui/Glass";
 import { PageSheet } from "../ui/PageSheet";
 import { control, radius, space, useColors } from "../ui/theme";
 import { platformSpeech } from "../platformSpeech";
 import { currentMatch, findRows, quickReplies, quote, stepMatch } from "../view/chatText";
-import { projectColorOf, projectTint } from "../view/home";
 import { hasHiddenChars, isTerminal, tellClaude } from "../view/shell";
 import { queuedIds } from "../view/queue";
 import { keepSame, timeline, type Row } from "../view/timeline";
@@ -36,7 +34,7 @@ import { keepOffset, keepPage, placeOf } from "../view/stepPlace";
 import { changedFiles } from "../view/changes";
 import { ChangesPane } from "./ChangesPane";
 import { ArtifactsPane } from "./ArtifactsPane";
-import { ChangesIcon, PanelMenu, SheetHead, usePanelCan, type Panel } from "./PanelMenu";
+import { PanelMenu, SheetHead, usePanelCan, type Panel } from "./PanelMenu";
 import { PullsPane } from "./PullsPane";
 import { DashboardsPane } from "./DashboardsPane";
 import { keepPanel, panelOf } from "../view/panelChoice";
@@ -58,7 +56,7 @@ import { ActivitySheet } from "./ActivitySheet";
 import { TurnSheet } from "./TurnResult";
 import type { TurnResult } from "../view/timeline";
 import { AssistantRow, CompactRow, Composer, DayRow, DesktopRow, DiffSheet, HookRow, PageActionsFloat, PageRow, PromptRow, StepsRow, SummaryRow, TurnRow, UserRow } from "./ChatParts";
-import { activityOf, elapsed } from "../view/activity";
+import { activityOf } from "../view/activity";
 import { RunCommandCard } from "./RunCommand";
 import { QuestionDock } from "./QuestionDock";
 import { questionsOf } from "../view/prompts";
@@ -104,25 +102,28 @@ export const PAGES_STALL_MS = 15_000;
 /** How much has to have happened while away for "Caught up on…" to be said: a few events is just the chat going on. */
 export const BANNER_AT = 10;
 
-/** The line under a working chat: what Claude is doing right now, and for how long it has been at it. */
-function WorkingFooter({ activity, since }: { activity: string; since: number | null }) {
-  const [now, setNow] = useState(Date.now());
+/** The line under a working chat, as the board draws it: a breathing dot in the working blue and what Claude is doing now. */
+function WorkingFooter({ activity }: { activity: string; since: number | null }) {
+  const colors = useColors();
+  const breath = useRef(new Animated.Value(1)).current;
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
+    if (skips()) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(breath, { toValue: 0.35, duration: 800, useNativeDriver: true }),
+        Animated.timing(breath, { toValue: 1, duration: 800, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [breath]);
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: space.lg, paddingTop: 12, paddingBottom: 6 }}>
-      <Dots />
-      {/* What it is doing is said when it changes; the seconds are not read out each time they tick. */}
-      <Txt variant="small" tone="ink3" numberOfLines={1} accessibilityLiveRegion="polite" style={{ flexShrink: 1 }}>
-        {activity}
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg, paddingTop: 14, paddingBottom: 6 }}>
+      <Animated.View testID="working-dot" style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.working, opacity: breath }} />
+      {/* What it is doing is said when it changes. */}
+      <Txt variant="body" tone="ink2" numberOfLines={1} accessibilityLiveRegion="polite" style={{ flexShrink: 1 }}>
+        {activity}…
       </Txt>
-      {since !== null && (
-        <Txt variant="small" tone="ink3" accessibilityElementsHidden importantForAccessibility="no">
-          · {elapsed(now - since)}
-        </Txt>
-      )}
     </View>
   );
 }
@@ -146,6 +147,10 @@ export const readableSide = (width: number) => Math.max(0, (width - READABLE) / 
 
 /** How near the end, as a share of the chat's height, the list follows new words in (and so where Jump to latest starts). */
 const FOLLOW_END = 0.2;
+
+/** How far the first row starts under the header's own room (its fade and the 10 below its buttons): the Chat board puts the
+ * first message a turn's gap (22) under the title, not 50. */
+const UNDER_HEAD = 28;
 
 export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, leadHidden = false, changesPane, onTodos, onStartNew, resizing = false, startedAs }: ChatProps) {
   const colors = useColors();
@@ -404,10 +409,6 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
 
   const online = connection.kind === "connected";
   const asleep = chat?.status === "asleep";
-  // The title bar glows while the chat works or runs something in the background, in its project's colour.
-  const glowing = working || (!asleep && view.background.length > 0);
-  const accent = useAccent();
-  const glowColor = chat?.project && chat.project_color ? projectTint(projectColorOf(chat.project_color), colors.plainTint).fg : accent;
   // The Mac accepting the wake isn't the chat being awake: "Waking…" stays until the chat is no longer asleep, or a while
   // has passed (it didn't wake: the button comes back to try again).
   useEffect(() => {
@@ -666,7 +667,15 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
   }, [resetting]);
   const followEnd = !(resetting && movedWhileLoading);
   // (0, not none: with none the list stops looking, and a pull it had already decided on, from before the finger moved, still came.)
-  const keepPosition = useMemo(() => ({ autoscrollToBottomThreshold: followEnd ? FOLLOW_END : 0, startRenderingFromBottom: true }), [followEnd]);
+  // A chat shorter than the screen starts at the top, as the board has it; a longer one opens on its latest (drawn from its end).
+  // Until it is measured it is taken as long, so a long chat never opens at its top.
+  const [listHeight, setListHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
+  // What is under the last row (its footer and the room kept for the box) isn't counted: drawn from the end, a short chat's
+  // content is the screen's height plus that room.
+  const [endRoom, setEndRoom] = useState(0);
+  const short = listHeight > 0 && contentHeight > 0 && contentHeight - endRoom <= listHeight + 1;
+  const keepPosition = useMemo(() => ({ autoscrollToBottomThreshold: followEnd ? FOLLOW_END : 0, startRenderingFromBottom: !short }), [followEnd, short]);
 
   // A row's handlers stay the same function from one drawing of the chat to the next (each calls the latest of what it does), so
   // the rows, which are memoised, aren't all drawn again with every word streamed.
@@ -697,6 +706,11 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
     );
   };
   /** What iOS's pop-up menu offers for a message held down (the same things as the sheet the "More" button opens). */
+  // A summary's pull request chip: the chat's sheet, on Pull requests.
+  const openPulls = () => {
+    setPanel("pulls");
+    setChangesOpen(true);
+  };
   const menuFor = (m: { text: string; own: boolean; last: boolean; at?: number | null }): MenuItem[] => [
     { label: "Copy", symbol: "doc.on.doc", onPress: () => void Promise.resolve(ExpoClipboard.setStringAsync(m.text)).then(() => buzz("success"), () => {}) },
     { label: "Quote in a reply", symbol: "arrowshape.turn.up.left", onPress: () => setSeed({ id: Date.now(), text: quote(m.text), mode: "append" }) },
@@ -719,7 +733,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
         case "assistant":
           return <AssistantRow menu={mine(row.item.text, false, false)} item={row.item} mark={term} files={row.files} onFile={openFile} last={!working && row.key === lastReply} onQuote={quoteWords} onActions={steady(`${row.key}:actions`, () => setActions({ text: row.item.text, own: false, last: false }))} />;
         case "summary":
-          return <SummaryRow menu={mine(row.item.text, false, false)} row={row} onResult={openTurn} onQuote={quoteWords} onFiles={openFiles} onFile={openFile} mark={term} onActions={steady(`${row.key}:actions`, () => setActions({ text: row.item.text, own: false, last: false }))} />;
+          return <SummaryRow menu={mine(row.item.text, false, false)} row={row} onPull={panelCan("pulls") ? openPulls : undefined} onResult={openTurn} onQuote={quoteWords} onFiles={openFiles} onFile={openFile} mark={term} onActions={steady(`${row.key}:actions`, () => setActions({ text: row.item.text, own: false, last: false }))} />;
         case "page": {
           // On a page of its own, a Review's Frame with Units or Risks is drawn as its totals, risks and route, as the Mac's is
           // (only in a chat that is a Review: another flavour's Frame may have a Risks section too, and reads as written).
@@ -837,22 +851,24 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
               {/* At the phone's larger text sizes it grows to hold its words (to 1.8 times, no further) rather than clip them. */}
               {/* As Saffron & Ink draws it: the title small and centred, and under it one line of where it is and what it is
                   doing, in cyan while it works. */}
-              <Glass style={{ flex: 1, minHeight: control, borderRadius: control / 2, paddingHorizontal: 14, paddingVertical: 2, alignItems: "center", justifyContent: "center" }}>
-                <Txt variant="body" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} accessibilityRole="header" style={{ fontSize: 15, lineHeight: 18, fontWeight: "600", textAlign: "center" }}>
+              <Glass style={{ flex: 1, minHeight: control, borderRadius: control / 2, paddingHorizontal: 10, paddingVertical: 2, alignItems: "center", justifyContent: "center" }}>
+                <Txt variant="body" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} accessibilityRole="header" style={{ fontSize: 17, lineHeight: 21, fontWeight: "700", letterSpacing: -0.3, textAlign: "center" }}>
                   {chat?.title?.trim() || "Chat"}
                 </Txt>
                 {(() => {
                   const tasks = asleep ? [] : view.background;
-                  const state = asleep ? "asleep" : working ? "working" : null;
+                  // Done in green once it has finished, as the board says it (a chat that waits for you says so in Needs you).
+                  const finished = chat?.status === "idle" && view.items.some((it) => it.kind === "turn");
+                  const state = asleep ? "asleep" : working ? "working" : finished ? "done" : null;
                   const words = [chat?.project || null, state, line].filter(Boolean).join(" · ");
                   if (!words && !tasks.length) return null;
-                  const tint = working ? colors.working : asleep ? colors.ink3 : colors.ink2;
-                  const said = [chat?.project || null, working ? "working" : null, tasks.length ? `${tasks.length} running in the background: ${tasks.join(", ")}` : null, asleep ? "asleep" : null, line].filter(Boolean).join(", ");
+                  const tint = working ? colors.working : asleep ? colors.ink3 : finished ? colors.go : colors.ink2;
+                  const said = [chat?.project || null, working ? "working" : finished ? "done" : null, tasks.length ? `${tasks.length} running in the background: ${tasks.join(", ")}` : null, asleep ? "asleep" : null, line].filter(Boolean).join(", ");
                   return (
                     <View accessible accessibilityLabel={said} style={{ flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" }}>
                       <BackgroundDot tasks={tasks} />
                       {!!words && (
-                        <Txt variant="tiny" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ flexShrink: 1, lineHeight: 13, fontWeight: "600", color: tint }}>
+                        <Txt variant="tiny" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ flexShrink: 1, fontSize: 13, lineHeight: 16, fontWeight: "700", color: tint }}>
                           {words}
                         </Txt>
                       )}
@@ -860,13 +876,12 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
                   );
                 })()}
               </Glass>
-              {glowing && <WorkGlow color={glowColor} radius={control / 2} />}
             </View>
           )}
         </ChatSettings>
         <PressScale accessibilityRole="button" accessibilityLabel="Changes" accessibilityState={changesPane ? { expanded: changesPane.shown } : undefined} accessibilityHint={changed.length ? `${changed.length} ${changed.length === 1 ? "file" : "files"} changed` : "Nothing changed yet"} onPress={changesPane ? changesPane.onToggle : () => setChangesOpen(true)} haptic="select" hitSlop={HEADER_SLOP} scaleTo={0.88}>
           <Glass style={{ width: control, height: control, borderRadius: control / 2, alignItems: "center", justifyContent: "center" }}>
-            <ChangesIcon color={colors.ink} />
+            <MoreDots color={colors.ink} />
           </Glass>
         </PressScale>
       </View>
@@ -973,7 +988,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
             if (images?.length) void rememberSent(slot, text, images).then(setKept);
             if (online || images?.length || isTerminal(text)) void sync.send(slot, text, images);
             else sync.hold(slot, text);
-          }} onRun={canShell ? runCommand : undefined} seed={seed} commands={view.commands} search={barSearch} tools={barTools} working={working} onStop={() => sync.interrupt(slot).catch(fail)} glow={glowing ? glowColor : null} />
+          }} onRun={canShell ? runCommand : undefined} seed={seed} commands={view.commands} search={barSearch} tools={barTools} working={working} onStop={() => sync.interrupt(slot).catch(fail)} />
       )}
     </>
   );
@@ -993,7 +1008,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
         // A tap on the status bar would jump to the oldest message loaded, which in a chat is never where the reader wants to be,
         // and on a tablet the header's buttons are right under it.
         scrollsToTop={false}
-        contentContainerStyle={{ paddingHorizontal: side, ...(glass ? { paddingTop: top, paddingBottom: bottom + (replyHeight ? replyHeight + 10 : 0) } : replyHeight ? { paddingBottom: replyHeight + 10 } : {}) }}
+        contentContainerStyle={{ paddingHorizontal: side, ...(glass ? { paddingTop: Math.max(0, top - UNDER_HEAD), paddingBottom: bottom + (replyHeight ? replyHeight + 10 : 0) } : replyHeight ? { paddingBottom: replyHeight + 10 } : {}) }}
         ref={list}
         onScroll={onScroll}
         scrollEventThrottle={64}
@@ -1027,12 +1042,12 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
             </View>
           ) : null
         }
+        onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
+        onContentSizeChange={(_w, h) => setContentHeight(h)}
         ListFooterComponent={
-          working ? (
-            <WorkingFooter activity={activityOf(view.items, view.thinking)} since={since} />
-          ) : (
-            <View style={{ height: 8 }} />
-          )
+          <View onLayout={(e) => setEndRoom(e.nativeEvent.layout.height + (glass ? bottom + (replyHeight ? replyHeight + 10 : 0) : replyHeight ? replyHeight + 10 : 0))}>
+            {working ? <WorkingFooter activity={activityOf(view.items, view.thinking)} since={since} /> : <View style={{ height: 8 }} />}
+          </View>
         }
         ListEmptyComponent={
           // Never a bare "nothing": it is loading (the shape of a chat, breathing), it failed (and says why, with a way to try again), or it is truly empty.
@@ -1159,6 +1174,17 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
       {files && <DiffSheet files={files} load={loadDiff} onClose={() => setFiles(null)} />}
       {reviewed && <DiffSheet files={[reviewed]} load={loadReviewed} onClose={() => setReviewed(null)} />}
       {output && <StepOutputSheet title={output.text} load={() => sync.stepOutput(slot, output.id)} onClose={() => setOutput(null)} />}
+    </View>
+  );
+}
+
+/** The board's ••• in the chat's bar: three round dots in the ink. */
+function MoreDots({ color }: { color: string }) {
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", gap: 3.5 }}>
+      {[0, 1, 2].map((i) => (
+        <View key={i} style={{ width: 5.5, height: 5.5, borderRadius: 3, backgroundColor: color }} />
+      ))}
     </View>
   );
 }

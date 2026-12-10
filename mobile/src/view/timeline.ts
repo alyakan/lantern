@@ -144,24 +144,24 @@ export function stepEntry(s: Step): ActivityEntry {
   };
 }
 
-/** What a chip says first when a turn's line has room for only three: what went wrong, what changed, what ran, then the looking around. */
-const CHIP_RANK = ["failed", "edits", "run", "tests", "skill", "agent", "advisor", "other", "read", "search"];
-const rankOf = (c: StepChip) => {
-  const r = CHIP_RANK.indexOf(c.key.startsWith("mcp-") ? "other" : c.key);
-  return c.key === "tests" && c.tone === "bad" ? -1 : r === -1 ? CHIP_RANK.length : r;
-};
-
 /**
  * A run of steps as the one quiet line that stands for it ("Edited 3 files, ran 12 commands and 4 more"): the three that matter
  * most, and how many are left. `bad` when something in it failed (the line's glyph turns red); `running` while a step still goes.
  */
 export function activityLine(chips: StepChip[]): { text: string; bad: boolean; running: boolean } {
-  const ranked = [...chips].sort((a, b) => rankOf(a) - rankOf(b));
-  // An edits chip says how much changed after its count ("+24 −2"): the line leaves that to the sheet.
-  const label = (c: StepChip) => c.label.replace(/\s[+−]\d.*$/, "");
-  const head = ranked.slice(0, 3).map((c, i) => (i === 0 ? label(c) : label(c).charAt(0).toLowerCase() + label(c).slice(1)));
-  const left = ranked.length - head.length;
-  const text = head.length === 0 ? "Worked" : left > 0 ? `${head.join(", ")} and ${left} more` : head.length > 1 ? `${head.slice(0, -1).join(", ")} and ${head[head.length - 1]}` : head[0];
+  // As the board words it ("Read 6 files · edited 2 · ran tests"): in the order they happened, a failure first, the counts
+  // of a passing run left to the result pill.
+  const failing = (c: StepChip) => c.key === "failed" || (c.key === "tests" && c.tone === "bad");
+  const ordered = [...chips.filter(failing), ...chips.filter((c) => !failing(c))];
+  const label = (c: StepChip) => {
+    const words = c.label.replace(/\s[+−]\d.*$/, "");
+    if (c.key === "edits") return words.replace(/\s+files?$/, "");
+    if (c.key === "tests" && c.tone !== "bad") return "Ran tests";
+    return words;
+  };
+  const head = ordered.slice(0, 3).map((c, i) => (i === 0 ? label(c) : label(c).charAt(0).toLowerCase() + label(c).slice(1)));
+  const left = ordered.length - head.length;
+  const text = head.length === 0 ? "Worked" : [...head, ...(left > 0 ? [`${left} more`] : [])].join(" · ");
   return { text, bad: chips.some((c) => c.tone === "bad"), running: chips.some((c) => c.running) };
 }
 

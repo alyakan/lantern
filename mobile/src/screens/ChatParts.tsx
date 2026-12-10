@@ -5,9 +5,8 @@ import { ActivityIndicator, Animated, Easing, Image, Linking, Pressable, ScrollV
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import type { Item } from "../sync/reducer";
-import * as Clipboard from "expo-clipboard";
 import { useAccent } from "../ui/accent";
-import { Button, Chip, Tag, Txt, WorkGlow } from "../ui/components";
+import { Button, Chip, Tag, Txt } from "../ui/components";
 import { barRoom } from "../ui/keyboard";
 import { Magnifier, SearchContents, useSearchOpening, type BarSearch, type BarTool } from "./SearchBar";
 import type { RemoteCommand } from "../protocol/generated/RemoteCommand";
@@ -32,10 +31,9 @@ import { LongMessage, PastedCards, PastedSheet } from "./PastedText";
 import { AddCodeSheet, type CodeFiles } from "./AddCode";
 import { AddMenu, type AddItem, type Anchor } from "./AddMenu";
 import { PhotoViewer } from "./PhotoViewer";
-import { MoreMenu, type MenuItem } from "../ui/MessageMenu";
+import type { MenuItem } from "../ui/MessageMenu";
 import { DiffSkeleton, Dots } from "../ui/skeleton";
 import { Chevron } from "../ui/Chevron";
-import { ToolIcon } from "../ui/ToolIcon";
 import { SwipeToAllow } from "../ui/SwipeToAllow";
 import { COMPOSER_FILL, Glass, useGlass } from "../ui/Glass";
 import { barButton, control, fonts, MIN_TARGET, radius, shadow, space, useBody, useColors } from "../ui/theme";
@@ -45,6 +43,7 @@ import { DiffPreviewCard } from "./DiffPreviewCard";
 import { DiffView } from "./DiffView";
 import { MarkupSheet } from "./MarkupSheet";
 import { activityLine, lastLine, turnLine, type ActivityEntry, type Row, type StepChip, type TurnResult } from "../view/timeline";
+import { summaryParts } from "../view/summaryParts";
 import { hasResult, ResultMark, ResultPill } from "./TurnResult";
 import { markRanges } from "../view/mark";
 import { parseMarkdown, settledCuts } from "../view/markdown";
@@ -77,11 +76,6 @@ export const UserRow = memo(function UserRow({ menu, item, onActions, onRetry, q
   // Yours are on the right, Claude's words across the page from the left: who said what reads down the side.
   return (
     <View style={{ paddingHorizontal: space.lg, paddingTop: TURN_GAP, alignItems: "flex-end" }}>
-      {item.at !== null && showTime && (
-        <Txt variant="tiny" tone="ink3" style={{ marginBottom: 4, marginRight: 2 }}>
-          {timeOf(item.at)}
-        </Txt>
-      )}
       <Pressable accessibilityLabel={`You: ${item.text}${item.images ? ` (${photos(item.images)})` : ""}`} accessibilityHint={onActions ? "Hold for copy, quote and more" : undefined} onLongPress={onActions && (() => { buzz("select"); onActions(); })} delayLongPress={350} style={{ alignItems: "flex-end", maxWidth: "100%", opacity: item.sending || item.held ? 0.6 : failed ? 0.75 : 1 }}>
         {/* The pictures themselves are only here on the phone that sent them (they went to Claude, not back): another time it is just how many. */}
         {pics.length > 0 && (
@@ -106,7 +100,6 @@ export const UserRow = memo(function UserRow({ menu, item, onActions, onRetry, q
           </View>
         )}
       </Pressable>
-      {menu && !item.failed && !item.sending && <View style={{ alignSelf: "flex-end" }}><MoreMenu items={menu} color={colors.ink3} align="trailing" /></View>}
       {viewing !== null && <PhotoViewer uris={pics} first={viewing} onClose={() => setViewing(null)} />}
       {reading && <PastedSheet text={item.text} onClose={() => setReading(false)} />}
       {item.failed && (
@@ -137,103 +130,58 @@ export const UserRow = memo(function UserRow({ menu, item, onActions, onRetry, q
   );
 });
 
-/** How tall a summary card's text is before "Show all" (a long one is clipped to this). */
-const SUMMARY_COLLAPSED = 230;
 /**
- * How tall each summary's words came out, by the words: a cell the list draws again for a summary already seen starts at its
- * size. Scrolling up through a chat draws its cells anew, and a long summary laid out whole and then clipped moved everything
- * under the reader's finger, one summary after another, as if the chat pulled them back down. By the words and the width they were
- * laid out at (a turned iPad or larger text lays them out differently), and only the latest are kept (the oldest goes first).
+ * What a turn did, as the board sets it: the turn's result as one pill first, then the words with their first line as the
+ * lead, their headings as eyebrows and their bullets in saffron. The lead and first sections show; the rest fold into
+ * "N more sections", beside a chip for the pull request it names.
  */
-const summaryHeights = new Map<string, number>();
-export const SUMMARY_HEIGHTS_KEPT = 300;
-const rememberHeight = (key: string, h: number) => {
-  summaryHeights.delete(key);
-  summaryHeights.set(key, h);
-  if (summaryHeights.size > SUMMARY_HEIGHTS_KEPT) summaryHeights.delete(summaryHeights.keys().next().value as string);
-};
-/** About how many characters fill a clipped summary on a phone: a summary not measured yet that is longer is taken as long. */
-const SUMMARY_LONG_CHARS = 600;
-
-/**
- * What a turn did, as a card: the turn's closing message when it did real work (see summaryOf), with how long it took, what
- * it changed and ran as chips (the edits one lists their diffs), a Copy, and a long one clipped to a few lines with Show all.
- */
-export const SummaryRow = memo(function SummaryRow({ menu, row, onFiles, onActions, mark, onFile, onQuote, onResult }: { menu?: MenuItem[]; row: Extract<Row, { kind: "summary" }>; onFiles: (files: string[]) => void; /** The result pill was tapped: the screen opens "What this turn did" (a sheet drawn inside a list's cell would go with the cell). */ onResult?: (result: TurnResult, took: string | null) => void; onActions?: () => void; /** Words picked in it were quoted from the selection's menu (native text only). */ onQuote?: (text: string) => void; /** What a chat search looks for: marked in the words, and the card shown whole so it can be seen. */ mark?: string; /** A file the turn edited, named in the words, was tapped. */ onFile?: (path: string) => void }) {
+export const SummaryRow = memo(function SummaryRow({ row, onFiles, onActions, mark, onFile, onQuote, onResult, onPull }: { menu?: MenuItem[]; row: Extract<Row, { kind: "summary" }>; onFiles: (files: string[]) => void; /** The result pill was tapped: the screen opens "What this turn did" (a sheet drawn inside a list's cell would go with the cell). */ onResult?: (result: TurnResult, took: string | null) => void; onActions?: () => void; /** Words picked in it were quoted from the selection's menu (native text only). */ onQuote?: (text: string) => void; /** What a chat search looks for: marked in the words, and the card shown whole so it can be seen. */ mark?: string; /** A file the turn edited, named in the words, was tapped. */ onFile?: (path: string) => void; /** The pull request chip was tapped: the chat's Pull requests open. */ onPull?: () => void }) {
   const colors = useColors();
-  // Where the system draws the words, holding them selects (the message's actions are its three dots).
+  // Where the system draws the words, holding them selects them.
   const native = nativeTextAvailable() && !mark;
   // A list cell drawn again for another summary starts that one afresh (see useRecyclingState).
   const [full, setFull] = useRecyclingState(false, [row.key]);
-  const { width, fontScale } = useWindowDimensions();
-  const heightKey = `${Math.round(width)}:${fontScale}:${row.item.text}`;
-  const [height, setHeight] = useRecyclingState<number | null>(() => summaryHeights.get(heightKey) ?? null, [row.key, heightKey]);
-  const [copied, setCopied] = useRecyclingState(false, [row.key]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
-  const measured = (h: number) => {
-    rememberHeight(heightKey, h);
-    setHeight(h);
-  };
-  // Until it is measured, its length says: its Show all is there from the first drawing, not added under it a moment later.
-  const long = height !== null ? height > SUMMARY_COLLAPSED + 50 : row.item.text.length > SUMMARY_LONG_CHARS;
-  // Until its words are measured it is held at the clipped height: one that turns out short grows a little, where one laid out
-  // whole and then clipped shrank by a screen or more.
-  const clipped = (long || height === null) && !full && !mark;
+  const parts = useMemo(() => summaryParts(row.item.text), [row.item.text]);
+  const open = full || !!mark;
   const took = row.durationMs ? turnLine({ kind: "turn", id: "", isError: false, result: null, durationMs: row.durationMs }).text.replace("Finished in ", "") : null;
-  const copy = () => {
-    void Promise.resolve(Clipboard.setStringAsync(row.item.text)).catch(() => {});
-    setCopied(true);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), 1500);
-  };
-  // As Saffron & Ink sets a summary: no card round it, the turn's result as one pill first, then the words with their first
-  // line as the lead, their headings as eyebrows and their bullets in saffron; a long one folds to Show all.
+  const words = (text: string) => <Markdown text={text} voice="reply" summary selectable={!onActions} mark={mark} files={row.files} onFile={onFile} surface={colors.paper} native onQuote={onQuote} />;
   return (
     <View style={{ paddingHorizontal: space.lg, paddingTop: 14 }}>
       <View accessibilityLabel="Summary of the work" style={{ gap: 12 }}>
         {hasResult(row.result) && <ResultPill result={row.result} onPress={() => (onResult ? onResult(row.result, took) : onFiles(row.result.files.map((f) => f.path)))} />}
-        <Pressable onLongPress={onActions && !native ? () => { buzz("select"); onActions(); } : undefined} delayLongPress={350} accessibilityHint={onActions && !native ? "Hold for copy, quote and more" : undefined} style={{ maxHeight: clipped ? SUMMARY_COLLAPSED : undefined, overflow: "hidden" }}>
-          <View testID="summary-words" onLayout={(e) => measured(e.nativeEvent.layout.height)}>
-            <Markdown text={row.item.text} voice="reply" summary selectable={!onActions} mark={mark} files={row.files} onFile={onFile} surface={colors.paper} native onQuote={onQuote} />
-          </View>
-          {/* The cut is softened: strips of the page's own colour, more and more of it. */}
-          {long && clipped && (
-            <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 44 }}>
-              {[0.25, 0.5, 0.75, 0.95].map((a) => (
-                <View key={a} style={{ flex: 1, backgroundColor: `${colors.paper}${Math.round(a * 255).toString(16).padStart(2, "0")}` }} />
-              ))}
-            </View>
-          )}
+        <Pressable testID="summary-words" onLongPress={onActions && !native ? () => { buzz("select"); onActions(); } : undefined} delayLongPress={350} accessibilityHint={onActions && !native ? "Hold for copy, quote and more" : undefined}>
+          {words(parts.shown)}
+          {open && parts.more > 0 && <FadeSlideIn>{words(parts.rest)}</FadeSlideIn>}
         </Pressable>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-          {long && (
-            <PressScale accessibilityRole="button" accessibilityLabel={full ? "Show less" : "Show all"} accessibilityState={{ expanded: full }} onPress={() => setFull(!full)} hitSlop={6} haptic="select" scaleTo={0.96} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.card }}>
-              <Txt variant="small" tone="ink2" style={{ fontSize: 15 }}>
-                {full ? "Show less" : "Show all"}
-              </Txt>
-              <Chevron open={full} size={6} />
-            </PressScale>
-          )}
-          <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy summary"} onPress={copy} hitSlop={6} haptic="light" scaleTo={0.92} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.card }}>
-            <ToolIcon name="copy" color={copied ? colors.go : colors.ink2} />
-            <Txt variant="small" style={{ fontSize: 15, color: copied ? colors.go : colors.ink2 }}>
-              {copied ? "Copied" : "Copy"}
-            </Txt>
-          </PressScale>
-          {!!took && (
-            <Txt variant="small" tone="ink3" style={{ fontSize: 15 }}>
-              {took}
-            </Txt>
-          )}
-        </View>
+        {(parts.pr !== null || parts.more > 0) && (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            {parts.pr !== null && (
+              <PressScale accessibilityRole="button" accessibilityLabel={`Pull request #${parts.pr}`} accessibilityHint={onPull ? "Opens the chat's pull requests" : undefined} disabled={!onPull} onPress={onPull} hitSlop={6} haptic="select" scaleTo={0.96} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.card }}>
+                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.go }} />
+                <Txt variant="small" style={{ fontSize: 15, fontWeight: "800" }}>
+                  #{parts.pr}
+                </Txt>
+                <Txt variant="small" tone="ink2" style={{ fontSize: 15 }}>
+                  pull request
+                </Txt>
+              </PressScale>
+            )}
+            {parts.more > 0 && !mark && (
+              <PressScale accessibilityRole="button" accessibilityLabel={full ? "Show fewer sections" : `${parts.more} more ${parts.more === 1 ? "section" : "sections"}`} accessibilityState={{ expanded: full }} onPress={() => setFull(!full)} hitSlop={6} haptic="select" scaleTo={0.96} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.card }}>
+                {!full && (
+                  <Txt variant="small" style={{ fontSize: 15, fontWeight: "800" }}>
+                    {parts.more}
+                  </Txt>
+                )}
+                <Txt variant="small" tone="ink2" style={{ fontSize: 15 }}>
+                  {full ? "Fewer sections" : `more ${parts.more === 1 ? "section" : "sections"}`}
+                </Txt>
+                <Chevron open={full} size={6} down />
+              </PressScale>
+            )}
+          </View>
+        )}
       </View>
-      {/* The three dots sit under it, at its left edge. */}
-      {menu && (
-        <View style={{ alignSelf: "flex-start", marginTop: 4 }}>
-          <MoreMenu items={menu} color={colors.ink3} align="leading" />
-        </View>
-      )}
     </View>
   );
 });
@@ -245,50 +193,14 @@ export function withCaret(text: string): string {
 }
 
 export const AssistantRow = memo(function AssistantRow({ menu, item, onActions, mark, files, onFile, last = false, onQuote }: { menu?: MenuItem[]; item: Extract<Item, { kind: "assistant" }>; onActions?: () => void; /** Words picked in it were quoted from the selection's menu (native text only). */ onQuote?: (text: string) => void; /** What a chat search looks for, marked in the words. */ mark?: string; /** The files its turn edited: a path to one of them in the words opens its diff. */ files?: string[]; onFile?: (path: string) => void; /** The chat's last reply, finished: Copy and More sit under it, as the Claude app has them. */ last?: boolean }) {
-  const colors = useColors();
   // Where the system draws the words, holding them selects (the message's actions are its three dots, or More under the last).
   const native = nativeTextAvailable() && !mark;
   return (
     <Pressable accessibilityHint={onActions && !native ? "Hold for copy, quote and more" : undefined} onLongPress={onActions && !native ? () => { buzz("select"); onActions(); } : undefined} delayLongPress={350} style={{ paddingHorizontal: space.lg, paddingTop: 12 }}>
       <Blocks text={item.text} streaming={!!item.streaming} selectable={!onActions} mark={mark} files={files} onFile={onFile} native onQuote={onQuote} />
-      {last && !item.streaming && <ReplyActions text={item.text} onMore={onActions} menu={menu} />}
-      {!last && !item.streaming && menu && <View style={{ alignSelf: "flex-start", marginTop: -4 }}><MoreMenu items={menu} color={colors.ink3} align="leading" /></View>}
     </Pressable>
   );
 });
-
-/** Copy and More under a reply, small and quiet. */
-function ReplyActions({ text, onMore, menu }: { text: string; onMore?: () => void; menu?: MenuItem[] }) {
-  const colors = useColors();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
-  const copy = () => {
-    void Promise.resolve(Clipboard.setStringAsync(text)).catch(() => {});
-    setCopied(true);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), 1500);
-  };
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 6, marginLeft: -10 }}>
-      <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy reply"} onPress={copy} haptic="light" scaleTo={0.9} style={{ minHeight: MIN_TARGET, minWidth: MIN_TARGET, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 4 }}>
-        <ToolIcon name="copy" color={colors.ink3} />
-        {copied && (
-          <Txt variant="small" tone="ink3">
-            Copied
-          </Txt>
-        )}
-      </PressScale>
-      {onMore && menu ? (
-        <MoreMenu items={menu} color={colors.ink3} />
-      ) : onMore && (
-        <PressScale accessibilityRole="button" accessibilityLabel="More" onPress={onMore} haptic="select" scaleTo={0.9} style={{ minHeight: MIN_TARGET, minWidth: MIN_TARGET, alignItems: "center", justifyContent: "center" }}>
-          <ToolIcon name="more" color={colors.ink3} />
-        </PressScale>
-      )}
-    </View>
-  );
-}
 
 /**
  * A reply cut into its blocks (see settledCuts), each its own Markdown keyed by where it starts: while it streams, the ones
@@ -415,11 +327,6 @@ const ActivityLine = memo(function ActivityLine({ chips, notes = NO_NOTES, files
         <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 20 }}>
           {line.text}
         </Txt>
-        {!!took && (
-          <Txt variant="small" tone="ink3" accessibilityLabel={`Finished in ${took}`} style={{ fontSize: 15 }}>
-            · {took}
-          </Txt>
-        )}
         <Chevron open={false} size={6} />
       </PressScale>
       {marked && (
@@ -844,6 +751,8 @@ export const DesktopRow = memo(function DesktopRow({ item }: { item: Extract<Ite
 /** A turn's end, for one that has nowhere else to say it: how long it took, quietly, or what went wrong, with a way to try again. */
 export const TurnRow = memo(function TurnRow({ item, onRetry }: { item: Extract<Item, { kind: "turn" }>; /** Sends the turn's message again: only on the last turn, when it failed. */ onRetry?: () => void }) {
   const line = turnLine(item);
+  // A turn that went well says nothing more (the board has no "Finished in"): only a stop or a failure is worth a line.
+  if (!line.bad && !item.stopped) return null;
   return (
     <View style={{ paddingHorizontal: space.lg, paddingTop: 8, flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
       <Txt variant="tiny" tone={line.bad ? "stop" : "ink3"} style={{ flexShrink: 1 }}>
@@ -883,7 +792,7 @@ const HANDOFF_MS = 300;
  * turns it into a terminal, as on the Mac: the "!" goes, a prompt takes its place, and what is typed is a command for the
  * Mac to run. `onRun` says whether it ran (it asks first); the box is only emptied when it did.
  */
-export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled, placeholder = "Reply to Claude", seed, commands = [], draftKey, draftFrom, search, tools, working = false, onStop, glow = null }: { todos?: RemoteTodo[]; /** Claude is in the middle of a turn: Stop is beside Send, and Send queues what is typed. */ working?: boolean; /** The colour the box's edge glows in while the chat works (the title bar's), or none. */ glow?: string | null; /** Stops the turn. */ onStop?: () => void;  /** The chat's search: the box becomes its field. */ search?: BarSearch; /** The box's tools besides Search: its Tools button turns the row under the words into them. */ tools?: BarTool[];  /** A chat's slot: what is typed and not sent is kept for it on this phone, and put back when it is opened again. */ draftKey?: string; /** Another key whose draft this box takes over when it has none of its own (a new chat's starting page, now the chat). */ draftFrom?: string; /** `images`: the pictures attached, when any (then `text` may be empty). */ onSend: (text: string, images?: PickedImage[]) => void; onRun?: (command: string) => Promise<boolean>; /** The Mac takes pictures: a + offers the photo library and the camera. */ canAttach?: boolean; /** The Mac sends a chat's files: Add code can pick lines from one. */ files?: CodeFiles; disabled?: boolean; placeholder?: string; /** Words to put in the box (a quote, a message to edit): each new seed once. */ seed?: ComposeSeed; /** What claude offers after a "/": typing one offers the matches. */ commands?: RemoteCommand[] }) {
+export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled, placeholder = "Reply to Claude", seed, commands = [], draftKey, draftFrom, search, tools, working = false, onStop }: { todos?: RemoteTodo[]; /** Claude is in the middle of a turn: Stop is beside Send, and Send queues what is typed. */ working?: boolean; /** Stops the turn. */ onStop?: () => void;  /** The chat's search: the box becomes its field. */ search?: BarSearch; /** The box's tools besides Search: its Tools button turns the row under the words into them. */ tools?: BarTool[];  /** A chat's slot: what is typed and not sent is kept for it on this phone, and put back when it is opened again. */ draftKey?: string; /** Another key whose draft this box takes over when it has none of its own (a new chat's starting page, now the chat). */ draftFrom?: string; /** `images`: the pictures attached, when any (then `text` may be empty). */ onSend: (text: string, images?: PickedImage[]) => void; onRun?: (command: string) => Promise<boolean>; /** The Mac takes pictures: a + offers the photo library and the camera. */ canAttach?: boolean; /** The Mac sends a chat's files: Add code can pick lines from one. */ files?: CodeFiles; disabled?: boolean; placeholder?: string; /** Words to put in the box (a quote, a message to edit): each new seed once. */ seed?: ComposeSeed; /** What claude offers after a "/": typing one offers the matches. */ commands?: RemoteCommand[] }) {
   const colors = useColors();
   // The box's words are body type: 16 on a phone, 17 on a tablet. The hidden copy measures in the same size.
   const body = useBody();
@@ -1036,6 +945,8 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
     }
     if (ready) submit();
   });
+  // Nothing in the box yet: its + stands beside it in a circle of its own, as the board draws it.
+  const bare = !hasWords && attach.images.length === 0 && !searching.active && !dictation.listening;
   return (
     <View style={{ paddingTop: 8, paddingBottom: barRoom(insets.bottom), backgroundColor: glass ? "transparent" : colors.paper }}>
       <SlashPicker
@@ -1135,7 +1046,13 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
         </Txt>
       )}
       <PlanCard key={draftKey} todos={todos} />
-      <View>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 10 }}>
+      {bare && (canAttach || menu.length > 0) && (
+        <Glass lift={0.12} fill={COMPOSER_FILL} style={{ width: barButton + 12, height: barButton + 12, borderRadius: (barButton + 12) / 2, alignItems: "center", justifyContent: "center" }}>
+          <PlusButton busy={attach.busy} full={attach.full} items={menu} bare />
+        </Glass>
+      )}
+      <View style={{ flex: 1 }}>
       <Glass testID="chat-box" lift={0.12} fill={COMPOSER_FILL} style={{ borderRadius: BOX_RADIUS, padding: 6 }}>
         {searching.active && search && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 10, minHeight: barButton }}>
@@ -1149,7 +1066,7 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
         {attach.images.length > 0 && <Thumbnails images={attach.images} onRemove={attach.remove} onMarkUp={setMarking} />}
         {/* One row, as the Claude app has its box: the + (photos, search, tools), the words, the microphone and Send. */}
         <View testID="chat-box-tools" style={{ flexDirection: "row", alignItems: "flex-end", gap: 4 }}>
-          {(canAttach || menu.length > 0) && (
+          {!bare && (canAttach || menu.length > 0) && (
             <PlusButton busy={attach.busy} full={attach.full} items={menu} />
           )}
           <View style={{ flex: 1 }}>
@@ -1196,13 +1113,12 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
           {/* Once there are words, the box is for sending them: the microphone (unless it is listening) and Stop step aside. */}
           {dictation.available && !disabled && (!hasWords || dictation.listening) && <MicButton listening={dictation.listening} ready={dictation.ready} onPress={() => (dictation.listening ? dictation.stop() : void dictation.start())} />}
           {/* While Claude works Stop is beside Send, and Send queues. */}
-          {working && onStop && !hasWords && <StopButton onPress={onStop} />}
-          <SendButton ready={ready} queues={working} onPress={submit} />
+          {/* While Claude works and nothing is written, the one saffron button is Stop; with words it is Send, which queues. */}
+          {working && onStop && !hasWords ? <StopButton onPress={onStop} /> : <SendButton ready={ready} queues={working} onPress={submit} />}
         </View>
         </View>
       </Glass>
-      {/* While the chat works, the box's edge glows like the title bar's, in the same colour. */}
-      {glow && <WorkGlow color={glow} radius={BOX_RADIUS} />}
+      </View>
       </View>
       {readingPaste !== null && <PastedSheet text={readingPaste} onClose={() => setReadingPaste(null)} />}
       {addingCode && <AddCodeSheet start={addingCode} files={files} onAdd={(block) => setPasted((p) => [...p, { id: `c${Date.now()}${p.length}`, text: block }])} onClose={() => setAddingCode(null)} />}
@@ -1240,7 +1156,7 @@ function StopButton({ onPress }: { onPress: () => void }) {
   const on = onAccent(colors, accent);
   return (
     // Room between it and Send, so a thumb going for one doesn't land on the other.
-    <PopIn style={{ marginRight: 10 }}>
+    <PopIn>
       <PressScale accessibilityRole="button" accessibilityLabel="Stop" accessibilityHint="Stops what Claude is doing" onPress={onPress} haptic="light" scaleTo={0.88} style={{ width: barButton, height: barButton, borderRadius: barButton / 2, backgroundColor: accent, borderWidth: StyleSheet.hairlineWidth * 2, borderColor: "#ffffff59", alignItems: "center", justifyContent: "center" }}>
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 12, height: 12, borderRadius: 2.5, backgroundColor: on }} />
       </PressScale>
@@ -1287,12 +1203,12 @@ export function SendButton({ ready, queues = false, onPress, label = "Send" }: {
   return (
     <Animated.View style={{ transform: [{ scale: spring }] }}>
       <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityHint={queues ? "Sends it once Claude has finished" : undefined} accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={send} haptic="none" scaleTo={0.88} style={{ width: barButton, height: barButton, borderRadius: barButton / 2, overflow: "hidden" }}>
-        <Animated.View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: tint.interpolate({ inputRange: [0, 1], outputRange: [`${colors.ink}1F`, accent] }) }}>
+        <Animated.View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: accent, borderRadius: barButton / 2, borderWidth: StyleSheet.hairlineWidth * 2, borderColor: "#ffffff59" }}>
           <Animated.View style={{ opacity: fly.interpolate({ inputRange: [-1, 0, 1], outputRange: [0, 1, 0] }), transform: [{ translateY: fly.interpolate({ inputRange: [-1, 0, 1], outputRange: [22, 0, -22] }) }] }}>
             {/* The arrow reads on the soft disc while there is nothing to send, and on the ink one once there is. */}
-            <Txt variant="heading" style={{ color: ready ? onAccent(colors, accent) : colors.ink3 }}>
-              ↑
-            </Txt>
+            <Svg width={18} height={18} viewBox="0 0 18 18" accessibilityElementsHidden>
+              <Path d="M9 15V3.5M3.8 8.4 9 3.2l5.2 5.2" fill="none" stroke={onAccent(colors, accent)} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
           </Animated.View>
         </Animated.View>
       </PressScale>
@@ -1347,13 +1263,13 @@ export function MicButton({ listening, ready, onPress }: { listening: boolean; r
  * On iOS it is the system's own menu, opening from the + with a symbol for each source, as Messages has it; elsewhere it
  * opens the sheet (`onPress`).
  */
-export function PlusButton({ busy, full, items }: { busy: boolean; full: boolean; /** What the menu offers: a photo, code, a file's lines, the chat's search and its tools. */ items: AddItem[] }) {
+export function PlusButton({ busy, full, items, bare = false }: { busy: boolean; full: boolean; /** What the menu offers: a photo, code, a file's lines, the chat's search and its tools. */ items: AddItem[]; /** In a circle of its own beside an empty box (the board's), so no disc of its own. */ bare?: boolean }) {
   const colors = useColors();
   const ref = useRef<ComponentRef<typeof View>>(null);
   const { height } = useWindowDimensions();
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   // A soft circle, as the Claude app draws it, in the box's own ink.
-  const disc = { width: barButton, height: barButton, borderRadius: barButton / 2, backgroundColor: `${colors.ink}1F` };
+  const disc = { width: barButton, height: barButton, borderRadius: barButton / 2, backgroundColor: bare ? "transparent" : `${colors.ink}1F` };
   const open = () => {
     // Open at once (where the + usually is), then where it really is once that is measured.
     setAnchor({ x: 12, y: height - barButton - 34, width: barButton, height: barButton });
@@ -1373,8 +1289,8 @@ export function PlusButton({ busy, full, items }: { busy: boolean; full: boolean
         scaleTo={0.88}
         style={[disc, { alignItems: "center", justifyContent: "center" }]}
       >
-        <View accessibilityElementsHidden style={{ position: "absolute", width: 14, height: 2, borderRadius: 1, backgroundColor: colors.ink }} />
-        <View accessibilityElementsHidden style={{ position: "absolute", width: 2, height: 14, borderRadius: 1, backgroundColor: colors.ink }} />
+        <View accessibilityElementsHidden style={{ position: "absolute", width: bare ? 20 : 14, height: bare ? 2.5 : 2, borderRadius: 1.25, backgroundColor: colors.ink }} />
+        <View accessibilityElementsHidden style={{ position: "absolute", width: bare ? 2.5 : 2, height: bare ? 20 : 14, borderRadius: 1.25, backgroundColor: colors.ink }} />
       </PressScale>
       {anchor && <AddMenu anchor={anchor} items={items} onClose={() => setAnchor(null)} />}
     </View>

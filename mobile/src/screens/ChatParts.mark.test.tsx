@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react-native
 import type { Item } from "../sync/reducer";
 import { lightColors } from "../ui/theme";
 import { timeline, type Row } from "../view/timeline";
-import { AssistantRow, PageRow, StepsRow, SUMMARY_HEIGHTS_KEPT, SummaryRow, UserRow, withCaret } from "./ChatParts";
+import { AssistantRow, PageRow, StepsRow, SummaryRow, UserRow, withCaret } from "./ChatParts";
 import { fileNamed } from "../ui/Markdown";
 
 const said = (id: string, text: string): Item => ({ kind: "assistant", id, text, streaming: false });
@@ -47,54 +47,39 @@ describe("what a chat search looks for, in a page and a summary", () => {
   });
 });
 
-describe("a summary card's height, as the list draws it", () => {
+describe("a summary, as the board lays it out", () => {
   const summaryOf = (id: string, text: string): Extract<Row, { kind: "summary" }> => ({ key: `a-${id}`, kind: "summary", item: { kind: "assistant", id, text, streaming: false }, chips: [], durationMs: null, files: [], result: { tests: null, files: [] } });
-  // The box its words are clipped by (the one that holds what onLayout measures).
-  const clip = () => StyleSheet.flatten(screen.getByTestId("summary-words").parent!.props.style)?.maxHeight;
-  const measure = async (h: number) => fireEvent(screen.getByTestId("summary-words"), "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 300, height: h } } });
+  const text = "It reconnects now, in PR #530.\n\n### What changed\n- A dead link is noticed.\n\n### Not done\n- Not tried on a phone.\n\n### Tests\n- 312 passed.\n\n### Next\n- Merge it.";
 
-  it("is held at the clipped height until its words are measured, not laid out whole and then cut (scrolling up jumped)", async () => {
-    await render(<SummaryRow row={summaryOf("h1", "Fresh words, never measured.")} onFiles={() => {}} />);
-    expect(clip()).toBe(230);
-    expect(screen.queryByText("Show all")).toBeNull();
-    await measure(120);
-    expect(clip()).toBeUndefined();
+  it("shows its lead and first two sections, and folds the rest into how many more there are", async () => {
+    await render(<SummaryRow row={summaryOf("s1", text)} onFiles={() => {}} />);
+    expect(screen.getByText(/A dead link is noticed/)).toBeTruthy();
+    expect(screen.getByText(/Not tried on a phone/)).toBeTruthy();
+    expect(screen.queryByText(/312 passed/)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "2 more sections" }));
+    expect(screen.getByText(/312 passed/)).toBeTruthy();
+    expect(screen.getByText(/Merge it/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Show fewer sections" }));
+    expect(screen.queryByText(/312 passed/)).toBeNull();
   });
 
-  it("a long one not measured yet has its Show all from the first drawing", async () => {
-    await render(<SummaryRow row={summaryOf("h4", "Words that go on and on. ".repeat(40))} onFiles={() => {}} />);
-    expect(clip()).toBe(230);
-    expect(screen.getByText("Show all")).toBeTruthy();
+  it("has a chip for the pull request it names, which opens the chat's pull requests", async () => {
+    const onPull = jest.fn();
+    await render(<SummaryRow row={summaryOf("s2", text)} onFiles={() => {}} onPull={onPull} />);
+    await fireEvent.press(screen.getByRole("button", { name: "Pull request #530" }));
+    expect(onPull).toHaveBeenCalled();
   });
 
-  it("a cell drawn again for a summary already measured starts at that summary's size", async () => {
-    const long = summaryOf("h2", "A long one. ".repeat(40));
-    const other = summaryOf("h3", "Another, short.");
-    await render(<SummaryRow row={long} onFiles={() => {}} />);
-    await measure(900);
-    expect(screen.getByText("Show all")).toBeTruthy();
-    await screen.rerender(<SummaryRow row={other} onFiles={() => {}} />);
-    await measure(60);
-    await screen.rerender(<SummaryRow row={long} onFiles={() => {}} />);
-    // Before any layout of this drawing: already clipped, with its Show all.
-    expect(clip()).toBe(230);
-    expect(screen.getByText("Show all")).toBeTruthy();
+  it("is shown whole, with no fold and no chip for a pull request, when it has few sections and names none", async () => {
+    await render(<SummaryRow row={summaryOf("s3", "Fixed it.\n\n### What changed\n- One line.")} onFiles={() => {}} />);
+    expect(screen.getByText(/One line/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /more section/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Pull request/ })).toBeNull();
   });
 
-  it("keeps only the latest sizes it measured: the oldest is forgotten and starts held again", async () => {
-    const first = summaryOf("e0", "The first, short.");
-    await render(<SummaryRow row={first} onFiles={() => {}} />);
-    await measure(60);
-    await screen.rerender(<SummaryRow row={summaryOf("e-gap", "Between.")} onFiles={() => {}} />);
-    await screen.rerender(<SummaryRow row={first} onFiles={() => {}} />);
-    // Remembered as short: shown whole from the first drawing.
-    expect(clip()).toBeUndefined();
-    for (let i = 1; i <= SUMMARY_HEIGHTS_KEPT; i++) {
-      await screen.rerender(<SummaryRow row={summaryOf(`e${i}`, `Summary number ${i}.`)} onFiles={() => {}} />);
-      await measure(60);
-    }
-    await screen.rerender(<SummaryRow row={first} onFiles={() => {}} />);
-    expect(clip()).toBe(230);
+  it("is shown whole while a chat search marks it, so a match in a folded section can be seen", async () => {
+    await render(<SummaryRow row={summaryOf("s4", text)} onFiles={() => {}} mark="Merge" />);
+    expect(washed("Merge")).toHaveLength(1);
   });
 });
 
@@ -188,14 +173,11 @@ describe("the chat as the Claude app sets it", () => {
     expect(within(screen.getByTestId("your-bubble")).queryByLabelText("Photo 1 you sent")).toBeNull();
   });
 
-  it("puts Copy and More under the last reply only", async () => {
+  it("puts nothing under a reply, as the board draws it (holding the words selects them, with Copy and Quote)", async () => {
     const reply = { kind: "assistant" as const, id: "a2", text: "Done.", streaming: false };
     await render(<AssistantRow item={reply} last onActions={() => {}} />);
-    expect(screen.getByRole("button", { name: "Copy reply" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
-    await screen.unmount();
-    await render(<AssistantRow item={reply} onActions={() => {}} />);
     expect(screen.queryByRole("button", { name: "Copy reply" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
   });
 });
 

@@ -14,7 +14,8 @@ import { ArchitectureDiagram } from "./ArchitectureDiagram";
 import { CodeSheet } from "./CodeSheet";
 import Svg, { Path } from "react-native-svg";
 import { NativeProse, nativeTextAvailable } from "./NativeProse";
-import { pieces, proseParagraphs, type ProseLook, type TextParagraph } from "../view/nativeText";
+import { langOfPath } from "../view/addCode";
+import { pieces, proseParagraphs, shortFile, type ProseLook, type TextParagraph } from "../view/nativeText";
 
 /** The colour of the words: ink on the page, night or white on a dark background, on-ink on an ink one (your own message). */
 type Tone = "ink" | "night" | "white" | "on-ink";
@@ -55,7 +56,7 @@ export function Marked({ text, mark }: { text: string; mark?: string }) {
 const NO_FILES: string[] = [];
 
 /** The files a message's turn edited, and what a tap on one named in its words does (opens its diff). */
-const FileLinks = createContext<{ files: string[]; onFile: (path: string) => void } | null>(null);
+const FileLinks = createContext<{ files: string[]; onFile: (path: string) => void; /** A summary names a file by its name and line alone, as the board does (a page or a review keeps the path). */ short?: boolean } | null>(null);
 
 /** The edited file a bit of code in the words names: the whole path, or its end ("home.ts", "view/home.ts", "home.ts:42"). */
 export function fileNamed(code: string, files: string[]): string | null {
@@ -93,9 +94,11 @@ function Spans({ spans, tone, mark, inLink = false }: { spans: Span[]; tone: Ton
                 accessibilityRole={file ? "link" : undefined}
                 accessibilityHint={file ? "Shows what changed in this file" : undefined}
                 onPress={file ? () => links?.onFile(file) : undefined}
-                style={[{ fontFamily: fonts.mono, fontSize: 13, backgroundColor: look_(tone, colors).wash }, file ? { color: accent } : null]}
+                style={[{ fontFamily: fonts.mono, fontSize: 13, backgroundColor: look_(tone, colors).wash }, file && !links?.short ? { color: accent } : null]}
               >
-                {mark
+                {file && !mark && links?.short
+                  ? shortFile(s.text)
+                  : mark
                   ? splitMarked(s.text, mark).map((p, j) => (
                       <Text key={j} style={p.hit ? hit : undefined}>
                         {p.text}
@@ -171,6 +174,11 @@ export function tokenColour(kind: TokenKind, colors: Palette): string | undefine
       return colors.ink3;
     case "number":
       return colors.isDark ? "#e0a458" : "#a15c00";
+    case "type":
+      // Types and constants in cyan, as the board colours them.
+      return colors.isDark ? "#5ac8fa" : "#0a6dc2";
+    case "call":
+      return colors.ink;
     case "add":
       return colors.go;
     case "del":
@@ -223,8 +231,19 @@ export function laidOver(top: string, under: string): string {
 
 /** A code block's lines as one paragraph for the native text view, each token in its colour. */
 function codeParagraphs(lines: ReturnType<typeof highlight>, code: string, colors: Palette): TextParagraph[] {
-  const runs = lines.flatMap((line, i) => [...(i > 0 ? [{ text: "\n" }] : []), ...line.map((t) => ({ text: t.text, color: tokenColour(t.kind, colors) }))]);
+  const runs = lines.flatMap((line, i) => [...(i > 0 ? [{ text: "\n" }] : []), ...line.map((t) => ({ text: t.text, color: tokenColour(t.kind, colors), ...(tokenWeight(t.kind) ? { bold: true } : {}), ...(t.kind === "comment" ? { italic: true } : {}) }))]);
   return [{ runs, family: fonts.mono, size: 13, lineHeight: 19, color: code, indent: 0, hanging: 0, spacingBefore: 0 }];
+}
+
+/** How heavy each kind of token is: a name called is bold, as the board draws it. */
+export const tokenWeight = (kind: TokenKind): "700" | undefined => (kind === "call" ? "700" : undefined);
+
+/** A token's look: its colour, bold for a call, italic for a comment (nothing for plain words). */
+export function tokenStyle(kind: TokenKind, colors: Palette): { color?: string; fontWeight?: "700"; fontStyle?: "italic" } | null {
+  const color = tokenColour(kind, colors);
+  const weight = tokenWeight(kind);
+  if (!color && !weight) return null;
+  return { ...(color ? { color } : {}), ...(weight ? { fontWeight: weight } : {}), ...(kind === "comment" ? { fontStyle: "italic" as const } : {}) };
 }
 
 /** A code block: the language and a Copy on top, the code below (it scrolls sideways rather than wrapping), a long one folded until opened. */
@@ -268,7 +287,10 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
   const l = tone === "ink" ? { ...base, raised: onCard ? colors.paper : colors.card } : base;
   const { lines: total, folds } = useMemo(() => foldOf(text), [text]);
   // Colour only on the page itself: on an ink bubble or the night screens the words stay one colour, as they always were.
-  const lines = useMemo(() => highlight(text, tone === "ink" ? lang : ""), [text, lang, tone]);
+  const inner = title && /^(diff|patch)$/i.test(lang) ? langOfPath(title) : "";
+  const lines = useMemo(() => highlight(text, tone === "ink" ? lang : "", inner), [text, lang, tone, inner]);
+  // A diff of a file goes by the file's language ("RUST lib.rs"), as the board names it.
+  const shownLang = inner || lang;
   // What a search looks for in the folded part opens it: a match you can't see is no match to step to.
   const found = !!mark && folds && lines.slice(FOLDED_LINES).some((l) => hasMark(l.map((t) => t.text).join(""), mark));
   const folded = folds && !open && !found;
@@ -320,9 +342,9 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
             <Fragment key={i}>
               {i > 0 ? "\n" : ""}
               {line.map((t, j) => {
-                const colour = tokenColour(t.kind, colors);
-                return colour ? (
-                  <Text key={j} style={{ color: colour, fontStyle: t.kind === "comment" ? "italic" : "normal" }}>
+                const s = tokenStyle(t.kind, colors);
+                return s ? (
+                  <Text key={j} style={s}>
                     {t.text}
                   </Text>
                 ) : (
@@ -339,9 +361,9 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
     <View style={{ backgroundColor: ground, borderRadius: 18, overflow: "hidden", borderWidth: tone === "ink" ? (dark ? 1 : StyleSheet.hairlineWidth) : 0, borderColor: edge }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 14, paddingRight: 6, minHeight: 40, borderBottomWidth: dark ? 1 : 0, borderBottomColor: "#ffffff12" }}>
         {/* The language as an eyebrow (saffron on the dark page), how many lines, and a round copy button. */}
-        {!!lang && (
+        {!!shownLang && (
           <Txt variant="eyebrow" tone={l.label} style={[{ fontSize: 12, lineHeight: 16 }, dark ? { color: colors.hi } : null]}>
-            {lang}
+            {shownLang}
           </Txt>
         )}
         <Txt variant="small" tone={l.label} numberOfLines={1} style={{ flex: 1 }}>
@@ -372,15 +394,29 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
             {shown.map((line, i) => {
               const k = line[0]?.kind;
               const whole = line.map((t) => t.text).join("");
-              const sign = k === "add" || k === "del" ? whole.charAt(0) : " ";
-              const rest = k === "add" || k === "del" ? whole.slice(1) : whole;
+              const signed = k === "add" || k === "del";
+              const sign = signed ? whole.charAt(0) : " ";
+              const rest = signed ? whole.slice(1) : whole;
+              // Its code as tokens: those after the sign, or the line less its sign when it came whole.
+              const code = signed ? (line.length > 1 ? line.slice(1) : [{ kind: "plain" as const, text: rest }]) : k === "meta" ? [] : line;
               return (
                 <View key={i} accessible accessibilityLabel={`${k === "add" ? "Added" : k === "del" ? "Removed" : "Unchanged"}: ${rest}`} style={{ flexDirection: "row", paddingHorizontal: 14, backgroundColor: k === "add" ? (dark ? "#0f3a1a" : `${colors.go}26`) : k === "del" ? (dark ? "#3d1712" : `${colors.stop}26`) : "transparent" }}>
                   <Text accessibilityElementsHidden style={[scale.mono, { width: 18, lineHeight: 20, color: k === "add" ? colors.go : k === "del" ? colors.stop : colors.ink3 }]}>
                     {sign}
                   </Text>
                   <Text selectable style={[scale.mono, { flex: 1, lineHeight: 20, color: k === "meta" ? colors.ink3 : dark ? CODE_INK : l.code }]}>
-                    {rest || " "}
+                    {k === "meta" || !rest
+                      ? rest || " "
+                      : code.map((t, j) => {
+                          const s = tokenStyle(t.kind === "add" || t.kind === "del" ? "plain" : t.kind, colors);
+                          return s ? (
+                            <Text key={j} style={s}>
+                              {t.text}
+                            </Text>
+                          ) : (
+                            t.text
+                          );
+                        })}
                   </Text>
                 </View>
               );
@@ -394,9 +430,9 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
             <Fragment key={i}>
               {i > 0 ? "\n" : ""}
               {(mark ? markTokens(line, mark) : line.map((t) => ({ ...t, hit: false }))).map((t, j) => {
-                const colour = tokenColour(t.kind, colors);
-                return colour || t.hit ? (
-                  <Text key={j} style={t.hit ? hit : { color: colour, fontStyle: t.kind === "comment" ? "italic" : "normal" }}>
+                const s = tokenStyle(t.kind, colors);
+                return s || t.hit ? (
+                  <Text key={j} style={t.hit ? hit : s!}>
                     {t.text}
                   </Text>
                 ) : (
@@ -406,14 +442,6 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
             </Fragment>
           ))}
         </Text>
-        )}
-        {/* A folded block fades into its ground at the cut. */}
-        {folded && (
-          <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 40 }}>
-            {[0.15, 0.45, 0.75, 0.95].map((a) => (
-              <View key={a} style={{ flex: 1, backgroundColor: `${ground.length === 7 ? ground : colors.paper}${Math.round(a * 255).toString(16).padStart(2, "0")}` }} />
-            ))}
-          </View>
         )}
       </View>
       {folds && (
@@ -431,7 +459,7 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
               lines
             </Txt>
           )}
-          <Chevron open={!folded} size={6} />
+          <Chevron open={!folded} size={6} down />
         </PressScale>
       )}
       {full && <CodeSheet lang={lang} title={title} start={start} text={text} lines={lines} ground={dark ? CODE_GROUND : l.raised} ink={dark ? CODE_INK : l.code} colourOf={tokenColour} onClose={() => setFull(false)} />}
@@ -493,7 +521,7 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, summ
   const accent = useAccent();
   const set = voice === "reply" ? replyText : voice === "you" ? yourText : undefined;
   // Where a tap can open a change: a link to a file always can, and code naming one of the turn's files too.
-  const links = useMemo(() => (onFile ? { files: files ?? NO_FILES, onFile } : null), [files, onFile]);
+  const links = useMemo(() => (onFile ? { files: files ?? NO_FILES, onFile, short: !!summary } : null), [files, onFile, summary]);
   const drawnNatively = native && !mark && voice === "reply" && nativeTextAvailable();
   const look = useMemo<ProseLook>(
     () => ({

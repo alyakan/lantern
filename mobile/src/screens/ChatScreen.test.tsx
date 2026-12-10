@@ -65,17 +65,18 @@ describe("a chat", () => {
     expect(readableSide(402)).toBe(0);
   });
 
-  it("reads as a timeline: your message with its time, Claude's text, one quiet line for its steps, and how long it took", async () => {
+  it("reads as a timeline as the board draws it: your message, Claude's text and one quiet pill for its steps, with no times", async () => {
     await withSession(turn);
     expect(screen.getByText("Release 0.1.53")).toBeTruthy();
-    expect(screen.getByText("lantern")).toBeTruthy();
+    // Done, in the bar: the project and "done" (in green).
+    expect(screen.getByText("lantern · done")).toBeTruthy();
     expect(screen.getByText("Cut 0.1.53 with the context menu fix.")).toBeTruthy();
-    expect(screen.getByText(new Date(1_000_000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))).toBeTruthy();
+    expect(screen.queryByText(new Date(1_000_000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))).toBeNull();
     expect(screen.getByText("Bumping the version, then running the tests.")).toBeTruthy();
-    // What it did is one quiet line: what changed and what ran first, the looking around last.
-    expect(screen.getByText("Edited 1 file, 412 tests passed and read 1 file")).toBeTruthy();
-    // How long it took ends the line, rather than a line of its own.
-    expect(screen.getByLabelText("Finished in 3 s")).toBeTruthy();
+    // What it did is one quiet pill, in the order it happened, a passing run's numbers left to the result.
+    expect(screen.getByText("Read 1 file · edited 1 · ran tests")).toBeTruthy();
+    // A turn that went well says nothing of how long it took.
+    expect(screen.queryByLabelText("Finished in 3 s")).toBeNull();
     expect(screen.queryByText("Finished in 3 s")).toBeNull();
   });
 
@@ -110,9 +111,7 @@ describe("a chat", () => {
     ];
     await withSession(work);
     expect(screen.getByLabelText("Summary of the work")).toBeTruthy();
-    expect(screen.getByText("3 min 12 s")).toBeTruthy();
     expect(screen.getByText("the gateway checks Auto")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Copy summary" })).toBeTruthy();
     // What it did is one pill, which opens "What this turn did": the tests in numbers with their command, each file with its lines.
     const pill = screen.getByRole("button", { name: "9 tests passed, 1 file changed, 4 lines added, 1 removed" });
     await fireEvent.press(pill);
@@ -515,27 +514,27 @@ describe("a chat", () => {
     await waitFor(() => expect(lastOf("interrupt")).toEqual({ op: "interrupt", slot: "a" }));
   });
 
-  it("shows a chat works by the title bar's and the message box's glowing edges, not a spinner or words, and says it (and what runs in the background) to a screen reader", async () => {
+  it("says a chat works in the title bar's words, in the board's plain capsule (no glowing edge), and says it to a screen reader", async () => {
     const quiet = await withSession(turn);
-    expect(screen.getByLabelText("lantern")).toBeTruthy();
-    expect(screen.queryByTestId("work-glow", { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByLabelText("lantern, done")).toBeTruthy();
     await quiet.unmount();
     const working = await withSession([...turn, { kind: "background", tasks: ["npm run dev", "cargo watch"] }], {}, {}, { status: "working" });
-    // The title bar and the message box.
-    expect(screen.getAllByTestId("work-glow", { includeHiddenElements: true })).toHaveLength(2);
+    expect(screen.queryByTestId("work-glow", { includeHiddenElements: true })).toBeNull();
     expect(screen.getByLabelText("lantern, working, 2 running in the background: npm run dev, cargo watch")).toBeTruthy();
-    expect(screen.queryByText(/^working/)).toBeNull();
+    expect(screen.getByText("lantern · working")).toBeTruthy();
     expect(screen.queryByTestId("background-busy")).toBeNull();
+    // Under the last row, a breathing dot and what it is doing.
+    expect(screen.getByTestId("working-dot")).toBeTruthy();
     await working.unmount();
-    // Done with its turn but still running a dev server: the edge keeps glowing.
+    // Done with its turn but still running a dev server: said in the bar.
     await withSession([...turn, { kind: "background", tasks: ["npm run dev"] }]);
-    expect(screen.getAllByTestId("work-glow", { includeHiddenElements: true })).toHaveLength(2);
-    expect(screen.getByLabelText("lantern, 1 running in the background: npm run dev")).toBeTruthy();
+    expect(screen.getByLabelText("lantern, done, 1 running in the background: npm run dev")).toBeTruthy();
   });
 
-  it("puts Stop beside Send in the box's row while Claude works, not in the header, and keeps the +", async () => {
+  it("has one saffron button in the box's row while Claude works: Stop, until words are typed and it is Send (which queues)", async () => {
     const quiet = await withSession(turn);
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
     await quiet.unmount();
     await withSession(turn, {}, {}, { status: "working" });
     // A square, no words: the label is for a screen reader.
@@ -546,8 +545,13 @@ describe("a chat", () => {
       return false;
     };
     expect(inRow("Stop")).toBe(true);
-    expect(inRow("Send")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    // An empty box has its + in a circle of its own beside it.
     expect(screen.getByRole("menu", { name: "Attach and tools" })).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Message"), "And the changelog.");
+    expect(inRow("Send")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();    // (The chat keeps what is typed for next time: let it go, so the next test's box starts empty.)
+    await fireEvent.changeText(screen.getByLabelText("Message"), "");
   });
 
   it("keeps Stop while a message is typed during a turn", async () => {
@@ -748,7 +752,7 @@ describe("a chat", () => {
     const later: RemoteEvent[] = [{ kind: "user_text", text: "And the changelog.", at: 2_000_000, sent_by: "desktop" }];
     // A catch-up starts the chat over: the messages already there stay while its pages come.
     await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "reset", slot: "a", seq: 30, page: 0, done: false, hidden: 0, events: turn.slice(0, 1) } }));
-    expect(screen.getByText("Edited 1 file, 412 tests passed and read 1 file")).toBeTruthy();
+    expect(screen.getByText("Read 1 file · edited 1 · ran tests")).toBeTruthy();
     // Something sent from here meanwhile shows at once.
     await act(async () => void controller.sync.send("a", "Quick one."));
     expect(screen.getByText("Quick one.")).toBeTruthy();
@@ -756,16 +760,16 @@ describe("a chat", () => {
     expect(screen.queryByText("And the changelog.")).toBeNull();
     await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "reset", slot: "a", seq: 32, page: 2, done: true, hidden: 0, events: later } }));
     expect(screen.getByText("And the changelog.")).toBeTruthy();
-    expect(screen.getByText("Edited 1 file, 412 tests passed and read 1 file")).toBeTruthy();
+    expect(screen.getByText("Read 1 file · edited 1 · ran tests")).toBeTruthy();
   });
 
   it("opens a long chat on the shape of a chat until all its pages have come", async () => {
     const { controller } = await withSession([]);
     await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "reset", slot: "a", seq: 9, page: 0, done: false, hidden: 0, events: turn } }));
-    expect(screen.queryByText("Edited 1 file, 412 tests passed and read 1 file")).toBeNull();
+    expect(screen.queryByText("Read 1 file · edited 1 · ran tests")).toBeNull();
     expect(screen.getByLabelText("Loading this chat")).toBeTruthy();
     await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "reset", slot: "a", seq: 10, page: 1, done: true, hidden: 0, events: [] } }));
-    expect(screen.getByText("Edited 1 file, 412 tests passed and read 1 file")).toBeTruthy();
+    expect(screen.getByText("Read 1 file · edited 1 · ran tests")).toBeTruthy();
   });
 
   it("stops holding a chat back when its pages stop coming on a link that stays up, and holds it again with the next page", async () => {
@@ -773,9 +777,9 @@ describe("a chat", () => {
     jest.useFakeTimers();
     try {
       await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "reset", slot: "a", seq: 9, page: 0, done: false, hidden: 0, events: turn } }));
-      expect(screen.queryByText("Edited 1 file, 412 tests passed and read 1 file")).toBeNull();
+      expect(screen.queryByText("Read 1 file · edited 1 · ran tests")).toBeNull();
       await act(async () => void jest.advanceTimersByTime(PAGES_STALL_MS + 100));
-      expect(screen.getByText("Edited 1 file, 412 tests passed and read 1 file")).toBeTruthy();
+      expect(screen.getByText("Read 1 file · edited 1 · ran tests")).toBeTruthy();
       // A page that does come after that is held until the chat is whole, as before.
       const later: RemoteEvent[] = [{ kind: "user_text", text: "And the changelog.", at: 2_000_000, sent_by: "desktop" }];
       await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "reset", slot: "a", seq: 10, page: 1, done: false, hidden: 0, events: later } }));

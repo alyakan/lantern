@@ -4,7 +4,8 @@
  * colour, and anything it misreads is only a wrong colour, never a wrong character (the text is always kept whole).
  */
 
-export type TokenKind = "plain" | "keyword" | "string" | "comment" | "number" | "add" | "del" | "meta";
+/** `call`: a name called ("open(", bold as the board draws it); `type`: a type or a constant ("Link", "PUBLISH_ENV", "Some"). */
+export type TokenKind = "plain" | "keyword" | "string" | "comment" | "number" | "add" | "del" | "meta" | "call" | "type";
 
 export interface Token {
   kind: TokenKind;
@@ -21,7 +22,7 @@ interface Lang {
 const words = (s: string) => new Set(s.split(/\s+/).filter(Boolean));
 
 const JS = words("const let var function return if else for while do switch case break continue new class extends import export from default async await try catch finally throw typeof instanceof in of this super null undefined true false void yield static get set interface type enum implements readonly as satisfies public private protected declare namespace");
-const RUST = words("fn let mut const static struct enum impl trait pub use mod crate self Self super if else match loop while for in return break continue async await move ref where as dyn unsafe extern type true false Some None Ok Err");
+const RUST = words("fn let mut const static struct enum impl trait pub use mod crate self Self super if else match loop while for in return break continue async await move ref where as dyn unsafe extern type true false");
 const SWIFT = words("func let var struct class enum protocol extension import return if else guard switch case default for in while repeat break continue self Self super init deinit nil true false try catch throw throws async await actor private public internal fileprivate static override final lazy weak unowned some any where as is");
 const PY = words("def class return if elif else for while break continue pass import from as with try except finally raise lambda yield async await None True False and or not in is global nonlocal assert del self");
 const GO = words("func var const type struct interface map chan package import return if else for range switch case default break continue go defer select fallthrough goto nil true false");
@@ -159,6 +160,9 @@ function scanLine(line: string, lang: Lang, inBlock: boolean): { tokens: Token[]
       while (j < line.length && isWord(line[j])) j++;
       const word = line.slice(i, j);
       if (lang.keywords.has(family === "sql" ? word.toLowerCase() : word)) push("keyword", word);
+      // In code (not SQL or a config file): a name called is bold, a type or a constant is coloured.
+      else if (family === "c" && (/^[A-Z][A-Z0-9_]+$/.test(word) || /^[A-Z][a-z0-9]\w*$/.test(word))) push("type", word);
+      else if (family === "c" && /^\s*\(/.test(line.slice(j))) push("call", word);
       else plain += word;
       i = j;
       continue;
@@ -170,18 +174,26 @@ function scanLine(line: string, lang: Lang, inBlock: boolean): { tokens: Token[]
   return { tokens, inBlock };
 }
 
-/** A diff's line: added, removed, or a header ("@@", "diff", "+++", "---"). */
-function diffLine(line: string): Token[] {
+/**
+ * A diff's line: added, removed, or a header ("@@", "diff", "+++", "---"). With the language of the file it changes, an added or
+ * removed line is its sign and then its code coloured ("+", then the tokens); else the whole line is one token.
+ */
+function diffLine(line: string, inner: Lang | null): Token[] {
   const kind: TokenKind = line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") || line.startsWith("diff ") || line.startsWith("index ") ? "meta" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "plain";
-  return [{ kind, text: line }];
+  if (!inner || kind === "meta") return [{ kind, text: line }];
+  if (kind === "plain") return line ? scanLine(line, inner, false).tokens : [{ kind, text: line }];
+  return [{ kind, text: line.charAt(0) }, ...scanLine(line.slice(1), inner, false).tokens];
 }
 
 /** The lines of `text` as tokens (joined back, each line is the text's line exactly); every token is plain for a language it does not know. */
-export function highlight(text: string, fence: string): Token[][] {
+export function highlight(text: string, fence: string, /** For a diff: the language of the file it changes, to colour its code. */ inner = ""): Token[][] {
   const lines = text.split("\n");
   const lang = langOf(fence);
   if (!lang || text.length > HIGHLIGHT_MAX_CHARS) return lines.map((l) => [{ kind: "plain", text: l }]);
-  if (lang.family === "diff") return lines.map(diffLine);
+  if (lang.family === "diff") {
+    const of = langOf(inner);
+    return lines.map((l) => diffLine(l, of && of.family !== "diff" ? of : null));
+  }
   let inBlock = false;
   return lines.map((l) => {
     const r = scanLine(l, lang, inBlock);
