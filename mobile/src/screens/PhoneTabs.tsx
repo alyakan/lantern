@@ -9,8 +9,6 @@ import { known } from "../prefsKnown";
 import { useSyncState } from "../shell/hooks";
 import { useMacCan } from "../shell/useControls";
 import { TabBar, type TabChoice } from "../ui/TabBar";
-import { TopBar } from "../ui/TopBar";
-import { Txt } from "../ui/components";
 import { useColors } from "../ui/theme";
 import { cards } from "../view/home";
 import { nextSteps } from "../view/work";
@@ -25,16 +23,6 @@ export interface PhoneTabsProps extends Omit<HomeProps, "selectedSlot" | "pinned
 }
 
 /** A tab's own header: its name in the glass bar the chats have. */
-function Header({ title }: { title: string }) {
-  return (
-    <TopBar>
-      <Txt variant="body" accessibilityRole="header" style={{ fontWeight: "700" }}>
-        {title}
-      </Txt>
-    </TopBar>
-  );
-}
-
 /**
  * A tab once opened stays as it was left while another is shown, as iOS's tab bars keep theirs: where it was scrolled to, what
  * was open in it, and no entrance played again on coming back. The one not shown is out of sight and out of reach.
@@ -103,7 +91,7 @@ export function PhoneTabs({ onComposeNew, ...home }: PhoneTabsProps) {
       )}
       {canInsights && opened.has("insights") && (
         <Kept shown={tab === "insights"}>
-          <InsightsScreen top={<Header title="Insights" />} onOpenChat={home.onOpenChat} visible={tab === "insights"} toTop={again.insights} />
+          <InsightsScreen onOpenChat={home.onOpenChat} visible={tab === "insights"} toTop={again.insights} />
         </Kept>
       )}
       {!(searching && tab === "chats") && <TabBar tabs={tabs} value={tab} onChange={pick} onCompose={() => onComposeNew(false)} onComposeVoice={() => onComposeNew(true)} onSearch={tab === "chats" ? () => setSearchAsk((n) => n + 1) : undefined} />}

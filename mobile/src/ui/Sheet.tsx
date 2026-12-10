@@ -82,18 +82,33 @@ export function Sheet({ onClose, children, size = "content", wide = false }: { o
  * grabber, and is put away with the swipe. `right` is a sheet's one action, when it has one there.
  */
 export function SheetBar({ title, close, right, inset = space.lg }: { title?: string; close?: { label: string; onPress: () => void; disabled?: boolean }; right?: ReactNode; /** Its side margins: none inside content that keeps its own. */ inset?: number }) {
+  // As the boards draw a sheet's top: its name at the left and Close at the right. A sheet with a second way out (Cancel and
+  // Done) keeps the system's order instead: the way back at the left, the name between, the way on at the right.
+  if (!right)
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: MIN_TARGET, paddingHorizontal: inset, paddingTop: inset ? 10 : 0, paddingBottom: 4 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {!!title && (
+            <Txt variant="body" accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
+              {title}
+            </Txt>
+          )}
+        </View>
+        {close && <SheetPill label={close.label} onPress={close.onPress} disabled={close.disabled} />}
+      </View>
+    );
   return (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: MIN_TARGET, paddingHorizontal: inset, paddingTop: inset ? 10 : 0, paddingBottom: 4 }}>
       {!!title && (
         // Centred on the same line as the pills beside it: the row's own padding above and below, whatever its inset.
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", paddingTop: inset ? 10 : 0, paddingBottom: 4, paddingHorizontal: 110 }]}>
-          <Txt variant="body" accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ fontWeight: "700" }}>
+          <Txt variant="body" accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ fontWeight: "600" }}>
             {title}
           </Txt>
         </View>
       )}
       {close ? <SheetPill label={close.label} onPress={close.onPress} disabled={close.disabled} /> : <View />}
-      {right ?? <View />}
+      {right}
     </View>
   );
 }
@@ -103,9 +118,10 @@ export function SheetPill({ label, onPress, disabled = false, tone = "ink" }: { 
   const accent = useAccent();
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} opacity={disabled ? 0.45 : 1} onPress={onPress} haptic="select" scaleTo={0.94}>
-      <Glass lift={0.1} style={{ minHeight: MIN_TARGET, paddingHorizontal: 16, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" }}>
-        <Txt variant="body" maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ fontWeight: "600", color: tone === "accent" ? accent : colors.ink }}>
+    // The board's pill is 36 points of glass; a finger's 44 is kept by reaching past it.
+    <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} opacity={disabled ? 0.45 : 1} onPress={onPress} haptic="select" scaleTo={0.94} hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}>
+      <Glass lift={0.1} style={{ minHeight: 36, paddingHorizontal: 16, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" }}>
+        <Txt variant="body" maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: tone === "accent" ? accent : colors.ink }}>
           {label}
         </Txt>
       </Glass>

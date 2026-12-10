@@ -1,49 +1,190 @@
-import { claudeUsage, currentUsageWindows } from "../view/providerUsage";
-import { ScrollView, View } from "react-native";
+import { claudeUsage, currentUsageWindows, tightestOf } from "../view/providerUsage";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { PlanUsage } from "../sync/reducer";
 import type { ProviderUsage } from "../protocol/generated/ProviderUsage";
+import type { UsageWindow } from "../protocol/generated/UsageWindow";
 import { useUsageHistory } from "../usageHistory";
-import { Txt } from "../ui/components";
-import { WindowRow } from "./ChatExtras";
-import { Sheet, SheetBar } from "../ui/Sheet";
-import { space, useColors } from "../ui/theme";
+import { Eyebrow, Num, Txt } from "../ui/components";
+import { Sheet, SheetPill } from "../ui/Sheet";
+import { radius, space, useColors } from "../ui/theme";
+import { windowOf } from "../view/plan";
 import { dailyBars, daysKnown } from "../view/usageHistory";
 
-const CHART_HEIGHT = 72;
+const CHART_HEIGHT = 56;
 
-export function UsageSheet({ plan, providers = {}, onClose }: { plan: PlanUsage | null; providers?: Record<string, ProviderUsage>; onClose: () => void }) {
-  const insets = useSafeAreaInsets();
-  const claude = claudeUsage(plan);
-  return <Sheet size="large" onClose={onClose}>{(close, scroll) => <View style={{ flex: 1 }}>
-    <SheetBar title="Usage by provider" close={{ label: "Close", onPress: close }} />
-    <ScrollView ref={scroll} contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 12 }}>
-      {[...new Set(["claude", "codex", ...Object.keys(providers)])].map(id => <ProviderSection key={id} id={id} reading={id === "claude" ? claude : providers[id]} />)}
-    </ScrollView>
-  </View>}</Sheet>;
+/** Each provider's badge, as the board draws it: its letter on its colour. */
+const BADGE: Record<string, { bg: string; fg: string }> = {
+  claude: { bg: "#d97757", fg: "#1a1712" },
+  codex: { bg: "#ffffff", fg: "#000000" },
+  antigravity: { bg: "#5ad8ff", fg: "#1a1712" },
+  deepseek: { bg: "#64b5ff", fg: "#1a1712" },
+};
+
+/** A provider's name: the ones the phone knows by theirs, any other (a gateway's, "deepseek") its id with a capital. */
+const nameOf = (id: string) => (id === "claude" ? "Claude" : id === "codex" ? "Codex" : id === "antigravity" ? "Antigravity" : id.charAt(0).toUpperCase() + id.slice(1));
+
+function Badge({ id, off = false }: { id: string; off?: boolean }) {
+  const colors = useColors();
+  const look = off ? { bg: colors.isDark ? "#39393d" : colors.wash, fg: colors.ink2 } : BADGE[id] ?? { bg: colors.cobalt, fg: "#ffffff" };
+  return (
+    <View accessibilityElementsHidden style={{ width: 22, height: 22, borderRadius: 6, backgroundColor: look.bg, alignItems: "center", justifyContent: "center" }}>
+      <Txt variant="tiny" maxFontSizeMultiplier={1.2} style={{ fontSize: 12, lineHeight: 14, fontWeight: "800", color: look.fg }}>
+        {nameOf(id).charAt(0)}
+      </Txt>
+    </View>
+  );
 }
 
-function ProviderSection({ id, reading }: { id: string; reading?: ProviderUsage }) {
+/**
+ * One limit as the board draws it: what it is and when it resets (in coral, with its percent, once it is nearly out), and a
+ * bar under it, saffron, or coral when it is the one running out.
+ */
+function Limit({ window }: { window: UsageWindow }) {
+  const colors = useColors();
+  const w = windowOf(window);
+  const tight = w.tone !== "ok";
+  const name = w.title === "Weekly limit" ? "Week" : w.title;
+  const when = w.tone === "stop" ? "Limit reached" : w.short ? w.short.charAt(0).toLowerCase() + w.short.slice(1) : "";
+  return (
+    <View accessibilityLabel={`${w.title}: ${w.percent} percent used. ${w.note}`} style={{ gap: 4 }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
+        <Txt variant="small" numberOfLines={2} style={{ flexShrink: 1, fontSize: 13, lineHeight: 18, color: tight ? colors.stop : colors.ink2, fontWeight: tight ? "600" : "400" }}>
+          {name}
+          {when ? ` · ${when}` : ""}
+        </Txt>
+        <Num size={15} color={tight ? colors.stop : colors.ink}>{`${w.percent}%`}</Num>
+      </View>
+      <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.isDark ? "#39393d" : colors.rule, overflow: "hidden" }}>
+        <View style={{ width: `${Math.max(w.percent, 2)}%`, height: 6, borderRadius: 3, backgroundColor: tight ? colors.stop : colors.hi }} />
+      </View>
+    </View>
+  );
+}
+
+/** A provider's card: its badge and name, then its limits, the tightest first. */
+function ProviderCard({ id, windows, half = false }: { id: string; windows: UsageWindow[]; half?: boolean }) {
+  const colors = useColors();
+  const order = [...windows].sort((a, b) => (a === tightestOf(windows) ? -1 : b === tightestOf(windows) ? 1 : 0));
+  return (
+    <View testID={`usage-card-${id}`} style={{ flexGrow: 1, flexBasis: half ? 0 : "100%", minWidth: half ? 150 : undefined, backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14, gap: half ? 8 : 10 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Badge id={id} />
+        <Txt variant="body" accessibilityRole="header" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", flexShrink: 1 }}>
+          {nameOf(id)}
+        </Txt>
+      </View>
+      {order.map((w) => (
+        <Limit key={w.label} window={w} />
+      ))}
+    </View>
+  );
+}
+
+/** The highest session use each day this phone has seen of a provider, as small bars. */
+function History({ id }: { id: string }) {
   const colors = useColors();
   const history = useUsageHistory(id);
   const now = Date.now();
-  const windows = currentUsageWindows(reading, now);
   const bars = dailyBars(history, now);
   const known = daysKnown(history, now);
-  // A provider the phone has no name for (a gateway's, "deepseek") is its id with a capital, not the raw id.
-  const name = id === "claude" ? "Claude" : id === "codex" ? "Codex" : id.charAt(0).toUpperCase() + id.slice(1);
-  return <View style={{ gap: 8 }}>
-    <Txt variant="heading">{name}</Txt>
-    {windows.length === 0 ? <Txt variant="body" tone="ink3">Usage unavailable</Txt> : windows.map(w => <WindowRow key={w.label} window={w} />)}
-    {!!reading?.updated_at && <Txt variant="tiny" tone="ink3">Last updated {new Date(reading.updated_at * 1000).toLocaleTimeString()}</Txt>}
-    <Txt variant="small" tone="ink3" style={{ fontWeight: "700", marginTop: 8 }}>Highest session use each day</Txt>
-    <View testID={id === "claude" ? "usage-chart" : `usage-chart-${id}`} accessible accessibilityLabel={`${name}, highest session use each day: ${bars.map(b => `${b.label} ${b.peak === null ? "nothing seen" : `${b.peak} percent`}`).join(", ")}`} style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, height: CHART_HEIGHT + 34 }}>
-      {bars.map((b, i) => <View key={i} style={{ flex: 1, alignItems: "center", gap: 4 }}>
-        <Txt variant="tiny" tone="ink3">{b.peak === null ? "–" : `${b.peak}%`}</Txt>
-        <View style={{ width: "100%", height: CHART_HEIGHT, justifyContent: "flex-end", backgroundColor: colors.wash, borderRadius: 6, overflow: "hidden" }}>{b.peak !== null && <View style={{ height: Math.max(3, b.peak / 100 * CHART_HEIGHT), backgroundColor: b.peak >= 100 ? colors.stop : b.peak >= 80 ? colors.hi : colors.go, borderRadius: 6 }} />}</View>
-        <Txt variant="tiny" tone={b.today ? "ink" : "ink3"}>{b.label}</Txt>
-      </View>)}
+  const name = nameOf(id);
+  return (
+    <View style={{ gap: 6 }}>
+      <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
+        {name}
+      </Txt>
+      <View testID={id === "claude" ? "usage-chart" : `usage-chart-${id}`} accessible accessibilityLabel={`${name}, highest session use each day: ${bars.map((b) => `${b.label} ${b.peak === null ? "nothing seen" : `${b.peak} percent`}`).join(", ")}`} style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
+        {bars.map((b, i) => (
+          <View key={i} style={{ flex: 1, alignItems: "center", gap: 4 }}>
+            <Txt variant="tiny" tone="ink3" style={{ fontSize: 11, lineHeight: 13 }}>
+              {b.peak === null ? "–" : `${b.peak}%`}
+            </Txt>
+            <View style={{ width: "100%", height: CHART_HEIGHT, justifyContent: "flex-end", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.rule }}>
+              {b.peak !== null && <View style={{ height: Math.max(3, (b.peak / 100) * CHART_HEIGHT), backgroundColor: b.today ? colors.hi : colors.shapeStrong, borderTopLeftRadius: 4, borderTopRightRadius: 4 }} />}
+            </View>
+            <Txt variant="tiny" style={{ fontSize: 11, lineHeight: 13, color: b.today ? colors.hi : colors.ink2, fontWeight: b.today ? "700" : "400" }}>
+              {b.label}
+            </Txt>
+          </View>
+        ))}
+      </View>
+      <Txt variant="tiny" tone="ink3">
+        {known === 0 ? "This phone has not seen enough yet." : `This phone has seen ${known === 1 ? "1 day" : `${known} days`} of numbers. Days it was not connected show a dash.`} Kept on this phone only.
+      </Txt>
     </View>
-    <Txt variant="tiny" tone="ink3">{known === 0 ? "This phone has not seen enough yet." : `This phone has seen ${known === 1 ? "1 day" : `${known} days`} of numbers. Days it was not connected show a dash.`} Kept on this phone only.</Txt>
-  </View>;
+  );
+}
+
+/**
+ * Usage, as Saffron & Ink's board draws it: every provider's limits, the provider nearest its end first. A provider with several
+ * limits (Claude's session and week) has a card across the sheet; those with one sit two to a row; one that says nothing is a quiet
+ * line at the foot. Under them, the highest use each day this phone has seen.
+ */
+export function UsageSheet({ plan, providers = {}, onClose }: { plan: PlanUsage | null; providers?: Record<string, ProviderUsage>; onClose: () => void }) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const now = Date.now();
+  const ids = [...new Set(["claude", "codex", ...Object.keys(providers)])];
+  const read = ids.map((id) => ({ id, windows: currentUsageWindows(id === "claude" ? claudeUsage(plan) : providers[id], now) }));
+  const used = (ws: UsageWindow[]) => tightestOf(ws, now)?.used ?? 0;
+  const live = read.filter((r) => r.windows.length > 0).sort((a, b) => used(b.windows) - used(a.windows));
+  const wide = live.filter((r) => r.windows.length > 1);
+  const narrow = live.filter((r) => r.windows.length === 1);
+  const quiet = read.filter((r) => r.windows.length === 0);
+  return (
+    <Sheet size="large" onClose={onClose}>
+      {(close, scroll) => (
+        <View style={{ flex: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 10, paddingBottom: 4 }}>
+            <View style={{ flex: 1 }}>
+              <Txt variant="heading" accessibilityRole="header">
+                Usage
+              </Txt>
+              <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18 }}>
+                Tightest limit first
+              </Txt>
+            </View>
+            <SheetPill label="Close" onPress={close} />
+          </View>
+          <ScrollView ref={scroll} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 12 }}>
+            {wide.map((r) => (
+              <ProviderCard key={r.id} id={r.id} windows={r.windows} />
+            ))}
+            {narrow.length > 0 && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+                {narrow.map((r) => (
+                  <ProviderCard key={r.id} id={r.id} windows={r.windows} half={narrow.length > 1} />
+                ))}
+              </View>
+            )}
+            {quiet.length > 0 && (
+              <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, overflow: "hidden" }}>
+                {quiet.map((r, i) => (
+                  <View key={r.id}>
+                    {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: 14 }} />}
+                    <View accessible accessibilityLabel={`${nameOf(r.id)}: usage unavailable`} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12, paddingHorizontal: 14 }}>
+                      <Badge id={r.id} off />
+                      <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: colors.ink2, flex: 1 }}>
+                        {nameOf(r.id)}
+                      </Txt>
+                      <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18 }}>
+                        Usage unavailable
+                      </Txt>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+            <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: radius.inner + 6, padding: 14, gap: 14, marginTop: 8 }}>
+              <Eyebrow>Highest session use each day</Eyebrow>
+              {ids.map((id) => (
+                <History key={id} id={id} />
+              ))}
+            </View>
+          </ScrollView>
+        </View>
+      )}
+    </Sheet>
+  );
 }
