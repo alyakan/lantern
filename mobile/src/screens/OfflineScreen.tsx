@@ -61,7 +61,14 @@ function AddressField({ onAddress }: { onAddress: (text: string) => Promise<stri
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  if (!open) return <Button label="Enter your Mac's address" kind="ghost" onPress={() => setOpen(true)} style={{ alignSelf: "stretch", marginTop: 10, backgroundColor: "transparent" }} />;
+  if (!open)
+    return (
+      <PressScale accessibilityRole="button" accessibilityLabel="Enter the Mac's address" onPress={() => setOpen(true)} haptic="select" scaleTo={0.97} style={{ alignSelf: "stretch", minHeight: 52, marginTop: 10, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: colors.shapeStrong, backgroundColor: colors.isDark ? colors.card : "transparent" }}>
+        <Txt variant="body" style={{ fontSize: 19, lineHeight: 24, fontWeight: "700" }}>
+          Enter the Mac's address
+        </Txt>
+      </PressScale>
+    );
   const connect = async () => {
     setBusy(true);
     try {
@@ -99,36 +106,41 @@ function AddressField({ onAddress }: { onAddress: (text: string) => Promise<stri
   );
 }
 
-/** What the Mac listed last time, greyed and not to be pressed: so "can't reach" still says what is waiting there, and since when. */
-export function LastKnownList() {
-  const colors = useColors();
+/** The last-known list, loaded once: what the Mac listed last time, and when. */
+function useLastKnown(): LastKnown | null {
   const [known, setKnown] = useState<LastKnown | null>(null);
   useEffect(() => {
     let live = true;
-    void loadLastKnown().then((k) => live && setKnown(k));
+    void loadLastKnown().then((k) => {
+      if (live) setKnown(k);
+    });
     return () => {
       live = false;
     };
   }, []);
-  if (!known) return null;
+  return known;
+}
+
+/** What the Mac listed last time, greyed and not to be pressed, under "When it was last here": so "can't reach" still says what is waiting there. */
+export function LastKnownList({ known }: { known: LastKnown | null }) {
+  const colors = useColors();
+  if (!known || known.chats.length === 0) return null;
   const shown = known.chats.slice(0, 5);
   const more = known.chats.length - shown.length;
   return (
-    <View testID="last-known" accessible accessibilityLabel={`Last time your Mac was here, ${ageText(known.at, Date.now())}: ${shown.map((c) => c.title).join(", ")}. Read only.`} style={{ alignSelf: "stretch", marginTop: 26, gap: 8 }}>
-      <Txt variant="eyebrow" tone="ink3" style={{ paddingHorizontal: 4 }}>
-        {`${known.mac ?? "Your Mac"} · ${ageText(known.at, Date.now())}`}
-      </Txt>
-      <View style={{ borderRadius: 18, backgroundColor: colors.card, overflow: "hidden" }}>
+    <View testID="last-known" accessible accessibilityLabel={`Last time your Mac was here, ${ageText(known.at, Date.now())}: ${shown.map((c) => c.title).join(", ")}. Read only.`} style={{ alignSelf: "stretch", marginTop: 34, gap: 10 }}>
+      <Eyebrow style={{ marginLeft: 6 }}>When it was last here</Eyebrow>
+      <View style={{ borderRadius: 22, backgroundColor: colors.card, overflow: "hidden" }}>
         {shown.map((c, i) => (
           <View key={i}>
-            {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 14, backgroundColor: colors.rule }} />}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingHorizontal: 14 }}>
+            {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 14, backgroundColor: colors.isDark ? colors.shapeStrong : colors.rule }} />}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingHorizontal: 14 }}>
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.shapeStrong }} />
-              <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flex: 1 }}>
+              <Txt variant="body" tone="ink2" numberOfLines={1} style={{ flex: 1, fontSize: 19, lineHeight: 24 }}>
                 {c.title}
               </Txt>
               {!!c.project && (
-                <Txt variant="tiny" tone="ink2" numberOfLines={1} style={{ maxWidth: 110 }}>
+                <Txt variant="small" tone="ink2" numberOfLines={1} style={{ maxWidth: 120, fontSize: 15, lineHeight: 20 }}>
                   {c.project}
                 </Txt>
               )}
@@ -136,11 +148,24 @@ export function LastKnownList() {
           </View>
         ))}
         {more > 0 && (
-          <Txt variant="tiny" tone="ink3" style={{ paddingHorizontal: 14, paddingBottom: 10 }}>
+          <Txt variant="small" tone="ink3" style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
             and {more} more
           </Txt>
         )}
       </View>
+    </View>
+  );
+}
+
+/** One of the things to check, on a pill with a dot: the phone's Wi-Fi, Tailscale, the Mac being asleep. */
+function CheckPill({ text }: { text: string }) {
+  const colors = useColors();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32, paddingHorizontal: 12, borderRadius: 999, backgroundColor: colors.isDark ? colors.raised : colors.wash }}>
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.ink3 }} />
+      <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
+        {text}
+      </Txt>
     </View>
   );
 }
@@ -163,6 +188,7 @@ export function OfflineScreen({ state, onRetry, onUnpair, onAddress }: { state: 
   const connecting = state.kind === "connecting";
   const [lastReason, setLastReason] = useState<string | null>(state.kind === "offline" ? state.reason : null);
   if (state.kind === "offline" && state.reason !== lastReason) setLastReason(state.reason);
+  const known = useLastKnown();
   return (
     <AboveKeyboard dismissOnTap style={{ backgroundColor: colors.paper, paddingTop: insets.top }}>
       {/* It scrolls when it is taller than the screen (a small phone, the larger text sizes, the keyboard up for the address), so
@@ -177,21 +203,37 @@ export function OfflineScreen({ state, onRetry, onUnpair, onAddress }: { state: 
       ) : (
         <>
           <DarkLantern />
-          <Txt variant="title" style={{ textAlign: "center" }} accessibilityRole="header">
+          <Txt variant="title" style={{ textAlign: "center", fontSize: 34, lineHeight: 41, fontWeight: "800" }} accessibilityRole="header">
             Can't reach your Mac
           </Txt>
-          <Txt variant="body" tone="ink2" style={{ textAlign: "center", marginTop: 8, marginBottom: 22 }}>
-            {lastReason ?? "It may be asleep or offline. Away from home, check that Tailscale is on here and on the Mac, and that Remote control is on in Lantern."}
-          </Txt>
-          {connecting && (
-            <Txt variant="small" tone="ink3" accessibilityLiveRegion="polite" style={{ marginTop: -14, marginBottom: 14 }}>
-              Trying again…
+          {known && (
+            <Txt variant="body" tone="ink2" style={{ textAlign: "center", marginTop: 8, fontSize: 17, lineHeight: 22 }}>
+              {`${known.mac ?? "Your Mac"} · last seen ${ageText(known.at, Date.now())}`}
             </Txt>
           )}
-          <Button label="Try again" kind="hi" onPress={onRetry} style={{ alignSelf: "stretch" }} />
+          <View accessibilityLabel="Things to check: Wi-Fi, Tailscale, whether the Mac is asleep" accessible style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 18 }}>
+            <CheckPill text="Wi-Fi" />
+            <CheckPill text="Tailscale" />
+            <CheckPill text="Mac asleep?" />
+          </View>
+          <Txt variant="small" tone="ink2" style={{ textAlign: "center", marginTop: 14, marginBottom: 22, fontSize: 15, lineHeight: 20 }}>
+            {lastReason ?? "It may be asleep or offline. Away from home, check that Tailscale is on here and on the Mac, and that Remote control is on in Lantern."}
+          </Txt>
+          <PressScale accessibilityRole="button" accessibilityLabel="Try again" onPress={onRetry} haptic="select" scaleTo={0.97} style={{ alignSelf: "stretch", minHeight: 56, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: colors.hi, borderWidth: 1, borderColor: "#ffffff59" }}>
+            <Txt variant="body" style={{ fontSize: 20, lineHeight: 25, fontWeight: "700", color: "#1a1712" }}>
+              Try again
+            </Txt>
+          </PressScale>
           {onAddress && <AddressField onAddress={onAddress} />}
-          <LastKnownList />
-          <Button label="Unpair this phone" kind="ghost" onPress={() => askUnpair(onUnpair)} style={{ alignSelf: "stretch", marginTop: 10, backgroundColor: "transparent" }} />
+          <Txt variant="small" tone="ink2" accessibilityLiveRegion="polite" style={{ marginTop: 14, fontSize: 15, lineHeight: 20 }}>
+            {connecting ? "Trying again…" : state.kind === "offline" && state.retryInMs !== null ? `Trying on its own every ${Math.max(1, Math.round(state.retryInMs / 1000))} s` : ""}
+          </Txt>
+          <LastKnownList known={known} />
+          <PressScale accessibilityRole="button" accessibilityLabel="Unpair this phone" onPress={() => askUnpair(onUnpair)} haptic="select" scaleTo={0.97} style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: 12, marginTop: 30 }}>
+            <Txt variant="body" style={{ fontSize: 19, lineHeight: 24, fontWeight: "700", color: colors.stop }}>
+              Unpair this phone
+            </Txt>
+          </PressScale>
         </>
       )}
       </ScrollView>
