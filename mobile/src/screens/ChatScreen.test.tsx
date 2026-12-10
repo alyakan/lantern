@@ -1168,7 +1168,7 @@ describe("Step by step's pages", () => {
       const more: RemoteEvent[] = [...turn, { kind: "assistant_text", block_id: "d", text: "# Done — built it" }];
       const { lastOf } = await withSession(more);
       await fireEvent.press(screen.getAllByRole("button", { name: "Review the changes" })[0]);
-      expect(screen.getByText("1 file · +1 −1")).toBeTruthy();
+      expect(screen.getByLabelText("This chat: 1 file, 1 added, 1 removed")).toBeTruthy();
       expect(lastOf("send")).toBeUndefined();
     });
 
@@ -1596,17 +1596,22 @@ describe("what a turn changed", () => {
     const more: RemoteEvent[] = [...turn, { kind: "tool_started", tool_use_id: "t9", name: "Write", summary: "notes.md" }, { kind: "file_edited", tool_use_id: "t9", path: "/p/docs/notes.md", created: true, added: 4, removed: 0 }];
     const { lastOf } = await withSession(more, {}, { diff: "--- /p/Cargo.toml\n+++ /p/Cargo.toml\n@@ -3 +3 @@\n-version = \"0.1.52\"\n+version = \"0.1.53\"\n" });
     await fireEvent.press(screen.getByRole("button", { name: "Changes" }));
-    expect(screen.getByText("2 files · +5 −1")).toBeTruthy();
-    // The sheet's heading says what it shows: with nothing else to show, no segments, only "Changes".
+    // As the board draws it: what it shows, counted, then the files, newest first, each opening its diff on a page of its own.
+    expect(screen.getByLabelText("This chat: 2 files, 5 added, 1 removed")).toBeTruthy();
+    // With nothing else to show, no segments.
     expect(screen.queryAllByRole("tab").filter((t) => t.props.accessibilityLabel === "Changes")).toEqual([]);
-    expect(screen.getByRole("header", { name: "Changes" })).toBeTruthy();
-    // The newest first, and open on it.
-    await waitFor(() => expect(lastOf("diff")).toEqual({ op: "diff", slot: "a", path: "/p/docs/notes.md" }));
+    const rows = screen.getAllByRole("button").map((b) => b.props.accessibilityLabel as string).filter((l) => /added/.test(l));
+    expect(rows).toEqual(["notes.md, new, 4 added, 0 removed", "Cargo.toml, 1 added, 1 removed"]);
     await fireEvent.press(screen.getByRole("button", { name: "Cargo.toml, 1 added, 1 removed" }));
     await waitFor(() => expect(lastOf("diff")).toEqual({ op: "diff", slot: "a", path: "/p/Cargo.toml" }));
     await waitFor(() => expect(screen.getByLabelText("Added, line 3: version = \"0.1.53\"")).toBeTruthy());
+    expect(screen.getByText("· 2 of 2")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Previous file" }));
+    await waitFor(() => expect(lastOf("diff")).toEqual({ op: "diff", slot: "a", path: "/p/docs/notes.md" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Changes" }));
+    expect(screen.getByLabelText("This chat: 2 files, 5 added, 1 removed")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByText("2 files · +5 −1")).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText("This chat: 2 files, 5 added, 1 removed")).toBeNull());
   });
 
   it("offers the folder's artifacts from the sheet's menu only on a Mac that lists them, and the chat opens on them again, another chat on its changes", async () => {
@@ -1620,8 +1625,12 @@ describe("what a turn changed", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Changes" }));
     expect(screen.getAllByRole("tab").filter((t) => ["Changes", "Artifacts"].includes(t.props.accessibilityLabel)).map((t) => t.props.accessibilityState)).toEqual([{ selected: true }, { selected: false }]);
     await fireEvent.press(screen.getByRole("tab", { name: "Artifacts" }));
+    // As the board has it: a grid of the folder's artifacts, each opening across the sheet.
+    expect(await screen.findByLabelText("1 artifact in this folder, newest first")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "map, Notes" }));
     expect(await screen.findByText("The map")).toBeTruthy();
     expect(lastOf("artifact_read")).toEqual({ op: "artifact_read", slot: "a", name: "map.md" });
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Artifacts" }));
     await fireEvent.press(screen.getByRole("button", { name: "Close" }));
     await fireEvent.press(screen.getByRole("button", { name: "Changes" }));
     expect(screen.getByRole("tab", { name: "Artifacts", selected: true })).toBeTruthy();
@@ -1651,7 +1660,7 @@ describe("what a turn changed", () => {
     expect(button.props.accessibilityState).toMatchObject({ expanded: true });
     await fireEvent.press(button);
     expect(onToggle).toHaveBeenCalled();
-    expect(screen.queryByText("2 files · +5 −1")).toBeNull();
+    expect(screen.queryByLabelText(/^This chat: /)).toBeNull();
   });
 
   it("says why a diff couldn't be read", async () => {

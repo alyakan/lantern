@@ -1,8 +1,10 @@
+import type { ReactNode } from "react";
 import { View } from "react-native";
 import { useMacCan } from "../shell/useControls";
 import { Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
-import { radius, shadow, useColors } from "../ui/theme";
+import { SheetPill } from "../ui/Sheet";
+import { radius, shadow, space, useColors } from "../ui/theme";
 
 /**
  * What the chat's sheet beside it can show: what it changed, the artifacts of its folder (a Mac that lists "artifacts"), and its
@@ -59,7 +61,7 @@ export function PanelMenu({ value, onPick, artifacts = false }: { value: Panel; 
       </Txt>
     );
   return (
-    <View accessibilityRole="tablist" accessibilityLabel="What this sheet shows" style={{ flexDirection: "row", alignSelf: "stretch", padding: 3, gap: 2, borderRadius: radius.pill, backgroundColor: colors.raised }}>
+    <View accessibilityRole="tablist" accessibilityLabel="What this sheet shows" style={{ flexDirection: "row", alignSelf: "stretch", padding: 2, gap: 2, minHeight: 36, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : "#7676801f" }}>
       {panels.map((p) => {
         const on = p.value === value;
         return (
@@ -71,14 +73,32 @@ export function PanelMenu({ value, onPick, artifacts = false }: { value: Panel; 
             onPress={() => !on && onPick?.(p.value)}
             haptic="select"
             scaleTo={0.96}
-            style={[{ flex: 1, minHeight: 32, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, backgroundColor: on ? (colors.isDark ? colors.shapeStrong : colors.card) : "transparent" }, on && !colors.isDark && shadow.card]}
+            style={[{ flex: 1, minHeight: 32, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, backgroundColor: on ? (colors.isDark ? "#636366" : colors.card) : "transparent" }, on && !colors.isDark && shadow.card]}
           >
-            <Txt variant="small" numberOfLines={1} tone={on ? "ink" : "ink2"} style={{ fontWeight: on ? "700" : "500" }}>
+            <Txt variant="small" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 13, lineHeight: 18, fontWeight: on ? "600" : "500" }}>
               {SHORT[p.value]}
             </Txt>
           </PressScale>
         );
       })}
+    </View>
+  );
+}
+
+/**
+ * The top of the chat's sheet on a phone, as the pane boards draw it: the chat's name, quiet, and Close on the first line, and under
+ * them what the sheet shows (`menu`).
+ */
+export function SheetHead({ over, menu, onClose }: { over: string; menu: ReactNode; onClose: () => void }) {
+  return (
+    <View style={{ gap: 14, paddingHorizontal: space.lg, paddingBottom: 14 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flex: 1, fontSize: 15, lineHeight: 20 }}>
+          {over}
+        </Txt>
+        <SheetPill label="Close" onPress={onClose} />
+      </View>
+      {menu}
     </View>
   );
 }

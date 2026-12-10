@@ -23,6 +23,8 @@ const TIMES = ["09:00", "13:00", "17:00", "20:00"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 export interface TodosPaneProps {
+  /** The phone sheet's own top (the chat's name, Close and the menu), in place of the pane's heading row. */
+  head?: ReactNode;
   /** The project to show (its folder, or the token a reminder named it by); none starts on `projectName`'s, else the first. */
   project?: string | null;
   /** Opened from a chat: its project's folder name, picked once the projects are known. */
@@ -44,7 +46,7 @@ export interface TodosPaneProps {
  * with Today, Tomorrow and Next week, a month to pick a day from, and a time. A row swiped left puts an overdue one off (an hour,
  * tomorrow) or deletes it. The project's name switches to another. Rewording and reordering are on the Mac.
  */
-export function TodosPane({ project: initial, projectName, onHide, hideLabel = "Hide", inSheet = false, title, float }: TodosPaneProps) {
+export function TodosPane({ project: initial, projectName, onHide, hideLabel = "Hide", inSheet = false, title, head, float }: TodosPaneProps) {
   const colors = useColors();
   const accent = useAccent();
   const insets = useSafeAreaInsets();
@@ -138,7 +140,7 @@ export function TodosPane({ project: initial, projectName, onHide, hideLabel = "
   const name = list?.name ?? choices.find((p) => p.id === project)?.name ?? "To-dos";
   const switcher = (
     <PressScale accessibilityRole="button" accessibilityLabel={`To-dos of ${name}`} accessibilityHint={choices.length > 1 ? "Shows another project's to-dos" : undefined} disabled={choices.length < 2} onPress={pickProject} hitSlop={6} style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" }}>
-      <Txt variant={title ? "small" : "title"} numberOfLines={1} style={[{ flexShrink: 1 }, title ? { color: colors.ink2, fontWeight: "600" } : null]}>
+      <Txt variant={title ? "small" : head ? "body" : "title"} numberOfLines={1} style={[{ flexShrink: 1 }, title ? { color: colors.ink2, fontWeight: "600" } : head ? { fontSize: 17, lineHeight: 22, fontWeight: "600" } : null]}>
         {name}
       </Txt>
       {choices.length > 1 && (
@@ -152,6 +154,18 @@ export function TodosPane({ project: initial, projectName, onHide, hideLabel = "
   return (
     // Its place on the screen is found, not assumed: a page sheet starts below the top, by more than the keyboard would leave.
     <KeyboardAvoidingView behavior="padding" automaticOffset testID="todos-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: inSheet || float?.floating ? 16 : insets.top + 6 }}>
+      {head && (
+        // Under the sheet's top, as the Changes page has its count: whose list it is (another project's from here), and what is open.
+        <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 10, paddingHorizontal: space.lg, paddingBottom: 4 }}>
+          {switcher}
+          {list && (
+            <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20 }}>
+              {openCount === 0 ? "All done" : `${openCount} open`}
+            </Txt>
+          )}
+        </View>
+      )}
+      {head ?? (
       <View style={{ flexDirection: "row", alignItems: "flex-start", paddingHorizontal: space.lg, paddingBottom: 4, gap: 8 }}>
         <View style={{ flex: 1, gap: 2 }}>
           {title}
@@ -169,6 +183,7 @@ export function TodosPane({ project: initial, projectName, onHide, hideLabel = "
         )}
         <SheetPill label={hideLabel} onPress={onHide} />
       </View>
+      )}
       {problem && (
         <Txt variant="small" tone="stop" accessibilityRole="alert" style={{ paddingHorizontal: space.lg, paddingTop: 6 }}>
           {problem}

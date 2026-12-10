@@ -13,11 +13,12 @@ describe("the file's change", () => {
     expect(screen.queryByText("-two")).toBeNull();
     const removed = rowOf("Removed, line 4: two");
     const added = rowOf("Added, line 4: TWO");
-    // Old number then new number, the way a unified diff reads. The numbers are hidden from a screen reader (the row's label says them).
+    // One number, as the board has it: the old line's for what went, the new line's for the rest. Hidden from a screen reader
+    // (the row's label says it).
     const numbers = (row: ReturnType<typeof rowOf>) => within(row).getAllByText(/^\d*$/, { includeHiddenElements: true }).map((n) => String(n.props.children));
-    expect(numbers(removed)).toEqual(["4", ""]);
-    expect(numbers(added)).toEqual(["", "4"]);
-    expect(numbers(rowOf("Unchanged, line 5: three"))).toEqual(["5", "5"]);
+    expect(numbers(removed)).toEqual(["4"]);
+    expect(numbers(added)).toEqual(["4"]);
+    expect(numbers(rowOf("Unchanged, line 5: three"))).toEqual(["5"]);
     expect(StyleSheet.flatten(removed.props.style).backgroundColor).toBe("#d93b3b26");
     expect(StyleSheet.flatten(added.props.style).backgroundColor).toBe("#1f9d5526");
     expect(StyleSheet.flatten(rowOf("Unchanged, line 3: one").props.style).backgroundColor).toBe("transparent");
