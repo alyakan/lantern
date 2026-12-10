@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Svg, { Circle, Path } from "react-native-svg";
-import { ScrollView, TextInput, View } from "react-native";
+import { ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { RemoteProject } from "../protocol/generated/RemoteProject";
 import type { RemotePermissions } from "../protocol/generated/RemotePermissions";
@@ -8,7 +8,7 @@ import type { RemoteWorkflow } from "../protocol/generated/RemoteWorkflow";
 import { useController, useSyncState } from "../shell/hooks";
 import { useControls, useMacCan } from "../shell/useControls";
 import { Button, Txt } from "../ui/components";
-import { useKeyboardUp } from "../ui/keyboard";
+import { AboveKeyboard, useKeyboardUp } from "../ui/keyboard";
 import { useListInput } from "../ui/useListInput";
 import { FadeSlideIn, PressScale } from "../ui/motion";
 import { Sheet, SheetPill } from "../ui/Sheet";
@@ -67,6 +67,8 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
   const { sync } = useController();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardUp();
+  const { height: windowHeight } = useWindowDimensions();
+  const [sheetHeight, setSheetHeight] = useState(0);
   // A project's colour is the one the Mac's sidebar gives it, known from a chat the Mac has open there.
   const { chats } = useSyncState();
   const colorOf = (name: string) => projectTint(projectColorOf(chats.find((c) => c.project === name)?.project_color), colors.plainTint).fg;
@@ -276,7 +278,10 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
       {(close, scroll) => {
         closeSheet.current = close;
         return (
-        <View style={{ flex: 1 }}>
+        // The tools sit right on the keyboard, as the New chat board has them (a large sheet is not lifted by iOS: it is shrunk here).
+        // The sheet's own top is not the screen's: the room above it is the offset (else the tools stop that far under the keyboard).
+        <View style={{ flex: 1 }} onLayout={(e) => setSheetHeight(e.nativeEvent.layout.height)}>
+        <AboveKeyboard offset={sheetHeight > 0 ? Math.max(0, windowHeight - sheetHeight) : 0}>
           {/* As the New chat board has it: its name quiet at the left, Close at the right. */}
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 14, paddingBottom: 4 }}>
             <Txt variant="body" tone="ink2" accessibilityRole="header" style={{ flex: 1, fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
@@ -390,10 +395,10 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
               </Txt>
             )}
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: space.lg }}>
-              {canPhotos && <PlusButton busy={attach.busy} full={attach.full} items={[{ label: "Photo Library", icon: "photo", disabled: attach.busy || attach.full, onPress: () => setTimeout(() => void attach.add("library"), 350) }, { label: "Take Photo", icon: "photo", disabled: attach.busy || attach.full, onPress: () => setTimeout(() => void attach.add("camera"), 350) }]} />}
-              {dictation.available && (!hasWords || dictation.listening) && <MicButton listening={dictation.listening} ready={dictation.ready} onPress={() => (dictation.listening ? dictation.stop() : void dictation.start())} />}
+              {canPhotos && <PlusButton size={40} busy={attach.busy} full={attach.full} items={[{ label: "Photo Library", icon: "photo", disabled: attach.busy || attach.full, onPress: () => setTimeout(() => void attach.add("library"), 350) }, { label: "Take Photo", icon: "photo", disabled: attach.busy || attach.full, onPress: () => setTimeout(() => void attach.add("camera"), 350) }]} />}
+              {dictation.available && (!hasWords || dictation.listening) && <MicButton disc size={40} listening={dictation.listening} ready={dictation.ready} onPress={() => (dictation.listening ? dictation.stop() : void dictation.start())} />}
               <View style={{ flex: 1 }} />
-              <SendButton ready={ready} label={continueChat ? "Send" : "Start the chat"} onPress={start} />
+              <SendButton size={48} ready={ready} label={continueChat ? "Send" : "Start the chat"} onPress={start} />
             </View>
           </View>
           {readingPaste !== null && <PastedSheet text={readingPaste} onClose={() => setReadingPaste(null)} />}
@@ -418,6 +423,7 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
               onClose={() => setRunOn(false)}
             />
           )}
+        </AboveKeyboard>
         </View>
         );
       }}

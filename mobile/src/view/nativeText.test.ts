@@ -63,4 +63,15 @@ describe("native text", () => {
     expect(ps[2].runs[0]).toMatchObject({ text: "•\t", color: "#f2b705" });
     expect(ps[3]).toMatchObject({ size: 18 });
   });
+
+  it("quiets a summary's bullet after its bold point, keeps a plain one in the ink, and greys the bullets of what is not done", () => {
+    const summary = { leadSize: 20, leadLineHeight: 27, eyebrowSize: 13, eyebrowLineHeight: 18, eyebrowColor: "#9a9aa1", bullet: "#f2b705", rest: "#aaaaaa", quietBullet: "#666666" };
+    const ps = proseParagraphs(prose("Done.\n\n## What changed\n\n- **A fix.** It checks.\n\n## Not done\n\n- Not on a phone."), { ...look, summary }, null);
+    const [, , led, , left] = ps;
+    expect(led).toMatchObject({ color: "#aaaaaa" });
+    expect(led.runs.find((r) => r.text === "A fix.")).toMatchObject({ bold: true, color: look.color });
+    expect(led.runs[0]).toMatchObject({ color: "#f2b705" });
+    expect(left).toMatchObject({ color: look.color });
+    expect(left.runs[0]).toMatchObject({ text: "•\t", color: "#666666" });
+  });
 });

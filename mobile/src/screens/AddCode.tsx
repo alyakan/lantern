@@ -175,7 +175,7 @@ export function AddCodeSheet({ onAdd, onClose, files, start = "paste" }: { onAdd
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 12 }}>
             <SheetPill label="Close" onPress={close} />
-            <Txt variant="title" accessibilityRole="header" style={{ fontSize: 28, lineHeight: 34, fontWeight: "800" }}>
+            <Txt variant="body" accessibilityRole="header" style={{ fontSize: 19, lineHeight: 24, fontWeight: "700" }}>
               Add code
             </Txt>
           </View>

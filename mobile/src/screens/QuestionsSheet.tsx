@@ -1,6 +1,6 @@
-import { ScrollView, View } from "react-native";
+import { ScrollView, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { setQuestionLayout, useQuestionLayout, type QuestionLayout } from "../questionLayout";
+import { setPreselectPick, setQuestionLayout, usePreselectPick, useQuestionLayout, type QuestionLayout } from "../questionLayout";
 import { Eyebrow, Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
 import { Sheet, SheetPill } from "../ui/Sheet";
@@ -38,6 +38,7 @@ export function QuestionsSheet({ onClose }: { onClose: () => void }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const layout = useQuestionLayout();
+  const preselect = usePreselectPick();
   const options: { value: QuestionLayout; label: string }[] = [
     { value: "tiles", label: "Tiles" },
     { value: "rows", label: "Rows" },
@@ -70,6 +71,13 @@ export function QuestionsSheet({ onClose }: { onClose: () => void }) {
             <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20, marginHorizontal: 4 }}>
               Questions with more than four answers, or long ones, always show as rows.
             </Txt>
+            {/* As the board has it: a row of its own, Claude's pick picked before you tap anything. */}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 22, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+              <Txt variant="body" style={{ flex: 1, fontSize: 19, lineHeight: 24 }}>
+                Pre-select Claude's pick
+              </Txt>
+              <Switch accessibilityLabel="Pre-select Claude's pick" value={preselect} onValueChange={setPreselectPick} trackColor={{ true: colors.go, false: undefined }} />
+            </View>
           </ScrollView>
         </View>
       )}

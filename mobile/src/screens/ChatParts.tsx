@@ -34,7 +34,7 @@ import { PhotoViewer } from "./PhotoViewer";
 import type { MenuItem } from "../ui/MessageMenu";
 import { DiffSkeleton, Dots } from "../ui/skeleton";
 import { Chevron } from "../ui/Chevron";
-import { SwipeToAllow } from "../ui/SwipeToAllow";
+import { Choice } from "./DecideScreen";
 import { COMPOSER_FILL, Glass, useGlass } from "../ui/Glass";
 import { barButton, control, fonts, MIN_TARGET, radius, shadow, space, useBody, useColors } from "../ui/theme";
 import { diffPreviewOf, fitsInline } from "../view/diffPreview";
@@ -590,7 +590,7 @@ const SETTLE_WAIT_MS = 600;
  * Once it is decided, the card shrinks into a small one saying how it went (the open card is kept, fading, while it
  * does, so the swipe's check circle doesn't vanish); one that was already decided when the chat loaded is just the small card.
  */
-export const PromptRow = memo(function PromptRow({ item, me, onReview, onAllow, onSwiping }: { item: Extract<Item, { kind: "prompt" }>; me: string | null; onReview: () => void; onAllow?: () => Promise<void>; /** Told when the swipe is being dragged: the chat holds still meanwhile. */ onSwiping?: (swiping: boolean) => void }) {
+export const PromptRow = memo(function PromptRow({ item, me, onReview, onAllow, onDeny }: { item: Extract<Item, { kind: "prompt" }>; me: string | null; onReview: () => void; onAllow?: () => Promise<void>; /** Denies it from the chat (rejects when the answer did not go). */ onDeny?: () => Promise<void>; /** Was told when a swipe was dragged; the card has buttons now, so nothing is. */ onSwiping?: (swiping: boolean) => void }) {
   const colors = useColors();
   const view = promptView(item.toolName, item.input);
   const [tries, setTries] = useState(0);
@@ -642,6 +642,18 @@ export const PromptRow = memo(function PromptRow({ item, me, onReview, onAllow, 
   const preview = approval ? null : diffPreviewOf(item.toolName, item.input);
   const readHere = !preview || fitsInline(preview);
   const swipe = view.kind === "allow" && !!onAllow && readHere;
+  // Which button was pressed, until the Mac says how it was decided (or the answer didn't go, and both come back).
+  const [sent, setSent] = useState<"allow" | "deny" | null>(null);
+  const answer = (how: "allow" | "deny") => {
+    if (sent) return;
+    const go = how === "allow" ? onAllow : onDeny;
+    if (!go) return;
+    setSent(how);
+    void go().catch(() => {
+      setSent(null);
+      setTries((t) => t + 1);
+    });
+  };
   const openCard = (
     <View style={{ backgroundColor: colors.hiSoft, borderColor: colors.hi, borderWidth: 1.5, borderRadius: radius.block, padding: 14, gap: 6 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
@@ -670,10 +682,10 @@ export const PromptRow = memo(function PromptRow({ item, me, onReview, onAllow, 
         </Txt>
       )}
       {swipe ? (
-        // Half the card's width, from the middle to the right edge, where the thumb is.
-        <View style={{ marginTop: 8, width: "50%", alignSelf: "flex-end" }}>
-          {/* A failed answer brings a fresh bar back (the key), not one that looks allowed; and a list cell reused for another prompt starts it afresh. */}
-          <SwipeToAllow key={`${item.id}:${tries}`} compact onDrag={onSwiping} label={approval ? "Swipe to approve" : "Swipe to allow"} doneLabel={approval ? "Approved" : "Allowed"} onAllow={() => void onAllow().catch(() => setTries((t) => t + 1))} />
+        // As the Approve board has them: Deny and Allow side by side, Allow in saffron. A failed answer gives both back.
+        <View key={`${item.id}:${tries}`} style={{ marginTop: 8, flexDirection: "row", gap: 12 }}>
+          {onDeny && <Choice label={sent === "deny" ? "Denied" : approval ? "Don't approve" : "Deny"} disabled={!!sent} onPress={() => answer("deny")} />}
+          <Choice label={sent === "allow" ? (approval ? "Approved" : "Allowed") : approval ? "Approve" : "Allow"} strong disabled={!!sent} onPress={() => answer("allow")} />
         </View>
       ) : (
         <Button label={preview ? "Review the change" : "Review"} style={{ marginTop: 6 }} onPress={onReview} />
@@ -1172,7 +1184,7 @@ export const onAccent = (colors: { hi: string; onHi: string; white: string }, ac
  * The send button: grey until there is something to send, then it takes its colour with a little spring; pressing it
  * sends the arrow up and out, and a fresh one rises into place.
  */
-export function SendButton({ ready, queues = false, onPress, label = "Send" }: { ready: boolean; /** Claude is working: what is sent waits for the turn to end. */ queues?: boolean; onPress: () => void; /** What a screen reader calls it (a new chat's is "Start the chat"). */ label?: string }) {
+export function SendButton({ ready, queues = false, onPress, label = "Send", size = barButton }: { /** How wide its disc is: the chat bar's, or New chat's bigger one. */ size?: number; ready: boolean; /** Claude is working: what is sent waits for the turn to end. */ queues?: boolean; onPress: () => void; /** What a screen reader calls it (a new chat's is "Start the chat"). */ label?: string }) {
   const colors = useColors();
   const accent = useAccent();
   const tint = useRef(new Animated.Value(ready ? 1 : 0)).current;
@@ -1202,11 +1214,11 @@ export function SendButton({ ready, queues = false, onPress, label = "Send" }: {
   };
   return (
     <Animated.View style={{ transform: [{ scale: spring }] }}>
-      <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityHint={queues ? "Sends it once Claude has finished" : undefined} accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={send} haptic="none" scaleTo={0.88} style={{ width: barButton, height: barButton, borderRadius: barButton / 2, overflow: "hidden" }}>
-        <Animated.View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: accent, borderRadius: barButton / 2, borderWidth: StyleSheet.hairlineWidth * 2, borderColor: "#ffffff59" }}>
+      <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityHint={queues ? "Sends it once Claude has finished" : undefined} accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={send} haptic="none" scaleTo={0.88} style={{ width: size, height: size, borderRadius: size / 2, overflow: "hidden" }}>
+        <Animated.View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: accent, borderRadius: size / 2, borderWidth: StyleSheet.hairlineWidth * 2, borderColor: "#ffffff59" }}>
           <Animated.View style={{ opacity: fly.interpolate({ inputRange: [-1, 0, 1], outputRange: [0, 1, 0] }), transform: [{ translateY: fly.interpolate({ inputRange: [-1, 0, 1], outputRange: [22, 0, -22] }) }] }}>
             {/* The arrow reads on the soft disc while there is nothing to send, and on the ink one once there is. */}
-            <Svg width={18} height={18} viewBox="0 0 18 18" accessibilityElementsHidden>
+            <Svg width={size > barButton ? 22 : 18} height={size > barButton ? 22 : 18} viewBox="0 0 18 18" accessibilityElementsHidden>
               <Path d="M9 15V3.5M3.8 8.4 9 3.2l5.2 5.2" fill="none" stroke={onAccent(colors, accent)} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
             </Svg>
           </Animated.View>
@@ -1221,7 +1233,7 @@ export function SendButton({ ready, queues = false, onPress, label = "Send" }: {
  * breathes (not for someone who has asked for less motion).
  */
 /** The microphone: a stop square once it is on, grey while it gets ready and red, breathing, once it hears. */
-export function MicButton({ listening, ready, onPress }: { listening: boolean; ready: boolean; onPress: () => void }) {
+export function MicButton({ listening, ready, onPress, disc = false, size = barButton }: { size?: number; listening: boolean; ready: boolean; onPress: () => void; /** In a soft circle of its own, as the New chat board has it beside the +. */ disc?: boolean }) {
   const colors = useColors();
   const breath = useRef(new Animated.Value(0)).current;
   const hearing = listening && ready;
@@ -1241,8 +1253,8 @@ export function MicButton({ listening, ready, onPress }: { listening: boolean; r
   }, [hearing, breath]);
   const ink = colors.ink2;
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={listening ? "Stop dictating" : "Dictate"} accessibilityHint={listening && !ready ? "Getting ready to listen" : undefined} accessibilityState={{ selected: listening, busy: listening && !ready }} onPress={onPress} haptic="light" scaleTo={0.88} style={{ width: barButton, height: barButton, alignItems: "center", justifyContent: "center" }}>
-      {hearing && <Animated.View pointerEvents="none" style={{ position: "absolute", width: barButton, height: barButton, borderRadius: barButton / 2, backgroundColor: colors.stop, opacity: breath.interpolate({ inputRange: [0, 1], outputRange: [0.12, 0.32] }) }} />}
+    <PressScale accessibilityRole="button" accessibilityLabel={listening ? "Stop dictating" : "Dictate"} accessibilityHint={listening && !ready ? "Getting ready to listen" : undefined} accessibilityState={{ selected: listening, busy: listening && !ready }} onPress={onPress} haptic="light" scaleTo={0.88} style={{ width: size, height: size, alignItems: "center", justifyContent: "center", ...(disc ? { borderRadius: size / 2, backgroundColor: `${colors.ink}1F` } : {}) }}>
+      {hearing && <Animated.View pointerEvents="none" style={{ position: "absolute", width: size, height: size, borderRadius: size / 2, backgroundColor: colors.stop, opacity: breath.interpolate({ inputRange: [0, 1], outputRange: [0.12, 0.32] }) }} />}
       <View style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: listening ? (ready ? colors.stop : colors.ink3) : "transparent" }}>
         {listening ? (
           <View accessibilityElementsHidden style={{ width: 11, height: 11, borderRadius: 3, backgroundColor: colors.white }} />
@@ -1263,18 +1275,21 @@ export function MicButton({ listening, ready, onPress }: { listening: boolean; r
  * On iOS it is the system's own menu, opening from the + with a symbol for each source, as Messages has it; elsewhere it
  * opens the sheet (`onPress`).
  */
-export function PlusButton({ busy, full, items, bare = false }: { busy: boolean; full: boolean; /** What the menu offers: a photo, code, a file's lines, the chat's search and its tools. */ items: AddItem[]; /** In a circle of its own beside an empty box (the board's), so no disc of its own. */ bare?: boolean }) {
+export function PlusButton({ busy, full, items, bare = false, size }: { /** The disc's width when it isn't the chat bar's (New chat's). */ size?: number; busy: boolean; full: boolean; /** What the menu offers: a photo, code, a file's lines, the chat's search and its tools. */ items: AddItem[]; /** In a circle of its own beside an empty box (the board's), so no disc of its own. */ bare?: boolean }) {
   const colors = useColors();
   const ref = useRef<ComponentRef<typeof View>>(null);
   const { height } = useWindowDimensions();
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   // A soft circle, as the Claude app draws it, in the box's own ink.
-  const disc = { width: barButton, height: barButton, borderRadius: barButton / 2, backgroundColor: bare ? "transparent" : `${colors.ink}1F` };
+  // Bare, it is the whole glass circle it sits in, so the menu's saffron × covers that circle exactly (the AddMenu board).
+  const side = size ?? (bare ? barButton + 12 : barButton);
+  const big = side > barButton;
+  const disc = { width: side, height: side, borderRadius: side / 2, backgroundColor: bare ? "transparent" : `${colors.ink}1F` };
   const open = () => {
     // Open at once (where the + usually is), then where it really is once that is measured.
-    setAnchor({ x: 12, y: height - barButton - 34, width: barButton, height: barButton });
+    setAnchor({ x: 12, y: height - side - 34, width: side, height: side });
     ref.current?.measureInWindow?.((x: number, y: number, width: number, h: number) => {
-      if (width > 0) setAnchor({ x, y, width, height: h || barButton });
+      if (width > 0) setAnchor({ x, y, width, height: h || side });
     });
   };
   return (
@@ -1289,8 +1304,8 @@ export function PlusButton({ busy, full, items, bare = false }: { busy: boolean;
         scaleTo={0.88}
         style={[disc, { alignItems: "center", justifyContent: "center" }]}
       >
-        <View accessibilityElementsHidden style={{ position: "absolute", width: bare ? 20 : 14, height: bare ? 2.5 : 2, borderRadius: 1.25, backgroundColor: colors.ink }} />
-        <View accessibilityElementsHidden style={{ position: "absolute", width: bare ? 2.5 : 2, height: bare ? 20 : 14, borderRadius: 1.25, backgroundColor: colors.ink }} />
+        <View accessibilityElementsHidden style={{ position: "absolute", width: big ? 20 : 14, height: big ? 2.5 : 2, borderRadius: 1.25, backgroundColor: colors.ink }} />
+        <View accessibilityElementsHidden style={{ position: "absolute", width: big ? 2.5 : 2, height: big ? 20 : 14, borderRadius: 1.25, backgroundColor: colors.ink }} />
       </PressScale>
       {anchor && <AddMenu anchor={anchor} items={items} onClose={() => setAnchor(null)} />}
     </View>

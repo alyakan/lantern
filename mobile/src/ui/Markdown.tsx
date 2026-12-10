@@ -536,7 +536,7 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, summ
       accent,
       mono: fonts.mono,
       monoSize: 13,
-      ...(summary ? { summary: { leadSize: replyLead.fontSize ?? 20, leadLineHeight: replyLead.lineHeight ?? 27, eyebrowSize: scale.eyebrow.fontSize ?? 13, eyebrowLineHeight: scale.eyebrow.lineHeight ?? 18, eyebrowColor: colors.ink2, bullet: colors.hi } } : {}),
+      ...(summary ? { summary: { leadSize: replyLead.fontSize ?? 20, leadLineHeight: replyLead.lineHeight ?? 27, eyebrowSize: scale.eyebrow.fontSize ?? 13, eyebrowLineHeight: scale.eyebrow.lineHeight ?? 18, eyebrowColor: colors.ink2, bullet: colors.hi, rest: colors.ink2, quietBullet: colors.ink3 } } : {}),
     }),
     [colors, tone, accent, summary],
   );

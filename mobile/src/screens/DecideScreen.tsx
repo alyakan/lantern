@@ -363,7 +363,7 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
 }
 
 /** Deny or Allow, as the board draws them: a pill as wide as half the sheet, Allow in saffron with a light rim. */
-function Choice({ label, strong = false, disabled, onPress }: { label: string; strong?: boolean; disabled: boolean; onPress: () => void }) {
+export function Choice({ label, strong = false, disabled, onPress }: { label: string; strong?: boolean; disabled: boolean; onPress: () => void }) {
   const colors = useColors();
   return (
     <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} opacity={disabled ? 0.5 : 1} onPress={onPress} haptic="select" scaleTo={0.96} style={{ flex: 1, minHeight: 52, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, backgroundColor: strong ? colors.hi : colors.isDark ? "#7676803d" : colors.wash, borderWidth: strong ? 1 : 0, borderColor: "#ffffff59" }}>

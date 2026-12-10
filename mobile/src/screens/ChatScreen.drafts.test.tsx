@@ -102,29 +102,29 @@ describe("a file change waiting inside the chat", () => {
     await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
   }
 
-  it("shows the change, and can be swiped to allow when all of it is shown", async () => {
+  it("shows the change, and can be allowed there when all of it is shown", async () => {
     await chatWithPrompt({ file_path: "/p/a.ts", old_string: "let a = 1;", new_string: "let a = 2;" });
     expect(screen.getByTestId("diff-preview")).toBeTruthy();
     expect(screen.getByText("let a = 2;")).toBeTruthy();
-    expect(screen.getByLabelText("Swipe to allow")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
   });
 
   it("asks to be opened first when the change is longer than the card shows", async () => {
     await chatWithPrompt({ file_path: "/p/a.ts", content: Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n") }, "Write");
-    expect(screen.queryByLabelText("Swipe to allow")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
     expect(screen.getByTestId("read-first")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Review the change" })).toBeTruthy();
   });
 
   it("asks to be opened first when it replaces every place the text appears", async () => {
     await chatWithPrompt({ file_path: "/p/a.ts", old_string: "a", new_string: "b", replace_all: true });
-    expect(screen.queryByLabelText("Swipe to allow")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
     expect(screen.getByText(/changes every place this text appears/i)).toBeTruthy();
   });
 
-  it("a command is still swiped to allow as before", async () => {
+  it("a command can still be allowed in the chat as before", async () => {
     await chatWithPrompt({ command: "ls" }, "Bash");
     expect(screen.queryByTestId("diff-preview")).toBeNull();
-    expect(screen.getByLabelText("Swipe to allow")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
   });
 });

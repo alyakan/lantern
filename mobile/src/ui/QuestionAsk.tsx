@@ -5,7 +5,7 @@ import { Button, Txt } from "./components";
 import { PopIn, PressScale, run, skips } from "./motion";
 import { useBody, useColors, type Palette } from "./theme";
 import type { Question } from "../view/prompts";
-import { fitsTiles, useQuestionLayout } from "../questionLayout";
+import { fitsTiles, usePreselectPick, useQuestionLayout } from "../questionLayout";
 
 /**
  * How long a picked option shows as picked before the next question comes (long enough to see it, the other options dimming
@@ -18,6 +18,16 @@ export const STEP_IN_MS = 320;
 
 /** Claude marks the option it recommends: "(Recommended)" at the end of its label. */
 const RECOMMENDED = /\s*\(recommended\)\s*$/i;
+
+/** Claude's pick for each question that has one: the answer whose label ends "(Recommended)". */
+function claudesPicks(questions: Question[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const q of questions) {
+    const pick = q.options.find((o) => RECOMMENDED.test(o.label));
+    if (pick) out[q.question] = [pick.label];
+  }
+  return out;
+}
 
 /** Whether a question has an answer yet: something typed, or something picked. */
 const hasAnswer = (q: Question, picks: Record<string, string[]>, typed: Record<string, string>) => !!typed[q.question]?.trim() || (picks[q.question] ?? []).length > 0;
@@ -128,7 +138,7 @@ function OptionTile({ on, multi, label, description, tone, dim, onPress }: { on:
   const words = label.replace(RECOMMENDED, "");
   return (
     <PressScale accessibilityRole={multi ? "checkbox" : "radio"} accessibilityLabel={recommended ? `${words}, Claude's pick` : words} accessibilityHint={description || undefined} accessibilityState={{ selected: on, checked: on }} onPress={onPress} haptic="select" scaleTo={0.97} style={{ width: "48.5%" }}>
-      <Animated.View style={{ opacity: fade, minHeight: 104, paddingHorizontal: 16, paddingVertical: 16, gap: 10, justifyContent: "space-between", borderRadius: 22, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? l.on : l.choice }}>
+      <Animated.View style={{ opacity: fade, minHeight: 104, paddingHorizontal: 16, paddingVertical: 16, gap: 10, justifyContent: "flex-start", borderRadius: 22, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? l.on : l.choice }}>
         {(recommended || on) && <PickDot style={{ position: "absolute", top: 16, right: 16 }} />}
         <Txt variant="body" tone={l.text} style={{ fontWeight: "700", fontSize: 22, lineHeight: 26, paddingRight: recommended || on ? 14 : 0 }}>
           {words}
@@ -201,7 +211,11 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
   const colors = useColors();
   const body = useBody();
   const l = look(colors, tone);
-  const [picks, setPicks] = useState<Record<string, string[]>>({});
+  const [chosen, setPicks] = useState<Record<string, string[]>>({});
+  // "Pre-select Claude's pick" (Settings > Questions): a question not yet answered has Claude's recommended answer picked; a tap
+  // on it goes on, a tap on another changes it.
+  const preselect = usePreselectPick();
+  const picks: Record<string, string[]> = preselect ? { ...claudesPicks(questions), ...chosen } : chosen;
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [step, setStep] = useState(0);
   // The furthest question reached (the recap is one past the last): the arrows go back and forth up to it.

@@ -949,47 +949,55 @@ describe("a chat that has nothing to show yet", () => {
 describe("what waits on you, in a chat", () => {
   const asked: RemoteEvent = { kind: "permission_requested", request_id: "p1", tool_name: "Bash", input: { command: "git push", description: "Push the branch" } };
 
-  const swipeAction = (node = screen.getByLabelText("Swipe to allow")) => fireEvent(node, "accessibilityAction", { nativeEvent: { actionName: "activate" } });
+  const allow = (name = "Allow") => fireEvent.press(screen.getByRole("button", { name }));
 
-  it("shows something to allow as a card with a swipe to allow it right there, and Expand for the whole screen", async () => {
+  it("shows something to allow as a card with Deny and Allow right there, and Expand for the whole screen", async () => {
     const { h } = await withSession([...turn.slice(0, 2), asked]);
     expect(screen.getByText("Push the branch")).toBeTruthy();
-    expect(screen.getByLabelText("Swipe to allow")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Expand" }));
     expect(h.onReview).toHaveBeenCalledWith("p1");
   });
 
-  it("allows it from the chat with the swipe, and the bar stays, closed in to the check, until the Mac says so", async () => {
+  it("allows it from the chat with Allow, which says Allowed until the Mac says so", async () => {
     const { lastOf, h } = await withSession([...turn.slice(0, 2), asked]);
-    await act(async () => swipeAction());
+    await act(async () => allow());
     await waitFor(() => expect(lastOf("answer")).toEqual({ op: "answer", slot: "a", request_id: "p1", allow: true, message: null, answers: null }));
-    expect(screen.getByLabelText("Allowed")).toBeTruthy();
-    expect(screen.queryByLabelText("Swipe to allow")).toBeNull();
+    expect(screen.getByRole("button", { name: "Allowed" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
     // It does not leave the chat.
     expect(h.onReview).not.toHaveBeenCalled();
   });
 
-  it("allows once, however often it is activated", async () => {
+  it("allows once, however often it is pressed", async () => {
     const { asked: sent } = await withSession([...turn.slice(0, 2), asked]);
-    const bar = screen.getByLabelText("Swipe to allow");
-    await swipeAction(bar);
-    await swipeAction(bar);
+    const button = screen.getByRole("button", { name: "Allow" });
+    await fireEvent.press(button);
+    await fireEvent.press(button);
     await waitFor(() => expect(sent.filter((r) => r.op === "answer")).toHaveLength(1));
   });
 
-  it("says why when it couldn't be answered, and brings a fresh bar back to try again", async () => {
+  it("denies it from the chat with Deny", async () => {
+    const { lastOf } = await withSession([...turn.slice(0, 2), asked]);
+    await act(async () => allow("Deny"));
+    await waitFor(() => expect(lastOf("answer")).toMatchObject({ request_id: "p1", allow: false }));
+    expect(screen.getByRole("button", { name: "Denied" })).toBeTruthy();
+  });
+
+  it("says why when it couldn't be answered, and gives Allow back to try again", async () => {
     const { lastOf } = await withSession([...turn.slice(0, 2), asked], {}, { answer: new Error("That was answered already, or Claude stopped asking.") });
-    await act(async () => swipeAction());
+    await act(async () => allow());
     await waitFor(() => expect(screen.getByText("That was answered already, or Claude stopped asking.")).toBeTruthy());
-    expect(screen.getByLabelText("Swipe to allow")).toBeTruthy();
-    expect(screen.queryByLabelText("Allowed")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Allowed" })).toBeNull();
     expect(lastOf("answer")).toMatchObject({ allow: true });
   });
 
   it("says it approves, for an approval", async () => {
     await withSession([{ kind: "permission_requested", request_id: "ap", tool_name: "mcp__lantern__request_approval", input: { action: "merge the PR", why: "It is green." } }]);
-    expect(screen.getByLabelText("Swipe to approve")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
   });
 
   it("shows an approval that comes while the chat is open, after one an earlier run of the Mac asked and was answered", async () => {
@@ -1002,16 +1010,16 @@ describe("what waits on you, in a chat", () => {
     await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "event", slot: "a", seq: 999, event: approval } }));
     await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
     expect(screen.getByText("Approve Push tag v1?")).toBeTruthy();
-    expect(screen.getByLabelText("Swipe to approve")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
   });
 
   it("asks a question where the message box was, as the Claude app does, and gives the box back once it is answered", async () => {
     const q = { kind: "permission_requested" as const, request_id: "q1", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which channel?", header: "", options: [{ label: "Stable", description: "" }, { label: "Beta", description: "" }], multiSelect: false }] } };
     const { controller, lastOf } = await withSession([q]);
-    // In the chat, only a line pointing down to it: no swipe, no Review.
+    // In the chat, only a line pointing down to it: no Allow, no Review.
     expect(screen.getByTestId("question-pointer")).toBeTruthy();
     expect(screen.getByText(/Claude is asking a question below/)).toBeTruthy();
-    expect(screen.queryByLabelText("Swipe to allow")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
     // The message box gives its place to the question.
     expect(screen.getByTestId("question-dock")).toBeTruthy();
@@ -1030,8 +1038,8 @@ describe("what waits on you, in a chat", () => {
       const { unmount } = await withSession([...turn.slice(0, 2), asked, { kind: "permission_resolved", request_id: "p1", allow: true, by }]);
       expect(screen.getByText("Push the branch")).toBeTruthy();
       expect(screen.getByText(words)).toBeTruthy();
-      // Decided: nothing left to swipe or expand.
-      expect(screen.queryByLabelText("Swipe to allow")).toBeNull();
+      // Decided: nothing left to allow or expand.
+      expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
       await unmount();
     }
@@ -1050,11 +1058,11 @@ describe("what waits on you, in a chat", () => {
     try {
       await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "event", slot: "a", seq: 50, event: { kind: "permission_resolved", request_id: "p1", allow: true, by: "desktop" } } }));
       // Mid-way: the open card is still there, and the small one is arriving beside it.
-      expect(screen.getByLabelText("Swipe to allow")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
       expect(screen.getByText("Allowed on your Mac")).toBeTruthy();
       await withLayout("Allowed on your Mac", 52);
       // And then only the small card is left.
-      await waitFor(() => expect(screen.queryByLabelText("Swipe to allow")).toBeNull(), { timeout: 3000 });
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Allow" })).toBeNull(), { timeout: 3000 });
       expect(screen.getByText("Allowed on your Mac")).toBeTruthy();
     } finally {
       motion.instant = true;
@@ -1069,7 +1077,7 @@ describe("what waits on you, in a chat", () => {
     motion.instant = false;
     try {
       await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "event", slot: "a", seq: 50, event: { kind: "permission_withdrawn", request_id: "p1" } } }));
-      await waitFor(() => expect(screen.queryByLabelText("Swipe to allow")).toBeNull(), { timeout: 3000 });
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Allow" })).toBeNull(), { timeout: 3000 });
       expect(screen.getByText("No longer pending")).toBeTruthy();
     } finally {
       motion.instant = true;
