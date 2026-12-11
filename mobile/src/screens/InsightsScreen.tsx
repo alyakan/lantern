@@ -120,19 +120,19 @@ function Bars({ bars, every, values, label, height = 110 }: { bars: InsightsBar[
   const top = Math.max(1, ...bars.map((_, i) => of(i)));
   const H = height;
   const gap = bars.length > 12 ? 2 : 8;
-  const round = bars.length > 12 ? 2 : 8;
+  const round = bars.length > 12 ? 2 : 6;
   return (
     <View accessibilityLabel={label ?? `Usage over time. Highest: ${tokens(top)} weighted tokens.`} accessible style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "flex-end", height: H, gap, borderBottomWidth: StyleSheet.hairlineWidth, borderStyle: "dashed", borderBottomColor: colors.rule }}>
         {bars.map((_, i) => (
-          <View key={i} style={{ flex: 1, height: Math.max(2, (of(i) / top) * H), borderTopLeftRadius: round, borderTopRightRadius: round, backgroundColor: i === bars.length - 1 ? colors.hi : of(i) === 0 ? colors.rule : colors.shapeStrong }} />
+          <View key={i} style={{ flex: 1, height: Math.max(2, (of(i) / top) * H * (96 / 110)), borderTopLeftRadius: round, borderTopRightRadius: round, backgroundColor: i === bars.length - 1 ? colors.hi : of(i) === 0 ? colors.rule : colors.shapeStrong }} />
         ))}
       </View>
       <View style={{ flexDirection: "row", gap }}>
         {/* A label is wider than its bar on a month's thirty: it is centred under it and runs over its neighbours, which have none. */}
         {bars.map((b, i) => (
           <View key={i} style={{ flex: 1, alignItems: "center" }}>
-            <Txt variant="tiny" numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ width: 44, textAlign: "center", fontSize: bars.length > 12 ? 11 : 14, lineHeight: bars.length > 12 ? 13 : 18, color: i === bars.length - 1 ? colors.hi : colors.ink2, fontWeight: i === bars.length - 1 ? "700" : "400" }}>
+            <Txt variant="tiny" numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ width: 44, textAlign: "center", fontSize: 11, lineHeight: 13, color: i === bars.length - 1 ? colors.hi : colors.ink2, fontWeight: i === bars.length - 1 ? "700" : "400" }}>
               {i % every === 0 || i === bars.length - 1 ? b.label : ""}
             </Txt>
           </View>
@@ -156,26 +156,26 @@ function ChatsCard({ i }: { i: Insights }) {
   const diff = before === null ? null : n - before;
   const bars = i.done.chat_bars ?? [];
   return (
-    <View testID="insights-chats" style={{ backgroundColor: colors.card, borderRadius: radius.card, padding: 16, paddingTop: 18, gap: 18 }}>
+    <View testID="insights-chats" style={{ backgroundColor: colors.card, borderRadius: radius.card, padding: 16, paddingTop: 16, gap: 12 }}>
       <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 12 }}>
         <View accessible accessibilityLabel={`${n} ${n === 1 ? "chat" : "chats"} ${RANGE_WORD[i.range]}`} style={{ flex: 1, gap: 2 }}>
           <Eyebrow>Chats finished</Eyebrow>
           <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-            <Num size={40} style={{ lineHeight: 44 }}>
+            <Num size={32} style={{ lineHeight: 34 }}>
               {`${n}`}
             </Num>
-            <Txt variant="body" tone="ink2" style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
+            <Txt variant="body" tone="ink2" style={{ fontSize: 15, lineHeight: 20, fontWeight: "700" }}>
               {RANGE_WORD[i.range]}
             </Txt>
           </View>
         </View>
         {diff !== null && (
-          <Txt variant="body" style={{ fontSize: 16, lineHeight: 21, fontWeight: "700", marginBottom: 6, color: diff > 0 ? colors.go : colors.ink2 }}>
+          <Txt variant="body" style={{ fontSize: 13, lineHeight: 18, fontWeight: "600", color: diff > 0 ? colors.go : colors.ink2 }}>
             {diff === 0 ? `Same as ${BEFORE_WORD[i.range].slice(3)}` : `${diff > 0 ? "▲" : "▼"} ${Math.abs(diff)} ${BEFORE_WORD[i.range]}`}
           </Txt>
         )}
       </View>
-      {bars.length === i.usage.bars.length && bars.length > 0 && <Bars bars={i.usage.bars} values={bars} height={96} every={i.range === "month" ? 5 : i.range === "today" ? 6 : 1} label={`Chats over time. Most in one ${i.range === "today" ? "hour" : "day"}: ${Math.max(...bars)}.`} />}
+      {bars.length === i.usage.bars.length && bars.length > 0 && <Bars bars={i.usage.bars} values={bars} height={110} every={i.range === "month" ? 5 : i.range === "today" ? 6 : 1} label={`Chats over time. Most in one ${i.range === "today" ? "hour" : "day"}: ${Math.max(...bars)}.`} />}
     </View>
   );
 }
@@ -184,18 +184,18 @@ function ChatsCard({ i }: { i: Insights }) {
 function BoardTile({ label, value, under, word = false, testID }: { label: string; value: string; under: string; /** A name rather than a number. */ word?: boolean; testID?: string }) {
   const colors = useColors();
   return (
-    <View testID={testID} accessible accessibilityLabel={`${label}: ${value}, ${under}`} style={{ flexGrow: 1, flexBasis: 0, minWidth: 140 * Math.min(PixelRatio.getFontScale(), 1.6), backgroundColor: colors.card, borderRadius: 22, paddingVertical: 16, paddingHorizontal: 14, gap: 4 }}>
+    <View testID={testID} accessible accessibilityLabel={`${label}: ${value}, ${under}`} style={{ flexGrow: 1, flexBasis: 0, minWidth: 140 * Math.min(PixelRatio.getFontScale(), 1.6), backgroundColor: colors.card, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14, gap: 2 }}>
       <Eyebrow>{label}</Eyebrow>
       {word ? (
-        <Txt variant="title" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={{ fontSize: 28, lineHeight: 36, fontWeight: "800" }}>
+        <Num size={22} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={{ lineHeight: 34 }}>
           {value}
-        </Txt>
+        </Num>
       ) : (
-        <Num size={40} numberOfLines={1} style={{ lineHeight: 44 }}>
+        <Num size={32} numberOfLines={1} style={{ lineHeight: 34 }}>
           {value}
         </Num>
       )}
-      <Txt variant="small" tone="ink2" numberOfLines={1} style={{ fontSize: 16, lineHeight: 21 }}>
+      <Txt variant="small" tone="ink2" numberOfLines={1} style={{ fontSize: 13, lineHeight: 18 }}>
         {under}
       </Txt>
     </View>

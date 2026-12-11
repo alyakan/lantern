@@ -560,8 +560,8 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
           </PressScale>
         )}
         {usage && usagePct !== null && onOpenUsage && (
-          <GlassPill testID="usage-pill" label={`Usage: ${tightestText(usage)}`} hint="Opens the usage of every account" onPress={onOpenUsage}>
-            <UsageRing fill={usage.window.used} tone={usage.view.tone} size={26} stroke={4}>
+          <GlassPill testID="usage-pill" padLeft={9} padRight={12} label={`Usage: ${tightestText(usage)}`} hint="Opens the usage of every account" onPress={onOpenUsage}>
+            <UsageRing fill={usage.window.used} tone={usage.view.tone} size={24} stroke={4}>
               <View />
             </UsageRing>
             <Num size={15} color={usageColor}>

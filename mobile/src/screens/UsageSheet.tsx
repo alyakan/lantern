@@ -86,7 +86,7 @@ function ProviderCard({ id, windows, half = false, sub, testID }: { id: string; 
         <Badge id={id} />
         <Txt variant="body" accessibilityRole="header" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", flexShrink: 1 }}>
           {nameOf(id)}
-          {sub ? <Txt variant="body" tone="ink2" style={{ fontSize: 17, lineHeight: 22, fontWeight: "400" }}>{` · ${sub}`}</Txt> : null}
+          {sub ? <Txt variant="body" tone="ink2" style={{ fontSize: 15, lineHeight: 20, fontWeight: "400" }}>{` · ${sub}`}</Txt> : null}
         </Txt>
       </View>
       {order.map((w) => (
@@ -154,7 +154,7 @@ export function UsageSheet({ plan, providers = {}, onClose }: { plan: PlanUsage 
     <Sheet size="large" onClose={onClose}>
       {(close, scroll) => (
         <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 10, paddingBottom: 4 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 16, paddingBottom: 4 }}>
             <View style={{ flex: 1 }}>
               <Txt variant="heading" accessibilityRole="header">
                 Usage
