@@ -1,27 +1,34 @@
-import { useRef, useState } from "react";
-import { useWindowDimensions, View } from "react-native";
+import { useMemo, useRef, useState } from "react";
+import { PanResponder, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Item } from "../sync/reducer";
-import { buzz, FadeSlideIn } from "../ui/motion";
+import { Chevron } from "../ui/Chevron";
+import { Txt } from "../ui/components";
+import { buzz, FadeSlideIn, PressScale } from "../ui/motion";
 import { QuestionAsk } from "../ui/QuestionAsk";
 import { useColors } from "../ui/theme";
 import { questionsOf } from "../view/prompts";
 
 /** How much of the screen's height the question and its options may take before they scroll, so the end of the chat stays in view above them. */
 const LIST_SHARE = 0.5;
+/** How far the grabber is pulled down before the panel is minimized. */
+const PULL_SMALL = 28;
 
 /**
  * Claude's question where the chat's message box was, as the Claude app asks: the box comes back once it is answered (or
- * skipped). The question in the chat itself is only a line pointing down here. `onAnswer` rejects when the answer did not go:
- * the panel then takes presses again.
+ * skipped). The question in the chat itself is only a line pointing down here. Its grabber (a tap, or a pull down) minimizes it
+ * to one line, so the chat above can be read; a tap on that line brings it back with what was picked kept. `onAnswer` rejects
+ * when the answer did not go: the panel then takes presses again.
  */
 export function QuestionDock({ item, onAnswer }: { item: Extract<Item, { kind: "prompt" }>; onAnswer: (allow: boolean, answers: Record<string, string> | null) => Promise<void> }) {
   const insets = useSafeAreaInsets();
   const colors = useColors();
   const { height } = useWindowDimensions();
   const [busy, setBusy] = useState(false);
+  const [small, setSmall] = useState(false);
   // A pick that moves on, and Send pressed meanwhile, answer once.
   const answering = useRef(false);
+  const questions = questionsOf(item.input);
   const go = (allow: boolean, answers: Record<string, string> | null) => {
     if (answering.current) return;
     answering.current = true;
@@ -34,12 +41,54 @@ export function QuestionDock({ item, onAnswer }: { item: Extract<Item, { kind: "
       },
     );
   };
+  // The grabber pulled down far enough minimizes the panel.
+  const pull = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_e, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+        onPanResponderRelease: (_e, g) => {
+          if (g.dy > PULL_SMALL) setSmall(true);
+        },
+      }),
+    [],
+  );
+  const first = questions[0];
+  const what = first ? first.header || first.question : "A question";
   return (
     <FadeSlideIn from={16}>
       {/* As the Question boards draw it: a card of the sheet's grey, rounded as the screen's corners are, just off the screen's edges. */}
       <View testID="question-dock" style={{ paddingHorizontal: 8, paddingTop: 8, paddingBottom: Math.max(8, insets.bottom - 26) }}>
-        <View style={{ borderRadius: 36, paddingHorizontal: 16, paddingTop: 20, paddingBottom: 16, backgroundColor: colors.card, shadowColor: "#000000", shadowOpacity: 0.8, shadowRadius: 20, shadowOffset: { width: 0, height: -12 } }}>
-          <QuestionAsk tone="paper" questions={questionsOf(item.input)} busy={busy} maxListHeight={Math.round(height * LIST_SHARE)} onSend={(answers) => go(true, answers)} onSkip={() => go(false, null)} />
+        <View style={{ borderRadius: small ? 28 : 36, paddingHorizontal: 16, paddingTop: small ? 0 : 6, paddingBottom: small ? 0 : 16, backgroundColor: colors.card, shadowColor: "#000000", shadowOpacity: 0.8, shadowRadius: 20, shadowOffset: { width: 0, height: -12 } }}>
+          {small ? (
+            // Minimized: one line saying what is asked, and a tap to answer it.
+            <PressScale accessibilityRole="button" accessibilityLabel={`${questions.length > 1 ? `Claude is asking ${questions.length} questions` : "Claude is asking"}: ${what}`} accessibilityHint="Shows the question again" onPress={() => setSmall(false)} haptic="select" scaleTo={0.98} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 56 }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.hi }} />
+              <View style={{ flex: 1 }}>
+                <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 16, fontWeight: "600" }}>
+                  {questions.length > 1 ? `Claude is asking · ${questions.length} questions` : "Claude is asking"}
+                </Txt>
+                <Txt variant="body" numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
+                  {what}
+                </Txt>
+              </View>
+              <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: colors.hi }}>
+                Answer
+              </Txt>
+              {/* Pointing up: the question opens back up from here. */}
+              <Chevron open down color={colors.hi} size={8} />
+            </PressScale>
+          ) : (
+            // The grabber: a tap or a pull down minimizes the panel.
+            <View {...pull.panHandlers} style={{ alignItems: "center", marginBottom: 6 }}>
+              <PressScale accessibilityRole="button" accessibilityLabel="Minimize the question" accessibilityHint="It keeps waiting below the chat" onPress={() => setSmall(true)} haptic="light" scaleTo={1} style={{ height: 24, width: 120, alignItems: "center", justifyContent: "center" }}>
+                <View accessibilityElementsHidden style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: colors.shapeStrong }} />
+              </PressScale>
+            </View>
+          )}
+          {/* Kept while minimized (out of sight), so what was picked and typed is still there when it comes back. */}
+          <View style={{ display: small ? "none" : "flex" }}>
+            <QuestionAsk tone="paper" questions={questions} busy={busy} maxListHeight={Math.round(height * LIST_SHARE)} onSend={(answers) => go(true, answers)} onSkip={() => go(false, null)} />
+          </View>
         </View>
       </View>
     </FadeSlideIn>
