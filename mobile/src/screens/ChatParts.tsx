@@ -869,8 +869,15 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
   const dictation = useDictation(text, setText);
   // The pictures attached and not sent stay with the chat (`draftKey`) while the app runs, as its words do.
   const attach = useAttachments(draftKey);
-  // The picker is a screen of its own: it is launched once the sheet that offered it has gone (iOS can't show one over the other).
-  const [choosing, setChoosing] = useState(false);
+  // The picker is a screen of its own: it is launched once the + menu that offered it has faded (iOS can't show one over the other).
+  const picking = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (picking.current) clearTimeout(picking.current);
+  }, []);
+  const pickPhoto = (source: ImageSource) => {
+    if (picking.current) clearTimeout(picking.current);
+    picking.current = setTimeout(() => void attach.add(source), MENU_GONE_MS);
+  };
   // The photo being drawn on.
   const [marking, setMarking] = useState<PickedImage | null>(null);
   // Long pastes held above the box, and the one open to read.
@@ -878,14 +885,6 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
   const [readingPaste, setReadingPaste] = useState<string | null>(null);
   // The Add code sheet, open on its Paste tab or on picking lines from a file.
   const [addingCode, setAddingCode] = useState<"paste" | "file" | null>(null);
-  const chosen = useRef<ImageSource | null>(null);
-  useEffect(() => {
-    if (choosing || !chosen.current) return;
-    const source = chosen.current;
-    chosen.current = null;
-    const t = setTimeout(() => void attach.add(source), 350);
-    return () => clearTimeout(t);
-  }, [choosing, attach.add]);
   // A "!" that begins the box (typed, or a quote) makes it a terminal, and the microphone has no place in one; nor does
   // a box that can't be used (the Mac went away): its button is gone, so nothing could stop it.
   useEffect(() => {
@@ -926,13 +925,21 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
   const searching = useSearchOpening(search, () => input.current?.focus());
   const noMatch = !!search && search.query.trim().length >= 2 && search.count === 0;
   // What the + offers besides photos: the chat's search and its tools, as one menu (there is no row of tools to open).
+  // What is added to the message is a tile across the menu's top (Camera, Photos, Code); what is done in the chat is a row under
+  // them, each tool with its own mark. A photo comes straight from the camera or the library: there is no sheet asking which.
+  const photoOff = attach.busy || attach.full;
   const menu: AddItem[] = [
-    ...(canAttach ? [{ label: "Photo", icon: "photo" as const, disabled: attach.busy || attach.full, onPress: () => setChoosing(true) }] : []),
+    ...(canAttach
+      ? [
+          { label: "Camera", icon: "camera" as const, tile: true, disabled: photoOff, onPress: () => pickPhoto("camera") },
+          { label: "Photos", icon: "photo" as const, tile: true, disabled: photoOff, onPress: () => pickPhoto("library") },
+        ]
+      : []),
     // Saffron & Ink's "Add code": code on its own card above the box, sent as a fenced block.
-    { label: "Code", icon: "code" as const, fresh: true, onPress: () => setAddingCode("paste") },
+    { label: "Code", icon: "code" as const, tile: true, fresh: true, onPress: () => setAddingCode("paste") },
     ...(files ? [{ label: "A file", icon: "file" as const, onPress: () => setAddingCode("file") }] : []),
     ...(search ? [{ label: "Search this chat", icon: "search" as const, onPress: searching.open }] : []),
-    ...(tools ?? []).map((t) => ({ label: t.label, icon: "tool" as const, disabled: t.disabled, onPress: t.onPress })),
+    ...(tools ?? []).map((t) => ({ label: t.label, icon: "tool" as const, tool: t.icon, disabled: t.disabled, onPress: t.onPress })),
   ];
   const problem = dictation.problem ?? attach.problem;
   // Sends what is typed (and the pictures attached), and empties the box.
@@ -951,7 +958,7 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
   // On an iPad's keyboard, Return sends (queued while Claude works, as Send does then) and Shift+Return is the new line.
   // Not while a sheet is over the box (the box may still have the keyboard behind it), and a half-typed "/command" is completed to
   // the first match rather than sent.
-  useReturnToSend(typing && !choosing && !marking && !addingCode && readingPaste === null, () => {
+  useReturnToSend(typing && !marking && !addingCode && readingPaste === null, () => {
     const first = matches[0];
     if (first && text.trim() !== `/${first.name}`) {
       setText(`/${first.name} `);
@@ -1133,14 +1140,6 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
       {readingPaste !== null && <PastedSheet text={readingPaste} onClose={() => setReadingPaste(null)} />}
       {addingCode && <AddCodeSheet start={addingCode} files={files} onAdd={(block) => setPasted((p) => [...p, { id: `c${Date.now()}${p.length}`, text: block }])} onClose={() => setAddingCode(null)} />}
       {marking &&<MarkupSheet image={marking} onDone={(marked) => attach.replace(marking.id, marked)} onClose={() => setMarking(null)} />}
-      {choosing && (
-        <AttachSheet
-          onClose={() => setChoosing(false)}
-          onPick={(source) => {
-            chosen.current = source;
-          }}
-        />
-      )}
       </>
       </View>
       </View>
@@ -1268,6 +1267,9 @@ export function MicButton({ listening, ready, onPress, disc = false, size = barB
   );
 }
 
+/** How long a photo's picker waits for the + menu to fade before it opens (iOS shows one or the other, not both). */
+export const MENU_GONE_MS = 350;
+
 /** How long the + waits for the keyboard to go before it opens its menu anyway. */
 export const KEYBOARD_OUT_MS = 450;
 
@@ -1362,38 +1364,6 @@ const THUMB = 60;
 const SENT_W = 96;
 /** A photo you sent, as tall as the Claude app shows it: portrait, over the words. */
 const SENT_H = 128;
-
-/** Where to get the pictures from. Choosing closes the sheet; the Composer then opens the picker (see its `choosing`). */
-function AttachSheet({ onClose, onPick }: { onClose: () => void; onPick: (source: ImageSource) => void }) {
-  const colors = useColors();
-  const insets = useSafeAreaInsets();
-  return (
-    <Sheet onClose={onClose}>
-      {(close) => (
-        <View style={{ padding: space.lg, paddingBottom: insets.bottom + space.lg, gap: 10 }}>
-          <Txt variant="heading">Add photos</Txt>
-          <Txt variant="small" tone="ink2">
-            They go to Claude with your message, up to {MAX_IMAGES}.
-          </Txt>
-          <Button
-            label="Photo library"
-            onPress={() => {
-              onPick("library");
-              close();
-            }}
-          />
-          <Button
-            label="Take a photo"
-            onPress={() => {
-              onPick("camera");
-              close();
-            }}
-          />
-        </View>
-      )}
-    </Sheet>
-  );
-}
 
 /** A file's diff, as a sheet: pick one of the files an edit chip stands for, and read its lines. */
 export function DiffSheet({ files, load, onClose }: { files: string[]; load: (path: string) => Promise<string>; onClose: () => void }) {
