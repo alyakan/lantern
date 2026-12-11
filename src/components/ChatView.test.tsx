@@ -109,9 +109,9 @@ describe("ChatView", () => {
     it("isn't denied by the Escape that closes its Always allow… menu, or one pressed in another pane's editor", () => {
       const onDecide = vi.fn();
       render(<ChatView front state={running} onDecide={onDecide} onOpenFile={() => {}} />);
-      fireEvent.click(screen.getByRole("button", { name: "Always allow…" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
       fireEvent.keyDown(document.body, { key: "Escape" });
-      expect(screen.queryByRole("button", { name: "Always allow…", expanded: true })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Always allow/, expanded: true })).toBeNull();
       expect(onDecide).not.toHaveBeenCalled();
       const editor = document.createElement("div");
       editor.className = "monaco-editor";

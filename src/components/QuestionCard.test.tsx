@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { DockedQuestion, LEAVE_MS, PICK_BEAT_MS, QuestionCard } from "./QuestionCard";
+import { DockedPrompt, LEAVE_MS, PICK_BEAT_MS, QuestionCard } from "./QuestionCard";
 import { PermissionCard } from "./PermissionCard";
 import { readQuestions, withAnswers } from "../lib/questions";
 
@@ -124,9 +124,9 @@ describe("QuestionCard", () => {
 
   it("in the chat's stream, is only a line pointing to where it waits while it is docked", () => {
     render(
-      <DockedQuestion.Provider value="q1">
+      <DockedPrompt.Provider value="q1">
         <PermissionCard item={item()} onDecide={() => {}} />
-      </DockedQuestion.Provider>,
+      </DockedPrompt.Provider>,
     );
     expect(screen.getByRole("note")).toHaveTextContent("Claude is asking 2 questions below");
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();

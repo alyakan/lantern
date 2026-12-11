@@ -19,10 +19,10 @@ export const PICK_BEAT_MS = 450;
 export const LEAVE_MS = 200;
 
 /**
- * The question the chat shows where its message box was (see App): the same question in the chat's stream is only a line
- * pointing down to it, so it is answered in one place.
+ * The question or approval the chat shows where its message box was (see App, and `docksInPlaceOfBox`): the same request in
+ * the chat's stream is only a line pointing down to it, so it is answered in one place.
  */
-export const DockedQuestion = createContext<string | null>(null);
+export const DockedPrompt = createContext<string | null>(null);
 
 const NONE: Answer = { picked: [], other: "" };
 const hasAnswer = (a: Answer | undefined) => answerText(a) !== "";
@@ -61,7 +61,7 @@ function useGlideHeight() {
 
 export function QuestionCard({ item, onDecide, docked = false }: { item: PermissionItem; onDecide: Decide; docked?: boolean }) {
   const questions = readQuestions(item.input);
-  const dockedHere = useContext(DockedQuestion);
+  const dockedHere = useContext(DockedPrompt);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [step, setStep] = useState(0);
   // The furthest question reached: the arrows go back and forth up to it.

@@ -1,10 +1,116 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { PermissionCard } from "./PermissionCard";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { ALLOW_FOCUS_MS, docksInPlaceOfBox, KEYS_QUIET_MS, PermissionCard } from "./PermissionCard";
+import { DockedPrompt } from "./QuestionCard";
 
 const item = { type: "permission" as const, id: "perm-1", toolName: "Bash", input: { command: "npm test" }, decision: null };
 
 describe("PermissionCard", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("says what Claude wants, with the command and Claude's own line on what it does", () => {
+    render(<PermissionCard item={{ ...item, input: { command: "git push -u origin fix", description: "Pushes the branch" } }} onDecide={() => {}} />);
+    expect(screen.getByText("Claude wants to run")).toBeInTheDocument();
+    expect(screen.getByText("git push -u origin fix")).toBeInTheDocument();
+    expect(screen.getByText("Pushes the branch")).toBeInTheDocument();
+    // A command that isn't vetted as a prefix can still be allowed exactly: the menu keeps its plain name.
+    expect(screen.getByRole("button", { name: "Always allow" })).toBeInTheDocument();
+  });
+
+  it("names its menu of rules after the one most would pick", () => {
+    render(<PermissionCard item={{ ...item, input: { command: "git diff --stat" } }} onDecide={() => {}} />);
+    expect(screen.getByRole("button", { name: "Always allow git diff" })).toBeInTheDocument();
+  });
+
+  it("names another tool it wants to use", () => {
+    render(<PermissionCard item={{ ...item, toolName: "WebFetch", input: { url: "https://example.com" } }} onDecide={() => {}} />);
+    expect(screen.getByText("Claude wants to use WebFetch")).toBeInTheDocument();
+  });
+
+  it("Reply instead denies with your words, so Claude reads what to do instead", () => {
+    const onDecide = vi.fn();
+    render(<PermissionCard item={item} onDecide={onDecide} />);
+    fireEvent.click(screen.getByRole("button", { name: "Reply instead" }));
+    const box = screen.getByRole("textbox", { name: "Your reply" });
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.change(box, { target: { value: "  Run only the retry tests  " } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onDecide).toHaveBeenCalledWith("perm-1", false, "Run only the retry tests");
+  });
+
+  it("Escape in the reply goes back to the buttons without denying", () => {
+    const onDecide = vi.fn();
+    render(<PermissionCard item={item} onDecide={onDecide} />);
+    fireEvent.click(screen.getByRole("button", { name: "Reply instead" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Your reply" }), { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Allow" })).toBeInTheDocument();
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  describe("docked where the message box is", () => {
+    it("is only a line in the stream while it waits below", () => {
+      render(
+        <DockedPrompt.Provider value="perm-1">
+          <PermissionCard item={item} onDecide={() => {}} />
+        </DockedPrompt.Provider>,
+      );
+      expect(screen.getByRole("note")).toHaveTextContent("Claude wants to run below");
+      expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+    });
+
+    it("is the whole card in the dock, with its keys shown, and Allow takes the focus a beat after it comes in", () => {
+      vi.useFakeTimers();
+      const { container } = render(
+        <DockedPrompt.Provider value="perm-1">
+          <PermissionCard docked item={item} onDecide={() => {}} />
+        </DockedPrompt.Provider>,
+      );
+      expect(container.querySelector(".permission-dock")).not.toBeNull();
+      const allow = screen.getByRole("button", { name: "Allow" });
+      expect(allow).toHaveTextContent("Allow⏎");
+      expect(screen.getByRole("button", { name: "Deny" })).toHaveTextContent("Denyesc");
+      expect(allow).not.toHaveFocus();
+      // The keys the earlier tests pressed count as recent, so this waits out the quiet time too.
+      act(() => vi.advanceTimersByTime(KEYS_QUIET_MS));
+      expect(allow).toHaveFocus();
+    });
+
+    it("keeps Allow from the focus while keys are still being pressed, so typing that was going on can't run the command", () => {
+      vi.useFakeTimers();
+      render(<PermissionCard docked item={item} onDecide={() => {}} />);
+      const allow = screen.getByRole("button", { name: "Allow" });
+      // Still typing, as the dock came in where the message box was.
+      act(() => vi.advanceTimersByTime(ALLOW_FOCUS_MS - 100));
+      fireEvent.keyDown(document.body, { key: "a" });
+      act(() => vi.advanceTimersByTime(KEYS_QUIET_MS - 1));
+      expect(allow).not.toHaveFocus();
+      fireEvent.keyDown(document.body, { key: "Enter" });
+      act(() => vi.advanceTimersByTime(KEYS_QUIET_MS - 1));
+      expect(allow).not.toHaveFocus();
+      act(() => vi.advanceTimersByTime(1));
+      expect(allow).toHaveFocus();
+    });
+
+    it("leaves the focus where it is when something else has it", () => {
+      vi.useFakeTimers();
+      const field = document.createElement("input");
+      document.body.append(field);
+      field.focus();
+      render(<PermissionCard docked item={item} onDecide={() => {}} />);
+      act(() => vi.advanceTimersByTime(KEYS_QUIET_MS));
+      expect(field).toHaveFocus();
+      field.remove();
+    });
+
+    it("docks Claude's questions and tool asks; a plan, a named approval and another agent's request stay in the stream", () => {
+      expect(docksInPlaceOfBox(item)).toBe(true);
+      expect(docksInPlaceOfBox({ ...item, toolName: "AskUserQuestion" })).toBe(true);
+      expect(docksInPlaceOfBox({ ...item, decision: "allowed" })).toBe(false);
+      for (const toolName of ["ExitPlanMode", "Reproduce", "Approval"]) expect(docksInPlaceOfBox({ ...item, toolName })).toBe(false);
+      expect(docksInPlaceOfBox({ ...item, provider: "codex" })).toBe(false);
+    });
+  });
+
   it("shows the command and reports Allow", () => {
     const onDecide = vi.fn();
     render(<PermissionCard item={item} onDecide={onDecide} />);
@@ -36,7 +142,7 @@ describe("PermissionCard", () => {
     const onDecide = vi.fn();
     render(<PermissionCard item={item} onDecide={onDecide} />);
     expect(screen.queryByText("This chat")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Always allow…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
     expect(screen.getByText("This chat")).toBeInTheDocument();
     expect(screen.getByText("This folder")).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("group", { name: "This folder" })).getByRole("button", { name: "Bash: npm test …" }));
@@ -46,17 +152,17 @@ describe("PermissionCard", () => {
   it("offers the exact command in the chat", () => {
     const onDecide = vi.fn();
     render(<PermissionCard item={item} onDecide={onDecide} />);
-    fireEvent.click(screen.getByRole("button", { name: "Always allow…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
     fireEvent.click(within(screen.getByRole("group", { name: "This chat" })).getByRole("button", { name: "Bash: npm test" }));
     expect(onDecide).toHaveBeenCalledWith("perm-1", true, undefined, undefined, { scope: "chat", tool: "Bash", kind: "exact", text: "npm test" });
   });
 
   it("has no Always allow… for a command with shell operators, and none for a program that runs anything", () => {
     const { unmount } = render(<PermissionCard item={{ ...item, input: { command: "npm test; rm -rf ~" } }} onDecide={() => {}} />);
-    expect(screen.queryByRole("button", { name: "Always allow…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Always allow/ })).toBeNull();
     unmount();
     render(<PermissionCard item={{ ...item, input: { command: "python x.py" } }} onDecide={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Always allow…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
     // Offered in both scopes, as the exact command only.
     expect(screen.getAllByRole("button", { name: "Bash: python x.py" })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Bash: python …" })).toBeNull();
@@ -65,7 +171,7 @@ describe("PermissionCard", () => {
   it("offers no Always allow… for a file in git or config folders: that one asks each time", () => {
     render(<PermissionCard item={{ ...item, toolName: "Write", input: { file_path: "/p/.git/config", content: "x" } }} onDecide={() => {}} />);
     expect(screen.getByRole("button", { name: "Allow" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Always allow…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Always allow/ })).toBeNull();
   });
 
   it("says which rule answered a request, with no buttons to answer it", () => {
@@ -111,9 +217,9 @@ describe("PermissionCard", () => {
 
     it("never offers Always allow…: a rule would be Claude's", () => {
       render(<PermissionCard item={codex} onDecide={() => {}} />);
-      expect(screen.queryByRole("button", { name: "Always allow…" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Always allow/ })).toBeNull();
       render(<PermissionCard item={{ ...codex, id: "p2", toolName: "Permissions", input: { permissions: "Use the network", cwd: "/p" } }} onDecide={() => {}} />);
-      expect(screen.queryByRole("button", { name: "Always allow…" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Always allow/ })).toBeNull();
     });
 
     it("is chosen by the chat's provider: a Claude request claiming to be Codex's is a plain card with no invented folder", () => {

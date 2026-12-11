@@ -59,7 +59,7 @@ Every tool call is a card, folded into a one-line summary ("Read 2 files, search
 
 ![A finished turn: tool calls, the files changed as an inline diff, and the same file in the Changes tab](images/chat-cards.png)
 
-When Claude wants to do something Permissions don't allow, a permission card appears in the chat with **Allow**, **Always allow…** (for this command, folder or chat) and **Deny**.
+When Claude wants to do something Permissions don't allow, a permission card takes the message box's place, as Claude's questions do: it says what Claude wants to run, shows the command and Claude's own line on what it does, and offers **Allow** (Enter), **Always allow** (for this command, folder or chat; named after the rule most would pick, like "Always allow git diff"), **Reply instead** (denies with your words, so Claude reads what to do instead) and **Deny** (Esc). The chat shows a line pointing down to it, and the message box comes back once it is answered. A plan, a reproduction, a named approval and another agent's request stay in the chat as cards.
 
 ![A permission card asking to run npm test](images/chat-permission.png)
 

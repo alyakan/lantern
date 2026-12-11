@@ -53,6 +53,28 @@ describe("the sidebar (Saffron & Ink)", () => {
   });
 });
 
+describe("the chat and panes (Saffron & Ink)", () => {
+  // The last rule for a selector wins, as in the browser.
+  const last = (sel: string) => css.split("\n").filter((l) => l.startsWith(`${sel} {`)).pop() ?? "";
+
+  it("sets Claude's words in the system sans, at 15", () => {
+    expect(css).toMatch(/--reply-font: var\(--ui\);/);
+    expect(css).not.toMatch(/New York/);
+    expect(last(".msg.assistant")).toMatch(/font-size: calc\(15px \* var\(--font-scale\)\)/);
+  });
+
+  it("puts the chat and the pane on the ground, split by a hairline, not as cards", () => {
+    expect(last(".chat-pane")).toMatch(/box-shadow: none; background: var\(--bg\)/);
+    expect(last(".review")).toMatch(/box-shadow: none; border-left: 1px solid var\(--line\)/);
+  });
+
+  it("lights the pane's open tab, and rings a docked approval in saffron", () => {
+    expect(last(".pane-tabs-track button.active, .pane-tabs-track button.active:hover")).toMatch(/background: var\(--accent-soft\); color: var\(--lit-ink\)/);
+    expect(last(".permission.permission-dock")).toMatch(/box-shadow: 0 0 0 1px var\(--accent\), 0 0 0 5px var\(--accent-soft\)/);
+    expect(last(".permission-eyebrow")).toMatch(/color: var\(--accent-ink\)/);
+  });
+});
+
 describe("the message boxes", () => {
   it("gives the lists in what you sent in Step by step the answers' room, not the browser's 40px", () => {
     expect(css.match(/\.user-note-body ul, \.user-note-body ol \{([^}]*)\}/)?.[1] ?? "").toMatch(/padding-left:\s*20px/);

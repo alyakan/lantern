@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useDismiss } from "../lib/useDismiss";
 import { Md } from "./Md";
 import type { ChatItem } from "../store";
-import { QuestionCard } from "./QuestionCard";
+import { DockedPrompt, QuestionCard } from "./QuestionCard";
 import { QUESTION_TOOL } from "../lib/questions";
-import { describeRule, newRule, RULE_SCOPES, ruleChoices } from "../lib/permissionRules";
+import { BASH_KEYS, describeRule, newRule, RULE_SCOPES, ruleChoices } from "../lib/permissionRules";
 import { providerName } from "../lib/provider";
 import type { NewRule } from "../types";
 
@@ -17,27 +17,98 @@ export const REPRODUCE_TOOL = "Reproduce";
 /** Claude's request for approval of one named action (from Lantern's own MCP tool, request_approval). */
 export const APPROVAL_TOOL = "Approval";
 
+/** How long a docked approval waits after it comes in before Allow takes the focus (so Enter allows). */
+export const ALLOW_FOCUS_MS = 400;
+/**
+ * And how long the keyboard must have been still: the dock replaces the message box, so words still being typed there (an
+ * Enter, a space) would otherwise land on Allow and run the command.
+ */
+export const KEYS_QUIET_MS = 1500;
+
+// When a key was last pressed anywhere in the window.
+let lastKeyAt = Number.NEGATIVE_INFINITY;
+if (typeof window !== "undefined") window.addEventListener("keydown", () => (lastKeyAt = Date.now()), true);
+
 /** `remember`: an "Always allow…" choice, saved as a rule before the request is answered. */
 type Decide = (id: string, allow: boolean, note?: string, answered?: Record<string, unknown>, remember?: NewRule) => void;
 
-export function PermissionCard({ item, onDecide }: { item: PermissionItem; onDecide: Decide }) {
+/**
+ * A request that waits where the chat's message box is while it is unanswered (see App): Claude's question, and Claude's ask
+ * to use a tool. A plan, a reproduction, a named approval and another agent's request stay in the stream: they carry more
+ * than fits there.
+ */
+export function docksInPlaceOfBox(item: PermissionItem): boolean {
+  if (item.decision !== null) return false;
+  if (item.toolName === QUESTION_TOOL) return true;
+  if (item.provider && item.provider !== "claude") return false;
+  return ![PLAN_TOOL, REPRODUCE_TOOL, APPROVAL_TOOL].includes(item.toolName);
+}
+
+export function PermissionCard({ item, onDecide, docked = false }: { item: PermissionItem; onDecide: Decide; docked?: boolean }) {
   // A question is the same card whichever agent asks it (Antigravity's come as a form, which Lantern turns into this). It
   // allows nothing: its answers go back as words.
-  if (item.toolName === QUESTION_TOOL) return <QuestionCard item={item} onDecide={onDecide} />;
+  if (item.toolName === QUESTION_TOOL) return <QuestionCard item={item} onDecide={onDecide} docked={docked} />;
   // Its own kind of card for a chat on another agent than Claude Code, chosen by which agent the chat runs, not by the request.
   if (item.provider && item.provider !== "claude") return <ProviderCard item={item} onDecide={onDecide} />;
   if (item.toolName === PLAN_TOOL) return <PlanCard item={item} onDecide={onDecide} />;
   if (item.toolName === REPRODUCE_TOOL) return <ReproduceCard item={item} onDecide={onDecide} />;
   if (item.toolName === APPROVAL_TOOL) return <ApprovalCard item={item} onDecide={onDecide} />;
-  return <ToolCard item={item} onDecide={onDecide} />;
+  return <ToolCard item={item} onDecide={onDecide} docked={docked} />;
 }
 
-// Any other tool: Allow or Deny, and Always allow… for a rule that covers this kind of call from now on.
-function ToolCard({ item, onDecide }: { item: PermissionItem; onDecide: Decide }) {
+/** A small chevron pointing down, drawn to sit beside a button's words. */
+function Chevron() {
+  return (
+    <svg className="chevron-down" width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
+      <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** What the card says Claude wants: to run a command, or to use another tool by name. */
+const wants = (tool: string) => (tool === "Bash" ? "run" : `use ${tool}`);
+
+/**
+ * Always allow's button (it opens the menu of rules), named after the rule most would pick: a command's first two words
+ * ("Always allow git push"), else plain "Always allow".
+ */
+function alwaysLabel(choices: ReturnType<typeof ruleChoices>) {
+  const two = choices.find((r) => r.kind === "prefix" && r.text.includes(" "));
+  return two && two.kind === "prefix" ? `Always allow ${two.text}` : "Always allow";
+}
+
+// Any other tool: Allow or Deny, Always allow… for a rule that covers this kind of call from now on, and Reply instead, which
+// denies with your words as the reason, so Claude reads what to do instead.
+//
+// `docked`: shown where the message box is. Allow takes the focus a beat after it comes in, once the keyboard has been still
+// (and unless the focus is somewhere), so Enter allows; Escape denies (ChatView).
+function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; onDecide: Decide; docked?: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false);
   // Escape or a press elsewhere closes Always allow… (and that Escape doesn't also deny the card).
   const menu = useRef<HTMLDivElement>(null);
   useDismiss(menuOpen, menu, () => setMenuOpen(false));
+  const dockedHere = useContext(DockedPrompt);
+  const [replying, setReplying] = useState(false);
+  const [reply, setReply] = useState("");
+  const allowButton = useRef<HTMLButtonElement>(null);
+  const pending = item.decision === null;
+  useEffect(() => {
+    if (!docked || !pending) return;
+    // After the card has risen in, and only once the keyboard has been still: a key pressed while it appeared, or typing that
+    // was going on in the message box it replaced, never answers it. Until then Allow is a click (or Tab, then Enter) away.
+    let t: ReturnType<typeof setTimeout>;
+    const tryFocus = () => {
+      const wait = lastKeyAt + KEYS_QUIET_MS - Date.now();
+      if (wait > 0) {
+        t = setTimeout(tryFocus, wait);
+        return;
+      }
+      const focus = document.activeElement;
+      if (!focus || focus === document.body) allowButton.current?.focus({ preventScroll: true });
+    };
+    t = setTimeout(tryFocus, ALLOW_FOCUS_MS);
+    return () => clearTimeout(t);
+  }, [docked, pending]);
   const detail = describeInput(item.input);
   if (item.decision !== null && item.autoRule) {
     return (
@@ -72,26 +143,79 @@ function ToolCard({ item, onDecide }: { item: PermissionItem; onDecide: Decide }
       </div>
     );
   }
+  // In the stream while the same request waits where the message box is: a line pointing to it.
+  if (!docked && dockedHere === item.id) {
+    return (
+      <div className="question-pointer" role="note">
+        Claude wants to {wants(item.toolName)} below
+      </div>
+    );
+  }
   const choices = ruleChoices(item.toolName, item.input);
+  const input = item.input && typeof item.input === "object" ? (item.input as Record<string, unknown>) : {};
+  // A command's own line on what it does, as Claude wrote it: only on a request shaped as Bash's own (one carrying other fields
+  // poses as something else, and shows nothing more than its command).
+  const bashShaped = item.toolName === "Bash" && Object.keys(input).every((k) => BASH_KEYS.includes(k));
+  const what = bashShaped ? field(input, "description") : "";
+  const sendReply = () => {
+    const words = reply.trim();
+    if (words) onDecide(item.id, false, words);
+  };
   return (
-    <div className="permission">
-      <div className="permission-title">
-        Allow <strong>{item.toolName}</strong>?
+    <div className={`permission tool-ask${item.toolName === "Bash" ? " bash" : ""}${docked ? " permission-dock" : ""}`}>
+      <div className="permission-head">
+        <span className="permission-eyebrow">Claude wants to {wants(item.toolName)}</span>
+        {item.toolName === "Bash" && <span className="permission-meta">Bash</span>}
       </div>
       <pre className="permission-detail">{detail}</pre>
-      <div className="permission-actions">
-        <button className="primary" onClick={() => onDecide(item.id, true)}>
-          Allow
-        </button>
-        {choices.length > 0 && (
-          <button aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
-            Always allow…
+      {what && <div className="permission-what">{what}</div>}
+      {replying ? (
+        <div className="permission-reply">
+          <textarea
+            autoFocus
+            rows={2}
+            aria-label="Your reply"
+            placeholder="Say what Claude should do instead"
+            value={reply}
+            onChange={(e) => setReply(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                sendReply();
+              } else if (e.key === "Escape") {
+                // Back to the buttons, not a Deny.
+                e.preventDefault();
+                setReplying(false);
+              }
+            }}
+          />
+          <div className="permission-actions">
+            <button className="primary" disabled={!reply.trim()} onClick={sendReply}>
+              Send
+            </button>
+            <button onClick={() => setReplying(false)}>Back</button>
+          </div>
+        </div>
+      ) : (
+        <div className="permission-actions">
+          <button className="primary" ref={allowButton} onClick={() => onDecide(item.id, true)}>
+            Allow{docked && <kbd aria-hidden="true">⏎</kbd>}
           </button>
-        )}
-        <button title="Deny (Esc)" onClick={() => onDecide(item.id, false)}>
-          Deny
-        </button>
-      </div>
+          {choices.length > 0 && (
+            <button className="permission-always" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+              {alwaysLabel(choices)}
+              <Chevron />
+            </button>
+          )}
+          <span className="permission-gap" />
+          <button className="permission-quiet permission-plain" onClick={() => setReplying(true)}>
+            Reply instead
+          </button>
+          <button className="permission-quiet" title="Deny (Esc)" onClick={() => onDecide(item.id, false)}>
+            Deny{docked && <kbd aria-hidden="true">esc</kbd>}
+          </button>
+        </div>
+      )}
       {menuOpen && (
         <div className="always-menu" ref={menu}>
           {RULE_SCOPES.map(([scope, heading]) => (

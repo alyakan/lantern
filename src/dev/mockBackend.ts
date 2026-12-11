@@ -1012,7 +1012,7 @@ async function playTurn(slot: string) {
       },
     });
   }
-  await send({ kind: "permission_requested", request_id: "perm-1", tool_name: "Bash", input: { command: "npm test -- retry" } });
+  await send({ kind: "permission_requested", request_id: "perm-1", tool_name: "Bash", input: { command: "npm test -- retry", description: "Runs the retry tests once, to see the new backoff pass." } });
   const allowed = await new Promise<boolean>((resolve) => (pendingPermission[slot] = resolve));
   if (allowed) {
     await send({ kind: "tool_started", parent: null, tool_use_id: "t5", name: "Bash", summary: "npm test -- retry" });
@@ -1208,7 +1208,7 @@ function autoplay(allow: boolean, openOnly: boolean, history = false) {
     box.dispatchEvent(new Event("input", { bubbles: true }));
     await sleep(50);
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    if (allow) (await until(() => [...document.querySelectorAll("button")].find((b) => b.textContent === "Allow"))).click();
+    if (allow) (await until(() => [...document.querySelectorAll("button")].find((b) => /^Allow⏎?$/.test(b.textContent ?? "")))).click();
   })();
 }
 

@@ -229,12 +229,12 @@ export function ChatView({ state, resend, restore, loadEarlier, front = false, .
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || !denyNow.current) return;
-      // Only from the chat itself, its empty box, or nowhere in particular (the page): never from another pane's editor, a
-      // field with words in it, or anything open over the chat.
+      // Only from the chat itself (with the request docked where its box is), its empty box, or nowhere in particular (the
+      // page): never from another pane's editor, a field with words in it, or anything open over the chat.
       const t = e.target instanceof HTMLElement ? e.target : null;
       const page = !t || t === document.body;
       const emptyBox = t?.tagName === "TEXTAREA" && !!t.closest(".composer") && (t as HTMLTextAreaElement).value === "";
-      const inChat = !!t && !!wrap.current?.contains(t) && !t.isContentEditable && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+      const inChat = !!t && (!!wrap.current?.contains(t) || !!t.closest(".permission-dock")) && !t.isContentEditable && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
       if (!(page || emptyBox || inChat)) return;
       if (document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], [role="menu"]')) return;
       e.preventDefault();
