@@ -284,6 +284,10 @@ export function SettingsView({ open, onClose, preset, providers, updates, genera
             )}
           </nav>
           <article className="mode-guide-page settings-page">
+            {/* Top right of the page, beside the page's own action (New preset), as the board has it. */}
+            <button className="settings-close" onClick={onClose}>
+              Close
+            </button>
             {tab === "general" && general ? (
               <GeneralPage {...general} />
             ) : tab === "appearance" && general ? (
@@ -320,9 +324,6 @@ export function SettingsView({ open, onClose, preset, providers, updates, genera
             ) : (
               <McpPage {...page} />
             )}
-            <div className="mode-guide-actions">
-              <button onClick={onClose}>Close</button>
-            </div>
           </article>
         </div>
       )}

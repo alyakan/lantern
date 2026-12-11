@@ -3836,11 +3836,11 @@ textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
   Saffron & Ink's shared looks, last so they hold over the older per-part rules: a switch is green when on, a picked
   choice is lit, and chrome that floats over the page (menus, the toast, the side chat) is glass.
 */
-input[type="checkbox"][role="switch"]:not(.dash-switch) { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 32px; height: 19px; margin: 0; border-radius: var(--radius-pill); background: var(--fill-tertiary); transition: background-color var(--dur-1) var(--ease-out); }
-input[type="checkbox"][role="switch"]:not(.dash-switch)::after { content: ""; position: absolute; left: 2px; top: 2px; width: 15px; height: 15px; border-radius: 50%; background: var(--on-color); box-shadow: var(--thumb-lift); transition: transform var(--dur-1) var(--ease-out); }
-input[type="checkbox"][role="switch"]:not(.dash-switch):checked { background: var(--add); }
-input[type="checkbox"][role="switch"]:not(.dash-switch):checked::after { transform: translateX(13px); }
-input[type="checkbox"][role="switch"]:not(.dash-switch):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+input[type="checkbox"][role="switch"]:not(.dash-switch), .settings-page input[type="checkbox"]:not(.dash-switch) { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 32px; height: 19px; margin: 0; border-radius: var(--radius-pill); background: var(--fill-tertiary); transition: background-color var(--dur-1) var(--ease-out); }
+input[type="checkbox"][role="switch"]:not(.dash-switch)::after, .settings-page input[type="checkbox"]:not(.dash-switch)::after { content: ""; position: absolute; left: 2px; top: 2px; width: 15px; height: 15px; border-radius: 50%; background: var(--on-color); box-shadow: var(--thumb-lift); transition: transform var(--dur-1) var(--ease-out); }
+input[type="checkbox"][role="switch"]:not(.dash-switch):checked, .settings-page input[type="checkbox"]:not(.dash-switch):checked { background: var(--add); }
+input[type="checkbox"][role="switch"]:not(.dash-switch):checked::after, .settings-page input[type="checkbox"]:not(.dash-switch):checked::after { transform: translateX(13px); }
+input[type="checkbox"][role="switch"]:not(.dash-switch):focus-visible, .settings-page input[type="checkbox"]:not(.dash-switch):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .general-choice { position: relative; padding: 5px 12px; border: 1.5px solid transparent; border-radius: var(--radius-pill); background: var(--field); }
 .general-choice input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
 .general-choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--lit-ink); font-weight: 700; }
@@ -3904,3 +3904,77 @@ button.permission-quiet { color: var(--text-2); }
 .pane-tabs-track button.active, .pane-tabs-track button.active:hover { background: var(--accent-soft); color: var(--lit-ink); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--accent); }
 /* Claude's question docked where the message box was: the same surface and corners as a docked approval, without its ring. */
 .question-card.question-dock { border-color: var(--line); border-radius: var(--radius-dock); background: var(--field); box-shadow: var(--glass-shadow); }
+/*
+  Saffron & Ink: Settings and the sheets. A sheet sits on the ground with a glass edge; Settings' pages list has no icons and
+  lights the page you're on; each section is a surface card of rows split by hairlines, a switch or a pill select at the row's
+  end; Close is at the top right of the page.
+*/
+.mode-guide { border: none; border-radius: var(--radius-dock); background: var(--bg); box-shadow: 0 0 0 1px var(--glass-line), var(--shadow); }
+.mode-guide-nav { gap: 16px; padding: 18px 12px; background: var(--bg); border-right: 1px solid var(--line); }
+.mode-guide-group-title { padding: 0 10px 6px; font-size: calc(11px * var(--font-scale)); letter-spacing: 0.06em; color: var(--muted-text); }
+.mode-guide.settings .mode-guide-tab { min-height: 30px; padding: 5px 10px; border: 1.5px solid transparent; font-size: calc(13.5px * var(--font-scale)); color: var(--text); }
+.mode-guide.settings .mode-guide-tab .mode-icon { display: none; }
+.mode-guide.settings .mode-guide-tab.active, .mode-guide.settings .mode-guide-tab.active:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); color: var(--lit-ink); font-weight: 700; }
+.settings-search { height: 32px; padding: 0 12px 0 32px; border: none; border-radius: var(--radius-pill); background: var(--fill-tertiary) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Ccircle cx='6' cy='6' r='4.3' fill='none' stroke='%238e8e93' stroke-width='1.5'/%3E%3Cpath d='m9.3 9.3 3.2 3.2' stroke='%238e8e93' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 12px center / 14px 14px; font-size: calc(13px * var(--font-scale)); }
+.settings-search:focus { border: none; background-color: var(--fill-hover); box-shadow: 0 0 0 3px var(--accent-soft); }
+.mode-guide-page.settings-page { position: relative; padding: 24px 28px 28px; gap: 0; }
+.settings-close { position: absolute; top: 24px; right: 28px; z-index: 1; height: 32px; padding: 0 16px; }
+.settings-page .settings-head { padding-right: 84px; margin-bottom: 6px; }
+.settings-page .settings-head > button { margin-top: 0; height: 32px; padding: 0 16px; }
+.settings-page .mode-guide-title { margin: 0 0 6px; font-size: calc(24px * var(--font-scale)); font-weight: 700; letter-spacing: -0.015em; }
+.settings-page .mode-guide-summary { color: var(--text-2); font-size: calc(13.5px * var(--font-scale)); line-height: 1.45; }
+/* A section: its title, then its rows on one surface card. */
+.settings-page .general-section { gap: 0; margin-top: 18px; padding-top: 0; border-top: none; }
+.settings-page .general-section:first-of-type { padding-top: 0; }
+.settings-page .general-title { margin: 0 0 7px 4px; font-size: calc(13px * var(--font-scale)); font-weight: 600; color: var(--text-2); }
+.settings-page .general-section > :not(.general-title) { padding: 11px 14px; background: var(--field); }
+.settings-page .general-section > .general-title + *, .settings-page .general-section > :first-child:not(.general-title) { border-top-left-radius: var(--radius-card); border-top-right-radius: var(--radius-card); }
+.settings-page .general-section > :last-child:not(.general-title) { border-bottom-left-radius: var(--radius-card); border-bottom-right-radius: var(--radius-card); }
+.settings-page .general-section > :not(.general-title) + :not(.general-title) { border-top: 1px solid var(--line); }
+/* A row: its words first, its switch or select at the end. */
+.settings-page .general-option { justify-content: space-between; gap: 12px; min-height: 22px; font-size: calc(13.5px * var(--font-scale)); }
+.settings-page .general-option > input[type="checkbox"] { order: 2; }
+.settings-page .general-option > select { flex: none; }
+.settings-page .settings-line { gap: 2px; }
+.settings-page .settings-hint-text { font-size: calc(12.5px * var(--font-scale)); color: var(--muted-text); }
+.settings-page .settings-hint-more { color: var(--accent-ink); font-weight: 600; text-decoration: none; }
+/* The options under a switch that turns them on, each its own row, set in a little. */
+.settings-page .general-section > .general-indent { gap: 0; padding: 0; }
+.settings-page .general-indent > * { padding: 11px 14px 11px 30px; }
+.settings-page .general-indent > * + * { border-top: 1px solid var(--line); }
+.settings-page .general-section > .general-row { justify-content: flex-end; }
+.settings-page input[type="checkbox"]:not(.dash-switch):disabled { opacity: 0.45; }
+/* A select is a quiet pill with the up-and-down chevron. */
+.settings-page select { -webkit-appearance: none; appearance: none; height: 28px; padding: 0 28px 0 12px; border: none; border-radius: var(--radius-pill); background: var(--fill-tertiary) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12'%3E%3Cpath d='M1.5 4.5 4 2l2.5 2.5M1.5 7.5 4 10l2.5-2.5' fill='none' stroke='%238e8e93' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center / 8px 12px; color: var(--text); font-size: calc(13px * var(--font-scale)); }
+.settings-page select:hover:not(:disabled) { background-color: var(--fill-hover); }
+/* A list of things (presets, routines, hooks, servers): one card, its rows split by hairlines. */
+.settings-page .settings-list { gap: 0; border-radius: var(--radius-card); background: var(--field); overflow: hidden; }
+.settings-page .settings-row { border: none; border-radius: 0; background: none; }
+.settings-page .settings-row + .settings-row { border-top: 1px solid var(--line); }
+.settings-page .settings-row-main { padding: 11px 14px; border-radius: 0; }
+/* The page scrolls as one: nothing in it shrinks to fit (a card that clips its rows would lose them). */
+.mode-guide-page.settings-page > * { flex-shrink: 0; }
+.settings-page .settings-head > button, .settings-page .settings-head > div > button { white-space: nowrap; }
+.settings-page .settings-head > .skills-actions { flex: none; display: flex; gap: 6px; }
+.settings-page .settings-head > .skills-actions button { height: 32px; padding: 0 14px; }
+/* A typed field: the ground with a hairline, so it reads on a surface card too. */
+.settings-page input:is([type="text"], [type="search"], [type="password"], [type="url"], [type="number"], :not([type])):not(.settings-search) { height: 30px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--bg); color: var(--text); font: inherit; font-size: calc(13px * var(--font-scale)); box-shadow: none; }
+.settings-page input:is([type="text"], [type="search"], [type="password"], [type="url"], [type="number"], :not([type])):not(.settings-search):focus { outline: none; border-color: var(--faint); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* The small sheets (close a chat, project notes, ship and revert, keyboard shortcuts): a surface with a glass edge and soft
+   corners, a bold title, quiet pill buttons and the saffron one for the action. */
+.confirm-dialog, .revert-body, .shortcuts { border: none; border-radius: var(--radius-dock); background: var(--field); box-shadow: 0 0 0 1px var(--glass-line), var(--shadow); }
+.confirm-dialog { width: min(440px, calc(100% - 32px)); padding: 22px 22px 20px; }
+.confirm-dialog h2 { margin: 0 0 10px; font: 700 calc(17px * var(--font-scale)) var(--ui); letter-spacing: -0.01em; }
+.confirm-body p { font-size: calc(13.5px * var(--font-scale)); }
+.confirm-actions { justify-content: flex-start; margin-top: 18px; }
+.confirm-actions button { height: 32px; padding: 0 16px; border: 1.5px solid transparent; background: var(--fill-tertiary); font-size: calc(13px * var(--font-scale)); }
+.confirm-actions button.primary { border-color: var(--accent-edge); background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.revert-body { padding: 22px 22px 20px; gap: 12px; }
+.revert-title { font-size: calc(17px * var(--font-scale)); font-weight: 700; letter-spacing: -0.01em; }
+.revert-text { font-size: calc(13px * var(--font-scale)); }
+.notes-field { padding: 12px 14px; border-color: var(--line-strong); border-radius: var(--radius-card); background: var(--bg); line-height: 1.55; }
+.notes-field:focus { box-shadow: 0 0 0 3px var(--accent-soft); }
+.shortcuts .mode-guide-title { font-size: calc(17px * var(--font-scale)); font-weight: 700; }
+.shortcuts-group-title { letter-spacing: 0.06em; color: var(--muted-text); }
+.shortcuts-row { padding: 6px 4px; font-size: calc(13.5px * var(--font-scale)); }
+.shortcuts-key { min-width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--bg); font-size: calc(12px * var(--font-scale)); font-weight: 600; }

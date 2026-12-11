@@ -82,6 +82,27 @@ describe("the chat and panes (Saffron & Ink)", () => {
   });
 });
 
+describe("Settings and the sheets (Saffron & Ink)", () => {
+  const last = (sel: string) => css.split("\n").filter((l) => l.startsWith(`${sel} {`)).pop() ?? "";
+
+  it("lights the page you're on, and draws every checkbox on a Settings page as a switch", () => {
+    expect(last(".mode-guide.settings .mode-guide-tab.active, .mode-guide.settings .mode-guide-tab.active:hover:not(:disabled)")).toMatch(/border-color: var\(--accent\); background: var\(--accent-soft\); color: var\(--lit-ink\)/);
+    expect(css).toContain('.settings-page input[type="checkbox"]:not(.dash-switch):checked {');
+    expect(css).toMatch(/\.settings-page input\[type="checkbox"\]:not\(\.dash-switch\):checked \{ background: var\(--add\); \}/);
+  });
+
+  it("puts a section's rows on one surface card, split by hairlines", () => {
+    expect(last(".settings-page .general-section > :not(.general-title)")).toMatch(/background: var\(--field\)/);
+    expect(last(".settings-page .general-section > :not(.general-title) + :not(.general-title)")).toMatch(/border-top: 1px solid var\(--line\)/);
+    expect(last(".settings-page .settings-list")).toMatch(/background: var\(--field\)/);
+  });
+
+  it("sets the sheets on the ground (Settings) or a surface (the small ones), with a glass edge", () => {
+    expect(last(".mode-guide")).toMatch(/background: var\(--bg\); box-shadow: 0 0 0 1px var\(--glass-line\)/);
+    expect(last(".confirm-dialog, .revert-body, .shortcuts")).toMatch(/background: var\(--field\); box-shadow: 0 0 0 1px var\(--glass-line\)/);
+  });
+});
+
 describe("the message boxes", () => {
   it("gives the lists in what you sent in Step by step the answers' room, not the browser's 40px", () => {
     expect(css.match(/\.user-note-body ul, \.user-note-body ol \{([^}]*)\}/)?.[1] ?? "").toMatch(/padding-left:\s*20px/);
