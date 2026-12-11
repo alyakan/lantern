@@ -1,7 +1,7 @@
 import "@shopify/flash-list/jestSetup";
 import { plusItem, maybePlusItem } from "../test/plus";
 import { Linking } from "react-native";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import type { Picked } from "../platformImages";
 import { pickImages } from "../platformImages";
 import { attachSession } from "../test/fakeSession";
@@ -23,12 +23,10 @@ async function chatWith(features: string[] = ["images"]) {
   return session;
 }
 
-/** Photo from the + menu, then where from in its sheet: the picker is asked for once the sheet has gone. */
-async function attach(source: "Photo library" | "Take a photo") {
+/** Photos or Camera, a tile of the + menu: no sheet asks where from; the picker is asked for once the menu has faded. */
+async function attach(source: "Photos" | "Camera") {
   expect(plus()).toBeTruthy();
-  await fireEvent.press(await plusItem("Photo"));
-  await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
-  await fireEvent.press(screen.getByRole("button", { name: source }));
+  await fireEvent.press(await plusItem(source));
   await act(async () => void (await new Promise((r) => setTimeout(r, 800))));
 }
 const plus = () => screen.queryByRole("menu", { name: "Attach and tools" });
@@ -40,15 +38,28 @@ beforeEach(() => {
 });
 
 describe("attaching photos to a message", () => {
+  it("puts Camera, Photos and Code as tiles across the + menu's top, with no sheet asking where a photo comes from", async () => {
+    pick.mockResolvedValueOnce({ images: [photo(1)] });
+    await chatWith();
+    await plusItem("Photos");
+    const tiles = within(screen.getByTestId("add-tiles")).getAllByRole("menuitem").map((t) => t.props.accessibilityLabel);
+    expect(tiles).toEqual(["Camera", "Photos", "Code"]);
+    await fireEvent.press(screen.getByRole("menuitem", { name: "Photos" }));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 800))));
+    expect(screen.queryByText("Add photos")).toBeNull();
+    expect(pick).toHaveBeenCalledWith("library", expect.anything());
+  });
+
   it("offers no photos on a Mac that can't take them (the + still holds the tools)", async () => {
     await chatWith([]);
-    expect(await maybePlusItem("Photo")).toBeNull();
+    expect(await maybePlusItem("Photos")).toBeNull();
+    expect(await maybePlusItem("Camera")).toBeNull();
   });
 
   it("opens the photo library from the +, shows what was picked above the box, and sends it with the message", async () => {
     pick.mockResolvedValueOnce({ images: [photo(1), photo(2)] });
     const { lastOf } = await chatWith();
-    await attach("Photo library");
+    await attach("Photos");
     await waitFor(() => expect(thumbs()).toHaveLength(2));
     expect(pick).toHaveBeenCalledWith("library", 4);
     await fireEvent.changeText(screen.getByLabelText("Message"), "what is this?");
@@ -65,7 +76,7 @@ describe("attaching photos to a message", () => {
     pick.mockResolvedValueOnce({ images: [photo(1)] });
     const { lastOf } = await chatWith();
     expect(screen.getByRole("button", { name: "Send" }).props.accessibilityState).toMatchObject({ disabled: true });
-    await attach("Photo library");
+    await attach("Photos");
     await waitFor(() => expect(thumbs()).toHaveLength(1));
     expect(screen.getByRole("button", { name: "Send" }).props.accessibilityState).toMatchObject({ disabled: false });
     await fireEvent.press(screen.getByRole("button", { name: "Send" }));
@@ -75,7 +86,7 @@ describe("attaching photos to a message", () => {
   it("takes a photo with the camera", async () => {
     pick.mockResolvedValueOnce({ images: [photo(7)] });
     await chatWith();
-    await attach("Take a photo");
+    await attach("Camera");
     await waitFor(() => expect(thumbs()).toHaveLength(1));
     expect(pick).toHaveBeenCalledWith("camera", 4);
   });
@@ -83,7 +94,7 @@ describe("attaching photos to a message", () => {
   it("takes a photo off again with its ×", async () => {
     pick.mockResolvedValueOnce({ images: [photo(1), photo(2)] });
     const { lastOf } = await chatWith();
-    await attach("Photo library");
+    await attach("Photos");
     await waitFor(() => expect(thumbs()).toHaveLength(2));
     await fireEvent.press(screen.getByRole("button", { name: "Remove photo 1" }));
     expect(thumbs()).toHaveLength(1);
@@ -94,18 +105,19 @@ describe("attaching photos to a message", () => {
   it("asks for only as many as there is room for, and stops offering photos when four are on", async () => {
     pick.mockResolvedValueOnce({ images: [photo(1), photo(2)] });
     await chatWith();
-    await attach("Photo library");
+    await attach("Photos");
     await waitFor(() => expect(thumbs()).toHaveLength(2));
     pick.mockResolvedValueOnce({ images: [photo(3), photo(4), photo(5)] });
-    await attach("Photo library");
+    await attach("Photos");
     await waitFor(() => expect(thumbs()).toHaveLength(4));
     expect(pick).toHaveBeenLastCalledWith("library", 2);
-    expect((await plusItem("Photo")).props.accessibilityState).toMatchObject({ disabled: true });
+    expect((await plusItem("Photos")).props.accessibilityState).toMatchObject({ disabled: true });
+    expect(screen.getByRole("menuitem", { name: "Camera" }).props.accessibilityState).toMatchObject({ disabled: true });
   });
 
   it("backing out of the picker changes nothing", async () => {
     await chatWith();
-    await attach("Photo library");
+    await attach("Photos");
     await waitFor(() => expect(pick).toHaveBeenCalled());
     expect(thumbs()).toHaveLength(0);
     expect(screen.queryByRole("alert")).toBeNull();
@@ -115,7 +127,7 @@ describe("attaching photos to a message", () => {
     const open = jest.spyOn(Linking, "openSettings").mockResolvedValue(undefined);
     pick.mockResolvedValueOnce({ problem: "denied" });
     await chatWith();
-    await attach("Take a photo");
+    await attach("Camera");
     await waitFor(() => expect(screen.getByText(/can't use the camera/)).toBeTruthy());
     await fireEvent.press(screen.getByRole("button", { name: "Open Settings" }));
     expect(open).toHaveBeenCalled();
@@ -127,7 +139,7 @@ describe("attaching photos to a message", () => {
   it("says when a picture couldn't be used, without a way to Settings", async () => {
     pick.mockResolvedValueOnce({ problem: "failed" });
     await chatWith();
-    await attach("Photo library");
+    await attach("Photos");
     await waitFor(() => expect(screen.getByText(/couldn't be used/)).toBeTruthy());
     expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
   });
@@ -158,7 +170,7 @@ describe("drawing on a photo before it is sent", () => {
   it("sends the marked-up photo in place of the one that was picked", async () => {
     pick.mockResolvedValueOnce({ images: [photo(1)] });
     const { lastOf } = await chatWith();
-    await attach("Photo library");
+    await attach("Photos");
     await waitFor(() => expect(thumbs()).toHaveLength(1));
     await fireEvent.press(screen.getByRole("button", { name: "Mark up photo 1" }));
     const canvas = await screen.findByTestId("markup-canvas");
