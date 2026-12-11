@@ -142,13 +142,11 @@ describe("the open sidebar's projects", () => {
     expect(project("lantern").querySelector(".sb-past-list")).toBeNull();
   });
 
-  it("heads each project with a chevron and its name (the rail's short name kept for opening and closing), in a colour of its own", async () => {
+  it("heads each project with a chevron and its name, in a colour of its own", async () => {
     setup({ open: ALL_OPEN, colors: { [LANTERN]: 2, [MONITOR]: 5 } });
     await waitFor(() => expect(screen.getAllByRole("region")).toHaveLength(3));
-    const shortOf = (name: string) => project(name).querySelector(".sb-short")?.textContent;
-    expect([shortOf("lantern"), shortOf("network-monitor"), shortOf("lumiform-ios")]).toEqual(["LAN", "NET", "LUM"]);
     const toggle = project("lantern").querySelector(".sb-header-toggle")!;
-    expect([...toggle.children].map((c) => c.className.split(" ")[0])).toEqual(["sb-bar-label", "sb-fold", "sb-name", expect.anything(), expect.anything()].slice(0, toggle.children.length));
+    expect([...toggle.children].slice(0, 2).map((c) => c.className.split(" ")[0])).toEqual(["sb-fold", "sb-name"]);
     expect(toggle.querySelector(".sb-project-initials")).toBeNull();
     expect(project("lantern").style.getPropertyValue("--pc")).toBe(PROJECT_COLORS[2]);
     expect(project("network-monitor").style.getPropertyValue("--pc")).toBe(PROJECT_COLORS[5]);
@@ -1023,13 +1021,14 @@ describe("the collapsed sidebar", () => {
       bar();
       await hover();
       fireEvent.pointerLeave(panel());
-      // Closing: not "expanded" any more, but still the pane (projects, labels, the foot), folding away as the width goes.
+      // Closing: not "expanded" any more, but still the pane (projects, labels, the foot), fading as the width goes, over the
+      // rail (there under it all along, hidden from VoiceOver and the keyboard while the pane is over it).
       expect(panel()).not.toHaveClass("expanded");
       expect(panel()).toHaveClass("closing");
       expect(screen.getByRole("complementary", { name: "Projects" })).toBeInTheDocument();
       expect(regions()).toEqual(["lantern", "network-monitor"]);
       expect(screen.getByRole("button", { name: "Open folder…" })).toBeInTheDocument();
-      expect(document.querySelectorAll(".sb-project")).toHaveLength(0);
+      expect(document.querySelector(".sb-rail")).toHaveAttribute("aria-hidden", "true");
       // Some other property ending (or a part of the pane) isn't the bar's width.
       const other = new Event("transitionend", { bubbles: true });
       Object.defineProperty(other, "propertyName", { value: "opacity" });
@@ -1082,30 +1081,29 @@ describe("the collapsed sidebar", () => {
     }
   });
 
-  it("while it closes, what the bar doesn't have is folded away and the panel button stays where it is; a folded project's pills unfold", async () => {
+  it("opens and closes as two layers: the open pane over the rail, neither changing its layout on the way", async () => {
     vi.useFakeTimers();
     localStorage.setItem("sidebar.expanded", JSON.stringify({ [MONITOR]: false }));
     try {
       bar();
+      // The rail alone: its pills, a folded project as one pill.
+      expect(document.querySelector(".sb-rail")).not.toHaveAttribute("aria-hidden");
+      expect(document.querySelector(".sb-open")).toBeNull();
       await hover();
-      // Opening is the same move the other way: the rail's pills of a folded project fold away, and the pane has let go of the
-      // rail's look (no "opening" class) by the time it is drawn.
-      expect(panel()).not.toHaveClass("opening");
-      expect(document.querySelector(".sb-unfold.folding")).not.toBeNull();
       act(() => vi.advanceTimersByTime(300));
-      expect(document.querySelector(".sb-unfold")).toBeNull();
-      // Open: the monitor's pills are not listed, and the team's agents have a line of their own.
+      // Open over the chat: the pane is over the rail, which is still there but hidden and inert.
+      const rail = document.querySelector(".sb-rail")!;
+      expect(rail).toHaveAttribute("aria-hidden", "true");
+      expect(rail.hasAttribute("inert")).toBe(true);
+      expect(document.querySelector(".sb-open")).not.toBeNull();
       expect(within(project("network-monitor")).queryByRole("button", { name: /Retry the proxy/ })).toBeNull();
-      // The panel button is the same one open and in the rail: one icon, no pin swapped in.
-      expect(screen.getByRole("button", { name: "Keep sidebar open" }).querySelectorAll("svg")).toHaveLength(1);
+      // The headers have no rail labels in them, and nothing unfolds or folds away: the layers fade instead.
+      expect(document.querySelector(".sb-open .sb-bar-label, .sb-unfold, .sb-away-y, .sb-away-x")).toBeNull();
       fireEvent.pointerLeave(panel());
-      expect(document.querySelector(".sb-agents-wrap")).toHaveClass("sb-away-y");
-      expect(within(project("network-monitor")).getByRole("list", { hidden: true, name: "network-monitor" })).toBeInTheDocument();
-      expect(document.querySelector(".sb-unfold")).not.toBeNull();
-      // Each project's header is drawn as the rail's hairline and short name while the pane closes.
-      expect(project("lantern").querySelector(".sb-header .sb-bar-label .sb-short")).toHaveTextContent("LAN");
+      expect(document.querySelector(".sb-open")).not.toBeNull();
       widthEnded();
-      expect(document.querySelector(".sb-unfold")).toBeNull();
+      expect(document.querySelector(".sb-open")).toBeNull();
+      expect(document.querySelector(".sb-rail")).not.toHaveAttribute("aria-hidden");
       expect(screen.getByRole("list", { name: "network-monitor" })).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

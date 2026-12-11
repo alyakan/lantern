@@ -43,7 +43,7 @@ describe("the sidebar (Saffron & Ink)", () => {
   it("lights the open chat and the view showing, and makes New the saffron action", () => {
     const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
     expect(rule(".sb-chip.current")).toMatch(/background: var\(--accent-soft\); color: var\(--lit-ink\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
-    expect(rule(".sb-panel.expanded:not(.opening) .sb-row.current, .sb-panel.expanded:not(.opening) .sb-row.current:hover")).toMatch(/background: var\(--accent-soft\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
+    expect(rule(".sb-open .sb-row.current, .sb-open .sb-row.current:hover")).toMatch(/background: var\(--accent-soft\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
     expect(rule('.sb-views button[aria-pressed="true"]')).toMatch(/var\(--accent-soft\)/);
     expect(rule(".sb-new-button")).toMatch(/background: var\(--accent\)/);
     expect(rule(".sb-head button.sb-button.sb-new-icon")).toMatch(/background: var\(--accent\)/);
@@ -52,10 +52,20 @@ describe("the sidebar (Saffron & Ink)", () => {
     expect(rule(".sb-mark.unread")).toMatch(/var\(--unread\)/);
     expect(rule(".sb-mark.running")).toMatch(/var\(--working\)/);
     // Open, the pill is the dot itself, in the same colours.
-    expect(rule(".sb-panel.expanded:not(.opening) .sb-chip")).toMatch(/width: 7px; height: 7px/);
-    expect(css).toMatch(/\.sb-panel\.expanded:not\(\.opening\) \.sb-chip\.running[^{]*\{ box-shadow: inset 0 0 0 1\.5px var\(--working\)/);
-    expect(css).toMatch(/\.sb-panel\.expanded:not\(\.opening\) \.sb-chip\.waiting[^{]*\{ background: var\(--attn\)/);
-    expect(css).toMatch(/\.sb-panel\.expanded:not\(\.opening\) \.sb-chip\.unread[^{]*\{ background: var\(--unread\)/);
+    expect(rule(".sb-open .sb-chip")).toMatch(/width: 7px; height: 7px/);
+    expect(css).toMatch(/\.sb-open \.sb-chip\.running[^{]*\{ box-shadow: inset 0 0 0 1\.5px var\(--working\)/);
+    expect(css).toMatch(/\.sb-open \.sb-chip\.waiting[^{]*\{ background: var\(--attn\)/);
+    expect(css).toMatch(/\.sb-open \.sb-chip\.unread[^{]*\{ background: var\(--unread\)/);
+  });
+
+  it("opens and closes the sidebar by width and opacity only: the open pane keeps its layout and fades over the rail", () => {
+    const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+    expect(rule(".sb-open")).toMatch(/width: var\(--sb-open/);
+    expect(rule(".sb-panel.expanded .sb-rail")).toMatch(/opacity: 0/);
+    expect(rule(".sb-panel.closing .sb-open")).toMatch(/opacity: 0/);
+    // Nothing in the sidebar's rows or headers moves its layout on the way.
+    expect(css).not.toMatch(/\.sb-panel:is\(\.closing, \.opening\)/);
+    expect(css).not.toMatch(/\.sb-away-[xy]|\.sb-unfold/);
   });
 });
 

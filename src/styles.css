@@ -3245,19 +3245,30 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .sb-panel.closing { animation: sb-edge-out var(--sb-close) forwards; }
 /* Pinning the open bar: the pinned pane is the same on screen, so its labels aren't faded in again as on a pane opening. */
 .sidebar.peek .sb-panel { transition: none; }
-/* Two looks of one pane. The rail's is the default: a 40px column of pills under the buttons, a hairline and a short name
-   for each project, the phone a dot at the foot. Open (pinned, peeking, or over the chat once it has let go of the rail's
-   look) is everything under `.sb-panel.expanded:not(.opening)`: one row of buttons, a header for each project, a row for
-   each chat with a dot for how it is. Opening and closing, the pane is drawn in the rail's look while its width moves, and
-   what the rail doesn't have fades and folds away (see Away). */
-.sb-panel { padding: 8px 0 12px 8px; gap: 6px; transition: width var(--sb-close), box-shadow 0.22s, padding var(--sb-close), gap var(--sb-close); }
-.sb-panel.expanded:not(.opening) { padding: 8px 10px 12px 12px; gap: 12px; }
+/* Two layers of one pane. The rail (`.sb-rail`, collapsed only) is a 40px column of pills under the buttons, a hairline and a
+   short name for each project, the phone a dot at the foot; its rules are the defaults. The open pane (`.sb-open`: pinned,
+   peeking, or over the chat) is one row of buttons, a header for each project, a row for each chat with a dot for how it is. */
+.sb-rail, .sb-open { position: absolute; top: 0; bottom: 0; left: 0; box-sizing: border-box; display: flex; flex-direction: column; }
+.sb-rail { width: 56px; padding: 8px 0 12px 8px; gap: 6px; transition: opacity 0.15s ease 0.06s; }
+.sb-open { width: var(--sb-open, 260px); padding: 8px 10px 12px 12px; gap: 12px; background: var(--bg); }
+.sidebar.pinned .sb-open { width: 100%; }
+/* Over the chat, the open pane fades in as it widens and out as it narrows back onto the rail, and the rail under it the
+   other way. Its layout never changes on the way: it keeps the open width and the pane's edge clips it. */
+.sb-panel.expanded .sb-rail { opacity: 0; transition: opacity 0.12s; }
+/* Pinned from the rail, the rail stays under the pinned pane as it fades in, which covers it. */
+.sidebar.pinned .sb-panel .sb-rail { opacity: 1; }
+.sidebar.collapsed .sb-open { animation: sb-fade-in 0.18s var(--ease-out) backwards; }
+.sb-panel.closing .sb-open { opacity: 0; transition: opacity 0.11s ease-in; }
+.sidebar.collapsed .sb-panel.from-pinned .sb-open { animation: none; }
+/* Pinned from the rail, the pane comes in as the sidebar widens; not when it was open over the chat already. */
+.sidebar.pinned .sb-panel:not(.carried) .sb-open { animation: sb-fade-in 0.2s var(--ease-out) backwards; }
+@keyframes sb-fade-in { from { opacity: 0; } }
 .sb-head { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 40px; padding: 0; }
-.sb-panel.expanded:not(.opening) .sb-head { flex-direction: row; width: auto; gap: 4px; }
+.sb-open .sb-head { flex-direction: row; width: auto; gap: 4px; }
 .sb-head-space { display: none; }
-.sb-panel.expanded:not(.opening) .sb-head-space { display: block; flex: 1; }
+.sb-open .sb-head-space { display: block; flex: 1; }
 .sb-head button.sb-button { position: relative; flex: none; width: 32px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 1; border-radius: var(--radius); color: var(--muted-text); }
-.sb-panel.expanded:not(.opening) .sb-head button.sb-button { width: 28px; }
+.sb-open .sb-head button.sb-button { width: 28px; }
 .sb-head button.sb-button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 /* Pinned, its own button is lit: a quiet fill, in ink. */
 .sb-head button.sb-toggle.on { background: var(--fill-tertiary); color: var(--text); }
@@ -3265,13 +3276,12 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .sb-head button.single-button.on { color: var(--lit-ink); background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
 /* The Projects button is the open pane's only: the rail has no room for it. */
 .sb-single-wrap { display: none; }
-.sb-panel.expanded:not(.opening) .sb-single-wrap { display: block; }
+.sb-open .sb-single-wrap { display: block; }
 /* New ▾ and the menus. */
 .sb-new { position: relative; }
 .sb-new-button { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10.5px; border: 0.5px solid var(--accent-edge); border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); font-size: calc(12.5px * var(--font-scale)); font-weight: 600; transition: filter 0.12s, padding var(--sb-close), margin var(--sb-close); }
-.sb-panel.expanded:not(.opening) .sb-new-button { margin-left: 4px; padding: 0 12px 0 10px; }
+.sb-open .sb-new-button { margin-left: 4px; padding: 0 12px 0 10px; }
 .sb-new-button svg { width: 11px; height: 11px; stroke-width: 1.9; }
-.sb-new-button .sb-away-x { margin-left: 6px; }
 .sb-new-button:hover:not(:disabled), .sb-new-button[aria-expanded="true"] { filter: brightness(1.06); }
 .sb-head button.sb-button.sb-new-icon { background: var(--accent); color: var(--accent-text); border-radius: var(--radius-pill); }
 .sb-head button.sb-button.sb-new-icon svg { width: 11px; height: 11px; stroke-width: 1.9; }
@@ -3280,14 +3290,14 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .sb-menu .menu-row { align-items: center; }
 .sb-single-wrap .sb-menu, .project-menu { left: auto; right: 4px; }
 .sb-list { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; overflow-x: hidden; padding: 2px 8px 4px 0; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; transition: gap var(--sb-close); }
-.sb-panel.expanded:not(.opening) .sb-list { gap: 14px; padding: 0; }
+.sb-open .sb-list { gap: 14px; padding: 0; }
 .sb-list::-webkit-scrollbar { width: 4px; }
 .sb-list::-webkit-scrollbar-thumb { border-radius: 2px; background: var(--line-strong); }
 /* The rail has no room for a track (it would clip the marks on the pills' corners): it scrolls with no bar there. */
-.sb-panel:not(.expanded) .sb-list { scrollbar-width: none; }
-.sb-panel:not(.expanded) .sb-list::-webkit-scrollbar { display: none; }
+.sb-rail .sb-list { scrollbar-width: none; }
+.sb-rail .sb-list::-webkit-scrollbar { display: none; }
 .sb-group { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.sb-panel.expanded:not(.opening) .sb-group { gap: 2px; }
+.sb-open .sb-group { gap: 2px; }
 
 /* A project in the rail: a hairline and its short name, no colour of its own. */
 .sb-project { flex: none; display: flex; }
@@ -3309,23 +3319,19 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .sb-mark.waiting { background: var(--attn); }
 .sb-mark.unread { background: var(--unread); }
 .sb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; white-space: nowrap; line-height: 1.25; }
-.sb-text, .sb-project-name { opacity: 0; transition: opacity 0.12s; }
-.sb-panel.expanded .sb-text { opacity: 1; animation: sb-fade-in 0.18s 0.06s backwards; }
-.sb-panel.expanded .sb-new { animation: sb-fade-in 0.18s 0.06s backwards; }
-@keyframes sb-fade-in { from { opacity: 0; } }
-.sb-panel.carried.expanded :is(.sb-text, .sb-new, .sb-unfold) { animation: none; }
+.sb-rail .sb-text { display: none; }
 
 /* Open, a row is a dot for how it is, the title beside it and a line under it saying how it is and since when; the chat on
    screen is lit, saffron-soft with a saffron edge. */
-.sb-panel.expanded:not(.opening) .sb-row { align-items: flex-start; gap: 7px; height: auto; padding: 6px 30px 6px 10px; }
-.sb-panel.expanded:not(.opening) .sb-row:hover:not(:disabled) { background: var(--bg-subtle); }
-.sb-panel.expanded:not(.opening) .sb-row.current, .sb-panel.expanded:not(.opening) .sb-row.current:hover { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
-.sb-panel.expanded:not(.opening) .sb-chip { width: 7px; height: 7px; margin-top: calc(4.6px * var(--font-scale)); border-radius: 50%; background: transparent; box-shadow: none; overflow: hidden; }
-.sb-panel.expanded:not(.opening) .sb-row:hover .sb-chip:not(.current) { background: transparent; }
-.sb-panel.expanded:not(.opening) :is(.sb-initials, .sb-mark) { opacity: 0; }
-.sb-panel.expanded:not(.opening) .sb-chip.running, .sb-panel.expanded:not(.opening) .sb-row:hover .sb-chip.running { box-shadow: inset 0 0 0 1.5px var(--working); }
-.sb-panel.expanded:not(.opening) .sb-chip.waiting, .sb-panel.expanded:not(.opening) .sb-row:hover .sb-chip.waiting { background: var(--attn); }
-.sb-panel.expanded:not(.opening) .sb-chip.unread, .sb-panel.expanded:not(.opening) .sb-row:hover .sb-chip.unread { background: var(--unread); }
+.sb-open .sb-row { align-items: flex-start; gap: 7px; height: auto; padding: 6px 30px 6px 10px; }
+.sb-open .sb-row:hover:not(:disabled) { background: var(--bg-subtle); }
+.sb-open .sb-row.current, .sb-open .sb-row.current:hover { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.sb-open .sb-chip { width: 7px; height: 7px; margin-top: calc(4.6px * var(--font-scale)); border-radius: 50%; background: transparent; box-shadow: none; overflow: hidden; }
+.sb-open .sb-row:hover .sb-chip:not(.current) { background: transparent; }
+.sb-open :is(.sb-initials, .sb-mark) { opacity: 0; }
+.sb-open .sb-chip.running, .sb-open .sb-row:hover .sb-chip.running { box-shadow: inset 0 0 0 1.5px var(--working); }
+.sb-open .sb-chip.waiting, .sb-open .sb-row:hover .sb-chip.waiting { background: var(--attn); }
+.sb-open .sb-chip.unread, .sb-open .sb-row:hover .sb-chip.unread { background: var(--unread); }
 .sb-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .sb-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(13px * var(--font-scale)); font-weight: 600; color: var(--text); }
 .sb-chip:is(.done, .draft) + .sb-text .sb-title { font-weight: 500; }
@@ -3351,25 +3357,19 @@ button.sb-close:hover { background: var(--fill-hover); }
    hairline and short name, so swapping the pane for the rail changes nothing on screen. */
 .sb-section { display: flex; flex-direction: column; gap: 6px; border-radius: var(--radius-md); transition: box-shadow 0.16s, background 0.16s, scale 0.16s, margin var(--sb-close), gap var(--sb-close); }
 .sb-section + .sb-section { margin-top: 8px; }
-.sb-panel.expanded:not(.opening) .sb-section { gap: 2px; }
-.sb-panel.expanded:not(.opening) .sb-section + .sb-section { margin-top: 0; }
+.sb-open .sb-section { gap: 2px; }
+.sb-open .sb-section + .sb-section { margin-top: 0; }
 .sidebar.reordering, .sidebar.reordering * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .sidebar.reordering .sb-header .sb-actions { display: none; }
 .sb-section.lifted { background: var(--bg); box-shadow: var(--lift-shadow); scale: 1.015; }
-.sb-header { position: relative; flex: none; height: 15px; transition: height var(--sb-close); }
-.sb-panel.expanded:not(.opening) .sb-header { height: 26px; }
+.sb-header { position: relative; flex: none; height: 26px; }
 .sb-header-toggle { position: absolute; inset: 0; display: flex; align-items: center; gap: 6px; padding: 0; border: none; border-radius: var(--radius); background: none; color: var(--text); text-align: left; }
-.sb-header-toggle > :not(.sb-bar-label) { display: none; }
-.sb-panel.expanded:not(.opening) .sb-header-toggle { padding: 0 4px 0 10px; }
-.sb-panel.expanded:not(.opening) .sb-header-toggle > :not(.sb-bar-label) { display: inline-flex; }
-.sb-panel.expanded:not(.opening) .sb-header-toggle > .sb-bar-label { display: none; }
-.sb-panel.expanded:not(.opening) .sb-header:hover .sb-header-toggle { background: var(--bg-subtle); }
+.sb-open .sb-header-toggle { padding: 0 4px 0 10px; }
+.sb-open .sb-header:hover .sb-header-toggle { background: var(--bg-subtle); }
 .sb-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px * var(--font-scale)); font-weight: 700; color: var(--text); }
-.sb-panel.expanded:not(.opening) .sb-header-toggle > .sb-name { display: block; }
 .sb-fold { flex: none; display: grid; place-items: center; color: var(--faint); transition: transform 0.16s var(--ease-out); }
 .sb-fold.open { transform: rotate(90deg); }
 .sb-branch { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: calc(10.5px * var(--font-scale)) var(--mono); color: var(--faint); }
-.sb-panel.expanded:not(.opening) .sb-header-toggle > .sb-branch { display: block; }
 .sb-badge { flex: none; margin-left: auto; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; box-sizing: border-box; padding: 0 5px; border-radius: var(--radius-pill); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); font-size: calc(11px * var(--font-scale)); font-weight: 700; color: var(--lit-ink); }
 .sb-notes { flex: none; display: inline-flex; align-items: center; color: var(--faint); }
 .sb-todos { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: calc(11px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
@@ -3378,7 +3378,7 @@ button.sb-close:hover { background: var(--fill-hover); }
 .sb-todos.overdue .sb-todos-ring { border-color: currentColor; }
 /* + and ⋯ come up at the header's end while the pointer (or focus) is on the project. */
 .sb-actions { position: absolute; right: 4px; top: 2px; height: 22px; display: none; align-items: center; gap: 2px; padding-left: 14px; background: linear-gradient(90deg, transparent, var(--bg-subtle) 14px); border-radius: 0 var(--radius) var(--radius) 0; }
-.sb-panel.expanded:not(.opening) .sb-header:hover .sb-actions, .sb-panel.expanded:not(.opening) .sb-header:focus-within .sb-actions { display: flex; }
+.sb-open .sb-header:hover .sb-actions, .sb-open .sb-header:focus-within .sb-actions { display: flex; }
 .sb-actions button.icon { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: var(--radius-inner); color: var(--muted-text); }
 .sb-actions button.icon:hover { background: var(--fill-tertiary); color: var(--text); }
 .sb-moved { display: flex; align-items: center; gap: 2px; margin: 2px 0 0 10px; min-width: 0; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
@@ -3408,10 +3408,9 @@ nav > .sb-note { padding-left: 10px; }
 .sb-foot:hover { background: var(--bg-hover); color: var(--text); }
 .sb-foot span { white-space: nowrap; }
 .sb-phone { flex: none; align-self: flex-start; display: inline-flex; align-items: center; justify-content: center; height: 28px; min-width: 28px; margin-left: 6px; margin-top: -2px; padding: 0; box-sizing: border-box; border: none; border-radius: var(--radius-pill); background: var(--bg-subtle); color: var(--muted-text); font-size: calc(12px * var(--font-scale)); transition: padding var(--sb-close), margin var(--sb-close); }
-.sb-panel.expanded:not(.opening) .sb-phone { height: 26px; margin: -8px 0 0; padding: 0 11px 0 10px; }
+.sb-open .sb-phone { height: 26px; margin: -8px 0 0; padding: 0 11px 0 10px; }
 .sb-phone:hover { color: var(--text); }
 .sb-phone-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--unread); }
-.sb-phone .sb-away-x { margin-left: 7px; }
 .sb-resize { position: absolute; top: 0; bottom: 0; right: -3px; width: 7px; cursor: col-resize; touch-action: none; z-index: 3; }
 .sb-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; transition: background 0.12s; }
 .sb-resize:hover::after, .sidebar.dragging .sb-resize::after { background: var(--line-strong); }
@@ -3431,30 +3430,9 @@ nav > .sb-note { padding-left: 10px; }
 .sb-rename input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; font-size: calc(12px * var(--font-scale)); }
 .sb-rename-save { height: 26px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--field); color: var(--text); font-size: calc(11.5px * var(--font-scale)); }
 .sb-rename-save:hover:not(:disabled) { background: var(--bg-hover); }
-/* What the rail doesn't have folds away: its height (Away), or its width (Away across), in the same time and easing as the pane. */
-.sb-away-y { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--sb-close), margin-top var(--sb-close), opacity 0.12s; }
-.sb-away-x { display: grid; grid-template-columns: 1fr; transition: grid-template-columns var(--sb-close), margin-left var(--sb-close), opacity 0.12s; }
-.sb-away-in { min-width: 0; min-height: 0; }
-.sb-away-x > .sb-away-in { white-space: nowrap; }
-.sb-panel:not(.expanded) .sb-away-x, .sb-panel.opening .sb-away-x { grid-template-columns: 0fr; margin-left: 0 !important; opacity: 0; }
-.sb-panel:not(.expanded) .sb-away-x > .sb-away-in, .sb-panel.opening .sb-away-x > .sb-away-in { clip-path: inset(0); }
-.sb-unfold { display: grid; grid-template-rows: 1fr; animation: sb-unfold var(--sb-close) backwards; }
-@keyframes sb-unfold { from { grid-template-rows: 0fr; opacity: 0; } }
-/* Opening, a folded project's pill is drawn as the rail has it and folds away as the pane lets go of the rail's look. */
-.sb-unfold.folding { animation: none; transition: grid-template-rows var(--sb-close), opacity 0.12s; }
-.sb-panel:not(.opening) .sb-unfold.folding { grid-template-rows: 0fr; opacity: 0; }
-/* Clipped to their own box, but with room for the marks on a pill's corner. */
-.sb-panel:is(.closing, .opening) .sb-away-y > .sb-away-in, .sb-unfold > .sb-away-in { clip-path: inset(0 -8px -8px -8px); }
-.sb-panel:is(.closing, .opening) .sb-away-y { grid-template-rows: 0fr; opacity: 0; }
-/* Between a team's pill and the next, the list's own gap goes with the line that folds its agents. */
-.sb-panel:is(.closing, .opening) .sb-agents-wrap, .sb-panel:is(.closing, .opening) .sb-views-away { margin-top: -6px; }
-.sb-panel:is(.closing, .opening) .sb-note { opacity: 0; transition: opacity 0.12s; }
-.sb-foot { transition: height var(--sb-close), margin-top var(--sb-close), padding var(--sb-close), opacity 0.12s; }
-.sb-panel:is(.closing, .opening) .sb-foot { height: 0; margin-top: -6px; padding-top: 0; padding-bottom: 0; overflow: hidden; opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .sidebar, .sb-panel, .sb-text, .sb-row, .sb-chip, .sb-header, .sb-list, .sb-new-button, .sb-phone { transition: none !important; }
-  .sb-unfold { animation: none; }
-  .sb-panel.expanded .sb-text, .sb-panel.expanded .sb-new { animation: none; }
+  .sidebar, .sb-panel, .sb-rail, .sb-open, .sb-row, .sb-chip, .sb-list, .sb-new-button, .sb-phone { transition: none !important; }
+  .sb-open { animation: none !important; }
   .sb-section { transition: none; }
   .sb-section.lifted { scale: none; }
 }

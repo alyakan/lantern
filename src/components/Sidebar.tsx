@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import type { CloseAgreed, CloseCheck, MovedFolder, RecentFolder } from "../types";
 import { usePersistentState } from "../lib/layout";
 import { ACTIONS, shortcutLabel } from "../lib/actions";
@@ -40,19 +40,6 @@ const NOTICE_MS = 4000;
 type Phase = "opening" | "closing" | null;
 
 const reducedMotion = () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-/**
- * Part of the open pane the collapsed bar doesn't have. As the pane opens it unfolds and fades in, and as it closes it fades and folds away (its height, or its width
- * with `across`) while the bar narrows, so what stays moves to its place in the bar instead of jumping when the bar takes over.
- */
-function Away({ across, className, children }: { across?: boolean; className?: string; children: ReactNode }) {
-  const Tag = across ? "span" : "div";
-  return (
-    <Tag className={`${across ? "sb-away-x" : "sb-away-y"}${className ? ` ${className}` : ""}`}>
-      <Tag className="sb-away-in">{children}</Tag>
-    </Tag>
-  );
-}
 
 const shortcut = (id: string) => {
   const def = ACTIONS.find((a) => a.id === id);
@@ -209,9 +196,7 @@ function NewMenu({ canNew, onNewChat, onNewTeam, onNewTeamTemplate, onReviewPr, 
     <div className="sb-new" ref={root}>
       <button className="sb-new-button" aria-haspopup="menu" aria-expanded={open} aria-label="New" title="Start something new" disabled={!canNew} onClick={() => setOpen(!open)}>
         <PlusIcon />
-        <Away across>
-          <span>New</span>
-        </Away>
+        <span>New</span>
       </button>
       {open && !closing && (
         <div className="menu sb-menu" role="menu" aria-label="New" ref={menuRef} style={menuStyle} onKeyDown={menuKeys}>
@@ -524,8 +509,8 @@ function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: Sideba
     <>
       <ChatRow full chip={chip} project={project} onClick={() => h.onTeam(item.slot)} target={itemTarget(item)} closer={closer} />
       {item.agents.length > 0 && (
-        <li className="sb-agents-wrap sb-away-y">
-          <div className="sb-away-in">
+        <li className="sb-agents-wrap">
+          <div>
             <button className="sb-agents-toggle" aria-expanded={open} aria-label={`${item.agents.length} ${item.agents.length === 1 ? "agent" : "agents"} in ${item.title}${sum.text ? `, ${sum.text}` : ""}`} onClick={() => onAgents(item.slot, !open)}>
               <span className={`sb-fold${open ? " open" : ""}`} aria-hidden>
                 <DisclosureIcon />
@@ -718,7 +703,6 @@ function Project({ group, color, noted, todos, expanded, phase, onToggle, curren
         }}
       >
         <button className="sb-header-toggle" aria-expanded={expanded} title={group.folder} onClick={onToggle} onKeyDown={(e) => moveByKey(e, reorder.moves)}>
-          <BarLabel label={group.label} />
           <span className={`sb-fold${expanded ? " open" : ""}`} aria-hidden>
             <DisclosureIcon />
           </span>
@@ -758,32 +742,19 @@ function Project({ group, color, noted, todos, expanded, phase, onToggle, curren
         {menu && !shut && <ProjectMenu group={group} h={h} moves={reorder.moves} finished={finished} onOnly={onOnly} onClose={() => setMenu(false)} onClosed={(n) => onNotice(n === 0 ? "No finished chats to close" : `Closed ${n} finished ${n === 1 ? "chat" : "chats"}`)} />}
       </div>
       {moved && (
-        <Away>
-          <MovedNotice moved={moved} label={group.label} onRelocate={onRelocate} onDismiss={onDismissMoved} />
-        </Away>
+        <MovedNotice moved={moved} label={group.label} onRelocate={onRelocate} onDismiss={onDismissMoved} />
       )}
       {notice && (
-        <Away>
-          <div className="sb-note" role="status">
-            {notice}
-          </div>
-        </Away>
+        <div className="sb-note" role="status">
+          {notice}
+        </div>
       )}
-      {expanded ? (
+      {expanded && (
         <ul className="sb-group">
           {group.items.map((item) => (
             <Item key={item.slot} item={item} project={group.label} h={h} closer={closer} agentsOpen={agentsOpen} onAgents={onAgents} />
           ))}
         </ul>
-      ) : (
-        // A folded project's square is in the bar: it unfolds as the pane closes and folds away as it opens, not pops in or out.
-        phase && (
-          <div className={`sb-unfold${phase === "opening" ? " folding" : ""}`} aria-hidden>
-            <div className="sb-away-in">
-              <FoldedBar group={group} color={color} onUnfold={onToggle} />
-            </div>
-          </div>
-        )
       )}
     </section>
   );
@@ -846,6 +817,7 @@ export function Sidebar(props: Props) {
   const openingNow = openingStage > 0 && expanded;
   const phase: Phase = closingNow ? "closing" : openingNow ? "opening" : null;
   const panel = useRef<HTMLDivElement>(null);
+  const openPane = useRef<HTMLDivElement>(null);
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wasFloating = useRef(false);
   wasFloating.current = floating;
@@ -859,13 +831,19 @@ export function Sidebar(props: Props) {
   const wasFull = useRef(false);
   const carriedUntil = useRef(0);
   const [, settleCarried] = useState(0);
-  if (mode === "pinned" && lastMode.current === "collapsed" && wasFull.current) carriedUntil.current = Date.now() + CLOSE_MS + 120;
+  // Pinning it from the rail, the rail stays drawn under the pinned pane while that fades in, so there is no empty frame between them.
+  const railUntil = useRef(0);
+  if (mode === "pinned" && lastMode.current === "collapsed") {
+    if (wasFull.current) carriedUntil.current = Date.now() + CLOSE_MS + 120;
+    else railUntil.current = Date.now() + CLOSE_MS + 120;
+  }
   const carried = Date.now() < carriedUntil.current;
+  const railLeaving = mode === "pinned" && Date.now() < railUntil.current;
   useEffect(() => {
-    if (!carried) return;
+    if (!carried && !railLeaving) return;
     const timer = setTimeout(() => settleCarried((n) => n + 1), CLOSE_MS + 140);
     return () => clearTimeout(timer);
-  }, [carried]);
+  }, [carried, railLeaving]);
   useLayoutEffect(() => {
     wasFull.current = full;
   });
@@ -893,6 +871,10 @@ export function Sidebar(props: Props) {
     if (settle.current) clearTimeout(settle.current);
     settle.current = null;
     setOpeningStage(floating && !reducedMotion() ? 1 : 0);
+  }, [floating]);
+  // Opened by the keyboard, focus goes on into the open pane: the rail under it goes inert, and its button would lose focus.
+  useLayoutEffect(() => {
+    if (floating && focused && !openPane.current?.contains(document.activeElement)) openPane.current?.querySelector<HTMLElement>("button")?.focus();
   }, [floating]);
   useLayoutEffect(() => {
     if (openingStage !== 1) return;
@@ -1177,93 +1159,109 @@ export function Sidebar(props: Props) {
         onFocus={mode === "collapsed" ? (e) => keyboardFocus(e.target) && setFocused(true) : undefined}
         onBlur={mode === "collapsed" ? onBlur : undefined}
       >
-        <div className="sb-head">
-          <button className={`icon sb-button sb-toggle${mode === "pinned" ? " on" : ""}`} aria-label={pin} title={pin} onClick={toggleBar}>
-            <SidebarIcon />
-          </button>
-          {full ? (
-            <NewMenu {...newMenu} closing={phase === "closing"} />
-          ) : (
-            <button className="icon sb-button sb-new-icon" aria-label="New chat" title="New chat" disabled={!canNew} onClick={h.onNewChat}>
-              <PlusIcon />
-            </button>
-          )}
-          <span className="sb-head-space" aria-hidden />
-          <button className="icon sb-button" data-history-toggle aria-label="History" title="History" onClick={h.onHistory}>
-            <ClockIcon />
-          </button>
-          {full && <SingleButton single={single} choices={choices} closing={phase === "closing"} onPick={setSingle} />}
-        </div>
-        {full && timeline && (
-          <Away className="sb-views-away">
-            <div className="sb-views" role="group" aria-label="Show">
-              <button aria-pressed={view === "chats"} onClick={() => setView("chats")}>
-                Chats
+        {/* Collapsed, the rail is always there; the open pane is drawn over it (over the chat) and fades as it narrows back
+            onto it, so neither ever changes its layout as it moves: only the pane's width and the two layers' opacity do. */}
+        {(mode === "collapsed" || railLeaving) && (
+          <div className="sb-rail" aria-hidden={full || undefined} inert={full || undefined}>
+            <div className="sb-head">
+              <button className="icon sb-button sb-toggle" aria-label="Expand sidebar" title="Expand sidebar" onClick={toggleBar}>
+                <SidebarIcon />
               </button>
-              <button aria-pressed={view === "timeline"} onClick={() => setView("timeline")}>
-                Timeline
+              <button className="icon sb-button sb-new-icon" aria-label="New chat" title="New chat" disabled={!canNew} onClick={h.onNewChat}>
+                <PlusIcon />
+              </button>
+              <button className="icon sb-button" data-history-toggle aria-label="History" title="History" onClick={h.onHistory}>
+                <ClockIcon />
               </button>
             </div>
-          </Away>
-        )}
-        <nav className="sb-list" aria-label={label} ref={list} onClickCapture={reorder.onClickCapture}>
-          {single !== null && <SingleBanner choice={choiceOf(single)} full={full} onNewChat={() => opening(h.onNewChatIn)(single)} onShowAll={() => setSingle(null)} />}
-          {full && timeline && view === "timeline" ? (
-            <Timeline events={single === null ? timeline() : timeline().filter((e) => e.folder === single)} onOpen={(e) => (e.team ? h.onTeam(e.slot) : h.onChat(e.slot))} />
-          ) : full ? (
-            <>
-              {shown.map((g, i) => (
-                <Project
-                  key={g.folder}
-                  group={g}
-                  color={PROJECT_COLORS[colors[g.folder]]}
-                  noted={noted.includes(g.folder)}
-                  todos={todoCounts[g.folder]}
-                  expanded={isExpanded(g)}
-                  phase={phase}
-                  onToggle={() => toggle(g)}
-                  current={g.folder === currentFolder}
-                  branch={branch}
-                  moved={movedFor(g.folder)}
-                  onRelocate={onRelocate}
-                  onDismissMoved={onDismissMoved}
-                  h={{ ...h, onNewChatIn: opening(h.onNewChatIn), onNewTeamIn: opening(h.onNewTeamIn) }}
-                  closer={closer}
-                  reorder={single === null ? { handle: onOrder ? reorder.handle(g.folder) : {}, style: reorder.styleFor(g.folder), lifted: reorder.lifted === g.folder, moves: movesOf(g.folder, i) } : { handle: {}, style: undefined, lifted: false, moves: { up: null, down: null } }}
-                  notice={notice?.folder === g.folder ? notice.text : null}
-                  onNotice={(text) => say(g.folder, text)}
-                  agentsOpen={agentsOpen}
-                  onAgents={(slot, open) => setAgentsOpen((was) => ({ ...was, [slot]: open }))}
-                  onOnly={single === null ? () => setSingle(g.folder) : undefined}
-                />
+            <nav className="sb-list" aria-label="Open chats">
+              {single !== null && <SingleBanner choice={choiceOf(single)} full={false} onNewChat={() => opening(h.onNewChatIn)(single)} onShowAll={() => setSingle(null)} />}
+              {shown.map((group) => (
+                <Fragment key={group.folder}>
+                  <div className="sb-project" title={group.label} aria-hidden>
+                    <BarLabel label={group.label} />
+                  </div>
+                  {isExpanded(group) ? <BarGroup group={group} color={PROJECT_COLORS[colors[group.folder]]} h={h} closer={closer} /> : <FoldedBar group={group} color={PROJECT_COLORS[colors[group.folder]]} onUnfold={() => toggle(group)} />}
+                </Fragment>
               ))}
-              {single === null && groups.length === 0 && <div className="sb-note">Nothing open. Start a chat with New, or find an old one in History.</div>}
-              {single !== null && shown.length === 0 && <div className="sb-note">Nothing open in {labelOf(single)}. Start a chat with + above, or find an old one in History.</div>}
-            </>
-          ) : (
-            shown.map((group) => (
-              <Fragment key={group.folder}>
-                <div className="sb-project" title={group.label} aria-hidden>
-                  <BarLabel label={group.label} />
-                </div>
-                {isExpanded(group) ? <BarGroup group={group} color={PROJECT_COLORS[colors[group.folder]]} h={h} closer={closer} /> : <FoldedBar group={group} color={PROJECT_COLORS[colors[group.folder]]} onUnfold={() => toggle(group)} />}
-              </Fragment>
-            ))
-          )}
-        </nav>
-        {full && (
-          <button className="sb-foot" onClick={h.onOpenFolder}>
-            <FolderIcon />
-            <span>Open folder…</span>
-          </button>
+            </nav>
+            {phones.length > 0 && (
+              <button className="sb-phone" aria-label={`${phoneText(phones)}. Remote control`} title={phones.join(", ")} onClick={onPhones}>
+                <span className="sb-phone-dot" aria-hidden />
+              </button>
+            )}
+          </div>
         )}
-        {phones.length > 0 && (
-          <button className="sb-phone" aria-label={`${phoneText(phones)}. Remote control`} title={phones.join(", ")} onClick={onPhones}>
-            <span className="sb-phone-dot" aria-hidden />
-            <Away across>
-              <span aria-hidden>{phoneText(phones)}</span>
-            </Away>
-          </button>
+        {full && (
+          <div className="sb-open" ref={openPane}>
+            <div className="sb-head">
+              <button className={`icon sb-button sb-toggle${mode === "pinned" ? " on" : ""}`} aria-label={pin} title={pin} onClick={toggleBar}>
+                <SidebarIcon />
+              </button>
+              <NewMenu {...newMenu} closing={phase === "closing"} />
+              <span className="sb-head-space" aria-hidden />
+              <button className="icon sb-button" data-history-toggle aria-label="History" title="History" onClick={h.onHistory}>
+                <ClockIcon />
+              </button>
+              <SingleButton single={single} choices={choices} closing={phase === "closing"} onPick={setSingle} />
+            </div>
+            {timeline && (
+              <div className="sb-views" role="group" aria-label="Show">
+                <button aria-pressed={view === "chats"} onClick={() => setView("chats")}>
+                  Chats
+                </button>
+                <button aria-pressed={view === "timeline"} onClick={() => setView("timeline")}>
+                  Timeline
+                </button>
+              </div>
+            )}
+            <nav className="sb-list" aria-label={label} ref={list} onClickCapture={reorder.onClickCapture}>
+              {single !== null && <SingleBanner choice={choiceOf(single)} full onNewChat={() => opening(h.onNewChatIn)(single)} onShowAll={() => setSingle(null)} />}
+              {timeline && view === "timeline" ? (
+                <Timeline events={single === null ? timeline() : timeline().filter((e) => e.folder === single)} onOpen={(e) => (e.team ? h.onTeam(e.slot) : h.onChat(e.slot))} />
+              ) : (
+                <>
+                  {shown.map((g, i) => (
+                    <Project
+                      key={g.folder}
+                      group={g}
+                      color={PROJECT_COLORS[colors[g.folder]]}
+                      noted={noted.includes(g.folder)}
+                      todos={todoCounts[g.folder]}
+                      expanded={isExpanded(g)}
+                      phase={phase}
+                      onToggle={() => toggle(g)}
+                      current={g.folder === currentFolder}
+                      branch={branch}
+                      moved={movedFor(g.folder)}
+                      onRelocate={onRelocate}
+                      onDismissMoved={onDismissMoved}
+                      h={{ ...h, onNewChatIn: opening(h.onNewChatIn), onNewTeamIn: opening(h.onNewTeamIn) }}
+                      closer={closer}
+                      reorder={single === null ? { handle: onOrder ? reorder.handle(g.folder) : {}, style: reorder.styleFor(g.folder), lifted: reorder.lifted === g.folder, moves: movesOf(g.folder, i) } : { handle: {}, style: undefined, lifted: false, moves: { up: null, down: null } }}
+                      notice={notice?.folder === g.folder ? notice.text : null}
+                      onNotice={(text) => say(g.folder, text)}
+                      agentsOpen={agentsOpen}
+                      onAgents={(slot, open) => setAgentsOpen((was) => ({ ...was, [slot]: open }))}
+                      onOnly={single === null ? () => setSingle(g.folder) : undefined}
+                    />
+                  ))}
+                  {single === null && groups.length === 0 && <div className="sb-note">Nothing open. Start a chat with New, or find an old one in History.</div>}
+                  {single !== null && shown.length === 0 && <div className="sb-note">Nothing open in {labelOf(single)}. Start a chat with + above, or find an old one in History.</div>}
+                </>
+              )}
+            </nav>
+            <button className="sb-foot" onClick={h.onOpenFolder}>
+              <FolderIcon />
+              <span>Open folder…</span>
+            </button>
+            {phones.length > 0 && (
+              <button className="sb-phone" aria-label={`${phoneText(phones)}. Remote control`} title={phones.join(", ")} onClick={onPhones}>
+                <span className="sb-phone-dot" aria-hidden />
+                <span aria-hidden>{phoneText(phones)}</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
       {menu && (
