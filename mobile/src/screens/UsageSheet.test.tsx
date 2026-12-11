@@ -29,7 +29,7 @@ it("gives each Claude account a card of its own, named as the Mac names it", asy
   expect(screen.getByTestId("usage-card-claude")).toBeTruthy();
   expect(screen.getByTestId("usage-card-claude:work")).toBeTruthy();
   expect(screen.getByText(" · Work")).toBeTruthy();
-  expect(screen.getByText(" · Default")).toBeTruthy();
+  expect(screen.getByText(" · Default login")).toBeTruthy();
 });
 
 describe("the usage sheet", () => {

@@ -1,4 +1,4 @@
-import { claudeUsage, currentUsageWindows, tightestOf } from "../view/providerUsage";
+import { accountUsage, claudeUsage, currentUsageWindows, tightestOf } from "../view/providerUsage";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { PlanUsage } from "../sync/reducer";
@@ -143,8 +143,8 @@ export function UsageSheet({ plan, providers = {}, onClose }: { plan: PlanUsage 
   const ids = [...new Set(["claude", "codex", ...Object.keys(providers)])];
   // Each Claude account is a card of its own (the default login, then the others the Mac names), as the board has Work and Personal.
   const others = plan?.accounts ?? [];
-  const claudeAccounts = others.map((a) => ({ key: `claude:${a.id}`, id: "claude", sub: a.name, windows: currentUsageWindows({ provider: "claude", updated_at: 0, windows: [...(a.used !== null ? [{ label: "Session", used: a.used, resets_at: a.resets_at, minutes: 300 }] : []), ...(a.week_used !== null ? [{ label: "Week", used: a.week_used, resets_at: a.week_resets_at, minutes: 10080 }] : [])] }, now) }));
-  const read = [...ids.map((id) => ({ key: id, id, sub: id === "claude" && others.length > 0 ? "Default" : undefined, windows: currentUsageWindows(id === "claude" ? claudeUsage(plan) : providers[id], now) })), ...claudeAccounts];
+  const claudeAccounts = others.map((a) => ({ key: `claude:${a.id}`, id: "claude", sub: a.name, windows: currentUsageWindows(accountUsage(a), now) }));
+  const read = [...ids.map((id) => ({ key: id, id, sub: id === "claude" && others.length > 0 ? "Default login" : undefined, windows: currentUsageWindows(id === "claude" ? claudeUsage(plan) : providers[id], now) })), ...claudeAccounts];
   const used = (ws: UsageWindow[]) => tightestOf(ws, now)?.used ?? 0;
   const live = read.filter((r) => r.windows.length > 0).sort((a, b) => used(b.windows) - used(a.windows));
   const wide = live.filter((r) => r.windows.length > 1);

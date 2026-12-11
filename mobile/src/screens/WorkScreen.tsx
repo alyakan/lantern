@@ -17,7 +17,7 @@ import { Dots } from "../ui/skeleton";
 import { Magnifier, RoundButton, SearchContents, SidebarIcon, type BarSearch } from "./SearchBar";
 import { TOP_BAR_GAP } from "../ui/TopBar";
 import { fonts, isSaffron, MIN_TARGET, radius, space, useColors, type Palette } from "../ui/theme";
-import { askOf, BUCKETS, bucketOf, featureFor, groupItems, lineUnder, linksOf, metaUnder, nextSteps, openBucket, pathOf, projectColors, stackWord, standing, toneOf, TONE_WORD, workGroups, type Bucket, type Tone, type WorkGroup } from "../view/work";
+import { askOf, BUCKETS, bucketOf, featureFor, groupItems, lineUnder, linksOf, metaUnder, nextSteps, openBucket, pathOf, projectColors, standing, toneOf, TONE_WORD, workGroups, type Bucket, type Tone, type WorkGroup } from "../view/work";
 
 export interface WorkProps {
   /**
@@ -756,7 +756,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
   );
 
   const shown = detail ? items.find((i) => i.key === detail) : undefined;
-  const metaOfShown = shown ? metaUnder(shown, now, null) : "";
+  const metaOfShown = shown ? metaUnder(shown, now, shown.repo) : "";
   return (
     <View style={{ flex: 1, backgroundColor: colors.paper }}>
       {beside ? besidePage : phonePage}
@@ -787,7 +787,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
                 <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, overflow: "hidden" }}>
                   {[
                     shown.branch ? { k: "Branch", v: shown.branch, mono: true } : null,
-                    shown.stack ? { k: "Stack", v: stackWord(shown.stack) } : null,
+                    shown.stack ? { k: "Stack", v: `${shown.stack.pos} of ${shown.stack.of}${shown.stack.on !== null ? `, on #${shown.stack.on}` : ""}` } : null,
                     shown.feature ? { k: "Feature", v: shown.feature } : null,
                     metaOfShown ? { k: "Now", v: metaOfShown } : null,
                   ]

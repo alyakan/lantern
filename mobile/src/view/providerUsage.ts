@@ -1,3 +1,4 @@
+import type { RemoteAccountPlan } from "../protocol/generated/RemoteAccountPlan";
 import type { ProviderUsage } from "../protocol/generated/ProviderUsage";
 import type { UsageWindow } from "../protocol/generated/UsageWindow";
 import type { PlanUsage } from "../sync/reducer";
@@ -9,6 +10,15 @@ export function claudeUsage(plan: PlanUsage | null): ProviderUsage | undefined {
     { label: "Session", used: plan.used, resets_at: plan.resetsAt, minutes: 300 },
     ...(plan.week ? [{ label: "Week", used: plan.week.used, resets_at: plan.week.resetsAt, minutes: 10080 }] : []),
   ] } : undefined;
+}
+
+/** Another Claude account's limits (the Mac sends them named, with the plan) as a reading like any provider's. */
+export function accountUsage(a: RemoteAccountPlan | undefined): ProviderUsage | undefined {
+  if (!a) return undefined;
+  return { provider: "claude", updated_at: 0, windows: [
+    ...(a.used !== null ? [{ label: "Session", used: a.used, resets_at: a.resets_at, minutes: 300 }] : []),
+    ...(a.week_used !== null ? [{ label: "Week", used: a.week_used, resets_at: a.week_resets_at, minutes: 10080 }] : []),
+  ] };
 }
 
 /** An expired window is unknown until the provider reports again; another window can still be current. */
