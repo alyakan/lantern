@@ -1,16 +1,17 @@
 /**
  * The phone's tab bar: the tabs in one capsule of Liquid Glass floating over the page (a solid card with a shadow before iOS 26),
- * and beside it a glass circle that starts a chat, as iOS 26 sets its search beside the tabs. It lives on the screen at the bottom of
+ * and beside it a round saffron button that starts a chat, set beside the tabs as iOS 26 sets its search. It lives on the screen at the bottom of
  * the stack, so a chat pushed over it covers it: there is no tab bar in a chat.
  */
-import { View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Animated, Easing, View } from "react-native";
 import Svg, { Path, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Tab } from "../prefs";
 import { useAccent } from "./accent";
 import { Txt } from "./components";
 import { Glass } from "./Glass";
-import { PressScale } from "./motion";
+import { PressScale, skips } from "./motion";
 import { radius, useColors } from "./theme";
 
 /** How tall the bar is, and how far it sits above the home indicator: a page keeps its last row clear of both. */
@@ -50,6 +51,12 @@ function Glyph({ id, color }: { id: Tab; color: string }) {
   );
 }
 
+/** The room around the chosen tab's round, inside the bar, and between the tabs. */
+const LENS_INSET = 4;
+/** How the round glides to a tab: quick off the mark, a long settle, never past it (the sheets' curve). */
+const LENS_MS = 360;
+const LENS_EASING = Easing.bezier(0.32, 0.72, 0, 1);
+
 /** Starting a chat: a plus, on every tab. */
 function Compose({ color }: { color: string }) {
   return (
@@ -66,14 +73,34 @@ export function TabBar({ tabs, value, onChange, onCompose, onComposeVoice }: { t
   // Behind the chosen tab, a lighter round of the glass (white at 14% on the night, the wash on the day).
   const chosen = colors.isDark ? "#ffffff24" : colors.wash;
   const insets = useSafeAreaInsets();
+  // The chosen tab's round glides from one tab to the next (as iOS's own tab bar moves its lens), not jumping there.
+  const [barWidth, setBarWidth] = useState(0);
+  const index = Math.max(0, tabs.findIndex((t) => t.id === value));
+  const at = useRef(new Animated.Value(index)).current;
+  const placed = useRef(false);
+  useEffect(() => {
+    if (!placed.current || skips()) at.setValue(index);
+    else Animated.timing(at, { toValue: index, duration: LENS_MS, easing: LENS_EASING, useNativeDriver: true }).start();
+  }, [index, at]);
+  const tabWidth = tabs.length ? (barWidth - 2 * LENS_INSET - LENS_INSET * (tabs.length - 1)) / tabs.length : 0;
   return (
     <View testID="tab-bar" pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 20, paddingBottom: Math.max(insets.bottom - 8, 0) + TAB_BAR_GAP, flexDirection: "row", alignItems: "center", gap: 10 }}>
-      <Glass accessibilityRole="tablist" lift={0.12} style={{ flex: 1, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, flexDirection: "row", padding: 4, gap: 4 }}>
+      <Glass
+        accessibilityRole="tablist"
+        testID="tab-list"
+        lift={0.12}
+        onLayout={(e) => {
+          setBarWidth(e.nativeEvent.layout.width);
+          placed.current = true;
+        }}
+        style={{ flex: 1, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, flexDirection: "row", padding: LENS_INSET, gap: LENS_INSET }}
+      >
+        {tabWidth > 0 && <Animated.View testID="tab-lens" pointerEvents="none" style={{ position: "absolute", top: LENS_INSET, left: LENS_INSET, width: tabWidth, height: TAB_BAR_HEIGHT - 2 * LENS_INSET, borderRadius: radius.pill, backgroundColor: chosen, transform: [{ translateX: Animated.multiply(at, tabWidth + LENS_INSET) }] }} />}
         {tabs.map((t) => {
           const on = t.id === value;
           const tone = on ? accent : colors.ink;
           return (
-            <PressScale key={t.id} accessibilityRole="tab" accessibilityLabel={t.badge ? `${t.label}, ${t.badge} waiting` : t.label} accessibilityState={{ selected: on }} onPress={() => onChange(t.id)} haptic="select" scaleTo={0.92} style={{ flex: 1, height: TAB_BAR_HEIGHT - 8, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: on ? chosen : "transparent" }}>
+            <PressScale key={t.id} accessibilityRole="tab" accessibilityLabel={t.badge ? `${t.label}, ${t.badge} waiting` : t.label} accessibilityState={{ selected: on }} onPress={() => onChange(t.id)} haptic="select" scaleTo={0.92} style={{ flex: 1, height: TAB_BAR_HEIGHT - 2 * LENS_INSET, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: on && tabWidth === 0 ? chosen : "transparent" }}>
               <Glyph id={t.id} color={tone} />
               {/* Its label keeps its size: the bar is one fixed height, so a label that grew with the phone's text size would
                   push its picture out of it. Apple's tab bars leave their labels small too; the tab says its name to a reader. */}
@@ -92,9 +119,10 @@ export function TabBar({ tabs, value, onChange, onCompose, onComposeVoice }: { t
         })}
       </Glass>
       <PressScale accessibilityRole="button" accessibilityLabel="New chat" accessibilityHint="Hold to talk" onPress={onCompose} onLongPress={onComposeVoice} delayLongPress={300} accessibilityActions={[{ name: "longpress", label: "New chat by voice" }]} onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onComposeVoice()} haptic="light" scaleTo={0.9}>
-        <Glass lift={0.12} style={{ width: TAB_BAR_HEIGHT, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, alignItems: "center", justifyContent: "center" }}>
-          <Compose color={colors.ink} />
-        </Glass>
+        {/* As the design system has it: a round saffron New chat beside the bar, on every tab, its rim catching the light as Send's does. */}
+        <View testID="new-chat-button" style={{ width: TAB_BAR_HEIGHT, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, alignItems: "center", justifyContent: "center", backgroundColor: colors.hi, borderWidth: 1, borderColor: "#ffffff59", shadowColor: "#000000", shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } }}>
+          <Compose color={colors.onHi} />
+        </View>
       </PressScale>
     </View>
   );
