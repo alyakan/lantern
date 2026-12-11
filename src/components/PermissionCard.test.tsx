@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { ALLOW_FOCUS_MS, docksInPlaceOfBox, KEYS_QUIET_MS, PermissionCard } from "./PermissionCard";
+import { ALLOW_ARRIVE_MS, docksInPlaceOfBox, PermissionCard } from "./PermissionCard";
 import { DockedPrompt } from "./QuestionCard";
 
 const item = { type: "permission" as const, id: "perm-1", toolName: "Bash", input: { command: "npm test" }, decision: null };
@@ -58,48 +58,84 @@ describe("PermissionCard", () => {
       expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
     });
 
-    it("is the whole card in the dock, with its keys shown, and Allow takes the focus a beat after it comes in", () => {
-      vi.useFakeTimers();
+    it("is the whole card in the dock, with its keys shown", () => {
       const { container } = render(
         <DockedPrompt.Provider value="perm-1">
           <PermissionCard docked item={item} onDecide={() => {}} />
         </DockedPrompt.Provider>,
       );
       expect(container.querySelector(".permission-dock")).not.toBeNull();
-      const allow = screen.getByRole("button", { name: "Allow" });
-      expect(allow).toHaveTextContent("Allow⏎");
+      expect(screen.getByRole("button", { name: "Allow" })).toHaveTextContent("Allow⌘⏎");
       expect(screen.getByRole("button", { name: "Deny" })).toHaveTextContent("Denyesc");
-      expect(allow).not.toHaveFocus();
-      // The keys the earlier tests pressed count as recent, so this waits out the quiet time too.
-      act(() => vi.advanceTimersByTime(KEYS_QUIET_MS));
-      expect(allow).toHaveFocus();
     });
 
-    it("keeps Allow from the focus while keys are still being pressed, so typing that was going on can't run the command", () => {
+    it("allows on ⌘⏎, and never takes the focus, so a plain Enter typed where the message box was runs nothing", () => {
       vi.useFakeTimers();
-      render(<PermissionCard docked item={item} onDecide={() => {}} />);
-      const allow = screen.getByRole("button", { name: "Allow" });
-      // Still typing, as the dock came in where the message box was.
-      act(() => vi.advanceTimersByTime(ALLOW_FOCUS_MS - 100));
+      const onDecide = vi.fn();
+      render(<PermissionCard docked item={item} onDecide={onDecide} />);
+      act(() => vi.advanceTimersByTime(5000));
+      expect(screen.getByRole("button", { name: "Allow" })).not.toHaveFocus();
       fireEvent.keyDown(document.body, { key: "a" });
-      act(() => vi.advanceTimersByTime(KEYS_QUIET_MS - 1));
-      expect(allow).not.toHaveFocus();
       fireEvent.keyDown(document.body, { key: "Enter" });
-      act(() => vi.advanceTimersByTime(KEYS_QUIET_MS - 1));
-      expect(allow).not.toHaveFocus();
-      act(() => vi.advanceTimersByTime(1));
-      expect(allow).toHaveFocus();
+      fireEvent.keyDown(document.body, { key: " " });
+      expect(onDecide).not.toHaveBeenCalled();
+      fireEvent.keyDown(document.body, { key: "Enter", metaKey: true });
+      expect(onDecide).toHaveBeenCalledWith("perm-1", true);
     });
 
-    it("leaves the focus where it is when something else has it", () => {
+    it("ignores a ⌘⏎ pressed as it comes in, meant for what it replaced", () => {
       vi.useFakeTimers();
-      const field = document.createElement("input");
+      const onDecide = vi.fn();
+      render(<PermissionCard docked item={item} onDecide={onDecide} />);
+      fireEvent.keyDown(document.body, { key: "Enter", metaKey: true });
+      act(() => vi.advanceTimersByTime(ALLOW_ARRIVE_MS - 1));
+      fireEvent.keyDown(document.body, { key: "Enter", metaKey: true });
+      expect(onDecide).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(1));
+      fireEvent.keyDown(document.body, { key: "Enter", metaKey: true });
+      expect(onDecide).toHaveBeenCalledWith("perm-1", true);
+    });
+
+    it("ignores ⌘⏎ from another part of the window (the pane's buttons)", () => {
+      vi.useFakeTimers();
+      const onDecide = vi.fn();
+      render(<PermissionCard docked item={item} onDecide={onDecide} />);
+      act(() => vi.advanceTimersByTime(ALLOW_ARRIVE_MS));
+      const other = document.createElement("button");
+      document.body.append(other);
+      other.focus();
+      fireEvent.keyDown(other, { key: "Enter", metaKey: true });
+      other.remove();
+      expect(onDecide).not.toHaveBeenCalled();
+    });
+
+    it("leaves ⌘⏎ to a field that has the focus, and to a dialog open over the chat", () => {
+      vi.useFakeTimers();
+      const onDecide = vi.fn();
+      render(<PermissionCard docked item={item} onDecide={onDecide} />);
+      act(() => vi.advanceTimersByTime(ALLOW_ARRIVE_MS));
+      const field = document.createElement("textarea");
       document.body.append(field);
       field.focus();
-      render(<PermissionCard docked item={item} onDecide={() => {}} />);
-      act(() => vi.advanceTimersByTime(KEYS_QUIET_MS));
-      expect(field).toHaveFocus();
+      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
       field.remove();
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      document.body.append(dialog);
+      fireEvent.keyDown(document.body, { key: "Enter", metaKey: true });
+      dialog.remove();
+      expect(onDecide).not.toHaveBeenCalled();
+    });
+
+    it("lets ⌘⏎ alone while you write a reply", () => {
+      vi.useFakeTimers();
+      const onDecide = vi.fn();
+      render(<PermissionCard docked item={item} onDecide={onDecide} />);
+      act(() => vi.advanceTimersByTime(ALLOW_ARRIVE_MS));
+      fireEvent.click(screen.getByRole("button", { name: "Reply instead" }));
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.keyDown(document.body, { key: "Enter", metaKey: true });
+      expect(onDecide).not.toHaveBeenCalled();
     });
 
     it("docks Claude's questions and tool asks; a plan, a named approval and another agent's request stay in the stream", () => {

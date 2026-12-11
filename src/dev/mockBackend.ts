@@ -1208,7 +1208,7 @@ function autoplay(allow: boolean, openOnly: boolean, history = false) {
     box.dispatchEvent(new Event("input", { bubbles: true }));
     await sleep(50);
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    if (allow) (await until(() => [...document.querySelectorAll("button")].find((b) => /^Allow⏎?$/.test(b.textContent ?? "")))).click();
+    if (allow) (await until(() => [...document.querySelectorAll("button")].find((b) => /^Allow(⌘⏎)?$/.test(b.textContent ?? "")))).click();
   })();
 }
 

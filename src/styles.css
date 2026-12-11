@@ -3894,7 +3894,9 @@ button.permission-quiet { color: var(--text-2); }
 .activity { gap: 8px; }
 .activity > .activity-line { min-height: 30px; padding: 0 12px; margin-left: 0; gap: 7px; border-radius: var(--radius-pill); background: var(--field); color: var(--text-2); }
 .activity > .activity-line:hover:not(:disabled) { background: var(--fill-hover); color: var(--text); }
-.activity.live > .activity-line:first-child { padding: 0 4px; background: none; }
+.activity.live > .activity-line:first-child, .waiting-line > .activity-line, .thinking-line > .activity-line { padding: 0 4px; background: none; }
+/* Waiting for you, as the board says it: saffron words beside the saffron dot. */
+.waiting-line .activity-text { color: var(--accent-ink); font-weight: 600; }
 .composer-box { border-radius: var(--radius-box); padding: 12px 12px 10px 18px; border-color: var(--line-strong); background: var(--field); box-shadow: var(--glass-shadow); }
 .composer-box:focus-within { border-color: var(--faint); box-shadow: 0 0 0 3px var(--accent-soft), var(--glass-shadow); }
 .pane-tabs-track { height: 34px; padding: 0 3px; }

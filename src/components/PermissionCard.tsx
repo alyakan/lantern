@@ -17,17 +17,24 @@ export const REPRODUCE_TOOL = "Reproduce";
 /** Claude's request for approval of one named action (from Lantern's own MCP tool, request_approval). */
 export const APPROVAL_TOOL = "Approval";
 
-/** How long a docked approval waits after it comes in before Allow takes the focus (so Enter allows). */
-export const ALLOW_FOCUS_MS = 400;
 /**
- * And how long the keyboard must have been still: the dock replaces the message box, so words still being typed there (an
- * Enter, a space) would otherwise land on Allow and run the command.
+ * Whether ⌘⏎ (Ctrl+Enter elsewhere) pressed now allows the docked request: never from a field or an editor (where the chord
+ * means something of its own), nor with a dialog or menu open over the chat.
  */
-export const KEYS_QUIET_MS = 1500;
+function allowChord(e: KeyboardEvent): boolean {
+  if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return false;
+  const t = document.activeElement;
+  if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t as HTMLElement | null)?.isContentEditable) return false;
+  // Only from the page, the card itself or the chat: the places Escape denies from (ChatView).
+  if (t && t !== document.body && !t.closest(".permission-dock, .chat-wrap")) return false;
+  return !document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], [role="menu"]');
+}
 
-// When a key was last pressed anywhere in the window.
-let lastKeyAt = Number.NEGATIVE_INFINITY;
-if (typeof window !== "undefined") window.addEventListener("keydown", () => (lastKeyAt = Date.now()), true);
+/**
+ * How long a docked request must have been in sight before ⌘⏎ allows it: a chord pressed for something else as it came in
+ * (it replaces the message box, so the keys land on the page) doesn't answer it.
+ */
+export const ALLOW_ARRIVE_MS = 800;
 
 /** `remember`: an "Always allow…" choice, saved as a rule before the request is answered. */
 type Decide = (id: string, allow: boolean, note?: string, answered?: Record<string, unknown>, remember?: NewRule) => void;
@@ -80,8 +87,8 @@ function alwaysLabel(choices: ReturnType<typeof ruleChoices>) {
 // Any other tool: Allow or Deny, Always allow… for a rule that covers this kind of call from now on, and Reply instead, which
 // denies with your words as the reason, so Claude reads what to do instead.
 //
-// `docked`: shown where the message box is. Allow takes the focus a beat after it comes in, once the keyboard has been still
-// (and unless the focus is somewhere), so Enter allows; Escape denies (ChatView).
+// `docked`: shown where the message box is. ⌘⏎ allows and Escape denies (ChatView). Nothing takes the focus: the card replaces
+// the message box, so a plain Enter typed there, by someone who didn't see it come in, must never run the command.
 function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; onDecide: Decide; docked?: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false);
   // Escape or a press elsewhere closes Always allow… (and that Escape doesn't also deny the card).
@@ -90,25 +97,21 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
   const dockedHere = useContext(DockedPrompt);
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState("");
-  const allowButton = useRef<HTMLButtonElement>(null);
   const pending = item.decision === null;
+  const shownAt = useRef(0);
   useEffect(() => {
-    if (!docked || !pending) return;
-    // After the card has risen in, and only once the keyboard has been still: a key pressed while it appeared, or typing that
-    // was going on in the message box it replaced, never answers it. Until then Allow is a click (or Tab, then Enter) away.
-    let t: ReturnType<typeof setTimeout>;
-    const tryFocus = () => {
-      const wait = lastKeyAt + KEYS_QUIET_MS - Date.now();
-      if (wait > 0) {
-        t = setTimeout(tryFocus, wait);
-        return;
-      }
-      const focus = document.activeElement;
-      if (!focus || focus === document.body) allowButton.current?.focus({ preventScroll: true });
-    };
-    t = setTimeout(tryFocus, ALLOW_FOCUS_MS);
-    return () => clearTimeout(t);
+    if (docked && pending) shownAt.current = Date.now();
   }, [docked, pending]);
+  useEffect(() => {
+    if (!docked || !pending || replying) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (Date.now() - shownAt.current < ALLOW_ARRIVE_MS || !allowChord(e)) return;
+      e.preventDefault();
+      onDecide(item.id, true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [docked, pending, replying, item.id, onDecide]);
   const detail = describeInput(item.input);
   if (item.decision !== null && item.autoRule) {
     return (
@@ -198,8 +201,8 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
         </div>
       ) : (
         <div className="permission-actions">
-          <button className="primary" ref={allowButton} onClick={() => onDecide(item.id, true)}>
-            Allow{docked && <kbd aria-hidden="true">⏎</kbd>}
+          <button className="primary" title={docked ? "Allow (⌘⏎)" : undefined} onClick={() => onDecide(item.id, true)}>
+            Allow{docked && <kbd aria-hidden="true">⌘⏎</kbd>}
           </button>
           {choices.length > 0 && (
             <button className="permission-always" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
