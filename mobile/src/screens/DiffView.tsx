@@ -117,7 +117,7 @@ function MdText({ line, colors }: { line: MdLine; colors: Palette }) {
  * so a swipe on the card still turns the page. `rows`, in place of `text`, draws a few rows of a diff (a finding's lines) and
  * `named` marks the new-file lines among them with a bar.
  */
-export function DiffView({ path, text = "", rows: given, named, wrap = false, gaps = true }: { path: string; text?: string; rows?: DiffRow[]; named?: [number, number]; wrap?: boolean; /** The bar that says lines were skipped ("⋯ line 84"); off for a hunk drawn in a card of its own. */ gaps?: boolean }) {
+export function DiffView({ path, text = "", rows: given, named, wrap = false, gaps = true, plain = false }: { path: string; text?: string; rows?: DiffRow[]; named?: [number, number]; wrap?: boolean; /** The bar that says lines were skipped ("⋯ line 84"); off for a hunk drawn in a card of its own. */ gaps?: boolean; /** As the phone's hunk cards draw code: all in ink, 12 on 20, a fixed 38-wide gutter and no padding above or below the rows. */ plain?: boolean }) {
   const colors = useColors();
   const rows = useMemo(() => (given ?? parseUnifiedDiff(text)).filter((r) => gaps || r.kind !== "gap"), [given, text, gaps]);
   const markdown = isMarkdown(path);
@@ -136,16 +136,17 @@ export function DiffView({ path, text = "", rows: given, named, wrap = false, ga
     );
   }
   // A diff with no numbers in it (see parseUnifiedDiff) gets no gutter.
-  const gutter = widest > 0 ? String(widest).length * 8 + 14 : 0;
+  const gutter = widest > 0 ? (plain ? 38 : String(widest).length * 8 + 14) : 0;
+  const codeFont = plain ? { fontSize: 12, lineHeight: 20 } : null;
   // One column of numbers, as the board has it: the line's in the new file, or in the old one for a line taken out; green or red
   // with the line it numbers.
   const number = (n: number | null, row: DiffRow) => (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: gutter }}>
-      <Text maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[scale.mono, { textAlign: "right", paddingRight: 8, color: row.kind === "add" ? colors.go : row.kind === "del" ? colors.stop : colors.ink3 }]}>{n ?? ""}</Text>
+      <Text maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[scale.mono, codeFont, { textAlign: "right", paddingRight: 8, color: row.kind === "add" ? colors.go : row.kind === "del" ? colors.stop : colors.ink3 }]}>{n ?? ""}</Text>
     </View>
   );
   const body = (
-    <View testID="diff-view" style={{ minWidth: "100%", paddingVertical: 4 }}>
+    <View testID="diff-view" style={{ minWidth: "100%", paddingVertical: plain ? 0 : 4 }}>
       {shown.map((row, i) => {
         if (row.kind === "gap") {
           return (
@@ -175,11 +176,11 @@ export function DiffView({ path, text = "", rows: given, named, wrap = false, ga
                 <MdText line={md} colors={colors} />
               </View>
             ) : (
-              <Text maxFontSizeMultiplier={MAX_TEXT_SCALE} selectable style={[scale.mono, { color: colors.ink, paddingLeft: 4, paddingRight: space.lg }, wrap ? { flex: 1 } : null]}>
+              <Text maxFontSizeMultiplier={MAX_TEXT_SCALE} selectable style={[scale.mono, codeFont, { color: colors.ink, paddingLeft: plain ? 0 : 4, paddingRight: space.lg }, wrap ? { flex: 1 } : null]}>
                 {code.length === 0 || row.text === ""
                   ? row.text || " "
                   : code.map((t, j) => {
-                      const colour = codeColour(t.kind, colors);
+                      const colour = plain ? undefined : codeColour(t.kind, colors);
                       return colour ? (
                         <Text maxFontSizeMultiplier={MAX_TEXT_SCALE} key={j} style={{ color: colour }}>
                           {t.text}

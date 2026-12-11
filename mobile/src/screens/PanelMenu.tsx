@@ -85,6 +85,11 @@ export function PanelMenu({ value, onPick, artifacts = false }: { value: Panel; 
   );
 }
 
+/** The sheet's grabber, as the pane boards draw it: a 36 by 5 bar in the middle, above everything else. */
+export function Grabber() {
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: "#48484a", alignSelf: "center" }} />;
+}
+
 /**
  * The top of the chat's sheet on a phone, as the pane boards draw it: the chat's name, quiet, and Close on the first line, and under
  * them what the sheet shows (`menu`).
@@ -92,6 +97,7 @@ export function PanelMenu({ value, onPick, artifacts = false }: { value: Panel; 
 export function SheetHead({ over, menu, onClose }: { over: string; menu: ReactNode; onClose: () => void }) {
   return (
     <View style={{ gap: 14, paddingHorizontal: space.lg, paddingBottom: 14 }}>
+      <Grabber />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
         <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flex: 1, fontSize: 15, lineHeight: 20 }}>
           {over}

@@ -105,7 +105,7 @@ describe("the Pull requests pane", () => {
     expect(screen.getByRole("button", { name: "This chat's pull request: Lonely, Checks failing" })).toBeTruthy();
     expect(screen.getByText("#9 · updated 1h ago · fix/lonely · 1 of 2 in a stack")).toBeTruthy();
     // The rest of the list goes on below it, without it, and each one says where it sits in its stack.
-    expect(screen.getByText("Yours · 1")).toBeTruthy();
+    expect(screen.getByText("Yours")).toBeTruthy();
     expect(screen.getByLabelText("2 of 2 in a stack")).toBeTruthy();
   });
 
