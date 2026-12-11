@@ -248,5 +248,13 @@ export function stackSections(sections: RemoteWorkItem[][]): WorkEntry[][] {
   );
 }
 
-/** How many pieces of work a section's entries hold. */
-export const entryCount = (entries: WorkEntry[]): number => entries.reduce((n, e) => n + (e.kind === "stack" ? e.items.length : 1), 0);
+/** How many rows a section shows: a stack is one row (led by the pull request that needs you), as the WorkStack board counts it. */
+export const entryCount = (entries: WorkEntry[]): number => entries.length;
+
+/**
+ * The pull request a stack's one row is led by: the first that needs you (blocked or yours to do), else the first with a step,
+ * else the bottom of the stack.
+ */
+export function stackLead(items: RemoteWorkItem[]): RemoteWorkItem {
+  return items.find((i) => bucketOf(i) === "attn") ?? items.find((i) => i.next?.yours) ?? items.find((i) => !!i.next) ?? items[0];
+}
