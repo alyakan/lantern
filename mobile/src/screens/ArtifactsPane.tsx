@@ -5,7 +5,6 @@ import { useController, useSyncState } from "../shell/hooks";
 import { emptyView } from "../sync/reducer";
 import { ArtifactPage } from "../ui/ArtifactPage";
 import { Button, Num, Txt } from "../ui/components";
-import Svg, { Path, Rect } from "react-native-svg";
 import { SheetPill } from "../ui/Sheet";
 import { Markdown } from "../ui/Markdown";
 import { PressScale } from "../ui/motion";
@@ -15,6 +14,7 @@ import { changedFiles } from "../view/changes";
 import { ago } from "../view/home";
 import { artifactFolder, artifactHeading, artifactTitle, changedWhen, KIND_LABEL, MERMAID_NOTE, WEB_NOTE, type Artifact, type ArtifactKind } from "../view/artifacts";
 import { BackPill, FloatIcon } from "./ChangesPane";
+import { Grabber } from "./PanelMenu";
 
 /**
  * What the open chat's folder keeps in `.lantern/artifacts/` on the Mac (pages, pictures, notes and diagrams Claude wrote to be
@@ -197,51 +197,54 @@ function Viewer({ artifact, text, error, bottom, onRetry }: { artifact: Artifact
 /** Each kind's chip, as the board tints them: a page saffron, a picture and a diagram blue, notes grey. */
 const CHIP: Record<ArtifactKind, { bg: string; fg: string; light: string }> = {
   html: { bg: "#3a2e05", fg: "#f2b705", light: "#a15c00" },
-  svg: { bg: "#0b2a4a", fg: "#64b5ff", light: "#1f5fbf" },
-  markdown: { bg: "#39393d", fg: "#ffffff", light: "#3c3c43" },
-  mermaid: { bg: "#0b2a4a", fg: "#64b5ff", light: "#1f5fbf" },
+  svg: { bg: "#0c2a47", fg: "#64b5ff", light: "#1f5fbf" },
+  markdown: { bg: "#3a3a3c", fg: "#ffffff", light: "#3c3c43" },
+  mermaid: { bg: "#0c2a47", fg: "#64b5ff", light: "#1f5fbf" },
 };
 
-/** A card's picture: not the artifact itself (that is read only when it is opened), but what its kind looks like, as the board draws them. */
+/** A card's picture: not the artifact itself (that is read only when it is opened), but what its kind looks like, drawn across the card's whole width as the board draws them. */
 function Thumb({ kind }: { kind: ArtifactKind }) {
   const colors = useColors();
   const grey = colors.isDark ? "#48484a" : "#c7c7cc";
+  const link = "#6e6e73";
+  const bar = (height: `${number}%`, fill: string) => <View style={{ flex: 1, height, backgroundColor: fill, borderTopLeftRadius: 4, borderTopRightRadius: 4 }} />;
+  const line = (width: `${number}%`, thick: number, fill: string) => <View style={{ width, height: thick, borderRadius: thick / 2, backgroundColor: fill }} />;
   return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: 112, backgroundColor: colors.isDark ? "#000000" : colors.paper, alignItems: "center", justifyContent: "center" }}>
-      <Svg width="100%" height={112} viewBox="0 0 160 112" preserveAspectRatio="xMidYMid meet">
-        {kind === "html" && (
-          <>
-            <Rect x={16} y={72} width={28} height={24} rx={4} fill={grey} />
-            <Rect x={50} y={52} width={28} height={44} rx={4} fill={grey} />
-            <Rect x={84} y={62} width={28} height={34} rx={4} fill={grey} />
-            <Rect x={118} y={30} width={28} height={66} rx={4} fill="#f2b705" />
-          </>
-        )}
-        {kind === "svg" && (
-          <>
-            <Rect x={14} y={16} width={56} height={30} rx={9} fill="none" stroke="#f2b705" strokeWidth={2} />
-            <Rect x={90} y={16} width={56} height={30} rx={9} fill="none" stroke="#5ad8ff" strokeWidth={2} />
-            <Path d="M70 31h20M80 31v33" stroke={grey} strokeWidth={2} />
-            <Rect x={50} y={64} width={64} height={30} rx={9} fill="none" stroke="#ff6a4d" strokeWidth={2} />
-          </>
-        )}
-        {kind === "markdown" && (
-          <>
-            <Rect x={16} y={18} width={78} height={8} rx={4} fill={colors.ink} />
-            <Rect x={16} y={36} width={128} height={6} rx={3} fill={grey} />
-            <Rect x={16} y={50} width={116} height={6} rx={3} fill={grey} />
-            <Rect x={16} y={64} width={96} height={6} rx={3} fill={grey} />
-            <Rect x={16} y={78} width={110} height={6} rx={3} fill={grey} />
-          </>
-        )}
-        {kind === "mermaid" && (
-          <>
-            <Rect x={46} y={10} width={68} height={22} rx={11} fill="none" stroke={colors.ink2} strokeWidth={2} />
-            <Path d="M80 32v14M80 88v16" stroke={grey} strokeWidth={2} />
-            <Path d="M80 46 101 67 80 88 59 67Z" fill="none" stroke="#5ad8ff" strokeWidth={2} />
-          </>
-        )}
-      </Svg>
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ height: 112, backgroundColor: colors.isDark ? "#000000" : colors.paper, overflow: "hidden" }, kind === "html" && { flexDirection: "row", alignItems: "flex-end", gap: 6, paddingTop: 16, paddingHorizontal: 16, paddingBottom: 14 }, kind === "markdown" && { padding: 16, gap: 8 }]}>
+      {kind === "html" && (
+        <>
+          {bar("30%", grey)}
+          {bar("55%", grey)}
+          {bar("42%", grey)}
+          {bar("80%", "#f2b705")}
+        </>
+      )}
+      {kind === "svg" && (
+        <>
+          <View style={{ position: "absolute", left: 14, top: 16, width: 56, height: 28, borderRadius: 8, borderWidth: 1.5, borderColor: "#f2b705" }} />
+          <View style={{ position: "absolute", right: 14, top: 16, width: 56, height: 28, borderRadius: 8, borderWidth: 1.5, borderColor: "#5ad8ff" }} />
+          <View style={{ position: "absolute", alignSelf: "center", bottom: 16, width: 64, height: 28, borderRadius: 8, borderWidth: 1.5, borderColor: "#ff6a4d" }} />
+          <View style={{ position: "absolute", left: 70, right: 70, top: 30, height: 1.5, backgroundColor: link }} />
+          <View style={{ position: "absolute", alignSelf: "center", top: 44, bottom: 44, width: 1.5, backgroundColor: link }} />
+        </>
+      )}
+      {kind === "markdown" && (
+        <>
+          {line("60%", 8, colors.ink)}
+          {line("100%", 6, grey)}
+          {line("90%", 6, grey)}
+          {line("75%", 6, grey)}
+          {line("85%", 6, grey)}
+        </>
+      )}
+      {kind === "mermaid" && (
+        <>
+          <View style={{ position: "absolute", alignSelf: "center", top: 14, width: 70, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: "#9a9aa1" }} />
+          <View style={{ position: "absolute", alignSelf: "center", top: 36, width: 1.5, height: 18, backgroundColor: link }} />
+          <View style={{ position: "absolute", alignSelf: "center", top: 54, width: 26, height: 26, borderWidth: 1.5, borderColor: "#5ad8ff", transform: [{ rotate: "45deg" }] }} />
+          <View style={{ position: "absolute", alignSelf: "center", top: 84, width: 1.5, height: 14, backgroundColor: link }} />
+        </>
+      )}
     </View>
   );
 }
@@ -256,7 +259,10 @@ function PhoneArtifacts({ head, items, listError, current, text, error, onOpen, 
   const now = Date.now();
   if (current)
     return (
-      <View testID="artifacts-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: 16 }}>
+      <View testID="artifacts-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: 12 }}>
+        <View style={{ marginBottom: 14 }}>
+          <Grabber />
+        </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: space.lg, paddingBottom: 10 }}>
           <BackPill label="Artifacts" onPress={onBack} />
           <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end" }}>
@@ -274,7 +280,7 @@ function PhoneArtifacts({ head, items, listError, current, text, error, onOpen, 
     );
   const sorted = items ? [...items].sort((a, b) => b.modified - a.modified) : null;
   return (
-    <View testID="artifacts-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: 16 }}>
+    <View testID="artifacts-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: 12 }}>
       {head}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 14 }}>
         {listError && (
@@ -297,7 +303,7 @@ function PhoneArtifacts({ head, items, listError, current, text, error, onOpen, 
               <Num size={32} style={{ lineHeight: 34 }}>
                 {sorted.length}
               </Num>
-              <Txt variant="small" tone="ink2" style={{ fontSize: 17, lineHeight: 22 }}>
+              <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20 }}>
                 in this folder · newest first
               </Txt>
             </View>
@@ -307,18 +313,18 @@ function PhoneArtifacts({ head, items, listError, current, text, error, onOpen, 
                 return (
                   <PressScale key={a.name} accessibilityRole="button" accessibilityLabel={`${artifactFolder(a.name)}${artifactTitle(a.name)}, ${KIND_LABEL[a.kind]}`} accessibilityHint="Opens it" onPress={() => onOpen(a.name)} haptic="select" scaleTo={0.97} style={{ flexBasis: "47%", flexGrow: 1, borderRadius: 18, overflow: "hidden", backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
                     <Thumb kind={a.kind} />
-                    <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12, gap: 6 }}>
-                      <Txt variant="body" numberOfLines={2} style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
+                    <View style={{ paddingHorizontal: 12, paddingVertical: 10, gap: 4 }}>
+                      <Txt variant="body" numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
                         {artifactHeading(a.name)}
                       </Txt>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                        <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: colors.isDark ? chip.bg : colors.wash }}>
-                          <Txt variant="tiny" style={{ fontSize: 12, lineHeight: 16, fontWeight: "700", letterSpacing: 0.6, color: colors.isDark ? chip.fg : chip.light }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <View style={{ paddingHorizontal: 7, paddingVertical: 3, borderRadius: radius.pill, backgroundColor: colors.isDark ? chip.bg : colors.wash }}>
+                          <Txt variant="tiny" style={{ fontSize: 11, lineHeight: 13, fontWeight: "700", letterSpacing: 0.22, color: colors.isDark ? chip.fg : chip.light }}>
                             {KIND_LABEL[a.kind].toUpperCase()}
                           </Txt>
                         </View>
                         {!!a.modified && (
-                          <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 20 }}>
+                          <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, lineHeight: 18 }}>
                             {changedWhen(ago(a.modified, now))}
                           </Txt>
                         )}
@@ -328,7 +334,7 @@ function PhoneArtifacts({ head, items, listError, current, text, error, onOpen, 
                 );
               })}
             </View>
-            <Txt variant="small" tone="ink2" style={{ textAlign: "center", fontSize: 15, lineHeight: 20, marginTop: 4 }}>
+            <Txt variant="small" tone="ink2" style={{ textAlign: "center", fontSize: 13, lineHeight: 18 }}>
               Tap one to open it full screen
             </Txt>
           </>

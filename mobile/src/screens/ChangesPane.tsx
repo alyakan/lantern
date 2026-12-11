@@ -15,6 +15,7 @@ import { radius, softChoice, space, useColors } from "../ui/theme";
 import { changedFileOf, changedFiles, changesLine, EMPTY_SCOPE, fromMac, inEditOrder, SCOPES, withLinked, type ChangedFile } from "../view/changes";
 import { diffHunks } from "../view/fileDiff";
 import { DiffView } from "./DiffView";
+import { Grabber } from "./PanelMenu";
 
 /**
  * A tablet's right-hand pane: the files changed, and a diff of the one chosen, read from the Mac the way the chat's own "What
@@ -220,7 +221,10 @@ export function ChangesPane({ slot, onHide, hideLabel = "Hide", inSheet = false,
 function DiffStat({ added, removed }: { added: number; removed: number }) {
   const colors = useColors();
   const total = added + removed;
-  const green = total === 0 ? 0 : Math.round((added / total) * 5);
+  // Rounded down, but a change with both kinds of line always shows both colours (+7 −3 is three green, two red).
+  let green = total === 0 ? 0 : Math.floor((added / total) * 5);
+  if (removed > 0 && green === 5) green = 4;
+  if (added > 0 && green === 0) green = 1;
   return (
     <View accessibilityElementsHidden style={{ flexDirection: "row", gap: 2, width: 44 }}>
       {[0, 1, 2, 3, 4].map((i) => (
@@ -234,7 +238,7 @@ function DiffStat({ added, removed }: { added: number; removed: number }) {
 function Counts({ added, removed, size = 13 }: { added: number; removed: number; size?: number }) {
   const colors = useColors();
   return (
-    <View style={{ flexDirection: "row", gap: 5, alignItems: "baseline" }}>
+    <View style={{ flexDirection: "row", gap: size > 13 ? 5 : 4, alignItems: "baseline" }}>
       {added > 0 && <Num size={size} color={colors.go}>{`+${added}`}</Num>}
       {removed > 0 && <Num size={size} color={colors.stop}>{`−${removed}`}</Num>}
     </View>
@@ -262,14 +266,17 @@ function PhoneChanges({ head, scope, canScopes, onScope, files, known, failed, b
   const named = hunks.length > 1 || hunks.some((h) => h.name);
   if (reading && shown && path) {
     return (
-      <View testID="changes-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: 16 }}>
+      <View testID="changes-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: 12 }}>
+        <View style={{ marginBottom: 14 }}>
+          <Grabber />
+        </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: space.lg, paddingBottom: 14 }}>
           <BackPill label="Changes" onPress={onBack} />
           <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end" }}>
             <Txt variant="body" accessibilityRole="header" numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
               {shown.name}
             </Txt>
-            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 5 }}>
+            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4 }}>
               {!shown.linked && <Counts added={shown.added} removed={shown.removed} />}
               <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18 }}>
                 {`${shown.linked ? "" : "· "}${at + 1} of ${files.length}`}
@@ -277,7 +284,7 @@ function PhoneChanges({ head, scope, canScopes, onScope, files, known, failed, b
             </View>
           </View>
         </View>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16, gap: 10 }}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16, gap: 14 }}>
           {!!shown.folder && !named && (
             <Txt variant="small" tone="ink2" numberOfLines={1} ellipsizeMode="head" style={{ paddingHorizontal: space.lg, fontSize: 13, lineHeight: 18 }}>
               {shown.folder}
@@ -300,18 +307,18 @@ function PhoneChanges({ head, scope, canScopes, onScope, files, known, failed, b
             (named ? (
               // As the PaneDiff board draws a change: each hunk in a card of its own, under the folder and the function it is in.
               hunks.map((h, i) => (
-                <View key={i} style={{ gap: 8, marginTop: i > 0 ? 8 : 0 }}>
+                <View key={i} style={{ gap: 14 }}>
                   <Txt variant="small" tone="ink2" numberOfLines={1} ellipsizeMode="head" style={{ paddingHorizontal: space.lg, fontSize: 13, lineHeight: 18 }}>
                     {[shown.folder, h.name].filter(Boolean).join(" · ")}
                   </Txt>
                   <View style={{ marginHorizontal: 8, borderRadius: 18, paddingVertical: 10, overflow: "hidden", backgroundColor: colors.isDark ? "#000000" : colors.paper }}>
-                    <DiffView path={path} text={h.text} gaps={false} />
+                    <DiffView path={path} text={h.text} gaps={false} plain />
                   </View>
                 </View>
               ))
             ) : (
               <View style={{ marginHorizontal: 8, borderRadius: 18, paddingVertical: 10, overflow: "hidden", backgroundColor: colors.isDark ? "#000000" : colors.paper }}>
-                <DiffView path={path} text={text} />
+                <DiffView path={path} text={text} plain />
               </View>
             ))}
         </ScrollView>
@@ -323,7 +330,7 @@ function PhoneChanges({ head, scope, canScopes, onScope, files, known, failed, b
     );
   }
   return (
-    <View testID="changes-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: 16 }}>
+    <View testID="changes-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: 12 }}>
       {head}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 14 }}>
         <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 10 }}>

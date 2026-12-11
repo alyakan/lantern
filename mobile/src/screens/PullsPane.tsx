@@ -7,7 +7,7 @@ import type { RemotePullStep } from "../protocol/generated/RemotePullStep";
 import { useController, useSyncPick } from "../shell/hooks";
 import { Chevron } from "../ui/Chevron";
 import { CommentIcon, PullIcon, StackIcon } from "../ui/PullIcons";
-import { Button, Eyebrow, Txt } from "../ui/components";
+import { Button, Eyebrow, Num, Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
 import { SheetPill } from "../ui/Sheet";
 import { DiffSkeleton } from "../ui/skeleton";
@@ -93,7 +93,7 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
   // On a phone (the sheet's own top given) the list is drawn as the board has it: a dot in each row's tone, bigger words, raised cards.
   const phone = !!head;
   // Ready to merge is yours to do: saffron, as the board draws it.
-  const phoneTone = (tone: string) => ({ bad: colors.stop, you: colors.hi, wait: colors.working, ready: colors.hi } as Record<string, string>)[tone] ?? colors.ink3;
+  const phoneTone = (tone: string) => ({ bad: colors.stop, you: colors.hi, wait: colors.working, ready: colors.hi } as Record<string, string>)[tone] ?? (colors.isDark ? "#48484a" : colors.ink3);
   // Your work says which pull request is this chat's (and where each sits in its stack); asked for once if the phone has none yet.
   const { work } = useSyncPick("pulls-work", (s) => ({ work: s.work }));
   useEffect(() => {
@@ -118,9 +118,10 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
 
   // The meta line as the Mac's: its parts, then where it stands in its tone. The dot ends a part, so a wrapped line never opens on one.
   const metaLine = (parts: string[], word: string, tone: string) => (
-    <Txt variant="small" tone="ink2" style={phone ? { fontSize: 15, lineHeight: 20 } : undefined}>
+    <Txt variant="small" tone="ink2" style={phone ? { fontSize: 13, lineHeight: 18 } : undefined}>
       {parts.map((m) => (phone ? `${m} · ` : `${m}  ·  `)).join("")}
-      <Txt variant="small" tone={toneOf(tone)} style={phone ? { fontSize: 15, lineHeight: 20, color: phoneTone(tone) } : { fontWeight: "500" }}>
+      {/* On a phone only a pull request that is ready or failing colours its word; every other state reads in the meta's own grey. */}
+      <Txt variant="small" tone={toneOf(tone)} style={phone ? { fontSize: 13, lineHeight: 18, color: tone === "ready" || tone === "bad" ? phoneTone(tone) : colors.ink2 } : { fontWeight: "500" }}>
         {word}
       </Txt>
     </Txt>
@@ -143,26 +144,21 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
           onPress={() => (stack ? setOpen((m) => ({ ...m, [r.key]: !isOpen })) : openGitHub(r.url))}
           haptic="select"
           scaleTo={0.99}
-          style={{ flexDirection: "row", alignItems: phone ? "center" : "flex-start", gap: phone ? 14 : 12, paddingTop: phone ? 14 : 16, paddingBottom: r.step && !(stack && isOpen) ? 10 : phone ? 14 : 16, paddingHorizontal: phone ? 14 : space.lg }}
+          style={{ flexDirection: "row", alignItems: phone ? "center" : "flex-start", gap: 12, paddingTop: phone ? 12 : 16, paddingBottom: r.step && !(stack && isOpen) ? 10 : phone ? 12 : 16, paddingHorizontal: phone ? 14 : space.lg }}
         >
           {phone ? (
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: phoneTone(r.tone) }} />
           ) : (
             <View style={{ paddingTop: 3 }}>{stack ? <StackIcon color={colors.ink2} /> : <PullIcon color={colors.go} />}</View>
           )}
-          <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: phone ? 0 : 6 }}>
             <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-              <Txt variant="body" numberOfLines={3} style={[{ flex: 1, fontWeight: "600" }, phone && { fontSize: 17, lineHeight: 22 }]}>
+              <Txt variant="body" numberOfLines={phone ? 1 : 3} style={[{ flex: 1, fontWeight: "600" }, phone && { fontSize: 15, lineHeight: 20 }]}>
                 {r.name ? `${r.title} ${r.name}` : r.title}
               </Txt>
-              {phone && !stack && place && (
-                <Txt variant="small" tone="ink2" accessibilityLabel={`${place.pos} of ${place.of} in a stack`} style={{ fontSize: 15, lineHeight: 20, fontWeight: "700", fontVariant: ["tabular-nums"], paddingTop: 1 }}>
-                  {`${place.pos}/${place.of}`}
-                </Txt>
-              )}
               {stack && (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 3 }}>
-                  <Txt variant="small" tone="ink2" style={phone ? { fontSize: 15, lineHeight: 20, fontWeight: "600" } : undefined}>
+                  <Txt variant="small" tone="ink2" style={phone ? { fontSize: 13, lineHeight: 18, fontWeight: "600" } : undefined}>
                     {phone ? `${r.rungs.length} in a stack` : `Stack of ${r.rungs.length}`}
                   </Txt>
                   <View style={{ transform: [{ rotate: isOpen ? "180deg" : "0deg" }] }}>
@@ -183,10 +179,16 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
               )}
             </View>
           </View>
+          {/* A stack's place ("2/3") sits at the row's own level, centred, as the board has it. */}
+          {phone && !stack && place && (
+            <Num size={13} color={colors.ink2} accessibilityLabel={`${place.pos} of ${place.of} in a stack`}>
+              {`${place.pos}/${place.of}`}
+            </Num>
+          )}
         </PressScale>
-        {r.step && !(stack && isOpen) && <View style={{ paddingLeft: phone ? 38 : space.lg + 27, paddingRight: space.lg, paddingBottom: phone ? 14 : 16 }}>{stepButton(r.step)}</View>}
+        {r.step && !(stack && isOpen) && <View style={{ paddingLeft: phone ? 36 : space.lg + 27, paddingRight: space.lg, paddingBottom: phone ? 12 : 16 }}>{stepButton(r.step)}</View>}
         {stack && isOpen && (
-          <View style={{ gap: 12, paddingLeft: phone ? 38 : space.lg + 27, paddingRight: space.lg, paddingBottom: 16 }}>
+          <View style={{ gap: 12, paddingLeft: phone ? 36 : space.lg + 27, paddingRight: space.lg, paddingBottom: 16 }}>
             {r.headline && (
               <Txt variant="small" tone={r.headline.ready ? "go" : "ink2"}>
                 {r.headline.text}
@@ -235,28 +237,28 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
   const mine = phone ? thisChatsPull(all, work, slot) : null;
   const sections = withoutRow(all, mine?.row.key ?? null);
   const hero = mine && (
-    <View key="mine" style={{ gap: 10 }}>
+    <View key="mine" style={{ gap: 8 }}>
       <Eyebrow color={colors.hi}>This chat's branch</Eyebrow>
-      <PressScale accessibilityRole="button" accessibilityLabel={`This chat's pull request: ${mine.row.title}, ${mine.row.word}`} accessibilityHint={mine.row.url ? "Opens it on GitHub" : undefined} onPress={() => openGitHub(mine.row.url)} haptic="select" scaleTo={0.99} style={{ backgroundColor: colors.isDark ? colors.raised : colors.paper, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 16, gap: 10 }}>
-        <View style={{ gap: 4 }}>
-          <Txt variant="body" numberOfLines={3} style={{ fontSize: 22, lineHeight: 27, fontWeight: "700" }}>
+      <PressScale accessibilityRole="button" accessibilityLabel={`This chat's pull request: ${mine.row.title}, ${mine.row.word}`} accessibilityHint={mine.row.url ? "Opens it on GitHub" : undefined} onPress={() => openGitHub(mine.row.url)} haptic="select" scaleTo={0.99} style={{ backgroundColor: colors.isDark ? colors.raised : colors.paper, borderRadius: 18, padding: 14, gap: 10 }}>
+        <View>
+          <Txt variant="body" numberOfLines={3} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
             {mine.row.title}
           </Txt>
-          <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20 }}>
+          <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18 }}>
             {[...new Set([...mine.row.meta, ...(mine.branch ? [mine.branch] : [])])].concat(mine.stack ? [`${mine.stack.pos} of ${mine.stack.of} in a stack`] : []).join(" · ")}
           </Txt>
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 34, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: `${phoneTone(mine.row.tone)}2e` }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: mine.row.tone === "bad" ? (colors.isDark ? "#3d1810" : `${colors.stop}1f`) : colors.isDark ? "#3a3a3c" : colors.wash }}>
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: phoneTone(mine.row.tone) }} />
-            <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: phoneTone(mine.row.tone) }}>
+            <Txt variant="small" style={{ fontSize: 13, lineHeight: 18, fontWeight: "600", color: mine.row.tone === "bad" ? phoneTone("bad") : colors.ink }}>
               {mine.row.word}
             </Txt>
           </View>
           {mine.row.comments > 0 && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 34, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : colors.wash }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#3a3a3c" : colors.wash }}>
               <CommentIcon color={colors.ink2} size={14} />
-              <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
+              <Txt variant="small" style={{ fontSize: 13, lineHeight: 18, fontWeight: "600" }}>
                 {String(mine.row.comments)}
               </Txt>
             </View>
@@ -269,14 +271,14 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
   // The list stays while it is asked again: this says it is being refreshed, or how fresh it is.
   const freshness = (data?.github || loading) && (
     <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
-      <Txt variant="small" tone="ink2" numberOfLines={1} style={[{ flexShrink: 1 }, phone && { fontSize: 15, lineHeight: 20 }]}>
+      <Txt variant="small" tone="ink2" numberOfLines={1} style={[{ flexShrink: 1 }, phone && { fontSize: 13, lineHeight: 18 }]}>
         {[data?.github, loading ? (data ? "Refreshing…" : "Asking GitHub…") : got ? `Updated ${agoShort(got.at, Date.now())}` : null].filter(Boolean).join(phone ? " · " : "  ·  ")}
       </Txt>
       {loading && <ActivityIndicator size="small" color={colors.ink2} />}
     </View>
   );
   return (
-    <View testID="pulls-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: inSheet || float?.floating ? 16 : insets.top + 6 }}>
+    <View testID="pulls-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: head ? 12 : inSheet || float?.floating ? 16 : insets.top + 6 }}>
       {head ?? (
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg, paddingBottom: 8 }}>
         <View style={{ flex: 1 }}>
@@ -295,7 +297,7 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
         <SheetPill label={hideLabel} onPress={onHide} />
       </View>
       )}
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: insets.bottom + 24, gap: phone ? 24 : space.xl }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: insets.bottom + 24, gap: phone ? 14 : space.xl }}>
         {problem && (
           <View style={{ gap: 4, alignItems: "flex-start" }}>
             <Txt tone={data ? "ink2" : "stop"} accessibilityRole="alert">
@@ -318,11 +320,11 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
           [hero, ...sections.map((s, si) => {
             const folded = s.folded && !open[`section:${s.title}`];
             return (
-              <View key={s.title} style={{ gap: phone ? 10 : 8 }}>
+              <View key={s.title} style={{ gap: 8 }}>
                 <PressScale accessibilityRole={s.folded ? "button" : "header"} accessibilityState={s.folded ? { expanded: !folded } : undefined} disabled={!s.folded} onPress={() => setOpen((m) => ({ ...m, [`section:${s.title}`]: folded }))} haptic="select" scaleTo={0.99} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                   {phone ? (
                     // The board's eyebrows: the first (what is yours) in saffron, the rest quiet.
-                    <Eyebrow color={si === 0 && !mine ? colors.hi : undefined}>{`${s.title} · ${s.rows.length}`}</Eyebrow>
+                    <Eyebrow color={si === 0 && !mine ? colors.hi : undefined}>{s.title}</Eyebrow>
                   ) : (
                     <Txt variant="small" tone="ink2" style={{ fontWeight: "600" }}>
                       {`${s.title}  ${s.rows.length}`}
@@ -340,7 +342,7 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
                     {s.rows.map((r, i) => (
                       <View key={r.key}>
                         {/* On a phone the rule starts at the words, past the dot, as iOS's grouped lists do. */}
-                        {phone && i > 0 && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: 38 }} />}
+                        {phone && i > 0 && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: 36 }} />}
                         {row(r, i === s.rows.length - 1)}
                       </View>
                     ))}
@@ -354,7 +356,11 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
           (phone ? (
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingHorizontal: 4 }}>
               {freshness || <View />}
-              <Button label="Refresh" kind="ghost" disabled={loading} onPress={() => void load(true)} />
+              <PressScale accessibilityRole="button" accessibilityLabel="Refresh" accessibilityState={{ disabled: loading }} disabled={loading} opacity={loading ? 0.5 : 1} onPress={() => void load(true)} haptic="select" scaleTo={0.96} style={{ height: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : colors.wash, alignItems: "center", justifyContent: "center" }}>
+                <Txt variant="small" style={{ fontSize: 13, lineHeight: 18, fontWeight: "600" }}>
+                  Refresh
+                </Txt>
+              </PressScale>
             </View>
           ) : (
             <View style={{ alignItems: "flex-start" }}>
