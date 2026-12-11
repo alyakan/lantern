@@ -6,7 +6,7 @@ import type { SFSymbol } from "sf-symbols-typescript";
 import { Txt } from "./components";
 import { PressScale } from "./motion";
 import { Dots } from "./skeleton";
-import { radius, space, useColors } from "./theme";
+import { radius, useColors } from "./theme";
 import { SheetBar } from "./Sheet";
 
 /**
@@ -52,9 +52,9 @@ export function SettingsSection({ label, footer, plain = false, children }: { la
   const rows = Children.toArray(children).filter(Boolean);
   if (rows.length === 0) return null;
   return (
-    <View style={{ gap: 6 }}>
+    <View style={{ gap: plain ? 14 : 6 }}>
       {!!label && (
-        <Txt variant="eyebrow" tone="ink2" accessibilityRole="header" style={{ marginLeft: 6, marginTop: 14 }}>
+        <Txt variant="eyebrow" tone="ink2" accessibilityRole="header" style={plain ? { marginLeft: 4 } : { marginLeft: 6, marginTop: 14 }}>
           {label}
         </Txt>
       )}
@@ -62,7 +62,7 @@ export function SettingsSection({ label, footer, plain = false, children }: { la
       <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, overflow: "hidden" }}>
         {rows.map((row, i) => (
           <Fragment key={i}>
-            {i > 0 && <View style={{ height: colors.isDark ? StyleSheet.hairlineWidth : 1, marginLeft: plain ? PLAIN_PAD : PAD + TILE + 11, backgroundColor: colors.isDark ? colors.shapeStrong : colors.rule }} />}
+            {i > 0 && <View style={{ height: colors.isDark ? StyleSheet.hairlineWidth : 1, marginLeft: plain ? PLAIN_PAD : PAD + TILE + 11, backgroundColor: colors.isDark ? (plain ? colors.rule : colors.shapeStrong) : colors.rule }} />}
             {row}
           </Fragment>
         ))}
@@ -88,7 +88,7 @@ export interface Look {
  */
 export function SettingsRow({ look, title, detail, value, right, onPress, chevron = !!onPress, tone = "ink", accessibilityHint }: { look?: Look; title: string; detail?: string | null; value?: string | null; right?: ReactNode; onPress?: () => void; chevron?: boolean; tone?: "ink" | "stop"; accessibilityHint?: string }) {
   const body = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: look ? ROW : PLAIN_ROW, paddingHorizontal: look ? PAD : PLAIN_PAD, paddingVertical: 8 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: look ? ROW : PLAIN_ROW, paddingHorizontal: look ? PAD : PLAIN_PAD, paddingVertical: look || detail ? 8 : 0 }}>
       {/* Beside a name with a line under it, the square stays by the name, at the top. */}
       {look && <View style={detail ? { alignSelf: "flex-start" } : undefined}><Tile {...look} /></View>}
       <View style={{ flex: 1, gap: 1, paddingTop: detail ? 3 : 0 }}>

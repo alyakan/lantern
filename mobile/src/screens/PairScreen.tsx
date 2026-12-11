@@ -11,8 +11,8 @@ import { Button, Txt } from "../ui/components";
 import { AboveKeyboard } from "../ui/keyboard";
 import { Dots } from "../ui/skeleton";
 import { PressScale } from "../ui/motion";
-import Svg, { Defs, G, LinearGradient, Path, RadialGradient, Rect, Stop } from "react-native-svg";
-import { lightColors, radius, space, useBody, useColors } from "../ui/theme";
+import Svg, { Defs, G, Path, RadialGradient, Rect, Stop } from "react-native-svg";
+import { radius, space, useBody, useColors } from "../ui/theme";
 
 /** How long a code the camera has seen and refused is ignored, so one bad code isn't refused thirty times a second. */
 const IGNORE_MS = 3000;
@@ -21,7 +21,14 @@ const IGNORE_MS = 3000;
 const FRAME_PHONE = 220;
 const FRAME_TABLET = 300;
 
-const Corner = ({ style }: { style: object }) => <View style={[{ position: "absolute", width: 50, height: 50, borderColor: lightColors.hi, borderWidth: 5 }, style]} />;
+/** The frame's four corners as the board draws them: one 220-wide drawing, round caps, scaled to the frame's size. */
+function Corners({ size, color }: { size: number; color: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 220 220">
+      <Path d="M4 48V16A12 12 0 0 1 16 4h32M172 4h32a12 12 0 0 1 12 12v32M216 172v32a12 12 0 0 1-12 12h-32M48 216H16A12 12 0 0 1 4 204v-32" fill="none" stroke={color} strokeWidth={6} strokeLinecap="round" />
+    </Svg>
+  );
+}
 
 /** Where the code will be before the camera is on: a soft checkerboard the size of a code, its two far corners rounded. */
 function CodeShadow({ size }: { size: number }) {
@@ -41,24 +48,18 @@ function CodeShadow({ size }: { size: number }) {
   );
 }
 
-/** The night behind the frame: a faint light where the code goes, darkening to nearly black under the card. */
-function Ground({ night }: { night: string }) {
+/** The night behind the frame, as the board has it: a faint light high up (30% down), darkening to nearly black. */
+function Ground() {
   return (
     <Svg style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} width="100%" height="100%" preserveAspectRatio="none" accessibilityElementsHidden pointerEvents="none">
       <Defs>
-        <RadialGradient id="glow" cx="50%" cy="36%" rx="70%" ry="45%">
-          <Stop offset="0" stopColor="#ffffff" stopOpacity={0.05} />
-          <Stop offset="1" stopColor="#ffffff" stopOpacity={0} />
+        <RadialGradient id="glow" cx="50%" cy="30%" rx="120%" ry="70%" fx="50%" fy="30%">
+          <Stop offset="0" stopColor="#2a2a2e" />
+          <Stop offset="0.7" stopColor="#0d0d0f" />
+          <Stop offset="1" stopColor="#0d0d0f" />
         </RadialGradient>
-        <LinearGradient id="fall" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0.5" stopColor="#000000" stopOpacity={0} />
-          <Stop offset="0.7" stopColor="#000000" stopOpacity={0.7} />
-          <Stop offset="1" stopColor="#000000" stopOpacity={0.85} />
-        </LinearGradient>
       </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill={night} />
       <Rect x="0" y="0" width="100%" height="100%" fill="url(#glow)" />
-      <Rect x="0" y="0" width="100%" height="100%" fill="url(#fall)" />
     </Svg>
   );
 }
@@ -67,8 +68,8 @@ function Ground({ night }: { night: string }) {
 function Step({ text, lit = false }: { text: string; lit?: boolean }) {
   const colors = useColors();
   return (
-    <View style={{ minHeight: 34, paddingHorizontal: 12, borderRadius: radius.pill, justifyContent: "center", backgroundColor: lit ? (colors.isDark ? "#3a2e05" : colors.hiSoft) : colors.isDark ? colors.raised : colors.wash }}>
-      <Txt variant="body" style={{ fontSize: 16, lineHeight: 21, fontWeight: "700", color: lit ? (colors.isDark ? colors.hi : colors.ink) : colors.ink }}>
+    <View style={{ height: 34, paddingHorizontal: 12, borderRadius: radius.pill, justifyContent: "center", backgroundColor: lit ? (colors.isDark ? "#3a2e05" : colors.hiSoft) : colors.isDark ? colors.raised : colors.wash }}>
+      <Txt variant="body" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: lit ? (colors.isDark ? colors.hi : colors.ink) : colors.ink }}>
         {text}
       </Txt>
     </View>
@@ -129,10 +130,10 @@ export function PairScreen({ initialPaste = false }: { initialPaste?: boolean })
     // Above the keyboard, so the field being typed in isn't covered by it, and a tap on the background closes it.
     <AboveKeyboard dismissOnTap style={{ backgroundColor: colors.night }}>
       <StatusBar style="light" />
-      <Ground night={colors.night} />
+      <Ground />
       {/* The camera has the whole screen; on a tablet the words are a card over its foot, as wide as the other words-on-paper screens. */}
       <View testID="pair-screen" style={{ flex: 1, width: "100%" }}>
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingTop: insets.top }}>
+      <View style={{ flex: 1, alignItems: "center", justifyContent: tablet ? "center" : "flex-start", paddingTop: tablet ? insets.top : 170 }}>
         {camera ? (
           <CameraView style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={scanned} />
         ) : null}
@@ -150,10 +151,7 @@ export function PairScreen({ initialPaste = false }: { initialPaste?: boolean })
             style={{ width: frame, height: frame, alignItems: "center", justifyContent: "center" }}
           >
             <View pointerEvents="none" accessibilityElementsHidden style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
-              <Corner style={{ top: 0, left: 0, borderRightWidth: 0, borderBottomWidth: 0, borderTopLeftRadius: 18 }} />
-              <Corner style={{ top: 0, right: 0, borderLeftWidth: 0, borderBottomWidth: 0, borderTopRightRadius: 18 }} />
-              <Corner style={{ bottom: 0, left: 0, borderRightWidth: 0, borderTopWidth: 0, borderBottomLeftRadius: 18 }} />
-              <Corner style={{ bottom: 0, right: 0, borderLeftWidth: 0, borderTopWidth: 0, borderBottomRightRadius: 18 }} />
+              <Corners size={frame} color={colors.hi} />
             </View>
             {!camera && <CodeShadow size={Math.round(frame * 0.6)} />}
           </PressScale>
@@ -170,11 +168,11 @@ export function PairScreen({ initialPaste = false }: { initialPaste?: boolean })
         style={
           tablet
             ? { backgroundColor: colors.isDark ? colors.card : colors.paper, borderRadius: 24, padding: 24, width: "100%", maxWidth: NARROW_MAX, alignSelf: "center", marginBottom: Math.max(insets.bottom, 24) + 8 }
-            : { backgroundColor: colors.isDark ? colors.card : colors.paper, borderRadius: 38, marginHorizontal: 8, marginBottom: Math.max(insets.bottom - 26, 8), padding: 22, paddingTop: 26, paddingBottom: 22 }
+            : { backgroundColor: colors.isDark ? colors.card : colors.paper, borderRadius: 36, marginHorizontal: 8, marginBottom: Math.max(insets.bottom - 26, 8), paddingHorizontal: 20, paddingTop: 24, paddingBottom: 18, shadowColor: "#000", shadowOpacity: 0.8, shadowRadius: 40, shadowOffset: { width: 0, height: -12 } }
         }
       >
-        <View testID="pair-column" style={{ width: "100%", gap: 12 }}>
-          <Txt variant="title" accessibilityRole="header" style={{ fontSize: 28, lineHeight: 34, fontWeight: "800" }}>
+        <View testID="pair-column" style={{ width: "100%", gap: 16 }}>
+          <Txt variant="title" accessibilityRole="header" style={{ fontSize: 28, lineHeight: 33, fontWeight: "700" }}>
             Pair with your Mac
           </Txt>
           {paste ? (
@@ -191,11 +189,11 @@ export function PairScreen({ initialPaste = false }: { initialPaste?: boolean })
             </>
           ) : (
             <>
-              <View accessible accessibilityLabel="In Lantern on your Mac, open Settings, then Remote control, and turn it on. Then point your camera at the code it shows." style={{ gap: 10 }}>
-                <Txt variant="body" tone="ink2" style={{ fontSize: 17, lineHeight: 22 }}>
+              <View accessible accessibilityLabel="In Lantern on your Mac, open Settings, then Remote control, and turn it on. Then point your camera at the code it shows." style={{ gap: 8 }}>
+                <Txt variant="body" tone="ink2" style={{ fontSize: 15, lineHeight: 20 }}>
                   In Lantern on your Mac, open
                 </Txt>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
                   <Step text="Settings" />
                   <StepChevron />
                   <Step text="Remote control" />
@@ -203,8 +201,8 @@ export function PairScreen({ initialPaste = false }: { initialPaste?: boolean })
                   <Step text="Scan this code" lit />
                 </View>
               </View>
-              <PressScale accessibilityRole="button" accessibilityLabel="Paste the link instead" onPress={() => setPaste(true)} haptic="select" scaleTo={0.97} style={{ minHeight: 52, marginTop: 10, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: colors.shapeStrong, backgroundColor: colors.isDark ? colors.raised : "transparent" }}>
-                <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
+              <PressScale accessibilityRole="button" accessibilityLabel="Paste the link instead" onPress={() => setPaste(true)} haptic="select" scaleTo={0.97} style={{ minHeight: 50, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.isDark ? "#ffffff29" : colors.shapeStrong, backgroundColor: colors.isDark ? "#2c2c2e8c" : "transparent" }}>
+                <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
                   Paste the link instead
                 </Txt>
               </PressScale>

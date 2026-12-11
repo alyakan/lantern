@@ -121,14 +121,15 @@ export function StorageSheet({ onClose, onBack }: { onClose: () => void; /** Bac
 
   return (
     <Sheet
+      size="large"
       onClose={() => {
         onClose();
         if (back.current) onBack?.();
       }}
     >
       {(close, scroll) => (
-        <View style={{ flexShrink: 1 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: space.lg, paddingTop: 14, paddingBottom: 8 }}>
+        <View style={{ flex: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: space.lg + 4, paddingTop: 14, paddingBottom: 8 }}>
             {onBack ? (
               <BackPill
                 label="Settings"
@@ -145,8 +146,8 @@ export function StorageSheet({ onClose, onBack }: { onClose: () => void; /** Bac
             {onBack ? null : <SheetPill label="Close" onPress={close} />}
             {data && onBack && <ScanPill status={status} canScan={!working} label={data.scanned_at === null ? "Scan" : "Scan again"} busy={busy} onScan={() => void scan()} />}
           </View>
-          {/* The sheet scrolls, so at large text what is under the list (Clear) can still be reached. */}
-          <ScrollView ref={scroll} style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: insets.bottom + space.lg, gap: 10 }}>
+          {/* The sheet is tall, as the board's is, so Clear sits at its foot; it scrolls, so at large text Clear can still be reached. */}
+          <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: insets.bottom + space.lg, gap: 14 }}>
           {data && !onBack && <ScanPill status={status} canScan={!working} label={data.scanned_at === null ? "Scan" : "Scan again"} busy={busy} onScan={() => void scan()} start />}
           {!data && !loadProblem && (
             <Txt variant="body" tone="ink2">
@@ -156,16 +157,16 @@ export function StorageSheet({ onClose, onBack }: { onClose: () => void; /** Bac
           {data && (
             <>
               {free !== null && total !== null ? (
-                <View accessible accessibilityLabel={`${free} free of ${total}`} style={{ gap: 14, marginTop: 6, marginHorizontal: 4 }}>
-                  <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", gap: 10 }}>
-                    <Num size={56} color={bigTone} style={{ fontWeight: "800", lineHeight: 62 }}>
+                <View accessible accessibilityLabel={`${free} free of ${total}`} style={{ gap: 10, marginTop: 4, marginHorizontal: 4 }}>
+                  <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
+                    <Num size={56} color={bigTone} style={{ lineHeight: 60 }}>
                       {free}
                     </Num>
-                    <Txt variant="body" tone="ink2" style={{ fontSize: 22, lineHeight: 28 }}>
+                    <Txt variant="body" tone="ink2" style={{ fontSize: 17, lineHeight: 22 }}>
                       free of {totalShort}
                     </Txt>
                   </View>
-                  <View style={{ height: 10, borderRadius: 5, backgroundColor: colors.isDark ? colors.raised : colors.rule, overflow: "hidden" }}>
+                  <View style={{ height: 10, borderRadius: 5, backgroundColor: colors.isDark ? "#39393d" : colors.rule, overflow: "hidden" }}>
                     <View testID="disk-fill" style={{ width: `${Math.max(2, Math.round((used ?? 0) * 100))}%`, height: 10, borderRadius: 5, backgroundColor: fill }} />
                   </View>
                 </View>
@@ -187,26 +188,26 @@ export function StorageSheet({ onClose, onBack }: { onClose: () => void; /** Bac
               )}
               {data.items.length > 0 && (
                 <>
-                  <View accessible accessibilityRole="header" accessibilityLabel={`Safe to clear: ${bytesText(totals?.bytes ?? 0)}`} style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginTop: 18, marginHorizontal: 4 }}>
+                  <View accessible accessibilityRole="header" accessibilityLabel={`Safe to clear: ${bytesText(totals?.bytes ?? 0)}`} style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginTop: 6, marginHorizontal: 4 }}>
                     <Eyebrow color={colors.go}>Safe to clear</Eyebrow>
-                    <Num size={22} color={colors.go} style={{ fontWeight: "800" }}>
+                    <Num size={17} color={colors.go}>
                       {bytesText(totals?.bytes ?? 0)}
                     </Num>
                   </View>
                   <View testID="storage-items" style={{ borderRadius: 18, overflow: "hidden", backgroundColor: colors.isDark ? colors.raised : colors.card, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule }}>
                     {data.items.map((i, n) => (
                       <View key={i.id}>
-                        {n > 0 && <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 14, backgroundColor: colors.isDark ? colors.shapeStrong : colors.rule }} />}
-                        <View accessible accessibilityLabel={`${i.name}, ${kindText(i.kind)}, ${bytesText(i.bytes)}`} style={{ flexDirection: "row", gap: 10, alignItems: "center", paddingHorizontal: 14, paddingVertical: 11 }}>
-                          <View style={{ flex: 1, gap: 1 }}>
-                            <Txt variant="body" numberOfLines={1} style={{ fontSize: 19, lineHeight: 24, fontWeight: "700" }}>
+                        {n > 0 && <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 14, backgroundColor: colors.rule }} />}
+                        <View accessible accessibilityLabel={`${i.name}, ${kindText(i.kind)}, ${bytesText(i.bytes)}`} style={{ flexDirection: "row", gap: 10, alignItems: "center", minHeight: 54, paddingHorizontal: 14 }}>
+                          <View style={{ flex: 1 }}>
+                            <Txt variant="body" numberOfLines={1} style={{ fontSize: 16, lineHeight: 20, fontWeight: "600" }}>
                               {i.name}
                             </Txt>
-                            <Txt variant="small" tone="ink2" numberOfLines={2} style={{ fontSize: 15, lineHeight: 20 }}>
+                            <Txt variant="small" tone="ink2" numberOfLines={1} style={{ fontSize: 13, lineHeight: 16 }}>
                               {kindText(i.kind)} · {i.note}
                             </Txt>
                           </View>
-                          <Num size={19} style={{ fontWeight: "700" }}>
+                          <Num size={15}>
                             {bytesText(i.bytes)}
                           </Num>
                         </View>
@@ -214,7 +215,7 @@ export function StorageSheet({ onClose, onBack }: { onClose: () => void; /** Bac
                     ))}
                   </View>
                   {data.more > 0 && (
-                    <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20, marginHorizontal: 4 }}>
+                    <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18, marginHorizontal: 4 }}>
                       and {data.more} more on your Mac
                     </Txt>
                   )}
@@ -238,7 +239,7 @@ export function StorageSheet({ onClose, onBack }: { onClose: () => void; /** Bac
             />
           )}
           {confirming && totals ? (
-            <View style={{ gap: 8, marginTop: 12 }}>
+            <View style={{ gap: 8, marginTop: "auto" }}>
               <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20, marginHorizontal: 4 }}>
                 {`Clear ${totals.count} item${totals.count === 1 ? "" : "s"} on your Mac, about ${bytesText(totals.bytes)}? ${totals.trashBytes > 0 ? `${bytesText(totals.trashBytes)} of it goes to the Trash, which frees no room until it is emptied. ` : ""}The Mac checks each one again first and skips any that changed. Caches and build output come back by themselves.`}
               </Txt>
@@ -264,13 +265,13 @@ export function StorageSheet({ onClose, onBack }: { onClose: () => void; /** Bac
 function ScanPill({ status, canScan, label, busy, onScan, start = false }: { status: string | null | undefined; canScan: boolean; label: string; busy: boolean; onScan: () => void; start?: boolean }) {
   const colors = useColors();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", alignSelf: start ? "flex-start" : undefined, flexShrink: 1, minHeight: 36, paddingLeft: 14, paddingRight: canScan ? 4 : 14, borderRadius: radius.pill, backgroundColor: colors.isDark ? colors.raised : colors.wash }}>
-      <Txt variant="small" tone="ink2" numberOfLines={1} accessibilityLiveRegion="polite" style={{ flexShrink: 1, fontSize: 15, lineHeight: 20 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", alignSelf: start ? "flex-start" : undefined, flexShrink: 1, height: 30, paddingLeft: 12, paddingRight: canScan ? 0 : 12, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : colors.wash }}>
+      <Txt variant="small" tone="ink2" numberOfLines={1} accessibilityLiveRegion="polite" style={{ flexShrink: 1, fontSize: 13, lineHeight: 16, fontWeight: "600" }}>
         {status}
       </Txt>
       {canScan && (
-        <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: busy }} disabled={busy} onPress={onScan} haptic="select" scaleTo={0.94} style={{ minHeight: 36, justifyContent: "center", paddingLeft: 6, paddingRight: 10 }}>
-          <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: "700" }}>
+        <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: busy }} disabled={busy} onPress={onScan} haptic="select" scaleTo={0.94} hitSlop={{ top: 8, bottom: 8, left: 0, right: 8 }} style={{ minHeight: 30, justifyContent: "center", paddingLeft: 0, paddingRight: 12 }}>
+          <Txt variant="small" style={{ fontSize: 13, lineHeight: 16, fontWeight: "600" }}>
             {" · "}Scan
           </Txt>
         </PressScale>
@@ -283,8 +284,8 @@ function ScanPill({ status, canScan, label, busy, onScan, start = false }: { sta
 function ClearButton({ text, label, hint, onPress }: { text: string; label: string; hint?: string; onPress: () => void }) {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.97} style={{ minHeight: 56, marginTop: 14, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: colors.hi, borderWidth: 1, borderColor: "#ffffff59" }}>
-      <Txt variant="body" style={{ fontSize: 20, lineHeight: 25, fontWeight: "700", color: "#1a1712" }}>
+    <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.97} style={{ minHeight: 52, marginTop: "auto", borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: colors.hi, borderWidth: 1, borderColor: "#ffffff59", shadowColor: "#000", shadowOpacity: 0.5, shadowRadius: 28, shadowOffset: { width: 0, height: 8 } }}>
+      <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: "#1a1712" }}>
         {text}
       </Txt>
     </PressScale>
