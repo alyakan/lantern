@@ -251,6 +251,10 @@ export function GroupCard({ title, count, countColor, children, inset = 68, styl
  * Saffron & Ink's segmented control (Insights' Today / Week / Month, the chats' Recent / Projects): a 36-point capsule of grey fill
  * with its choices as tabs, the chosen one on a lighter round (white on a light page, with a shadow).
  */
+/** A chosen segment's fill and words in the dark: the lit tile's deep gold and warm white. */
+const LIT_DARK = "#3a2e05";
+const LIT_WORDS = "#fff3cf";
+
 export function Segmented<T extends string>({ value, options, onChange, label, style, height = 36, fontSize = 15, muted = false, radio = false, disabled = false }: { value: T; options: { id: T; label: string; /** It can't be chosen now: shown, but faded and not pressable. */ off?: boolean }[]; onChange: (id: T) => void; label?: string; style?: StyleProp<ViewStyle>; /** The capsule's height (36; Add code's is 32, the Code sheet's 30). */ height?: number; /** The labels' size (15; the Code sheet's is 13). */ fontSize?: number; /** The unchosen labels in the softer grey (ink2), as the Code sheet's are. */ muted?: boolean; /** A setting's choices (said as a radio group, each checked or not) rather than views to move between (tabs). */ radio?: boolean; /** Nothing can be chosen now (a switch is going on). */ disabled?: boolean }) {
   const colors = useColors();
   return (
@@ -258,8 +262,10 @@ export function Segmented<T extends string>({ value, options, onChange, label, s
       {options.map((o) => {
         const on = o.id === value;
         return (
-          <PressScale key={o.id} accessibilityRole={radio ? "radio" : "tab"} accessibilityLabel={o.label} accessibilityState={radio ? { checked: on, disabled: disabled || !!o.off } : { selected: on }} disabled={disabled || !!o.off} onPress={() => onChange(o.id)} haptic="select" scaleTo={0.95} hitSlop={{ top: 6, bottom: 6 }} style={[{ flex: 1, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, paddingVertical: 0, opacity: (disabled && !on) || o.off ? 0.45 : 1 }, on ? (colors.isDark ? { backgroundColor: "#636366" } : [{ backgroundColor: "#ffffff" }, shadow.card, { shadowOpacity: 0.08 }]) : null]}>
-            <Txt variant="body" numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ fontSize, lineHeight: Math.round(fontSize * 1.33), fontWeight: "600" }} tone={!on && muted ? "ink2" : "ink"}>
+          // The one chosen is lit as a chosen Run it on tile is (the Segmented board): the highlighter's deep fill with its edge, and
+          // its word bold. Every segment has the edge's room, so lighting one moves nothing.
+          <PressScale key={o.id} accessibilityRole={radio ? "radio" : "tab"} accessibilityLabel={o.label} accessibilityState={radio ? { checked: on, disabled: disabled || !!o.off } : { selected: on }} disabled={disabled || !!o.off} onPress={() => onChange(o.id)} haptic="select" scaleTo={0.95} hitSlop={{ top: 6, bottom: 6 }} style={{ flex: 1, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, paddingVertical: 0, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? (colors.isDark ? LIT_DARK : colors.hiSoft) : "transparent", opacity: (disabled && !on) || o.off ? 0.45 : 1 }}>
+            <Txt variant="body" numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ fontSize, lineHeight: Math.round(fontSize * 1.33), fontWeight: on ? "700" : "500", ...(on && colors.isDark ? { color: LIT_WORDS } : null) }} tone={!on && muted ? "ink2" : "ink"}>
               {o.label}
             </Txt>
           </PressScale>
