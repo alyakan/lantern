@@ -1261,11 +1261,11 @@ describe("Step by step's pages", () => {
       expect(screen.queryByRole("button", { name: /Show as/ })).toBeNull();
       // The sheet stays up after a choice: it is opened once, and the choice is made in place.
       const show = async (label: string) => {
-        if (!screen.queryByText("Show")) {
+        if (!screen.queryByText("On this phone")) {
           await fireEvent.press(screen.getByRole("button", { name: "Chat settings" }));
-          await waitFor(() => expect(screen.getByText("Show")).toBeTruthy());
+          await waitFor(() => expect(screen.getByText("On this phone")).toBeTruthy());
         }
-        await fireEvent.press(screen.getByRole("menuitem", { name: label }));
+        await fireEvent.press(screen.getByRole("radio", { name: label }));
       };
       await show("One list");
       await waitFor(() => expect(screen.getByTestId("chat-list")).toBeTruthy());

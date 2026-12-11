@@ -76,7 +76,7 @@ describe("the commands offered after a slash", () => {
 describe("the plan usage", () => {
   it("says how much of the window is used and when it resets", async () => {
     await renderWith(<UsageRow plan={{ used: 0.42, resetsAt: Date.now() / 1000 + 130 * 60 + 30, status: "allowed" }} />);
-    expect(screen.getByText("42% used")).toBeTruthy();
+    expect(screen.getByText("42%")).toBeTruthy();
     expect(screen.getByLabelText(/Session: 42 percent of the five-hour window used\. Resets in 2 h/)).toBeTruthy();
   });
 
@@ -95,7 +95,7 @@ describe("the usage on Home and the context in a chat", () => {
 
   it("shows how full the chat's context is, and what to do when it is nearly full", async () => {
     await renderWith(<ContextRow context={{ tokens: 62_000, window: 200_000 }} />);
-    expect(screen.getByText("31% of context")).toBeTruthy();
+    expect(screen.getByText("31%")).toBeTruthy();
     expect(screen.getByText(/62k of 200k tokens/)).toBeTruthy();
     await renderWith(<ContextRow context={{ tokens: 190_000, window: 200_000 }} />);
     expect(screen.getByText(/ask for a \/compact/i)).toBeTruthy();
