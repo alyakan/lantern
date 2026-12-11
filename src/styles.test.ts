@@ -34,22 +34,15 @@ describe("the sidebar's closing", () => {
 });
 
 describe("the sidebar (Saffron & Ink)", () => {
-  const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+  const rules = css.split("\n").filter((l) => /^[^{]*\.sb-[\w-]/.test(l.split("{")[0]));
 
-  it("keeps each project's own colour on its chips, header, initials and name, and on the one project shown", () => {
-    const tint = "background: color-mix(in srgb, var(--pc, var(--muted)) var(--pc-tint), var(--bg))";
-    const ink = "color-mix(in srgb, var(--pc, var(--muted)) var(--pc-ink), var(--text))";
-    expect(rule(".sb-chip")).toContain(tint);
-    expect(rule(".sb-chip")).toContain(`color: ${ink}`);
-    expect(rule(".sb-header-toggle .sb-project-initials")).toContain(tint);
-    expect(rule(".sb-name")).toContain(`color: ${ink}`);
-    expect(rule(".sb-project")).toContain(`color: ${ink}`);
-    expect(rule(".sb-single")).toContain(tint);
-    expect(rule(".sb-single-swatch")).toMatch(/background: var\(--pc, var\(--accent\)\)/);
+  it("gives a project no colour of its own: colour is a chat's state only", () => {
+    expect(rules.filter((l) => l.includes("var(--pc"))).toEqual([]);
   });
 
-  it("rings the open chat's chip in its project's colour, lights the open row and the view showing, and makes New the saffron action", () => {
-    expect(rule(".sb-chip.current")).toMatch(/box-shadow: inset 0 0 0 1\.5px var\(--pc, var\(--accent\)\)/);
+  it("lights the open chat and the view showing, and makes New the saffron action", () => {
+    const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+    expect(rule(".sb-chip.current")).toMatch(/background: var\(--accent-soft\); color: var\(--lit-ink\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
     expect(rule(".sb-panel.expanded .sb-row.current")).toMatch(/background: var\(--accent-soft\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
     expect(rule('.sb-views button[aria-pressed="true"]')).toMatch(/var\(--accent-soft\)/);
     expect(rule(".sb-new-button, .sb-head button.sb-button.sb-new-icon")).toMatch(/background: var\(--accent\)/);
