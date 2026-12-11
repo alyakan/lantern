@@ -47,10 +47,15 @@ export function answersFrom(qs: Question[], picks: Record<string, string[]>, typ
 /** Where the questions are shown: on the full-screen decision's night, or on the chat's own page where the message box was. */
 export type QuestionTone = "night" | "paper";
 
+/** The board's lit answer: saffron-tinted brown (dark), with its line under the words a warm grey. */
+const SELECTED_DARK = "#3a2e05";
+const SELECTED_SUB = "#c9c2a8";
+const QUIET = "#9a9aa1";
+
 const look = (colors: Palette, tone: QuestionTone) =>
   tone === "night"
-    ? { text: "white" as const, sub: "night" as const, line: colors.nightLine, field: colors.nightRaised, choice: colors.nightRaised, on: `${colors.hi}2e`, num: colors.nightLine, numText: colors.nightText, input: colors.white, placeholder: colors.nightText, skip: "night-ghost" as const }
-    : { text: "ink" as const, sub: "ink2" as const, line: colors.rule, field: colors.card, choice: colors.raised, on: colors.isDark ? `${colors.hi}2e` : colors.hiSoft, num: colors.wash, numText: colors.ink2, input: colors.ink, placeholder: colors.ink3, skip: "ghost" as const };
+    ? { text: "white" as const, sub: "night" as const, line: colors.nightLine, field: colors.nightRaised, choice: colors.nightRaised, on: SELECTED_DARK, num: colors.nightLine, numText: colors.nightText, input: colors.white, placeholder: colors.nightText, skip: "night-ghost" as const }
+    : { text: "ink" as const, sub: "ink2" as const, line: colors.rule, field: colors.card, choice: colors.raised, on: colors.isDark ? SELECTED_DARK : colors.hiSoft, num: colors.wash, numText: colors.ink2, input: colors.ink, placeholder: colors.ink3, skip: "ghost" as const };
 
 /** The question shown comes in from the side it is on: from the right going on, from the left going back. */
 function StepIn({ back, children }: { back: boolean; children: ReactNode }) {
@@ -77,8 +82,8 @@ export function Pencil({ color, size = 20 }: { color: string; size?: number }) {
 /** A chevron pointing on, drawn as the boards draw theirs. */
 function On({ color }: { color: string }) {
   return (
-    <Svg width={8} height={14} viewBox="0 0 8 14" accessibilityElementsHidden>
-      <Path d="M1.5 1.5 6.5 7l-5 5.5" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+    <Svg width={8} height={12} viewBox="0 0 8 12" accessibilityElementsHidden>
+      <Path d="m2 2 4 4-4 4" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
 }
@@ -95,21 +100,17 @@ function OptionRow({ on, multi, label, description, tone, dim, onPress }: { on: 
   }, [on, sel]);
   useEffect(() => run(fade, dim ? 0.45 : 1, 240), [dim, fade]);
   const recommended = RECOMMENDED.test(label);
+  const words = label.replace(RECOMMENDED, "");
   return (
-    <PressScale accessibilityRole={multi ? "checkbox" : "radio"} accessibilityState={{ selected: on, checked: on }} onPress={onPress} haptic="select" scaleTo={0.985}>
+    <PressScale accessibilityRole={multi ? "checkbox" : "radio"} accessibilityLabel={recommended ? `${words}, Claude's pick` : words} accessibilityHint={description || undefined} accessibilityState={{ selected: on, checked: on }} onPress={onPress} haptic="select" scaleTo={0.985}>
       <Animated.View style={{ opacity: fade }}>
-        <Animated.View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 18, paddingVertical: 12, minHeight: 62, borderRadius: 22, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: sel.interpolate({ inputRange: [0, 1], outputRange: [l.choice, l.on] }) }}>
+        <Animated.View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 10, minHeight: 62, borderRadius: 20, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: sel.interpolate({ inputRange: [0, 1], outputRange: [l.choice, l.on] }) }}>
           <View style={{ flex: 1, gap: 2 }}>
-            <Txt variant="body" tone={l.text} style={{ fontWeight: "700", fontSize: 19, lineHeight: 24 }}>
-              {label.replace(RECOMMENDED, "")}
-              {recommended ? (
-                <Txt variant="small" tone={l.sub} style={{ fontWeight: "400" }}>
-                  {"  ·  Recommended"}
-                </Txt>
-              ) : null}
+            <Txt variant="body" tone={l.text} style={{ fontWeight: "700", fontSize: 18, lineHeight: 22 }}>
+              {words}
             </Txt>
             {!!description && (
-              <Txt variant="small" tone={l.sub} style={{ fontSize: 15, lineHeight: 20 }}>
+              <Txt variant="small" tone={l.sub} style={{ fontSize: 13, lineHeight: 17, color: on && colors.isDark ? SELECTED_SUB : colors.isDark ? QUIET : undefined }}>
                 {description}
               </Txt>
             )}
@@ -117,7 +118,7 @@ function OptionRow({ on, multi, label, description, tone, dim, onPress }: { on: 
           {/* The board marks the answer picked with a saffron dot (Claude's pick has one too, before anything is picked). */}
           {on ? (
             <PopIn style={{ alignSelf: "center" }}>
-              <PickDot style={{ width: 10, height: 10, borderRadius: 5 }} />
+              <PickDot />
             </PopIn>
           ) : recommended ? (
             <PickDot />
@@ -137,14 +138,14 @@ function OptionTile({ on, multi, label, description, tone, dim, onPress }: { on:
   const recommended = RECOMMENDED.test(label);
   const words = label.replace(RECOMMENDED, "");
   return (
-    <PressScale accessibilityRole={multi ? "checkbox" : "radio"} accessibilityLabel={recommended ? `${words}, Claude's pick` : words} accessibilityHint={description || undefined} accessibilityState={{ selected: on, checked: on }} onPress={onPress} haptic="select" scaleTo={0.97} style={{ width: "48.5%" }}>
-      <Animated.View style={{ opacity: fade, minHeight: 104, paddingHorizontal: 16, paddingVertical: 16, gap: 10, justifyContent: "flex-start", borderRadius: 22, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? l.on : l.choice }}>
-        {(recommended || on) && <PickDot style={{ position: "absolute", top: 16, right: 16 }} />}
-        <Txt variant="body" tone={l.text} style={{ fontWeight: "700", fontSize: 22, lineHeight: 26, paddingRight: recommended || on ? 14 : 0 }}>
+    <PressScale accessibilityRole={multi ? "checkbox" : "radio"} accessibilityLabel={recommended ? `${words}, Claude's pick` : words} accessibilityHint={description || undefined} accessibilityState={{ selected: on, checked: on }} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1 }}>
+      <Animated.View style={{ opacity: fade, height: 104, padding: 14, gap: 8, justifyContent: "space-between", borderRadius: 22, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? l.on : l.choice }}>
+        {(recommended || on) && <PickDot style={{ position: "absolute", top: 14, right: 14 }} />}
+        <Txt variant="body" tone={l.text} style={{ fontWeight: "700", fontSize: 19, lineHeight: 23, paddingRight: recommended || on ? 14 : 0 }}>
           {words}
         </Txt>
         {!!description && (
-          <Txt variant="small" tone={l.sub} numberOfLines={3} style={{ fontSize: 15, lineHeight: 20 }}>
+          <Txt variant="small" tone={l.sub} numberOfLines={3} style={{ fontSize: 13, lineHeight: 17, color: on && colors.isDark ? SELECTED_SUB : colors.isDark ? QUIET : undefined }}>
             {description}
           </Txt>
         )}
@@ -164,27 +165,27 @@ function RecapRow({ question, header, answers, tone, disabled, onPress }: { ques
   return (
     <PressScale accessibilityRole="button" accessibilityLabel={`${question}: ${said.join(", ") || "no answer yet"}. Change it`} disabled={disabled} onPress={onPress} haptic="select" scaleTo={0.985}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 22, backgroundColor: l.choice }}>
-        <View style={{ flex: 1, gap: 4 }}>
-          <Txt variant="small" tone={l.sub} numberOfLines={2} style={{ fontSize: 15, lineHeight: 20 }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Txt variant="small" tone={l.sub} numberOfLines={2} style={{ fontSize: 13, lineHeight: 17, color: colors.isDark ? QUIET : undefined }}>
             {header || question}
           </Txt>
           {said.length > 1 ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
               {said.map((a) => (
-                <View key={a} style={{ paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999, backgroundColor: colors.isDark ? "#3a2e05" : colors.hiSoft }}>
-                  <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: colors.isDark ? colors.hi : colors.ink }}>
+                <View key={a} style={{ height: 30, paddingHorizontal: 12, justifyContent: "center", borderRadius: 999, backgroundColor: colors.isDark ? SELECTED_DARK : colors.hiSoft }}>
+                  <Txt variant="body" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: colors.isDark ? colors.hi : colors.ink }}>
                     {a}
                   </Txt>
                 </View>
               ))}
             </View>
           ) : (
-            <Txt variant="body" tone={said.length ? l.text : l.sub} style={{ fontSize: said.length ? 22 : 17, lineHeight: said.length ? 27 : 22, fontWeight: said.length ? "700" : "400", fontStyle: said.length ? "normal" : "italic" }}>
+            <Txt variant="body" tone={said.length ? l.text : l.sub} style={{ fontSize: said.length ? 19 : 17, lineHeight: said.length ? 24 : 22, fontWeight: said.length ? "700" : "400", fontStyle: said.length ? "normal" : "italic" }}>
               {said[0] ?? "No answer yet"}
             </Txt>
           )}
         </View>
-        <On color={colors.ink3} />
+        <On color={colors.isDark ? "#6e6e73" : colors.ink3} />
       </View>
     </PressScale>
   );
@@ -299,9 +300,10 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
   };
 
   const allReady = !!answersFrom(questions, picks, typed);
+  let listCap = maxListHeight;
   const scrolls = (rows: ReactNode) =>
-    maxListHeight ? (
-      <ScrollView style={{ maxHeight: maxListHeight }} keyboardShouldPersistTaps="handled" bounces={false}>
+    listCap ? (
+      <ScrollView style={{ maxHeight: listCap }} keyboardShouldPersistTaps="handled" bounces={false}>
         {rows}
       </ScrollView>
     ) : (
@@ -316,8 +318,8 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
     const ready = hasAnswer(q, picks, typed);
     const tiles = layout === "tiles" && fitsTiles(q.options);
     const ownField = (focus: boolean) => (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 18, minHeight: 62, borderRadius: 22, borderWidth: 1.5, borderStyle: own.trim() ? "solid" : "dashed", borderColor: own.trim() ? colors.hi : tone === "night" ? colors.nightLine : colors.shapeStrong, backgroundColor: own.trim() ? l.on : "transparent", opacity: (settling || leaving) && !own.trim() ? 0.45 : 1 }}>
-              <Pencil color={colors.ink2} />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 16, minHeight: 52, borderRadius: 20, borderWidth: 1.5, borderStyle: own.trim() ? "solid" : "dashed", borderColor: own.trim() ? colors.hi : tone === "night" ? colors.nightLine : colors.shapeStrong, backgroundColor: own.trim() ? l.on : "transparent", opacity: (settling || leaving) && !own.trim() ? 0.45 : 1 }}>
+              <Pencil color={colors.isDark ? QUIET : colors.ink2} />
               <TextInput
                 accessibilityLabel="Something else"
                 value={own}
@@ -328,40 +330,53 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
                   setTyped((s) => ({ ...s, [q.question]: t }));
                 }}
                 placeholder="Something else"
-                placeholderTextColor={colors.ink2}
+                placeholderTextColor={colors.isDark ? QUIET : colors.ink2}
                 returnKeyType="next"
                 onSubmitEditing={() => own.trim() && onward(picks, typed)}
                 autoFocus={focus}
-                style={{ flex: 1, color: l.input, paddingVertical: 16, fontSize: own ? body.fontSize : 19, fontWeight: own ? "400" : "700" }}
+                style={{ flex: 1, color: l.input, paddingVertical: 12, fontSize: own ? body.fontSize : 18, lineHeight: own ? undefined : 22, fontWeight: own ? "400" : "700" }}
               />
             </View>
     );
+    // The tiles as two columns of equal width, the "Something else" tile the last cell (until it opens to its field).
+    const cells: ReactNode[] = q.options.map((o) => {
+      const on = picked.includes(o.label) && !own.trim();
+      return <OptionTile key={o.label} on={on} dim={(settling || leaving) && !on} multi={q.multiSelect} label={o.label} description={o.description} tone={tone} onPress={() => toggle(o.label)} />;
+    });
+    if (!writing)
+      cells.push(
+        <PressScale key="something-else" accessibilityRole="button" accessibilityLabel="Write your own answer" onPress={() => setWriting(true)} haptic="select" scaleTo={0.97} style={{ flex: 1 }}>
+          <View style={{ height: 104, padding: 14, gap: 8, justifyContent: "space-between", borderRadius: 22, borderWidth: 1.5, borderStyle: "dashed", borderColor: colors.isDark ? "#48484a" : colors.shapeStrong, opacity: settling || leaving ? 0.45 : 1 }}>
+            <Pencil color={colors.isDark ? QUIET : colors.ink2} size={22} />
+            <Txt variant="body" tone={l.sub} style={{ fontWeight: "700", fontSize: 19, lineHeight: 23, color: colors.isDark ? QUIET : undefined }}>
+              Something else
+            </Txt>
+          </View>
+        </PressScale>,
+      );
+    const tileRows: ReactNode[][] = [];
+    for (let i = 0; i < cells.length; i += 2) tileRows.push(cells.slice(i, i + 2));
+    // The tiles are never cut by the list's height when they fit the screen at all: their own height is the least it allows.
+    const tilesHeight = tileRows.length * 104 + (tileRows.length - 1) * 10 + (writing ? 62 + 10 : 0);
+    listCap = tiles && maxListHeight ? Math.max(maxListHeight, tilesHeight) : maxListHeight;
     // The board has no buttons under a question: a pick moves on. Next shows only where it is needed, for a pick-any question
     // or a written answer.
     primary = q.multiSelect || own.trim() ? <Button label="Next" kind="hi" disabled={!ready || busy || leaving} onPress={() => onward(picks, typed)} /> : null;
     shown = (
-      <View style={{ gap: 12 }}>
-        <Txt variant="heading" tone={l.text} accessibilityRole="header" style={{ fontSize: 28, lineHeight: 34, letterSpacing: -0.3, fontWeight: "800" }}>
+      <View style={{ gap: 18 }}>
+        <Txt variant="heading" tone={l.text} accessibilityRole="header" style={{ fontSize: 26, lineHeight: 31, letterSpacing: -0.2, fontWeight: "700", marginHorizontal: 4 }}>
           {q.question}
         </Txt>
         {scrolls(
           tiles ? (
             <View style={{ gap: 10 }}>
-              <View testID="answer-tiles" accessibilityRole="radiogroup" accessibilityLabel="Answers" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 10 }}>
-                {q.options.map((o) => {
-                  const on = picked.includes(o.label) && !own.trim();
-                  return <OptionTile key={o.label} on={on} dim={(settling || leaving) && !on} multi={q.multiSelect} label={o.label} description={o.description} tone={tone} onPress={() => toggle(o.label)} />;
-                })}
-                {!writing && (
-                  <PressScale accessibilityRole="button" accessibilityLabel="Write your own answer" onPress={() => setWriting(true)} haptic="select" scaleTo={0.97} style={{ width: "48.5%" }}>
-                    <View style={{ minHeight: 104, paddingHorizontal: 16, paddingVertical: 16, gap: 10, justifyContent: "space-between", borderRadius: 22, borderWidth: 1.5, borderStyle: "dashed", borderColor: tone === "night" ? colors.nightLine : colors.shapeStrong, opacity: settling || leaving ? 0.45 : 1 }}>
-                      <Pencil color={colors.ink2} />
-                      <Txt variant="body" tone={l.sub} style={{ fontWeight: "700", fontSize: 22, lineHeight: 26 }}>
-                        Something else
-                      </Txt>
-                    </View>
-                  </PressScale>
-                )}
+              <View testID="answer-tiles" accessibilityRole="radiogroup" accessibilityLabel="Answers" style={{ gap: 10 }}>
+                {tileRows.map((row, i) => (
+                  <View key={i} style={{ flexDirection: "row", gap: 10 }}>
+                    {row}
+                    {row.length < 2 && <View style={{ flex: 1 }} />}
+                  </View>
+                ))}
               </View>
               {writing && ownField(true)}
             </View>
@@ -380,7 +395,7 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
   } else {
     // As the recap board has it: a round pencil (back to the first question, to change the answers) beside a wide saffron Send.
     primary = (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 6 }}>
         <PressScale accessibilityRole="button" accessibilityLabel="Change the answers" disabled={busy || leaving} onPress={() => goTo(0)} haptic="select" scaleTo={0.92} style={{ width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: colors.isDark ? "#7676803d" : colors.wash }}>
           <Pencil color={colors.ink} />
         </PressScale>
@@ -415,15 +430,15 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
   }
 
   return (
-    <View style={{ gap: 16 }}>
+    <View style={{ gap: 18 }}>
       {/* The board's progress: a bar a question, saffron up to the one shown, all green at the recap. A bar reached already goes back
           to its question. Skip sits quietly at its end (the board has no Skip; a question can still be declined). */}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 6 }}>
         <View testID="question-steps" style={{ flex: 1, flexDirection: "row", gap: 4 }}>
           {many &&
             questions.map((x, i) => (
               <PressScale key={x.question} accessibilityRole="button" accessibilityLabel={`Question ${i + 1} of ${questions.length}`} accessibilityState={{ selected: i === at && !recap, disabled: i > reached || busy || leaving }} disabled={i > reached || busy || leaving} onPress={() => i !== at && goTo(i)} hitSlop={{ top: 14, bottom: 14 }} scaleTo={1} style={{ flex: 1 }}>
-                <View style={{ height: 4, borderRadius: 2, backgroundColor: recap ? colors.go : i <= at ? colors.hi : tone === "night" ? colors.nightLine : colors.shapeStrong }} />
+                <View style={{ height: 4, borderRadius: 2, backgroundColor: recap ? colors.go : i <= at ? colors.hi : tone === "night" ? colors.nightLine : colors.isDark ? "#39393d" : colors.shapeStrong }} />
               </PressScale>
             ))}
         </View>

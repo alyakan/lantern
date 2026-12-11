@@ -49,8 +49,8 @@ describe("deciding", () => {
 
   it("is a sheet over the chat, with the chat dimmed above it", async () => {
     await decide();
-    expect(StyleSheet.flatten(screen.getByTestId("decide-sheet").props.style)).toMatchObject({ borderTopLeftRadius: 38 });
-    expect(StyleSheet.flatten(screen.getByRole("button", { name: "Minimize" }).props.style).backgroundColor).toBe("#00000080");
+    expect(StyleSheet.flatten(screen.getByTestId("decide-sheet").props.style)).toMatchObject({ borderRadius: 40 });
+    expect(StyleSheet.flatten(screen.getByRole("button", { name: "Minimize" }).props.style).backgroundColor).toBe("#00000099");
   });
 
   it("allows with a tap on Allow, once", async () => {
@@ -200,7 +200,7 @@ describe("deciding", () => {
   it("an approval says what it approves, and is approved with a tap", async () => {
     const approval = waiting({ request_id: "ap", tool_name: "mcp__lantern__request_approval", input: { action: "merge PR 12", reason: "CI is green" } });
     const { lastOf } = await decide(approval);
-    expect(screen.getByText("Needs your approval")).toBeTruthy();
+    expect(screen.getByText("Needs your OK")).toBeTruthy();
     expect(screen.getByText("Approve merge PR 12?")).toBeTruthy();
     expect(screen.getByText("CI is green")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Deny and tell Claude why" })).toBeNull();
