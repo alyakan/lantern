@@ -283,8 +283,8 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
         <View style={{ flex: 1 }} onLayout={(e) => setSheetHeight(e.nativeEvent.layout.height)}>
         <AboveKeyboard offset={sheetHeight > 0 ? Math.max(0, windowHeight - sheetHeight) : 0}>
           {/* As the New chat board has it: its name quiet at the left, Close at the right. */}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 14, paddingBottom: 4 }}>
-            <Txt variant="body" tone="ink2" accessibilityRole="header" style={{ flex: 1, fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 0, paddingBottom: 4 }}>
+            <Txt variant="body" tone="ink2" accessibilityRole="header" style={{ flex: 1, fontSize: 15, lineHeight: 20, fontWeight: "600", color: "#9a9aa1" }}>
               {continueChat ? "Carry on" : "New chat"}
             </Txt>
             <SheetPill label="Close" onPress={close} />
@@ -315,13 +315,13 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
                 list.onChangeText(t);
               }}
               autoFocus={!listen}
-              placeholder={dictation.listening ? (dictation.ready ? "Listening\u2026" : "Getting ready\u2026") : chosen ? `What should ${chosen.name} start with?` : "What should the agent work on?"}
+              placeholder={dictation.listening ? (dictation.ready ? "Listening\u2026" : "Getting ready\u2026") : chosen ? `What should ${chosen.name} start with?` : runsOn === "claude" ? "What should Claude do?" : "What should the agent work on?"}
               placeholderTextColor={colors.ink3}
               multiline
               editable
               selectionColor={colors.hi}
               cursorColor={colors.hi}
-              style={{ minHeight: 120, color: colors.ink, fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.3, paddingHorizontal: 4, paddingTop: 8, paddingBottom: 8, textAlignVertical: "top" }}
+              style={{ minHeight: 120, color: colors.ink, fontSize: 24, lineHeight: 31, fontWeight: "600", letterSpacing: -0.2, paddingHorizontal: 4, paddingTop: 8, paddingBottom: 8, textAlignVertical: "top" }}
               />
             </View>
             {(dictation.problem ?? attach.problem) && (
@@ -349,7 +349,7 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
             )}
             {!continueChat && (
               // The board's chips: where it goes, what it runs on, Ask or Auto, and how it works; they scroll past the sheet's edge.
-              <ScrollView testID="new-chat-chips" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingHorizontal: space.lg }}>
+              <ScrollView testID="new-chat-chips" horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: space.lg }}>
                 {projects === null && projectsProblem ? (
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                     <Txt variant="small" tone="stop" accessibilityRole="alert" numberOfLines={2} style={{ maxWidth: 220 }}>
@@ -366,13 +366,13 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
                     No projects yet. Open a folder in Lantern on your Mac first.
                   </Txt>
                 ) : (
-                  <Chip icon={<Sparkle color={colorOf(projectName ?? "")} />} label={projectName ?? "Pick a project"} a11y={`Project: ${projectName ?? "none"}${guessed ? ", guessed from what you said" : ""}`} hint="Picks another project" expanded={choosingProject} onPress={() => setChoosingProject(!choosingProject)} />
+                  <Chip icon={<Sparkle color="#9a9aa1" />} label={projectName ?? "Pick a project"} a11y={`Project: ${projectName ?? "none"}${guessed ? ", guessed from what you said" : ""}`} hint="Picks another project" expanded={choosingProject} onPress={() => setChoosingProject(!choosingProject)} />
                 )}
                 {supported && controls && (
                   <>
                     <Chip icon={<Gauge color={colors.ink} />} label={modelChip} a11y={`Runs on: ${summary}`} hint="Picks where it runs, its model and effort" onPress={() => setRunOn(true)} />
                     <Chip
-                      icon={<Shield color={colors.ink2} />}
+                      icon={<Shield color="#9a9aa1" />}
                       label={MODES.find((m) => m.value === mode)?.label ?? "Ask"}
                       a11y={`Permissions: ${MODES.find((m) => m.value === mode)?.label ?? "Ask"}`}
                       hint={note ? "Says why Auto can't be chosen" : mode === "ask" ? "Switches to Auto" : "Switches to Ask"}
@@ -394,7 +394,7 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
                 It starts on Ask: the agent asks you before it runs anything, and its questions come to this phone.
               </Txt>
             )}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: space.lg }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: space.lg }}>
               {canPhotos && <PlusButton size={40} busy={attach.busy} full={attach.full} items={[{ label: "Photo Library", icon: "photo", disabled: attach.busy || attach.full, onPress: () => setTimeout(() => void attach.add("library"), 350) }, { label: "Take Photo", icon: "photo", disabled: attach.busy || attach.full, onPress: () => setTimeout(() => void attach.add("camera"), 350) }]} />}
               {dictation.available && (!hasWords || dictation.listening) && <MicButton disc size={40} listening={dictation.listening} ready={dictation.ready} onPress={() => (dictation.listening ? dictation.stop() : void dictation.start())} />}
               <View style={{ flex: 1 }} />
@@ -435,9 +435,9 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
 function Chip({ icon, label, a11y, hint, expanded, disabled = false, onPress }: { icon?: ReactNode; label: string; a11y: string; hint?: string; expanded?: boolean; disabled?: boolean; onPress: () => void }) {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={a11y} accessibilityHint={hint} accessibilityState={{ expanded, disabled }} disabled={disabled} opacity={disabled ? 0.55 : 1} onPress={onPress} haptic="select" scaleTo={0.95} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+    <PressScale accessibilityRole="button" accessibilityLabel={a11y} accessibilityHint={hint} accessibilityState={{ expanded, disabled }} disabled={disabled} opacity={disabled ? 0.55 : 1} onPress={onPress} haptic="select" scaleTo={0.95} style={{ flexDirection: "row", alignItems: "center", gap: 7, minHeight: 38, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
       {icon}
-      <Txt variant="body" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", maxWidth: 220 }}>
+      <Txt variant="body" numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", maxWidth: 220 }}>
         {label}
       </Txt>
     </PressScale>
@@ -456,8 +456,8 @@ function Sparkle({ color }: { color: string }) {
 /** The model chip's mark: a ring most of the way round, as the board draws it. */
 function Gauge({ color }: { color: string }) {
   return (
-    <Svg width={18} height={18} viewBox="0 0 18 18" accessibilityElementsHidden>
-      <Circle cx={9} cy={9} r={7} stroke={color} strokeOpacity={0.25} strokeWidth={2.4} fill="none" />
+    <Svg width={20} height={20} viewBox="0 0 18 18" accessibilityElementsHidden>
+      <Circle cx={9} cy={9} r={7} stroke="#39393d" strokeWidth={2.4} fill="none" />
       <Path d="M9 2a7 7 0 1 1-6.06 3.5" stroke={color} strokeWidth={2.4} fill="none" strokeLinecap="round" />
     </Svg>
   );
@@ -466,7 +466,7 @@ function Gauge({ color }: { color: string }) {
 /** The permissions chip's mark: a shield. */
 function Shield({ color }: { color: string }) {
   return (
-    <Svg width={15} height={17} viewBox="0 0 15 17" accessibilityElementsHidden>
+    <Svg width={13} height={15} viewBox="0 0 15 17" accessibilityElementsHidden>
       <Path d="M7.5 1 13.5 3.3v4.4c0 3.8-2.6 6.6-6 8.3-3.4-1.7-6-4.5-6-8.3V3.3Z" stroke={color} strokeWidth={1.8} fill="none" strokeLinejoin="round" />
     </Svg>
   );

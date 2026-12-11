@@ -5,7 +5,7 @@ import type { RemoteAccount } from "../protocol/generated/RemoteAccount";
 import type { RemoteProvider } from "../protocol/generated/RemoteProvider";
 import type { ProviderUsage } from "../protocol/generated/ProviderUsage";
 import type { PlanUsage } from "../sync/reducer";
-import { Eyebrow, Segmented, Txt } from "../ui/components";
+import { Eyebrow, Num, Segmented, Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
 import { Sheet } from "../ui/Sheet";
 import { radius, space, useColors } from "../ui/theme";
@@ -21,21 +21,21 @@ export interface RunTile {
 /** Effort's levels in the fewest letters, as the board's segments say them. */
 const EFFORT_SHORT: Record<string, string> = { minimal: "Min", low: "Low", medium: "Med", high: "High", xhigh: "X-High", max: "Max" };
 
-/** How much of a limit is used, as the board's ring: a track, an arc over it (coral once it is nearly out), the percent inside. */
-function Ring({ percent, tight }: { percent: number; tight: boolean }) {
+/** How much of a limit is used, as the board's ring: a track, an arc over it (coral once it is nearly out), the percent inside. `on`: on the lit tile, whose track is warmer. */
+function Ring({ percent, tight, on }: { percent: number; tight: boolean; on: boolean }) {
   const colors = useColors();
-  const r = 16;
+  const r = 14;
   const c = 2 * Math.PI * r;
   const arc = tight ? colors.stop : colors.ink;
   return (
     <View accessibilityElementsHidden style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}>
-      <Svg width={40} height={40} viewBox="0 0 40 40" style={{ position: "absolute" }}>
-        <Circle cx={20} cy={20} r={r} stroke={colors.isDark ? "#ffffff1f" : "#0000001a"} strokeWidth={4} fill="none" />
-        <Circle cx={20} cy={20} r={r} stroke={arc} strokeWidth={4} fill="none" strokeLinecap="round" strokeDasharray={`${(c * Math.max(percent, 2)) / 100} ${c}`} transform="rotate(-90 20 20)" />
+      <Svg width={40} height={40} viewBox="0 0 36 36" style={{ position: "absolute" }}>
+        <Circle cx={18} cy={18} r={r} stroke={colors.isDark ? (on ? "#5c4a0a" : "#39393d") : "#0000001a"} strokeWidth={4} fill="none" />
+        <Circle cx={18} cy={18} r={r} stroke={arc} strokeWidth={4} fill="none" strokeLinecap="round" strokeDasharray={`${(c * Math.max(percent, 2)) / 100} ${c}`} transform="rotate(-90 18 18)" />
       </Svg>
-      <Txt variant="small" style={{ fontSize: 13, lineHeight: 16, fontWeight: "700", color: tight ? colors.stop : colors.ink, fontVariant: ["tabular-nums"] }}>
+      <Num size={11} color={tight ? colors.stop : colors.ink}>
         {String(percent)}
-      </Txt>
+      </Num>
     </View>
   );
 }
@@ -79,17 +79,17 @@ export function RunItOnSheet({ providers, accounts, plan, usage, tile, onTile, m
     <Sheet size="large" onClose={onClose}>
       {(close, scroll) => (
         <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 14, paddingBottom: 8 }}>
-            <Txt variant="title" accessibilityRole="header" style={{ flex: 1, fontSize: 28, lineHeight: 34, fontWeight: "800" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 10, paddingBottom: 8 }}>
+            <Txt variant="title" accessibilityRole="header" style={{ flex: 1, fontSize: 22, lineHeight: 28, fontWeight: "700" }}>
               Run it on
             </Txt>
-            <PressScale accessibilityRole="button" accessibilityLabel="Done" onPress={close} haptic="select" scaleTo={0.94} style={{ minHeight: 36, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.hi, borderWidth: 1, borderColor: "#ffffff59", alignItems: "center", justifyContent: "center" }}>
-              <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "700", color: "#1a1712" }}>
+            <PressScale accessibilityRole="button" accessibilityLabel="Done" onPress={close} haptic="select" scaleTo={0.94} style={{ minHeight: 34, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: colors.hi, borderWidth: 1, borderColor: "#ffffff59", alignItems: "center", justifyContent: "center" }}>
+              <Txt variant="body" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: "#1a1712" }}>
                 Done
               </Txt>
             </PressScale>
           </View>
-          <ScrollView ref={scroll} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 12 }}>
+          <ScrollView ref={scroll} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 14 }}>
             <View testID="run-tiles" accessibilityRole="radiogroup" accessibilityLabel="Where it runs" style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
               {tiles.map((t) => {
                 const on = t.provider === tile.provider && t.account === tile.account;
@@ -100,18 +100,18 @@ export function RunItOnSheet({ providers, accounts, plan, usage, tile, onTile, m
                 const when = view ? (tight && view.short ? view.short.charAt(0).toLowerCase() + view.short.slice(1).replace(/^(ut (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun|today|tomorrow)) \d\d:\d\d$/, "$1") : view.title === "Weekly limit" ? "week" : view.title.toLowerCase()) : null;
                 const label = [t.name, t.sub, view ? `${view.percent} percent of its ${view.title.toLowerCase()} used` : null].filter(Boolean).join(", ");
                 return (
-                  <PressScale key={`${t.provider ?? "own"}:${t.account ?? ""}`} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected: on, checked: on }} onPress={() => onTile({ provider: t.provider, account: t.account })} haptic="select" scaleTo={0.97} style={{ width: "48.5%", minHeight: 92, paddingHorizontal: 14, paddingVertical: 14, gap: 12, justifyContent: "space-between", borderRadius: 22, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? (colors.isDark ? `${colors.hi}2e` : colors.hiSoft) : colors.isDark ? colors.raised : colors.paper }}>
+                  <PressScale key={`${t.provider ?? "own"}:${t.account ?? ""}`} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected: on, checked: on }} onPress={() => onTile({ provider: t.provider, account: t.account })} haptic="select" scaleTo={0.97} style={{ width: "48.5%", height: 92, padding: 12, gap: 10, justifyContent: "space-between", borderRadius: 20, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? (colors.isDark ? "#3a2e05" : colors.hiSoft) : colors.isDark ? colors.raised : colors.paper }}>
                     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-                      <Txt variant="body" numberOfLines={t.name.includes(" ") ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ flex: 1, fontSize: 20, lineHeight: 25, fontWeight: "700" }}>
+                      <Txt variant="body" numberOfLines={t.name.includes(" ") ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ flex: 1, fontSize: 17, lineHeight: 21, fontWeight: "700" }}>
                         {t.name}
                       </Txt>
-                      {view && <Ring percent={view.percent} tight={tight} />}
+                      {view && <Ring percent={view.percent} tight={tight} on={on} />}
                     </View>
                     {(t.sub || when) && (
-                      <Txt variant="small" tone="ink2" numberOfLines={2} style={{ fontSize: 15, lineHeight: 20 }}>
+                      <Txt variant="small" tone="ink2" numberOfLines={2} style={{ fontSize: 13, lineHeight: 16, color: on && colors.isDark ? "#c9c2a8" : colors.isDark ? "#9a9aa1" : undefined }}>
                         {t.sub}
                         {t.sub && when ? " · " : ""}
-                        {when ? <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, color: tight ? colors.stop : colors.ink2 }}>{when}</Txt> : null}
+                        {when ? <Txt variant="small" style={{ fontSize: 13, lineHeight: 16, color: tight ? colors.stop : on && colors.isDark ? "#c9c2a8" : colors.isDark ? "#9a9aa1" : colors.ink2 }}>{when}</Txt> : null}
                       </Txt>
                     )}
                   </PressScale>
@@ -119,8 +119,8 @@ export function RunItOnSheet({ providers, accounts, plan, usage, tile, onTile, m
               })}
             </View>
             {models.length > 0 && (
-              <View style={{ gap: 8, marginTop: 8 }}>
-                <Eyebrow>Model</Eyebrow>
+              <View style={{ gap: 8 }}>
+                <Eyebrow style={{ paddingHorizontal: 4 }}>Model</Eyebrow>
                 <Segmented label="Model" value={model ?? ""} options={[{ id: "", label: "Own" }, ...models.map((m) => ({ id: m.value, label: m.name }))]} onChange={(v) => onModel(v || null)} />
               </View>
             )}
@@ -130,14 +130,14 @@ export function RunItOnSheet({ providers, accounts, plan, usage, tile, onTile, m
               </Txt>
             )}
             {picked && picked.effort_levels.length > 0 && (
-              <View style={{ gap: 8, marginTop: 8 }}>
-                <Eyebrow>Effort</Eyebrow>
+              <View style={{ gap: 8 }}>
+                <Eyebrow style={{ paddingHorizontal: 4 }}>Effort</Eyebrow>
                 <Segmented label="Effort" value={effort ?? ""} options={picked.effort_levels.map((e) => ({ id: e, label: EFFORT_SHORT[e] ?? e }))} onChange={(v) => onEffort(v === effort ? null : v)} />
               </View>
             )}
             {presets.length > 0 && (
-              <View style={{ gap: 8, marginTop: 8 }}>
-                <Eyebrow>Preset</Eyebrow>
+              <View style={{ gap: 8 }}>
+                <Eyebrow style={{ paddingHorizontal: 4 }}>Preset</Eyebrow>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                   {presets.map((p) => {
                     const on = p.id === preset;

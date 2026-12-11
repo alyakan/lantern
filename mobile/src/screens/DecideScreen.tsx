@@ -3,7 +3,7 @@ import { Animated, PanResponder, ScrollView, StyleSheet, TextInput, View } from 
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useController, useSyncState } from "../shell/hooks";
-import { Button, Eyebrow, Txt } from "../ui/components";
+import { Button, Eyebrow, Num, Txt } from "../ui/components";
 import { AboveKeyboard, useKeyboardUp } from "../ui/keyboard";
 import { buzz, FadeSlideIn, PressScale } from "../ui/motion";
 import { Dots } from "../ui/skeleton";
@@ -42,7 +42,7 @@ const DETAIL_LABEL: Record<string, string> = { "Run a command": "Command", "Writ
 function Well({ label, children }: { label: string; children: ReactNode }) {
   const colors = useColors();
   return (
-    <View accessibilityLabel={label} style={{ backgroundColor: colors.isDark ? "#000000" : colors.paper, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
+    <View accessibilityLabel={label} style={{ backgroundColor: colors.isDark ? "#000000" : colors.paper, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
       {children}
     </View>
   );
@@ -54,13 +54,19 @@ function Fact({ name, value, first, strong = false }: { name: string; value: str
   return (
     <View accessible accessibilityLabel={`${name}: ${value}`}>
       {!first && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: 16 }} />}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 16, minHeight: 44, paddingVertical: 10, paddingHorizontal: 16 }}>
-        <Txt variant="body" tone="ink2" style={{ fontSize: 17, lineHeight: 22 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 16, paddingVertical: 12, paddingHorizontal: 16 }}>
+        <Txt variant="body" style={{ fontSize: 15, lineHeight: 20, color: "#9a9aa1" }}>
           {name}
         </Txt>
-        <Txt variant="body" numberOfLines={2} style={{ flex: 1, textAlign: "right", fontSize: 17, lineHeight: 22, fontWeight: strong ? "700" : "400", fontVariant: strong ? ["tabular-nums"] : undefined }}>
-          {value}
-        </Txt>
+        {strong ? (
+          <Num size={15} numberOfLines={2} style={{ flex: 1, textAlign: "right" }}>
+            {value}
+          </Num>
+        ) : (
+          <Txt variant="body" numberOfLines={2} style={{ flex: 1, textAlign: "right", fontSize: 15, lineHeight: 20 }}>
+            {value}
+          </Txt>
+        )}
       </View>
     </View>
   );
@@ -77,10 +83,10 @@ function Frame({ onClose, pull, children }: { onClose: () => void; pull: { panHa
   return (
     <AboveKeyboard style={{ flex: 1 }}>
       <StatusBar style={colors.isDark ? "light" : "dark"} />
-      <PressScale accessibilityRole="button" accessibilityLabel="Minimize" accessibilityHint="Back to the chat. The decision keeps waiting." onPress={onClose} scaleTo={1} style={{ flex: 1, minHeight: insets.top + 40, backgroundColor: "#00000080" }}>
+      <PressScale accessibilityRole="button" accessibilityLabel="Minimize" accessibilityHint="Back to the chat. The decision keeps waiting." onPress={onClose} scaleTo={1} style={{ flex: 1, minHeight: insets.top + 40, backgroundColor: "#00000099" }}>
         <View />
       </PressScale>
-      <Animated.View testID="decide-sheet" style={{ maxHeight: "92%", backgroundColor: colors.card, borderTopLeftRadius: 38, borderTopRightRadius: 38, paddingBottom: keyboard ? 12 : Math.max(insets.bottom, 20), transform: [{ translateY: pull.pulled }] }}>
+      <Animated.View testID="decide-sheet" style={{ maxHeight: "92%", backgroundColor: colors.card, borderRadius: 40, marginHorizontal: 8, marginBottom: 8, paddingBottom: keyboard ? 12 : Math.max(insets.bottom, 20), transform: [{ translateY: pull.pulled }] }}>
         <View testID="decide-top" {...pull.panHandlers} style={{ height: 30, alignItems: "center", paddingTop: 10 }}>
           <View accessibilityElementsHidden style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: colors.shapeStrong }} />
         </View>
@@ -96,7 +102,7 @@ const LOAD_WAIT_MS = 8000;
 /** How far its top is dragged down before it is put away when let go. */
 const PULL_AWAY = 120;
 /** The sheet's side margins, as the board's. */
-const SIDE = 28;
+const SIDE = 20;
 
 export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
   const colors = useColors();
@@ -233,7 +239,7 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
 
   return (
     <Frame onClose={onClose} pull={pull}>
-      <ScrollView ref={scroll} testID="decide-scroll" style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: SIDE, paddingTop: 8, paddingBottom: 8, gap: 16 }}>
+      <ScrollView ref={scroll} testID="decide-scroll" style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: SIDE, paddingTop: 8, paddingBottom: 8, gap: 18 }}>
         {view.kind === "question" ? (
           // The questions, one at a time, as the Question board asks them.
           <QuestionAsk
@@ -248,11 +254,11 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
           <>
             {/* What it is, as the board heads it: that it needs your OK, what it does, and the chat and project it is in. */}
             <FadeSlideIn from={10} delay={60} style={{ gap: 6 }}>
-              <Eyebrow color={colors.hi}>{approval ? "Needs your approval" : plan ? "A plan to approve" : "Needs your OK"}</Eyebrow>
-              <Txt variant="heading" accessibilityRole="header" style={{ fontSize: 24, lineHeight: 30, fontWeight: "700" }}>
+              <Eyebrow color={colors.hi}>{plan ? "A plan to approve" : "Needs your OK"}</Eyebrow>
+              <Txt variant="heading" accessibilityRole="header" style={{ fontSize: 22, lineHeight: 28, fontWeight: "700" }}>
                 {view.title}
               </Txt>
-              <Txt testID="decide-where" variant="body" tone="ink2" numberOfLines={2} style={{ fontSize: 17, lineHeight: 22 }}>
+              <Txt testID="decide-where" variant="body" tone="ink2" numberOfLines={2} style={{ fontSize: 15, lineHeight: 20, color: "#9a9aa1" }}>
                 {[chat?.title ?? asked.chat_title ?? "A chat on your Mac", project].filter(Boolean).join(" · ")}
               </Txt>
             </FadeSlideIn>
@@ -260,7 +266,7 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
               <FadeSlideIn from={12} delay={120}>
                 <Well label={approval ? "What Claude says" : plan ? "The plan" : DETAIL_LABEL[view.tag] ?? "Details"}>
                   {view.detail ? (
-                    <Txt variant={approval || plan ? "body" : "mono"} selectable style={approval || plan ? undefined : { fontSize: 15, lineHeight: 21 }}>
+                    <Txt variant={approval || plan ? "body" : "mono"} selectable style={approval || plan ? undefined : { fontSize: 14, lineHeight: 21 }}>
                       {view.detail}
                     </Txt>
                   ) : (
@@ -293,7 +299,7 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
               </FadeSlideIn>
             )}
             <FadeSlideIn from={12} delay={180}>
-              <View testID="decide-facts" style={{ backgroundColor: colors.isDark ? colors.raised : colors.paper, borderRadius: 22, overflow: "hidden" }}>
+              <View testID="decide-facts" style={{ backgroundColor: colors.isDark ? colors.raised : colors.paper, borderRadius: 18, overflow: "hidden" }}>
                 {[
                   { name: "Tool", value: approval ? "Approval" : tool },
                   ...(project ? [{ name: "Folder", value: project }] : []),
@@ -308,7 +314,7 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
         )}
       </ScrollView>
 
-      <View testID="decide-buttons" style={{ paddingHorizontal: SIDE, paddingTop: 12, gap: 10 }}>
+      <View testID="decide-buttons" style={{ paddingHorizontal: SIDE, paddingTop: 12, gap: 18 }}>
         {outcome.kind === "failed" && (
           <Txt variant="small" tone="stop" accessibilityRole="alert" style={{ fontSize: 15, lineHeight: 20 }}>
             {outcome.why}
@@ -348,7 +354,7 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
                 scaleTo={0.97}
                 style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}
               >
-                <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, color: colors.hi, textDecorationLine: "underline" }}>
+                <Txt variant="body" style={{ fontSize: 15, lineHeight: 20, color: colors.hi, textDecorationLine: "underline" }}>
                   Deny and tell Claude why
                 </Txt>
               </PressScale>
@@ -366,8 +372,8 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
 export function Choice({ label, strong = false, disabled, onPress }: { label: string; strong?: boolean; disabled: boolean; onPress: () => void }) {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} opacity={disabled ? 0.5 : 1} onPress={onPress} haptic="select" scaleTo={0.96} style={{ flex: 1, minHeight: 52, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, backgroundColor: strong ? colors.hi : colors.isDark ? "#7676803d" : colors.wash, borderWidth: strong ? 1 : 0, borderColor: "#ffffff59" }}>
-      <Txt variant="body" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 19, lineHeight: 24, fontWeight: "700", color: strong ? "#1a1712" : colors.ink }}>
+    <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} opacity={disabled ? 0.5 : 1} onPress={onPress} haptic="select" scaleTo={0.96} style={{ flex: 1, minHeight: 52, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, backgroundColor: strong ? colors.hi : colors.isDark ? "#7676803d" : colors.wash, borderWidth: strong ? 1 : 0, borderColor: "#ffffff59", ...(strong ? { shadowColor: "#000000", shadowOpacity: 0.5, shadowRadius: 14, shadowOffset: { width: 0, height: 8 } } : null) }}>
+      <Txt variant="body" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: strong ? "#1a1712" : colors.ink }}>
         {label}
       </Txt>
     </PressScale>

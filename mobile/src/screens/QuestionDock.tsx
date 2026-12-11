@@ -38,7 +38,7 @@ export function QuestionDock({ item, onAnswer }: { item: Extract<Item, { kind: "
     <FadeSlideIn from={16}>
       {/* As the Question boards draw it: a card of the sheet's grey, rounded as the screen's corners are, just off the screen's edges. */}
       <View testID="question-dock" style={{ paddingHorizontal: 8, paddingTop: 8, paddingBottom: Math.max(8, insets.bottom - 26) }}>
-        <View style={{ borderRadius: 38, paddingHorizontal: 16, paddingTop: 20, paddingBottom: 16, backgroundColor: colors.card }}>
+        <View style={{ borderRadius: 36, paddingHorizontal: 16, paddingTop: 20, paddingBottom: 16, backgroundColor: colors.card, shadowColor: "#000000", shadowOpacity: 0.8, shadowRadius: 20, shadowOffset: { width: 0, height: -12 } }}>
           <QuestionAsk tone="paper" questions={questionsOf(item.input)} busy={busy} maxListHeight={Math.round(height * LIST_SHARE)} onSend={(answers) => go(true, answers)} onSkip={() => go(false, null)} />
         </View>
       </View>
