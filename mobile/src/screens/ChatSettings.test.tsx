@@ -34,7 +34,8 @@ const openSheet = async () => {
 };
 // Ask, Auto, Chat, Step by step and the effort levels are choices of the sheet's segmented switches; the presets and models are
 // items of the rows' menus.
-const radio = (name: string) => screen.getByRole("radio", { name });
+/** A choice in one of the sheet's menus (Permissions, Workflow, Effort, Shown as): ticked when it is the one chosen. */
+const radio = (name: string) => screen.getByRole("menuitem", { name });
 const item = (name: string) => screen.getByRole("menuitem", { name });
 
 describe("the title bar's settings line", () => {
@@ -65,7 +66,9 @@ describe("the settings sheet", () => {
     expect(screen.getByLabelText(/^Release 0\.1\.53\. lantern · Claude · Balanced\. 50% of context$/)).toBeTruthy();
     expect(radio("Ask").props.accessibilityState).toMatchObject({ checked: true });
     expect(radio("Auto").props.accessibilityState).toMatchObject({ checked: false, disabled: false });
-    expect(screen.getByLabelText("Permissions")).toBeTruthy();
+    // Every setting is a row whose value opens a menu, as the ChatSettingsRows board has them: no segmented switches.
+    expect(screen.getByRole("menu", { name: "Permissions, Ask" })).toBeTruthy();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
     expect(screen.getByRole("menu", { name: "Preset, Balanced" })).toBeTruthy();
     // What the chosen mode does, under its row.
     expect(screen.getByText("Edits apply; commands and other actions ask you first")).toBeTruthy();
@@ -121,7 +124,8 @@ describe("switching Ask or Auto", () => {
     await waitFor(() => expect(screen.getByText("under the title: Switching… · Balanced")).toBeTruthy());
     // Still up, with Auto chosen while it switches.
     expect(radio("Auto").props.accessibilityState).toMatchObject({ checked: true, disabled: true });
-    expect(screen.getByText("Switching…")).toBeTruthy();
+    // The row's value says so, and so does the line under it.
+    expect(screen.getByRole("menu", { name: "Permissions, Switching…" })).toBeTruthy();
     await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "chats", chats: [{ ...c, permissions: "auto" }] } }));
   });
 
@@ -270,8 +274,8 @@ describe("provider-neutral settings", () => {
     const { lastOf } = await open({ features: ["controls", "conversation"], chatOver: { provider: "Codex" }, answers: { conversation_settings: codexConfiguration } });
     await openSheet();
     await screen.findByRole("menuitem", { name: "gpt-example" });
-    // Effort is a segmented switch over the provider's two levels, on High.
-    expect(within(screen.getByLabelText("Effort")).getAllByRole("radio")).toHaveLength(2);
+    // Effort is a row whose menu has the provider's two levels, on High.
+    expect(within(screen.getByRole("menu", { name: "Effort, High" })).getAllByRole("menuitem")).toHaveLength(2);
     expect(radio("High").props.accessibilityState).toMatchObject({ checked: true });
     await fireEvent.press(item("gpt-example"));
     expect(lastOf("conversation_settings")).toEqual({ op: "conversation_settings", slot: "a", change: { model: "gpt-example" } });
@@ -343,10 +347,10 @@ it("offers a direct conversation handoff when Claude is exhausted", async () => 
   expect(lastOf("conversation_settings")).toEqual({ op: "conversation_settings", slot: "a", change: { provider: "codex" } });
 });
 
-it("sends the effort picked on its switch", async () => {
+it("sends the effort picked from its menu", async () => {
   const { lastOf } = await open({ features: ["controls", "conversation"], answers: { conversation_settings: codexConfiguration } });
   await openSheet();
-  await fireEvent.press(await screen.findByRole("radio", { name: "Low" }));
+  await fireEvent.press(await screen.findByRole("menuitem", { name: "Low" }));
   expect(lastOf("conversation_settings")).toEqual({ op: "conversation_settings", slot: "a", change: { effort: "low" } });
 });
 
