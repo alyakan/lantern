@@ -442,6 +442,9 @@ struct PlanSeen {
     providers: std::collections::BTreeMap<String, crate::ui_event::ProviderUsage>,
     /// How much of the weekly window, and when it resets.
     week: Option<(f64, Option<u64>)>,
+    /// The other Claude accounts' windows, by account id: what a chat on each last said (the fields above are the default
+    /// login's, so a chat on a second account no longer overwrites them).
+    accounts: std::collections::BTreeMap<String, (Option<(f64, Option<u64>)>, Option<(f64, Option<u64>)>)>,
 }
 
 /// The effort levels a model may take (Claude Code's and Codex's words): anything else the window says is left out.
@@ -508,8 +511,21 @@ impl SessionHub {
     pub fn record(&self, ev: &BusEvent) {
         match &ev.event {
             UiEvent::ProviderUsage { usage } => { self.plan.lock().unwrap().providers.insert(usage.provider.clone(), usage.clone()); },
-            UiEvent::PlanUsage { .. } => { let mut plan = self.plan.lock().unwrap(); plan.five = Some(ev.event.clone()); plan.updated_at = Some((self.now)() / 1000); },
-            UiEvent::WeekUsage { used, resets_at } => { let mut plan = self.plan.lock().unwrap(); plan.week = Some((*used, *resets_at)); plan.updated_at = Some((self.now)() / 1000); },
+            UiEvent::PlanUsage { used, resets_at, .. } | UiEvent::WeekUsage { used, resets_at } => {
+                let account = self.chats.lock().unwrap().get(&ev.slot).and_then(|l| l.account.clone());
+                let mut plan = self.plan.lock().unwrap();
+                plan.updated_at = Some((self.now)() / 1000);
+                let five = matches!(ev.event, UiEvent::PlanUsage { .. });
+                match account {
+                    // A chat on a second account: its own windows, kept apart from the default login's.
+                    Some(id) => {
+                        let kept = plan.accounts.entry(id).or_default();
+                        if five { kept.0 = Some((*used, *resets_at)) } else { kept.1 = Some((*used, *resets_at)) }
+                    }
+                    None if five => plan.five = Some(ev.event.clone()),
+                    None => plan.week = Some((*used, *resets_at)),
+                }
+            }
             _ => {}
         }
         let mut chats = self.chats.lock().unwrap();
@@ -808,6 +824,19 @@ impl SessionHub {
         }
     }
 
+    /// The other Claude accounts' limits, named as the window lists them (an account it no longer lists is left out).
+    pub fn account_plans(&self) -> Vec<super::protocol::RemoteAccountPlan> {
+        let names = self.accounts.lock().unwrap().clone();
+        let plan = self.plan.lock().unwrap();
+        plan.accounts
+            .iter()
+            .filter_map(|(id, (five, week))| {
+                let name = names.iter().find(|a| &a.id == id)?.name.clone();
+                Some(super::protocol::RemoteAccountPlan { id: id.clone(), name, used: five.map(|f| f.0), resets_at: five.and_then(|f| f.1), week_used: week.map(|w| w.0), week_resets_at: week.and_then(|w| w.1) })
+            })
+            .collect()
+    }
+
     /// The weekly window as the last chat to report it said: how much of it, and when it resets.
     pub fn week(&self) -> Option<(f64, Option<u64>)> {
         self.plan.lock().unwrap().week
@@ -1007,6 +1036,24 @@ mod tests {
         feed(&hub, "b", vec![UiEvent::ProviderUsage { usage: usage.clone() }]);
         assert_eq!(hub.plan().unwrap().0, 1.0);
         assert_eq!(hub.provider_usage(), vec![usage]);
+    }
+
+    #[test]
+    fn a_chat_on_a_second_account_keeps_its_limits_apart_from_the_default_logins() {
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
+        hub.set_accounts(vec![super::super::protocol::RemoteAccount { id: "work".into(), name: "Work".into() }]);
+        feed(&hub, "a", vec![UiEvent::PlanUsage { used: 0.2, resets_at: Some(5), status: "allowed".into() }]);
+        feed(&hub, "b", vec![UiEvent::AssistantText { parent: None, block_id: "x".into(), text: "y".into() }]);
+        hub.set_account_of("b", Some("work"));
+        feed(&hub, "b", vec![UiEvent::PlanUsage { used: 0.6, resets_at: Some(7), status: "allowed".into() }, UiEvent::WeekUsage { used: 0.86, resets_at: Some(900) }]);
+        assert_eq!(hub.plan(), Some((0.2, Some(5), "allowed".to_string())), "the default login's is not overwritten");
+        assert_eq!(hub.week(), None);
+        let plans = hub.account_plans();
+        assert_eq!(plans.len(), 1);
+        assert_eq!((plans[0].name.as_str(), plans[0].used, plans[0].week_used), ("Work", Some(0.6), Some(0.86)));
+        // An account the window no longer lists is left out.
+        hub.set_accounts(vec![]);
+        assert!(hub.account_plans().is_empty());
     }
 
     #[test]

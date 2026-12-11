@@ -634,6 +634,23 @@ pub struct RemoteAccount {
     pub name: String,
 }
 
+/// A Claude account's limits besides the default login's (a chat on it reported them): its name, its five-hour window and its
+/// week, for a phone's Usage sheet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemoteAccountPlan {
+    pub id: String,
+    pub name: String,
+    #[ts(type = "number | null")]
+    pub used: Option<f64>,
+    #[ts(type = "number | null")]
+    pub resets_at: Option<u64>,
+    #[ts(type = "number | null")]
+    pub week_used: Option<f64>,
+    #[ts(type = "number | null")]
+    pub week_resets_at: Option<u64>,
+}
+
 /// A model a phone may start a chat on, as the window lists it: what to send back, its name, and the effort levels it takes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
@@ -1722,6 +1739,10 @@ pub enum ServerMessage {
         #[serde(default)]
         #[ts(optional, type = "number | null")]
         week_resets_at: Option<u64>,
+        /// The other Claude accounts' limits, each its own (the fields above are the default login's). An older phone ignores it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<RemoteAccountPlan>>")]
+        accounts: Vec<RemoteAccountPlan>,
     },
     /// The Desk changed (see Request::Desk). Only sent to a phone that said "desk".
     Desk { desk: RemoteDesk },
