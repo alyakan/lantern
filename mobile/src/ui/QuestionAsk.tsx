@@ -16,6 +16,9 @@ export const PICK_BEAT_MS = 450;
 export const LEAVE_MS = 200;
 export const STEP_IN_MS = 320;
 
+/** A question longer than this many characters is set at 20 points, not 26. */
+export const LONG_QUESTION = 120;
+
 /** Claude marks the option it recommends: "(Recommended)" at the end of its label. */
 const RECOMMENDED = /\s*\(recommended\)\s*$/i;
 
@@ -362,13 +365,15 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
     // The board has no buttons under a question: a pick moves on. Next shows only where it is needed, for a pick-any question
     // or a written answer.
     primary = q.multiSelect || own.trim() ? <Button label="Next" kind="hi" disabled={!ready || busy || leaving} onPress={() => onward(picks, typed)} /> : null;
-    shown = (
+    // A long question is set smaller, so it reads as a paragraph and leaves the answers room.
+    const long = q.question.length > LONG_QUESTION;
+    // The question scrolls with its answers: a long one can't push the panel past the top of the screen.
+    shown = scrolls(
       <View style={{ gap: 18 }}>
-        <Txt variant="heading" tone={l.text} accessibilityRole="header" style={{ fontSize: 26, lineHeight: 31, letterSpacing: -0.2, fontWeight: "700", marginHorizontal: 4 }}>
+        <Txt variant="heading" tone={l.text} accessibilityRole="header" style={{ fontSize: long ? 20 : 26, lineHeight: long ? 26 : 31, letterSpacing: long ? 0 : -0.2, fontWeight: "700", marginHorizontal: 4 }}>
           {q.question}
         </Txt>
-        {scrolls(
-          tiles ? (
+        {tiles ? (
             <View style={{ gap: 10 }}>
               <View testID="answer-tiles" accessibilityRole="radiogroup" accessibilityLabel="Answers" style={{ gap: 10 }}>
                 {tileRows.map((row, i) => (
@@ -388,9 +393,8 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
               })}
               {ownField(false)}
             </View>
-          ),
-        )}
-      </View>
+          )}
+      </View>,
     );
   } else {
     // As the recap board has it: a round pencil (back to the first question, to change the answers) beside a wide saffron Send.

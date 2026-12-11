@@ -1013,6 +1013,19 @@ describe("what waits on you, in a chat", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
   });
 
+  it("scrolls a long question with its answers where the message box was, set smaller, so it can't run off the top of the screen", async () => {
+    const long = "The chat settings sheet on the phone stacks up to four segmented controls. I drew three ways to calm it on the canvas. In all three, Effort and Workflow become menu rows like Model. Which sheet do you want?";
+    const q = { kind: "permission_requested" as const, request_id: "q2", tool_name: "AskUserQuestion", input: { questions: [{ question: long, header: "", options: [{ label: "A", description: "" }, { label: "B", description: "" }], multiSelect: false }] } };
+    await withSession([q]);
+    const title = screen.getByRole("header", { name: long });
+    // Inside the scrolling part of the panel, with the answers.
+    let up = title.parent;
+    while (up && up.type !== "RCTScrollView") up = up.parent;
+    expect(up).toBeTruthy();
+    expect(within(up!).getByRole("radio", { name: "A" })).toBeTruthy();
+    expect(StyleSheet.flatten(title.props.style).fontSize).toBe(20);
+  });
+
   it("asks a question where the message box was, as the Claude app does, and gives the box back once it is answered", async () => {
     const q = { kind: "permission_requested" as const, request_id: "q1", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which channel?", header: "", options: [{ label: "Stable", description: "" }, { label: "Beta", description: "" }], multiSelect: false }] } };
     const { controller, lastOf } = await withSession([q]);

@@ -7,8 +7,8 @@ import { QuestionAsk } from "../ui/QuestionAsk";
 import { useColors } from "../ui/theme";
 import { questionsOf } from "../view/prompts";
 
-/** How much of the screen's height the options may take before they scroll, so the end of the chat stays in view above them. */
-const LIST_SHARE = 0.42;
+/** How much of the screen's height the question and its options may take before they scroll, so the end of the chat stays in view above them. */
+const LIST_SHARE = 0.5;
 
 /**
  * Claude's question where the chat's message box was, as the Claude app asks: the box comes back once it is answered (or
