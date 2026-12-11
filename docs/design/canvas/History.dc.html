@@ -83,7 +83,7 @@ renderVals() {
 const theme = this.props.theme ?? 'dark';
 const r = (title, date, o = {}) => ({ title, date, pinned: !!o.pinned, hover: !!o.hover, fw: o.pinned ? '600' : '500', bg: o.hover ? 'var(--raised)' : 'transparent' });
 const groups = [
-  { name: 'Lantern', rows: [r('Release flow, step by step', 'Pinned', { pinned: true }), r('Review desk: findings in the diff', '2 Dec', { hover: true }), r('A phone\'s new chat is made once', '26 Nov'), r('Web Claude connector', '25 Nov'), r('Themes and the token contract', '6 Nov')] },
+  { name: 'Lantern', rows: [r('Release flow, step by step', 'Pinned', { pinned: true }), r('Review: findings in the diff', '2 Dec', { hover: true }), r('A phone\'s new chat is made once', '26 Nov'), r('Web Claude connector', '25 Nov'), r('Themes and the token contract', '6 Nov')] },
   { name: 'FuelFox', rows: [r('Body tab metrics', '8 Dec'), r('Recipe import from links', '1 Dec'), r('Meal plan sheet', '24 Nov')] },
   { name: 'Lumiform iOS', rows: [r('Form field description is truncated', '9 Dec')] },
 ];

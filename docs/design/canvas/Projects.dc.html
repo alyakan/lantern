@@ -81,9 +81,9 @@ renderVals() {
 const theme = this.props.theme ?? 'dark';
 const st = { working: ['transparent', 'var(--cyan)', 'var(--cyan)'], needs: ['var(--saffron)', 'var(--saffron)', 'var(--saffron-text)'], unread: ['var(--green)', 'var(--green)', 'var(--ink2)'], quiet: ['transparent', 'transparent', 'var(--ink2)'] };
 const row = (title, state, status, cur) => ({ title, status, dot: st[state][0], ring: st[state][1], sc: st[state][2], bg: cur ? 'var(--saffron-soft)' : 'transparent', edge: cur ? 'var(--saffron)' : 'transparent', fg: cur ? 'var(--lit-ink)' : 'var(--ink)', fw: cur ? '700' : state === 'quiet' ? '500' : '600' });
-const rows = [row('Phone reconnect after sleep', 'working', 'Working · 2m', true), row('Mac facelift team', 'needs', 'Lead · Needs you'), row('Review desk notes', 'unread', 'Done · 1h'), row('Storage scan misses /tmp', 'quiet', 'Yesterday')];
+const rows = [row('Phone reconnect after sleep', 'working', 'Working · 2m', true), row('Mac facelift team', 'needs', 'Lead · Needs you'), row('Release notes from commits', 'unread', 'Done · 1h'), row('Storage scan misses /tmp', 'quiet', 'Yesterday')];
 const pill = (initials, state, cur) => ({ initials, dot: st[state][0], ring: st[state][1], bg: cur ? 'var(--saffron-soft)' : 'var(--raised)', edge: cur ? 'var(--saffron)' : 'transparent', fg: cur ? 'var(--lit-ink)' : 'var(--ink)' });
-const pills = [pill('PR', 'working', true), pill('MF', 'needs'), pill('RD', 'unread'), pill('SS', 'quiet')];
+const pills = [pill('PR', 'working', true), pill('MF', 'needs'), pill('RN', 'unread'), pill('SS', 'quiet')];
 return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', rows, pills };
 }
 }
