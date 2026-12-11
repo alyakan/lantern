@@ -66,8 +66,8 @@ function ToolCard({ item, onDecide }: { item: PermissionItem; onDecide: Decide }
   if (item.decision !== null) {
     const allowed = item.decision === "allowed";
     return (
-      <div className={`permission-done ${item.decision}`}>
-        <span className="decision">{allowed ? "✓ Allowed" : "✕ Denied"}</span> {item.toolName}
+      <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`}>
+        <span className="decision">{item.withdrawn ? "Not answered" : allowed ? "✓ Allowed" : "✕ Denied"}</span> {item.toolName}
         <span className="permission-done-detail"> · {detail.split("\n")[0]}</span>
       </div>
     );
@@ -133,8 +133,8 @@ function ProviderCard({ item, onDecide }: { item: PermissionItem; onDecide: Deci
   if (item.decision !== null) {
     const allowed = item.decision === "allowed";
     return (
-      <div className={`permission-done ${item.decision}`}>
-        <span className="decision">{allowed ? "✓ Allowed" : "✕ Denied"}</span> {item.toolName}
+      <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`}>
+        <span className="decision">{item.withdrawn ? "Not answered" : allowed ? "✓ Allowed" : "✕ Denied"}</span> {item.toolName}
         <span className="permission-done-detail"> · {firstLine(main || action)}</span>
       </div>
     );
@@ -292,8 +292,8 @@ function ApprovalCard({ item, onDecide }: { item: PermissionItem; onDecide: Deci
   const details = textOf(item.input, "details");
   if (item.decision !== null) {
     return (
-      <div className={`permission-done ${item.decision}`}>
-        <span className="decision">{item.decision === "allowed" ? "You approved:" : "You declined:"}</span> <span title={item.note ?? undefined}>{action}</span>
+      <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`}>
+        <span className="decision">{item.withdrawn ? "Not answered:" : item.decision === "allowed" ? "You approved:" : "You declined:"}</span> <span title={item.note ?? undefined}>{action}</span>
         {item.note && <span className="permission-done-detail"> · {item.note.split("\n")[0]}</span>}
       </div>
     );

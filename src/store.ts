@@ -127,7 +127,7 @@ export type ChatItem =
   | ShellItem
   /** `autoRule`: a rule allowed it with no card (decision is then "allowed"); `scope` is where that rule applies.
    *  `judged`: the chat's provider's own Auto decided it with no card: `by` (the model) and what it said. */
-  | { type: "permission"; id: string; toolName: string; input: unknown; decision: "allowed" | "denied" | null; note?: string; at?: number; autoRule?: { scope: RuleScope; rule: Rule }; judged?: { by: string; reason: string }; provider?: string }
+  | { type: "permission"; id: string; toolName: string; input: unknown; decision: "allowed" | "denied" | null; /** Never answered: claude stopped asking (it ended, or the chat was stopped). Its decision is "denied", since nothing ran. */ withdrawn?: boolean; note?: string; at?: number; autoRule?: { scope: RuleScope; rule: Rule }; judged?: { by: string; reason: string }; provider?: string }
   /** What the turn cost and used (see lib/cost.ts): each null when not known. */
   | { type: "turn"; id: string; isError: boolean; stopped: boolean; result: string | null; durationMs: number | null; denied: number; cost?: number | null; tokens?: number | null };
 
@@ -562,7 +562,7 @@ function failRunning(items: ChatItem[], stopped = false): ChatItem[] {
 
 // A permission nobody answered can't be answered once claude is gone or stopping: denied, so the chat isn't left waiting.
 function denyPending(items: ChatItem[]): ChatItem[] {
-  return items.map((it): ChatItem => (it.type === "permission" && it.decision === null ? { ...it, decision: "denied" } : it));
+  return items.map((it): ChatItem => (it.type === "permission" && it.decision === null ? { ...it, decision: "denied", withdrawn: true } : it));
 }
 
 function addChange(files: ChangedFile[], path: string, created: boolean, hunks: Hunk[]): ChangedFile[] {
@@ -809,12 +809,12 @@ function applyEvent(state: State, ev: UiEvent): State {
         ...state,
         items: [...state.items, { type: "permission", id: ev.request_id, toolName: ev.tool_name, input: ev.input, decision: ev.allow ? "allowed" : "denied", judged: { by: ev.by, reason: ev.reason } }],
       };
-    // Withdrawn while still pending (only those are: one answered in time never is), so the card says it wasn't allowed,
-    // even one this window allowed a moment too late: that answer was refused, and nothing ran.
+    // Withdrawn while still pending (only those are: one answered in time never is), so the card says it wasn't answered,
+    // even one this window allowed a moment too late: that answer was refused, and nothing ran. Not "You declined": nobody did.
     case "permission_withdrawn":
       return {
         ...state,
-        items: state.items.map((it): ChatItem => (it.type === "permission" && it.id === ev.request_id && it.decision !== "denied" ? { ...it, decision: "denied" } : it)),
+        items: state.items.map((it): ChatItem => (it.type === "permission" && it.id === ev.request_id && it.decision !== "denied" ? { ...it, decision: "denied", withdrawn: true } : it)),
       };
     case "permission_resolved": {
       // Answered (here, or on a paired phone first): the card closes with that answer, the one that counted. A card this
