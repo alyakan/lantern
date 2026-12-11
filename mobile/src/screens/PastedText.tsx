@@ -1,8 +1,8 @@
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { PressScale } from "../ui/motion";
 import { Sheet, SheetBar } from "../ui/Sheet";
-import { Txt } from "../ui/components";
-import { tokenColour } from "../ui/Markdown";
+import { Num, Txt } from "../ui/components";
+import { tokenStyle } from "../ui/Markdown";
 import { highlight } from "../view/highlight";
 import { fonts, space, useColors } from "../ui/theme";
 import { langTag, nameAndDir, unfenced } from "../view/addCode";
@@ -22,14 +22,14 @@ const sizeOf = (text: string) => {
 export function CodePill({ lang, path, start, end, size, tint = true }: { lang: string; path?: string; start?: number; end?: number; size: string; /** On a saffron wash (the message box's card), or the card's own dark. */ tint?: boolean }) {
   const colors = useColors();
   return (
-    <View style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 11, paddingVertical: 4, borderRadius: 999, backgroundColor: tint ? (colors.isDark ? "#3a2e05" : colors.hiSoft) : colors.isDark ? "#1c1c1e" : colors.wash }}>
-      <Text style={{ color: colors.isDark ? colors.hi : colors.ink, fontSize: 13, fontWeight: "800" }}>{langTag(lang).toUpperCase()}</Text>
-      <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.ink, fontSize: 13 }}>
+    <View style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 5, height: 24, paddingHorizontal: 9, borderRadius: 999, backgroundColor: tint ? (colors.isDark ? "#f2b70526" : colors.hiSoft) : colors.isDark ? "#00000066" : colors.wash }}>
+      <Text style={{ color: colors.isDark ? colors.hi : colors.ink, fontSize: 12, lineHeight: 12, fontWeight: "700" }}>{langTag(lang).toUpperCase()}</Text>
+      <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.ink, fontSize: 12, lineHeight: 12 }}>
         {path ? nameAndDir(path).name : size}
         {path && start !== undefined ? (
           <Text>
             {" · "}
-            <Text style={{ fontWeight: "700", fontVariant: ["tabular-nums"] }}>{end !== undefined && end !== start ? `${start}–${end}` : String(start)}</Text>
+            <Num size={12}>{end !== undefined && end !== start ? `${start}–${end}` : String(start)}</Num>
           </Text>
         ) : null}
       </Text>
@@ -47,9 +47,9 @@ function CodeLines({ code, lang, lines }: { code: string; lang: string; lines: n
         <Text key={i}>
           {i > 0 ? "\n" : ""}
           {line.map((t, j) => {
-            const c = tokenColour(t.kind, colors);
+            const c = tokenStyle(t.kind, colors);
             return c ? (
-              <Text key={j} style={{ color: c, fontStyle: t.kind === "comment" ? "italic" : "normal" }}>
+              <Text key={j} style={c}>
                 {t.text}
               </Text>
             ) : (
@@ -71,16 +71,22 @@ export function PastedCards({ items, onOpen, onRemove }: { items: { id: string; 
       {/* Code added from the +, as the ComposeCode board draws it: a card across the box, its pill (language, file and lines), a
           round × to take it off, and its first two lines in colour. */}
       {codes.map(({ p, i, code }) => (
-        <View key={p.id} style={{ marginHorizontal: 2, marginTop: 2, marginBottom: 6 }}>
-          <PressScale accessibilityRole="button" accessibilityLabel={`Code ${i + 1}, ${langTag(code!.lang)}${code!.path ? `, ${code!.path}, lines ${code!.start} to ${code!.end}` : `, ${sizeOf(code!.code)}`}`} accessibilityHint="Opens all of it" onPress={() => onOpen(p.id)} haptic="select" scaleTo={0.98} reach={false} style={{ borderRadius: 22, backgroundColor: colors.isDark ? "#111113" : colors.card, borderWidth: colors.isDark ? 0 : StyleSheet.hairlineWidth, borderColor: colors.rule, padding: 12, paddingRight: 54, gap: 10, overflow: "hidden" }}>
+        <View key={p.id} style={{ marginBottom: 6 }}>
+          <PressScale accessibilityRole="button" accessibilityLabel={`Code ${i + 1}, ${langTag(code!.lang)}${code!.path ? `, ${code!.path}, lines ${code!.start} to ${code!.end}` : `, ${sizeOf(code!.code)}`}`} accessibilityHint="Opens all of it" onPress={() => onOpen(p.id)} haptic="select" scaleTo={0.98} reach={false} style={{ borderRadius: 18, backgroundColor: colors.isDark ? "#0e0e10" : colors.card, borderWidth: colors.isDark ? 0 : StyleSheet.hairlineWidth, borderColor: colors.rule, paddingVertical: 8, paddingHorizontal: 10, paddingRight: 46, gap: 6, overflow: "hidden" }}>
             <CodePill lang={code!.lang} path={code!.path} start={code!.start} end={code!.end} size={sizeOf(code!.code)} />
-            <View style={{ opacity: 0.85 }}>
+            <View style={{ height: 36, overflow: "hidden" }}>
               <CodeLines code={code!.code} lang={code!.lang} lines={2} />
+              {/* The second line fades out, as the board draws it (a mask on the web, steps of the card's own colour here). */}
+              <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 18 }}>
+                {[0.15, 0.3, 0.45, 0.6, 0.75, 0.9].map((a) => (
+                  <View key={a} style={{ flex: 1, backgroundColor: `${colors.isDark ? "#0e0e10" : "#ffffff"}${Math.round(a * 255).toString(16).padStart(2, "0")}` }} />
+                ))}
+              </View>
             </View>
           </PressScale>
-          <PressScale accessibilityRole="button" accessibilityLabel={`Remove code ${i + 1}`} onPress={() => onRemove(p.id)} hitSlop={8} haptic="light" scaleTo={0.85} reach={false} style={{ position: "absolute", top: 10, right: 10, width: 34, height: 34, borderRadius: 17, backgroundColor: colors.isDark ? colors.raised : colors.wash, alignItems: "center", justifyContent: "center" }}>
-            <View accessibilityElementsHidden style={{ position: "absolute", width: 13, height: 2, borderRadius: 1, backgroundColor: colors.ink, transform: [{ rotate: "45deg" }] }} />
-            <View accessibilityElementsHidden style={{ position: "absolute", width: 13, height: 2, borderRadius: 1, backgroundColor: colors.ink, transform: [{ rotate: "-45deg" }] }} />
+          <PressScale accessibilityRole="button" accessibilityLabel={`Remove code ${i + 1}`} onPress={() => onRemove(p.id)} hitSlop={8} haptic="light" scaleTo={0.85} reach={false} style={{ position: "absolute", top: 8, right: 10, width: 26, height: 26, borderRadius: 13, backgroundColor: colors.isDark ? "#48484a" : colors.wash, alignItems: "center", justifyContent: "center" }}>
+            <View accessibilityElementsHidden style={{ position: "absolute", width: 10, height: 1.8, borderRadius: 1, backgroundColor: colors.isDark ? "#ffffff" : colors.ink, transform: [{ rotate: "45deg" }] }} />
+            <View accessibilityElementsHidden style={{ position: "absolute", width: 10, height: 1.8, borderRadius: 1, backgroundColor: colors.isDark ? "#ffffff" : colors.ink, transform: [{ rotate: "-45deg" }] }} />
           </PressScale>
         </View>
       ))}

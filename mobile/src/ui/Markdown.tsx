@@ -5,14 +5,13 @@ import { parseMarkdown, plainText, type Align, type Block, type Span } from "../
 import { foldOf, FOLDED_LINES, highlight, type TokenKind } from "../view/highlight";
 import { hasMark, markTokens, splitMarked } from "../view/mark";
 import { useAccent } from "./accent";
-import { fonts, radius, replyHeading, replyLead, replyText, type as scale, useColors, yourText, type Palette } from "./theme";
-import { Txt } from "./components";
+import { fonts, isSaffron, radius, replyHeading, replyLead, replyText, type as scale, useColors, yourText, type Palette } from "./theme";
+import { Num, Txt } from "./components";
 import { PressScale } from "./motion";
-import { ToolIcon } from "./ToolIcon";
 import { Chevron } from "./Chevron";
 import { ArchitectureDiagram } from "./ArchitectureDiagram";
 import { CodeSheet } from "./CodeSheet";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Path, Rect } from "react-native-svg";
 import { NativeProse, nativeTextAvailable } from "./NativeProse";
 import { langOfPath } from "../view/addCode";
 import { pieces, proseParagraphs, shortFile, type ProseLook, type TextParagraph } from "../view/nativeText";
@@ -165,7 +164,8 @@ function TaskBox({ checked }: { checked: boolean }) {
 export function tokenColour(kind: TokenKind, colors: Palette): string | undefined {
   switch (kind) {
     case "keyword":
-      return colors.cobalt;
+      // Saffron & Ink's keywords are saffron, as its boards draw code; other themes keep their own blue.
+      return isSaffron(colors) ? colors.hi : colors.cobalt;
     case "string":
       // On a dark page a warm peach, as Saffron & Ink colours a string; green on a light one.
       return colors.isDark ? "#ffb68a" : colors.go;
@@ -173,10 +173,11 @@ export function tokenColour(kind: TokenKind, colors: Palette): string | undefine
     case "meta":
       return colors.ink3;
     case "number":
-      return colors.isDark ? "#e0a458" : "#a15c00";
+      // Saffron & Ink leaves numbers in the code's own white.
+      return isSaffron(colors) ? undefined : colors.isDark ? "#e0a458" : "#a15c00";
     case "type":
       // Types and constants in cyan, as the board colours them.
-      return colors.isDark ? "#5ac8fa" : "#0a6dc2";
+      return isSaffron(colors) ? "#5ad8ff" : colors.isDark ? "#5ac8fa" : "#0a6dc2";
     case "call":
       return colors.ink;
     case "add":
@@ -190,6 +191,8 @@ export function tokenColour(kind: TokenKind, colors: Palette): string | undefine
 
 /** The strips of a side fade, from clear to the surface's own colour. */
 const FADE = [0.15, 0.45, 0.75, 0.95];
+/** The steps of a folded code block's fade, from nothing to its card's colour. */
+const FOLD_FADE = [0, 0.1, 0.22, 0.36, 0.5, 0.64, 0.78, 0.9];
 
 /**
  * What scrolls sideways when it is wider than its box (code, a table): while there is more of it to the right, that edge fades
@@ -232,7 +235,7 @@ export function laidOver(top: string, under: string): string {
 /** A code block's lines as one paragraph for the native text view, each token in its colour. */
 function codeParagraphs(lines: ReturnType<typeof highlight>, code: string, colors: Palette): TextParagraph[] {
   const runs = lines.flatMap((line, i) => [...(i > 0 ? [{ text: "\n" }] : []), ...line.map((t) => ({ text: t.text, color: tokenColour(t.kind, colors), ...(tokenWeight(t.kind) ? { bold: true } : {}), ...(t.kind === "comment" ? { italic: true } : {}) }))]);
-  return [{ runs, family: fonts.mono, size: 13, lineHeight: 19, color: code, indent: 0, hanging: 0, spacingBefore: 0 }];
+  return [{ runs, family: fonts.mono, size: 13, lineHeight: 20, color: code, indent: 0, hanging: 0, spacingBefore: 0 }];
 }
 
 /** How heavy each kind of token is: a name called is bold, as the board draws it. */
@@ -250,20 +253,30 @@ export function tokenStyle(kind: TokenKind, colors: Palette): { color?: string; 
 /** A path's last part: the file's own name. */
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
-/** A small tick, for Copied. */
+/** A small tick, for Copied: 12 by 10, as the board draws it. */
 function Tick({ color }: { color: string }) {
   return (
-    <Svg width={14} height={14} viewBox="0 0 14 14" accessibilityElementsHidden>
-      <Path d="M2.5 7.5l3 3 6-7" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+    <Svg width={12} height={10} viewBox="0 0 12 10" accessibilityElementsHidden>
+      <Path d="m1.5 5 3 3 6-6.5" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
 }
 
-/** Two arrows apart, for opening a code block in full. */
+/** Two arrows apart, for opening a code block in full: 14 by 14, stroke 1.6. */
 function Expand({ color }: { color: string }) {
   return (
-    <Svg width={16} height={16} viewBox="0 0 16 16" accessibilityElementsHidden>
-      <Path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+    <Svg width={14} height={14} viewBox="0 0 14 14" accessibilityElementsHidden>
+      <Path d="M8 1h5v5M6 13H1V8M13 1 8.5 5.5M1 13l4.5-4.5" fill="none" stroke={color} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+/** Two sheets, for Copy: 14 by 16, stroke 1.6. */
+function CopyMark({ color }: { color: string }) {
+  return (
+    <Svg width={14} height={16} viewBox="0 0 14 16" accessibilityElementsHidden>
+      <Rect x={4} y={4} width={9} height={11} rx={2} fill="none" stroke={color} strokeWidth={1.6} />
+      <Path d="M10 2.5V2a1 1 0 0 0-1-1H2a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h.5" fill="none" stroke={color} strokeWidth={1.6} />
     </Svg>
   );
 }
@@ -311,8 +324,8 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
         <Text selectable numberOfLines={1} style={{ flex: 1, fontFamily: fonts.mono, fontSize: 14, color: l.code }}>
           {text.trim().replace(/^\$\s*/, "")}
         </Text>
-        <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy command"} onPress={copy} haptic="light" scaleTo={0.92} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 34, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: copied ? `${colors.go}26` : colors.raised }}>
-          {copied ? <Tick color={colors.go} /> : <ToolIcon name="copy" color={colors.ink} />}
+        <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy command"} onPress={copy} haptic="light" scaleTo={0.92} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 34, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: copied ? (dark ? "#0f3a1a" : `${colors.go}26`) : colors.raised }}>
+          {copied ? <Tick color={colors.go} /> : <CopyMark color={colors.ink} />}
           <Txt variant="small" style={{ fontWeight: "600", color: copied ? colors.go : colors.ink }}>
             {copied ? "Copied" : "Copy"}
           </Txt>
@@ -325,15 +338,15 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
   if (onCard && tone === "ink") {
     return (
       // It reaches almost to the bubble's edge (6 points in, where words sit 14 in), so a line of code has room to stay one line.
-      <View testID="your-code" style={{ backgroundColor: dark ? "#111113" : colors.paper, borderRadius: 22, padding: 10, marginHorizontal: -8, marginTop: -4, gap: 10, overflow: "hidden" }}>
-        <View style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 11, paddingVertical: 4, borderRadius: 999, backgroundColor: dark ? "#1c1c1e" : colors.wash }}>
-          <Text style={{ color: dark ? colors.hi : colors.ink, fontSize: 13, fontWeight: "800" }}>{(lang || "code").toUpperCase()}</Text>
-          <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.ink, fontSize: 13 }}>
+      <View testID="your-code" style={{ backgroundColor: dark ? "#0e0e10" : colors.paper, borderRadius: 15, paddingTop: 8, paddingHorizontal: 10, paddingBottom: 10, marginHorizontal: -8, marginTop: -4, gap: 6, overflow: "hidden" }}>
+        <View style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 5, height: 24, paddingHorizontal: 9, borderRadius: 999, backgroundColor: dark ? "#00000066" : colors.wash }}>
+          <Text style={{ color: dark ? colors.hi : colors.ink, fontSize: 12, lineHeight: 12, fontWeight: "700" }}>{(lang || "code").toUpperCase()}</Text>
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.ink, fontSize: 12, lineHeight: 12 }}>
             {title ? fileName(title) : total === 1 ? "1 line" : `${total} lines`}
             {title && start !== undefined ? (
               <Text>
                 {" · "}
-                <Text style={{ fontWeight: "700", fontVariant: ["tabular-nums"] }}>{end !== undefined && end !== start ? `${start}–${end}` : String(start)}</Text>
+                <Num size={12}>{end !== undefined && end !== start ? `${start}–${end}` : String(start)}</Num>
               </Text>
             ) : null}
           </Text>
@@ -384,12 +397,20 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
               </Txt>
             </View>
           ) : (
-            <ToolIcon name="copy" color={dark ? colors.ink : colors.ink3} />
+            <CopyMark color={dark ? colors.ink : colors.ink3} />
           )}
         </PressScale>
       </View>
       {/* Long lines wrap: the sideways scroll could not be dragged on the phone, and a line off the screen cannot be read. */}
-      <View style={{ paddingHorizontal: 14, paddingTop: dark ? 10 : 0, paddingBottom: folds ? 6 : 12 }}>
+      <View style={{ paddingHorizontal: 14, paddingTop: dark ? 10 : 0, paddingBottom: folds ? 6 : diff ? 10 : 12 }}>
+        {/* A folded block fades into its card over the last 40 points, the cue that there is more under it. */}
+        {folded && ground.length === 7 && (
+          <View testID="fold-fade" pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 40, zIndex: 1 }}>
+            {FOLD_FADE.map((a) => (
+              <View key={a} style={{ flex: 1, backgroundColor: `${ground}${Math.round(a * 255).toString(16).padStart(2, "0")}` }} />
+            ))}
+          </View>
+        )}
         {diff ? (
           <View style={{ marginHorizontal: -14 }}>
             {shown.map((line, i) => {
@@ -397,12 +418,13 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
               const whole = line.map((t) => t.text).join("");
               const signed = k === "add" || k === "del";
               const sign = signed ? whole.charAt(0) : " ";
-              const rest = signed ? whole.slice(1) : whole;
+              // A context line carries its own leading space where a changed line carries its sign, so both lose their first character.
+              const rest = signed || (k !== "meta" && whole.startsWith(" ")) ? whole.slice(1) : whole;
               // Its code as tokens: those after the sign, or the line less its sign when it came whole.
-              const code = signed ? (line.length > 1 ? line.slice(1) : [{ kind: "plain" as const, text: rest }]) : k === "meta" ? [] : line;
+              const code = signed ? (line.length > 1 ? line.slice(1) : [{ kind: "plain" as const, text: rest }]) : k === "meta" ? [] : whole.startsWith(" ") ? [{ ...line[0], text: line[0].text.slice(1) }, ...line.slice(1)] : line;
               return (
                 <View key={i} accessible accessibilityLabel={`${k === "add" ? "Added" : k === "del" ? "Removed" : "Unchanged"}: ${rest}`} style={{ flexDirection: "row", paddingHorizontal: 14, backgroundColor: k === "add" ? (dark ? "#0f3a1a" : `${colors.go}26`) : k === "del" ? (dark ? "#3d1712" : `${colors.stop}26`) : "transparent" }}>
-                  <Text accessibilityElementsHidden style={[scale.mono, { width: 18, lineHeight: 20, color: k === "add" ? colors.go : k === "del" ? colors.stop : colors.ink3 }]}>
+                  <Text accessibilityElementsHidden style={[scale.mono, { width: 16, lineHeight: 20, color: k === "add" ? colors.go : k === "del" ? colors.stop : colors.ink3 }]}>
                     {sign}
                   </Text>
                   <Text selectable style={[scale.mono, { flex: 1, lineHeight: 20, color: k === "meta" ? colors.ink3 : dark ? CODE_INK : l.code }]}>
@@ -448,7 +470,7 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
       {folds && (
         <PressScale accessibilityRole="button" accessibilityLabel={folded ? `Show all ${total} lines of code` : "Show less code"} accessibilityState={{ expanded: !folded }} onPress={() => setOpen((o) => !o)} haptic="select" scaleTo={0.97} style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 44, borderTopWidth: 1, borderTopColor: dark ? "#ffffff12" : l.line }}>
           <Txt variant="small" style={{ fontSize: 15, fontWeight: "600" }}>
-            {folded ? "Show all " : "Show less"}
+            {folded ? "Show all" : "Show less"}
           </Txt>
           {folded && (
             <Txt variant="num" style={{ fontSize: 15, color: colors.ink }}>
@@ -537,7 +559,7 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, summ
       accent,
       mono: fonts.mono,
       monoSize: 13,
-      ...(summary ? { summary: { leadSize: replyLead.fontSize ?? 20, leadLineHeight: replyLead.lineHeight ?? 27, eyebrowSize: scale.eyebrow.fontSize ?? 13, eyebrowLineHeight: scale.eyebrow.lineHeight ?? 18, eyebrowColor: colors.ink2, bullet: colors.hi, rest: colors.ink2, quietBullet: colors.ink3 } } : {}),
+      ...(summary ? { summary: { leadSize: replyLead.fontSize ?? 20, leadLineHeight: replyLead.lineHeight ?? 27, eyebrowSize: scale.eyebrow.fontSize ?? 13, eyebrowLineHeight: scale.eyebrow.lineHeight ?? 18, eyebrowColor: colors.ink2, bullet: colors.hi, rest: colors.ink2, quietBullet: colors.isDark ? "#48484a" : colors.ink3, bulletInk: colors.isDark ? "#c7c7cc" : "#48484a", bulletSize: 16, bulletLineHeight: 24 } } : {}),
     }),
     [colors, tone, accent, summary],
   );
@@ -612,21 +634,26 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, summ
   };
   const body = drawnNatively ? (
     <View style={{ gap: 8 }}>
-      {pieces(blocks).map((p) => {
-        if (p.kind === "block") return block(p.block, p.at);
+      {pieces(blocks).map((p, n, all) => {
+        // A code card sits 14 from the prose on either side of it (the gap is 8, and 6 more is added).
+        const nearCode = (q: (typeof all)[number] | undefined) => q?.kind === "block" && q.block.kind === "code";
+        const apart = n > 0 && (nearCode(p) || nearCode(all[n - 1]));
+        if (p.kind === "block") return apart ? <View key={p.at} style={{ marginTop: 6 }}>{block(p.block, p.at)}</View> : block(p.block, p.at);
         const words = <NativeProse key={p.at} paragraphs={proseParagraphs(p.blocks, look, fileOf)} linkColor={accent} onFile={links?.onFile} onQuote={onQuote} />;
         // A quote in its bar, as the React one has it.
         return p.quote ? (
-          <View key={p.at} style={{ borderLeftWidth: 3, borderLeftColor: look_(tone, colors).bar, paddingLeft: 10 }}>
+          <View key={p.at} style={{ borderLeftWidth: 3, borderLeftColor: look_(tone, colors).bar, paddingLeft: 10, marginTop: apart ? 6 : 0 }}>
             {words}
           </View>
+        ) : apart ? (
+          <View key={p.at} style={{ marginTop: 6 }}>{words}</View>
         ) : (
           words
         );
       })}
     </View>
   ) : (
-    <View style={{ gap: 8 }}>{blocks.map(block)}</View>
+    <View style={{ gap: 8 }}>{blocks.map((b, i) => (i > 0 && (b.kind === "code" || blocks[i - 1].kind === "code") ? <View key={i} style={{ marginTop: 6 }}>{block(b, i)}</View> : block(b, i)))}</View>
   );
   return links ? <FileLinks.Provider value={links}>{body}</FileLinks.Provider> : body;
 });

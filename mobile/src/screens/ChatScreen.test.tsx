@@ -13,7 +13,7 @@ import { resetSeen, useSeen } from "../seen";
 import { forgetPanels } from "../view/panelChoice";
 import { BAR_TEXT_SCALE } from "../ui/components";
 import { COMPOSER_FILL } from "../ui/Glass";
-import { control } from "../ui/theme";
+import { barButton, control } from "../ui/theme";
 import { barRoom, KEYBOARD_GAP } from "../ui/keyboard";
 import { motion } from "../ui/motion";
 import { lightColors } from "../ui/theme";
@@ -380,7 +380,7 @@ describe("a chat", () => {
       expect(titleBox?.height).toBeUndefined();
       expect(screen.getByRole("header").props.maxFontSizeMultiplier).toBe(BAR_TEXT_SCALE);
       // The message field's minimum is the shared height less the round buttons' own room.
-      expect(StyleSheet.flatten(screen.getByLabelText("Message").props.style).minHeight).toBe(control - 8);
+      expect(StyleSheet.flatten(screen.getByLabelText("Message").props.style).minHeight).toBe(barButton);
     });
 
     it("keeps the room under the chat bar the same when the keyboard comes, so nothing changes size at that moment", async () => {

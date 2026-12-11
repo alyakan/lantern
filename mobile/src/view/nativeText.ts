@@ -62,6 +62,10 @@ export interface ProseLook {
     rest?: string;
     /** A bullet under a heading of what wasn't done ("Not done"): grey, not saffron. */
     quietBullet?: string;
+    /** A bullet's words (all of them, led or not), as the board sets them: 16 on 24, in a soft grey, what is bold or code in the ink. */
+    bulletInk?: string;
+    bulletSize?: number;
+    bulletLineHeight?: number;
   };
 }
 
@@ -72,6 +76,8 @@ export const isProse = (b: Block): b is Prose => b.kind === "heading" || b.kind 
 /** How the room between blocks is set elsewhere in a message (Markdown's gap of 8, 4 between a list's items, a heading's 4 more). */
 const BLOCK_GAP = 8;
 const ITEM_GAP = 4;
+/** A summary's bullets sit 8 apart, as its board has them. */
+const SUMMARY_ITEM_GAP = 8;
 const HEADING_EXTRA = 4;
 /** A list's mark and the gap after it, as Markdown sets them: a bullet in 10, a number in 22, a task box in 22, then 6 (8 for a box). */
 const DEPTH = 18;
@@ -158,7 +164,7 @@ export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code
           // An eyebrow: small grey capitals, the system's sans, set a little apart from what was before.
           const e = look.summary;
           const runs = spanRuns(b.spans, look, fileOf, { bold: true }).map((r) => ({ ...r, text: r.text.toUpperCase() }));
-          out.push(body(runs, { family: undefined, size: e.eyebrowSize, lineHeight: e.eyebrowLineHeight, color: e.eyebrowColor, spacingBefore: out.length ? BLOCK_GAP + 10 : 0 }));
+          out.push(body(runs, { family: undefined, size: e.eyebrowSize, lineHeight: e.eyebrowLineHeight, color: e.eyebrowColor, spacingBefore: out.length ? BLOCK_GAP + 6 : 0 }));
           break;
         }
         const runs = spanRuns(b.spans, look, fileOf, { bold: true });
@@ -184,9 +190,12 @@ export function proseParagraphs(blocks: Prose[], look: ProseLook, fileOf: ((code
           const room = (task ? 22 + 8 : b.ordered ? 22 : 10) + 6;
           // A bullet that starts with its point in bold has the rest of its words quiet; one that is all one thing stays in the ink.
           const led = !!rest && item[0]?.kind === "bold";
-          const runs = led ? quieted(spanRuns(item, look, fileOf, m.checked ? { strike: true } : {}), look) : spanRuns(item, look, fileOf, m.checked ? { strike: true } : {});
+          const sm = look.summary;
+          const raw = spanRuns(item, look, fileOf, m.checked ? { strike: true } : {});
+          // A summary's bullets, as the board sets them: every word in the soft grey, but what is bold or code in the ink.
+          const runs = sm?.bulletInk ? raw.map((r) => ((r.bold || r.mono) && !r.color ? { ...r, color: look.color } : r)) : led ? quieted(raw, look) : raw;
           const bullet = look.summary && left && look.summary.quietBullet ? look.summary.quietBullet : look.summary?.bullet;
-          out.push(body([{ text: `${mark}\t`, ...(look.summary && !task ? { color: bullet, bold: true } : {}) }, ...runs], { indent: at, hanging: at + room, color: m.checked ? look.done : led ? rest : look.color, spacingBefore: out.length ? (j === 0 ? BLOCK_GAP : ITEM_GAP) : 0 }));
+          out.push(body([{ text: `${mark}\t`, ...(look.summary && !task ? { color: bullet, bold: true } : {}) }, ...runs], { indent: at, hanging: at + room, color: m.checked ? look.done : sm?.bulletInk ? sm.bulletInk : led ? rest : look.color, ...(sm?.bulletSize ? { size: sm.bulletSize, lineHeight: sm.bulletLineHeight ?? sm.bulletSize + 8 } : {}), spacingBefore: out.length ? (j === 0 ? BLOCK_GAP : sm ? SUMMARY_ITEM_GAP : ITEM_GAP) : 0 }));
         });
         break;
     }

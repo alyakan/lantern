@@ -143,13 +143,13 @@ describe("your own message's bubble", () => {
   it("hugs a message of plain words", async () => {
     await render(<UserRow item={mine("Can you help me debug something?")} />);
     expect(bubble().width).toBeUndefined();
-    expect(bubble().maxWidth).toBe("85%");
+    expect(bubble().maxWidth).toBe(308);
   });
 
   it("is as wide as a message gets when it holds code or a table, so it isn't laid out around what scrolls sideways (it came out far too tall, over Claude's reply)", async () => {
     for (const text of ["Here:\n\n```sh\ncurl -sS https://api.example.com/v1/items\n```\n\nThat fails.", "| a | b |\n| - | - |\n| 1 | 2 |"]) {
       await render(<UserRow item={mine(text)} />);
-      expect(bubble().width).toBe("85%");
+      expect(bubble().width).toBe(308);
       await screen.unmount();
     }
   });
