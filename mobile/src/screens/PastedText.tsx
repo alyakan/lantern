@@ -23,8 +23,8 @@ export function CodePill({ lang, path, start, end, size, tint = true }: { lang: 
   const colors = useColors();
   return (
     <View style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 11, paddingVertical: 4, borderRadius: 999, backgroundColor: tint ? (colors.isDark ? "#3a2e05" : colors.hiSoft) : colors.isDark ? "#1c1c1e" : colors.wash }}>
-      <Text style={{ color: colors.isDark ? colors.hi : colors.ink, fontSize: 15, fontWeight: "800" }}>{langTag(lang).toUpperCase()}</Text>
-      <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.ink, fontSize: 15 }}>
+      <Text style={{ color: colors.isDark ? colors.hi : colors.ink, fontSize: 13, fontWeight: "800" }}>{langTag(lang).toUpperCase()}</Text>
+      <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.ink, fontSize: 13 }}>
         {path ? nameAndDir(path).name : size}
         {path && start !== undefined ? (
           <Text>
@@ -42,7 +42,7 @@ function CodeLines({ code, lang, lines }: { code: string; lang: string; lines: n
   const colors = useColors();
   const shown = highlight(code.split("\n").slice(0, lines).join("\n"), lang);
   return (
-    <Text numberOfLines={lines} style={{ color: colors.isDark ? "#d1d1d6" : colors.ink2, fontFamily: fonts.mono, fontSize: 14, lineHeight: 20 }}>
+    <Text numberOfLines={lines} style={{ color: colors.isDark ? "#d1d1d6" : colors.ink2, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18 }}>
       {shown.map((line, i) => (
         <Text key={i}>
           {i > 0 ? "\n" : ""}

@@ -89,6 +89,36 @@ export function parseUnifiedDiff(text: string): DiffRow[] {
 const EXTENSIONS: Record<string, string> = { mjs: "js", cjs: "js", mts: "ts", cts: "ts", h: "c", hpp: "cpp", cc: "cpp", hh: "cpp", jsonc: "json", json5: "json", plist: "xml", svg: "xml", htm: "html", scss: "css", less: "css", markdown: "md", mdx: "md" };
 
 /** The name of a file's language, for `highlight` and `isMarkdown`: its extension, said the way the scanner knows it. */
+/** The name a line defines ("resume" in "export function resume(link) {", "main" in "fn main() {"), if it defines one. */
+function definedIn(line: string): string | null {
+  const m = /(?:^|\s)(?:function|fn|def|func)\s+([A-Za-z_$][\w$]*)\s*[<(]/.exec(line) ?? /^\s*(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/.exec(line);
+  return m ? `${m[1]}()` : null;
+}
+
+/**
+ * A file's diff in its hunks, each as a diff of its own, as the PaneDiff board shows them: a card a hunk, named by the function it
+ * is in ("resume()"). The name is the function the hunk's first changed line defines, else the one git names on its @@ line; none
+ * when neither names one. A diff with no hunks is one part, unnamed.
+ */
+export function diffHunks(text: string): { name: string | null; text: string }[] {
+  const head: string[] = [];
+  const parts: { name: string | null; named: boolean; lines: string[] }[] = [];
+  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+    const part = parts.at(-1);
+    if (HUNK.test(line)) parts.push({ name: definedIn(line.replace(/^@@[^@]*@@/, "")), named: false, lines: [...head, line] });
+    else if (!part) head.push(line);
+    else {
+      part.lines.push(line);
+      // The first line the hunk changes names it, when it defines something.
+      if (!part.named && (line.startsWith("+") || line.startsWith("-"))) {
+        part.named = true;
+        part.name = definedIn(line.slice(1)) ?? part.name;
+      }
+    }
+  }
+  return parts.length === 0 ? [{ name: null, text }] : parts.map((p) => ({ name: p.name, text: p.lines.join("\n") }));
+}
+
 export function languageOf(path: string): string {
   const name = path.split("/").pop() ?? "";
   const dot = name.lastIndexOf(".");

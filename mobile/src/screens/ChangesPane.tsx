@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,6 +13,7 @@ import { PressScale } from "../ui/motion";
 import { DiffSkeleton } from "../ui/skeleton";
 import { radius, softChoice, space, useColors } from "../ui/theme";
 import { changedFileOf, changedFiles, changesLine, EMPTY_SCOPE, fromMac, inEditOrder, SCOPES, withLinked, type ChangedFile } from "../view/changes";
+import { diffHunks } from "../view/fileDiff";
 import { DiffView } from "./DiffView";
 
 /**
@@ -256,6 +257,9 @@ function PhoneChanges({ head, scope, canScopes, onScope, files, known, failed, b
   const at = path ? files.findIndex((f) => f.path === path) : -1;
   const shown = at >= 0 ? files[at] : null;
   const raised = colors.isDark ? colors.raised : colors.paper;
+  // A change of several hunks, or one in a function it can name, is drawn a card a hunk; one bare hunk stays one card.
+  const hunks = useMemo(() => (text ? diffHunks(text) : []), [text]);
+  const named = hunks.length > 1 || hunks.some((h) => h.name);
   if (reading && shown && path) {
     return (
       <View testID="changes-pane" style={{ flex: 1, backgroundColor: colors.card, paddingTop: 16 }}>
@@ -274,7 +278,7 @@ function PhoneChanges({ head, scope, canScopes, onScope, files, known, failed, b
           </View>
         </View>
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16, gap: 10 }}>
-          {!!shown.folder && (
+          {!!shown.folder && !named && (
             <Txt variant="small" tone="ink2" numberOfLines={1} ellipsizeMode="head" style={{ paddingHorizontal: space.lg, fontSize: 13, lineHeight: 18 }}>
               {shown.folder}
             </Txt>
@@ -292,11 +296,24 @@ function PhoneChanges({ head, scope, canScopes, onScope, files, known, failed, b
               <Button label="Try again" kind="ghost" onPress={again} />
             </View>
           )}
-          {text !== null && (
-            <View style={{ marginHorizontal: 8, borderRadius: 18, paddingVertical: 10, overflow: "hidden", backgroundColor: colors.isDark ? "#000000" : colors.paper }}>
-              <DiffView path={path} text={text} />
-            </View>
-          )}
+          {text !== null &&
+            (named ? (
+              // As the PaneDiff board draws a change: each hunk in a card of its own, under the folder and the function it is in.
+              hunks.map((h, i) => (
+                <View key={i} style={{ gap: 8, marginTop: i > 0 ? 8 : 0 }}>
+                  <Txt variant="small" tone="ink2" numberOfLines={1} ellipsizeMode="head" style={{ paddingHorizontal: space.lg, fontSize: 13, lineHeight: 18 }}>
+                    {[shown.folder, h.name].filter(Boolean).join(" · ")}
+                  </Txt>
+                  <View style={{ marginHorizontal: 8, borderRadius: 18, paddingVertical: 10, overflow: "hidden", backgroundColor: colors.isDark ? "#000000" : colors.paper }}>
+                    <DiffView path={path} text={h.text} gaps={false} />
+                  </View>
+                </View>
+              ))
+            ) : (
+              <View style={{ marginHorizontal: 8, borderRadius: 18, paddingVertical: 10, overflow: "hidden", backgroundColor: colors.isDark ? "#000000" : colors.paper }}>
+                <DiffView path={path} text={text} />
+              </View>
+            ))}
         </ScrollView>
         <View style={{ flexDirection: "row", gap: 10, paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16) }}>
           <FileStep label="Previous file" disabled={at <= 0} onPress={() => onRead(files[at - 1].path)} />
@@ -370,13 +387,14 @@ function PhoneChanges({ head, scope, canScopes, onScope, files, known, failed, b
               {files.map((f, i) => (
                 <View key={f.path}>
                   {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: 14 }} />}
-                  <PressScale accessibilityRole="button" accessibilityLabel={f.linked ? `${f.name}, from a link` : `${f.name}, ${f.created ? "new, " : ""}${f.added} added, ${f.removed} removed`} accessibilityHint="Opens its diff" onPress={() => onRead(f.path)} haptic="select" scaleTo={0.98} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingHorizontal: 14 }}>
+                  <PressScale accessibilityRole="button" accessibilityLabel={f.linked ? `${f.name}, from a link` : `${f.name}, ${f.created ? "new, " : f.deleted ? "deleted, " : ""}${f.added} added, ${f.removed} removed`} accessibilityHint="Opens its diff" onPress={() => onRead(f.path)} haptic="select" scaleTo={0.98} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingHorizontal: 14 }}>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Txt variant="body" numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
+                      {/* A deleted file is struck through and quiet, as the PaneChanges board draws it. */}
+                      <Txt variant="body" numberOfLines={1} tone={f.deleted ? "ink2" : undefined} style={[{ fontSize: 15, lineHeight: 20, fontWeight: "600" }, f.deleted ? { textDecorationLine: "line-through" } : null]}>
                         {f.name}
                       </Txt>
                       <Txt variant="small" tone="ink2" numberOfLines={1} ellipsizeMode="head" style={{ fontSize: 13, lineHeight: 18 }}>
-                        {[f.folder, f.created ? "new" : null, f.linked ? "linked" : null].filter(Boolean).join(" · ")}
+                        {[f.folder, f.created ? "new" : null, f.deleted ? "deleted" : null, f.linked ? "linked" : null].filter(Boolean).join(" · ")}
                       </Txt>
                     </View>
                     {!f.linked && (
@@ -390,7 +408,7 @@ function PhoneChanges({ head, scope, canScopes, onScope, files, known, failed, b
               ))}
             </View>
             <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18, textAlign: "center" }}>
-              {canScopes ? `Tap a file for its diff · “${scopeLabel}” switches to the others` : "Tap a file for its diff"}
+              {canScopes ? `Tap a file for its diff · “${scopeLabel}” switches to ${SCOPES.filter((s) => s.value !== scope).map((s) => s.label).join(" or ")}` : "Tap a file for its diff"}
             </Txt>
           </>
         )}

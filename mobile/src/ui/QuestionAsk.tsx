@@ -386,7 +386,8 @@ export function QuestionAsk({ questions, who = "Claude", tone, busy = false, kic
         </PressScale>
         <View style={{ flex: 1 }}>
           <Button
-            label={many ? "Send answers" : "Send answer"}
+            label="Send"
+            accessibilityLabel={many ? "Send answers" : "Send answer"}
             kind="hi"
             disabled={!allReady || busy || leaving}
             onPress={() => {

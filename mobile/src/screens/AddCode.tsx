@@ -18,7 +18,8 @@ export interface CodeFiles {
 }
 
 /** A line's height in the file's view: one line each (a long one runs off to the right), so a drag can count lines by it. */
-const ROW = 30;
+// As the AddCode board draws a file's lines: 22 points apart (the dot's drag reads whole rows of this).
+const ROW = 22;
 
 /** A sheet of paper with its corner turned, for a file. */
 function FileMark({ color }: { color: string }) {
@@ -82,12 +83,12 @@ function LinePicker({ text, lang, pick, onPick }: { text: string; lang: string; 
               }}
               haptic="select"
               scaleTo={1}
-              style={{ flexDirection: "row", alignItems: "center", height: ROW, gap: 12, paddingRight: 12, borderLeftWidth: 4, borderLeftColor: on ? colors.hi : "transparent", backgroundColor: on ? (colors.isDark ? "#201804" : colors.hiSoft) : "transparent" }}
+              style={{ flexDirection: "row", alignItems: "center", height: ROW, gap: 10, paddingLeft: 10, paddingRight: 12, borderLeftWidth: 4, borderLeftColor: on ? colors.hi : "transparent", backgroundColor: on ? (colors.isDark ? "#201804" : colors.hiSoft) : "transparent" }}
             >
-              <Text accessibilityElementsHidden style={{ width, textAlign: "right", fontFamily: fonts.mono, fontSize: 14, color: on ? colors.hi : colors.ink3 }}>
+              <Text accessibilityElementsHidden style={{ width, textAlign: "right", fontFamily: fonts.mono, fontSize: 13, color: on ? colors.hi : colors.ink3 }}>
                 {n}
               </Text>
-              <Text numberOfLines={1} style={{ flex: 1, fontFamily: fonts.mono, fontSize: 14, color: colors.isDark ? "#d1d1d6" : colors.ink }}>
+              <Text numberOfLines={1} style={{ flex: 1, fontFamily: fonts.mono, fontSize: 13, color: colors.isDark ? "#d1d1d6" : colors.ink }}>
                 {line.map((t, j) => {
                   const c = tokenColour(t.kind, colors);
                   return c ? (
@@ -282,7 +283,7 @@ export function AddCodeSheet({ onAdd, onClose, files, start = "paste" }: { onAdd
               {path && (
                 <>
                   <Txt variant="small" tone="ink2" style={{ marginHorizontal: 22, fontSize: 15, lineHeight: 20 }}>
-                    Tap a line, then another to pick the lines between, or drag the dot.
+                    Tap a line, then drag to pick more.
                   </Txt>
                   <View style={{ flex: 1, marginHorizontal: 8, borderRadius: 28, overflow: "hidden", backgroundColor: colors.isDark ? "#000000" : colors.card }}>
                     {text === null && !problem ? (

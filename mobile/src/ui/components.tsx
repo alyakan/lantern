@@ -38,7 +38,7 @@ type ButtonKind = "ink" | "ghost" | "go" | "hi" | "night-stop" | "night-ghost";
  * A pill at least as tall as a touch target; the label says what happens. `link`: the second of two stacked, as
  * underlined words in the kind's colour with no pill around them, so the main one is plainly the one to press.
  */
-export function Button({ label, onPress, kind = "ink", link = false, disabled, style, accessibilityHint }: { label: string; onPress: () => void; kind?: ButtonKind; link?: boolean; disabled?: boolean; style?: StyleProp<ViewStyle>; accessibilityHint?: string }) {
+export function Button({ label, onPress, kind = "ink", link = false, disabled, style, accessibilityHint, accessibilityLabel }: { label: string; onPress: () => void; kind?: ButtonKind; link?: boolean; disabled?: boolean; style?: StyleProp<ViewStyle>; accessibilityHint?: string; /** What VoiceOver reads when the words alone say too little (the recap's "Send" is "Send answers"). */ accessibilityLabel?: string }) {
   // "hi" is the highlighter: dark words on yellow (white ones can't be read on it).
   // A regular's main buttons are Ember too.
   const regular = useRegular();
@@ -54,7 +54,7 @@ export function Button({ label, onPress, kind = "ink", link = false, disabled, s
   return (
     <PressScale
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}

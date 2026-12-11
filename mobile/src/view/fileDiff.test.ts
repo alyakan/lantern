@@ -1,4 +1,4 @@
-import { isMarkdown, languageOf, markdownOf, parseUnifiedDiff, tokensOf } from "./fileDiff";
+import { diffHunks, isMarkdown, languageOf, markdownOf, parseUnifiedDiff, tokensOf } from "./fileDiff";
 
 const shape = (text: string) => parseUnifiedDiff(text).map((r) => `${r.kind} ${r.oldNo ?? "-"}/${r.newNo ?? "-"} ${r.text}`);
 
@@ -116,5 +116,26 @@ describe("markdownOf", () => {
 
   it("is null for a gap", () => {
     expect(markdownOf(parseUnifiedDiff("--- a\n+++ a\n@@ -9 +9 @@\n+x\n"))[0]).toBeNull();
+  });
+});
+
+describe("a diff in its hunks", () => {
+  const diff = ["--- a/c.ts", "+++ b/c.ts", "@@ -84,4 +84,7 @@ export function resume(link: Link) {", " export function resume(link: Link) {", "-  if (link.socket) return link;", "+  if (link.socket && alive(link)) {", "@@ -109,0 +112,4 @@ function open(mac: string): Link {", "+function alive(link: Link) {", "+  return true;", "+}"].join("\n");
+
+  it("splits it a hunk at a time, each with the file's headers, so each draws as a diff of its own", () => {
+    const parts = diffHunks(diff);
+    expect(parts).toHaveLength(2);
+    expect(parts[0].text.split("\n").slice(0, 3)).toEqual(["--- a/c.ts", "+++ b/c.ts", "@@ -84,4 +84,7 @@ export function resume(link: Link) {"]);
+    expect(parseUnifiedDiff(parts[1].text).filter((r) => r.kind === "add").map((r) => r.newNo)).toEqual([112, 113, 114]);
+  });
+
+  it("names a hunk by the function its first change defines, else by git's @@ line", () => {
+    expect(diffHunks(diff).map((h) => h.name)).toEqual(["resume()", "alive()"]);
+    expect(diffHunks("@@ -1 +1 @@\n-a\n+b")[0].name).toBeNull();
+    expect(diffHunks("@@ -3 +3 @@ fn main() {\n-a\n+b")[0].name).toBe("main()");
+  });
+
+  it("keeps a diff with no hunks whole", () => {
+    expect(diffHunks("just words")).toEqual([{ name: null, text: "just words" }]);
   });
 });

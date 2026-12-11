@@ -61,6 +61,6 @@ describe("withLinked", () => {
   });
 
   it("takes the Mac's list as rows", () => {
-    expect(fromMac([{ path: "/p/src/view/b.ts", created: true, deleted: false, added: 2, removed: 0 }])).toEqual([{ path: "/p/src/view/b.ts", name: "b.ts", folder: "src/view", added: 2, removed: 0, created: true }]);
+    expect(fromMac([{ path: "/p/src/view/b.ts", created: true, deleted: false, added: 2, removed: 0 }])).toEqual([{ path: "/p/src/view/b.ts", name: "b.ts", folder: "p/src/view", added: 2, removed: 0, created: true }]);
   });
 });
