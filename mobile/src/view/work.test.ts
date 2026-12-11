@@ -1,6 +1,6 @@
 import type { RemoteWorkItem } from "../protocol/generated/RemoteWorkItem";
 import { projectColorOf } from "./home";
-import { bucketOf, lineUnder, linksOf, filterItems, openBucket, foldRows, foldWord, groupingFor, groupItems, metaOf, metaUnder, nextSteps, pathOf, projectColors, safeLink, standing, stateCounts, toneOf } from "./work";
+import { bucketOf, lineUnder, linksOf, filterItems, openBucket, foldRows, foldWord, groupingFor, groupItems, metaOf, metaUnder, nextSteps, pathOf, projectColors, safeLink, stackSections, entryCount, standing, stateCounts, toneOf } from "./work";
 
 const item = (key: string, over: Partial<RemoteWorkItem> = {}): RemoteWorkItem => ({ key, repo: "lantern", title: key, stage: "checks", tone: "bad", word: "Checks failing", meta: "lantern · b", at: null, number: null, feature: null, issue: null, url: null, sig: "s", step_only: false, fold: null, next: null, issue_url: null, branch: null, stack: null, chat: null, ...over });
 const step = { what: "Fix", yours: false, button: "Do it", warn: false };
@@ -128,5 +128,25 @@ describe("The tabs of a feature", () => {
     expect(openBucket([item("a", { tone: "todo" }), item("b", { tone: "done" })])).toBe("start");
     expect(openBucket([item("a", { tone: "done" })])).toBe("shipped");
     expect(openBucket([])).toBe("attn");
+  });
+});
+
+describe("stacks on the Work page", () => {
+  const st = (pos: number, id = 531, repo = "lantern") => ({ repo, number: id + pos - 1, stack: { id, pos, of: 3, on: pos > 1 ? id + pos - 2 : null } });
+  it("keeps a stack's open pull requests together, bottom first, in the first section that holds one", () => {
+    const top = item("top", st(3));
+    const bottom = item("bottom", st(1));
+    const mid = item("mid", st(2));
+    const lone = item("lone");
+    const [yours, waiting] = stackSections([[top, lone], [bottom, mid]]);
+    expect(yours).toEqual([{ kind: "stack", key: "lantern#531", items: [bottom, mid, top] }, { kind: "item", item: lone }]);
+    expect(waiting).toEqual([]);
+    expect(entryCount(yours)).toBe(4);
+  });
+
+  it("leaves a stack with one pull request open as a plain row, and keeps stacks of different projects apart", () => {
+    const only = item("only", st(2));
+    const other = item("other", st(1, 531, "fuelfox"));
+    expect(stackSections([[only, other]])).toEqual([[{ kind: "item", item: only }, { kind: "item", item: other }]]);
   });
 });

@@ -173,6 +173,19 @@ describe("Your work on the phone", () => {
     expect(screen.queryByText("2 things need you.")).toBeNull();
   });
 
+  it("keeps a stack's open pull requests together, bottom first on a numbered rail, under Your move when one of them waits on you", async () => {
+    const stack = (pos: number) => ({ id: 40, pos, of: 3, on: pos > 1 ? 39 + pos : null });
+    const stacked: RemoteWork = { ...work, items: [item("s3", { number: 42, title: "Top", tone: "bad", word: "Checks failing", stack: stack(3), next: step() }), item("s1", { number: 40, title: "Bottom", stack: stack(1) }), item("s2", { number: 41, title: "Middle", stack: stack(2) })] };
+    await open({ work: stacked });
+    const block = within(within(screen.getByTestId("work-your-move")).getByTestId("work-stack"));
+    expect(block.getByText("Stack of 3 · lantern")).toBeTruthy();
+    const rows = block.getAllByRole("button", { name: /in its stack$/ }).map((b) => b.props.accessibilityLabel as string);
+    expect(rows.map((r) => r.split(",")[0])).toEqual(["#40 Bottom", "#41 Middle", "#42 Top"]);
+    expect(rows[0]).toMatch(/1 of 3 in its stack$/);
+    expect(within(screen.getByTestId("work-your-move")).getByText("3")).toBeTruthy();
+    expect(screen.queryByTestId("work-waiting")).toBeNull();
+  });
+
   it("filters the page to one project from its chips, each with how much is open in it", async () => {
     await open();
     const chips = within(screen.getByLabelText("Project"));

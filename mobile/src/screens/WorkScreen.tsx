@@ -17,7 +17,7 @@ import { Dots } from "../ui/skeleton";
 import { Magnifier, RoundButton, SearchContents, SidebarIcon, type BarSearch } from "./SearchBar";
 import { TOP_BAR_GAP } from "../ui/TopBar";
 import { fonts, isSaffron, MIN_TARGET, radius, space, useColors, type Palette } from "../ui/theme";
-import { askOf, BUCKETS, bucketOf, featureFor, groupItems, lineUnder, linksOf, metaUnder, nextSteps, openBucket, pathOf, projectColors, standing, toneOf, TONE_WORD, workGroups, type Bucket, type Tone, type WorkGroup } from "../view/work";
+import { askOf, BUCKETS, bucketOf, entryCount, featureFor, groupItems, lineUnder, linksOf, metaUnder, nextSteps, openBucket, pathOf, projectColors, stackSections, standing, toneOf, TONE_WORD, workGroups, type Bucket, type Tone, type WorkEntry, type WorkGroup } from "../view/work";
 
 export interface WorkProps {
   /**
@@ -39,6 +39,20 @@ export interface WorkProps {
 }
 
 const COLUMN_MAX = 640;
+
+/** A stacked pull request's numbered dot on its stack's rail. */
+const RAIL_DOT = 20;
+
+/** A stack of pull requests: three sheets, one on another. */
+function StackGlyph({ color }: { color: string }) {
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 14, height: 13, justifyContent: "space-between" }}>
+      {[10, 12, 14].map((w) => (
+        <View key={w} style={{ alignSelf: "center", width: w, height: 3, borderRadius: 1.5, backgroundColor: color }} />
+      ))}
+    </View>
+  );
+}
 
 /** A state's colour. Only what needs you is loud (red blocked, blue your call, amber a ticket to move); the rest is quiet. */
 function toneColor(tone: Tone, c: Palette): string {
@@ -475,8 +489,8 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
 
   /** A section's count: saffron for your move, green for ready to ship, quiet for the rest. */
   const inView = only ? listed.filter((i) => i.repo === only) : listed;
-  const yourMove = askOf(inView);
-  const waiting = inView.filter((i) => bucketOf(i) === "moving" || bucketOf(i) === "start");
+  // Your move, then Waiting, with each stack's open pull requests kept together in the first of them that holds one.
+  const [yourMove, waiting] = stackSections([askOf(inView), inView.filter((i) => bucketOf(i) === "moving" || bucketOf(i) === "start")]);
   const shippedItems = inView.filter((i) => bucketOf(i) === "shipped");
   const ready = shippedItems.filter((i) => i.fold === "ready" || toneOf(i) === "ready");
   const doneItems = shippedItems.filter((i) => !ready.includes(i));
@@ -517,17 +531,27 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
     ) : null;
   };
 
-  /** One piece of work on the phone's page: its name, its state and where it is, its track, and its step at the right. */
-  const workRow = (i: RemoteWorkItem, withStep: boolean) => {
+  /**
+   * One piece of work on the phone's page: its name, its state and where it is, its track, and its step at the right. In a stack
+   * (`pos`), its place is a numbered dot on the stack's rail, and its line leaves the stack out (the block says it).
+   */
+  const workRow = (i: RemoteWorkItem, withStep: boolean, pos?: number) => {
     const attn = bucketOf(i) === "attn";
     const hue = hueOf(i, colors);
     const where = [only === i.repo ? null : i.repo, i.number !== null ? `#${i.number}` : null].filter(Boolean).join(" ");
-    const rest = lineUnder(i, now, i.repo, true);
+    const rest = pos === undefined ? lineUnder(i, now, i.repo, true) : metaUnder(i, now, i.repo, true);
     const said = [where, rest].filter(Boolean).join(" · ");
     return (
       <View key={i.key} style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-          <PressScale accessibilityRole="button" accessibilityLabel={`${i.number !== null ? `#${i.number} ` : ""}${i.title}, ${i.word}${said ? `, ${said}` : ""}`} accessibilityHint="Opens its details" onPress={() => setDetail(i.key)} scaleTo={0.99} style={{ flex: 1, gap: 6 }}>
+          {pos !== undefined && (
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: RAIL_DOT, height: RAIL_DOT, borderRadius: RAIL_DOT / 2, alignSelf: "flex-start", marginTop: 1, alignItems: "center", justifyContent: "center", backgroundColor: attn ? hue : colors.card, borderWidth: 1.5, borderColor: attn ? hue : colors.ink3 }}>
+              <Num size={12} color={attn ? colors.onHi : colors.ink2}>
+                {pos}
+              </Num>
+            </View>
+          )}
+          <PressScale accessibilityRole="button" accessibilityLabel={`${i.number !== null ? `#${i.number} ` : ""}${i.title}, ${i.word}${said ? `, ${said}` : ""}${pos !== undefined && i.stack ? `, ${pos} of ${i.stack.of} in its stack` : ""}`} accessibilityHint="Opens its details" onPress={() => setDetail(i.key)} scaleTo={0.99} style={{ flex: 1, gap: 6 }}>
             <View>
               <Txt variant="body" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
                 {i.title}
@@ -547,6 +571,31 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
       </View>
     );
   };
+
+  /**
+   * A section's entries: its rows, and each stack as one block (a line naming it, then its pull requests bottom first on a rail
+   * that joins their numbered dots).
+   */
+  const entryRows = (entries: WorkEntry[], withStep: (i: RemoteWorkItem) => boolean) =>
+    entries.map((e) => {
+      if (e.kind === "item") return workRow(e.item, withStep(e.item));
+      const of = e.items[0].stack?.of ?? e.items.length;
+      const base = e.items[0].stack?.on;
+      return (
+        <View key={e.key} testID="work-stack" style={{ paddingTop: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16 }}>
+            <StackGlyph color={colors.ink2} />
+            <Txt variant="tiny" tone="ink2" style={{ fontSize: 13, lineHeight: 16, fontWeight: "600", letterSpacing: 0.3 }}>
+              {[`Stack of ${of}`, e.items.length < of ? `${e.items.length} open` : null, only === e.items[0].repo ? null : e.items[0].repo, base ? `on #${base}` : null].filter(Boolean).join(" · ")}
+            </Txt>
+          </View>
+          <View>
+            <View pointerEvents="none" style={{ position: "absolute", left: 16 + RAIL_DOT / 2 - 1, top: 12 + RAIL_DOT, bottom: 12 + 40, width: 2, borderRadius: 1, backgroundColor: colors.rule }} />
+            {e.items.map((i) => workRow(i, withStep(i), i.stack?.pos))}
+          </View>
+        </View>
+      );
+    });
 
   /** The projects as chips over the page: All, then each with how much is open in it. */
   const chips =
@@ -595,13 +644,13 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
       {chips}
       {justFinished}
       {yourMove.length > 0 && (
-        <GroupCard title="Your move" count={yourMove.length} countColor={colors.hi} inset={16} testID="work-your-move">
-          {yourMove.map((i) => workRow(i, true))}
+        <GroupCard title="Your move" count={entryCount(yourMove)} countColor={colors.hi} inset={16} testID="work-your-move">
+          {entryRows(yourMove, (i) => bucketOf(i) === "attn" || !!i.next)}
         </GroupCard>
       )}
       {waiting.length > 0 && (
-        <GroupCard title="Waiting" count={waiting.length} inset={16} testID="work-waiting">
-          {waiting.map((i) => workRow(i, !!i.next))}
+        <GroupCard title="Waiting" count={entryCount(waiting)} inset={16} testID="work-waiting">
+          {entryRows(waiting, (i) => !!i.next)}
         </GroupCard>
       )}
       {readyRepos.length > 0 && (
