@@ -684,8 +684,8 @@ export const PromptRow = memo(function PromptRow({ item, me, onReview, onAllow, 
       {swipe ? (
         // As the Approve board has them: Deny and Allow side by side, Allow in saffron. A failed answer gives both back.
         <View key={`${item.id}:${tries}`} style={{ marginTop: 8, flexDirection: "row", gap: 12 }}>
-          {onDeny && <Choice label={sent === "deny" ? "Denied" : approval ? "Don't approve" : "Deny"} disabled={!!sent} onPress={() => answer("deny")} />}
-          <Choice label={sent === "allow" ? (approval ? "Approved" : "Allowed") : approval ? "Approve" : "Allow"} strong disabled={!!sent} onPress={() => answer("allow")} />
+          {onDeny && <Choice label={sent === "deny" ? "Denied" : approval ? "Don't approve" : "Deny"} disabled={!!sent} chosen={sent === "deny"} onPress={() => answer("deny")} />}
+          <Choice label={sent === "allow" ? (approval ? "Approved" : "Allowed") : approval ? "Approve" : "Allow"} strong disabled={!!sent} chosen={sent === "allow"} onPress={() => answer("allow")} />
         </View>
       ) : (
         <Button label={preview ? "Review the change" : "Review"} style={{ marginTop: 6 }} onPress={onReview} />
@@ -1194,7 +1194,7 @@ export function SendButton({ ready, queues = false, onPress, label = "Send", siz
     // Becoming ready is a small event: the button pops.
     if (!first.current && ready) {
       spring.setValue(0.8);
-      bounce(spring, 1, { bounciness: 18 });
+      bounce(spring, 1, { bounciness: 6 });
     }
     first.current = false;
   }, [ready, tint, spring]);

@@ -1,5 +1,8 @@
+import { useState } from "react";
 import { resetQuestionLayout } from "../questionLayout";
-import { StyleSheet } from "react-native";
+import { StyleSheet, Text } from "react-native";
+import { AnimatedStack, type StackItem } from "../ui/AnimatedStack";
+import { motion } from "../ui/motion";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { attachSession } from "../test/fakeSession";
 import { chat, makeController, renderWith, waiting } from "../test/render";
@@ -50,7 +53,37 @@ describe("deciding", () => {
   it("is a sheet over the chat, with the chat dimmed above it", async () => {
     await decide();
     expect(StyleSheet.flatten(screen.getByTestId("decide-sheet").props.style)).toMatchObject({ borderRadius: 40 });
-    expect(StyleSheet.flatten(screen.getByRole("button", { name: "Minimize" }).props.style).backgroundColor).toBe("#00000099");
+    // The dimming is a layer of its own behind the card, so it can fade where it is while the card moves.
+    expect(StyleSheet.flatten(screen.getByTestId("decide-dim", { includeHiddenElements: true }).props.style).backgroundColor).toBe("#00000099");
+    expect(StyleSheet.flatten(screen.getByRole("button", { name: "Minimize" }).props.style).backgroundColor).toBeUndefined();
+  });
+
+  afterEach(() => {
+    motion.instant = true;
+  });
+
+  it("risen by the stack, goes back down by moving its card, while the stack leaves the dimming in place to fade", async () => {
+    motion.instant = false;
+    const { controller } = makeController();
+    attachSession(controller, {});
+    const items = (open: boolean): StackItem[] => [{ key: "home", kind: "push", element: <Text>home</Text> }, ...(open ? [{ key: "decide", kind: "modal" as const, element: <DecideScreen slot="a" requestId="p1" onClose={() => {}} /> }] : [])];
+    // One stack, re-rendered with or without the decision, inside the providers renderWith gives.
+    let setOpen: (open: boolean) => void = () => {};
+    function Holder() {
+      const [open, set] = useState(true);
+      setOpen = set;
+      return <AnimatedStack items={items(open)} />;
+    }
+    const view = await renderWith(<Holder />, { chats: [chat()], waiting: [push] }, controller);
+    await act(async () => setOpen(false));
+    // Still there as it leaves: the screen holding it isn't slid away as a whole (the dimming would slide down with it)...
+    const dim = screen.getByTestId("decide-dim", { includeHiddenElements: true });
+    let holder = dim.parent;
+    while (holder && !(holder.props.style && StyleSheet.flatten(holder.props.style).position === "absolute" && holder.props.pointerEvents === "none")) holder = holder.parent;
+    expect(StyleSheet.flatten(holder?.props.style).transform).toBeUndefined();
+    // ...only its card moves.
+    expect(StyleSheet.flatten(screen.getByTestId("decide-sheet", { includeHiddenElements: true }).props.style).transform).toEqual(expect.arrayContaining([expect.objectContaining({ translateY: expect.anything() })]));
+    await view.unmount();
   });
 
   it("allows with a tap on Allow, once", async () => {

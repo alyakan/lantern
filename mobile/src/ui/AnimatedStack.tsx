@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "
 import { Animated, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { BACK_EDGE_WIDTH, goesBack, pulled } from "../view/back";
 import { isSideways, velocityOf } from "../view/drawer";
-import { run } from "./motion";
+import { run, runSheet, RisingContext, type Rising } from "./motion";
 
 /** One screen of the stack: a "push" slides in from the right (a chat), a "modal" rises from the bottom (a decision). */
 export interface StackItem {
@@ -21,7 +21,7 @@ function merge(entries: Entry[], items: StackItem[]): Entry[] {
   return [...items.map((i) => ({ ...i, leaving: false })), ...entries.filter((e) => !keys.has(e.key)).map((e) => ({ ...e, leaving: true }))];
 }
 
-const MS = { push: 280, modal: 340 };
+const PUSH_MS = 280;
 const ZERO = new Animated.Value(0);
 /** How far the screen beneath a push slides left as the new one covers it. */
 const PARALLAX = 0.25;
@@ -47,7 +47,7 @@ interface Drag {
  * right. It goes back if it was pulled far enough or flicked, and springs back to where it was if not.
  */
 export function AnimatedStack({ items, onBack }: { items: StackItem[]; onBack?: () => void }) {
-  const { width, height } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const [entries, setEntries] = useState<Entry[]>(() => items.map((i) => ({ ...i, leaving: false })));
   const keys = items.map((i) => i.key).join("|");
   const [seen, setSeen] = useState(keys);
@@ -79,7 +79,10 @@ export function AnimatedStack({ items, onBack }: { items: StackItem[]; onBack?: 
       const to = e.leaving ? 0 : 1;
       if (targets.current.get(e.key) === to) continue;
       targets.current.set(e.key, to);
-      run(valueFor(e.key), to, MS[e.kind], e.leaving ? () => setEntries((es) => es.filter((x) => !(x.key === e.key && x.leaving))) : undefined);
+      const gone = e.leaving ? () => setEntries((es) => es.filter((x) => !(x.key === e.key && x.leaving))) : undefined;
+      // A decision rises and goes as a sheet does; a chat slides on the stack's own curve.
+      if (e.kind === "modal") runSheet(valueFor(e.key), to, gone);
+      else run(valueFor(e.key), to, PUSH_MS, gone);
     }
     started.current = true;
     if (!entries.some((e) => e.kind === "modal")) away.setValue(0);
@@ -93,6 +96,13 @@ export function AnimatedStack({ items, onBack }: { items: StackItem[]; onBack?: 
   }, [entries, away]);
 
   const top = entries.filter((e) => !e.leaving).length - 1;
+  // One Rising per decision, kept, so what is in it doesn't draw again for a new object each render.
+  const risings = useRef(new Map<string, Rising>());
+  const risingOf = (key: string, shown: Animated.Value) => {
+    let r = risings.current.get(key);
+    if (!r || r.shown !== shown) risings.current.set(key, (r = { shown, away }));
+    return r;
+  };
 
   // The drag back, from the strip at the left edge. What it reads is kept in a ref, since the handlers outlive a render.
   const latest = useRef({ entries, top, width, onBack });
@@ -166,7 +176,7 @@ export function AnimatedStack({ items, onBack }: { items: StackItem[]; onBack?: 
         const v = valueFor(e.key);
         const next = entries[i + 1];
         const covered = next && next.kind === "push" ? valueFor(next.key).interpolate({ inputRange: [0, 1], outputRange: [0, -width * PARALLAX] }) : ZERO;
-        const slide = e.kind === "modal" ? { translateY: v.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) } : { translateX: Animated.add(v.interpolate({ inputRange: [0, 1], outputRange: [width, 0] }), covered) };
+        const slide = { translateX: Animated.add(v.interpolate({ inputRange: [0, 1], outputRange: [width, 0] }), covered) };
         const live = !e.leaving && i === top;
         const element = items.find((x) => x.key === e.key)?.element ?? e.element;
         return (
@@ -175,9 +185,10 @@ export function AnimatedStack({ items, onBack }: { items: StackItem[]; onBack?: 
             pointerEvents={live ? "auto" : "none"}
             accessibilityElementsHidden={!live}
             importantForAccessibility={live ? "auto" : "no-hide-descendants"}
-            style={[StyleSheet.absoluteFill, { transform: e.kind === "modal" ? [slide, { translateX: away }] : [slide] }, e.kind === "push" && i > 0 ? { shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 12, shadowOffset: { width: -4, height: 0 } } : null]}
+            // A decision isn't moved as a whole: it moves its own card and fades its own dimming by how far in it is (see Rising).
+            style={[StyleSheet.absoluteFill, e.kind === "push" ? { transform: [slide] } : null, e.kind === "push" && i > 0 ? { shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 12, shadowOffset: { width: -4, height: 0 } } : null]}
           >
-            {element}
+            {e.kind === "modal" ? <RisingContext.Provider value={risingOf(e.key, v)}>{element}</RisingContext.Provider> : element}
           </Animated.View>
         );
       })}

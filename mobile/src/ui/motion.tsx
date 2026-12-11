@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, LayoutAnimation, Pressable, View, type Insets, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import * as Haptics from "expo-haptics";
 import { MIN_TARGET } from "./theme";
@@ -36,25 +36,57 @@ export function run(value: Animated.Value, to: number, ms: number, done?: () => 
   });
 }
 
-/** A spring to `to` (a little bounce on the way: for things that land). */
+/** How a sheet or a screen that rises (a decision) comes in: quick off the mark and a long, gentle settle, as iOS's own sheets (and the Mac's panes, cubic-bezier(0.32, 0.72, 0, 1)) move. */
+const SHEET_IN = Easing.bezier(0.32, 0.72, 0, 1);
+/** How it goes: easing in and out, so it neither jumps away nor stops dead. */
+const SHEET_OUT = Easing.bezier(0.4, 0, 0.2, 1);
+export const SHEET_IN_MS = 440;
+export const SHEET_OUT_MS = 320;
+
+/** Moves a sheet's or a rising screen's place (`value`, 0 away and 1 in) to `to`, on the curve for its direction; `done` once it is there. */
+export function runSheet(value: Animated.Value, to: number, done?: () => void) {
+  if (skips()) {
+    value.setValue(to);
+    done?.();
+    return;
+  }
+  const coming = to === 1;
+  Animated.timing(value, { toValue: to, duration: coming ? SHEET_IN_MS : SHEET_OUT_MS, easing: coming ? SHEET_IN : SHEET_OUT, useNativeDriver: true }).start(({ finished }) => {
+    if (finished) done?.();
+  });
+}
+
+/**
+ * A screen that rises over another (a decision): how far it has come in (`shown`, 0 off screen and 1 in place) and how far it
+ * has been taken off to the side (`away`, in points). The screen moves only its card by them and fades its own dimmed backdrop
+ * by `shown`, so the dimming stays where it is and fades as the card goes, rather than sliding off the screen with it.
+ */
+export interface Rising {
+  shown: Animated.Value;
+  away: Animated.Value;
+}
+export const RisingContext = createContext<Rising | null>(null);
+export const useRising = () => useContext(RisingContext);
+
+/** A spring to `to`, settling with the least of a bounce (for things that land): a lively one reads as a toy's. */
 export function bounce(value: Animated.Value, to: number, o: { delay?: number; bounciness?: number; speed?: number } = {}) {
   if (skips()) {
     value.setValue(to);
     return;
   }
-  Animated.sequence([Animated.delay(o.delay ?? 0), Animated.spring(value, { toValue: to, useNativeDriver: true, speed: o.speed ?? 14, bounciness: o.bounciness ?? 12 })]).start();
+  Animated.sequence([Animated.delay(o.delay ?? 0), Animated.spring(value, { toValue: to, useNativeDriver: true, speed: o.speed ?? 12, bounciness: o.bounciness ?? 4 })]).start();
 }
 
 /**
  * A spring for what layout draws (a width, a margin, a scale that follows them): the native driver can't move those, so this one
- * runs in JavaScript. It overshoots a little, so a thing that grows swells past its size and settles.
+ * runs in JavaScript. It doesn't pass where it is going unless asked to: a layout that overshoots looks unsure of its size.
  */
 export function springLayout(value: Animated.Value, to: number, o: { bounciness?: number; speed?: number } = {}) {
   if (skips()) {
     value.setValue(to);
     return;
   }
-  Animated.spring(value, { toValue: to, useNativeDriver: false, speed: o.speed ?? 12, bounciness: o.bounciness ?? 10 }).start();
+  Animated.spring(value, { toValue: to, useNativeDriver: false, speed: o.speed ?? 12, bounciness: o.bounciness ?? 0 }).start();
 }
 
 /**
@@ -157,7 +189,7 @@ const opacityOf = (p: Animated.Value, glass: boolean) => (glass ? 1 : p);
  * `animate={false}` is for things that were there from the start: they just are. `glass`: it holds Liquid Glass, so it only
  * moves up, without the fade (see `opacityOf`).
  */
-export function FadeSlideIn({ children, from = 10, ms = 240, delay = 0, animate = true, glass = false, style, id }: { children: ReactNode; from?: number; ms?: number; delay?: number; animate?: boolean; glass?: boolean; style?: StyleProp<ViewStyle>; /** What it holds, in a list cell that is reused: another one there plays it as it appears, if `animate` says it is new. */ id?: string }) {
+export function FadeSlideIn({ children, from = 10, ms = 300, delay = 0, animate = true, glass = false, style, id }: { children: ReactNode; from?: number; ms?: number; delay?: number; animate?: boolean; glass?: boolean; style?: StyleProp<ViewStyle>; /** What it holds, in a list cell that is reused: another one there plays it as it appears, if `animate` says it is new. */ id?: string }) {
   const p = useRef(new Animated.Value(skips() || !animate ? 1 : 0)).current;
   const shown = useRef(id);
   useEffect(() => {
@@ -178,18 +210,21 @@ export function FadeSlideIn({ children, from = 10, ms = 240, delay = 0, animate 
   return <Animated.View style={[style, { opacity: opacityOf(p, glass), transform: [{ translateY: p.interpolate({ inputRange: [0, 1], outputRange: [from, 0] }) }] }]}>{children}</Animated.View>;
 }
 
-/** Pops its content in from small, with a little overshoot (a check mark, a badge). `glass`: it only grows, without the fade. `animate={false}`: it was there from the start, and just is. */
+/** Grows its content in from smaller, settling with the least of a bounce (a check mark, a badge). `glass`: it only grows, without the fade. `animate={false}`: it was there from the start, and just is. */
 export function PopIn({ children, delay = 0, glass = false, animate = true, style }: { children: ReactNode; delay?: number; glass?: boolean; animate?: boolean; style?: StyleProp<ViewStyle> }) {
   const p = useRef(new Animated.Value(skips() || !animate ? 1 : 0)).current;
   useEffect(() => {
-    if (animate) bounce(p, 1, { delay, bounciness: 16 });
+    if (animate) bounce(p, 1, { delay, bounciness: 5, speed: 10 });
     // Only when it appears.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return <Animated.View style={[style, { opacity: glass ? 1 : p.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1] }), transform: [{ scale: p.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }) }] }]}>{children}</Animated.View>;
+  return <Animated.View style={[style, { opacity: glass ? 1 : p.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1] }), transform: [{ scale: p.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) }] }]}>{children}</Animated.View>;
 }
 
 const APressable = Animated.createAnimatedComponent(Pressable);
+/** How long a press takes to go down under the finger, and to come back up once let go. */
+const PRESS_DOWN_MS = 110;
+const PRESS_UP_MS = 240;
 
 /** The reach a pressable was given, each side made at least what it needs to be a finger's size. */
 export function widen(given: PressableProps["hitSlop"], needed: Insets | undefined): PressableProps["hitSlop"] {
@@ -200,7 +235,8 @@ export function widen(given: PressableProps["hitSlop"], needed: Insets | undefin
 }
 
 /**
- * A pressable that gives under the finger: it shrinks a little while pressed and springs back, with a tap on the phone.
+ * A pressable that gives under the finger: it eases down a little while pressed and eases back when let go (never past its
+ * size: a button that wobbles on release feels snappy, not settled), with a tap on the phone.
  * `opacity` is the resting opacity (a disabled one is dimmer); it dims a touch more while pressed.
  */
 export function PressScale({ children, style, scaleTo = 0.96, haptic = "light", opacity = 1, disabled, onPressIn, onPressOut, hitSlop, onLayout, reach: reaches = true, ...rest }: Omit<PressableProps, "style" | "children"> & { children: ReactNode; style?: StyleProp<ViewStyle>; scaleTo?: number; haptic?: "light" | "select" | "none"; opacity?: number; /** False for cells packed edge to edge (a calendar's days), where reaching past itself would take a neighbour's taps. */ reach?: boolean }) {
@@ -210,7 +246,7 @@ export function PressScale({ children, style, scaleTo = 0.96, haptic = "light", 
   const [reach, setReach] = useState<Insets | undefined>(undefined);
   const to = (v: number) => {
     if (skips()) return s.setValue(v);
-    Animated.spring(s, { toValue: v, useNativeDriver: true, speed: 60, bounciness: v === 1 ? 14 : 0 }).start();
+    Animated.timing(s, { toValue: v, duration: v === 1 ? PRESS_UP_MS : PRESS_DOWN_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   };
   return (
     <APressable

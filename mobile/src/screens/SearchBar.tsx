@@ -104,7 +104,7 @@ export function SidebarIcon() {
 function useSwap(active: boolean, spring = true): Animated.Value {
   const t = useRef(new Animated.Value(active ? 1 : 0)).current;
   useEffect(() => {
-    if (spring) springLayout(t, active ? 1 : 0, active ? { bounciness: 6, speed: 11 } : { bounciness: 0, speed: 12 });
+    if (spring) springLayout(t, active ? 1 : 0, active ? { bounciness: 2, speed: 11 } : { bounciness: 0, speed: 12 });
     else easeLayout(t, active ? 1 : 0);
   }, [active, spring, t]);
   return t;

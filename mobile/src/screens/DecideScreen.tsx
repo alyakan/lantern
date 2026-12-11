@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { Animated, PanResponder, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Animated, PanResponder, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useController, useSyncState } from "../shell/hooks";
 import { Button, Eyebrow, Num, Txt } from "../ui/components";
 import { AboveKeyboard, useKeyboardUp } from "../ui/keyboard";
-import { buzz, FadeSlideIn, PressScale } from "../ui/motion";
+import { buzz, FadeSlideIn, PressScale, settleDrawer, useRising } from "../ui/motion";
 import { Dots } from "../ui/skeleton";
 import { radius, useBody, useColors } from "../ui/theme";
 import { diffPreviewOf } from "../view/diffPreview";
@@ -72,27 +72,42 @@ function Fact({ name, value, first, strong = false }: { name: string; value: str
   );
 }
 
+/** How far down the card is dragged before the dimming around it has faded to its least. */
+const FADE_BY_PULL = 400;
+
 /**
  * What a decision sits in, as the Approve board draws it: the chat left dimmed above (a tap there puts it away, and it keeps
  * waiting), and a sheet from the bottom with its grabber, as tall as what is in it.
+ *
+ * Risen by the stack (`useRising`), only the card moves: the dimming stays over the chat and fades as the card comes and goes,
+ * and lightens as the card is dragged down or aside, as iOS's own sheets do. It never slides down the screen with the card.
  */
 function Frame({ onClose, pull, children }: { onClose: () => void; pull: { panHandlers: object; pulled: Animated.Value }; children: ReactNode }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardUp();
+  const { width, height } = useWindowDimensions();
+  const rising = useRising();
+  const byPull = pull.pulled.interpolate({ inputRange: [0, FADE_BY_PULL], outputRange: [1, 0.35], extrapolate: "clamp" });
+  const byAway = rising ? rising.away.interpolate({ inputRange: [0, width], outputRange: [1, 0], extrapolate: "clamp" }) : 1;
+  const dim = rising ? Animated.multiply(Animated.multiply(rising.shown, byPull), byAway) : byPull;
+  const moved = rising ? Animated.add(rising.shown.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }), pull.pulled) : pull.pulled;
   return (
-    <AboveKeyboard style={{ flex: 1 }}>
+    <View style={{ flex: 1 }}>
+      <Animated.View testID="decide-dim" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#00000099", opacity: dim }]} />
+      <AboveKeyboard style={{ flex: 1 }}>
       <StatusBar style={colors.isDark ? "light" : "dark"} />
-      <PressScale accessibilityRole="button" accessibilityLabel="Minimize" accessibilityHint="Back to the chat. The decision keeps waiting." onPress={onClose} scaleTo={1} style={{ flex: 1, minHeight: insets.top + 40, backgroundColor: "#00000099" }}>
+      <PressScale accessibilityRole="button" accessibilityLabel="Minimize" accessibilityHint="Back to the chat. The decision keeps waiting." onPress={onClose} scaleTo={1} style={{ flex: 1, minHeight: insets.top + 40 }}>
         <View />
       </PressScale>
-      <Animated.View testID="decide-sheet" style={{ maxHeight: "92%", backgroundColor: colors.card, borderRadius: 40, marginHorizontal: 8, marginBottom: 8, paddingBottom: keyboard ? 12 : Math.max(insets.bottom, 20), transform: [{ translateY: pull.pulled }] }}>
+      <Animated.View testID="decide-sheet" style={{ maxHeight: "92%", backgroundColor: colors.card, borderRadius: 40, marginHorizontal: 8, marginBottom: 8, paddingBottom: keyboard ? 12 : Math.max(insets.bottom, 20), transform: [{ translateY: moved }, { translateX: rising ? rising.away : 0 }] }}>
         <View testID="decide-top" {...pull.panHandlers} style={{ height: 30, alignItems: "center", paddingTop: 10 }}>
           <View accessibilityElementsHidden style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: colors.shapeStrong }} />
         </View>
         {children}
       </Animated.View>
-    </AboveKeyboard>
+      </AboveKeyboard>
+    </View>
   );
 }
 
@@ -154,9 +169,9 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
       onPanResponderMove: (_, g) => pulled.setValue(Math.max(0, g.dy)),
       onPanResponderRelease: (_, g) => {
         if (g.dy > PULL_AWAY || g.vy > 0.8) close.current();
-        else Animated.spring(pulled, { toValue: 0, useNativeDriver: true }).start();
+        else settleDrawer(pulled, 0, g.vy * 1000);
       },
-      onPanResponderTerminate: () => Animated.spring(pulled, { toValue: 0, useNativeDriver: true }).start(),
+      onPanResponderTerminate: () => settleDrawer(pulled, 0),
     }),
   ).current;
 
@@ -368,11 +383,14 @@ export function DecideScreen({ slot, requestId, onClose }: DecideProps) {
   );
 }
 
-/** Deny or Allow, as the board draws them: a pill as wide as half the sheet, Allow in saffron with a light rim. */
-export function Choice({ label, strong = false, disabled, onPress }: { label: string; strong?: boolean; disabled: boolean; onPress: () => void }) {
+/**
+ * Deny or Allow, as the board draws them: a pill as wide as half the sheet, Allow in saffron with a light rim. `chosen`: it is the
+ * one pressed, kept at full strength (and the other dims) while the answer goes, so what was chosen stays in view.
+ */
+export function Choice({ label, strong = false, disabled, chosen = false, onPress }: { label: string; strong?: boolean; disabled: boolean; chosen?: boolean; onPress: () => void }) {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} opacity={disabled ? 0.5 : 1} onPress={onPress} haptic="select" scaleTo={0.96} style={{ flex: 1, minHeight: 52, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, backgroundColor: strong ? colors.hi : colors.isDark ? "#7676803d" : colors.wash, borderWidth: strong ? 1 : 0, borderColor: "#ffffff59", ...(strong ? { shadowColor: "#000000", shadowOpacity: 0.5, shadowRadius: 14, shadowOffset: { width: 0, height: 8 } } : null) }}>
+    <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected: chosen }} disabled={disabled} opacity={chosen ? 1 : disabled ? 0.4 : 1} onPress={onPress} haptic="select" scaleTo={0.96} style={{ flex: 1, minHeight: 52, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, backgroundColor: strong ? colors.hi : colors.isDark ? "#7676803d" : colors.wash, borderWidth: strong ? 1 : 0, borderColor: "#ffffff59", ...(strong ? { shadowColor: "#000000", shadowOpacity: 0.5, shadowRadius: 14, shadowOffset: { width: 0, height: 8 } } : null) }}>
       <Txt variant="body" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: strong ? "#1a1712" : colors.ink }}>
         {label}
       </Txt>

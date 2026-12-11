@@ -59,7 +59,7 @@ export function SwipeToAllow({ onAllow, onDone, label = "Swipe to allow", doneLa
       shrink.setValue(1);
     } else {
       Animated.timing(x, { toValue: maxRef.current, duration: 120, useNativeDriver: false }).start();
-      Animated.sequence([Animated.timing(bump, { toValue: 1.045, duration: 120, useNativeDriver: true }), Animated.spring(bump, { toValue: 1, useNativeDriver: true, bounciness: 16, speed: 14 })]).start();
+      Animated.sequence([Animated.timing(bump, { toValue: 1.045, duration: 120, useNativeDriver: true }), Animated.spring(bump, { toValue: 1, useNativeDriver: true, bounciness: 4, speed: 12 })]).start();
       Animated.timing(shrink, { toValue: 1, duration: 380, delay: 260, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
     }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -93,7 +93,7 @@ export function SwipeToAllow({ onAllow, onDone, label = "Swipe to allow", doneLa
   ).current;
 
   const button = completed && !!onDone;
-  const press = (to: number) => Animated.spring(bump, { toValue: to, useNativeDriver: true, speed: 60, bounciness: to === 1 ? 14 : 0 }).start();
+  const press = (to: number) => Animated.timing(bump, { toValue: to, duration: to === 1 ? 240 : 110, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
 
   return (
     <Animated.View style={{ transform: [{ scale: bump }] }}>

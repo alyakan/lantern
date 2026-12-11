@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, StyleSheet, useWindowDimensions, View } from "react-native";
-import { run, skips } from "./motion";
+import { Animated, StyleSheet, View } from "react-native";
+import { run, runSheet, RisingContext, skips, type Rising } from "./motion";
 
 /** How long one screen takes to give way to the next in place (one chat to another). */
 const SWAP_MS = 220;
-/** How long a decision takes to rise over its chat, and to go back down (the phone's, see `AnimatedStack`). */
-const RISE_MS = 340;
 
 /**
  * Whether something asked to go is still on screen while it leaves, and how far in it is (0 away, 1 in). What is shown from the
@@ -27,21 +25,23 @@ function useLeaving(shown: boolean, play: (p: Animated.Value, to: number, done?:
   return { mounted: mounted || shown, p };
 }
 
-const rise = (p: Animated.Value, to: number, done?: () => void) => run(p, to, RISE_MS, done);
+const ASIDE = new Animated.Value(0);
 
 /**
- * Something over the whole of its parent (a decision over its chat) that rises from the bottom when `shown` and goes back down
- * when not. `children` is kept from when it was last shown, so what it said stays on it as it leaves.
+ * A decision over the whole of its parent (its chat): it rises when `shown` and goes back down when not, as a sheet does, on the
+ * phone's curve for that (see `AnimatedStack`). It doesn't move as a whole: what is in it moves its own card and fades its own
+ * dimming by how far in it is (`useRising`), so the dimming fades where it is. `children` is kept from when it was last shown,
+ * so what it said stays on it as it leaves.
  */
 export function Rise({ shown, children, style, testID }: { shown: boolean; children: ReactNode; style?: object; testID?: string }) {
-  const { height } = useWindowDimensions();
-  const { mounted, p } = useLeaving(shown, rise);
+  const { mounted, p } = useLeaving(shown, runSheet);
+  const rising = useRef<Rising>({ shown: p, away: ASIDE }).current;
   const kept = useRef(children);
   if (shown) kept.current = children;
   if (!mounted) return null;
   return (
-    <Animated.View testID={testID} pointerEvents={shown ? "auto" : "none"} accessibilityElementsHidden={!shown} importantForAccessibility={shown ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, style, { transform: [{ translateY: p.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }] }]}>
-      {kept.current}
+    <Animated.View testID={testID} pointerEvents={shown ? "auto" : "none"} accessibilityElementsHidden={!shown} importantForAccessibility={shown ? "auto" : "no-hide-descendants"} style={[StyleSheet.absoluteFill, style]}>
+      <RisingContext.Provider value={rising}>{kept.current}</RisingContext.Provider>
     </Animated.View>
   );
 }

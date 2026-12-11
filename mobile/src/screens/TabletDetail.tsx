@@ -255,7 +255,7 @@ export function TabletDetail({ slot, starting = null, startedAs, decide, layout,
           )}
         </ChangesDock>
       </View>
-      <Rise testID="decision-pane" shown={!!decide} style={{ backgroundColor: colors.night }}>
+      <Rise testID="decision-pane" shown={!!decide}>
         {decide && (
           <View style={{ flex: 1, width: "100%", maxWidth: DECISION_MAX, alignSelf: "center" }}>
             <DecideScreen key={decide.requestId} slot={decide.slot} requestId={decide.requestId} onClose={onBack} />
