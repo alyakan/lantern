@@ -61,7 +61,7 @@ describe("the pairing screen on a tablet", () => {
     await renderWith(<PairScreen />, { connection: { kind: "unpaired" } });
     expect(style("pair-frame")).toMatchObject({ width: 220, height: 220 });
     // A phone's words are a card floating at the foot, as the Pair board draws it.
-    expect(style("pair-panel")).toMatchObject({ borderRadius: 38, marginHorizontal: 8 });
+    expect(style("pair-panel")).toMatchObject({ borderRadius: 36, marginHorizontal: 8 });
     expect(style("pair-panel").maxWidth).toBeUndefined();
   });
 });

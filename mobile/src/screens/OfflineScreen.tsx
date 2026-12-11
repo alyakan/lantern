@@ -63,8 +63,8 @@ function AddressField({ onAddress }: { onAddress: (text: string) => Promise<stri
   const [busy, setBusy] = useState(false);
   if (!open)
     return (
-      <PressScale accessibilityRole="button" accessibilityLabel="Enter the Mac's address" onPress={() => setOpen(true)} haptic="select" scaleTo={0.97} style={{ alignSelf: "stretch", minHeight: 52, marginTop: 10, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: colors.shapeStrong, backgroundColor: colors.isDark ? colors.card : "transparent" }}>
-        <Txt variant="body" style={{ fontSize: 19, lineHeight: 24, fontWeight: "700" }}>
+      <PressScale accessibilityRole="button" accessibilityLabel="Enter the Mac's address" onPress={() => setOpen(true)} haptic="select" scaleTo={0.97} style={{ alignSelf: "stretch", minHeight: 50, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.isDark ? "#ffffff29" : colors.shapeStrong, backgroundColor: colors.isDark ? "#2c2c2e8c" : "transparent" }}>
+        <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
           Enter the Mac's address
         </Txt>
       </PressScale>
@@ -78,7 +78,7 @@ function AddressField({ onAddress }: { onAddress: (text: string) => Promise<stri
     }
   };
   return (
-    <View style={{ alignSelf: "stretch", marginTop: 16, gap: 8 }}>
+    <View style={{ alignSelf: "stretch", gap: 8 }}>
       <Txt variant="small" tone="ink2">
         Away from home, use the Mac's Tailscale address: the Tailscale app on the Mac shows it, and it starts with 100.
       </Txt>
@@ -128,19 +128,19 @@ export function LastKnownList({ known }: { known: LastKnown | null }) {
   // Three, as the board has them: Unpair stays on the screen under them.
   const shown = known.chats.slice(0, 3);
   return (
-    <View testID="last-known" accessible accessibilityLabel={`Last time your Mac was here, ${ageText(known.at, Date.now())}: ${shown.map((c) => c.title).join(", ")}. Read only.`} style={{ alignSelf: "stretch", marginTop: 34, gap: 10 }}>
-      <Eyebrow style={{ marginLeft: 6 }}>When it was last here</Eyebrow>
-      <View style={{ borderRadius: 22, backgroundColor: colors.card, overflow: "hidden" }}>
+    <View testID="last-known" accessible accessibilityLabel={`Last time your Mac was here, ${ageText(known.at, Date.now())}: ${shown.map((c) => c.title).join(", ")}. Read only.`} style={{ alignSelf: "stretch", marginTop: 26, gap: 8 }}>
+      <Eyebrow color={colors.ink3} style={{ marginLeft: 4 }}>When it was last here</Eyebrow>
+      <View style={{ borderRadius: 18, backgroundColor: colors.card, overflow: "hidden" }}>
         {shown.map((c, i) => (
           <View key={i}>
             {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 14, backgroundColor: colors.isDark ? colors.shapeStrong : colors.rule }} />}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingHorizontal: 14 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingHorizontal: 14 }}>
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.shapeStrong }} />
-              <Txt variant="body" tone="ink2" numberOfLines={1} style={{ flex: 1, fontSize: 17, lineHeight: 22 }}>
+              <Txt variant="body" tone="ink2" numberOfLines={1} style={{ flex: 1, fontSize: 15, lineHeight: 20 }}>
                 {c.title}
               </Txt>
               {!!c.project && (
-                <Txt variant="small" tone="ink2" numberOfLines={1} style={{ maxWidth: 120, fontSize: 14, lineHeight: 19 }}>
+                <Txt variant="small" tone="ink2" numberOfLines={1} style={{ maxWidth: 120, fontSize: 13, lineHeight: 18 }}>
                   {c.project}
                 </Txt>
               )}
@@ -156,9 +156,9 @@ export function LastKnownList({ known }: { known: LastKnown | null }) {
 function CheckPill({ text }: { text: string }) {
   const colors = useColors();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32, paddingHorizontal: 12, borderRadius: 999, backgroundColor: colors.isDark ? colors.raised : colors.wash }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: 999, backgroundColor: colors.isDark ? colors.raised : colors.wash }}>
       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.ink3 }} />
-      <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
+      <Txt variant="small" style={{ fontSize: 14, lineHeight: 18, fontWeight: "600" }}>
         {text}
       </Txt>
     </View>
@@ -188,7 +188,7 @@ export function OfflineScreen({ state, onRetry, onUnpair, onAddress }: { state: 
     <AboveKeyboard dismissOnTap style={{ backgroundColor: colors.paper, paddingTop: insets.top }}>
       {/* It scrolls when it is taller than the screen (a small phone, the larger text sizes, the keyboard up for the address), so
           Unpair at its end can always be reached; otherwise it sits in the middle. */}
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center", padding: space.xl }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, alignItems: connecting && lastReason === null ? "center" : undefined, justifyContent: connecting && lastReason === null ? "center" : undefined, paddingHorizontal: 16, paddingTop: connecting && lastReason === null ? 16 : Math.max(24, 120 - insets.top), paddingBottom: Math.max(30, insets.bottom) }}>
       {connecting && lastReason === null ? (
         <View accessibilityLabel="Connecting to your Mac" accessibilityRole="progressbar" accessible style={{ alignItems: "center", gap: 10 }}>
           <LitLantern />
@@ -197,35 +197,50 @@ export function OfflineScreen({ state, onRetry, onUnpair, onAddress }: { state: 
         </View>
       ) : (
         <>
-          <DarkLantern />
-          <Txt variant="title" style={{ textAlign: "center", fontSize: 28, lineHeight: 34, fontWeight: "800" }} accessibilityRole="header">
-            Can't reach your Mac
-          </Txt>
-          {known && (
-            <Txt variant="body" tone="ink2" style={{ textAlign: "center", marginTop: 8, fontSize: 16, lineHeight: 21 }}>
-              {`${known.mac ?? "Your Mac"} · last seen ${ageText(known.at, Date.now())}`}
+          {/* Top-anchored as the board is (its lantern 120 from the top), and Unpair at the foot, 30 from the bottom. */}
+          <View style={{ alignItems: "center", gap: 14 }}>
+            <DarkLantern />
+            <Txt variant="title" style={{ textAlign: "center", fontSize: 28, lineHeight: 33, fontWeight: "700" }} accessibilityRole="header">
+              Can't reach your Mac
             </Txt>
-          )}
-          <View accessibilityLabel="Things to check: Wi-Fi, Tailscale, whether the Mac is asleep" accessible style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 18 }}>
-            <CheckPill text="Wi-Fi" />
-            <CheckPill text="Tailscale" />
-            <CheckPill text="Mac asleep?" />
+            {known && (
+              <Txt variant="body" tone="ink2" style={{ textAlign: "center", fontSize: 15, lineHeight: 20 }}>
+                {`${known.mac ?? "Your Mac"} · last seen `}
+                {ageText(known.at, Date.now()).endsWith(" ago") ? (
+                  <>
+                    <Num size={15} color={colors.ink}>{ageText(known.at, Date.now()).slice(0, -4)}</Num>
+                    {" ago"}
+                  </>
+                ) : (
+                  ageText(known.at, Date.now())
+                )}
+              </Txt>
+            )}
+            <View accessibilityLabel="Things to check: Wi-Fi, Tailscale, whether the Mac is asleep" accessible style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 6, marginTop: 4 }}>
+              <CheckPill text="Wi-Fi" />
+              <CheckPill text="Tailscale" />
+              <CheckPill text="Mac asleep?" />
+            </View>
           </View>
-          <Txt variant="small" tone="ink2" style={{ textAlign: "center", marginTop: 14, marginBottom: 22, fontSize: 15, lineHeight: 20 }}>
+          <Txt variant="small" tone="ink2" style={{ textAlign: "center", marginTop: 10, fontSize: 13, lineHeight: 18 }}>
             {lastReason ?? "It may be asleep or offline. Away from home, check that Tailscale is on here and on the Mac, and that Remote control is on in Lantern."}
           </Txt>
-          <PressScale accessibilityRole="button" accessibilityLabel="Try again" onPress={onRetry} haptic="select" scaleTo={0.97} style={{ alignSelf: "stretch", minHeight: 56, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: colors.hi, borderWidth: 1, borderColor: "#ffffff59" }}>
-            <Txt variant="body" style={{ fontSize: 19, lineHeight: 24, fontWeight: "700", color: "#1a1712" }}>
-              Try again
+          <View style={{ marginTop: 18, gap: 10 }}>
+            <PressScale accessibilityRole="button" accessibilityLabel="Try again" onPress={onRetry} haptic="select" scaleTo={0.97} style={{ alignSelf: "stretch", minHeight: 52, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: colors.hi, borderWidth: 1, borderColor: "#ffffff59", shadowColor: "#000", shadowOpacity: 0.5, shadowRadius: 28, shadowOffset: { width: 0, height: 8 } }}>
+              <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: "#1a1712" }}>
+                Try again
+              </Txt>
+            </PressScale>
+            {onAddress && <AddressField onAddress={onAddress} />}
+            <Txt variant="small" tone="ink3" accessibilityLiveRegion="polite" style={{ textAlign: "center", fontSize: 13, lineHeight: 18 }}>
+              {connecting ? "Trying again…" : state.kind === "offline" && state.retryInMs !== null ? <>{"Trying on its own every "}<Num size={13} color={colors.ink3}>{`${Math.max(1, Math.round(state.retryInMs / 1000))} s`}</Num></> : ""}
             </Txt>
-          </PressScale>
-          {onAddress && <AddressField onAddress={onAddress} />}
-          <Txt variant="small" tone="ink2" accessibilityLiveRegion="polite" style={{ marginTop: 14, fontSize: 15, lineHeight: 20 }}>
-            {connecting ? "Trying again…" : state.kind === "offline" && state.retryInMs !== null ? `Trying on its own every ${Math.max(1, Math.round(state.retryInMs / 1000))} s` : ""}
-          </Txt>
+          </View>
           <LastKnownList known={known} />
-          <PressScale accessibilityRole="button" accessibilityLabel="Unpair this phone" onPress={() => askUnpair(onUnpair)} haptic="select" scaleTo={0.97} style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: 12, marginTop: 30 }}>
-            <Txt variant="body" style={{ fontSize: 19, lineHeight: 24, fontWeight: "700", color: colors.stop }}>
+          {/* Takes the room left over, so Unpair sits at the foot, and keeps 24 when the page is long. */}
+          <View style={{ flexGrow: 1, minHeight: 24 }} />
+          <PressScale accessibilityRole="button" accessibilityLabel="Unpair this phone" onPress={() => askUnpair(onUnpair)} haptic="select" scaleTo={0.97} style={{ alignSelf: "center", minHeight: 40, justifyContent: "center", paddingHorizontal: 12 }}>
+            <Txt variant="body" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: colors.stop }}>
               Unpair this phone
             </Txt>
           </PressScale>
@@ -360,8 +375,8 @@ function VoiceRow({ onPress }: { onPress: () => void }) {
 function Badge({ text, tone = "quiet" }: { text: string; tone?: "go" | "quiet" }) {
   const colors = useColors();
   return (
-    <View style={{ paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999, backgroundColor: tone === "go" ? (colors.isDark ? "#0f3a1a" : `${colors.go}24`) : colors.isDark ? colors.raised : colors.wash }}>
-      <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: tone === "go" ? colors.go : colors.ink2 }}>
+    <View style={{ height: 24, paddingHorizontal: 9, justifyContent: "center", borderRadius: 999, backgroundColor: tone === "go" ? (colors.isDark ? "#0f3a1a" : `${colors.go}24`) : colors.isDark ? "#7676803d" : colors.wash }}>
+      <Txt variant="small" style={{ fontSize: 13, lineHeight: 16, fontWeight: "600", color: tone === "go" ? colors.go : colors.ink2 }}>
         {text}
       </Txt>
     </View>
@@ -372,7 +387,7 @@ function Badge({ text, tone = "quiet" }: { text: string; tone?: "go" | "quiet" }
 function MacTile({ big, bigTone, mark, label, hint, onPress }: { big?: string | null; bigTone?: string; mark: ReactNode; label: string; hint: string; onPress: () => void }) {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={big ? `${label}, ${big} free` : label} accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1, minHeight: 88, padding: 12, justifyContent: "space-between", gap: 10, borderRadius: 22, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+    <PressScale accessibilityRole="button" accessibilityLabel={big ? `${label}, ${big} free` : label} accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1, height: 88, padding: 12, justifyContent: "space-between", borderRadius: 20, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
       {big ? (
         <Num size={22} color={bigTone ?? colors.ink}>
           {big}
@@ -380,7 +395,7 @@ function MacTile({ big, bigTone, mark, label, hint, onPress }: { big?: string | 
       ) : (
         mark
       )}
-      <Txt variant="small" tone="ink2" numberOfLines={2} style={{ fontSize: 15, lineHeight: 20 }}>
+      <Txt variant="small" tone="ink2" numberOfLines={2} style={{ fontSize: 13, lineHeight: 16 }}>
         {big ? `free · ${label}` : label}
       </Txt>
     </PressScale>
@@ -407,11 +422,11 @@ const gb = (bytes: number) => `${bytes >= 10e9 ? Math.round(bytes / 1e9) : (byte
 function FootTile({ title, line, lineColor, label, onPress }: { title: string; line: string; lineColor?: string; label: string; onPress: () => void }) {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={label} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1, padding: 14, gap: 2, borderRadius: 22, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
-      <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
+    <PressScale accessibilityRole="button" accessibilityLabel={label} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1, height: 64, padding: 12, justifyContent: "space-between", borderRadius: 20, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+      <Txt variant="body" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
         {title}
       </Txt>
-      <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, color: lineColor ?? colors.ink2 }}>
+      <Txt variant="small" style={{ fontSize: 13, lineHeight: 16, color: lineColor ?? colors.ink2 }}>
         {line}
       </Txt>
     </PressScale>
@@ -454,6 +469,7 @@ export function MacSheet({ state, onClose, onUnpair, onVoice, onQuestions, onSup
   const next = useRef<(() => void) | null>(null);
   return (
     <Sheet
+      size="large"
       onClose={() => {
         onClose();
         next.current?.();
@@ -465,23 +481,28 @@ export function MacSheet({ state, onClose, onUnpair, onVoice, onQuestions, onSup
           close();
         };
         return (
-          <View style={{ flexShrink: 1 }}>
-            <ScrollView ref={scroll} style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 14, paddingBottom: insets.bottom + space.lg, gap: 6 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                <View accessibilityElementsHidden style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: connected ? colors.go : colors.ink3 }} />
-                <Txt variant="title" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ flex: 1, fontSize: 28, lineHeight: 34, fontWeight: "800" }}>
-                  {connected ? state.welcome.mac_name : "Your Mac"}
-                </Txt>
+          <View style={{ flex: 1 }}>
+            {/* Large, as the board's sheet is, so Unpair can sit at the foot; it still scrolls when the text sizes outgrow it. */}
+            <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.lg, paddingTop: 10, paddingBottom: insets.bottom + space.lg, gap: 14 }}>
+              <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8, paddingHorizontal: 4 }}>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <View accessibilityElementsHidden style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: connected ? colors.go : colors.ink3, shadowColor: colors.go, shadowOpacity: connected ? 1 : 0, shadowRadius: 10, shadowOffset: { width: 0, height: 0 } }} />
+                    <Txt variant="title" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ flex: 1, fontSize: 28, lineHeight: 33, fontWeight: "700" }}>
+                      {connected ? state.welcome.mac_name : "Your Mac"}
+                    </Txt>
+                  </View>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                    <Badge text={connected ? "Connected" : state.kind === "offline" ? "Not connected" : state.kind === "connecting" ? "Connecting…" : "Not paired"} tone={connected ? "go" : "quiet"} />
+                    {how && <Badge text={how} />}
+                    {connected && <Badge text={state.welcome.app_version} />}
+                  </View>
+                </View>
                 <SheetPill label="Close" onPress={close} />
-              </View>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-                <Badge text={connected ? "Connected" : state.kind === "offline" ? "Not connected" : state.kind === "connecting" ? "Connecting…" : "Not paired"} tone={connected ? "go" : "quiet"} />
-                {how && <Badge text={how} />}
-                {connected && <Badge text={state.welcome.app_version} />}
               </View>
               {(canTodos || canStorage || canPair) && (
                 <>
-                  <Eyebrow style={{ marginLeft: 6, marginTop: 18, marginBottom: 4 }}>On your Mac</Eyebrow>
+                  <Eyebrow style={{ marginLeft: 4 }}>On your Mac</Eyebrow>
                   <View style={{ flexDirection: "row", gap: 8 }}>
                     {canTodos && <MacTile mark={<TileMark kind="todos" />} label="To-dos" hint="Shows the to-do list of each project on your Mac." onPress={then(onTodos)} />}
                     {canStorage && <MacTile big={free === null ? null : gb(free)} bigTone={free !== null && free < 30e9 ? colors.stop : colors.ink} mark={<TileMark kind="storage" />} label="Storage" hint="Shows how much room your Mac has, and what is safe to clear." onPress={then(onStorage)} />}
@@ -489,23 +510,21 @@ export function MacSheet({ state, onClose, onUnpair, onVoice, onQuestions, onSup
                   </View>
                 </>
               )}
-              <View style={{ marginTop: 12 }}>
-                <SettingsSection label="This phone" plain>
-                  <ThemeRow />
-                  <LockRow />
-                  {onVoice && <VoiceRow onPress={then(onVoice)} />}
-                  {onQuestions && <QuestionsRow onPress={then(onQuestions)} />}
-                  {canWork && <WorkBadgeRow />}
-                </SettingsSection>
-              </View>
+              <SettingsSection label="This phone" plain>
+                <ThemeRow />
+                <LockRow />
+                {onVoice && <VoiceRow onPress={then(onVoice)} />}
+                {onQuestions && <QuestionsRow onPress={then(onQuestions)} />}
+                {canWork && <WorkBadgeRow />}
+              </SettingsSection>
               {(onWhatsNew || onSupport) && (
-                <View style={{ flexDirection: "row", gap: 8, marginTop: 14 }}>
+                <View style={{ flexDirection: "row", gap: 8 }}>
                   {onWhatsNew && <FootTile title="What's new" line={releaseNotes.build > 0 ? `Build ${releaseNotes.build}` : "This build"} label="What's new" onPress={then(onWhatsNew)} />}
                   {onSupport && <FootTile title="Support" line={regular ? "🔥 Ember" : "Tips, if you like it"} lineColor={regular ? colors.hi : undefined} label="Support development" onPress={then(onSupport)} />}
                 </View>
               )}
-              <PressScale accessibilityRole="button" accessibilityLabel="Unpair this phone" accessibilityHint="Forgets this Mac on this phone. To stop it for good, also remove this phone in Lantern's Settings, under Remote control." onPress={() => askUnpair(then(onUnpair))} haptic="select" scaleTo={0.97} style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: 12, marginTop: 28 }}>
-                <Txt variant="body" style={{ fontSize: 19, lineHeight: 24, fontWeight: "700", color: colors.stop }}>
+              <PressScale accessibilityRole="button" accessibilityLabel="Unpair this phone" accessibilityHint="Forgets this Mac on this phone. To stop it for good, also remove this phone in Lantern's Settings, under Remote control." onPress={() => askUnpair(then(onUnpair))} haptic="select" scaleTo={0.97} style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: 12, marginTop: "auto" }}>
+                <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: colors.stop }}>
                   Unpair this phone
                 </Txt>
               </PressScale>
