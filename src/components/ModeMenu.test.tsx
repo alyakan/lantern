@@ -211,6 +211,11 @@ describe("approval card", () => {
     rerender(<PermissionCard item={item("denied", "not yet")} onDecide={() => {}} />);
     expect(container.textContent).toBe(`You declined: ${input.action} · not yet`);
   });
+
+  it("says a card claude stopped asking was not answered, not that you declined it", () => {
+    const { container } = render(<PermissionCard item={{ ...item("denied"), withdrawn: true }} onDecide={() => {}} />);
+    expect(container.textContent).toBe(`Not answered: ${input.action}`);
+  });
 });
 
 describe("WorkflowMenu: Team from a template", () => {

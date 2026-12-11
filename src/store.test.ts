@@ -366,7 +366,18 @@ describe("reducer", () => {
     let s: State = { ...ev(initialState, { kind: "permission_requested", request_id: "p1", tool_name: "Bash", input: {} }), status: "running" };
     s = reducer(s, { type: "permission_decided", id: "p1", allow: true });
     s = ev(s, { kind: "permission_withdrawn", request_id: "p1" });
-    expect(s.items[0]).toMatchObject({ id: "p1", decision: "denied" });
+    expect(s.items[0]).toMatchObject({ id: "p1", decision: "denied", withdrawn: true });
+  });
+
+  it("a card nobody answered before claude stopped asking is withdrawn, not one you declined", () => {
+    let s: State = { ...ev(initialState, { kind: "permission_requested", request_id: "p1", tool_name: "Approval", input: { action: "Push tag" } }), status: "running" };
+    s = ev(s, { kind: "permission_withdrawn", request_id: "p1" });
+    expect(s.items[0]).toMatchObject({ id: "p1", decision: "denied", withdrawn: true });
+    // One you did decline stays yours, even when a withdrawal comes after it.
+    let d: State = { ...ev(initialState, { kind: "permission_requested", request_id: "p2", tool_name: "Bash", input: {} }), status: "running" };
+    d = ev(d, { kind: "permission_resolved", request_id: "p2", allow: false, by: "desktop" });
+    d = ev(d, { kind: "permission_withdrawn", request_id: "p2" });
+    expect(d.items[0]).not.toHaveProperty("withdrawn");
   });
 
   it("a Stop that lands after the turn ended leaves the chat as it was, so a later crash still says so", () => {
