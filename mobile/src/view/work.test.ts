@@ -1,6 +1,6 @@
 import type { RemoteWorkItem } from "../protocol/generated/RemoteWorkItem";
 import { projectColorOf } from "./home";
-import { bucketOf, lineUnder, linksOf, filterItems, openBucket, foldRows, foldWord, groupingFor, groupItems, metaOf, metaUnder, nextSteps, pathOf, projectColors, safeLink, stackSections, entryCount, standing, stateCounts, toneOf } from "./work";
+import { bucketOf, lineUnder, linksOf, filterItems, openBucket, foldRows, foldWord, groupingFor, groupItems, metaOf, metaUnder, nextSteps, pathOf, projectColors, safeLink, stackSections, stackLead, entryCount, standing, stateCounts, toneOf } from "./work";
 
 const item = (key: string, over: Partial<RemoteWorkItem> = {}): RemoteWorkItem => ({ key, repo: "lantern", title: key, stage: "checks", tone: "bad", word: "Checks failing", meta: "lantern · b", at: null, number: null, feature: null, issue: null, url: null, sig: "s", step_only: false, fold: null, next: null, issue_url: null, branch: null, stack: null, chat: null, ...over });
 const step = { what: "Fix", yours: false, button: "Do it", warn: false };
@@ -141,7 +141,15 @@ describe("stacks on the Work page", () => {
     const [yours, waiting] = stackSections([[top, lone], [bottom, mid]]);
     expect(yours).toEqual([{ kind: "stack", key: "lantern#531", items: [bottom, mid, top] }, { kind: "item", item: lone }]);
     expect(waiting).toEqual([]);
-    expect(entryCount(yours)).toBe(4);
+    // The stack is one row, beside the lone one.
+    expect(entryCount(yours)).toBe(2);
+  });
+
+  it("leads a stack's row with the pull request that needs you, else the bottom one", () => {
+    const bottom = item("bottom", { ...st(1), tone: "wait" });
+    const top = item("top", { ...st(3), tone: "bad" });
+    expect(stackLead([bottom, item("mid", { ...st(2), tone: "wait" }), top]).key).toBe("top");
+    expect(stackLead([bottom, item("mid", { ...st(2), tone: "wait" })]).key).toBe("bottom");
   });
 
   it("leaves a stack with one pull request open as a plain row, and keeps stacks of different projects apart", () => {

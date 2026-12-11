@@ -173,16 +173,26 @@ describe("Your work on the phone", () => {
     expect(screen.queryByText("2 things need you.")).toBeNull();
   });
 
-  it("keeps a stack's open pull requests together, bottom first on a numbered rail, under Your move when one of them waits on you", async () => {
+  it("shows a stack as one row led by the pull request that needs you, under Your move, opening to a thin line for each", async () => {
     const stack = (pos: number) => ({ id: 40, pos, of: 3, on: pos > 1 ? 39 + pos : null });
-    const stacked: RemoteWork = { ...work, items: [item("s3", { number: 42, title: "Top", tone: "bad", word: "Checks failing", stack: stack(3), next: step() }), item("s1", { number: 40, title: "Bottom", stack: stack(1) }), item("s2", { number: 41, title: "Middle", stack: stack(2) })] };
+    const stacked: RemoteWork = { ...work, items: [item("s3", { number: 42, title: "Top", tone: "bad", word: "Checks failing", stack: stack(3), next: step() }), item("s1", { number: 40, title: "Bottom", word: "In review", stack: stack(1) }), item("s2", { number: 41, title: "Middle", word: "In review", stack: stack(2) })] };
     await open({ work: stacked });
-    const block = within(within(screen.getByTestId("work-your-move")).getByTestId("work-stack"));
-    expect(block.getByText("Stack of 3 · lantern")).toBeTruthy();
-    const rows = block.getAllByRole("button", { name: /in its stack$/ }).map((b) => b.props.accessibilityLabel as string);
-    expect(rows.map((r) => r.split(",")[0])).toEqual(["#40 Bottom", "#41 Middle", "#42 Top"]);
-    expect(rows[0]).toMatch(/1 of 3 in its stack$/);
-    expect(within(screen.getByTestId("work-your-move")).getByText("3")).toBeTruthy();
+    const move = within(screen.getByTestId("work-your-move"));
+    const block = within(move.getByTestId("work-stack"));
+    // One row: the one failing leads, with its step; the others aren't rows of their own.
+    expect(block.getByRole("button", { name: /^#42 Top, Checks failing/ })).toBeTruthy();
+    expect(block.queryByRole("button", { name: /^#40 Bottom/ })).toBeNull();
+    // Your move counts rows: the stack is one.
+    expect(move.getByText("1")).toBeTruthy();
+    const pill = block.getByRole("button", { name: "3 in a stack, show the others" });
+    expect(pill.props.accessibilityState).toMatchObject({ expanded: false });
+    await fireEvent.press(pill);
+    const lines = within(block.getByLabelText("The stack, in order"));
+    // Bottom first; the one leading says so and opens nothing; the others open their details.
+    expect(lines.getByText("this one")).toBeTruthy();
+    expect(lines.getAllByRole("button").map((b) => b.props.accessibilityLabel)).toEqual(["1. #40 Bottom, In review", "2. #41 Middle, In review"]);
+    await fireEvent.press(block.getByRole("button", { name: "3 in a stack, hide the others" }));
+    expect(block.queryByLabelText("The stack, in order")).toBeNull();
     expect(screen.queryByTestId("work-waiting")).toBeNull();
   });
 
@@ -301,11 +311,12 @@ describe("Your work on the phone", () => {
     open_.mockRestore();
   });
 
-  it("shows a stack's rows with their place, and opens the chat on an item's branch from its sheet", async () => {
+  it("opens a stacked pull request's sheet from its line in the opened stack, and the chat on its branch from there", async () => {
     const onOpenChat = jest.fn();
     const stacked = { ...work, issues: false, items: [item("s1", { number: 1, title: "Base", tone: "you", stack: { id: 1, pos: 1, of: 2, on: null } }), item("s2", { number: 2, title: "Top", stack: { id: 1, pos: 2, of: 2, on: 1 }, branch: "aly/top", chat: { slot: "a", title: "Top work" } })] };
     await open({ work: stacked }, ["desk", "work"], onOpenChat);
-    await fireEvent.press(screen.getByRole("button", { name: /^#2 Top/ }));
+    await fireEvent.press(screen.getByRole("button", { name: /^2 in a stack/ }));
+    await fireEvent.press(screen.getByRole("button", { name: /^2\. #2 Top/ }));
     const details = within(screen.getByLabelText("Details"));
     expect(details.getByText("aly/top")).toBeTruthy();
     expect(details.getByText("Stack")).toBeTruthy();
