@@ -283,7 +283,7 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
         <View style={{ flex: 1 }} onLayout={(e) => setSheetHeight(e.nativeEvent.layout.height)}>
         <AboveKeyboard offset={sheetHeight > 0 ? Math.max(0, windowHeight - sheetHeight) : 0}>
           {/* As the New chat board has it: its name quiet at the left, Close at the right. */}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 0, paddingBottom: 4 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 10, paddingBottom: 4 }}>
             <Txt variant="body" tone="ink2" accessibilityRole="header" style={{ flex: 1, fontSize: 15, lineHeight: 20, fontWeight: "600", color: "#9a9aa1" }}>
               {continueChat ? "Carry on" : "New chat"}
             </Txt>
