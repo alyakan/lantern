@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { McpServer, SkillEntry } from "../types";
 import { NOTIFY_DEFAULTS } from "../lib/notifyPrefs";
-import { CUSTOM_DEFAULT } from "../lib/themes";
 
 const claudeRequest = vi.fn();
 const skillIndex = vi.fn();
@@ -346,9 +345,7 @@ describe("Settings' nav", () => {
     notify: { ...NOTIFY_DEFAULTS },
     onNotify: () => {},
     theme: "system",
-    customTheme: CUSTOM_DEFAULT,
     onTheme: () => {},
-    onCustomTheme: () => {},
     textSize: "default",
     onTextSize: () => {},
   };

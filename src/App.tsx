@@ -56,8 +56,8 @@ import { readStored, stepFile, usePersistentState } from "./lib/layout";
 import { fromKept, markRead, markUnread, toKeep, unreadBySlot, UNREAD_KEY, type Unread } from "./lib/unread";
 import { PROJECT_COLORS } from "./lib/projectColors";
 import { NOTIFY_DEFAULTS, NOTIFY_KEY, shouldNotify, type NotifyPrefs } from "./lib/notifyPrefs";
-import { applyTheme, readCustomTheme, readTheme, type TextSize } from "./lib/theme";
-import { THEMES, isThemeId, readCustom, type CustomTheme, type ThemeId } from "./lib/themes";
+import { applyTheme, readTheme, type TextSize } from "./lib/theme";
+import { THEMES, isThemeId, type ThemeId } from "./lib/themes";
 import { notify } from "./lib/notify";
 import { useWebClaudeInbox } from "./lib/useWebClaude";
 import { parseTodoCommand, todoPrompt, useTodos, type Todo, type TodoReminder } from "./lib/todos";
@@ -273,12 +273,10 @@ export default function App() {
   const [keepAwakeSaved, setKeepAwake] = usePersistentState<boolean>("settings.keepAwake", true);
   const keepAwake = keepAwakeSaved !== false;
   const [savedTheme, setTheme] = usePersistentState<ThemeId>("settings.theme", readTheme());
-  const [savedCustom, setCustomTheme] = usePersistentState<CustomTheme>("settings.customTheme", readCustomTheme());
-  // What was saved may be anything (storage is editable): only a known theme and checked colours are used.
+  // What was saved may be anything (storage is editable, and a theme may have gone): only a known theme is used.
   const theme = isThemeId(savedTheme) ? savedTheme : "system";
-  const customTheme = useMemo(() => readCustom(savedCustom), [savedCustom]);
   const [textSize, setTextSize] = usePersistentState<TextSize>("settings.textSize", "default");
-  useEffect(() => applyTheme(theme, textSize, customTheme), [theme, textSize, customTheme]);
+  useEffect(() => applyTheme(theme, textSize), [theme, textSize]);
   // Asking before a team starts while another is working ("Don't ask again" turns it off; General brings it back).
   const [warnTeams, setWarnTeams] = usePersistentState<boolean>("settings.warnSecondTeam", true);
   const [teamAsk, setTeamAsk] = useState<{ teams: WorkingTeam[]; go: () => void; cancel?: () => void } | null>(null);
@@ -2760,7 +2758,7 @@ export default function App() {
       .filter((t) => (t !== "preset" || (!!state.folder && caps.supports_advisor)) && (t !== "skills" || caps.supports_skills))
       .map((t): PaletteEntry => ({ id: `settings:${t}`, title: `Settings: ${TAB_LABEL[t]}`, group: "Settings", shortcut: null, run: () => setSettingsAt(t) }));
     const routinesEntry: PaletteEntry = { id: "routines", title: "Routines…", group: "Routines", shortcut: null, run: () => setSettingsAt("routines") };
-    const themes = THEMES.filter((t) => t.id !== theme && t.id !== "custom").map((t): PaletteEntry => ({ id: `theme:${t.id}`, title: `Theme: ${t.label}`, group: "Theme", shortcut: null, run: () => setTheme(t.id) }));
+    const themes = THEMES.filter((t) => t.id !== theme).map((t): PaletteEntry => ({ id: `theme:${t.id}`, title: `Theme: ${t.label}`, group: "Theme", shortcut: null, run: () => setTheme(t.id) }));
     // History with its search box ready: what was said in any past chat.
     const storageEntry: PaletteEntry = { id: "storage", title: "Storage", group: "View", shortcut: null, run: () => setStorageOpen(true) };
     const insightsEntry: PaletteEntry = { id: "insights", title: "Insights", group: "View", shortcut: null, run: () => setInsightsOpen(true) };
@@ -3693,7 +3691,7 @@ export default function App() {
               if (removed) setAccountByFolder(Object.fromEntries(Object.entries(accountByFolder).filter(([, id]) => id !== removed)));
             },
           }}
-          general={{ keepAwake, onKeepAwake: setKeepAwake, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, customTheme, onCustomTheme: setCustomTheme, textSize, onTextSize: setTextSize, warnTeams, onWarnTeams: setWarnTeams, sortByActivity, onSortByActivity: setSortByActivity }}
+          general={{ keepAwake, onKeepAwake: setKeepAwake, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, textSize, onTextSize: setTextSize, warnTeams, onWarnTeams: setWarnTeams, sortByActivity, onSortByActivity: setSortByActivity }}
           routines={{
             ...routines,
             loadProjects: () => api.recentFolders().then((recent) => sidebarProjects({ recent, hidden: hiddenFolders, open: openByProject, order: projectOrder }).map((p) => ({ folder: p.folder, label: p.label }))),

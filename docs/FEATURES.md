@@ -430,7 +430,7 @@ The **disk button** in the title bar, just before the Settings gear, opens **Sto
 
 **The bar.** At the top, one bar for the whole scan, split by kind, each kind with its own colour, and a legend under it: a swatch, the kind, its size and its share of the total. Things inside another item (a `target` folder inside a worktree) are counted once. Hover or tab to a segment or a legend entry and the others fade and a line names it ("Build output: 7.9 GB (22%)"); press it to jump to that kind's list. A kind that is a hair of the total still gets a sliver you can point at (its share reads "<1%"). The bar has a text version for screen readers, and it grows in gently unless your Mac is set to reduce motion.
 
-**The colours.** Seven tokens, `--storage-1` to `--storage-7`, one per kind in the order above. Every theme gives its own set (a custom theme gets one derived for its light or dark background), each readable at 3:1 against the panel and clearly different from the others; the tests check that for every built-in theme.
+**The colours.** Seven tokens, `--storage-1` to `--storage-7`, one per kind in the order above. Light and Dark each give their own set, each readable at 3:1 against the panel and clearly different from the others; the tests check both.
 
 **The list.** Under the bar, each kind is a group with **Tick safe** and **Clear**. Each row has a thin bar in its kind's colour, sized against the biggest item of the whole scan, with its size beside it; the bar is stronger on a ticked row. The footer says "Total scanned 35.6 GB, selected to delete 22.3 GB (frees 19.9 GB; 2.4 GB goes to Trash first)", and **Delete…** asks first, naming how many go to the Trash (which frees nothing until the Trash is emptied) and what you or Claude ticked that isn't a plain regenerable file. Each item is checked again just before it goes. Nothing about what is blocked, what goes to the Trash, or the confirmation changed when it moved.
 
@@ -460,26 +460,13 @@ The **disk button** in the title bar, just before the Settings gear, opens **Sto
 
 ### Themes
 
-Settings ▸ Appearance ▸ Theme picks how Lantern looks, with a small preview of each:
+Lantern wears Saffron & Ink, the design system the phone shares. Settings ▸ Appearance ▸ Theme picks **Follow macOS**, **Light** or **Dark**, each with a small swatch; the one you picked is lit.
 
-![The theme picker in Settings, with Terminal, Fallout and Nord among the choices](images/themes-picker.png)
+- The chat, the sidebar and the side panel sit on the ground (white in Light, black in Dark). Fields and cards sit a step off it, and only chrome that floats over the page (the toolbar's capsules, menus, the side chat, the toast) is glass.
+- Each colour means one thing. Saffron is yours: the main button, what you picked, a chat that waits for you. Cyan is Claude working. Green is passed, done or added, a switch that is on, and a chat that finished while you were away. Coral is only for what is critical: a failure, a removed line, a limit, a delete that loses work. Violet is a heads-up, in words, never a button.
+- A plain button is a quiet grey pill; the main one is saffron with dark ink.
 
-- **Follow macOS**, **Light** and **Dark**, as before.
-- **Terminal**: a modern terminal scheme (think Warp or Ghostty): near-black with a cool tint, light text, monospace everywhere, square corners and thin lines instead of shadows. Colour is used the way syntax highlighting does: green for what you typed and for additions, yellow for "working", red for errors and removals, blue for links, purple for emphasis. **Bold** is white, `inline code` is an orange chip, headings are cyan and a quote has a purple bar.
-- **Fallout**: a Pip-Boy terminal, all phosphor green on green-black, in three levels: bright for headings and bold (with a soft glow), normal for text, dim for what is secondary. Inline code and code headers are in reverse video (dark on bright green), code blocks and what you send sit in boxes (what you send starts with a `>` prompt), small labels are in capitals, the cursor in the chat box is a block, and faint scanlines and a darkened edge sit over the window. They are still, don't catch clicks, and text keeps its contrast (4.5:1 or more).
-- **Solarized Dark**, **Nord** and **Paper** (a warm light theme): colours only.
-- **PostHog**: posthog.com's playful retro desktop. A dotted cream desktop with the chat, the side panel, dialogs and permission cards as little windows: a yellow title-bar strip with three square window controls, a thick near-black outline and a hard offset shadow with no blur, square-ish corners. Buttons are chunky and press down (orange for the main one, yellow under the pointer), the chosen tab is filled yellow, what you send is a yellow sticky note, steps are dashed rows, code blocks have their own title strip, and the top bar is a menu bar whose items invert under the pointer. Blue links, system fonts, no artwork; the only motion is the press-down, which stays put when Reduce motion is on.
-- **Custom**: **Customize…** opens six colour pickers (background, panels, text, secondary text, accent and lines), a **Monospace everywhere** switch and a **Rounded or Square** corners choice. It starts from the theme you have now, the app changes as you pick, and it warns you when your text colour would be hard to read on your background (under 4.5:1). The rest of the colours are worked out from your six.
-
-The code editor and diffs, diagrams and shell output follow the theme, and a chosen theme is on before the first screen is drawn, so nothing flashes the default.
-
-![Terminal: a chat with every kind of markdown, and its diff](images/theme-terminal.png)
-
-![PostHog: a chat with a permission card, and a diff](images/theme-posthog.png)
-
-![PostHog chosen in Settings' theme picker](images/theme-posthog-picker.png)
-
-![Fallout: the same chat in phosphor green](images/theme-fallout.png)
+The code editor and diffs, diagrams and shell output follow the theme, and the chosen theme is on before the first screen is drawn, so nothing flashes. A theme picked before Saffron & Ink (Terminal, Nord, Custom and the rest) is gone; Lantern follows macOS until you pick again.
 
 ## Keyboard shortcuts and the command palette
 

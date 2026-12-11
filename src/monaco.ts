@@ -41,8 +41,6 @@ import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 import { loader } from "@monaco-editor/react";
 import { onThemeChange, pageIsDark, readColors } from "./lib/theme";
 import { EDITOR_TOKENS, FALLBACK_TOKENS, monacoTheme, syntaxFor } from "./lib/monacoTheme";
-import { STOCK_DARK, STOCK_LIGHT } from "./lib/stockMonacoTheme";
-import type { ThemeId } from "./lib/themes";
 
 // A worker per language service, made when a file of that language first opens.
 (globalThis as unknown as { MonacoEnvironment: { getWorker: (id: string, label: string) => Worker } }).MonacoEnvironment = {
@@ -108,19 +106,16 @@ export const LIGHT_THEME = "lantern-light";
 export const DARK_THEME = "lantern-dark";
 
 /**
- * Follow macOS, Light and Dark have fixed editor colours (lib/stockMonacoTheme.ts), defined once as ever. Every other
- * theme's come from the page's colour tokens (lib/monacoTheme.ts): they replace the light or dark definition for as long
- * as that theme is on. Defining a theme again restyles the editors that show it.
+ * The editor's colours come from the page's colour tokens (lib/monacoTheme.ts), for whichever of Light and Dark is on.
+ * Defining a theme again restyles the editors that show it.
  */
 function defineEditorTheme(apply: boolean): void {
   const dark = pageIsDark();
   const name = dark ? DARK_THEME : LIGHT_THEME;
-  const theme = document.documentElement.dataset.theme as ThemeId | undefined;
-  const stock = !theme || theme === "system" || theme === "light" || theme === "dark";
   const colors = { ...FALLBACK_TOKENS[dark ? "dark" : "light"], ...readColors(EDITOR_TOKENS) };
-  monaco.editor.defineTheme(LIGHT_THEME, STOCK_LIGHT);
-  monaco.editor.defineTheme(DARK_THEME, STOCK_DARK);
-  if (!stock) monaco.editor.defineTheme(name, monacoTheme(colors, dark, syntaxFor(theme, dark)));
+  // The other one from its own values, so either name is always defined.
+  monaco.editor.defineTheme(dark ? LIGHT_THEME : DARK_THEME, monacoTheme(FALLBACK_TOKENS[dark ? "light" : "dark"], !dark, syntaxFor(!dark)));
+  monaco.editor.defineTheme(name, monacoTheme(colors, dark, syntaxFor(dark)));
   // An editor already showing another theme's name has to be told to look again.
   if (apply) monaco.editor.setTheme(name);
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { toHex } from "./color";
-import { CUSTOM_DEFAULT, THEMES, deriveTokens, isThemeId, readCustom, type CustomTheme, type ThemeId } from "./themes";
+import { THEMES, isThemeId, type ThemeId } from "./themes";
 import { readStored } from "./layout";
 
 export type TextSize = "small" | "default" | "large";
@@ -15,8 +15,6 @@ const query = () => (typeof window.matchMedia === "function" ? window.matchMedia
 export const pageIsDark = () => {
   const root = document.documentElement;
   const theme = root.dataset.theme;
-  // A custom theme says so itself: its background decides.
-  if (theme === "custom") return root.dataset.scheme === "dark";
   const scheme = THEMES.find((t) => t.id === theme)?.scheme;
   return scheme ? scheme === "dark" : (query()?.matches ?? false);
 };
@@ -28,9 +26,9 @@ export function usePrefersDark(): boolean {
     const update = () => setDark(pageIsDark());
     const mq = query();
     mq?.addEventListener("change", update);
-    // The theme lives in data-theme (and data-scheme, for a custom one), so a change reaches every component that asks.
+    // The theme lives in data-theme, so a change reaches every component that asks.
     const watch = new MutationObserver(update);
-    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-scheme"] });
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {
       mq?.removeEventListener("change", update);
       watch.disconnect();
@@ -39,8 +37,7 @@ export function usePrefersDark(): boolean {
   return dark;
 }
 
-// Whoever draws with the theme's colours (Monaco, mermaid) is told when they change. A custom theme changes with every
-// step of a colour picker, so the tellings wait for it to settle.
+// Whoever draws with the theme's colours (Monaco, mermaid) is told when they change, once things settle.
 const listeners = new Set<() => void>();
 let version = 0;
 let settle: ReturnType<typeof setTimeout> | undefined;
@@ -56,7 +53,7 @@ const changed = () => {
   }, 60);
 };
 
-/** Calls `listener` after the colours change: another theme, an edit to the custom one, or macOS switching under "system". Returns what stops it. */
+/** Calls `listener` after the colours change: another theme, or macOS switching under "system". Returns what stops it. */
 export function onThemeChange(listener: () => void): () => void {
   listeners.add(listener);
   if (!watchingMac) {
@@ -71,44 +68,23 @@ export function useThemeVersion(): number {
   return useSyncExternalStore(onThemeChange, () => version);
 }
 
-/** The custom properties a custom theme has put on <html>, so the next theme can take them off. */
-let custom: string[] = [];
-
-/**
- * Puts the theme and text size on the page: data-theme for the colours (styles.css), --font-scale for the text. A custom
- * theme's colours have no block in styles.css: they are derived (themes.ts) and set on <html> here.
- */
-export function applyTheme(theme: ThemeId, size: TextSize, customTheme: CustomTheme = CUSTOM_DEFAULT): void {
+/** Puts the theme and text size on the page: data-theme for the colours (styles.css), --font-scale for the text. */
+export function applyTheme(theme: ThemeId, size: TextSize): void {
   const root = document.documentElement;
-  for (const name of custom) root.style.removeProperty(name);
-  custom = [];
   root.dataset.theme = theme;
-  delete root.dataset.scheme;
-  if (theme === "custom") {
-    // Whatever got here, only validated hex colours and fixed strings reach the page.
-    const tokens = deriveTokens(readCustom(customTheme));
-    for (const [name, value] of Object.entries(tokens)) {
-      root.style.setProperty(name, value);
-      custom.push(name);
-    }
-    root.dataset.scheme = tokens["color-scheme"];
-  }
   root.style.setProperty("--font-scale", String(TEXT_SCALE[size]));
   changed();
 }
 
-/** The saved theme (settings.theme; an older install has its choice in settings.appearance, which was only system, light or dark). */
+/** The saved theme (settings.theme; an older install has its choice in settings.appearance, which was only system, light or dark). A theme that has gone follows macOS. */
 export function readTheme(): ThemeId {
   const saved = readStored<unknown>("settings.theme", null) ?? readStored<unknown>("settings.appearance", "system");
   return isThemeId(saved) ? saved : "system";
 }
 
-/** The saved custom theme. */
-export const readCustomTheme = (): CustomTheme => readCustom(readStored<unknown>("settings.customTheme", null));
-
 /** Applies what's saved; main.tsx calls it before the first paint, so a chosen theme doesn't flash the default. */
 export function applySaved(): void {
-  applyTheme(readTheme(), readStored<TextSize>("settings.textSize", "default"), readCustomTheme());
+  applyTheme(readTheme(), readStored<TextSize>("settings.textSize", "default"));
 }
 
 let probe: HTMLElement | null = null;

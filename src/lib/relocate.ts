@@ -74,7 +74,6 @@ export const NOT_FOLDER_KEYED = [
   // The pre- and post-hook for every project (Settings → Hooks).
   "settings.chatHooks",
   "settings.theme",
-  "settings.customTheme",
   "settings.textSize",
   // Asking before a team starts while another is working.
   "settings.warnSecondTeam",

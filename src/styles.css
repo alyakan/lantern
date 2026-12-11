@@ -1,49 +1,65 @@
 /*
-  Modelled on Xcode: the editor fills the window edge to edge, the chat floats beside it as an inset sidebar card,
-  the toolbar's controls sit in capsules, and the activity viewer in the middle says what Claude is doing.
-  Neutral greys everywhere; the only colours are diff red/green and orange for "Claude is working".
-  Radius scale: 6px cards and composer, 4px inner blocks, 3px chips; capsules are fully round.
+  Saffron & Ink: the design system the phone shares. Pages and the chat sit on the ground (white, or black in Dark),
+  cards and fields on the surface a step off it, and glass only on chrome that floats (the toolbar's capsules, menus,
+  popovers, the toast). Colour means one thing each:
+    saffron: yours (the primary button, what you picked, what waits for you);
+    cyan: Claude is working;
+    green: passed, done, added, a switch that is on, a chat that finished while you were away;
+    coral: critical only (a failure, a removed line, a limit, a delete that loses work);
+    violet: a heads-up, in words, never a button.
+  What you picked is lit: a saffron-soft fill, a saffron edge and bold ink.
 */
 :root {
-  --bg: #ffffff;           /* window and toolbar; the editor area is the same surface, like Xcode */
+  --bg: #ffffff;           /* the ground: window, toolbar and the editor area */
   --pc-tint: 13%;          /* how much of a project's colour tints its compact squares, and colours their letters */
   --pc-ink: 78%;
   --pane: #ffffff;         /* the review pane (also the diff editor background) */
-  --sidebar: #f5f5f7;      /* the chat card */
-  --field: #ffffff;        /* composer, menus */
-  --glass: #0000000a;      /* toolbar capsules */
-  --glass-line: #00000012;
-  --seg-track: #0000000d;  /* segmented control */
+  --sidebar: #ffffff;      /* the chat and the sidebar: the ground too */
+  --field: #f7f6f2;        /* the surface: fields, the message box, cards */
+  --glass: #ffffffa6;      /* chrome that floats: toolbar capsules, menus, popovers */
+  --glass-line: #1a171214;
+  --glass-shadow: inset 0 1px 0 #ffffffcc, 0 8px 24px #1a17121f;
+  --seg-track: #7676801f;  /* segmented control */
   --seg-thumb: #ffffff;
-  --bg-subtle: #efeff2;
-  --bg-hover: #0000000d;
-  --bg-active: #00000014;
-  --bg-user: #e9e9ee;
-  --line: #e5e5ea;
-  --line-strong: #d4d4d9;
-  --text: #1d1d1f;
-  --text-2: #48484a;
-  --muted: #6e6e73;        /* icons, rings and the focus outline: 4.7:1 on the sidebar, so a word set in it reads too */
-  --faint: #aeaeb2;
-  --muted-text: #5f5f64;   /* small secondary text: 5.8:1 on the sidebar, a step darker than --muted */
-  --accent: #1d1d1f;       /* neutral: buttons are black/white, never blue */
-  --accent-soft: #ececee;
-  --accent-text: #ffffff;
-  --working: #d4693f;      /* Claude's orange, only while it works */
-  --working-text: #b5542c; /* the same orange as text: 4.5:1 on the sidebar, where --working is 3.3:1 */
-  --unread: #0a84ff;       /* a chat finished in the background, not opened yet */
-  --unread-text: #0a6fd0;  /* the same blue as text: 4.6:1 on the sidebar, where --unread is 3.4:1 */
-  --attn: #c47f00;         /* an agent on the canvas that is waiting for you: rings, tethers, dots */
-  --attn-text: #8a5d00;    /* the same, as small text: 5.2:1 on the sidebar, where --attn is 2.9:1 */
-  --add: #1a7f37;
-  --del: #cf222e;
-  --warn: #9a6700;
-  --info-bg: #f3f3f5;
-  --error-bg: #fdefef;
-  --auth-bg: #fdf6e6;
-  --code-bg: #ebebef;
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
-  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 2px 10px rgba(0, 0, 0, 0.06);
+  --fill-tertiary: #7676801f;   /* a quiet button, an off switch */
+  --fill-hover: #7676802e;
+  --track: #e3e0d8;        /* a ring's or a bar's empty part */
+  --bg-subtle: #f7f6f2;
+  --bg-hover: #1a17120d;
+  --bg-active: #1a171214;
+  --bg-user: #efede7;      /* the raised step: your message bubble, chips */
+  --line: #e3e0d8;
+  --line-strong: #d2cec4;
+  --text: #1a1712;         /* ink */
+  --text-2: #3f3b34;
+  --muted: #5e5a52;        /* icons, rings and the focus outline: 6.6:1 on the ground, so a word set in it reads too */
+  --faint: #8c877d;
+  --muted-text: #5e5a52;   /* small secondary text */
+  --accent: #f2b705;       /* saffron: the primary button's fill and what you picked */
+  --accent-soft: #fff4cc;  /* a lit choice's fill */
+  --accent-text: #1a1712;  /* text on saffron */
+  --accent-ink: #6b4e00;   /* saffron as text, rings and outlines: saffron itself is too light to read on white */
+  --accent-edge: #1a171214; /* the saffron button's hairline */
+  --lit-ink: #1a1712;      /* a lit choice's words */
+  --working: #0b6e8f;      /* cyan, only while Claude works */
+  --working-text: #0b6e8f;
+  --unread: #17703a;       /* green: a chat finished in the background, not opened yet */
+  --unread-text: #17703a;
+  --attn: #b38600;         /* waiting for you: rings, tethers, dots; a deeper saffron, so a dot shows at 3:1 on white */
+  --attn-text: #6b4e00;    /* the same, as small text */
+  --notice: #5b3fa8;       /* violet: a heads-up, never a button */
+  --notice-soft: #efe9fb;
+  --add: #17703a;
+  --add-soft: #e3f5e8;
+  --del: #b83a1f;          /* coral: critical only */
+  --del-soft: #fde8e2;
+  --warn: var(--notice);
+  --info-bg: #f7f6f2;
+  --error-bg: #fde8e2;
+  --auth-bg: #fff4cc;
+  --code-bg: #efede7;
+  --shadow: 0 10px 30px rgba(26, 23, 18, 0.12), 0 1px 3px rgba(26, 23, 18, 0.06);
+  --card-shadow: 0 0 0 0.5px rgba(26, 23, 18, 0.08), 0 2px 10px rgba(26, 23, 18, 0.05);
   --thumb-lift: 0 0.5px 1.5px rgba(0, 0, 0, 0.18);   /* a raised segment, tab or toggle */
   --thumb-shadow: var(--thumb-lift), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
   --badge-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.12);
@@ -51,30 +67,31 @@
   --hud-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
   --panel-shadow: 0 0 0 0.5px var(--line-strong), 8px 0 28px rgba(0, 0, 0, 0.14);   /* the collapsed sidebar opened over the chat, and the peek */
   --panel-shadow-gone: 0 0 0 0.5px transparent, 8px 0 28px transparent;   /* the same with nothing showing: what a closing pane's edge fades to */
-  --overlay: rgba(0, 0, 0, 0.28);   /* behind a dialog */
-  --overlay-strong: rgba(0, 0, 0, 0.35);
+  --overlay: rgba(26, 23, 18, 0.2);   /* behind a dialog */
+  --overlay-strong: rgba(26, 23, 18, 0.3);
   --on-color: #ffffff;     /* text on a project's own colour, or a severity's */
-  --on-attn: #1f1f24;      /* text on the amber --attn */
-  --on-status: var(--on-color);   /* text on the add, warn or del colours (a check mark, an issue badge): dark in the themes whose status colours are light */
-  --sev-blocker: #d9661f;
-  --sev-should: #a88400;
-  --sev-should-text: #7a5f00;
-  /* The Storage panel's seven kinds (worktrees, stale projects, build output, simulators, caches, downloads, Trash), each at 3:1 or more on the pane and the card and well apart from each other; styles.test.ts checks every theme. */
+  --on-attn: #1a1712;      /* text on saffron */
+  --on-status: #ffffff;    /* text on the add, warn or del colours (a check mark, an issue badge) */
+  --sev-blocker: var(--del);
+  --sev-should: var(--notice);
+  --sev-should-text: var(--notice);
+  /* The Storage panel's seven kinds (worktrees, stale projects, build output, simulators, caches, downloads, Trash), each at 3:1 or more on the pane and the card and well apart from each other; styles.test.ts checks both themes. */
   --storage-1: #1d6fd6; --storage-2: #c4570c; --storage-3: #1f8a4c; --storage-4: #8a4fc7; --storage-5: #0f8a8f; --storage-6: #c2307a; --storage-7: #8a7a10;
   --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  --rounded: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, sans-serif;   /* numbers that count something */
   --mono: "SF Mono", ui-monospace, Menlo, monospace;
   --col: 720px;
   --gutter: 6px;           /* gap between the chat card and the editor (the resize handle) */
   --edge: 8px;             /* the chat card's inset from the window edges */
-  --radius: 6px;
-  --radius-inner: 4px;
-  --radius-chip: 3px;
-  --radius-float: 12px;    /* cards, popovers and dialogs that float over the page or the canvas */
+  --radius: 8px;
+  --radius-inner: 6px;
+  --radius-chip: 5px;
+  --radius-float: 16px;    /* cards, popovers and dialogs that float over the page or the canvas */
   --radius-bubble: 18px;   /* your message bubble and the message box: the calm chat's soft shapes */
   --reply-font: ui-serif, "New York", Georgia, serif;   /* Claude's words, as the Claude app sets them */
-  --radius-md: 8px;        /* inputs, rows and tiles between a chip and a card */
-  --radius-card: 10px;     /* the chat card */
-  --radius-hud: 14px;      /* the toast that floats over the toolbar */
+  --radius-md: 10px;       /* inputs, rows and tiles between a chip and a card */
+  --radius-card: 14px;     /* cards */
+  --radius-hud: 16px;      /* the toast that floats over the toolbar */
   --radius-pill: 999px;    /* capsules and round buttons (circles stay round) */
   --pill-s: 24px;          /* the two heights of a pill button: in a card or a banner, and in a bar or a dialog */
   --pill-m: 28px;
@@ -83,8 +100,8 @@
   --dur-2: 0.22s;
   --dur-3: 0.3s;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --pane-edge: none;       /* a line round the review pane, for themes that draw their panes as boxes */
-  /* What a message's markdown looks like, a token each so a theme can restyle it. These are Light's and Dark's own look. */
+  --pane-edge: none;       /* a line round the review pane */
+  /* What a message's markdown looks like, a token each. */
   --md-strong: currentColor;
   --md-strong-weight: bolder;
   --md-strong-glow: none;
@@ -95,7 +112,7 @@
   --md-heading-glow: none;
   --md-link: var(--text);
   --md-link-line: var(--faint);
-  --md-code-bg: var(--code-bg);        /* inline `code` */
+  --md-code-bg: var(--bg-user);        /* inline `code` */
   --md-code-text: currentColor;
   --md-code-border: none;
   --md-pre-bg: var(--code-bg);         /* a fenced block */
@@ -111,1070 +128,153 @@
   --md-th-text: var(--text-2);
   --md-marker: currentColor;           /* a list's bullets and numbers */
   --label-case: none;                  /* small labels: none, or uppercase */
-  --user-mark: none;                   /* in front of what you sent, as a shell's prompt is: "> " */
+  --user-mark: none;                   /* in front of what you sent */
   --user-display: block;
   --user-border: none;
   --caret: auto;                       /* the composer's cursor: its colour, and its shape (auto, or block) */
   --caret-shape: auto;
-  --crt-on: none;                      /* a CRT's scanlines and vignette over the window: "" turns them on (see the end of the shell rules) */
-  --crt-scan: transparent;
-  --crt-vignette: transparent;
   --font-scale: 1;         /* every font size is multiplied by this: Settings' text size */
   color-scheme: light dark;
 }
 /*
-  The theme: macOS's own unless Settings picks one (data-theme on <html>). The dark tokens are written out twice, for
-  "system" and for a forced "dark"; styles.test.ts keeps the two blocks identical. The other themes (terminal, solarized,
-  nord, paper) follow, each with every colour token; "custom" is computed by lib/theme.ts and set on <html> itself.
+  Dark: macOS's own unless Settings picks Light or Dark (data-theme on <html>). The dark tokens are written out twice, for
+  "system" and for a forced "dark"; styles.test.ts keeps the two blocks identical.
 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]), :root[data-theme="system"] {
-    --bg: #1f1f24;         /* Xcode's Default (Dark) editor background */
+    --bg: #000000;
     --pc-tint: 24%;
     --pc-ink: 45%;
-    --pane: #1f1f24;
-    --sidebar: #29292e;
-    --field: #202025;
-    --glass: #ffffff0d;
-    --glass-line: #ffffff12;
-    --seg-track: #ffffff0f;
-    --seg-thumb: #ffffff2b;
-    --bg-subtle: #2d2d33;
-    --bg-hover: #ffffff0f;
-    --bg-active: #ffffff1a;
-    --bg-user: #34343a;
-    --line: #313137;
-    --line-strong: #3c3c43;
-    --text: #dfdfe0;
-    --text-2: #b9b9bd;
-    --muted: #919196;
-    --faint: #5d5d63;
-    --muted-text: #98989d;   /* 5.0:1 on the sidebar, where --muted is 4.6:1 */
-    --accent: #e6e6e7;
-    --accent-soft: #2a2a2a;
-    --accent-text: #1a1a1d;
-    --working: #ef8a5c;
-    --working-text: var(--working);
-    --unread: #0a84ff;
-    --unread-text: #4a9eff;   /* 5.3:1 on the sidebar, where --unread is 4.0:1 */
-    --attn: #f0b44c;
-    --attn-text: #f0b44c;
-    --add: #6bd488;
-    --del: #ff8a93;
-    --warn: #e3b341;
-    --sev-blocker: #f0914a;
-    --sev-should: #e3b341;
-    --sev-should-text: #e3b341;
+    --pane: #000000;
+    --sidebar: #000000;
+    --field: #1c1c1e;
+    --glass: #2c2c2e8c;
+    --glass-line: #ffffff29;
+    --glass-shadow: inset 0 1px 0 #ffffff38, 0 8px 28px #00000080;
+    --seg-track: #7676803d;
+    --seg-thumb: #636366;
+    --fill-tertiary: #7676803d;
+    --fill-hover: #7676805c;
+    --track: #39393d;
+    --bg-subtle: #1c1c1e;
+    --bg-hover: #ffffff14;
+    --bg-active: #ffffff24;
+    --bg-user: #2c2c2e;
+    --line: #38383a;
+    --line-strong: #48484a;
+    --text: #ffffff;
+    --text-2: #c7c7cc;
+    --muted: #9a9aa1;
+    --faint: #6e6e73;
+    --muted-text: #9a9aa1;
+    --accent: #f2b705;
+    --accent-soft: #3a2e05;
+    --accent-text: #1a1712;
+    --accent-ink: #f2b705;
+    --accent-edge: #ffffff59;
+    --lit-ink: #fff3cf;
+    --working: #5ad8ff;
+    --working-text: #5ad8ff;
+    --unread: #30d158;
+    --unread-text: #30d158;
+    --attn: #f2b705;
+    --attn-text: #f2b705;
+    --notice: #c4a6ff;
+    --notice-soft: #2a1f45;
+    --add: #30d158;
+    --add-soft: #0f3a1a;
+    --del: #ff6a4d;
+    --del-soft: #3d1810;
+    --on-status: #000000;
     --storage-1: #5aa2ff; --storage-2: #f0914a; --storage-3: #5fd08a; --storage-4: #b48bf0; --storage-5: #4ccfd0; --storage-6: #f074b0; --storage-7: #e3c341;
-    --info-bg: #2a2a30;
-    --error-bg: #3a1f22;
-    --auth-bg: #37301a;
-    --code-bg: #17171b;      /* darker than the pane and the chat card, so a code block shows on either */
-    --shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.35);
-    --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.6), inset 0 0.5px 0 rgba(255, 255, 255, 0.07), 0 4px 16px rgba(0, 0, 0, 0.3);
+    --info-bg: #1c1c1e;
+    --error-bg: #3d1810;
+    --auth-bg: #3a2e05;
+    --code-bg: #0f0f11;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.4);
+    --overlay: rgba(0, 0, 0, 0.4);
+    --overlay-strong: rgba(0, 0, 0, 0.5);
   }
 }
 :root[data-theme="dark"] {
-  --bg: #1f1f24;
+  --bg: #000000;
   --pc-tint: 24%;
   --pc-ink: 45%;
-  --pane: #1f1f24;
-  --sidebar: #29292e;
-  --field: #202025;
-  --glass: #ffffff0d;
-  --glass-line: #ffffff12;
-  --seg-track: #ffffff0f;
-  --seg-thumb: #ffffff2b;
-  --bg-subtle: #2d2d33;
-  --bg-hover: #ffffff0f;
-  --bg-active: #ffffff1a;
-  --bg-user: #34343a;
-  --line: #313137;
-  --line-strong: #3c3c43;
-  --text: #dfdfe0;
-  --text-2: #b9b9bd;
-  --muted: #919196;
-  --faint: #5d5d63;
-  --muted-text: #98989d;
-  --accent: #e6e6e7;
-  --accent-soft: #2a2a2a;
-  --accent-text: #1a1a1d;
-  --working: #ef8a5c;
-  --working-text: var(--working);
-  --unread: #0a84ff;
-  --unread-text: #4a9eff;
-  --attn: #f0b44c;
-  --attn-text: #f0b44c;
-  --add: #6bd488;
-  --del: #ff8a93;
-  --warn: #e3b341;
-  --sev-blocker: #f0914a;
-  --sev-should: #e3b341;
-  --sev-should-text: #e3b341;
+  --pane: #000000;
+  --sidebar: #000000;
+  --field: #1c1c1e;
+  --glass: #2c2c2e8c;
+  --glass-line: #ffffff29;
+  --glass-shadow: inset 0 1px 0 #ffffff38, 0 8px 28px #00000080;
+  --seg-track: #7676803d;
+  --seg-thumb: #636366;
+  --fill-tertiary: #7676803d;
+  --fill-hover: #7676805c;
+  --track: #39393d;
+  --bg-subtle: #1c1c1e;
+  --bg-hover: #ffffff14;
+  --bg-active: #ffffff24;
+  --bg-user: #2c2c2e;
+  --line: #38383a;
+  --line-strong: #48484a;
+  --text: #ffffff;
+  --text-2: #c7c7cc;
+  --muted: #9a9aa1;
+  --faint: #6e6e73;
+  --muted-text: #9a9aa1;
+  --accent: #f2b705;
+  --accent-soft: #3a2e05;
+  --accent-text: #1a1712;
+  --accent-ink: #f2b705;
+  --accent-edge: #ffffff59;
+  --lit-ink: #fff3cf;
+  --working: #5ad8ff;
+  --working-text: #5ad8ff;
+  --unread: #30d158;
+  --unread-text: #30d158;
+  --attn: #f2b705;
+  --attn-text: #f2b705;
+  --notice: #c4a6ff;
+  --notice-soft: #2a1f45;
+  --add: #30d158;
+  --add-soft: #0f3a1a;
+  --del: #ff6a4d;
+  --del-soft: #3d1810;
+  --on-status: #000000;
   --storage-1: #5aa2ff; --storage-2: #f0914a; --storage-3: #5fd08a; --storage-4: #b48bf0; --storage-5: #4ccfd0; --storage-6: #f074b0; --storage-7: #e3c341;
-  --info-bg: #2a2a30;
-  --error-bg: #3a1f22;
-  --auth-bg: #37301a;
-  --code-bg: #17171b;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.35);
-  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.6), inset 0 0.5px 0 rgba(255, 255, 255, 0.07), 0 4px 16px rgba(0, 0, 0, 0.3);
+  --info-bg: #1c1c1e;
+  --error-bg: #3d1810;
+  --auth-bg: #3a2e05;
+  --code-bg: #0f0f11;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.4);
+  --overlay: rgba(0, 0, 0, 0.4);
+  --overlay-strong: rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
 :root[data-theme="light"] {
   color-scheme: light;
 }
-/* Terminal: a modern terminal's colours (Warp, Ghostty or iTerm with a good scheme). Near-black with a cool tint, light
-   neutral text, and colour only where it means something: green is a prompt or an addition, yellow is "working", red an error
-   or a removal, blue a link or the accent, orange inline code, purple emphasis. Monospace, 2px corners, 1px lines. */
-:root[data-theme="terminal"] {
-  --bg: #0d1117;
-  --pc-tint: 24%;
-  --pc-ink: 45%;
-  --pane: #0d1117;
-  --sidebar: #141a22;
-  --field: #0d1117;
-  --glass: #d3d8e00d;
-  --glass-line: #d3d8e01a;
-  --seg-track: #d3d8e014;
-  --seg-thumb: #d3d8e02b;
-  --bg-subtle: #1b222c;
-  --bg-hover: #d3d8e00f;
-  --bg-active: #d3d8e01a;
-  --bg-user: #1c2a45;
-  --line: #21262d;
-  --line-strong: #3a424c;
-  --text: #d3d8e0;
-  --text-2: #a9b1bb;
-  --muted: #848d97;
-  --faint: #5f6872;
-  --muted-text: #909aa5;
-  --accent: #58a6ff;
-  --accent-soft: #102a47;
-  --accent-text: #0d1117;
-  --on-status: #0d1117;
-  --working: #e3b341;
-  --working-text: var(--working);
-  --unread: #79c0ff;
-  --unread-text: var(--unread);
-  --attn: #e3b341;
-  --attn-text: #e3b341;
-  --add: #7ee787;
-  --del: #ff7b72;
-  --warn: #e3b341;
-  --sev-blocker: #ffa657;
-  --sev-should: #e3b341;
-  --sev-should-text: #e3b341;
-  --storage-1: #58a6ff; --storage-2: #f0883e; --storage-3: #7ee787; --storage-4: #d2a8ff; --storage-5: #56d4dd; --storage-6: #ff7b72; --storage-7: #e3b341;
-  --info-bg: #1a222c;
-  --error-bg: #2d1518;
-  --auth-bg: #2a2410;
-  --code-bg: #090c11;
-  --md-strong: #ffffff;
-  --md-strong-weight: 700;
-  --md-em: #d2a8ff;
-  --md-heading: #56d4dd;
-  --md-heading-weight: 700;
-  --md-link: #79c0ff;
-  --md-link-line: #79c0ff;
-  --md-code-bg: #252d3b;
-  --md-code-text: #ffa657;
-  --md-pre-bg: #090c11;
-  --md-pre-line: #3a424c;
-  --md-pre-head-bg: #1b222c;
-  --md-pre-head-text: #8b949e;
-  --md-quote-bar: #bc8cff;
-  --md-quote-bar-width: 3px;
-  --md-quote-bg: #18202a;
-  --md-quote-text: #a9b1bb;
-  --md-th-bg: #1b222c;
-  --md-th-text: #ffffff;
-  --md-marker: #7ee787;
-  --user-mark: ">";
-  --user-display: flex;
-  --caret: #58a6ff;
-  --term-bg: #090c11;
-  --term-line: #3a424c;
-  --term-text: #d3d8e0;
-  --term-bright: #7ee787;
-  --term-dim: #8b949e;
-  --term-hi: #ffffff;
-  --term-out: #b6bdc8;
-  --term-fail: #ff7b72;
-  --term-field: #0d1117;
-  --term-scan: transparent;
-  --term-glow: none;
-  --term-glow-strong: none;
-  --ui: var(--mono);
-  --radius: 2px;
-  --radius-inner: 2px;
-  --radius-chip: 2px;
-  --radius-float: 3px;
-  --radius-bubble: 3px;
-  --reply-font: inherit;
-  --radius-md: 2px;
-  --radius-card: 2px;
-  --radius-hud: 3px;
-  --radius-pill: 2px;
-  --shadow: 0 0 0 1px var(--line-strong);
-  --card-shadow: 0 0 0 1px var(--line-strong);
-  --thumb-lift: 0 0 0 1px var(--line-strong);
-  --thumb-shadow: 0 0 0 1px var(--line-strong);
-  --badge-shadow: 0 0 0 1px var(--line-strong);
-  --lift-shadow: 0 0 0 1px var(--text-2);
-  --hud-shadow: 0 0 0 1px var(--line-strong);
-  --panel-shadow: 0 0 0 1px var(--line-strong);
-  --panel-shadow-gone: 0 0 0 1px transparent;   /* the same with nothing showing: what a closing pane's edge fades to */
-  --pane-edge: inset 0 0 0 1px var(--line-strong);
-  --overlay: rgba(1, 4, 9, 0.6);
-  --overlay-strong: rgba(1, 4, 9, 0.7);
-  color-scheme: dark;
-}
-/* Fallout: a Pip-Boy / ROBCO terminal. Phosphor green in three levels (bright for headings and bold, normal for text, dim
-   for what is secondary), amber for "working". Green on green is kept readable by structure rather than colour: inline code
-   and code headers are in reverse video (dark on bright), code blocks and what you sent sit in boxes, and bold and headings
-   glow. Scanlines and a vignette are drawn over the window (see below). */
-:root[data-theme="fallout"] {
-  --bg: #020a04;
-  --pc-tint: 24%;
-  --pc-ink: 40%;
-  --pane: #020a04;
-  --sidebar: #09180e;
-  --field: #020a04;
-  --glass: #2adb5f0f;
-  --glass-line: #2adb5f26;
-  --seg-track: #2adb5f14;
-  --seg-thumb: #2adb5f2b;
-  --bg-subtle: #0e2415;
-  --bg-hover: #2adb5f10;
-  --bg-active: #2adb5f1a;
-  --bg-user: #0a2814;
-  --line: #11401f;
-  --line-strong: #1d6b36;
-  --text: #2adb5f;
-  --text-2: #24a54f;
-  --muted: #22a14d;
-  --faint: #17803c;
-  --muted-text: #22a14d;
-  --accent: #c4ffd8;
-  --accent-soft: #0c2d18;
-  --accent-text: #021207;
-  --on-status: #020a04;
-  --working: #ffb000;
-  --working-text: var(--working);
-  --unread: #6bffe0;
-  --unread-text: var(--unread);
-  --attn: #ffc933;
-  --attn-text: #ffc933;
-  --add: #8dffb0;
-  --del: #ff5f56;
-  --warn: #ffc933;
-  --sev-blocker: #ff8a3d;
-  --sev-should: #ffc933;
-  --sev-should-text: #ffc933;
-  --storage-1: #2adb5f; --storage-2: #ffb000; --storage-3: #6bffe0; --storage-4: #ff5f56; --storage-5: #c4ffd8; --storage-6: #d6ff5e; --storage-7: #4f9cf0;
-  --info-bg: #0c2013;
-  --error-bg: #2a0c0b;
-  --auth-bg: #261e06;
-  --code-bg: #010602;
-  --md-strong: #c4ffd8;
-  --md-strong-weight: 700;
-  --md-strong-glow: 0 0 7px color-mix(in srgb, var(--md-strong) 55%, transparent);
-  --md-em: #8dffb0;
-  --md-heading: #c4ffd8;
-  --md-heading-weight: 700;
-  --md-heading-case: uppercase;
-  --md-heading-glow: 0 0 7px color-mix(in srgb, var(--md-heading) 55%, transparent);
-  --md-link: #6bffe0;
-  --md-link-line: #6bffe0;
-  --md-code-bg: #2adb5f;
-  --md-code-text: #021207;
-  --md-pre-bg: #010602;
-  --md-pre-line: #229e4e;
-  --md-pre-head-bg: #229e4e;
-  --md-pre-head-text: #021207;
-  --md-quote-bar: #2adb5f;
-  --md-quote-bar-width: 3px;
-  --md-quote-bg: #08200f;
-  --md-quote-text: #2adb5f;
-  --md-th-bg: #0b2a15;
-  --md-th-text: #c4ffd8;
-  --md-marker: #c4ffd8;
-  --label-case: uppercase;
-  --user-mark: ">";
-  --user-display: flex;
-  --user-border: 1px solid var(--line-strong);
-  --caret: #c4ffd8;
-  --caret-shape: block;
-  --crt-on: "";
-  --crt-scan: rgba(0, 0, 0, 0.15);
-  --crt-vignette: rgba(0, 0, 0, 0.5);
-  --term-bg: #010602;
-  --term-line: #1d6b36;
-  --term-text: #2adb5f;
-  --term-bright: #c4ffd8;
-  --term-dim: #229e4e;
-  --term-hi: #d6ffe3;
-  --term-out: #2adb5f;
-  --term-fail: #ff5f56;
-  --term-field: #020a04;
-  --ui: var(--mono);
-  --radius: 0;
-  --radius-inner: 0;
-  --radius-chip: 0;
-  --radius-float: 0;
-  --radius-bubble: 0;
-  --reply-font: inherit;
-  --radius-md: 0;
-  --radius-card: 0;
-  --radius-hud: 0;
-  --radius-pill: 0;
-  --shadow: 0 0 0 1px var(--line-strong);
-  --card-shadow: 0 0 0 1px var(--line-strong), 0 0 16px color-mix(in srgb, var(--text) 10%, transparent);
-  --thumb-lift: 0 0 0 1px var(--line-strong);
-  --thumb-shadow: 0 0 0 1px var(--line-strong);
-  --badge-shadow: 0 0 0 1px var(--line-strong);
-  --lift-shadow: 0 0 0 1px var(--text-2);
-  --hud-shadow: 0 0 0 1px var(--line-strong);
-  --panel-shadow: 0 0 0 1px var(--line-strong);
-  --panel-shadow-gone: 0 0 0 1px transparent;   /* the same with nothing showing: what a closing pane's edge fades to */
-  --pane-edge: inset 0 0 0 1px var(--line-strong);
-  --overlay: rgba(0, 4, 1, 0.65);
-  --overlay-strong: rgba(0, 4, 1, 0.75);
-  color-scheme: dark;
-}
-/* Solarized Dark. */
-:root[data-theme="solarized"] {
-  --bg: #002b36;
-  --pc-tint: 24%;
-  --pc-ink: 24%;
-  --pane: #002b36;
-  --sidebar: #073642;
-  --field: #002b36;
-  --glass: #93a1a10d;
-  --glass-line: #93a1a11a;
-  --seg-track: #93a1a114;
-  --seg-thumb: #93a1a12b;
-  --bg-subtle: #0b3d4a;
-  --bg-hover: #93a1a10e;
-  --bg-active: #93a1a117;
-  --bg-user: #0d4250;
-  --line: #0f3f4c;
-  --line-strong: #1e5a6a;
-  --text: #b5c3c3;
-  --text-2: #9fb0b0;
-  --muted: #8a9c9e;
-  --faint: #5d8391;
-  --muted-text: #9aabad;
-  --accent: #2aa198;
-  --accent-soft: #073a42;
-  --accent-text: #002b36;
-  --on-status: #002b36;
-  --md-quote-bar: #2aa198;
-  --md-pre-head-text: #8a9c9e;
-  --working: #e2814e;
-  --working-text: var(--working);
-  --unread: #4aa3e8;
-  --unread-text: var(--unread);
-  --attn: #b58900;
-  --attn-text: #d9a520;
-  --add: #6dc870;
-  --del: #ff7b7d;
-  --warn: #d9a520;
-  --sev-blocker: #e3865d;
-  --sev-should: #b58900;
-  --sev-should-text: #d9a520;
-  --storage-1: #4aa3e8; --storage-2: #e2814e; --storage-3: #6dc870; --storage-4: #b88cf0; --storage-5: #2aa198; --storage-6: #ff7b9c; --storage-7: #d9a520;
-  --info-bg: #05323d;
-  --error-bg: #3a2428;
-  --auth-bg: #2f3320;
-  --code-bg: #00212b;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
-  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.25);
-  color-scheme: dark;
-}
-/* Nord: cool blue-greys with a frost accent. */
-:root[data-theme="nord"] {
-  --bg: #2e3440;
-  --pc-tint: 24%;
-  --pc-ink: 34%;
-  --pane: #2e3440;
-  --sidebar: #3b4252;
-  --field: #2e3440;
-  --glass: #d8dee90d;
-  --glass-line: #d8dee91a;
-  --seg-track: #d8dee914;
-  --seg-thumb: #d8dee92b;
-  --bg-subtle: #3e4556;
-  --bg-hover: #d8dee90f;
-  --bg-active: #d8dee91a;
-  --bg-user: #434c5e;
-  --line: #444c5f;
-  --line-strong: #5a6479;
-  --text: #eceff4;
-  --text-2: #d8dee9;
-  --muted: #a8b2c5;
-  --faint: #8590a6;
-  --muted-text: #c3ccdb;
-  --accent: #88c0d0;
-  --accent-soft: #3a4a55;
-  --accent-text: #2e3440;
-  --on-status: #2e3440;
-  --md-quote-bar: #88c0d0;
-  --working: #dea491;
-  --working-text: var(--working);
-  --unread: #9ab4cd;
-  --unread-text: var(--unread);
-  --attn: #ebcb8b;
-  --attn-text: #ebcb8b;
-  --add: #a3be8c;
-  --del: #f2a0a8;
-  --warn: #ebcb8b;
-  --sev-blocker: #dea491;
-  --sev-should: #ebcb8b;
-  --sev-should-text: #ebcb8b;
-  --storage-1: #7f9ce6; --storage-2: #d08770; --storage-3: #a3be8c; --storage-4: #b48ead; --storage-5: #88c0d0; --storage-6: #ee8fbf; --storage-7: #ebcb8b;
-  --info-bg: #353c4a;
-  --error-bg: #40303a;
-  --auth-bg: #3f3d36;
-  --code-bg: #272c36;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
-  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.25);
-  color-scheme: dark;
-}
-/* Gruvbox Dark: the warm retro palette — browns, cream and one yellow accent, earth tones instead of the usual blue-grey.
-   Orange is "working", an aqua-green an addition and a salmon red a removal; code keeps the same warm family. */
-:root[data-theme="gruvbox"] {
-  --bg: #282828;
-  --pc-tint: 24%;
-  --pc-ink: 38%;
-  --pane: #282828;
-  --sidebar: #3c3836;
-  --field: #32302f;
-  --glass: #ebdbb20d;
-  --glass-line: #ebdbb212;
-  --seg-track: #ebdbb20f;
-  --seg-thumb: #ebdbb22b;
-  --bg-subtle: #32302f;
-  --bg-hover: #ebdbb20f;
-  --bg-active: #ebdbb21a;
-  --bg-user: #45403a;
-  --line: #504945;
-  --line-strong: #665c54;
-  --text: #ebdbb2;
-  --text-2: #d5c4a1;
-  --muted: #c2b28f;
-  --faint: #b3a181;
-  --muted-text: #c9b99a;
-  --accent: #fabd2f;
-  --accent-soft: #4a3f24;
-  --accent-text: #282828;
-  --on-status: #282828;
-  --on-attn: #282828;
-  --working: #fe8019;
-  --working-text: var(--working);
-  --unread: #8ec0d0;
-  --unread-text: var(--unread);
-  --attn: #fabd2f;
-  --attn-text: #fabd2f;
-  --add: #8ec07c;
-  --del: #ff8a93;
-  --warn: #fabd2f;
-  --sev-blocker: #fe8019;
-  --sev-should: #fabd2f;
-  --sev-should-text: #fabd2f;
-  --storage-1: #83a598; --storage-2: #fe8019; --storage-3: #b8bb26; --storage-4: #d3869b; --storage-5: #8ec07c; --storage-6: #fb4934; --storage-7: #fabd2f;
-  --info-bg: #32302f;
-  --error-bg: #3a2526;
-  --auth-bg: #3a3326;
-  --code-bg: #1d2021;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.35);
-  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55), inset 0 0.5px 0 rgba(255, 255, 255, 0.06), 0 4px 16px rgba(0, 0, 0, 0.3);
-  --md-strong: #fbf1c7;
-  --md-heading: #fabd2f;
-  --md-em: #e4a8bc;
-  --md-link: #a8d4cc;
-  --md-code-bg: #504945;
-  --md-code-text: #fabd2f;
-  --md-pre-bg: #1d2021;
-  --md-pre-text: #ebdbb2;
-  --md-pre-head-text: #c2b28f;
-  --md-pre-line: #504945;
-  --md-quote-bar: #d3869b;
-  --md-marker: #fabd2f;
-  --md-th-bg: #32302f;
-  --md-th-text: #d5c4a1;
-  color-scheme: dark;
-}
-/* Catppuccin Mocha: the pastel dark palette, soft lavender on deep indigo. Mauve is the accent, peach is "working", and
-   the diff keeps a gentle green and pink rather than a neon pair. */
-:root[data-theme="mocha"] {
-  --bg: #1e1e2e;
-  --pc-tint: 24%;
-  --pc-ink: 38%;
-  --pane: #1e1e2e;
-  --sidebar: #313244;
-  --field: #181825;
-  --glass: #cdd6f40d;
-  --glass-line: #cdd6f412;
-  --seg-track: #cdd6f40f;
-  --seg-thumb: #cdd6f42b;
-  --bg-subtle: #292940;
-  --bg-hover: #cdd6f40f;
-  --bg-active: #cdd6f41a;
-  --bg-user: #3a3a52;
-  --line: #45475a;
-  --line-strong: #585b70;
-  --text: #cdd6f4;
-  --text-2: #bac2de;
-  --muted: #a6adc8;
-  --faint: #8b90ab;
-  --muted-text: #b0b7d1;
-  --accent: #cba6f7;
-  --accent-soft: #362c4a;
-  --accent-text: #1e1e2e;
-  --on-status: #1e1e2e;
-  --on-attn: #1e1e2e;
-  --working: #fab387;
-  --working-text: var(--working);
-  --unread: #89b4fa;
-  --unread-text: var(--unread);
-  --attn: #f9e2af;
-  --attn-text: #f9e2af;
-  --add: #a6e3a1;
-  --del: #f38ba8;
-  --warn: #f9e2af;
-  --sev-blocker: #fab387;
-  --sev-should: #f9e2af;
-  --sev-should-text: #f9e2af;
-  --storage-1: #89b4fa; --storage-2: #fab387; --storage-3: #a6e3a1; --storage-4: #cba6f7; --storage-5: #94e2d5; --storage-6: #f5c2e7; --storage-7: #f9e2af;
-  --info-bg: #292940;
-  --error-bg: #3a2633;
-  --auth-bg: #3a3326;
-  --code-bg: #181825;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.35);
-  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55), inset 0 0.5px 0 rgba(255, 255, 255, 0.06), 0 4px 16px rgba(0, 0, 0, 0.3);
-  --md-strong: #f5e0dc;
-  --md-heading: #cba6f7;
-  --md-em: #f5c2e7;
-  --md-link: #89b4fa;
-  --md-code-bg: #45475a;
-  --md-code-text: #f9e2af;
-  --md-pre-bg: #181825;
-  --md-pre-text: #cdd6f4;
-  --md-pre-head-text: #a6adc8;
-  --md-pre-line: #313244;
-  --md-quote-bar: #cba6f7;
-  --md-marker: #cba6f7;
-  --md-th-bg: #292940;
-  --md-th-text: #bac2de;
-  color-scheme: dark;
-}
-/* Tokyo Night: the deep blue-violet editor palette. Neon blue is the accent, orange is "working", and code runs through
-   violet, green, orange and cyan. */
-:root[data-theme="tokyo"] {
-  --bg: #1a1b26;
-  --pc-tint: 24%;
-  --pc-ink: 38%;
-  --pane: #1a1b26;
-  --sidebar: #292e42;
-  --field: #16161e;
-  --glass: #c0caf50d;
-  --glass-line: #c0caf512;
-  --seg-track: #c0caf50f;
-  --seg-thumb: #c0caf52b;
-  --bg-subtle: #24283b;
-  --bg-hover: #c0caf50f;
-  --bg-active: #c0caf51a;
-  --bg-user: #333b57;
-  --line: #3b4261;
-  --line-strong: #545c7e;
-  --text: #c0caf5;
-  --text-2: #a9b1d6;
-  --muted: #949cc0;
-  --faint: #727aa0;
-  --muted-text: #a3abcc;
-  --accent: #7aa2f7;
-  --accent-soft: #2b3355;
-  --accent-text: #1a1b26;
-  --on-status: #1a1b26;
-  --on-attn: #1a1b26;
-  --working: #ff9e64;
-  --working-text: var(--working);
-  --unread: #7aa2f7;
-  --unread-text: var(--unread);
-  --attn: #e0af68;
-  --attn-text: #e0af68;
-  --add: #9ece6a;
-  --del: #f7768e;
-  --warn: #e0af68;
-  --sev-blocker: #ff9e64;
-  --sev-should: #e0af68;
-  --sev-should-text: #e0af68;
-  --storage-1: #7aa2f7; --storage-2: #ff9e64; --storage-3: #9ece6a; --storage-4: #bb9af7; --storage-5: #7dcfff; --storage-6: #f7768e; --storage-7: #e0af68;
-  --info-bg: #24283b;
-  --error-bg: #2e1f2c;
-  --auth-bg: #2e2a1f;
-  --code-bg: #16161e;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.35);
-  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55), inset 0 0.5px 0 rgba(255, 255, 255, 0.06), 0 4px 16px rgba(0, 0, 0, 0.3);
-  --md-strong: #d5defc;
-  --md-heading: #7aa2f7;
-  --md-em: #bb9af7;
-  --md-link: #7dcfff;
-  --md-code-bg: #333b57;
-  --md-code-text: #e0af68;
-  --md-pre-bg: #16161e;
-  --md-pre-text: #c0caf5;
-  --md-pre-head-text: #9aa3c7;
-  --md-pre-line: #292e42;
-  --md-quote-bar: #bb9af7;
-  --md-marker: #7aa2f7;
-  --md-th-bg: #24283b;
-  --md-th-text: #a9b1d6;
-  color-scheme: dark;
-}
-/* Rosé Pine: muted ink, mauve and rose on a low-saturation violet. Iris is the accent, gold is "working", a soft sage
-   is an addition and the rose red a removal. */
-:root[data-theme="rose"] {
-  --bg: #191724;
-  --pc-tint: 24%;
-  --pc-ink: 38%;
-  --pane: #191724;
-  --sidebar: #221f33;
-  --field: #14121e;
-  --glass: #e0def40d;
-  --glass-line: #e0def412;
-  --seg-track: #e0def40f;
-  --seg-thumb: #e0def42b;
-  --bg-subtle: #26233a;
-  --bg-hover: #e0def40f;
-  --bg-active: #e0def41a;
-  --bg-user: #2a2740;
-  --line: #403d52;
-  --line-strong: #524f67;
-  --text: #e0def4;
-  --text-2: #c9c6e0;
-  --muted: #a5a1c2;
-  --faint: #908caa;
-  --muted-text: #b3afd0;
-  --accent: #c4a7e7;
-  --accent-soft: #2e2942;
-  --accent-text: #191724;
-  --on-status: #191724;
-  --on-attn: #191724;
-  --working: #f6c177;
-  --working-text: var(--working);
-  --unread: #9ccfd8;
-  --unread-text: var(--unread);
-  --attn: #f6c177;
-  --attn-text: #f6c177;
-  --add: #7fb69a;
-  --del: #eb6f92;
-  --warn: #f6c177;
-  --sev-blocker: #f6c177;
-  --sev-should: #f6c177;
-  --sev-should-text: #f6c177;
-  --storage-1: #9ccfd8; --storage-2: #f6c177; --storage-3: #7fb69a; --storage-4: #c4a7e7; --storage-5: #5aa9c9; --storage-6: #eb6f92; --storage-7: #d98a5f;
-  --info-bg: #26233a;
-  --error-bg: #2e1c2a;
-  --auth-bg: #2e2a1c;
-  --code-bg: #14121f;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.35);
-  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55), inset 0 0.5px 0 rgba(255, 255, 255, 0.06), 0 4px 16px rgba(0, 0, 0, 0.3);
-  --md-strong: #f0eeff;
-  --md-heading: #c4a7e7;
-  --md-em: #ebbcba;
-  --md-link: #9ccfd8;
-  --md-code-bg: #403d52;
-  --md-code-text: #f6c177;
-  --md-pre-bg: #14121f;
-  --md-pre-text: #e0def4;
-  --md-pre-head-text: #a5a1c2;
-  --md-pre-line: #26233a;
-  --md-quote-bar: #c4a7e7;
-  --md-marker: #c4a7e7;
-  --md-th-bg: #26233a;
-  --md-th-text: #c9c6e0;
-  color-scheme: dark;
-}
-/* Paper: a warm light theme, cream and ink. */
-:root[data-theme="paper"] {
-  --bg: #fbf6ec;
-  --pc-tint: 13%;
-  --pc-ink: 70%;
-  --pane: #fffdf8;
-  --sidebar: #f3ecdc;
-  --field: #fffdf8;
-  --glass: #2b26200a;
-  --glass-line: #2b262014;
-  --seg-track: #2b26200d;
-  --seg-thumb: #fffdf8;
-  --bg-subtle: #ebe1cc;
-  --bg-hover: #2b26200d;
-  --bg-active: #2b262013;
-  --bg-user: #e8dcc4;
-  --line: #e4dac6;
-  --line-strong: #bfb196;
-  --text: #2b2620;
-  --text-2: #52483d;
-  --muted: #75695a;
-  --faint: #8e816c;
-  --muted-text: #675b4c;
-  --accent: #6b3f1d;
-  --accent-soft: #efe3d0;
-  --accent-text: #fffdf8;
-  --on-attn: #fffdf8;
-  --md-quote-bar: #6b3f1d;
-  --md-pre-head-text: #675b4c;
-  --working: #ac4813;
-  --working-text: var(--working);
-  --unread: #1d69ba;
-  --unread-text: var(--unread);
-  --attn: #a86300;
-  --attn-text: #7c4a00;
-  --add: #236d37;
-  --del: #b8272f;
-  --warn: #8a5a00;
-  --sev-blocker: #ac4813;
-  --sev-should: #9a7800;
-  --sev-should-text: #7a5300;
-  --storage-1: #1d69ba; --storage-2: #ac4813; --storage-3: #236d37; --storage-4: #7a3fa8; --storage-5: #0f7a80; --storage-6: #b02a6c; --storage-7: #7a6a10;
-  --info-bg: #f1e9d8;
-  --error-bg: #fbe9e4;
-  --auth-bg: #f9eccb;
-  --code-bg: #ebe2cf;
-  --shadow: 0 10px 30px rgba(60, 40, 10, 0.14), 0 1px 3px rgba(60, 40, 10, 0.08);
-  --card-shadow: 0 0 0 0.5px rgba(60, 40, 10, 0.14), 0 2px 10px rgba(60, 40, 10, 0.07);
-  color-scheme: light;
-}
-/* Catppuccin Latte: Mocha's pastel light counterpart. Muted indigo on a cool off-white, a mauve accent, and the same soft
-   green and red for diffs, darkened until they read on the pale page. */
-:root[data-theme="latte"] {
-  --bg: #eff1f5;
-  --pc-tint: 10%;
-  --pc-ink: 65%;
-  --pane: #eff1f5;
-  --sidebar: #e3e7ee;
-  --field: #ffffff;
-  --glass: #4c4f690a;
-  --glass-line: #4c4f6912;
-  --seg-track: #4c4f690d;
-  --seg-thumb: #ffffff;
-  --bg-subtle: #dce0e8;
-  --bg-hover: #4c4f690d;
-  --bg-active: #4c4f6914;
-  --bg-user: #dfe3ea;
-  --line: #ccd0da;
-  --line-strong: #acb0be;
-  --text: #3f4259;
-  --text-2: #545770;
-  --muted: #5f6279;
-  --faint: #74778c;
-  --muted-text: #5a5d74;
-  --accent: #8839ef;
-  --accent-soft: #e9defc;
-  --accent-text: #ffffff;
-  --on-status: #ffffff;
-  --on-attn: #ffffff;
-  --working: #a34307;
-  --working-text: var(--working);
-  --unread: #1452c4;
-  --unread-text: var(--unread);
-  --attn: #8a5a00;
-  --attn-text: #6f4800;
-  --add: #1f6514;
-  --del: #b80c30;
-  --warn: #7d5100;
-  --sev-blocker: #a34307;
-  --sev-should: #7d5100;
-  --sev-should-text: #664300;
-  --storage-1: #1a56d0; --storage-2: #b04406; --storage-3: #256b19; --storage-4: #7a2fd6; --storage-5: #0f6f73; --storage-6: #b0136b; --storage-7: #7d6200;
-  --info-bg: #e8ebf0;
-  --error-bg: #fbe7e9;
-  --auth-bg: #fbf0dc;
-  --code-bg: #d8dce5;
-  --shadow: 0 10px 30px rgba(40, 44, 60, 0.14), 0 1px 3px rgba(40, 44, 60, 0.08);
-  --card-shadow: 0 0 0 0.5px rgba(40, 44, 60, 0.12), 0 2px 10px rgba(40, 44, 60, 0.06);
-  --md-strong: #33364d;
-  --md-heading: #7a2fd6;
-  --md-em: #9c1f84;
-  --md-link: #1a56d0;
-  --md-code-bg: #ccd0da;
-  --md-code-text: #6220b0;
-  --md-pre-bg: #dce0e8;
-  --md-pre-text: #3f4259;
-  --md-pre-head-text: #5f6279;
-  --md-pre-line: #bcc0cc;
-  --md-quote-bar: #7a2fd6;
-  --md-marker: #7a2fd6;
-  --md-th-bg: #e3e7ee;
-  --md-th-text: #545770;
-  color-scheme: light;
-}
-/* PostHog: posthog.com's playful desktop. A dotted cream desktop with windows on it (title-bar strips, thick near-black
-   outlines, hard offset shadows with no blur, square-ish corners), chunky buttons that press down, sticky-note messages;
-   one hot orange accent, blue for links, yellow for "look at this". System fonts only; the rules after this block are all
-   under [data-theme="posthog"], so no other theme changes. */
-:root[data-theme="posthog"] {
-  --bg: #eeefe9;
-  --pc-tint: 13%;
-  --pc-ink: 70%;
-  --pane: #eeefe9;
-  --sidebar: #ffffff;
-  --field: #ffffff;
-  --glass: #1515150a;
-  --glass-line: #15151514;
-  --seg-track: #1515150d;
-  --seg-thumb: #f9bd2b;
-  --bg-subtle: #f6f6f1;
-  --bg-hover: #1515150d;
-  --bg-active: #15151514;
-  --bg-user: #fdf0b3;
-  --line: #d0d1c9;
-  --line-strong: #151515;
-  --text: #151515;
-  --text-2: #4d4f46;
-  --muted: #686a60;
-  --faint: #80827a;
-  --muted-text: #5c5e55;
-  --accent: #f54e00;
-  --accent-soft: #fde4d8;
-  --accent-text: #151515;
-  --accent-hover: #f9bd2b;
-  --on-attn: #151515;
-  --working: #bd3e00;
-  --working-text: var(--working);
-  --unread: #1d4aff;
-  --unread-text: var(--unread);
-  --attn: #b87800;
-  --attn-text: #805600;
-  --add: #17722f;
-  --del: #c41e2a;
-  --warn: #805600;
-  --sev-blocker: #bd3e00;
-  --sev-should: #a88400;
-  --sev-should-text: #7a5f00;
-  --storage-1: #1d4aff; --storage-2: #bd3e00; --storage-3: #17722f; --storage-4: #7a3fa8; --storage-5: #0f7a80; --storage-6: #b02a6c; --storage-7: #7a6600;
-  --info-bg: #e7e8e1;
-  --error-bg: #fbe6e2;
-  --auth-bg: #fbefc9;
-  --code-bg: #e6e7df;
-  --ph-ink: #151515;       /* every outline and hard shadow */
-  --ph-bar: #f9e08a;       /* a window's title-bar strip */
-  --ph-dot: #bcbdb0;       /* the dots on the desktop */
-  --ph-hit: #f9bd2b;       /* a hover or a selection: PostHog's yellow */
-  --ph-bar-h: 26px;
-  --ph-title:              /* the strip: three outlined squares on the left, then the bar's colour */
-    linear-gradient(var(--accent), var(--accent)) 10px 50% / 8px 8px no-repeat,
-    linear-gradient(var(--ph-hit), var(--ph-hit)) 26px 50% / 8px 8px no-repeat,
-    linear-gradient(var(--sidebar), var(--sidebar)) 42px 50% / 8px 8px no-repeat,
-    linear-gradient(var(--ph-ink), var(--ph-ink)) 8px 50% / 12px 12px no-repeat,
-    linear-gradient(var(--ph-ink), var(--ph-ink)) 24px 50% / 12px 12px no-repeat,
-    linear-gradient(var(--ph-ink), var(--ph-ink)) 40px 50% / 12px 12px no-repeat,
-    var(--ph-bar);
-  --ph-drop: 4px 4px 0 var(--ph-ink);
-  --ph-drop-s: 2px 2px 0 var(--ph-ink);
-  --shadow: 0 0 0 2px var(--ph-ink), 4px 4px 0 2px var(--ph-ink);
-  --card-shadow: 0 0 0 2px var(--ph-ink), 4px 4px 0 2px var(--ph-ink);
-  --pane-edge: 0 0 0 2px var(--ph-ink), 4px 4px 0 2px var(--ph-ink);
-  --thumb-lift: 0 0 0 1.5px var(--ph-ink);
-  --thumb-shadow: 0 0 0 1.5px var(--ph-ink);
-  --badge-shadow: 2px 2px 0 var(--ph-ink);
-  --lift-shadow: 0 0 0 2px var(--ph-ink), 4px 4px 0 2px var(--ph-ink);
-  --hud-shadow: 0 0 0 0 transparent;
-  --panel-shadow: inset -2px 0 0 var(--ph-ink), 4px 0 0 var(--ph-ink);
-  --panel-shadow-gone: inset -2px 0 0 transparent, 4px 0 0 transparent;   /* the same with nothing showing: what a closing pane's edge fades to */
-  --panel-shadow-pinned: inset -2px 0 0 var(--ph-ink);   /* the pinned sidebar's edge, which a pane closing from pinned keeps */
-  --md-link: #1d4aff;
-  --md-link-line: #1d4aff;
-  --md-quote-bar: #f54e00;
-  --md-quote-bar-width: 4px;
-  --md-marker: #f54e00;
-  --md-code-border: 1px solid var(--ph-ink);
-  --md-pre-line: var(--ph-ink);
-  --md-pre-head-bg: var(--ph-bar);
-  --md-pre-head-text: var(--text);
-  --gutter: 14px;
-  --radius: 3px;
-  --radius-inner: 2px;
-  --radius-chip: 2px;
-  --radius-float: 4px;
-  --radius-bubble: 4px;
-  --reply-font: inherit;
-  --radius-md: 3px;
-  --radius-card: 4px;
-  --radius-hud: 4px;
-  --radius-pill: 3px;
-  color-scheme: light;
-}
-/* PostHog's buttons: the primary is orange with a near-black outline and turns yellow under the pointer. */
-:root[data-theme="posthog"] button.primary { border-color: var(--text); }
-:root[data-theme="posthog"] button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--text); filter: none; }
-/* The accent is orange, so a red confirm button takes the white card's colour for its text, not the near-black accent text. */
-:root[data-theme="posthog"] .confirm-actions button.danger { color: var(--sidebar); }
-:root[data-theme="posthog"] button:focus-visible,:root[data-theme="posthog"] [tabindex]:focus-visible { outline: 2px solid var(--unread); outline-offset: 1px; }
-
-/* ── PostHog's desktop ───────────────────────────────────────────────────────────────────────────────────────────────
-   Everything below is under [data-theme="posthog"]. Outlines are --ph-ink, shadows are hard offsets with no blur, and the
-   windows (the chat, the side panel, dialogs, permission cards) wear a title-bar strip with three square window controls:
-   a ::before, decorative, with no text. The tokens above (--shadow, --card-shadow, --line-strong, the radii) already
-   restyle every card and menu that uses them; these rules add what tokens can't. */
-/* The desktop: dots on the cream, the windows sitting on it with room for their shadows. */
-:root[data-theme="posthog"] body { background-image: radial-gradient(circle, var(--ph-dot) 1.3px, transparent 1.7px); background-size: 16px 16px; }
-:root[data-theme="posthog"] ::selection { background: var(--ph-hit); color: var(--ph-ink); }
-:root[data-theme="posthog"] .split { padding-left: 10px; }
-:root[data-theme="posthog"] .split-left { padding-bottom: 14px; }
-:root[data-theme="posthog"] .split-left.fill { padding-right: 10px; }
-:root[data-theme="posthog"] .review { margin: 0 10px 14px 0; }
-:root[data-theme="posthog"] .canvas { margin: 0 10px 14px 10px; }
-:root[data-theme="posthog"] .split-left .canvas { margin: 0; }
-:root[data-theme="posthog"] .banner { margin: 0 10px 14px 10px; border: 2px solid var(--ph-ink); box-shadow: var(--ph-drop-s); }
-/* A window's title bar: a strip in the cream-yellow with its bottom outline and three small square controls. */
-:root[data-theme="posthog"] .chat-pane::before, :root[data-theme="posthog"] .review::before, :root[data-theme="posthog"] .permission::before { content: ""; flex: none; height: var(--ph-bar-h); border-bottom: 2px solid var(--ph-ink); background: var(--ph-title); }
-/* Over a dialog's top, on top of its own padding so what is below keeps its place. */
-:root[data-theme="posthog"] .mode-guide, :root[data-theme="posthog"] .palette, :root[data-theme="posthog"] .shortcuts, :root[data-theme="posthog"] .whats-new, :root[data-theme="posthog"] .arch-big { padding-top: var(--ph-bar-h); }
-:root[data-theme="posthog"] .mode-guide::before, :root[data-theme="posthog"] .palette::before, :root[data-theme="posthog"] .shortcuts::before, :root[data-theme="posthog"] .whats-new::before, :root[data-theme="posthog"] .arch-big::before { content: ""; position: absolute; left: 0; right: 0; top: 0; z-index: 1; height: var(--ph-bar-h); border-bottom: 2px solid var(--ph-ink); background: var(--ph-title); }
-:root[data-theme="posthog"] .palette-body { max-height: calc(min(460px, 100vh - 96px) - var(--ph-bar-h)); }
-:root[data-theme="posthog"] .shortcuts-body, :root[data-theme="posthog"] .whats-new-body { max-height: calc(min(560px, 100vh - 96px) - var(--ph-bar-h)); }
-:root[data-theme="posthog"] .confirm-dialog::before, :root[data-theme="posthog"] .revert-body::before, :root[data-theme="posthog"] .updating-body::before { content: ""; align-self: stretch; flex: none; display: block; height: var(--ph-bar-h); border-bottom: 2px solid var(--ph-ink); background: var(--ph-title); }
-:root[data-theme="posthog"] .confirm-dialog::before { margin: -16px -18px 14px; }
-:root[data-theme="posthog"] .revert-body::before { margin: -20px -22px 0; }
-:root[data-theme="posthog"] .updating-body::before { margin: -28px -28px 10px; }
-/* A permission card is a small dialog: the strip is its first row, pulled out to the card's edges. */
-:root[data-theme="posthog"] .permission { border: 2px solid var(--ph-ink); box-shadow: var(--ph-drop); }
-:root[data-theme="posthog"] .permission::before { margin: -10px -12px 0; }
-
-/* The top bar is a menu bar: white with a bottom outline, its items inverted under the pointer. */
-:root[data-theme="posthog"] .topbar { background: var(--sidebar); border-bottom: 2px solid var(--ph-ink); }
-:root[data-theme="posthog"] .toolbar-group { gap: 4px; padding: 0; border: none; background: none; }
-:root[data-theme="posthog"] .toolbar-group button.icon, :root[data-theme="posthog"] .viewer-scheme { border-radius: var(--radius-inner); }
-:root[data-theme="posthog"] .toolbar-group button.icon:hover:not(:disabled), :root[data-theme="posthog"] .toolbar-group button.icon.pressed, :root[data-theme="posthog"] .viewer-scheme:hover:not(:disabled), :root[data-theme="posthog"] .viewer-scheme.pressed, :root[data-theme="posthog"] .topbar button.sidebar-toggle:hover:not(:disabled) { background: var(--ph-ink); color: var(--bg); }
-:root[data-theme="posthog"] .viewer-scheme:hover:not(:disabled) .viewer-branch, :root[data-theme="posthog"] .viewer-scheme.pressed .viewer-branch, :root[data-theme="posthog"] .viewer-scheme:hover:not(:disabled) svg, :root[data-theme="posthog"] .viewer-scheme.pressed svg { color: var(--bg); }
-:root[data-theme="posthog"] .viewer { border: 2px solid var(--ph-ink); border-radius: var(--radius); background: var(--field); box-shadow: inset 2px 2px 0 var(--line); }
-:root[data-theme="posthog"] .viewer-crumb { border-color: var(--ph-ink); }
-
-/* Buttons: an outline and a hard shadow, yellow under the pointer, pressed flat. The orange primary is the loudest. */
-:root[data-theme="posthog"] button:not([class]), :root[data-theme="posthog"] button.primary, :root[data-theme="posthog"] .permission-actions button, :root[data-theme="posthog"] .always-group button, :root[data-theme="posthog"] .confirm-actions button, :root[data-theme="posthog"] .canvas-problem button, :root[data-theme="posthog"] .node-banner button, :root[data-theme="posthog"] .ctx-actions button, :root[data-theme="posthog"] .ctx-confirm button, :root[data-theme="posthog"] .merge-card.quiet button, :root[data-theme="posthog"] .merge-actions button, :root[data-theme="posthog"] .merge-tests-buttons button:not(.merge-link), :root[data-theme="posthog"] .sb-confirm-actions button, :root[data-theme="posthog"] .run-actions button:not(.icon), :root[data-theme="posthog"] .canvas-note button, :root[data-theme="posthog"] button.background-task-stop, :root[data-theme="posthog"] button.step-update, :root[data-theme="posthog"] .handoff-export .summary-export-button, :root[data-theme="posthog"] .inbox-actions button, :root[data-theme="posthog"] .pill, :root[data-theme="posthog"] .sb-new-button, :root[data-theme="posthog"] .scope-button, :root[data-theme="posthog"] .history-filter, :root[data-theme="posthog"] .meta-item.mode-chip, :root[data-theme="posthog"] .flavour-badge, :root[data-theme="posthog"] .node-chip, :root[data-theme="posthog"] .claude-check.warn button { border: 2px solid var(--ph-ink); border-radius: var(--radius); box-shadow: var(--ph-drop-s); }
-:root[data-theme="posthog"] button:not([class]):hover:not(:disabled), :root[data-theme="posthog"] button.primary:hover:not(:disabled), :root[data-theme="posthog"] .permission-actions button:hover:not(:disabled), :root[data-theme="posthog"] .always-group button:hover:not(:disabled), :root[data-theme="posthog"] .confirm-actions button:hover:not(:disabled), :root[data-theme="posthog"] .canvas-problem button:hover:not(:disabled), :root[data-theme="posthog"] .node-banner button:hover:not(:disabled), :root[data-theme="posthog"] .ctx-actions button:hover:not(:disabled), :root[data-theme="posthog"] .ctx-confirm button:hover:not(:disabled), :root[data-theme="posthog"] .merge-card.quiet button:hover:not(:disabled), :root[data-theme="posthog"] .merge-actions button:hover:not(:disabled), :root[data-theme="posthog"] .merge-tests-buttons button:not(.merge-link):hover:not(:disabled), :root[data-theme="posthog"] .sb-confirm-actions button:hover:not(:disabled), :root[data-theme="posthog"] .run-actions button:not(.icon):hover:not(:disabled), :root[data-theme="posthog"] .canvas-note button:hover:not(:disabled), :root[data-theme="posthog"] button.background-task-stop:hover:not(:disabled), :root[data-theme="posthog"] button.step-update:hover:not(:disabled), :root[data-theme="posthog"] .handoff-export .summary-export-button:hover:not(:disabled), :root[data-theme="posthog"] .inbox-actions button:hover:not(:disabled), :root[data-theme="posthog"] .sb-new-button:hover:not(:disabled), :root[data-theme="posthog"] .scope-button:hover:not(:disabled), :root[data-theme="posthog"] .history-filter:hover:not(:disabled), :root[data-theme="posthog"] .meta-item.mode-chip:hover:not(:disabled), :root[data-theme="posthog"] .flavour-badge:hover:not(:disabled), :root[data-theme="posthog"] .node-chip:hover:not(:disabled), :root[data-theme="posthog"] .claude-check.warn button:hover:not(:disabled) { background: var(--ph-hit); color: var(--ph-ink); }
-:root[data-theme="posthog"] .pill:hover:not(:disabled) { background: var(--ph-hit); color: var(--ph-ink); }
-:root[data-theme="posthog"] button:not([class]):active:not(:disabled), :root[data-theme="posthog"] button.primary:active:not(:disabled), :root[data-theme="posthog"] .permission-actions button:active:not(:disabled), :root[data-theme="posthog"] .always-group button:active:not(:disabled), :root[data-theme="posthog"] .confirm-actions button:active:not(:disabled), :root[data-theme="posthog"] .canvas-problem button:active:not(:disabled), :root[data-theme="posthog"] .node-banner button:active:not(:disabled), :root[data-theme="posthog"] .ctx-actions button:active:not(:disabled), :root[data-theme="posthog"] .ctx-confirm button:active:not(:disabled), :root[data-theme="posthog"] .merge-card.quiet button:active:not(:disabled), :root[data-theme="posthog"] .merge-actions button:active:not(:disabled), :root[data-theme="posthog"] .merge-tests-buttons button:not(.merge-link):active:not(:disabled), :root[data-theme="posthog"] .sb-confirm-actions button:active:not(:disabled), :root[data-theme="posthog"] .run-actions button:not(.icon):active:not(:disabled), :root[data-theme="posthog"] .canvas-note button:active:not(:disabled), :root[data-theme="posthog"] button.background-task-stop:active:not(:disabled), :root[data-theme="posthog"] button.step-update:active:not(:disabled), :root[data-theme="posthog"] .handoff-export .summary-export-button:active:not(:disabled), :root[data-theme="posthog"] .inbox-actions button:active:not(:disabled), :root[data-theme="posthog"] .pill:active:not(:disabled), :root[data-theme="posthog"] .sb-new-button:active:not(:disabled), :root[data-theme="posthog"] .scope-button:active:not(:disabled), :root[data-theme="posthog"] .history-filter:active:not(:disabled), :root[data-theme="posthog"] .meta-item.mode-chip:active:not(:disabled), :root[data-theme="posthog"] .flavour-badge:active:not(:disabled), :root[data-theme="posthog"] .node-chip:active:not(:disabled), :root[data-theme="posthog"] .claude-check.warn button:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: none; }
-:root[data-theme="posthog"] button.primary { background: var(--accent); color: var(--accent-text); font-weight: 600; }
-:root[data-theme="posthog"] .confirm-actions button.danger { background: var(--del); border-color: var(--ph-ink); }
-:root[data-theme="posthog"] .scope-button.pressed, :root[data-theme="posthog"] .sb-new-button[aria-expanded="true"] { background: var(--ph-hit); }
-:root[data-theme="posthog"] .pill svg, :root[data-theme="posthog"] .pill .chev { color: var(--ph-ink); }
-
-/* Tabs and segments: outlined tracks, the chosen one filled yellow (--seg-thumb). */
-:root[data-theme="posthog"] .pane-tabs-track, :root[data-theme="posthog"] .scope-track { border: 2px solid var(--ph-ink); border-radius: var(--radius); background: var(--field); }
-:root[data-theme="posthog"] .pane-tabs-track button, :root[data-theme="posthog"] .scope-track button, :root[data-theme="posthog"] .plan-toggle { border-radius: var(--radius-inner); color: var(--text-2); }
-:root[data-theme="posthog"] .pane-tabs-track button.active, :root[data-theme="posthog"] .scope-track button.active, :root[data-theme="posthog"] .plan-toggle.active { color: var(--ph-ink); font-weight: 600; }
-:root[data-theme="posthog"] .pane-tabs-track button:hover:not(.active), :root[data-theme="posthog"] .scope-track button:hover:not(.active) { background: var(--ph-ink); color: var(--bg); }
-:root[data-theme="posthog"] .pane-tabs { border-bottom: 2px solid var(--ph-ink); background: var(--bg-subtle); }
-
-/* The chat: your messages as sticky notes, code in outlined blocks with a title strip, steps as dashed rows. */
-:root[data-theme="posthog"] .turn-head .msg.user { border-top: 2px solid var(--ph-ink); border-bottom: 2px solid var(--ph-ink); }
-:root[data-theme="posthog"] .chat > .turn-section:first-child .turn-head .msg.user { border-top-color: transparent; }
-:root[data-theme="posthog"] .msg.user { border: 2px solid var(--ph-ink); box-shadow: var(--ph-drop-s); }
-:root[data-theme="posthog"] .turn-head .msg.user { box-shadow: none; }
-:root[data-theme="posthog"] .turn-head::after { display: none; }
-:root[data-theme="posthog"] .code-block { border: 2px solid var(--ph-ink); box-shadow: var(--ph-drop-s); }
-:root[data-theme="posthog"] .code-block-head { border-bottom: 2px solid var(--ph-ink); }
-:root[data-theme="posthog"] .msg.assistant pre, :root[data-theme="posthog"] .edit-hunks pre, :root[data-theme="posthog"] .step-output, :root[data-theme="posthog"] .permission-detail { border: 1px solid var(--ph-ink); }
-:root[data-theme="posthog"] .activity-line, :root[data-theme="posthog"] .step-line { border: 1px dashed var(--muted); padding: 1px 5px; }
-:root[data-theme="posthog"] .edit-line { border: 1px dashed var(--ph-ink); }
-:root[data-theme="posthog"] .activity-line:hover:not(:disabled), :root[data-theme="posthog"] .step-line:hover:not(:disabled), :root[data-theme="posthog"] .edit-line:hover:not(:disabled) { border-style: solid; border-color: var(--ph-ink); background: var(--ph-hit); color: var(--ph-ink); }
-:root[data-theme="posthog"] .steps, :root[data-theme="posthog"] .file-changes, :root[data-theme="posthog"] .step-children, :root[data-theme="posthog"] .plan-card.done .plan-body { border-left: 2px dashed var(--ph-ink); }
-:root[data-theme="posthog"] .md-table { border: 2px solid var(--ph-ink); }
-:root[data-theme="posthog"] .callout { border: 2px solid var(--ph-ink); border-left-width: 6px; border-radius: var(--radius-inner); }
-:root[data-theme="posthog"] .steps-intro-flavour { border: 2px solid var(--ph-ink); box-shadow: var(--ph-drop-s); }
-:root[data-theme="posthog"] .steps-intro-flavour:hover:not(:disabled), :root[data-theme="posthog"] .steps-intro-flavour.picked { background: var(--ph-hit); border-color: var(--ph-ink); box-shadow: var(--ph-drop-s); }
-:root[data-theme="posthog"] .steps-intro-flavour:active { transform: translate(2px, 2px); box-shadow: none; }
-:root[data-theme="posthog"] .plan-card, :root[data-theme="posthog"] .always-menu, :root[data-theme="posthog"] .steps-intro { border: 2px solid var(--ph-ink); box-shadow: var(--ph-drop-s); }
-:root[data-theme="posthog"] .composer-box { border: 2px solid var(--ph-ink); box-shadow: var(--ph-drop-s); background: var(--field); }
-:root[data-theme="posthog"] .composer-box:focus-within { border-color: var(--unread); box-shadow: var(--ph-drop-s); }
-/* The "!" terminal box keeps its near-black screen: the field above would otherwise win on specificity and put the pale green text on white. */
-:root[data-theme="posthog"] .composer-box.terminal { background: var(--term-bg); }
-:root[data-theme="posthog"] .composer-box.working::before { display: none; }
-:root[data-theme="posthog"] .composer-box textarea, :root[data-theme="posthog"] .node-composer textarea { box-shadow: none; }
-:root[data-theme="posthog"] .jump-latest { border: 2px solid var(--ph-ink); background: var(--ph-hit); color: var(--ph-ink); box-shadow: var(--ph-drop-s); -webkit-backdrop-filter: none; backdrop-filter: none; }
-
-/* Floating windows: menus, popovers, toasts and the like take their outline and hard shadow from --shadow; the toast also drops its glow. */
-:root[data-theme="posthog"] .menu, :root[data-theme="posthog"] .palette, :root[data-theme="posthog"] .shortcuts, :root[data-theme="posthog"] .whats-new, :root[data-theme="posthog"] .mode-guide, :root[data-theme="posthog"] .confirm-dialog, :root[data-theme="posthog"] .new-agent, :root[data-theme="posthog"] .canvas-menu, :root[data-theme="posthog"] .usage-pop, :root[data-theme="posthog"] .canvas-note, :root[data-theme="posthog"] .canvas-problem, :root[data-theme="posthog"] .canvas-team-list, :root[data-theme="posthog"] .pz-tools, :root[data-theme="posthog"] .aside, :root[data-theme="posthog"] .updating-body, :root[data-theme="posthog"] .revert-body { border-color: var(--ph-ink); }
-:root[data-theme="posthog"] .hud { border: 2px solid var(--ph-ink); border-left: 8px solid var(--hud-accent); box-shadow: var(--shadow) !important; -webkit-backdrop-filter: none; backdrop-filter: none; }
-:root[data-theme="posthog"] .hud-icon { border: 2px solid var(--ph-ink); border-radius: var(--radius); background: var(--field); color: var(--ph-ink); }
-:root[data-theme="posthog"] .hud-timer { height: 3px; background: var(--ph-ink); }
-:root[data-theme="posthog"] dialog::backdrop, :root[data-theme="posthog"] .palette::backdrop, :root[data-theme="posthog"] .mode-guide::backdrop, :root[data-theme="posthog"] .shortcuts::backdrop, :root[data-theme="posthog"] .whats-new::backdrop, :root[data-theme="posthog"] .arch-big::backdrop { background: var(--overlay); -webkit-backdrop-filter: none; backdrop-filter: none; }
-:root[data-theme="posthog"] .menu-row:hover:not(:disabled), :root[data-theme="posthog"] .palette-row.current, :root[data-theme="posthog"] .inbox-row:hover, :root[data-theme="posthog"] .mode-guide-tab:hover:not(.active) { background: var(--ph-hit); color: var(--ph-ink); }
-:root[data-theme="posthog"] .menu-row:hover:not(:disabled) *, :root[data-theme="posthog"] .palette-row.current *, :root[data-theme="posthog"] .inbox-row:hover *, :root[data-theme="posthog"] .mode-guide-tab:hover:not(.active) *, :root[data-theme="posthog"] .activity-line:hover:not(:disabled) *, :root[data-theme="posthog"] .step-line:hover:not(:disabled) *, :root[data-theme="posthog"] .edit-line:hover:not(:disabled) *, :root[data-theme="posthog"] .steps-intro-flavour:hover *, :root[data-theme="posthog"] .steps-intro-flavour.picked * { color: var(--ph-ink); }
-:root[data-theme="posthog"] .mode-guide-tab.active { background: var(--ph-ink); color: var(--bg); }
-:root[data-theme="posthog"] .mode-guide-tab.active:hover:not(:disabled) { background: var(--ph-ink); color: var(--bg); }
-:root[data-theme="posthog"] .mode-guide-nav { border-right: 2px solid var(--ph-ink); }
-
-/* Badges, chips and marks are stickers: an outline and a small hard shadow. */
-:root[data-theme="posthog"] .settings-row { border: 2px solid var(--ph-ink); box-shadow: var(--ph-drop-s); }
-:root[data-theme="posthog"] .tag, :root[data-theme="posthog"] .skill-kind, :root[data-theme="posthog"] .palette-shortcut, :root[data-theme="posthog"] .shortcuts-key, :root[data-theme="posthog"] .switch-state { border: 1px solid var(--ph-ink); border-radius: var(--radius-inner); box-shadow: 1px 1px 0 var(--ph-ink); }
-:root[data-theme="posthog"] .sidebar-toggle-badge, :root[data-theme="posthog"] .inbox-badge { border: 2px solid var(--ph-ink); border-radius: var(--radius-inner); box-shadow: var(--ph-drop-s); line-height: 11px; }
-:root[data-theme="posthog"] .sb-mark.waiting, :root[data-theme="posthog"] .sb-mark.unread, :root[data-theme="posthog"] .sb-team { outline: 1.5px solid var(--ph-ink); }
-
-/* Controls: square-ish checkboxes and radios with an outline; inputs look pressed in; scrollbars are chunky. */
-:root[data-theme="posthog"] input[type="checkbox"], :root[data-theme="posthog"] input[type="radio"] { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 15px; height: 15px; margin: 0 2px; border: 2px solid var(--ph-ink); border-radius: var(--radius-inner); background: var(--field); vertical-align: -3px; }
-:root[data-theme="posthog"] input[type="radio"] { border-radius: 50%; }
-:root[data-theme="posthog"] input[type="checkbox"]:checked, :root[data-theme="posthog"] input[type="radio"]:checked { background: var(--accent); }
-:root[data-theme="posthog"] input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 3px; top: -1px; width: 4px; height: 8px; border: solid var(--ph-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-:root[data-theme="posthog"] input[type="radio"]:checked::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--ph-ink); }
-:root[data-theme="posthog"] input[type="checkbox"]:focus-visible, :root[data-theme="posthog"] input[type="radio"]:focus-visible { outline: 2px solid var(--unread); outline-offset: 1px; }
-:root[data-theme="posthog"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]), :root[data-theme="posthog"] textarea, :root[data-theme="posthog"] select { border-color: var(--ph-ink); border-radius: var(--radius-inner); box-shadow: inset 2px 2px 0 var(--line); }
-:root[data-theme="posthog"] ::-webkit-scrollbar { width: 14px; height: 14px; background: var(--bg-subtle); }
-:root[data-theme="posthog"] ::-webkit-scrollbar-track { background: var(--bg-subtle); border-left: 2px solid var(--ph-ink); }
-:root[data-theme="posthog"] ::-webkit-scrollbar-thumb { background: var(--field); border: 2px solid var(--ph-ink); border-radius: var(--radius-inner); }
-:root[data-theme="posthog"] ::-webkit-scrollbar-thumb:hover { background: var(--ph-hit); }
-:root[data-theme="posthog"] ::-webkit-scrollbar:horizontal { height: 12px; }
-:root[data-theme="posthog"] ::-webkit-scrollbar-track:horizontal { border-left: none; border-top: 2px solid var(--ph-ink); }
-:root[data-theme="posthog"] .chat, :root[data-theme="posthog"] .slash-list, :root[data-theme="posthog"] .palette-list { overflow-x: hidden; }
-:root[data-theme="posthog"] ::-webkit-scrollbar-corner { background: var(--bg-subtle); }
-:root[data-theme="posthog"] .sb-list::-webkit-scrollbar { width: 4px; background: none; }
-:root[data-theme="posthog"] .sb-list::-webkit-scrollbar-track { background: none; border: none; }
-:root[data-theme="posthog"] .sb-list::-webkit-scrollbar-thumb { border: none; border-radius: 2px; background: var(--ph-ink); }
-
-/* The sidebar: a dock on the desktop, ruled off with an outline on its right. Its squares keep their places; the open one is outlined. */
-:root[data-theme="posthog"] .sb-panel { background: transparent; border-radius: 0; }
-:root[data-theme="posthog"] .sb-panel.expanded, :root[data-theme="posthog"] .sb-panel.closing { background: var(--bg); }
-/* Its collapsed bar has no background, so the border goes with it the moment the pane is the bar, not as a fade around nothing. */
-:root[data-theme="posthog"] .sb-panel:not(.expanded):not(.closing) { transition: width var(--sb-close); }
-:root[data-theme="posthog"] .sidebar.pinned .sb-panel { background: var(--bg); }
-:root[data-theme="posthog"] .sidebar.pinned .sb-panel { box-shadow: inset -2px 0 0 var(--ph-ink); }
-:root[data-theme="posthog"] .sb-chip { outline: 1px solid var(--ph-ink); }
-:root[data-theme="posthog"] .sb-chip.current { outline: 2px solid var(--ph-ink); box-shadow: var(--ph-drop-s); }
-:root[data-theme="posthog"] .sb-chip.current::before { background: var(--ph-ink); }
-:root[data-theme="posthog"] .sb-new-button { height: var(--pill-m); }
-:root[data-theme="posthog"] .sb-section.lifted { background: var(--bg); }
-
-/* The team canvas: its agents are windows too, their heads title bars. */
-:root[data-theme="posthog"] .canvas { background-image: radial-gradient(circle, var(--ph-dot) 1.3px, transparent 1.7px); background-color: var(--bg); }
-:root[data-theme="posthog"] .node-head { background: var(--ph-bar); border-bottom: 2px solid var(--ph-ink); }
-:root[data-theme="posthog"] .canvas-node.folded .node-head { border-bottom: none; }
-:root[data-theme="posthog"] .canvas-node.focused .node-head { background: var(--ph-hit); }
-
-/* Motion: the press-down is the only movement, and it is instant; with reduced motion the button keeps its place and only loses its shadow. */
-@media (prefers-reduced-motion: reduce) { :root[data-theme="posthog"] button:not([class]):active:not(:disabled), :root[data-theme="posthog"] button.primary:active:not(:disabled), :root[data-theme="posthog"] .permission-actions button:active:not(:disabled), :root[data-theme="posthog"] .always-group button:active:not(:disabled), :root[data-theme="posthog"] .confirm-actions button:active:not(:disabled), :root[data-theme="posthog"] .canvas-problem button:active:not(:disabled), :root[data-theme="posthog"] .node-banner button:active:not(:disabled), :root[data-theme="posthog"] .ctx-actions button:active:not(:disabled), :root[data-theme="posthog"] .ctx-confirm button:active:not(:disabled), :root[data-theme="posthog"] .merge-card.quiet button:active:not(:disabled), :root[data-theme="posthog"] .merge-actions button:active:not(:disabled), :root[data-theme="posthog"] .merge-tests-buttons button:not(.merge-link):active:not(:disabled), :root[data-theme="posthog"] .sb-confirm-actions button:active:not(:disabled), :root[data-theme="posthog"] .run-actions button:not(.icon):active:not(:disabled), :root[data-theme="posthog"] .canvas-note button:active:not(:disabled), :root[data-theme="posthog"] button.background-task-stop:active:not(:disabled), :root[data-theme="posthog"] button.step-update:active:not(:disabled), :root[data-theme="posthog"] .handoff-export .summary-export-button:active:not(:disabled), :root[data-theme="posthog"] .inbox-actions button:active:not(:disabled), :root[data-theme="posthog"] .pill:active:not(:disabled), :root[data-theme="posthog"] .sb-new-button:active:not(:disabled), :root[data-theme="posthog"] .scope-button:active:not(:disabled), :root[data-theme="posthog"] .history-filter:active:not(:disabled), :root[data-theme="posthog"] .meta-item.mode-chip:active:not(:disabled), :root[data-theme="posthog"] .flavour-badge:active:not(:disabled), :root[data-theme="posthog"] .node-chip:active:not(:disabled), :root[data-theme="posthog"] .claude-check.warn button:active:not(:disabled), :root[data-theme="posthog"] .steps-intro-flavour:active { transform: none; } }
 
 /* Base */
 * { box-sizing: border-box; }
-/* Scrollbars are thin and quiet everywhere: no track, and a faint thumb that firms up while the pointer is over what scrolls
-   (posthog draws its own chunky ones). The standard properties are Chrome's and Firefox's; WebKit, the app's own webview,
+/* Scrollbars are thin and quiet everywhere: no track, and a faint thumb that firms up while the pointer is over what scrolls.
+   The standard properties are Chrome's and Firefox's; WebKit, the app's own webview,
    reads the pseudo-elements. */
-:where(:root:not([data-theme="posthog"])) * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
-:where(:root:not([data-theme="posthog"])) *:hover { scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
-:where(:root:not([data-theme="posthog"])) ::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
-:where(:root:not([data-theme="posthog"])) ::-webkit-scrollbar-track, :where(:root:not([data-theme="posthog"])) ::-webkit-scrollbar-corner { background: transparent; }
-:where(:root:not([data-theme="posthog"])) ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: var(--radius-pill); background: transparent; background-clip: padding-box; }
-:where(:root:not([data-theme="posthog"])) :hover::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--muted) 45%, transparent); }
-:where(:root:not([data-theme="posthog"])) ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--muted) 70%, transparent); }
+* { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+*:hover { scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: var(--radius-pill); background: transparent; background-clip: padding-box; }
+:hover::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--muted) 45%, transparent); }
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--muted) 70%, transparent); }
 /* Monaco sizes its completion list in content-box terms; under the reset above the last row is cut off. */
 .monaco-editor .suggest-widget, .monaco-editor .suggest-widget *, .monaco-editor .suggest-details, .monaco-editor .suggest-details * { box-sizing: content-box; }
 /* The app fills the window and scrolls inside its panes; the page around it never scrolls. */
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--bg); color: var(--text); font: calc(13px * var(--font-scale))/1.5 var(--ui); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
-button { font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line-strong); border-radius: var(--radius-inner); padding: 3px 10px; cursor: default; }
+button { font: inherit; color: inherit; background: var(--fill-tertiary); border: 1px solid transparent; border-radius: var(--radius-pill); padding: 3px 12px; cursor: default; }
 button:hover:not(:disabled) { background: var(--bg-hover); }
 /* A control answers the pointer over a moment, never in one frame. A rule of its own may still set its own transition. */
 button { transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out), opacity var(--dur-1) var(--ease-out), filter var(--dur-1) var(--ease-out); }
@@ -1183,9 +283,10 @@ button { transition: background-color var(--dur-1) var(--ease-out), border-color
 button:disabled { opacity: 0.45; }
 button:focus-visible, [tabindex]:focus-visible { outline: 1.5px solid var(--muted); outline-offset: 1px; }
 /* On the toolbar's glass and in the side panel's tabs (a strip that scrolls, and so clips): the accent, drawn inside. */
-.toolbar-group button:focus-visible, .pane-tabs-track button:focus-visible, .viewer button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 500; }
-button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+.toolbar-group button:focus-visible, .pane-tabs-track button:focus-visible, .viewer button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+button.primary { background: var(--accent); border-color: var(--accent-edge); color: var(--accent-text); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.06); }
+button:not([class]):hover:not(:disabled) { background: var(--fill-hover); }
 button.ghost { border-color: transparent; background: none; color: var(--text-2); padding: 2px 8px; }
 button.ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 button.icon { border: none; background: none; color: var(--muted); padding: 0; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-inner); font-size: calc(15px * var(--font-scale)); }
@@ -1314,7 +415,7 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 .chat > .earlier-bar + .turn-section { margin-top: 0; }
 .msg { font-size: calc(13.5px * var(--font-scale)); line-height: 1.6; }
 .msg.user { display: var(--user-display); gap: 1ch; background: var(--bg-user); border: var(--user-border); border-radius: var(--radius-inner); padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.user::before { content: var(--user-mark); flex: none; color: var(--accent); }
+.msg.user::before { content: var(--user-mark); flex: none; color: var(--accent-ink); }
 .msg.user > * { min-width: 0; }
 /* Under a message: what went with it that isn't words (a phone's photos). */
 .msg-note { margin: 2px 12px 0; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
@@ -1538,7 +639,7 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .agent-plan { margin: 0 6px -16px; padding-bottom: 20px; border: 1px solid var(--line); border-radius: var(--radius-float) var(--radius-float) 0 0; background: var(--sidebar); overflow: hidden; }
 .agent-plan-handle { display: flex; flex-direction: column; gap: 7px; width: 100%; border: 0; padding: 7px 12px 10px; background: transparent; color: var(--text); cursor: ns-resize; touch-action: none; user-select: none; }
 .agent-plan-handle:hover { background: var(--bg-hover); }
-.agent-plan-handle:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.agent-plan-handle:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -3px; }
 .agent-plan-grabber { align-self: center; width: 30px; height: 3px; border-radius: var(--radius-pill); background: var(--faint); }
 .agent-plan-summary { display: flex; align-items: center; gap: 10px; width: 100%; font-size: calc(12.5px * var(--font-scale)); }
 .agent-plan-count { flex: none; border-radius: var(--radius-md); padding: 2px 7px; background: var(--field); color: var(--muted-text); font-variant-numeric: tabular-nums; }
@@ -1548,7 +649,7 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .agent-plan-steps { height: 100%; margin: 0; padding: 4px 12px 12px; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
 .agent-plan-step { display: flex; align-items: baseline; gap: 9px; padding: 5px 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.5; overflow-wrap: anywhere; }
 .agent-plan-mark { flex: none; width: 14px; color: var(--muted); }
-.agent-plan-step.in_progress .agent-plan-mark { color: var(--accent); }
+.agent-plan-step.in_progress .agent-plan-mark { color: var(--working); }
 .agent-plan-step.completed { color: var(--muted-text); }
 .agent-plan-step.completed > span:last-child { text-decoration: line-through; }
 .agent-plan-step.completed .agent-plan-mark { color: var(--add); }
@@ -1574,7 +675,7 @@ button.slash-issue:hover:not(:disabled) { background: color-mix(in srgb, var(--w
 /* While Claude works, a soft highlight travels around the box's border (a rotating gradient masked to the edge). */
 @property --sweep { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 .composer-box.working { border-color: var(--line-strong); }
-.composer-box.dropping { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.composer-box.dropping { border-color: var(--accent-ink); box-shadow: 0 0 0 3px var(--accent-soft); }
 .composer-box.working::before {
   content: "";
   position: absolute;
@@ -2234,7 +1335,7 @@ button.network-row.current { background: var(--bg-active); color: var(--text); }
 .storage-disk .storage-size { width: 64px; text-align: right; line-height: 18px; }
 .storage-disk .storage-row.ticked { background: var(--bg-active); }
 .storage-claude { font-size: calc(11.5px * var(--font-scale)); line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
-.storage-claude-tag { display: inline-block; padding: 0 6px; margin-right: 2px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-size: calc(10.5px * var(--font-scale)); font-weight: 600; line-height: 16px; }
+.storage-claude-tag { display: inline-block; padding: 0 6px; margin-right: 2px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--lit-ink); font-size: calc(10.5px * var(--font-scale)); font-weight: 600; line-height: 16px; }
 .storage-blocked { border-top: 1px dashed var(--line); }
 .storage-blocked-toggle { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 14px 6px 16px; border: none; background: none; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); text-align: left; cursor: pointer; }
 .storage-blocked-toggle:hover { color: var(--text-2); background: var(--bg-hover); }
@@ -2279,7 +1380,7 @@ button.network-row.current { background: var(--bg-active); color: var(--text); }
 .todo-check { flex: none; width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1.5px solid var(--muted); background: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background 140ms ease, border-color 140ms ease; }
 .todo-check svg { width: 12px; height: 12px; fill: none; stroke: var(--accent-text); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 12; stroke-dashoffset: 12; transition: stroke-dashoffset 200ms ease 60ms; }
 .todo-check:hover { border-color: var(--text-2); }
-.todo-check[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.todo-check[aria-checked="true"] { background: var(--add); border-color: var(--add); }
 .todo-check[aria-checked="true"] svg { stroke-dashoffset: 0; }
 .todo.overdue .todo-check { border-color: var(--del); }
 .todo-check.placeholder { border-style: dashed; cursor: default; opacity: 0.6; }
@@ -2352,7 +1453,7 @@ button.dash-tab[aria-selected="true"]::after { content: ""; position: absolute; 
 .dash-bar-file { font: calc(11px * var(--font-scale)) var(--mono); color: var(--muted-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; min-width: 0; }
 .dash-pick { align-self: flex-start; min-width: 0; max-width: 100%; appearance: none; -webkit-appearance: none; margin: 0 0 0 -2px; padding: 0 20px 0 2px; border: none; border-radius: var(--radius-inner); background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 4px center; color: var(--text); font: 650 calc(16px * var(--font-scale)) var(--ui); letter-spacing: -0.01em; text-overflow: ellipsis; }
 .dash-pick:hover { background-color: var(--bg-hover); }
-.dash-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dash-pick:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
 .dash-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 16px 20px; display: flex; flex-direction: column; gap: 20px; user-select: text; }
 .dash-body > * { flex: none; }
 .dash-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--bg-subtle); font-size: calc(12.5px * var(--font-scale)); }
@@ -2380,13 +1481,13 @@ button.dash-tab[aria-selected="true"]::after { content: ""; position: absolute; 
 .dash-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .dash-label-row > label { padding: 0; font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--text-2); }
 .dash-field input[type="text"], .dash-field input[type="number"], .dash-field input[type="search"], .dash-field select { width: 100%; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--field); color: var(--text); font: inherit; }
-.dash-field input:focus-visible, .dash-field select:focus-visible, .dash-field input[type="search"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.dash-field input:focus-visible, .dash-field select:focus-visible, .dash-field input[type="search"]:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -1px; }
 .dash-toggle { flex-direction: row; align-items: center; gap: 10px; align-self: end; height: 32px; color: var(--text); }
 .dash-switch { appearance: none; flex: none; position: relative; width: 30px; height: 18px; margin: 0; border-radius: var(--radius-pill); background: var(--bg-active); border: 1px solid var(--line-strong); transition: background 0.12s; }
 .dash-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-2); transition: transform 0.12s, background 0.12s; }
-.dash-switch:checked { background: var(--accent); border-color: var(--accent); }
-.dash-switch:checked::after { transform: translateX(12px); background: var(--accent-text); }
-.dash-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dash-switch:checked { background: var(--add); border-color: var(--add); }
+.dash-switch:checked::after { transform: translateX(12px); background: var(--on-color); }
+.dash-switch:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .dash-switch:disabled { opacity: 0.55; }
 .dash-multi { gap: 6px; }
 .dash-legend { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; margin-bottom: 6px; font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--text-2); }
@@ -2401,8 +1502,8 @@ button.ghost.dash-refresh { height: 18px; padding: 0 5px; font-size: calc(12px *
 /* The real checkbox stays (keyboard, screen readers, clicks), laid over the chip and invisible; the chip shows its state. */
 .dash-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
 .dash-chip:hover { background: var(--bg-hover); }
-.dash-chip:has(input:checked) { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
-.dash-chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dash-chip:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--lit-ink); font-weight: 700; }
+.dash-chip:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
 .dash-chip:has(input:disabled) { opacity: 0.55; }
 .dash-chip.dash-stale { border-style: dashed; }
 .dash-chip.dash-stale em { font-style: normal; opacity: 0.85; }
@@ -2542,7 +1643,7 @@ button.steps-phase:not(:disabled):hover { color: var(--text); }
 .commit-history-row { display: flex; align-items: baseline; gap: 8px; width: 100%; min-width: 0; padding: 4px 8px; border: 0; border-radius: var(--radius-md); background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
 .commit-history-row:hover { background: var(--bg-hover); }
 .commit-history-row.current { background: var(--bg-active); }
-.commit-history-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.commit-history-row:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 /* A reply Claude started on its own (a background task ended): a quiet note where a prompt would be. */
 .auto-turn { display: flex; align-items: center; gap: 7px; margin: 6px 0 2px; font-size: calc(12px * var(--font-scale)); color: var(--muted); }
 .auto-turn::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -2966,9 +2067,7 @@ button.shell-more:hover { color: var(--term-text); }
 button.shell-ask-send { flex: none; height: 24px; padding: 0 12px; border: none; border-radius: var(--radius-pill); background: var(--term-bright); color: var(--term-bg); font: 600 calc(11.5px * var(--font-scale)) var(--mono); }
 button.shell-ask-send:hover { opacity: 0.85; }
 .shell-ask-hint { flex-basis: 100%; font-size: calc(10.5px * var(--font-scale)); color: var(--term-dim); }
-/* A CRT's look: faint scanlines and a darkened edge over the whole window. Still (nothing flickers or moves) and click-through. */
-body::after { content: var(--crt-on); position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; background: radial-gradient(ellipse at center, transparent 55%, var(--crt-vignette) 100%), repeating-linear-gradient(transparent 0 2px, var(--crt-scan) 2px 3px); }
-/* Small labels in a theme that sets them in capitals (Fallout): tabs, pills, project names, a code block's language. */
+/* Small labels follow --label-case: tabs, pills, project names, a code block's language. */
 .pane-tabs-track button, .pill, .sb-name, .sb-meta, .sb-branch, .sb-new-button { text-transform: var(--label-case); }
 @media (prefers-reduced-motion: reduce) { .shell-ask { animation: none; } }
 
@@ -2996,12 +2095,6 @@ body::after { content: var(--crt-on); position: fixed; inset: 0; z-index: 214748
 /* Theme picker: each theme's background with its panel, text and accent as three chips on it. */
 .theme-swatch { display: inline-flex; align-items: center; gap: 2px; width: 40px; height: 20px; padding: 0 4px; border: 1px solid; border-radius: var(--radius-chip); flex: none; }
 .theme-swatch i { width: 7px; height: 12px; border-radius: 1px; }
-.theme-editor { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 0 22px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); }
-.theme-editor legend { padding: 0 4px; font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
-.theme-colours { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 14px; }
-.theme-colour { display: flex; align-items: center; gap: 8px; font-size: calc(12.5px * var(--font-scale)); color: var(--text); }
-.theme-colour input[type="color"] { width: 32px; height: 22px; padding: 0; flex: none; border: 1px solid var(--line-strong); border-radius: var(--radius-chip); background: none; }
-.theme-warning { font-size: calc(12px * var(--font-scale)); color: var(--warn); }
 .settings-head { display: flex; align-items: flex-start; gap: 16px; }
 .settings-head > div { flex: 1; min-width: 0; }
 .settings-head > button { flex: none; margin-top: 4px; }
@@ -3425,7 +2518,7 @@ button.summary-main:hover:not(:disabled) { background: none; }
 .pulls-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .pulls-line { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .pulls-title { flex: 1; min-width: 0; color: var(--text); font-size: calc(14.5px * var(--font-scale)); font-weight: 600; line-height: 1.35; text-decoration: none; overflow-wrap: anywhere; }
-a.pulls-title:hover { color: var(--accent); }
+a.pulls-title:hover { color: var(--accent-ink); }
 .pulls-end { flex: none; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 8px; }
 .pulls-comments { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: calc(12.5px * var(--font-scale)); }
 .pulls-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; color: var(--text-2); font-size: calc(12.5px * var(--font-scale)); }
@@ -3445,7 +2538,7 @@ a.pulls-title:hover { color: var(--accent); }
 /* The whole row is what opens a stack: the toggle (kept for the keyboard) never draws a box of its own. */
 .pulls-stack:not(.open) { cursor: pointer; }
 .pulls-stack-toggle:hover:not(:disabled), .pulls-stack-toggle:active { background: none; }
-.pulls-stack-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-inner); }
+.pulls-stack-toggle:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; border-radius: var(--radius-inner); }
 /* A stack's ticket, then the ticket's own title from Linear. */
 .pulls-name { margin-left: 0.5em; }
 .pulls-count { flex: none; color: var(--text-2); font-size: calc(12.5px * var(--font-scale)); }
@@ -3891,7 +2984,7 @@ button.plan-meter svg { width: 10px; height: 10px; opacity: 0.6; }
 .confirm-body code { font: calc(12px * var(--font-scale)) var(--mono); padding: 0 4px; border-radius: var(--radius-chip); background: var(--code-bg); }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .confirm-actions button { height: var(--pill-m); padding: 0 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--field); color: var(--text); font-size: calc(12.5px * var(--font-scale)); }
-.confirm-actions button.danger { border-color: transparent; background: var(--del); color: var(--accent-text); font-weight: 600; }
+.confirm-actions button.danger { border: 1.5px solid var(--del); background: var(--del-soft); color: var(--del); font-weight: 700; }
 .confirm-actions button:disabled { opacity: 0.55; }
 .canvas-problem { position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 10px; max-width: min(560px, calc(100% - 32px)); padding: 8px 12px; border: 1px solid var(--del); border-radius: var(--radius-float); background: var(--field); box-shadow: var(--shadow); font-size: calc(12.5px * var(--font-scale)); line-height: 1.4; cursor: default; }
 .canvas-problem button { flex: none; height: var(--pill-s); padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: none; color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
@@ -4482,7 +3575,7 @@ textarea.setup-field { resize: vertical; min-height: 72px; }
 .memory-pressure.critical::before { background: var(--del); }
 .memory-legend-item { cursor: default; }
 .storage-swatch.free { border: 1px solid var(--line-strong); background: var(--bg-subtle); }
-.memory-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.memory-body:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .memory-list-head { padding: 6px 12px; font-size: calc(11.5px * var(--font-scale)); font-weight: 600; color: var(--muted-text); border-bottom: 1px solid var(--line); }
 .memory-row.lantern { background: color-mix(in srgb, var(--kind) 12%, transparent); box-shadow: inset 3px 0 0 var(--kind); }
 .memory-row .storage-line { align-items: center; }
@@ -4536,9 +3629,9 @@ html.menubar-window, html.menubar-window body, html.menubar-window #root { backg
 @keyframes mb-pulse { 50% { opacity: 0.4; } }
 @media (prefers-reduced-motion: reduce) { .mb-dot.running { animation: none; } .mb-meter-fill { transition: none; } }
 .mb-select { max-width: 170px; height: 24px; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); color: var(--text); font-size: calc(12px * var(--font-scale)); }
-.mb-select:focus { outline: none; border-color: var(--accent); }
+.mb-select:focus { outline: none; border-color: var(--accent-ink); }
 .mb-input { width: 100%; box-sizing: border-box; resize: none; padding: 7px 9px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); color: var(--text); font: inherit; font-size: calc(12.5px * var(--font-scale)); user-select: text; }
-.mb-input:focus { outline: none; border-color: var(--accent); }
+.mb-input:focus { outline: none; border-color: var(--accent-ink); }
 .mb-error { font-size: calc(11.5px * var(--font-scale)); color: var(--del); overflow-wrap: anywhere; }
 .mb-foot { display: flex; justify-content: center; padding-top: 8px; border-top: 1px solid var(--line); }
 .mb-link { padding: 2px 6px; border: none; border-radius: var(--radius); background: transparent; color: var(--text-2); font-size: calc(12px * var(--font-scale)); font-weight: 550; }
@@ -4563,18 +3656,18 @@ html.menubar-window, html.menubar-window body, html.menubar-window #root { backg
 .tl-day .tl-event:first-of-type::before { top: 12px; }
 .tl-day .tl-event:last-child::before { bottom: calc(100% - 12px); }
 .tl-dot { position: absolute; left: 8px; top: 9px; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--add); background: var(--sidebar); }
-.tl-event.working .tl-dot { border-color: var(--accent); }
+.tl-event.working .tl-dot { border-color: var(--working); }
 .tl-event.waiting .tl-dot { border-color: var(--attn); background: var(--attn); }
 .tl-event.failed .tl-dot { border-color: var(--del); }
 .tl-event.stopped .tl-dot { border-color: var(--muted-text); }
-.tl-event.unread .tl-dot { background: var(--accent); border-color: var(--accent); }
+.tl-event.unread .tl-dot { background: var(--unread); border-color: var(--unread); }
 .tl-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .tl-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
 .tl-event.unread .tl-title { font-weight: 700; }
 .tl-event.unread .tl-line { color: var(--text); }
 .tl-time { flex: none; margin-left: auto; font-size: calc(11px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
 .tl-event.waiting .tl-time { color: var(--attn-text); font-weight: 600; }
-.tl-event.working .tl-time { color: var(--accent); font-weight: 600; }
+.tl-event.working .tl-time { color: var(--working-text); font-weight: 600; }
 .tl-where { font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 .tl-bad { color: var(--del); }
 .tl-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; overflow-wrap: anywhere; }
@@ -4617,7 +3710,8 @@ html.menubar-window, html.menubar-window body, html.menubar-window #root { backg
   outline-offset: 1px;
 }
 /* Native checkboxes and radios follow the app's neutral accent instead of macOS's system blue. */
-input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
+input[type="checkbox"] { accent-color: var(--add); }
+input[type="radio"] { accent-color: var(--accent); }
 /* A project tile's foot: its chats on the left, and the way to its page, where its work board lives. */
 
 /* The session recap above the box, quiet like the terminal's (see RecapLine). */
@@ -4660,8 +3754,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 }
 
 /* Calm chat, as the Claude app has it: your message is a soft bubble on the right (not a band across the card), Claude's words are
-   set as a page in a serif, the work folds to quiet grey lines and the message box is one soft capsule. Themes that are a look of their
-   own (Terminal, Fallout, PostHog) keep their own shapes through the radius and font tokens. */
+   set as a page in a serif, the work folds to quiet grey lines and the message box is one soft capsule. */
 .turn-head { margin: 0 -20px; padding: 14px 20px 4px; display: flex; justify-content: flex-end; }
 .turn-head::after { display: none; }
 .turn-head .msg.user { max-width: 85%; max-height: 30vh; overflow-y: auto; border: none; border-radius: var(--radius-bubble); padding: 9px 16px; }
@@ -4722,8 +3815,6 @@ button.code-block-copy { opacity: 0.7; height: 22px; border-radius: var(--radius
 .file-search .menu-search { border-color: transparent; border-radius: var(--radius-pill); background: var(--bg-subtle); padding-left: 14px; }
 .file-search .menu-search:focus { border-color: var(--line-strong); background: var(--field); }
 .md-table { border-color: var(--line); border-radius: var(--radius-float); }
-/* Plain buttons and menus (Settings, dialogs, the tabs) share the rounder corner; buttons with a class of their own keep theirs. */
-button { border-radius: var(--radius-md); }
 select { border: 1px solid var(--line-strong); border-radius: var(--radius-md); background-color: var(--field); color: inherit; font: inherit; padding: 2px 6px; }
 .network-watches { border-bottom-color: var(--line); }
 textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) { border-radius: var(--radius-md); }
@@ -4739,3 +3830,19 @@ textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
 /* Cards that ask you something in the chat: the permission card and the question card. */
 .permission { border-radius: var(--radius-float); padding: 12px 14px; }
 .permission-detail { border-radius: var(--radius-md); }
+/*
+  Saffron & Ink's shared looks, last so they hold over the older per-part rules: a switch is green when on, a picked
+  choice is lit, and chrome that floats over the page (menus, the toast, the side chat) is glass.
+*/
+input[type="checkbox"][role="switch"]:not(.dash-switch) { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 32px; height: 19px; margin: 0; border-radius: var(--radius-pill); background: var(--fill-tertiary); transition: background-color var(--dur-1) var(--ease-out); }
+input[type="checkbox"][role="switch"]:not(.dash-switch)::after { content: ""; position: absolute; left: 2px; top: 2px; width: 15px; height: 15px; border-radius: 50%; background: var(--on-color); box-shadow: var(--thumb-lift); transition: transform var(--dur-1) var(--ease-out); }
+input[type="checkbox"][role="switch"]:not(.dash-switch):checked { background: var(--add); }
+input[type="checkbox"][role="switch"]:not(.dash-switch):checked::after { transform: translateX(13px); }
+input[type="checkbox"][role="switch"]:not(.dash-switch):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.general-choice { position: relative; padding: 5px 12px; border: 1.5px solid transparent; border-radius: var(--radius-pill); background: var(--field); }
+.general-choice input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
+.general-choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--lit-ink); font-weight: 700; }
+.general-choice:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.general-choice-row { gap: 6px; }
+.menu, .hud, .aside { background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); border-color: var(--glass-line); }
+.menu, .aside { box-shadow: var(--glass-shadow); }

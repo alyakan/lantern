@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, renderHook, screen, act, within } from "@testing-library/react";
 import { NOTIFY_DEFAULTS, type NotifyPrefs } from "../lib/notifyPrefs";
 import { chimeOn, setChime, useChimeOn } from "../lib/chime";
-import { CUSTOM_DEFAULT, THEMES } from "../lib/themes";
 import { autoMergeTests } from "../lib/mergeTests";
 import { api } from "../api";
 
@@ -24,9 +23,7 @@ describe("Settings' General page", () => {
       notify,
       onNotify: vi.fn(),
       theme: "system",
-      customTheme: CUSTOM_DEFAULT,
       onTheme: vi.fn(),
-      onCustomTheme: vi.fn(),
       textSize: "default",
       onTextSize: vi.fn(),
     };
@@ -137,75 +134,20 @@ describe("Settings' General page", () => {
     expect(general.onTextSize).toHaveBeenCalledWith("large");
   });
 
-  it("offers every preset theme, Follow macOS and Custom", () => {
+  it("offers Follow macOS, Light and Dark, and no Customize…", () => {
     view("appearance");
     const names = within(screen.getByRole("group", { name: "Theme" })).getAllByRole("radio").map((r) => r.closest("label")?.textContent);
-    expect(names).toEqual(["Follow macOS", "Light", "Dark", "Terminal", "Fallout", "Solarized Dark", "Nord", "Gruvbox Dark", "Catppuccin Mocha", "Tokyo Night", "Rosé Pine", "Paper", "Catppuccin Latte", "PostHog", "Custom"]);
-    fireEvent.click(screen.getByLabelText("Terminal"));
-    expect(general.onTheme).toHaveBeenCalledWith("terminal");
-    fireEvent.click(screen.getByLabelText("Fallout"));
-    expect(general.onTheme).toHaveBeenCalledWith("fallout");
-  });
-
-  describe("Customize…", () => {
-    const view = () => render(<SettingsView open="appearance" onClose={() => {}} slot={null} live={false} mcpTools={[]} commands={[]} general={general} />);
-    it("starts from the theme that's on, switching to Custom so the app shows the colours as they're picked", () => {
-      general.theme = "paper";
-      view();
-      fireEvent.click(screen.getByRole("button", { name: "Customize…" }));
-      expect(general.onCustomTheme).toHaveBeenCalledWith({ ...THEMES.find((t) => t.id === "paper")!.picks, mono: false, square: false });
-      expect(general.onTheme).toHaveBeenCalledWith("custom");
-      expect(screen.getByRole("group", { name: "Custom theme" })).toBeInTheDocument();
-    });
-
-    it("starts from Terminal's monospace, square look when that's the theme", () => {
-      general.theme = "terminal";
-      view();
-      fireEvent.click(screen.getByRole("button", { name: "Customize…" }));
-      expect(general.onCustomTheme).toHaveBeenCalledWith(expect.objectContaining({ mono: true, square: true }));
-    });
-
-    it("saves each colour, the monospace switch and the corners as they're changed", () => {
-      general.theme = "custom";
-      general.customTheme = { ...CUSTOM_DEFAULT, bg: "#101010" };
-      view();
-      fireEvent.click(screen.getByRole("button", { name: "Customize…" }));
-      const onCustom = general.onCustomTheme as ReturnType<typeof vi.fn>;
-      onCustom.mockClear();
-      fireEvent.change(screen.getByLabelText("Accent"), { target: { value: "#ff0000" } });
-      expect(onCustom).toHaveBeenLastCalledWith({ ...general.customTheme, accent: "#ff0000" });
-      fireEvent.click(screen.getByLabelText("Monospace everywhere"));
-      expect(onCustom).toHaveBeenLastCalledWith({ ...general.customTheme, mono: true });
-      fireEvent.click(screen.getByLabelText("Square"));
-      expect(onCustom).toHaveBeenLastCalledWith({ ...general.customTheme, square: true });
-    });
-
-    it("warns when the text doesn't read on the background, and not when it does", () => {
-      general.theme = "custom";
-      general.customTheme = { ...CUSTOM_DEFAULT, bg: "#808080", panel: "#808080", text: "#8a8a8a" };
-      const { unmount } = view();
-      fireEvent.click(screen.getByRole("button", { name: "Customize…" }));
-      expect(screen.getByRole("status")).toHaveTextContent(/below|4\.5:1/);
-      unmount();
-      general.customTheme = CUSTOM_DEFAULT;
-      view();
-      fireEvent.click(screen.getByRole("button", { name: "Customize…" }));
-      expect(screen.queryByRole("status")).toBeNull();
-    });
-
-    it("goes back to the earlier theme when cancelled", () => {
-      general.theme = "nord";
-      view();
-      fireEvent.click(screen.getByRole("button", { name: "Customize…" }));
-      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(general.onTheme).toHaveBeenLastCalledWith("nord");
-      expect(screen.queryByRole("group", { name: "Custom theme" })).toBeNull();
-    });
+    expect(names).toEqual(["Follow macOS", "Light", "Dark"]);
+    expect(screen.queryByRole("button", { name: "Customize…" })).toBeNull();
+    fireEvent.click(screen.getByLabelText("Dark"));
+    expect(general.onTheme).toHaveBeenCalledWith("dark");
+    fireEvent.click(screen.getByLabelText("Light"));
+    expect(general.onTheme).toHaveBeenCalledWith("light");
   });
 });
 
 describe("Settings' Teams section: quiet agents and the plan's limit", () => {
-  const props = (): GeneralSettingsProps => ({ keepAwake: true, onKeepAwake: vi.fn(), notify: { ...NOTIFY_DEFAULTS }, onNotify: vi.fn(), theme: "system", customTheme: CUSTOM_DEFAULT, onTheme: vi.fn(), onCustomTheme: vi.fn(), textSize: "default", onTextSize: vi.fn() });
+  const props = (): GeneralSettingsProps => ({ keepAwake: true, onKeepAwake: vi.fn(), notify: { ...NOTIFY_DEFAULTS }, onNotify: vi.fn(), theme: "system", onTheme: vi.fn(), textSize: "default", onTextSize: vi.fn() });
   const preset: PresetSettingsProps = { saved: [], onSave: () => {}, folder: null, folderDefault: "default", onFolderDefault: () => {}, fallbackModel: null };
   const view = () => render(<SettingsView open="preset" onClose={() => {}} slot={null} live={false} mcpTools={[]} commands={[]} general={props()} preset={preset} />);
   beforeEach(() => localStorage.clear());

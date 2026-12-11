@@ -10,7 +10,7 @@ import { setRestorePoints, useRestorePoints } from "../lib/restorePointsSetting"
 import { SLEEP_MINUTES, setSleepMinutes, useSleepMinutes } from "../lib/idleSleep";
 import { PAUSE_MS, type NotifyPrefs } from "../lib/notifyPrefs";
 import type { TextSize } from "../lib/theme";
-import type { CustomTheme, ThemeId } from "../lib/themes";
+import type { ThemeId } from "../lib/themes";
 import { ThemePicker } from "./ThemePicker";
 import { Md } from "./Md";
 import { NewSkillForm } from "./SkillForm";
@@ -338,8 +338,6 @@ export interface GeneralSettingsProps {
   onNotify: (prefs: NotifyPrefs) => void;
   theme: ThemeId;
   onTheme: (theme: ThemeId) => void;
-  customTheme: CustomTheme;
-  onCustomTheme: (custom: CustomTheme) => void;
   textSize: TextSize;
   onTextSize: (size: TextSize) => void;
   /** Whether starting a team asks first while another is working. */
@@ -471,7 +469,7 @@ function GeneralPage({ keepAwake, onKeepAwake, notify, onNotify, warnTeams, onWa
 }
 
 /** Appearance: how Lantern looks (theme, text size) and what sits in the Mac's menu bar. */
-function AppearancePage({ theme, onTheme, customTheme, onCustomTheme, textSize, onTextSize }: GeneralSettingsProps) {
+function AppearancePage({ theme, onTheme, textSize, onTextSize }: GeneralSettingsProps) {
   const menuBar = useMenuBar();
   return (
     <>
@@ -485,7 +483,7 @@ function AppearancePage({ theme, onTheme, customTheme, onCustomTheme, textSize, 
         <h3 id="appearance-look" className="general-title">
           Look
         </h3>
-        <ThemePicker theme={theme} onTheme={onTheme} custom={customTheme} onCustom={onCustomTheme} />
+        <ThemePicker theme={theme} onTheme={onTheme} />
         <Choices<TextSize>
           legend="Text size"
           name="text-size"
