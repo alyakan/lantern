@@ -59,6 +59,8 @@ import { AssistantRow, CompactRow, Composer, DayRow, DesktopRow, DiffSheet, Hook
 import { activityOf } from "../view/activity";
 import { RunCommandCard } from "./RunCommand";
 import { QuestionDock } from "./QuestionDock";
+import { ApprovalDock, docksInPlaceOfBox } from "./ApprovalDock";
+import { DockSwap } from "../ui/DockSwap";
 import { questionsOf } from "../view/prompts";
 import { ShellCard } from "./ShellCard";
 import { loadSent, photosFor, rememberSent, type SentEntry } from "../view/sentPhotos";
@@ -471,8 +473,9 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
     setProblem((e as Error).message);
     buzz("warning");
   };
-  // Claude's question, still unanswered: it waits where the message box is, as the Claude app asks (the first, when there are several).
-  const docked = view.items.find((it): it is Extract<Item, { kind: "prompt" }> => it.kind === "prompt" && it.state === "open" && it.toolName === "AskUserQuestion") ?? null;
+  // Claude's question, or a tool it wants to run, still unanswered: it waits where the message box is, as the Mac and the Claude
+  // app ask (the first, when there are several). A plan, or a change too long to read there, stays in the chat as a card.
+  const docked = view.items.find((it): it is Extract<Item, { kind: "prompt" }> => it.kind === "prompt" && docksInPlaceOfBox(it)) ?? null;
 
   /**
    * A command typed in the terminal. The phone first checks who is holding it by Face ID (or Touch ID, never the passcode
@@ -750,13 +753,14 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
         case "steps":
           return <StepsRow rowKey={row.key} chips={row.chips} entries={row.entries} onActivity={steady(`${row.key}:activity`, () => setActivity(row.key))} notes={row.notes} files={row.files} onFile={openFile} mark={term} took={row.took} onFiles={openFiles} onOutput={canOutput ? setOutput : undefined} />;
         case "prompt":
-          // The question waiting where the message box is: here, only a line pointing down to it.
+          // What waits where the message box is: here, only a line pointing down to it.
           if (docked && row.item.id === docked.id) {
-            const n = questionsOf(row.item.input).length;
+            const asking = row.item.toolName === "AskUserQuestion";
+            const n = asking ? questionsOf(row.item.input).length : 0;
             return (
-              <View testID="question-pointer" style={{ paddingHorizontal: space.lg, paddingTop: 12 }}>
+              <View testID={asking ? "question-pointer" : "approval-pointer"} style={{ paddingHorizontal: space.lg, paddingTop: 12 }}>
                 <Txt variant="small" tone="ink2">
-                  Claude is asking {n > 1 ? `${n} questions` : "a question"} below ↓
+                  {asking ? `Claude is asking ${n > 1 ? `${n} questions` : "a question"} below ↓` : "Claude needs your OK below ↓"}
                 </Txt>
               </View>
             );
@@ -980,14 +984,29 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
           </SearchBar>
           </Glass>
         </View>
-      ) : docked ? (
-        <QuestionDock key={docked.id} item={docked} onAnswer={(allow, answers) => sync.answer(slot, docked.id, allow, answers, null).catch((e) => {
-            fail(e);
-            throw e;
-          })} />
       ) : (
-        // Out of reach of the Mac, words can still be written: they wait, and go once it's back (photos and commands need it now:
-        // a command still goes to Run, which says it couldn't).
+        // The message box, or what docks in its place: an answered dock holds a beat, then eases away, and the box rises back.
+        <DockSwap
+          dock={
+            docked && {
+              key: docked.id,
+              node:
+                docked.toolName === "AskUserQuestion" ? (
+                  <QuestionDock item={docked} onAnswer={(allow, answers) => sync.answer(slot, docked.id, allow, answers, null).catch((e) => {
+                      fail(e);
+                      throw e;
+                    })} />
+                ) : (
+                  <ApprovalDock item={docked} onDetails={() => onReview(docked.id)} onAnswer={(allow, note) => sync.answer(slot, docked.id, allow, null, note).catch((e) => {
+                      fail(e);
+                      throw e;
+                    })} />
+                ),
+            }
+          }
+        >
+        {/* Out of reach of the Mac, words can still be written: they wait, and go once it's back (photos and commands need it now:
+            a command still goes to Run, which says it couldn't). */}
         <Composer todos={view.todos} draftKey={slot} draftFrom={startedAs} placeholder={online ? undefined : "Sends when your Mac is back"} canAttach={canImages && online} files={online ? codeFiles : undefined} onSend={(text, images) => {
             // What you send is what you follow, even from far up the chat.
             setAway(null);
@@ -997,6 +1016,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
             if (online || images?.length || isTerminal(text)) void sync.send(slot, text, images);
             else sync.hold(slot, text);
           }} onRun={canShell ? runCommand : undefined} seed={seed} commands={view.commands} search={barSearch} tools={barTools} working={working} onStop={() => sync.interrupt(slot).catch(fail)} />
+        </DockSwap>
       )}
     </>
   );

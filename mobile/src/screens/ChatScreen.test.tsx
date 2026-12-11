@@ -971,14 +971,57 @@ describe("what waits on you, in a chat", () => {
 
   const allow = (name = "Allow") => fireEvent.press(screen.getByRole("button", { name }));
 
-  it("shows something to allow as a card with Deny and Allow right there, and Expand for the whole screen", async () => {
+  it("docks something to run where the message box was, as the Mac does, with Deny, Allow, Reply instead, and Details for the whole screen", async () => {
     const { h } = await withSession([...turn.slice(0, 2), asked]);
+    // In the chat, only a line pointing down to it.
+    expect(screen.getByTestId("approval-pointer")).toBeTruthy();
+    expect(screen.getByText("Claude needs your OK below ↓")).toBeTruthy();
+    // The message box gives its place to it: what runs, and the buttons.
+    expect(screen.getByTestId("approval-dock")).toBeTruthy();
+    expect(screen.queryByLabelText("Message")).toBeNull();
     expect(screen.getByText("Push the branch")).toBeTruthy();
+    expect(screen.getByText("$ git push")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "Expand" }));
+    expect(screen.getByRole("button", { name: "Reply instead" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Details" }));
     expect(h.onReview).toHaveBeenCalledWith("p1");
+  });
+
+  it("replies instead from the dock: a denial with your words for Claude, sent from Send", async () => {
+    const { lastOf } = await withSession([...turn.slice(0, 2), asked]);
+    await fireEvent.press(screen.getByRole("button", { name: "Reply instead" }));
+    // Nothing to send until something is written.
+    expect(screen.getByRole("button", { name: "Send" }).props.accessibilityState).toMatchObject({ disabled: true });
+    await fireEvent.changeText(screen.getByLabelText("Your reply to Claude"), "Push to a draft branch first");
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Send" })));
+    await waitFor(() => expect(lastOf("answer")).toMatchObject({ request_id: "p1", allow: false, message: "Push to a draft branch first" }));
+    expect(screen.getByRole("button", { name: "Replied" })).toBeTruthy();
+  });
+
+  it("keeps an answered dock, its choice lit, for a beat before it eases away and the message box comes back", async () => {
+    const { controller } = await withSession([...turn.slice(0, 2), asked]);
+    await act(async () => allow());
+    motion.instant = false;
+    try {
+      await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "event", slot: "a", seq: 50, event: { kind: "permission_resolved", request_id: "p1", allow: true, by: "phone-x" } } }));
+      // Still there, saying what was chosen, with the other choice dimmed.
+      expect(screen.getByTestId("approval-dock")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Allowed" }).props.accessibilityState).toMatchObject({ selected: true });
+      expect(screen.queryByLabelText("Message")).toBeNull();
+      // Then it goes, and the box is back.
+      await waitFor(() => expect(screen.queryByTestId("approval-dock")).toBeNull(), { timeout: 3000 });
+      expect(screen.getByLabelText("Message")).toBeTruthy();
+    } finally {
+      motion.instant = true;
+    }
+  });
+
+  it("leaves a plan, an approval asked for by name, and a change too long to read there in the chat as a card", async () => {
+    await withSession([{ kind: "permission_requested", request_id: "ap", tool_name: "mcp__lantern__request_approval", input: { action: "merge the PR", why: "It is green." } }]);
+    expect(screen.queryByTestId("approval-dock")).toBeNull();
+    expect(screen.getByLabelText("Message")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
   });
 
   it("allows it from the chat with Allow, which says Allowed until the Mac says so", async () => {
@@ -1093,24 +1136,27 @@ describe("what waits on you, in a chat", () => {
     }
   });
 
+  // A card that stays in the chat (an approval asked for by name), which closes in once it is decided.
+  const named: RemoteEvent = { kind: "permission_requested", request_id: "p1", tool_name: "Approval", input: { action: "Push the branch" } };
+
   it("closes the open card in to the small one once it is decided, keeping the open card while it does", async () => {
-    const { controller } = await withSession([asked]);
+    const { controller } = await withSession([named]);
     const withLayout = (text: string, height: number) => {
       let n = screen.getByText(text).parent;
       while (n && !n.props.onLayout) n = n.parent;
       return fireEvent(n!, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 300, height } } });
     };
     // Laid out as it was open: its height is what the card closes in from.
-    await withLayout("Push the branch", 170);
+    await withLayout("Approve Push the branch?", 170);
     motion.instant = false;
     try {
       await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "event", slot: "a", seq: 50, event: { kind: "permission_resolved", request_id: "p1", allow: true, by: "desktop" } } }));
       // Mid-way: the open card is still there, and the small one is arriving beside it.
-      expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
       expect(screen.getByText("Allowed on your Mac")).toBeTruthy();
       await withLayout("Allowed on your Mac", 52);
       // And then only the small card is left.
-      await waitFor(() => expect(screen.queryByRole("button", { name: "Allow" })).toBeNull(), { timeout: 3000 });
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Approve" })).toBeNull(), { timeout: 3000 });
       expect(screen.getByText("Allowed on your Mac")).toBeTruthy();
     } finally {
       motion.instant = true;
@@ -1118,14 +1164,14 @@ describe("what waits on you, in a chat", () => {
   });
 
   it("settles even if the small card is never laid out", async () => {
-    const { controller } = await withSession([asked]);
-    let n = screen.getByText("Push the branch").parent;
+    const { controller } = await withSession([named]);
+    let n = screen.getByText("Approve Push the branch?").parent;
     while (n && !n.props.onLayout) n = n.parent;
     await fireEvent(n!, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 170 } } });
     motion.instant = false;
     try {
       await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "event", slot: "a", seq: 50, event: { kind: "permission_withdrawn", request_id: "p1" } } }));
-      await waitFor(() => expect(screen.queryByRole("button", { name: "Allow" })).toBeNull(), { timeout: 3000 });
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Approve" })).toBeNull(), { timeout: 3000 });
       expect(screen.getByText("No longer pending")).toBeTruthy();
     } finally {
       motion.instant = true;
