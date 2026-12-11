@@ -493,7 +493,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
   const readyRepos = [...new Set(ready.map((i) => i.repo))];
 
   /** A step's button, at the right of its row (or the foot of its sheet, `big`): saffron when it is yours, raised when a chat does it, amber-outlined when it goes around a rule. */
-  const stepButton = (item: RemoteWorkItem, big = false) => {
+  const stepButton = (item: RemoteWorkItem, big = false, /** Beside the row's first lines (a row with a stack's lines under it), not its middle. */ top = false) => {
     if (!item.next) return null;
     const out = outcomes[item.key];
     if (out && out.sig === item.sig && !out.bad) return null;
@@ -509,7 +509,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
         onPress={() => run(item)}
         haptic="select"
         scaleTo={0.95}
-        style={{ alignSelf: big ? "stretch" : "center", flexShrink: 0, minHeight: big ? 52 : 36, paddingHorizontal: big ? 16 : 14, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", opacity: busy === item.key ? 0.5 : 1, ...look }}
+        style={{ alignSelf: big ? "stretch" : top ? "flex-start" : "center", marginTop: top ? 10 : 0, flexShrink: 0, minHeight: big ? 52 : 36, paddingHorizontal: big ? 16 : 14, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", opacity: busy === item.key ? 0.5 : 1, ...look }}
       >
         <Txt variant={big ? "body" : "small"} tone={item.next.warn ? undefined : item.next.yours || big ? "on-hi" : "ink"} style={{ fontWeight: "600", ...(big ? { fontSize: 17, lineHeight: 22 } : { fontSize: 15, lineHeight: 20 }), ...(item.next.warn ? { color: hue } : {}) }}>
           {busy === item.key ? "Asking your Mac…" : big ? item.next.button.replace(/…$/, "") : shortStep(item.next.button)}
@@ -535,7 +535,8 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
     const attn = bucketOf(i) === "attn";
     const hue = hueOf(i, colors);
     const where = [only === i.repo ? null : i.repo, i.number !== null ? `#${i.number}` : null].filter(Boolean).join(" ");
-    const rest = pos === undefined ? lineUnder(i, now, i.repo, true) : metaUnder(i, now, i.repo, true);
+    // A stack's place is left out of its line when the stack says it (a rail's dot, or the pill under the row).
+    const rest = pos === undefined && !under ? lineUnder(i, now, i.repo, true) : metaUnder(i, now, i.repo, true);
     const said = [where, rest].filter(Boolean).join(" · ");
     return (
       <View key={i.key} style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6 }}>
@@ -564,7 +565,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
           </PressScale>
           {under}
           </View>
-          {withStep && stepButton(i)}
+          {withStep && stepButton(i, false, !!under)}
         </View>
         {outcomeLine(i)}
       </View>
