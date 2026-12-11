@@ -219,3 +219,34 @@ export function safeLink(url: string | null): url is string {
   const rest = url.startsWith("https://github.com/") ? url.slice(19) : url.startsWith("https://linear.app/") ? url.slice(19) : null;
   return !!rest && !/[\s\\@\u0000-\u001f\u007f]/.test(url);
 }
+
+/** An entry of a Work section: one piece of work, or a stack of pull requests kept together in stack order. */
+export type WorkEntry = { kind: "item"; item: RemoteWorkItem } | { kind: "stack"; key: string; items: RemoteWorkItem[] };
+
+/**
+ * The open sections (Your move, then Waiting) with their stacks kept together: a stack with two or more of its pull requests
+ * still open is one entry, its pull requests bottom first, in the first section that holds any of them (so a stack with one
+ * step waiting on you is all under Your move). A stack with one open pull request left is a row like any other.
+ */
+export function stackSections(sections: RemoteWorkItem[][]): WorkEntry[][] {
+  const keyOf = (i: RemoteWorkItem) => (i.stack ? `${i.repo}#${i.stack.id}` : null);
+  const members = new Map<string, RemoteWorkItem[]>();
+  for (const i of sections.flat()) {
+    const k = keyOf(i);
+    if (k) members.set(k, [...(members.get(k) ?? []), i]);
+  }
+  const placed = new Set<string>();
+  return sections.map((section) =>
+    section.flatMap((item): WorkEntry[] => {
+      const k = keyOf(item);
+      const all = k ? members.get(k) ?? [] : [];
+      if (!k || all.length < 2) return [{ kind: "item", item }];
+      if (placed.has(k)) return [];
+      placed.add(k);
+      return [{ kind: "stack", key: k, items: [...all].sort((a, b) => (a.stack?.pos ?? 0) - (b.stack?.pos ?? 0)) }];
+    }),
+  );
+}
+
+/** How many pieces of work a section's entries hold. */
+export const entryCount = (entries: WorkEntry[]): number => entries.reduce((n, e) => n + (e.kind === "stack" ? e.items.length : 1), 0);
