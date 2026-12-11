@@ -174,6 +174,11 @@ function Item({ item, meta, lead, onOpen, children }: { item: RemoteWorkItem; me
   );
 }
 
+/** A step's button on a row, in one word: "Fix failing checks" is "Fix", "Merge…" is "Merge" (the full words stay in its label and in the sheet's button). */
+function shortStep(button: string): string {
+  return button.replace(/…$/, "").trim().split(/\s+/)[0] || button;
+}
+
 /** A button on an item's details: a page to open, or a chat. */
 const Action = ({ label, hint, onPress }: { label: string; hint: string; onPress: () => void }) => {
   const colors = useColors();
@@ -513,10 +518,10 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
         onPress={() => run(item)}
         haptic="select"
         scaleTo={0.95}
-        style={{ alignSelf: big ? "stretch" : "center", minHeight: big ? 52 : 36, paddingHorizontal: big ? 16 : 14, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", opacity: busy === item.key ? 0.5 : 1, ...look }}
+        style={{ alignSelf: big ? "stretch" : "center", flexShrink: 0, minHeight: big ? 52 : 36, paddingHorizontal: big ? 16 : 14, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", opacity: busy === item.key ? 0.5 : 1, ...look }}
       >
-        <Txt variant={big ? "body" : "small"} tone={item.next.warn ? undefined : item.next.yours || big ? "on-hi" : "ink"} style={{ fontWeight: "600", ...(big ? {} : { fontSize: 15, lineHeight: 20 }), ...(item.next.warn ? { color: hue } : {}) }}>
-          {busy === item.key ? "Asking your Mac…" : big ? item.next.button.replace(/…$/, "") : item.next.button}
+        <Txt variant={big ? "body" : "small"} tone={item.next.warn ? undefined : item.next.yours || big ? "on-hi" : "ink"} style={{ fontWeight: "600", ...(big ? { fontSize: 17, lineHeight: 22 } : { fontSize: 15, lineHeight: 20 }), ...(item.next.warn ? { color: hue } : {}) }}>
+          {busy === item.key ? "Asking your Mac…" : big ? item.next.button.replace(/…$/, "") : shortStep(item.next.button)}
         </Txt>
       </PressScale>
     );
@@ -553,7 +558,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
           )}
           <PressScale accessibilityRole="button" accessibilityLabel={`${i.number !== null ? `#${i.number} ` : ""}${i.title}, ${i.word}${said ? `, ${said}` : ""}${pos !== undefined && i.stack ? `, ${pos} of ${i.stack.of} in its stack` : ""}`} accessibilityHint="Opens its details" onPress={() => setDetail(i.key)} scaleTo={0.99} style={{ flex: 1, gap: 6 }}>
             <View>
-              <Txt variant="body" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
+              <Txt variant="body" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
                 {i.title}
               </Txt>
               <Txt variant="small" tone="ink2" numberOfLines={2} style={{ fontSize: 15, lineHeight: 20 }}>
@@ -604,7 +609,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
         {[{ key: null as string | null, label: "All", n: 0 }, ...groups.map((g) => ({ key: g.key as string | null, label: g.label, n: g.items.filter((i) => bucketOf(i) !== "shipped").length }))].map((c) => {
           const on = c.key === only;
           return (
-            <PressScale key={c.key ?? "all"} accessibilityRole="tab" accessibilityLabel={c.key === null ? "All projects" : `${c.label}, ${c.n} open`} accessibilityState={{ selected: on }} onPress={() => setOnly(c.key)} haptic="select" scaleTo={0.95} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? (colors.isDark ? "#3a2e05" : colors.hiSoft) : colors.card }}>
+            <PressScale key={c.key ?? "all"} accessibilityRole="tab" accessibilityLabel={c.key === null ? "All projects" : `${c.label}, ${c.n} open`} accessibilityState={{ selected: on }} onPress={() => setOnly(c.key)} haptic="select" scaleTo={0.95} style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? (colors.isDark ? "#3a2e05" : colors.hiSoft) : colors.card }}>
               <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: on ? "600" : "400", color: on ? (colors.isDark ? colors.hi : colors.ink) : colors.ink }}>
                 {c.label}
               </Txt>
@@ -663,7 +668,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
               <View key={repo} style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
                   <View accessible accessibilityLabel={`${these.length} merged in ${repo}, waiting for a release: ${these.map((i) => i.title).join(", ")}`} style={{ flex: 1 }}>
-                    <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
+                    <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
                       {these.length} merged in {repo}
                     </Txt>
                     <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20 }}>
@@ -815,7 +820,7 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
             const { github, linear } = linksOf(shown);
             const openUrl = (url: string) => void Linking.openURL(url).catch(() => {});
             return (
-              <ScrollView ref={scroll} accessibilityLabel="Details" contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 16 }}>
+              <ScrollView ref={scroll} accessibilityLabel="Details" contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 16, paddingBottom: Math.max(insets.bottom, 18) + 8, gap: 16 }}>
                 {/* Its state in its colour, its name big, and where it is; Close at the right. */}
                 <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
                   <View style={{ flex: 1, gap: 2 }}>
@@ -831,12 +836,12 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
                   </View>
                   <SheetPill label="Close" onPress={close} />
                 </View>
-                <Stages item={shown} issues={issues} />
+                <Stages item={shown} issues={issues || Boolean(shown.issue)} />
                 {/* Its facts as rows: branch, stack, feature, its chat (which opens), and the Mac's line. */}
                 <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, overflow: "hidden" }}>
                   {[
                     shown.branch ? { k: "Branch", v: shown.branch, mono: true } : null,
-                    shown.stack ? { k: "Stack", v: `${shown.stack.pos} of ${shown.stack.of}${shown.stack.on !== null ? `, on #${shown.stack.on}` : ""}` } : null,
+                    shown.stack ? { k: "Stack", v: `${shown.stack.pos} of ${shown.stack.of}${shown.stack.on !== null ? `, under #${shown.stack.on}` : ""}` } : null,
                     shown.feature ? { k: "Feature", v: shown.feature } : null,
                     metaOfShown ? { k: "Now", v: metaOfShown } : null,
                   ]
