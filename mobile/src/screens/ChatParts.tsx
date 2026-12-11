@@ -959,8 +959,6 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
     }
     if (ready) submit();
   });
-  // Nothing in the box yet: its + stands beside it in a circle of its own, as the board draws it.
-  const bare = !hasWords && attach.images.length === 0 && !searching.active && !dictation.listening;
   return (
     <View style={{ paddingTop: 8, paddingBottom: barRoom(insets.bottom), backgroundColor: glass ? "transparent" : colors.paper }}>
       <SlashPicker
@@ -1061,11 +1059,6 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
       )}
       <PlanCard key={draftKey} todos={todos} />
       <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 10 }}>
-      {bare && (canAttach || menu.length > 0) && (
-        <Glass lift={0.12} fill={COMPOSER_FILL} style={{ width: barButton + 12, height: barButton + 12, borderRadius: (barButton + 12) / 2, alignItems: "center", justifyContent: "center" }}>
-          <PlusButton busy={attach.busy} full={attach.full} items={menu} bare />
-        </Glass>
-      )}
       <View style={{ flex: 1 }}>
       <Glass testID="chat-box" lift={0.12} fill={COMPOSER_FILL} style={{ borderRadius: BOX_RADIUS, padding: 6 }}>
         {searching.active && search && (
@@ -1080,7 +1073,8 @@ export function Composer({ todos = [], onSend, onRun, canAttach, files, disabled
         {attach.images.length > 0 && <Thumbnails images={attach.images} onRemove={attach.remove} onMarkUp={setMarking} />}
         {/* One row, as the Claude app has its box: the + (photos, search, tools), the words, the microphone and Send. */}
         <View testID="chat-box-tools" style={{ flexDirection: "row", alignItems: "flex-end", gap: 4 }}>
-          {!bare && (canAttach || menu.length > 0) && (
+          {/* Always inside the box, words or not, so nothing moves when typing starts. */}
+          {(canAttach || menu.length > 0) && (
             <PlusButton busy={attach.busy} full={attach.full} items={menu} />
           )}
           <View style={{ flex: 1 }}>
@@ -1279,15 +1273,14 @@ export function MicButton({ listening, ready, onPress, disc = false, size = barB
  * On iOS it is the system's own menu, opening from the + with a symbol for each source, as Messages has it; elsewhere it
  * opens the sheet (`onPress`).
  */
-export function PlusButton({ busy, full, items, bare = false, size }: { /** The disc's width when it isn't the chat bar's (New chat's). */ size?: number; busy: boolean; full: boolean; /** What the menu offers: a photo, code, a file's lines, the chat's search and its tools. */ items: AddItem[]; /** In a circle of its own beside an empty box (the board's), so no disc of its own. */ bare?: boolean }) {
+export function PlusButton({ busy, full, items, size }: { /** The disc's width when it isn't the chat bar's (New chat's). */ size?: number; busy: boolean; full: boolean; /** What the menu offers: a photo, code, a file's lines, the chat's search and its tools. */ items: AddItem[] }) {
   const colors = useColors();
   const ref = useRef<ComponentRef<typeof View>>(null);
   const { height } = useWindowDimensions();
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   // A soft circle, as the Claude app draws it, in the box's own ink.
-  // Bare, it is the whole glass circle it sits in, so the menu's saffron × covers that circle exactly (the AddMenu board).
-  const side = size ?? (bare ? barButton + 12 : barButton);
-  const disc = { width: side, height: side, borderRadius: side / 2, backgroundColor: bare ? "transparent" : `${colors.ink}1F` };
+  const side = size ?? barButton;
+  const disc = { width: side, height: side, borderRadius: side / 2, backgroundColor: `${colors.ink}1F` };
   const open = () => {
     // Open at once (where the + usually is), then where it really is once that is measured.
     setAnchor({ x: 12, y: height - side - 34, width: side, height: side });
