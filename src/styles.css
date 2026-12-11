@@ -1433,7 +1433,7 @@ button.network-row.current { background: var(--bg-active); color: var(--text); }
 .todo-done-bar-text { flex: 1; min-width: 0; }
 .sb-todos { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: calc(11px * var(--font-scale)); color: var(--muted-text); padding-left: 6px; font-variant-numeric: tabular-nums; }
 .sb-todos-ring { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; box-sizing: border-box; }
-.sb-todos.overdue { color: var(--del); font-weight: 600; }
+.sb-todos.overdue { color: var(--notice); font-weight: 600; }
 .dash-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 10px; }
 .dash-head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .dash-head-title { font-size: calc(16px * var(--font-scale)); font-weight: 650; letter-spacing: -0.01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3263,8 +3263,9 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .sb-new-button { display: inline-flex; align-items: center; height: var(--pill-m); padding: 0 11px 0 9px; border: 0.5px solid var(--glass-line); border-radius: var(--radius-pill); background: var(--glass); color: var(--text); font-size: calc(12.5px * var(--font-scale)); font-weight: 500; transition: background 0.12s, border-color 0.12s, color 0.12s, padding var(--sb-close); }
 .sb-new-button .sb-away-x { margin-left: 6px; }
 .sb-new-button .sb-away-in { display: flex; align-items: center; gap: 6px; }
-.sb-new-button:hover:not(:disabled), .sb-new-button[aria-expanded="true"] { background: var(--bg-active); }
-.sb-new-button .chev { color: var(--muted); }
+.sb-new-button, .sb-head button.sb-button.sb-new-icon { background: var(--accent); border-color: var(--accent-edge); color: var(--accent-text); font-weight: 600; }
+.sb-new-button:hover:not(:disabled), .sb-new-button[aria-expanded="true"], .sb-head button.sb-button.sb-new-icon:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); filter: brightness(1.06); }
+.sb-new-button .chev { color: var(--accent-text); }
 .sb-menu { top: calc(100% + 4px); left: 0; min-width: 200px; }
 .sb-menu .menu-row { align-items: center; }
 .project-menu { left: auto; right: 4px; }
@@ -3278,7 +3279,7 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .sb-panel:not(.expanded) .sb-list::-webkit-scrollbar { display: none; }
 .sb-group { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 /* Each project's colour (--pc, set per project) tints its label and squares; the one on screen is filled with it. */
-.sb-project { flex: none; display: flex; align-items: center; gap: 10px; margin-top: 6px; padding-left: 6px; color: color-mix(in srgb, var(--pc, var(--muted)) var(--pc-ink), var(--text)); font-size: calc(9.5px * var(--font-scale)); font-weight: 600; letter-spacing: 0.06em; line-height: 1; white-space: nowrap; }
+.sb-project { flex: none; display: flex; align-items: center; gap: 10px; margin-top: 6px; padding-left: 6px; color: var(--faint); font-size: calc(9.5px * var(--font-scale)); font-weight: 600; letter-spacing: 0.06em; line-height: 1; white-space: nowrap; }
 .sb-project-initials { flex: none; width: 36px; text-align: center; }
 .sb-project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.02em; font-size: calc(11px * var(--font-scale)); }
 .sb-project:first-child { margin-top: 0; }
@@ -3297,13 +3298,10 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .sb-status { overflow: hidden; text-overflow: ellipsis; font-size: calc(11px * var(--font-scale)); color: var(--muted-text); }
 .sb-status.running { color: var(--working-text); }
 .sb-status.waiting { color: var(--attn-text); }
-.sb-status.unread { color: var(--unread-text); }
-.sb-chip { position: relative; flex: none; width: 36px; height: 36px; padding: 0; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; line-height: 1; border: none; border-radius: var(--radius-card); background: color-mix(in srgb, var(--pc, var(--muted)) var(--pc-tint), var(--bg)); color: color-mix(in srgb, var(--pc, var(--muted)) var(--pc-ink), var(--text)); font-size: calc(12px * var(--font-scale)); font-weight: 600; transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out); }
-.sb-row:hover .sb-chip:not(.current) { background: color-mix(in srgb, var(--pc, var(--muted)) calc(var(--pc-tint) + 9%), var(--bg)); color: var(--text); }
-.sb-chip.current { background: var(--pc, var(--accent)); color: var(--on-color); }
-/* The bar that says which chat is open grows out of the chip rather than appearing beside it. */
-.sb-chip::before { content: ""; position: absolute; left: -6px; top: 50%; width: 3px; height: 18px; margin-top: -9px; border-radius: 0 2px 2px 0; background: var(--pc, var(--text)); opacity: 0; transform: scaleY(0.35); transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-2) var(--ease-out); }
-.sb-chip.current::before { opacity: 1; transform: none; }
+.sb-status.unread { color: var(--muted-text); }
+.sb-chip { position: relative; flex: none; width: 36px; height: 36px; padding: 0; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; line-height: 1; border: none; border-radius: var(--radius-card); background: var(--bg-user); color: var(--text-2); font-size: calc(12px * var(--font-scale)); font-weight: 650; transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out); }
+.sb-row:hover .sb-chip:not(.current) { background: var(--fill-hover); color: var(--text); }
+.sb-chip.current { background: var(--accent-soft); color: var(--lit-ink); box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 800; }
 .sb-initials { display: inline-flex; align-items: center; justify-content: center; line-height: 1; letter-spacing: 0.02em; }
 /* The marks sit on the corners, cut out of the square by a ring of the column's background. */
 .sb-team { position: absolute; right: -3px; bottom: -3px; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%; background: var(--bg-subtle); color: var(--text-2); box-shadow: 0 0 0 2px var(--bg); }
@@ -3325,14 +3323,14 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .sb-section + .sb-section { margin-top: 6px; }
 .sb-header-toggle { position: absolute; left: 0; right: 0; top: calc(50% - 11px); height: 22px; display: flex; align-items: center; gap: 10px; padding: 0 6px; border: none; border-radius: var(--radius-card); background: none; color: var(--text); text-align: left; }
 .sb-header-toggle:hover { background: var(--bg-hover); }
-.sb-header-toggle .sb-project-initials { height: 16px; border-radius: var(--radius-chip); background: color-mix(in srgb, var(--pc, var(--muted)) var(--pc-tint), var(--bg)); color: color-mix(in srgb, var(--pc, var(--muted)) var(--pc-ink), var(--text)); font-size: calc(9.5px * var(--font-scale)); font-weight: 600; letter-spacing: 0.06em; line-height: 16px; }
-.sb-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--font-scale)); font-weight: 600; color: color-mix(in srgb, var(--pc, var(--muted)) var(--pc-ink), var(--text)); }
+.sb-header-toggle .sb-project-initials { height: 16px; border-radius: var(--radius-chip); background: var(--bg-user); color: var(--muted-text); font-size: calc(9.5px * var(--font-scale)); font-weight: 600; letter-spacing: 0.06em; line-height: 16px; }
+.sb-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px * var(--font-scale)); font-weight: 700; color: var(--text); }
 .sb-fold { flex: none; display: grid; place-items: center; width: 14px; color: var(--muted); transform: rotate(-90deg); transition: transform 0.12s; }
 .sb-fold.open { transform: none; }
 .sb-branch { flex: none; margin-left: auto; padding-left: 8px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11px * var(--font-scale)); font-weight: 400; color: var(--muted-text); }
-.sb-badge { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding-left: 8px; font-size: calc(11.5px * var(--font-scale)); font-weight: 600; color: var(--attn-text); }
-.sb-branch + .sb-badge { margin-left: 0; }
-.sb-badge-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--attn); }
+.sb-badge { flex: none; margin-left: auto; display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: var(--radius-pill); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); font-family: var(--rounded); font-size: calc(11px * var(--font-scale)); font-weight: 700; color: var(--lit-ink); }
+.sb-branch + .sb-badge { margin-left: 6px; }
+.sb-badge-dot { display: none; }
 /* The note mark beside a project's name: it has notes every new chat starts with. */
 .sb-notes { flex: none; display: inline-flex; align-items: center; color: var(--muted-text); }
 /* + and ⋯ show over the branch or badge while the pointer (or focus) is on the project. */
@@ -3370,12 +3368,12 @@ button.sb-close:hover { background: var(--bg-active); color: var(--text); }
 .sb-note { padding: 3px 6px 3px 6px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 nav > .sb-note { padding-left: 14px; }
 /* One project: a banner in its colour at the top of the list (a strip of it in the collapsed bar), and its swatch in the picker. */
-.sb-single { flex: none; display: flex; align-items: center; gap: 2px; margin: 0 8px 8px 0; padding: 6px 4px 6px 10px; border-radius: var(--radius-card); background: var(--pc, var(--accent)); color: var(--on-color); }
+.sb-single { flex: none; display: flex; align-items: center; gap: 2px; margin: 0 8px 8px 0; padding: 6px 4px 6px 10px; border-radius: var(--radius-card); background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--lit-ink); }
 .sb-single-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px * var(--font-scale)); font-weight: 650; }
 .sb-single button.icon { width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: none; border-radius: var(--radius-chip); background: none; color: inherit; font-size: calc(15px * var(--font-scale)); line-height: 1; opacity: 0.85; }
-.sb-single button.icon:hover { opacity: 1; background: color-mix(in srgb, var(--on-color) 18%, transparent); }
-.sb-single-strip { flex: none; width: 36px; height: 4px; margin: 0 0 8px 6px; border-radius: 2px; background: var(--pc, var(--accent)); }
-.sb-single-swatch { flex: none; width: 10px; height: 10px; margin-right: 8px; border-radius: var(--radius-chip); background: var(--pc, var(--accent)); }
+.sb-single button.icon:hover { opacity: 1; background: var(--bg-hover); }
+.sb-single-strip { flex: none; width: 36px; height: 4px; margin: 0 0 8px 6px; border-radius: 2px; background: var(--accent); }
+.sb-single-swatch { display: none; }
 .sb-head button.single-button.on svg { fill: none; }
 .sb-foot { flex: none; display: flex; align-items: center; gap: 7px; height: 28px; margin: 4px 8px 0 0; padding: 0 8px; border: none; background: none; border-radius: var(--radius-chip); color: var(--muted-text); text-align: left; }
 .sb-foot:hover { background: var(--bg-hover); color: var(--text); }
@@ -3429,7 +3427,7 @@ nav > .sb-note { padding-left: 14px; }
 .sb-header-toggle .sb-project-initials { transition: background 0.12s; }
 .sb-panel:is(.closing, .opening) .sb-header-toggle .sb-project-initials { background: transparent; }
 .sb-panel:is(.closing, .opening) .sb-pin-glyph { opacity: 0; transition: opacity 0.12s; }
-.sb-panel:is(.closing, .opening) .sb-new-button { background: transparent; border-color: transparent; color: var(--muted); padding-right: 0; }
+.sb-panel:is(.closing, .opening) .sb-new-button { padding-right: 0; }
 .sb-panel:is(.closing, .opening) .sb-head button.sb-button.labelled { padding-right: 0; }
 .sb-foot { transition: height var(--sb-close), margin-top var(--sb-close), padding var(--sb-close), opacity 0.12s; }
 .sb-panel:is(.closing, .opening) .sb-foot { height: 0; margin-top: -6px; padding-top: 0; padding-bottom: 0; overflow: hidden; opacity: 0; }
@@ -3644,9 +3642,9 @@ html.menubar-window, html.menubar-window body, html.menubar-window #root { backg
 /* The sidebar's Chats | Timeline switch, and the timeline: a line down the left, a dot per event, by day. */
 .sb-views { display: flex; gap: 2px; margin: 2px 12px 8px; padding: 2px; border-radius: var(--radius-pill); background: var(--seg-track); }
 .sb-views button { flex: 1; height: 22px; border: none; border-radius: var(--radius-pill); background: none; color: var(--text-2); font-size: calc(12px * var(--font-scale)); font-weight: 600; }
-.sb-views button[aria-pressed="true"] { background: var(--seg-thumb); color: var(--text); box-shadow: var(--thumb-shadow); }
+.sb-views button[aria-pressed="true"] { background: var(--accent-soft); color: var(--lit-ink); box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 700; }
 .sb-views button:hover:not([aria-pressed="true"]):not(:disabled) { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
-.sb-views button[aria-pressed="true"]:hover:not(:disabled) { background: var(--seg-thumb); }
+.sb-views button[aria-pressed="true"]:hover:not(:disabled) { background: var(--accent-soft); }
 .timeline { display: flex; flex-direction: column; gap: 10px; padding: 0 8px 12px; }
 .tl-day-name { margin: 4px 0 2px 6px; font: 650 calc(11px * var(--font-scale)) var(--ui); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-text); }
 .tl-event { position: relative; display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 6px 8px 7px 26px; border: none; border-radius: var(--radius-inner); background: none; color: var(--text-2); text-align: left; font-size: calc(12.5px * var(--font-scale)); }
@@ -3800,8 +3798,10 @@ button.code-block-copy { opacity: 0.7; height: 22px; border-radius: var(--radius
 /* The sidebar, calmer: rounder chips, rows that are soft pills, the open chat held by a tint rather than a bold title. */
 .sb-chip { border-radius: var(--radius-float); }
 .sb-row { border-radius: var(--radius-float); }
-.sb-panel.expanded .sb-row.current { background: var(--bg-active); }
-.sb-row.current .sb-title { font-weight: 500; }
+.sb-panel.expanded .sb-row.current { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.sb-panel.expanded .sb-row.current .sb-chip.current { background: transparent; box-shadow: none; }
+.sb-row.current .sb-title { font-weight: 700; color: var(--lit-ink); }
+.sb-panel.expanded .sb-row.current .sb-status:not(.waiting):not(.running) { color: var(--text-2); }
 .sb-new-button { border-radius: var(--radius-pill); }
 /* Settings and menus: soft cards and pills, shadows instead of outlines. */
 .mode-guide { border-color: var(--line); border-radius: var(--radius-bubble); box-shadow: var(--card-shadow); }

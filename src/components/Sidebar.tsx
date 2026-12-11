@@ -767,9 +767,9 @@ const lostIn = (checks: CloseCheck[]) => lostText({ worktree: true, branch: null
 
 /**
  * The left sidebar. Collapsed, it is a slim column with a square for each open chat and team (not for projects), the
- * chat's initials on it and a mark for how it is: a ring while it works, an amber dot when it needs you, a blue dot when
- * it finished unread. Each project has a colour of its own, kept across restarts: its squares are tinted with it, and the one
- * on screen is filled with it and has a bar beside it. A team is one square, for its Lead, with the team's combined state.
+ * chat's initials on it and a mark for how it is: a cyan ring while it works, a saffron dot when it needs you, a green dot
+ * when it finished unread. Colour here is a chat's state only (Saffron & Ink): projects have none, and the chat on screen
+ * is lit. A team is one square, for its Lead, with the team's combined state.
  *
  * Open (pinned beside the chat, or over it), the same pane lists the open chats and teams under a header for each project
  * (agents nested under their team, in the order they were opened, or with the setting on the chats working now first and then the most recently active) and nothing else: past chats are in History, which the
@@ -1153,7 +1153,7 @@ export function Sidebar(props: Props) {
           {full ? (
             <NewMenu {...newMenu} closing={phase === "closing"} />
           ) : (
-            <button className="icon sb-button" aria-label="New chat" title="New chat" disabled={!canNew} onClick={h.onNewChat}>
+            <button className="icon sb-button sb-new-icon" aria-label="New chat" title="New chat" disabled={!canNew} onClick={h.onNewChat}>
               <PlusIcon />
             </button>
           )}

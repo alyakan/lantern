@@ -33,6 +33,26 @@ describe("the sidebar's closing", () => {
   });
 });
 
+describe("the sidebar (Saffron & Ink)", () => {
+  const rules = css.split("\n").filter((l) => /^[^{]*\.sb-[\w-]/.test(l.split("{")[0]));
+
+  it("gives a project no colour of its own: colour is a chat's state only", () => {
+    expect(rules.filter((l) => l.includes("var(--pc"))).toEqual([]);
+  });
+
+  it("lights the open chat and the view showing, and makes New the saffron action", () => {
+    const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+    expect(rule(".sb-chip.current")).toMatch(/background: var\(--accent-soft\); color: var\(--lit-ink\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
+    expect(rule(".sb-panel.expanded .sb-row.current")).toMatch(/background: var\(--accent-soft\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
+    expect(rule('.sb-views button[aria-pressed="true"]')).toMatch(/var\(--accent-soft\)/);
+    expect(rule(".sb-new-button, .sb-head button.sb-button.sb-new-icon")).toMatch(/background: var\(--accent\)/);
+    // Working is a cyan ring, needs you a saffron dot, finished unread a green dot.
+    expect(rule(".sb-mark.waiting")).toMatch(/var\(--attn\)/);
+    expect(rule(".sb-mark.unread")).toMatch(/var\(--unread\)/);
+    expect(rule(".sb-mark.running")).toMatch(/var\(--working\)/);
+  });
+});
+
 describe("the message boxes", () => {
   it("gives the lists in what you sent in Step by step the answers' room, not the browser's 40px", () => {
     expect(css.match(/\.user-note-body ul, \.user-note-body ol \{([^}]*)\}/)?.[1] ?? "").toMatch(/padding-left:\s*20px/);
