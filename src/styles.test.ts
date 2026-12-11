@@ -34,8 +34,6 @@ describe("the sidebar's closing", () => {
 });
 
 describe("the sidebar (Saffron & Ink)", () => {
-  const rules = css.split("\n").filter((l) => /^[^{]*\.sb-[\w-]/.test(l.split("{")[0]));
-
   const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
 
   it("keeps each project's own colour on its chips, header, initials and name, and on the one project shown", () => {
