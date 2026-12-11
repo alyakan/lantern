@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox, what needs you</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.ib-row{display:flex;gap:12px;padding:12px 14px;align-items:flex-start}
+.ib-row + .ib-row{border-top:0.5px solid var(--line)}
+.ib-dot{flex-shrink:0;width:8px;height:8px;border-radius:9999px;margin-top:6px}
+.ib-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ib-head{display:flex;gap:8px;align-items:baseline}
+.ib-title{flex:1;min-width:0;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib-time{font-size:11.5px;color:var(--ink2)}
+.ib-where{font-size:12px;color:var(--ink2)}
+.ib-need{font-size:12.5px;line-height:17px;color:var(--ink)}
+.ib-acts{display:flex;gap:6px;padding-top:6px}
+.ib-acts button{height:26px;font-size:12px;padding:0 12px}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="position: relative; width: 100%; height: 900px; overflow: hidden; background: var(--ground); color: var(--ink);">
+  <dc-import name="Main" theme="{{theme}}" hint-size="100%,900px"></dc-import>
+  <!-- The ⋯ button's Inbox: a glass popover under the toolbar, at the right. Saffron = it waits for you; green = done, unread. -->
+  <section class="glass" role="dialog" aria-label="What needs you" style="position: absolute; right: 62px; top: 52px; width: 420px; border-radius: 18px; padding: 6px 0 4px;">
+    <div style="display: flex; align-items: center; gap: 8px; padding: 10px 14px 8px;">
+      <span style="font-size: 15px; font-weight: 700;">Needs you</span>
+      <span class="num" style="min-width: 20px; height: 20px; padding: 0 6px; border-radius: 9999px; background: var(--saffron); color: var(--on-saffron); font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;">3</span>
+      <span style="flex: 1;"></span>
+      <span style="font-size: 11.5px; color: var(--ink2);">every project</span>
+    </div>
+    <div style="margin: 0 8px; background: var(--surface); border-radius: 14px;">
+      <div class="ib-row">
+        <span class="ib-dot" style="background: var(--saffron);"></span>
+        <span class="ib-text">
+          <span class="ib-head"><span class="ib-title">Builder wants to run the tests</span><span class="ib-time num">2m</span></span>
+          <span class="ib-where">Mac facelift team · lantern</span>
+          <span class="ib-need mono" style="font-size: 11.5px; color: var(--ink2);">npm test -- --run src/components</span>
+          <span class="ib-acts"><button class="btn-saffron" style="box-shadow: none;">Allow</button><button class="btn-quiet">Deny</button><button class="btn-quiet focus-go" style="box-shadow: 0 0 0 3px var(--saffron-soft); outline: 1.5px solid var(--saffron);">Go</button></span>
+        </span>
+      </div>
+      <div class="ib-row">
+        <span class="ib-dot" style="background: var(--saffron);"></span>
+        <span class="ib-text">
+          <span class="ib-head"><span class="ib-title">Claude asks where the reconnect check lives</span><span class="ib-time num">6m</span></span>
+          <span class="ib-where">Phone reconnect after sleep · lantern</span>
+          <span class="ib-need">A question, 1 of 2</span>
+          <span class="ib-acts"><button class="btn-quiet">Go</button></span>
+        </span>
+      </div>
+      <div class="ib-row">
+        <span class="ib-dot" style="background: var(--saffron);"></span>
+        <span class="ib-text">
+          <span class="ib-head"><span class="ib-title">2 agents paused at your plan's limit</span><span class="ib-time num">14m</span></span>
+          <span class="ib-where">Mac facelift team · none ended</span>
+          <span class="ib-need">Nothing starts again until you press Resume.</span>
+          <span class="ib-acts"><button class="btn-saffron" style="box-shadow: none;">Resume</button><button class="btn-quiet">Dismiss</button></span>
+        </span>
+      </div>
+      <div class="ib-row">
+        <span class="ib-dot" style="background: var(--green);"></span>
+        <span class="ib-text">
+          <span class="ib-head"><span class="ib-title" style="font-weight: 500;">Review desk notes</span><span class="ib-time">1h ago</span></span>
+          <span class="ib-where">lantern · done, not read yet</span>
+          <span class="ib-acts"><button class="btn-quiet">Go</button></span>
+        </span>
+      </div>
+    </div>
+    <div style="padding: 8px 14px 6px; font-size: 11.5px; color: var(--ink3);">↑↓ between rows · ←→ between buttons · Esc closes</div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark' };
+}
+}
+</script>
+</body>
+</html>

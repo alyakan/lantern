@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings, General</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="position: relative; width: 100%; height: 900px; overflow: hidden; background: var(--ground); color: var(--ink);">
+  <dc-import name="Main" theme="{{theme}}" hint-size="100%,900px"></dc-import>
+  <div class="scrim"></div>
+  <!-- Settings: a sheet over the window (floating, so glass's edge and shadow), its pages down the left. -->
+  <div class="sheet" role="dialog" aria-label="Settings" style="left: 50%; top: 70px; width: 960px; height: 760px; margin-left: -480px; display: flex;">
+    <dc-import name="PartSettingsNav" theme="{{theme}}" active="General" hint-size="220px,760px"></dc-import>
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--ground);">
+      <div style="display: flex; align-items: flex-start; gap: 16px; padding: 22px 24px 14px 28px;">
+        <div style="flex: 1;">
+          <h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700;">General</h2>
+          <p style="margin: 4px 0 0; font-size: 13px; line-height: 19px; color: var(--ink2);">When Lantern tells you about a chat, and how it behaves while you're away. Saved on this Mac.</p>
+        </div>
+        <button class="btn-quiet" style="height: 30px;">Close</button>
+      </div>
+      <div style="flex: 1; overflow: hidden; padding: 6px 28px 28px; display: flex; flex-direction: column; gap: 22px;">
+        <section>
+          <div class="sec-title">Notifications</div>
+          <div class="group">
+            <div class="set-row"><span class="grow">Tell me in macOS notifications and in the window</span><span class="switch on" role="switch" aria-checked="true"></span></div>
+            <div class="set-row" style="padding-left: 30px;"><span class="grow">A turn finishes</span><span class="switch on"></span></div>
+            <div class="set-row" style="padding-left: 30px;"><span class="grow">Claude needs you (a question, a plan, a permission)</span><span class="switch on"></span></div>
+            <div class="set-row" style="padding-left: 30px;"><span class="grow">A turn fails<span class="hint">A turn you stopped counts as finished.</span></span><span class="switch"></span></div>
+            <div class="set-row"><span class="grow" style="color: var(--ink2);">Not now</span><button class="btn-quiet" style="height: 26px; font-size: 12.5px;">Pause for 1 hour</button></div>
+          </div>
+        </section>
+        <section>
+          <div class="sec-title">Away</div>
+          <div class="group">
+            <div class="set-row"><span class="grow">Keep my Mac awake while Claude works<span class="hint">So a long turn finishes while you're away. The screen may still turn off, and closing the lid still sleeps the Mac.</span></span><span class="switch on"></span></div>
+          </div>
+        </section>
+        <section>
+          <div class="sec-title">Memory</div>
+          <div class="group">
+            <div class="set-row"><span class="grow">Put a chat to sleep after it has been idle for<span class="hint">Its process stops and its messages are let go; it stays in the sidebar and opening it brings it back. A chat working or waiting is never put to sleep. <span class="more">More</span></span></span>
+              <span class="select">30 minutes<svg width="7" height="10" viewBox="0 0 7 10" aria-hidden="true"><path d="m1 3.5 2.5-2.5 2.5 2.5M1 6.5 3.5 9 6 6.5" fill="none" stroke="var(--ink2)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg></span>
+            </div>
+          </div>
+        </section>
+        <section>
+          <div class="sec-title">Behaviour</div>
+          <div class="group">
+            <div class="set-row"><span class="grow">Keep restore points before each message<span class="hint">A copy of your project's files inside .git, so you can put them back. <span class="more">More</span></span></span><span class="switch on"></span></div>
+            <div class="set-row"><span class="grow">Ask before starting a team while another is working</span><span class="switch on"></span></div>
+            <div class="set-row"><span class="grow">Move a chat up the sidebar when it does something</span><span class="switch"></span></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark' };
+}
+}
+</script>
+</body>
+</html>

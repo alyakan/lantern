@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Message box</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; max-width: 760px; box-sizing: border-box; padding: 8px 0 20px; background: transparent; color: var(--ink);">
+  <div class="glass" style="border-radius: 22px; padding: 14px 14px 10px 18px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box;">
+    <label style="display: block;">
+      <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Message</span>
+      <input placeholder="{{placeholder}}" style="width: 100%; background: transparent; border: none; outline: none; color: var(--ink); font-size: 15px; line-height: 22px; padding: 0;">
+    </label>
+    <div style="display: flex; align-items: center; gap: 6px;">
+      <button aria-label="Add a picture, code or a file" style="width: 30px; height: 30px; border-radius: 9999px; border: none; background: var(--fill-tertiary); color: var(--ink); display: flex; align-items: center; justify-content: center; padding: 0;">
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+      </button>
+      <button class="pill" style="background: var(--fill-tertiary); height: 30px; padding: 0 10px 0 7px;">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--track)" stroke-width="2.4"></circle><circle cx="8" cy="8" r="6" fill="none" stroke="var(--saffron)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="23.4 37.7" transform="rotate(-90 8 8)"></circle></svg>
+        <span style="font-weight: 600;">Opus 5.5</span><span style="color: var(--ink2);">High</span>
+      </button>
+      <button class="pill" style="background: var(--fill-tertiary); height: 30px;">
+        <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><path d="M6 1 1.5 3v3.6c0 3 2 5.4 4.5 6.4 2.5-1 4.5-3.4 4.5-6.4V3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"></path></svg>Auto
+      </button>
+      <button class="pill" style="background: var(--fill-tertiary); height: 30px;">Chat</button>
+      <div style="flex: 1;"></div>
+      <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2);">
+        <sc-if value="{{working}}" hint-placeholder-val="{{ true }}"><span class="num" style="font-size: 12px; color: var(--cyan);">2:14</span></sc-if>
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-label="Context 42 percent full" role="img"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--track)" stroke-width="2.4"></circle><circle cx="8" cy="8" r="6" fill="none" stroke="var(--ink2)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="15.8 37.7" transform="rotate(-90 8 8)"></circle></svg>
+        <span class="num" style="font-size: 12px;">42%</span>
+      </span>
+      <sc-if value="{{working}}" hint-placeholder-val="{{ true }}">
+        <button aria-label="Stop" style="margin-left: 6px; width: 34px; height: 34px; border-radius: 9999px; border: 1px solid var(--saffron-edge); background: var(--saffron); display: flex; align-items: center; justify-content: center; padding: 0; box-shadow: var(--glass-shadow);">
+          <svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><rect width="11" height="11" rx="2.5" fill="#1a1712"></rect></svg>
+        </button>
+      </sc-if>
+      <sc-if value="{{idle}}" hint-placeholder-val="{{ false }}">
+        <button aria-label="Send" style="margin-left: 6px; width: 34px; height: 34px; border-radius: 9999px; border: 1px solid var(--saffron-edge); background: var(--saffron); display: flex; align-items: center; justify-content: center; padding: 0; box-shadow: var(--glass-shadow);">
+          <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><path d="M6 12.5V2M1.5 6 6 1.5 10.5 6" fill="none" stroke="#1a1712" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        </button>
+      </sc-if>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"working":{"editor":"boolean","default":true},"placeholder":{"editor":null},"$preview":{"width":760,"height":136}}'>
+class Component extends DCLogic {
+renderVals() {
+const working = this.props.working ?? true;
+return {
+tc: (this.props.theme ?? 'dark') === 'light' ? 'sai-light' : 'sai-dark',
+working: working,
+idle: !working,
+placeholder: this.props.placeholder ?? (working ? 'Add to what Claude is doing' : 'Reply to Claude'),
+};
+}
+}
+</script>
+</body>
+</html>

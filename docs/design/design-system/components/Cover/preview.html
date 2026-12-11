@@ -1,0 +1,50 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Saffron &amp; Ink</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--ground); color: var(--ink); font-family: var(--font-sans); overflow: hidden; }
+  .cover { position: relative; height: 288px; overflow: hidden; }
+  .art { position: absolute; top: 0; left: 480px; width: 480px; height: 288px; overflow: hidden; }
+  .art svg { display: block; width: 480px; height: 288px; }
+  .saf { fill: var(--saffron); }
+  .soft { fill: var(--saffron-soft); }
+  .deep { fill: var(--ink); }
+  .blk { rx: var(--radius-lg); }
+  .ring { fill: none; stroke-width: var(--space-3); stroke-linecap: round; }
+  .r1 { stroke: var(--saffron); }
+  .r2 { stroke: var(--coral); }
+  .r3 { stroke: var(--cyan); }
+  .words { position: absolute; left: var(--space-6); right: var(--space-6); bottom: var(--space-6); max-width: 440px; }
+  .name { margin: 0; font-size: 80px; line-height: .95; font-weight: 800; letter-spacing: -0.02em; color: var(--ink); }
+  .tag { margin: var(--space-2) 0 0 4px; font-size: 14px; line-height: 20px; color: var(--ink-muted); }
+</style>
+</head>
+<body>
+<div class="cover">
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 480 288" width="480" height="288">
+<!--
+  blocks      saffron 152×232 bled off the top (the brand, largest) · ink 120×112 · saffron-soft 176×96 bleeding off the right — about a third of 960×288
+  arrangement one tall saffron slab with two satellites on a shared bottom line space-6 above the edge, space-4 gutters
+  pattern     a literal motif: the three goal rings (saffron, coral, cyan), saffron yours, coral failed, cyan working; space-3 strokes, round caps
+  scales      sides in space-2 multiples; gutters space-4; corners radius-lg; ring stroke space-3
+-->
+<rect class="saf blk" x="16" y="-24" width="152" height="240" rx="24"></rect>
+<rect class="deep blk" x="184" y="152" width="120" height="112" rx="24"></rect>
+<rect class="soft blk" x="320" y="168" width="176" height="96" rx="24"></rect>
+<circle class="ring r1" cx="392" cy="84" r="60" stroke-dasharray="283 377" transform="rotate(-90 392 84)"></circle>
+<circle class="ring r2" cx="392" cy="84" r="42" stroke-dasharray="158 264" transform="rotate(-90 392 84)"></circle>
+<circle class="ring r3" cx="392" cy="84" r="24" stroke-dasharray="128 151" transform="rotate(-90 392 84)"></circle>
+</svg>
+</div>
+<div class="words">
+<h1 class="name">Saffron &amp;<br>Ink</h1>
+<p class="tag">Saffron on ink, and each colour means one thing.</p>
+</div>
+</div>
+</body>
+</html>

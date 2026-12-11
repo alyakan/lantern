@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Artifacts</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:var(--saffron-text)}a:hover{color:var(--saffron)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Done" status-kind="done" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" hint-size="232px,852px"></dc-import>
+    </div>
+    <main style="flex: 999 1 440px; min-width: 0; display: flex; flex-direction: column; padding: 0 24px;">
+      <div style="flex: 1;"><dc-import name="PartChatMini" theme="{{theme}}" hint-size="100%,420px"></dc-import></div>
+      <dc-import name="PartComposer" theme="{{theme}}" working="{{no}}" hint-size="100%,136px"></dc-import>
+    </main>
+
+    <aside aria-label="Side pane" style="flex: 1 1 660px; max-width: 680px; min-width: 0; border-left: 0.5px solid var(--line); display: flex; flex-direction: column;">
+      <dc-import name="PartPaneTabs" theme="{{theme}}" active="Artifacts" extra="Artifacts" hint-size="100%,52px"></dc-import>
+
+      <div style="padding: 6px 20px 16px; display: flex; align-items: baseline; gap: 8px;">
+        <span class="num" style="font-size: 34px; line-height: 36px;">4</span><span style="font-size: 15px; font-weight: 600; color: var(--ink2);">pages in this chat</span>
+        <div style="flex: 1;"></div>
+        <div style="display: flex; padding: 2px; border-radius: 9999px; background: var(--fill-tertiary);">
+          <button style="height: 28px; padding: 0 12px; border: 1.5px solid var(--saffron); border-radius: 9999px; background: var(--saffron-soft); color: var(--lit-ink); font-size: 12px; font-weight: 700;">This chat</button>
+          <button style="height: 28px; padding: 0 12px; border: 1.5px solid transparent; border-radius: 9999px; background: transparent; color: var(--ink2); font-size: 12px;">Project</button>
+        </div>
+      </div>
+
+      <div style="padding: 0 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+        <a href="#" style="display: flex; flex-direction: column; text-decoration: none; color: var(--ink); background: var(--surface); border-radius: 18px; overflow: hidden; box-shadow: inset 0 0 0 1.5px var(--saffron);">
+          <div aria-hidden="true" style="height: 150px; background: var(--raised); display: flex; align-items: center; justify-content: center; gap: 10px;">
+            <span style="width: 70px; height: 34px; border-radius: 10px; background: var(--surface);"></span>
+            <span style="width: 22px; height: 2px; background: var(--ink3);"></span>
+            <span style="width: 70px; height: 34px; border-radius: 10px; background: var(--saffron-soft); box-shadow: inset 0 0 0 1.5px var(--saffron);"></span>
+            <span style="width: 22px; height: 2px; background: var(--ink3);"></span>
+            <span style="width: 70px; height: 34px; border-radius: 10px; background: var(--surface);"></span>
+          </div>
+          <div style="padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 2px;">
+            <span style="font-size: 13.5px; font-weight: 600;">Reconnect flow</span>
+            <span style="font-size: 12px; color: var(--ink2);">Diagram · 12m ago</span>
+          </div>
+        </a>
+        <a href="#" style="display: flex; flex-direction: column; text-decoration: none; color: var(--ink); background: var(--surface); border-radius: 18px; overflow: hidden;">
+          <div aria-hidden="true" style="height: 150px; background: var(--raised); display: flex; align-items: flex-end; justify-content: center; gap: 8px; padding-bottom: 26px; box-sizing: border-box;">
+            <span style="width: 18px; height: 40px; border-radius: 5px 5px 0 0; background: var(--ink3);"></span>
+            <span style="width: 18px; height: 62px; border-radius: 5px 5px 0 0; background: var(--ink3);"></span>
+            <span style="width: 18px; height: 52px; border-radius: 5px 5px 0 0; background: var(--ink3);"></span>
+            <span style="width: 18px; height: 86px; border-radius: 5px 5px 0 0; background: var(--ink3);"></span>
+            <span style="width: 18px; height: 30px; border-radius: 5px 5px 0 0; background: var(--saffron);"></span>
+          </div>
+          <div style="padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 2px;">
+            <span style="font-size: 13.5px; font-weight: 600;">Wake timing</span>
+            <span style="font-size: 12px; color: var(--ink2);">Chart · 40m ago</span>
+          </div>
+        </a>
+        <a href="#" style="display: flex; flex-direction: column; text-decoration: none; color: var(--ink); background: var(--surface); border-radius: 18px; overflow: hidden;">
+          <div aria-hidden="true" style="height: 150px; background: var(--raised); padding: 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px;">
+            <span style="width: 60%; height: 10px; border-radius: 9999px; background: var(--ink3);"></span>
+            <span style="width: 90%; height: 6px; border-radius: 9999px; background: var(--line);"></span>
+            <span style="width: 82%; height: 6px; border-radius: 9999px; background: var(--line);"></span>
+            <span style="width: 88%; height: 6px; border-radius: 9999px; background: var(--line);"></span>
+            <span style="width: 40%; height: 6px; border-radius: 9999px; background: var(--line);"></span>
+          </div>
+          <div style="padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 2px;">
+            <span style="display: flex; align-items: center; gap: 6px;"><span style="font-size: 13.5px; font-weight: 600;">Socket states explained</span></span>
+            <span style="font-size: 12px; color: var(--ink2);">Page · <span style="color: var(--saffron-text);">on claude.ai</span> · 1h ago</span>
+          </div>
+        </a>
+        <a href="#" style="display: flex; flex-direction: column; text-decoration: none; color: var(--ink); background: var(--surface); border-radius: 18px; overflow: hidden;">
+          <div aria-hidden="true" style="height: 150px; background: var(--raised); display: flex; align-items: center; justify-content: center; gap: 18px;">
+            <svg width="70" height="70" viewBox="0 0 70 70"><circle cx="35" cy="35" r="27" fill="none" stroke="var(--track)" stroke-width="10"></circle><circle cx="35" cy="35" r="27" fill="none" stroke="var(--green)" stroke-width="10" stroke-linecap="round" stroke-dasharray="160 170" transform="rotate(-90 35 35)"></circle></svg>
+            <span style="display: flex; flex-direction: column; gap: 6px;"><span style="width: 56px; height: 8px; border-radius: 9999px; background: var(--green);"></span><span style="width: 40px; height: 8px; border-radius: 9999px; background: var(--coral);"></span></span>
+          </div>
+          <div style="padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 2px;">
+            <span style="font-size: 13.5px; font-weight: 600;">Test run report</span>
+            <span style="font-size: 12px; color: var(--ink2);">Report · 2h ago</span>
+          </div>
+        </a>
+      </div>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme: theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', no: false };
+}
+}
+</script>
+</body>
+</html>

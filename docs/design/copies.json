@@ -1,0 +1,13 @@
+{
+  "note": "Each claude.ai account keeps its own copy of the canvas and the design system, published from the files in this folder. Fill in a copy's links when it is first made.",
+  "accounts": {
+    "company": {
+      "canvas": "https://claude.ai/artifact/URcfTTzqC7Ams2GFTHmD8u",
+      "designSystem": "https://claude.ai/artifact/V8HpqP55zB9gavbaFeDofS"
+    },
+    "personal": {
+      "canvas": null,
+      "designSystem": null
+    }
+  }
+}

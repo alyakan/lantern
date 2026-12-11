@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sidebar, its states</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.ss-frame{border:0.5px solid var(--line);border-radius:14px;overflow:hidden;flex-shrink:0}
+.ss-cap{font-size:13px;font-weight:600;color:var(--ink)}
+.ss-sub{font-size:12px;line-height:17px;color:var(--ink2)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; padding: 28px 40px; display: flex; gap: 40px; background: var(--surface); color: var(--ink);">
+  <div style="display: flex; flex-direction: column; gap: 10px;">
+    <div><div class="ss-cap">Collapsed</div><div class="ss-sub" style="width: 56px;">Rail</div></div>
+    <div class="ss-frame"><dc-import name="PartRail" theme="{{theme}}" hint-size="56px,852px"></dc-import></div>
+  </div>
+  <div style="display: flex; flex-direction: column; gap: 10px;">
+    <div><div class="ss-cap">Chats · a project's ⋯</div><div class="ss-sub">Hover shows + and ⋯ on its header.</div></div>
+    <div class="ss-frame" style="height: 852px;"><dc-import name="PartSidebar" theme="{{theme}}" menu="{{yes}}" hint-size="232px,852px"></dc-import></div>
+  </div>
+  <div style="display: flex; flex-direction: column; gap: 10px;">
+    <div><div class="ss-cap">A team, opened</div><div class="ss-sub">Agents nest; a hovered row offers close.</div></div>
+    <div class="ss-frame" style="height: 852px;"><dc-import name="PartSidebar" theme="{{theme}}" team="{{yes}}" hover="{{yes}}" hint-size="232px,852px"></dc-import></div>
+  </div>
+  <div style="display: flex; flex-direction: column; gap: 10px;">
+    <div><div class="ss-cap">Timeline</div><div class="ss-sub">What happened, newest first.</div></div>
+    <div class="ss-frame" style="height: 852px;"><dc-import name="PartSidebar" theme="{{theme}}" view="timeline" hint-size="232px,852px"></dc-import></div>
+  </div>
+  <div style="flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 14px; padding-top: 46px;">
+    <div class="eyebrow">How the sidebar reads</div>
+    <div class="ss-sub" style="font-size: 13px; line-height: 20px;">
+      <p style="margin: 0 0 10px;">Projects have no colour of their own: a name in ink, its notes, to-dos and branch in quiet ink. Colour is only a chat's state.</p>
+      <p style="margin: 0 0 10px;"><span style="color: var(--cyan); font-weight: 600;">Working</span> is a cyan ring, <span style="color: var(--saffron-text); font-weight: 600;">Needs you</span> a saffron dot, a finished chat you haven't opened a <span style="color: var(--green); font-weight: 600;">green</span> dot. A quiet chat has none.</p>
+      <p style="margin: 0 0 10px;">The chat on screen is lit, as everything chosen is: the soft saffron fill, a 1.5-point edge, its name bold.</p>
+      <p style="margin: 0 0 10px;">A folded project with someone waiting shows how many, lit.</p>
+      <p style="margin: 0;">Menus float, so they are glass. Rows and sections are flat.</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', yes: true, no: false };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,542 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-11T12:00:00Z"
+  },
+  "title": "Lantern Mac facelift",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "Chat · working, Changes open",
+      "expand": "fill"
+    },
+    "ChatSummary.dc.html": {
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "Chat · a finished turn's summary",
+      "expand": "fill"
+    },
+    "ChatApproval.dc.html": {
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "Chat · Claude needs an approval",
+      "expand": "fill"
+    },
+    "ChatQuestion.dc.html": {
+      "x": 4560,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "Chat · Claude asks, question 1 of 2",
+      "expand": "fill"
+    },
+    "MainLight.dc.html": {
+      "x": 0,
+      "y": 1280,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Chat working, Changes open",
+      "expand": "fill"
+    },
+    "ChatSummaryLight.dc.html": {
+      "x": 1520,
+      "y": 1280,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · a finished turn's summary",
+      "expand": "fill"
+    },
+    "ChatApprovalLight.dc.html": {
+      "x": 3040,
+      "y": 1280,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Claude needs an approval",
+      "expand": "fill"
+    },
+    "ChatQuestionLight.dc.html": {
+      "x": 4560,
+      "y": 1280,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Claude asks",
+      "expand": "fill"
+    },
+    "PaneDiff.dc.html": {
+      "x": 0,
+      "y": 2560,
+      "w": 1440,
+      "h": 900,
+      "title": "Changes · a file's diff, with your note",
+      "expand": "fill"
+    },
+    "PaneFiles.dc.html": {
+      "x": 1520,
+      "y": 2560,
+      "w": 1440,
+      "h": 900,
+      "title": "Files · tree and preview",
+      "expand": "fill"
+    },
+    "PanePlan.dc.html": {
+      "x": 3040,
+      "y": 2560,
+      "w": 1440,
+      "h": 900,
+      "title": "Plan · pages built, building, planned",
+      "expand": "fill"
+    },
+    "PaneTests.dc.html": {
+      "x": 4560,
+      "y": 2560,
+      "w": 1440,
+      "h": 900,
+      "title": "Tests · a failing run",
+      "expand": "fill"
+    },
+    "PaneArtifacts.dc.html": {
+      "x": 6080,
+      "y": 2560,
+      "w": 1440,
+      "h": 900,
+      "title": "Artifacts · this chat's pages",
+      "expand": "fill"
+    },
+    "PaneDiffLight.dc.html": {
+      "x": 0,
+      "y": 3840,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · a file's diff",
+      "expand": "fill"
+    },
+    "PaneFilesLight.dc.html": {
+      "x": 1520,
+      "y": 3840,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Files",
+      "expand": "fill"
+    },
+    "PanePlanLight.dc.html": {
+      "x": 3040,
+      "y": 3840,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Plan",
+      "expand": "fill"
+    },
+    "PaneTestsLight.dc.html": {
+      "x": 4560,
+      "y": 3840,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Tests",
+      "expand": "fill"
+    },
+    "PaneArtifactsLight.dc.html": {
+      "x": 6080,
+      "y": 3840,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Artifacts",
+      "expand": "fill"
+    },
+    "PartTopBar.dc.html": {
+      "x": 0,
+      "y": 5120,
+      "w": 1440,
+      "h": 48,
+      "title": "Part · top bar"
+    },
+    "PartSidebar.dc.html": {
+      "x": 0,
+      "y": 5248,
+      "w": 232,
+      "h": 852,
+      "title": "Part · sidebar"
+    },
+    "PartComposer.dc.html": {
+      "x": 312,
+      "y": 5248,
+      "w": 760,
+      "h": 136,
+      "title": "Part · message box"
+    },
+    "PartChatMini.dc.html": {
+      "x": 1152,
+      "y": 5248,
+      "w": 720,
+      "h": 520,
+      "title": "Part · a short chat"
+    },
+    "PartPaneTabs.dc.html": {
+      "x": 1952,
+      "y": 5248,
+      "w": 560,
+      "h": 52,
+      "title": "Part · pane tabs"
+    },
+    "PartChangesList.dc.html": {
+      "x": 2592,
+      "y": 5248,
+      "w": 520,
+      "h": 780,
+      "title": "Part · Changes list"
+    },
+    "PartRail.dc.html": {
+      "x": 3192,
+      "y": 5248,
+      "w": 56,
+      "h": 852,
+      "title": "Part · collapsed rail"
+    },
+    "SidebarStates.dc.html": {
+      "x": 0,
+      "y": 6440,
+      "w": 1440,
+      "h": 960,
+      "title": "Sidebar · its states",
+      "expand": "fill"
+    },
+    "SidebarHover.dc.html": {
+      "x": 1520,
+      "y": 6440,
+      "w": 1440,
+      "h": 900,
+      "title": "Sidebar · collapsed, opened over the chat",
+      "expand": "fill"
+    },
+    "SidebarStatesLight.dc.html": {
+      "x": 0,
+      "y": 7720,
+      "w": 1440,
+      "h": 960,
+      "title": "Light · sidebar states",
+      "expand": "fill"
+    },
+    "SidebarHoverLight.dc.html": {
+      "x": 1520,
+      "y": 7720,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · sidebar over the chat",
+      "expand": "fill"
+    },
+    "PartSettingsNav.dc.html": {
+      "x": 3328,
+      "y": 5248,
+      "w": 220,
+      "h": 760,
+      "title": "Part · Settings pages"
+    },
+    "SettingsGeneral.dc.html": {
+      "x": 0,
+      "y": 9000,
+      "w": 1440,
+      "h": 900,
+      "title": "Settings · General",
+      "expand": "fill"
+    },
+    "SettingsModels.dc.html": {
+      "x": 1520,
+      "y": 9000,
+      "w": 1440,
+      "h": 900,
+      "title": "Settings · Models, a preset open",
+      "expand": "fill"
+    },
+    "Sheets.dc.html": {
+      "x": 3040,
+      "y": 9000,
+      "w": 1440,
+      "h": 900,
+      "title": "Sheets · close, notes, shortcuts",
+      "expand": "fill"
+    },
+    "SettingsGeneralLight.dc.html": {
+      "x": 0,
+      "y": 10280,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Settings, General",
+      "expand": "fill"
+    },
+    "SettingsModelsLight.dc.html": {
+      "x": 1520,
+      "y": 10280,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Settings, Models",
+      "expand": "fill"
+    },
+    "SheetsLight.dc.html": {
+      "x": 3040,
+      "y": 10280,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · sheets",
+      "expand": "fill"
+    },
+    "Inbox.dc.html": {
+      "x": 0,
+      "y": 11700,
+      "w": 1440,
+      "h": 900,
+      "title": "Inbox · what needs you, in every project",
+      "expand": "fill"
+    },
+    "Insights.dc.html": {
+      "x": 1520,
+      "y": 11700,
+      "w": 1440,
+      "h": 900,
+      "title": "Insights · a week",
+      "expand": "fill"
+    },
+    "Storage.dc.html": {
+      "x": 3040,
+      "y": 11700,
+      "w": 1440,
+      "h": 900,
+      "title": "Storage · the disk scan",
+      "expand": "fill"
+    },
+    "NewChat.dc.html": {
+      "x": 4560,
+      "y": 11700,
+      "w": 1440,
+      "h": 900,
+      "title": "New chat · the menu and an empty chat",
+      "expand": "fill"
+    },
+    "TeamCanvas.dc.html": {
+      "x": 6080,
+      "y": 11700,
+      "w": 1440,
+      "h": 900,
+      "title": "Team canvas · one agent needs you",
+      "expand": "fill"
+    },
+    "History.dc.html": {
+      "x": 7600,
+      "y": 11700,
+      "w": 1100,
+      "h": 580,
+      "title": "History · list and search"
+    },
+    "Projects.dc.html": {
+      "x": 8780,
+      "y": 11700,
+      "w": 960,
+      "h": 700,
+      "title": "Projects · one at a time"
+    },
+    "InboxLight.dc.html": {
+      "x": 0,
+      "y": 13120,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Inbox",
+      "expand": "fill"
+    },
+    "InsightsLight.dc.html": {
+      "x": 1520,
+      "y": 13120,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Insights",
+      "expand": "fill"
+    },
+    "StorageLight.dc.html": {
+      "x": 3040,
+      "y": 13120,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Storage",
+      "expand": "fill"
+    },
+    "NewChatLight.dc.html": {
+      "x": 4560,
+      "y": 13120,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · New chat",
+      "expand": "fill"
+    },
+    "TeamCanvasLight.dc.html": {
+      "x": 6080,
+      "y": 13120,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · team canvas",
+      "expand": "fill"
+    },
+    "HistoryLight.dc.html": {
+      "x": 7600,
+      "y": 13120,
+      "w": 1100,
+      "h": 580,
+      "title": "Light · History"
+    },
+    "ProjectsLight.dc.html": {
+      "x": 8780,
+      "y": 13120,
+      "w": 960,
+      "h": 700,
+      "title": "Light · Projects"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "ChatSummary.dc.html",
+    "ChatApproval.dc.html",
+    "ChatQuestion.dc.html",
+    "MainLight.dc.html",
+    "ChatSummaryLight.dc.html",
+    "ChatApprovalLight.dc.html",
+    "ChatQuestionLight.dc.html",
+    "PaneDiff.dc.html",
+    "PaneFiles.dc.html",
+    "PanePlan.dc.html",
+    "PaneTests.dc.html",
+    "PaneArtifacts.dc.html",
+    "PaneDiffLight.dc.html",
+    "PaneFilesLight.dc.html",
+    "PanePlanLight.dc.html",
+    "PaneTestsLight.dc.html",
+    "PaneArtifactsLight.dc.html",
+    "PartTopBar.dc.html",
+    "PartSidebar.dc.html",
+    "PartComposer.dc.html",
+    "PartChatMini.dc.html",
+    "PartPaneTabs.dc.html",
+    "PartChangesList.dc.html",
+    "PartRail.dc.html",
+    "SidebarStates.dc.html",
+    "SidebarHover.dc.html",
+    "SidebarStatesLight.dc.html",
+    "SidebarHoverLight.dc.html",
+    "PartSettingsNav.dc.html",
+    "SettingsGeneral.dc.html",
+    "SettingsModels.dc.html",
+    "Sheets.dc.html",
+    "SettingsGeneralLight.dc.html",
+    "SettingsModelsLight.dc.html",
+    "SheetsLight.dc.html",
+    "Inbox.dc.html",
+    "Insights.dc.html",
+    "Storage.dc.html",
+    "NewChat.dc.html",
+    "TeamCanvas.dc.html",
+    "History.dc.html",
+    "Projects.dc.html",
+    "InboxLight.dc.html",
+    "InsightsLight.dc.html",
+    "StorageLight.dc.html",
+    "NewChatLight.dc.html",
+    "TeamCanvasLight.dc.html",
+    "HistoryLight.dc.html",
+    "ProjectsLight.dc.html"
+  ],
+  "notes": {
+    "rowChat": {
+      "x": 0,
+      "y": -260,
+      "text": "Chat · Saffron & Ink, dark",
+      "kind": "title1",
+      "maxW": 6000
+    },
+    "rowChatLight": {
+      "x": 0,
+      "y": 1020,
+      "text": "Chat · the light twin",
+      "kind": "title1",
+      "maxW": 6000
+    },
+    "rowPane": {
+      "x": 0,
+      "y": 2300,
+      "text": "Right-hand pane · dark",
+      "kind": "title1",
+      "maxW": 7520
+    },
+    "rowPaneLight": {
+      "x": 0,
+      "y": 3580,
+      "text": "Right-hand pane · the light twin",
+      "kind": "title1",
+      "maxW": 7520
+    },
+    "rowParts": {
+      "x": 0,
+      "y": 4860,
+      "text": "Parts every board is built from",
+      "kind": "title1",
+      "maxW": 3112
+    },
+    "rowSidebar": {
+      "x": 0,
+      "y": 6180,
+      "text": "Sidebar · dark",
+      "kind": "title1",
+      "maxW": 3000
+    },
+    "rowSidebarLight": {
+      "x": 0,
+      "y": 7460,
+      "text": "Sidebar · the light twin",
+      "kind": "title1",
+      "maxW": 3000
+    },
+    "rowSettings": {
+      "x": 0,
+      "y": 8740,
+      "text": "Settings and sheets · dark",
+      "kind": "title1",
+      "maxW": 4480
+    },
+    "rowSettingsLight": {
+      "x": 0,
+      "y": 10020,
+      "text": "Settings and sheets · the light twin",
+      "kind": "title1",
+      "maxW": 4480
+    },
+    "rowTools": {
+      "x": 0,
+      "y": 11440,
+      "text": "Inbox, Insights, Storage, New chat, team canvas, History, Projects · dark",
+      "kind": "title1",
+      "maxW": 9740
+    },
+    "rowToolsLight": {
+      "x": 0,
+      "y": 12860,
+      "text": "The same, the light twin",
+      "kind": "title1",
+      "maxW": 9740
+    }
+  },
+  "designSystems": [
+    {
+      "title": "Saffron & Ink",
+      "namespace": "saffron-ink",
+      "artifact": "https://claude.ai/artifact/V8HpqP55zB9gavbaFeDofS",
+      "version": "1796989903-9cda",
+      "copiedAt": "2026-12-11T14:30:00Z"
+    }
+  ]
+}
