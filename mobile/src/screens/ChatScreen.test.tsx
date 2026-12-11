@@ -383,6 +383,26 @@ describe("a chat", () => {
       expect(StyleSheet.flatten(screen.getByLabelText("Message").props.style).minHeight).toBe(barButton);
     });
 
+    it("takes the keyboard down before the + opens its menu, so the menu opens over where the + ends up, not half way up", async () => {
+      const handlers = new Map<string, (e?: unknown) => void>();
+      const listen = jest.spyOn(Keyboard, "addListener").mockImplementation(((name: string, handler: (e?: unknown) => void) => {
+        handlers.set(name, handler);
+        return { remove: () => {} };
+      }) as never);
+      const up = jest.spyOn(Keyboard, "isVisible").mockReturnValue(true);
+      const dismiss = jest.spyOn(Keyboard, "dismiss");
+      await withSession(talk);
+      await fireEvent.press(screen.getByRole("menu", { name: "Attach and tools" }));
+      expect(dismiss).toHaveBeenCalled();
+      // Not yet: the keyboard is still going.
+      expect(screen.queryAllByRole("button", { name: "Close the menu" })).toHaveLength(0);
+      await act(async () => handlers.get("keyboardDidHide")?.());
+      await waitFor(() => expect(screen.getAllByRole("button", { name: "Close the menu" }).length).toBeGreaterThan(0));
+      listen.mockRestore();
+      up.mockRestore();
+      dismiss.mockRestore();
+    });
+
     it("keeps the room under the chat bar the same when the keyboard comes, so nothing changes size at that moment", async () => {
       const handlers = new Map<string, (e?: unknown) => void>();
       const spy = jest.spyOn(Keyboard, "addListener").mockImplementation(((name: string, handler: (e?: unknown) => void) => {

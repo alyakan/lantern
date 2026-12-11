@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from "react";
 import { useRecyclingState } from "@shopify/flash-list";
 import { useLayout } from "../shell/useLayout";
-import { ActivityIndicator, Animated, Easing, Image, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, Image, Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import type { Item } from "../sync/reducer";
@@ -1268,6 +1268,9 @@ export function MicButton({ listening, ready, onPress, disc = false, size = barB
   );
 }
 
+/** How long the + waits for the keyboard to go before it opens its menu anyway. */
+export const KEYBOARD_OUT_MS = 450;
+
 /**
  * The + beside the message box: it offers pictures to attach, and is dimmed while one is being fetched or when no more fit.
  * On iOS it is the system's own menu, opening from the + with a symbol for each source, as Messages has it; elsewhere it
@@ -1281,12 +1284,34 @@ export function PlusButton({ busy, full, items, size }: { /** The disc's width w
   // A soft circle, as the Claude app draws it, in the box's own ink.
   const side = size ?? barButton;
   const disc = { width: side, height: side, borderRadius: side / 2, backgroundColor: `${colors.ink}1F` };
-  const open = () => {
-    // Open at once (where the + usually is), then where it really is once that is measured.
-    setAnchor({ x: 12, y: height - side - 34, width: side, height: side });
+  const measure = () =>
     ref.current?.measureInWindow?.((x: number, y: number, width: number, h: number) => {
       if (width > 0) setAnchor({ x, y, width, height: h || side });
     });
+  const open = () => {
+    // The menu takes the keyboard down with it, and the + goes down with the box: so the keyboard goes first, and the menu
+    // opens over where the + then is (not where it was, half way up the screen).
+    if (Keyboard.isVisible()) {
+      let done = false;
+      const settle = () => {
+        if (done) return;
+        done = true;
+        sub.remove();
+        clearTimeout(late);
+        // The box has one more frame to move down after the keyboard says it is gone.
+        requestAnimationFrame(() => {
+          setAnchor({ x: 12, y: height - side - 34, width: side, height: side });
+          measure();
+        });
+      };
+      const sub = Keyboard.addListener("keyboardDidHide", settle);
+      const late = setTimeout(settle, KEYBOARD_OUT_MS);
+      Keyboard.dismiss();
+      return;
+    }
+    // Open at once (where the + usually is), then where it really is once that is measured.
+    setAnchor({ x: 12, y: height - side - 34, width: side, height: side });
+    measure();
   };
   return (
     <View ref={ref} collapsable={false}>
