@@ -10,7 +10,7 @@ import { PressScale } from "../ui/motion";
 import { Sheet } from "../ui/Sheet";
 import { radius, space, useColors } from "../ui/theme";
 import { windowOf } from "../view/plan";
-import { claudeUsage, currentUsageWindows, tightestOf } from "../view/providerUsage";
+import { accountUsage, claudeUsage, currentUsageWindows, tightestOf } from "../view/providerUsage";
 
 /** Where a chat runs, as one tile of the board: a provider, and for Claude Code which account (null: the default login). */
 export interface RunTile {
@@ -69,8 +69,8 @@ export function RunItOnSheet({ providers, accounts, plan, usage, tile, onTile, m
   const now = Date.now();
   const claudeTiles = (provider: string | null): (RunTile & { name: string; sub: string | null; reading: ProviderUsage | undefined })[] => [
     { provider, account: null, name: "Claude", sub: accounts.length > 0 ? "Default login" : null, reading: claudeUsage(plan) },
-    // Another account's limits aren't sent to the phone: its tile has no ring.
-    ...accounts.map((a) => ({ provider, account: a.id, name: "Claude", sub: a.name, reading: undefined })),
+    // Another account's limits, when the Mac sends them (one that keeps them apart): its own ring.
+    ...accounts.map((a) => ({ provider, account: a.id, name: "Claude", sub: a.name, reading: accountUsage(plan?.accounts?.find((p) => p.id === a.id)) })),
   ];
   // Only Claude Code to run on (or an older Mac): its accounts, with no provider to choose.
   const tiles = providers.length <= 1 ? claudeTiles(null) : [{ provider: null, account: null, name: "As on your Mac", sub: "the project's own", reading: undefined }, ...providers.flatMap((p) => (p.id === "claude" ? claudeTiles("claude") : [{ provider: p.id, account: null, name: p.name, sub: null, reading: usage[p.id] }]))];
@@ -96,12 +96,13 @@ export function RunItOnSheet({ providers, accounts, plan, usage, tile, onTile, m
                 const w = t.reading ? tightestOf(currentUsageWindows(t.reading, now), now) : null;
                 const view = w ? windowOf(w, now) : null;
                 const tight = !!view && view.tone !== "ok";
-                const when = view ? (tight && view.short ? view.short.charAt(0).toLowerCase() + view.short.slice(1) : view.title === "Weekly limit" ? "week" : view.title.toLowerCase()) : null;
+                // "out Sat" (the day alone, as the board), else which limit the ring is: "session", "week".
+                const when = view ? (tight && view.short ? view.short.charAt(0).toLowerCase() + view.short.slice(1).replace(/^(ut (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun|today|tomorrow)) \d\d:\d\d$/, "$1") : view.title === "Weekly limit" ? "week" : view.title.toLowerCase()) : null;
                 const label = [t.name, t.sub, view ? `${view.percent} percent of its ${view.title.toLowerCase()} used` : null].filter(Boolean).join(", ");
                 return (
-                  <PressScale key={`${t.provider ?? "own"}:${t.account ?? ""}`} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected: on, checked: on }} onPress={() => onTile({ provider: t.provider, account: t.account })} haptic="select" scaleTo={0.97} style={{ flexBasis: "47%", flexGrow: 1, minHeight: 92, paddingHorizontal: 14, paddingVertical: 14, gap: 12, justifyContent: "space-between", borderRadius: 22, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? (colors.isDark ? `${colors.hi}2e` : colors.hiSoft) : colors.isDark ? colors.raised : colors.paper }}>
+                  <PressScale key={`${t.provider ?? "own"}:${t.account ?? ""}`} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected: on, checked: on }} onPress={() => onTile({ provider: t.provider, account: t.account })} haptic="select" scaleTo={0.97} style={{ width: "48.5%", minHeight: 92, paddingHorizontal: 14, paddingVertical: 14, gap: 12, justifyContent: "space-between", borderRadius: 22, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? (colors.isDark ? `${colors.hi}2e` : colors.hiSoft) : colors.isDark ? colors.raised : colors.paper }}>
                     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-                      <Txt variant="body" numberOfLines={2} style={{ flex: 1, fontSize: 20, lineHeight: 25, fontWeight: "700" }}>
+                      <Txt variant="body" numberOfLines={t.name.includes(" ") ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ flex: 1, fontSize: 20, lineHeight: 25, fontWeight: "700" }}>
                         {t.name}
                       </Txt>
                       {view && <Ring percent={view.percent} tight={tight} />}
