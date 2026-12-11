@@ -13,7 +13,7 @@ import { DiffSkeleton } from "../ui/skeleton";
 import { radius, space, useColors } from "../ui/theme";
 import { changedFiles } from "../view/changes";
 import { ago } from "../view/home";
-import { artifactFolder, artifactTitle, KIND_LABEL, MERMAID_NOTE, WEB_NOTE, type Artifact, type ArtifactKind } from "../view/artifacts";
+import { artifactFolder, artifactHeading, artifactTitle, changedWhen, KIND_LABEL, MERMAID_NOTE, WEB_NOTE, type Artifact, type ArtifactKind } from "../view/artifacts";
 import { BackPill, FloatIcon } from "./ChangesPane";
 
 /**
@@ -308,8 +308,8 @@ function PhoneArtifacts({ head, items, listError, current, text, error, onOpen, 
                   <PressScale key={a.name} accessibilityRole="button" accessibilityLabel={`${artifactFolder(a.name)}${artifactTitle(a.name)}, ${KIND_LABEL[a.kind]}`} accessibilityHint="Opens it" onPress={() => onOpen(a.name)} haptic="select" scaleTo={0.97} style={{ flexBasis: "47%", flexGrow: 1, borderRadius: 18, overflow: "hidden", backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
                     <Thumb kind={a.kind} />
                     <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12, gap: 6 }}>
-                      <Txt variant="body" numberOfLines={2} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
-                        {artifactTitle(a.name)}
+                      <Txt variant="body" numberOfLines={2} style={{ fontSize: 17, lineHeight: 22, fontWeight: "700" }}>
+                        {artifactHeading(a.name)}
                       </Txt>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                         <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: colors.isDark ? chip.bg : colors.wash }}>
@@ -319,7 +319,7 @@ function PhoneArtifacts({ head, items, listError, current, text, error, onOpen, 
                         </View>
                         {!!a.modified && (
                           <Txt variant="small" tone="ink2" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 20 }}>
-                            {ago(a.modified, now)}
+                            {changedWhen(ago(a.modified, now))}
                           </Txt>
                         )}
                       </View>

@@ -48,7 +48,7 @@ describe("the Artifacts pane", () => {
     await waitFor(() => expect(lastOf("artifact_read")).toEqual({ op: "artifact_read", slot: "a", name: "flow.md" }));
     expect(await screen.findByText("Release flow")).toBeTruthy();
     expect(screen.queryByTestId("web")).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "arch, Diagram" }));
+    await fireEvent.press(screen.getByRole("button", { name: "arch, Flow" }));
     expect(await screen.findByText("A diagram is drawn on your Mac. Its source is here.")).toBeTruthy();
   });
 

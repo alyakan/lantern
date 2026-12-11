@@ -118,11 +118,7 @@ export function TurnSheet({ result, took, onFile, onAllFiles, onClose }: { resul
                     <Stat n={t.passed} label="passed" color={colors.go} strong />
                     <Stat n={t.failed} label="failed" color={t.failed ? colors.stop : undefined} strong={t.failed > 0} />
                     {t.skipped > 0 && <Stat n={t.skipped} label="skipped" />}
-                    {!!took && (
-                      <Txt variant="small" tone="ink2" style={{ fontSize: 15 }}>
-                        {took}
-                      </Txt>
-                    )}
+                    {!!took && <Took took={took} />}
                   </View>
                   {!!t.command && (
                     <Txt numberOfLines={2} style={{ fontFamily: fonts.mono, fontSize: 13, lineHeight: 18, color: colors.ink2 }}>
@@ -181,6 +177,27 @@ export function TurnSheet({ result, took, onFile, onAllFiles, onClose }: { resul
 }
 
 /** A number and its word, as the sheet's tests line has them: "312 passed". */
+/** How long the turn took as the board draws it beside the counts: each number as big as theirs, each unit small ("41 s",
+ * "3 min 12 s"). */
+function Took({ took }: { took: string }) {
+  const parts = took.split(/(\d+)/).filter(Boolean);
+  return (
+    <Txt variant="small" tone="ink2" style={{ fontSize: 15 }}>
+      {parts.map((p, i) =>
+        /^\d+$/.test(p) ? (
+          <Num key={i} size={22}>
+            {p}
+          </Num>
+        ) : (
+          <Txt key={i} variant="small" tone="ink2" style={{ fontSize: 15 }}>
+            {p}
+          </Txt>
+        ),
+      )}
+    </Txt>
+  );
+}
+
 function Stat({ n, label, color, strong = false }: { n: number; label: string; color?: string; strong?: boolean }) {
   return (
     <Txt variant="small" tone="ink2" style={{ fontSize: 15 }}>

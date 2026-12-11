@@ -37,7 +37,8 @@ export function artifactFolder(name: string): string {
   return i < 0 ? "" : name.slice(0, i + 1);
 }
 
-export const KIND_LABEL: Record<ArtifactKind, string> = { html: "Page", svg: "Picture", markdown: "Notes", mermaid: "Diagram" };
+// As the PaneArtifacts board names them.
+export const KIND_LABEL: Record<ArtifactKind, string> = { html: "Page", svg: "Map", markdown: "Notes", mermaid: "Flow" };
 
 /** The words of a page that is drawn here, and what the page can't do on a phone. */
 export const WEB_NOTE = "Shown without scripts, and nothing it links to is loaded.";
@@ -89,4 +90,17 @@ export function artifactDocument(body: string, p: Palette): string {
 /** Whether a load the web view asks for is the page itself, or a place in it (nothing else may load or open from it). */
 export function isOwnPage(url: string): boolean {
   return url === "about:blank" || url.startsWith("about:blank#");
+}
+
+/** A card's title as the board writes it: the name's words with the first a capital ("Reconnect flow"). */
+export function artifactHeading(name: string): string {
+  const t = artifactTitle(name);
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** When it changed, as a card says it: "4 min ago", "Yesterday", "3 days ago" (from home's `ago`). */
+export function changedWhen(ago: string): string {
+  if (ago === "now") return "Just now";
+  if (ago === "1 day") return "Yesterday";
+  return `${ago} ago`;
 }

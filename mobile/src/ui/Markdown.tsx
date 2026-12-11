@@ -324,10 +324,11 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
   // and the code under it, with no header or Copy (it is what you sent).
   if (onCard && tone === "ink") {
     return (
-      <View testID="your-code" style={{ backgroundColor: dark ? "#111113" : colors.paper, borderRadius: 22, padding: 12, gap: 10, overflow: "hidden" }}>
+      // It reaches almost to the bubble's edge (6 points in, where words sit 14 in), so a line of code has room to stay one line.
+      <View testID="your-code" style={{ backgroundColor: dark ? "#111113" : colors.paper, borderRadius: 22, padding: 10, marginHorizontal: -8, marginTop: -4, gap: 10, overflow: "hidden" }}>
         <View style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 11, paddingVertical: 4, borderRadius: 999, backgroundColor: dark ? "#1c1c1e" : colors.wash }}>
-          <Text style={{ color: dark ? colors.hi : colors.ink, fontSize: 15, fontWeight: "800" }}>{(lang || "code").toUpperCase()}</Text>
-          <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.ink, fontSize: 15 }}>
+          <Text style={{ color: dark ? colors.hi : colors.ink, fontSize: 13, fontWeight: "800" }}>{(lang || "code").toUpperCase()}</Text>
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.ink, fontSize: 13 }}>
             {title ? fileName(title) : total === 1 ? "1 line" : `${total} lines`}
             {title && start !== undefined ? (
               <Text>
@@ -337,7 +338,7 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
             ) : null}
           </Text>
         </View>
-        <Text selectable style={[scale.mono, { fontSize: 14, lineHeight: 21, color: dark ? CODE_INK : l.code, paddingHorizontal: 4 }]}>
+        <Text selectable style={[scale.mono, { fontSize: 12, lineHeight: 18, color: dark ? CODE_INK : l.code, paddingHorizontal: 2 }]}>
           {lines.map((line, i) => (
             <Fragment key={i}>
               {i > 0 ? "\n" : ""}

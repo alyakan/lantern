@@ -7,17 +7,19 @@ export interface ChangedFile {
   path: string;
   /** The last part of the path. */
   name: string;
-  /** The folder the file is in, as far as the path says (empty for a bare name). */
+  /** The folder the file is in, up to three deep ("mobile/src/net", as the boards show it; empty for a bare name). */
   folder: string;
   added: number;
   removed: number;
   created: boolean;
+  /** Removed by the change: the row strikes its name through. */
+  deleted?: boolean;
   /** A file a link in the chat named that isn't one of the list's: shown, with no counts. */
   linked?: boolean;
 }
 
 const nameOf = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
-const folderOf = (path: string) => path.split("/").filter(Boolean).slice(-3, -1).join("/");
+const folderOf = (path: string) => path.split("/").filter(Boolean).slice(-4, -1).join("/");
 
 /** One row per file the chat's steps edited, the most recently edited first; a file edited twice counts both, and counts as created if it was created. */
 export function changedFiles(items: Item[]): ChangedFile[] {
@@ -67,7 +69,7 @@ export const EMPTY_SCOPE: Record<RemoteChangeScope, string> = {
 
 /** The Mac's list of a view, as the pane's rows: by path, as its Changes tab lists them. */
 export function fromMac(files: RemoteChangedFile[]): ChangedFile[] {
-  return files.map((f) => ({ path: f.path, name: nameOf(f.path), folder: folderOf(f.path), added: f.added, removed: f.removed, created: f.created }));
+  return files.map((f) => ({ path: f.path, name: nameOf(f.path), folder: folderOf(f.path), added: f.added, removed: f.removed, created: f.created, ...(f.deleted ? { deleted: true } : {}) }));
 }
 
 /** The rows, with a file a link named first when it isn't one of them (by the path it names in the list, if it is). */

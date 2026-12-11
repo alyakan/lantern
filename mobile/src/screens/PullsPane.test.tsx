@@ -94,6 +94,21 @@ describe("the Pull requests pane", () => {
     expect(screen.getByText("Old one")).toBeTruthy();
   });
 
+  it("on a phone, leads with the chat's own pull request in a card, by Your work, and gives the others their place in their stack", async () => {
+    const { controller } = makeController();
+    const item = (number: number, over: object) => ({ key: `pr${number}`, repo: "r", title: "", stage: "checks", tone: "wait", word: "", meta: "", at: null, number, feature: null, issue: null, url: null, sig: "s", step_only: false, fold: null, next: null, issue_url: null, branch: null, stack: null, chat: null, ...over });
+    const work = { items: [item(9, { branch: "fix/lonely", stack: { id: 9, pos: 1, of: 2, on: null }, chat: { slot: "a", title: "T" } }), item(10, { stack: { id: 9, pos: 2, of: 2, on: 9 } })] };
+    const pulls = { ...BOARD, sections: [{ title: "Yours", folded: false, rows: [row({}), row({ key: "pull:10", title: "Above it", meta: ["#10"], word: "In review", tone: "wait" })] }] };
+    attachSession(controller, { pulls, work }, ["pulls", "work"]);
+    await renderWith(<PullsPane slot="a" onHide={jest.fn()} head={<></>} />, { chats: [chat()], events: { a: [] } }, controller);
+    expect(await screen.findByText("This chat's branch")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "This chat's pull request: Lonely, Checks failing" })).toBeTruthy();
+    expect(screen.getByText("#9 · updated 1h ago · fix/lonely · 1 of 2 in a stack")).toBeTruthy();
+    // The rest of the list goes on below it, without it, and each one says where it sits in its stack.
+    expect(screen.getByText("Yours · 1")).toBeTruthy();
+    expect(screen.getByLabelText("2 of 2 in a stack")).toBeTruthy();
+  });
+
   it("sends back only a step's key, and says where the Mac sent it", async () => {
     const { lastOf } = await pane();
     await fireEvent.press(await screen.findByRole("button", { name: "Fix checks" }));

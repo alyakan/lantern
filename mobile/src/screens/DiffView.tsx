@@ -117,9 +117,9 @@ function MdText({ line, colors }: { line: MdLine; colors: Palette }) {
  * so a swipe on the card still turns the page. `rows`, in place of `text`, draws a few rows of a diff (a finding's lines) and
  * `named` marks the new-file lines among them with a bar.
  */
-export function DiffView({ path, text = "", rows: given, named, wrap = false }: { path: string; text?: string; rows?: DiffRow[]; named?: [number, number]; wrap?: boolean }) {
+export function DiffView({ path, text = "", rows: given, named, wrap = false, gaps = true }: { path: string; text?: string; rows?: DiffRow[]; named?: [number, number]; wrap?: boolean; /** The bar that says lines were skipped ("⋯ line 84"); off for a hunk drawn in a card of its own. */ gaps?: boolean }) {
   const colors = useColors();
-  const rows = useMemo(() => given ?? parseUnifiedDiff(text), [given, text]);
+  const rows = useMemo(() => (given ?? parseUnifiedDiff(text)).filter((r) => gaps || r.kind !== "gap"), [given, text, gaps]);
   const markdown = isMarkdown(path);
   const lang = languageOf(path);
   const tokens = useMemo(() => (markdown ? null : tokensOf(rows, lang)), [rows, markdown, lang]);
