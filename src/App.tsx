@@ -3304,6 +3304,8 @@ export default function App() {
     onSingle: setSingleProject,
     noted: notedFolders(notesBy),
     timeline: () => timelineEvents(chats, openByProject, inbox),
+    phones: phonesOn,
+    onPhones: () => setSettingsAt("remote"),
   };
 
   const restartToUpdate = () => {

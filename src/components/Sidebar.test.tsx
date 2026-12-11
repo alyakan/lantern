@@ -142,11 +142,14 @@ describe("the open sidebar's projects", () => {
     expect(project("lantern").querySelector(".sb-past-list")).toBeNull();
   });
 
-  it("heads each project with its initials, in a colour of its own", async () => {
+  it("heads each project with a chevron and its name (the rail's short name kept for opening and closing), in a colour of its own", async () => {
     setup({ open: ALL_OPEN, colors: { [LANTERN]: 2, [MONITOR]: 5 } });
     await waitFor(() => expect(screen.getAllByRole("region")).toHaveLength(3));
-    const initialsOf = (name: string) => project(name).querySelector(".sb-project-initials")?.textContent;
-    expect([initialsOf("lantern"), initialsOf("network-monitor"), initialsOf("lumiform-ios")]).toEqual(["LA", "NM", "LI"]);
+    const shortOf = (name: string) => project(name).querySelector(".sb-short")?.textContent;
+    expect([shortOf("lantern"), shortOf("network-monitor"), shortOf("lumiform-ios")]).toEqual(["LAN", "NET", "LUM"]);
+    const toggle = project("lantern").querySelector(".sb-header-toggle")!;
+    expect([...toggle.children].map((c) => c.className.split(" ")[0])).toEqual(["sb-bar-label", "sb-fold", "sb-name", expect.anything(), expect.anything()].slice(0, toggle.children.length));
+    expect(toggle.querySelector(".sb-project-initials")).toBeNull();
     expect(project("lantern").style.getPropertyValue("--pc")).toBe(PROJECT_COLORS[2]);
     expect(project("network-monitor").style.getPropertyValue("--pc")).toBe(PROJECT_COLORS[5]);
   });
@@ -167,6 +170,24 @@ describe("the open sidebar's projects", () => {
     setup({ open });
     const row = rowOf("Code review, Codex, lantern, Done");
     expect(row.querySelector(".sb-provider")).toHaveTextContent("Codex");
+  });
+
+  it("names the provider only when it isn't Claude", () => {
+    setup();
+    expect(rowOf("Fix restore mode, Claude, lantern, Needs you").querySelector(".sb-provider")).toBeNull();
+  });
+
+  it("says since when a chat works or finished, and only the day once that is more than a day back", () => {
+    const now = Date.now();
+    const open = { [LANTERN]: { ...lanternOpen, items: [
+      { kind: "chat" as const, ...chat("w1", "Working one", { state: "running", at: now - 125_000 }) },
+      { kind: "chat" as const, ...chat("d1", "Done one", { at: now - 3_700_000 }) },
+      { kind: "chat" as const, ...chat("o1", "Old one", { at: now - 3 * 86_400_000 }) },
+    ] } };
+    setup({ open });
+    expect(rowOf(/^Working one/).querySelector(".sb-status")).toHaveTextContent("Working · 2m");
+    expect(rowOf(/^Done one/).querySelector(".sb-status")).toHaveTextContent("Done · 1h");
+    expect(rowOf(/^Old one/).querySelector(".sb-status")?.textContent).toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/);
   });
 
   it("says when a chat is pinned or has tasks in the background", () => {
@@ -224,7 +245,9 @@ describe("the open sidebar's projects", () => {
     expect(within(agents).getByRole("button", { name: "ui pass, Claude, lantern, Unread" })).toBeInTheDocument();
     const team = rowOf(/^Team: audit sweep/);
     expect(team.querySelector(".sb-chip")).toHaveClass("team");
-    expect(team).toHaveTextContent("Team: audit sweep");
+    // A team's row is its name after a people icon (VoiceOver hears "Team: audit sweep").
+    expect(team.querySelector(".sb-title-line .sb-team svg")).not.toBeNull();
+    expect(team.querySelector(".sb-title")).toHaveTextContent(/^audit sweep$/);
   });
 
   it("marks what works, what needs you and what finished unread; a plain finished chat has no mark", () => {
@@ -751,7 +774,7 @@ describe("the collapsed sidebar", () => {
   const bar = (over: Partial<React.ComponentProps<typeof Sidebar>> = {}) => setup({ mode: "collapsed", loadRecent: async () => [{ path: LANTERN, updated_ms: 3 }, { path: MONITOR, updated_ms: 2 }, { path: IOS, updated_ms: 1 }], open: { [LANTERN]: { ...lanternOpen, items: [...lanternOpen.items, { kind: "chat", ...chat("s4", "Release notes", { unread: true }) }] }, [MONITOR]: { items: [{ kind: "chat", ...chat("m1", "Retry the proxy") }], sessionIds: [], needs: 0, target: null } }, ...over });
   const square = (name: RegExp) => screen.getByRole("button", { name });
 
-  it("has a square for each open chat and team, but none for an agent, with the chat's initials, and a label above each project", async () => {
+  it("has a pill for each open chat and team, but none for an agent, with the chat's initials, and a hairline and short name above each project", async () => {
     bar();
     await waitFor(() => expect(screen.getAllByRole("list")).toHaveLength(2));
     const lantern = screen.getByRole("list", { name: "lantern" });
@@ -760,11 +783,11 @@ describe("the collapsed sidebar", () => {
     expect(within(lantern).getAllByRole("button").map((b) => b.querySelector(".sb-initials")?.textContent)).toEqual(["FR", "AS", "NT", "DC", "TD", "RN"]);
     expect(within(screen.getByRole("list", { name: "network-monitor" })).getByText("RP")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /security pass/ })).toBeNull();
-    // Above each project's squares, its initials, with its name as the tooltip.
+    // Above each project's pills, a hairline and its first three letters, with its name as the tooltip.
     const labels = Array.from(document.querySelectorAll(".sb-project"));
-    expect(labels.map((l) => [l.querySelector(".sb-project-initials")?.textContent, l.getAttribute("title")])).toEqual([
-      ["LA", "lantern"],
-      ["NM", "network-monitor"],
+    expect(labels.map((l) => [l.querySelector(".sb-short")?.textContent, l.getAttribute("title"), !!l.querySelector(".sb-hairline")])).toEqual([
+      ["LAN", "lantern", true],
+      ["NET", "network-monitor", true],
     ]);
     expect(screen.getByRole("complementary", { name: "Open chats" })).toHaveClass("collapsed");
   });
@@ -861,7 +884,7 @@ describe("the collapsed sidebar", () => {
     expect(row.querySelector(".sb-title")).toHaveTextContent("Fix restore mode");
     expect(row.querySelector(".sb-status")).toHaveTextContent("Needs you");
     expect(row.querySelector(".sb-status")).toHaveClass("waiting");
-    expect(document.querySelector(".sb-project-name")).toHaveTextContent("lantern");
+    expect(document.querySelector(".sb-project")).toHaveAttribute("title", "lantern");
   });
 
   it("switches to a chat on a click, and opens a team's canvas", async () => {
@@ -1059,33 +1082,30 @@ describe("the collapsed sidebar", () => {
     }
   });
 
-  it("while it closes, what the bar doesn't have is folded away and the pin gives way to the bar's own icon; a folded project's squares unfold", async () => {
+  it("while it closes, what the bar doesn't have is folded away and the panel button stays where it is; a folded project's pills unfold", async () => {
     vi.useFakeTimers();
     localStorage.setItem("sidebar.expanded", JSON.stringify({ [MONITOR]: false }));
     try {
       bar();
       await hover();
-      // Opening is the same move the other way: the bar's squares of a folded project fold away and the bar's icon fades, and
-      // the pane has let go of the bar's look (no "opening" class) by the time it is drawn.
+      // Opening is the same move the other way: the rail's pills of a folded project fold away, and the pane has let go of the
+      // rail's look (no "opening" class) by the time it is drawn.
       expect(panel()).not.toHaveClass("opening");
       expect(document.querySelector(".sb-unfold.folding")).not.toBeNull();
-      expect(document.querySelector(".sb-head .sb-side-glyph.leaving")).not.toBeNull();
       act(() => vi.advanceTimersByTime(300));
       expect(document.querySelector(".sb-unfold")).toBeNull();
-      expect(document.querySelector(".sb-side-glyph")).toBeNull();
-      // Open: the monitor's squares are not listed, and the team's agents have a line of their own.
+      // Open: the monitor's pills are not listed, and the team's agents have a line of their own.
       expect(within(project("network-monitor")).queryByRole("button", { name: /Retry the proxy/ })).toBeNull();
-      expect(document.querySelector(".sb-unfold")).toBeNull();
-      expect(document.querySelector(".sb-side-glyph")).toBeNull();
+      // The panel button is the same one open and in the rail: one icon, no pin swapped in.
+      expect(screen.getByRole("button", { name: "Keep sidebar open" }).querySelectorAll("svg")).toHaveLength(1);
       fireEvent.pointerLeave(panel());
       expect(document.querySelector(".sb-agents-wrap")).toHaveClass("sb-away-y");
       expect(within(project("network-monitor")).getByRole("list", { hidden: true, name: "network-monitor" })).toBeInTheDocument();
       expect(document.querySelector(".sb-unfold")).not.toBeNull();
-      expect(document.querySelector(".sb-head .sb-side-glyph")).not.toBeNull();
-      expect(document.querySelector(".sb-head .sb-pin-glyph")).not.toBeNull();
+      // Each project's header is drawn as the rail's hairline and short name while the pane closes.
+      expect(project("lantern").querySelector(".sb-header .sb-bar-label .sb-short")).toHaveTextContent("LAN");
       widthEnded();
       expect(document.querySelector(".sb-unfold")).toBeNull();
-      expect(document.querySelector(".sb-side-glyph")).toBeNull();
       expect(screen.getByRole("list", { name: "network-monitor" })).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

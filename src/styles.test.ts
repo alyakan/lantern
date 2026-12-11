@@ -43,13 +43,19 @@ describe("the sidebar (Saffron & Ink)", () => {
   it("lights the open chat and the view showing, and makes New the saffron action", () => {
     const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
     expect(rule(".sb-chip.current")).toMatch(/background: var\(--accent-soft\); color: var\(--lit-ink\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
-    expect(rule(".sb-panel.expanded .sb-row.current")).toMatch(/background: var\(--accent-soft\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
+    expect(rule(".sb-panel.expanded:not(.opening) .sb-row.current, .sb-panel.expanded:not(.opening) .sb-row.current:hover")).toMatch(/background: var\(--accent-soft\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
     expect(rule('.sb-views button[aria-pressed="true"]')).toMatch(/var\(--accent-soft\)/);
-    expect(rule(".sb-new-button, .sb-head button.sb-button.sb-new-icon")).toMatch(/background: var\(--accent\)/);
-    // Working is a cyan ring, needs you a saffron dot, finished unread a green dot.
+    expect(rule(".sb-new-button")).toMatch(/background: var\(--accent\)/);
+    expect(rule(".sb-head button.sb-button.sb-new-icon")).toMatch(/background: var\(--accent\)/);
+    // In the rail: working is a cyan ring on the pill's corner, needs you a saffron dot, finished unread a green dot.
     expect(rule(".sb-mark.waiting")).toMatch(/var\(--attn\)/);
     expect(rule(".sb-mark.unread")).toMatch(/var\(--unread\)/);
     expect(rule(".sb-mark.running")).toMatch(/var\(--working\)/);
+    // Open, the pill is the dot itself, in the same colours.
+    expect(rule(".sb-panel.expanded:not(.opening) .sb-chip")).toMatch(/width: 7px; height: 7px/);
+    expect(css).toMatch(/\.sb-panel\.expanded:not\(\.opening\) \.sb-chip\.running[^{]*\{ box-shadow: inset 0 0 0 1\.5px var\(--working\)/);
+    expect(css).toMatch(/\.sb-panel\.expanded:not\(\.opening\) \.sb-chip\.waiting[^{]*\{ background: var\(--attn\)/);
+    expect(css).toMatch(/\.sb-panel\.expanded:not\(\.opening\) \.sb-chip\.unread[^{]*\{ background: var\(--unread\)/);
   });
 });
 

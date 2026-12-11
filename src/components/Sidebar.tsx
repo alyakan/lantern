@@ -1,11 +1,12 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import type { CloseAgreed, CloseCheck, MovedFolder, RecentFolder } from "../types";
 import { usePersistentState } from "../lib/layout";
 import { ACTIONS, shortcutLabel } from "../lib/actions";
 import { PROJECT_COLORS, assignColors } from "../lib/projectColors";
-import { chipOf, compactGroups, markOf, projectFolders, type ChatDot, type CompactChip, type CompactGroup, type ProjectOpen, type SidebarChat, type SidebarItem } from "../lib/sidebar";
+import { chipOf, compactGroups, markOf, projectFolders, rowStatus, type ChatDot, type CompactChip, type CompactGroup, type ProjectOpen, type SidebarChat, type SidebarItem } from "../lib/sidebar";
 import { lostText } from "../lib/orchestraView";
-import { ChevronIcon, ClockIcon, FocusIcon, FolderOpenIcon, NoteIcon, PinIcon, PlusIcon, SidebarIcon, TeamIcon } from "./icons";
+import { ClockIcon, DisclosureIcon, FolderIcon, NoteIcon, PeopleIcon, PinIcon, PlusIcon, ProjectsIcon, SidebarIcon } from "./icons";
+import { CLAUDE, providerName } from "../lib/provider";
 import { MovedNotice } from "./MovedFolders";
 import { Timeline } from "./Timeline";
 import type { TimelineEvent } from "../lib/timeline";
@@ -21,6 +22,8 @@ export const SIDEBAR_MAX = 420;
 export const SIDEBAR_DEFAULT = 248;
 /** How wide the collapsed bar is (as styles.css draws it). */
 export const SIDEBAR_BAR = 56;
+/** What a Claude chat's provider is called: a row names its provider only when it is another. */
+const CLAUDE_NAME = providerName(CLAUDE);
 const clampWidth = (w: number) => Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(w)));
 
 /** How long the pointer rests on the collapsed bar before it opens, so passing over it on the way to the chat doesn't. */
@@ -142,6 +145,9 @@ interface Props extends SidebarHandlers {
   noted?: string[];
   /** The timeline's events (see timelineEvents), asked for only while it is shown: without it there is no Chats | Timeline switch. */
   timeline?: () => TimelineEvent[];
+  /** The phones connected now (Remote control), named at the sidebar's foot; pressing it opens Remote control. */
+  phones?: string[];
+  onPhones?: () => void;
 }
 
 /** Focus that came from the keyboard (a click focuses a button too, and that shouldn't open the column). */
@@ -205,7 +211,6 @@ function NewMenu({ canNew, onNewChat, onNewTeam, onNewTeamTemplate, onReviewPr, 
         <PlusIcon />
         <Away across>
           <span>New</span>
-          <span className="chev down" aria-hidden />
         </Away>
       </button>
       {open && !closing && (
@@ -231,7 +236,7 @@ interface SingleChoice {
  * The Projects button: every project in the sidebar, or only one of them. It opens the list whichever is showing, with
  * "All projects" first, so the filter can always be cleared from the same place it was set.
  */
-function SingleButton({ single, choices, full, closing, onPick }: { single: string | null; choices: SingleChoice[]; full: boolean; closing: boolean; onPick: (folder: string | null) => void }) {
+function SingleButton({ single, choices, closing, onPick }: { single: string | null; choices: SingleChoice[]; closing: boolean; onPick: (folder: string | null) => void }) {
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
     if (closing) setOpen(false);
@@ -244,9 +249,9 @@ function SingleButton({ single, choices, full, closing, onPick }: { single: stri
   }, [open]);
   const on = single !== null;
   return (
-    <div className="sb-new" ref={root}>
+    <div className="sb-new sb-single-wrap" ref={root}>
       <button
-        className={`icon sb-button single-button${full ? " labelled" : ""}${on ? " on" : ""}`}
+        className={`icon sb-button single-button${on ? " on" : ""}`}
         aria-label="Projects"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -254,12 +259,7 @@ function SingleButton({ single, choices, full, closing, onPick }: { single: stri
         disabled={choices.length === 0}
         onClick={() => setOpen(!open)}
       >
-        <FocusIcon />
-        {full && (
-          <Away across>
-            <span aria-hidden>Projects</span>
-          </Away>
-        )}
+        <ProjectsIcon />
       </button>
       {open && !closing && (
         <div className="menu sb-menu" role="menu" aria-label="Projects" ref={menuRef} style={menuStyle} onKeyDown={menuKeys}>
@@ -426,17 +426,22 @@ const describe = (chip: CompactChip, project: string, full: boolean) => {
   return `${chip.team ? "Team: " : ""}${chip.title}, ${chip.provider ?? "Claude"}, ${chip.role ? `${chip.role}, ` : ""}${project}, ${chip.status}${extra}`;
 };
 
+/** The clock the rows' times are read against: the sidebar moves it on while it shows, so "Working · 2m" keeps counting. */
+const NowContext = createContext(0);
+
 /**
- * A chat's row: its square, and beside it (shown once the pane opens) its title and how it is. A team's square has a
- * diamond on its corner. Open in full, the row also says when it is pinned or has tasks in the background. Any row can be
- * closed: with a × at its end (hover or focus) in the open pane, with a small × on the square's corner in the bar, and
- * with "Close chat" in the menu a right click opens.
+ * A chat's row. In the collapsed bar it is a pill with the chat's initials and a mark on its corner for how it is; open, the
+ * pill is a small dot in the colour of that state (a cyan ring while it works, saffron when it needs you, green when it
+ * finished unread, none when it is quiet), and beside it the title (a team's after its icon; the provider when it isn't
+ * Claude) and a line saying how it is and since when. Any row can be closed: with a × at its end (hover or focus) in the
+ * open pane, with a small × on the pill's corner in the bar, and with "Close chat" in the menu a right click opens.
  */
 function ChatRow({ chip, project, onClick, target, closer, full }: { chip: CompactChip; project: string; onClick: () => void; target: CloseTarget; closer: Closer; full: boolean }) {
+  const now = useContext(NowContext);
   const mark = markOf(chip);
-  const title = chip.team ? `Team: ${chip.title}` : chip.title;
   const closing = closer.closing?.target.slot === target.slot ? closer.closing : null;
   const press = (e: ReactMouseEvent<HTMLElement>) => closer.ask(target, { x: e.clientX, y: e.clientY });
+  const status = rowStatus(chip, now);
   return (
     <>
       <li className={full ? "sb-item" : undefined}>
@@ -444,22 +449,20 @@ function ChatRow({ chip, project, onClick, target, closer, full }: { chip: Compa
           e.preventDefault();
           closer.menu(target, { x: e.clientX, y: e.clientY });
         }}>
-          <span className={`sb-chip${chip.active ? " current" : ""}${chip.team ? " team" : ""}`} aria-hidden>
+          <span className={`sb-chip ${mark}${chip.active ? " current" : ""}${chip.team ? " team" : ""}`} aria-hidden>
             <span className="sb-initials">{chip.initials}</span>
-            {chip.team && (
-              <span className="sb-team">
-                <TeamIcon />
-              </span>
-            )}
-            {mark === "running" && <span className="sb-mark running" />}
-            {mark === "waiting" && <span className="sb-mark waiting" />}
-            {mark === "unread" && <span className="sb-mark unread" />}
+            {(mark === "running" || mark === "waiting" || mark === "unread") && <span className={`sb-mark ${mark}`} />}
           </span>
           <span className="sb-text" aria-hidden>
             {full ? (
               <span className="sb-title-line">
-                <span className="sb-title">{title}</span>
-                <span className="sb-provider">{chip.provider ?? "Claude"}</span>
+                {chip.team && (
+                  <span className="sb-team">
+                    <PeopleIcon />
+                  </span>
+                )}
+                <span className="sb-title">{chip.title}</span>
+                {chip.provider && chip.provider !== CLAUDE_NAME && <span className="sb-provider">{chip.provider}</span>}
                 {chip.pinned && (
                   <span className="sb-pin">
                     <PinIcon />
@@ -468,14 +471,14 @@ function ChatRow({ chip, project, onClick, target, closer, full }: { chip: Compa
                 {chip.background > 0 && <span className="spinner" />}
               </span>
             ) : (
-              <span className="sb-title">{title}</span>
+              <span className="sb-title">{chip.title}</span>
             )}
-            <span className={`sb-status ${mark}`}>{chip.role ? `${chip.role} · ${chip.status}` : chip.status}</span>
+            <span className={`sb-status ${mark}`}>{chip.role ? `${chip.role} · ${status}` : status}</span>
           </span>
         </button>
         {full ? (
           <button className="icon sb-close" aria-label={`Close ${chip.title}`} title={chip.state === "draft" ? "Close (discards the unsent text)" : "Close"} onClick={press}>
-            ×
+            <CloseGlyph />
           </button>
         ) : (
           <button className="sb-corner-close" aria-hidden tabIndex={-1} title="Close" onClick={press}>
@@ -491,6 +494,13 @@ function ChatRow({ chip, project, onClick, target, closer, full }: { chip: Compa
     </>
   );
 }
+
+/** The × on an open row: two strokes, sized to the row, not a glyph of the font. */
+const CloseGlyph = () => (
+  <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden>
+    <path d="m1 1 6 6M7 1 1 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>
+);
 
 /** What a team's agents are doing, in a few words for the line that folds them: who needs you, else who works. */
 function agentsSummary(agents: SidebarChat[]): { text: string; waiting: boolean } {
@@ -518,10 +528,11 @@ function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: Sideba
           <div className="sb-away-in">
             <button className="sb-agents-toggle" aria-expanded={open} aria-label={`${item.agents.length} ${item.agents.length === 1 ? "agent" : "agents"} in ${item.title}${sum.text ? `, ${sum.text}` : ""}`} onClick={() => onAgents(item.slot, !open)}>
               <span className={`sb-fold${open ? " open" : ""}`} aria-hidden>
-                <ChevronIcon />
+                <DisclosureIcon />
               </span>
               <span aria-hidden>
                 {item.agents.length} {item.agents.length === 1 ? "agent" : "agents"}
+                {sum.text && " · "}
               </span>
               {sum.text && (
                 <span className={`sb-agents-sum${sum.waiting ? " waiting" : ""}`} aria-hidden>
@@ -580,6 +591,7 @@ function ProjectMenu({ group, h, moves, finished, onOnly, onClose, onClosed }: {
       >
         <span className="menu-row-title">Close finished chats</span>
       </button>
+      <div className="menu-sep" role="separator" />
       <button role="menuitem" className="menu-row" title="Text every new chat in this project starts knowing" onClick={pick(() => h.onProjectNotes(group.folder))}>
         <span className="menu-row-title">Project notes…</span>
       </button>
@@ -595,6 +607,7 @@ function ProjectMenu({ group, h, moves, finished, onOnly, onClose, onClosed }: {
       <button role="menuitem" className="menu-row" onClick={pick(() => h.onReveal(group.folder))}>
         <span className="menu-row-title">Reveal in Finder</span>
       </button>
+      <div className="menu-sep" role="separator" />
       <button role="menuitem" className="menu-row" disabled={!moves.up} onClick={pick(() => moves.up?.())}>
         <span className="menu-row-title">Move up</span>
         <kbd className="menu-row-key">⌥⌘↑</kbd>
@@ -603,6 +616,7 @@ function ProjectMenu({ group, h, moves, finished, onOnly, onClose, onClosed }: {
         <span className="menu-row-title">Move down</span>
         <kbd className="menu-row-key">⌥⌘↓</kbd>
       </button>
+      <div className="menu-sep" role="separator" />
       <button role="menuitem" className="menu-row" title="Only hides it from the recents: the chats stay in Claude Code" onClick={pick(() => h.onRemove(group.folder))}>
         <span className="menu-row-title">Remove from recents</span>
       </button>
@@ -625,6 +639,19 @@ interface Reorder {
   style: CSSProperties | undefined;
   lifted: boolean;
   moves: Moves;
+}
+
+/** A project's short name in the collapsed bar: its first three letters ("LAN" for lantern). */
+export const shortName = (label: string) => [...label.replace(/[^\p{L}\p{N}]/gu, "")].slice(0, 3).join("").toUpperCase() || "·";
+
+/** A project in the collapsed bar: a hairline and its short name, with no colour of its own. */
+function BarLabel({ label }: { label: string }) {
+  return (
+    <span className="sb-bar-label" aria-hidden>
+      <span className="sb-hairline" />
+      <span className="sb-short">{shortName(label)}</span>
+    </span>
+  );
 }
 
 /**
@@ -691,8 +718,9 @@ function Project({ group, color, noted, todos, expanded, phase, onToggle, curren
         }}
       >
         <button className="sb-header-toggle" aria-expanded={expanded} title={group.folder} onClick={onToggle} onKeyDown={(e) => moveByKey(e, reorder.moves)}>
-          <span className="sb-project-initials" aria-hidden>
-            {group.initials}
+          <BarLabel label={group.label} />
+          <span className={`sb-fold${expanded ? " open" : ""}`} aria-hidden>
+            <DisclosureIcon />
           </span>
           <span className="sb-name">{group.label}</span>
           {noted && (
@@ -706,23 +734,25 @@ function Project({ group, color, noted, todos, expanded, phase, onToggle, curren
               {todos.open}
             </span>
           )}
-          <span className={`sb-fold${expanded ? " open" : ""}`} aria-hidden>
-            <ChevronIcon />
-          </span>
           {current && branch && <span className="sb-branch">{branch}</span>}
           {!expanded && group.needs > 0 && (
             <span className="sb-badge" role="img" aria-label={`${group.needs} ${group.needs === 1 ? "needs" : "need"} you`}>
               {group.needs}
-              <span className="sb-badge-dot" aria-hidden />
             </span>
           )}
         </button>
         <span className="sb-actions" data-no-drag>
           <button className="icon" aria-label={`New chat in ${group.label}`} title="New chat here" onClick={() => h.onNewChatIn(group.folder)}>
-            <PlusIcon />
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+              <path d="M5 1v8M1 5h8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
           </button>
           <button className="icon" aria-label={`More for ${group.label}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-            ⋯
+            <svg width="12" height="3" viewBox="0 0 12 3" aria-hidden>
+              <circle cx="1.5" cy="1.5" r="1.3" fill="currentColor" />
+              <circle cx="6" cy="1.5" r="1.3" fill="currentColor" />
+              <circle cx="10.5" cy="1.5" r="1.3" fill="currentColor" />
+            </svg>
           </button>
         </span>
         {menu && !shut && <ProjectMenu group={group} h={h} moves={reorder.moves} finished={finished} onOnly={onOnly} onClose={() => setMenu(false)} onClosed={(n) => onNotice(n === 0 ? "No finished chats to close" : `Closed ${n} finished ${n === 1 ? "chat" : "chats"}`)} />}
@@ -759,6 +789,9 @@ function Project({ group, color, noted, todos, expanded, phase, onToggle, curren
   );
 }
 
+/** The foot's words for the phones connected now: "iPhone connected", "2 phones connected". */
+const phoneText = (names: string[]) => (names.length === 1 ? `${names[0]} connected` : `${names.length} phones connected`);
+
 /** What the user agrees to lose by saying yes: the numbers they were shown. */
 const agreeing = (c: CloseCheck): CloseAgreed => ({ uncommitted: c.uncommitted, unmerged_commits: c.unmerged_commits });
 
@@ -781,7 +814,7 @@ const lostIn = (checks: CloseCheck[]) => lostText({ worktree: true, branch: null
  * goes, Escape is pressed, or something is picked.
  */
 export function Sidebar(props: Props) {
-  const { mode, onToggle, width, onWidth, open, currentFolder, branch, canNew, loadRecent, hidden, moved, onRelocate, onDismissMoved, memory, order = [], onOrder, colors: savedColors, onColors, noted = [], single, onSingle: setSingle, timeline, ...handlers } = props;
+  const { mode, onToggle, width, onWidth, open, currentFolder, branch, canNew, loadRecent, hidden, moved, onRelocate, onDismissMoved, memory, order = [], onOrder, colors: savedColors, onColors, noted = [], single, onSingle: setSingle, timeline, phones = [], onPhones, ...handlers } = props;
   // The list it shows open: the chats by project, or the timeline of what happened in them.
   const [view, setView] = usePersistentState<"chats" | "timeline">("sidebar.view", "chats");
   const [recent, setRecent] = useState<RecentFolder[]>(() => memory?.recent ?? []);
@@ -881,6 +914,14 @@ export function Sidebar(props: Props) {
   }, [openKey]);
 
   const groups = useMemo(() => compactGroups(open, recent, order), [open, recent, order]);
+  // The rows' times move on while the pane is open: every few seconds while something works (its seconds count), else each half minute.
+  const working = groups.some((g) => g.chips.some((c) => c.state === "running"));
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!full) return;
+    const timer = setInterval(() => tick((n) => n + 1), working ? 5000 : 30_000);
+    return () => clearInterval(timer);
+  }, [full, working]);
   // Each project's open to-dos, and how many are overdue (red).
   const todoCounts = useTodoCounts(groups.map((g) => g.folder));
   // The projects with something open get their colours first, in the order the collapsed bar lists them, then the others the
@@ -1120,18 +1161,9 @@ export function Sidebar(props: Props) {
   const pin = mode === "pinned" ? "Collapse sidebar" : full ? "Keep sidebar open" : "Expand sidebar";
   const label = full ? "Projects" : "Open chats";
   const shownWidth = dragWidth ?? width;
-  const history = (
-    <button className={`icon sb-button${full ? " labelled" : ""}`} data-history-toggle aria-label="History" title="History" onClick={h.onHistory}>
-      <ClockIcon />
-      {full && (
-        <Away across>
-          <span aria-hidden>History</span>
-        </Away>
-      )}
-    </button>
-  );
 
   return (
+    <NowContext.Provider value={Date.now()}>
     <aside ref={aside} className={`sidebar ${mode}${dragWidth !== null ? " dragging" : ""}${reorder.drag ? " reordering" : ""}`} aria-label={label} style={mode === "collapsed" ? undefined : { width: shownWidth }}>
       {/* Pinned and floating are different elements, so pinning or collapsing is at once, not a width transition. */}
       <div
@@ -1146,9 +1178,8 @@ export function Sidebar(props: Props) {
         onBlur={mode === "collapsed" ? onBlur : undefined}
       >
         <div className="sb-head">
-          <button className={`icon sb-button${mode === "pinned" ? " on" : ""}`} aria-label={pin} title={pin} onClick={toggleBar}>
-            {full ? <span className="sb-pin-glyph"><PinIcon /></span> : <SidebarIcon />}
-            {phase && <span className={`sb-side-glyph${phase === "opening" ? " leaving" : ""}`}><SidebarIcon /></span>}
+          <button className={`icon sb-button sb-toggle${mode === "pinned" ? " on" : ""}`} aria-label={pin} title={pin} onClick={toggleBar}>
+            <SidebarIcon />
           </button>
           {full ? (
             <NewMenu {...newMenu} closing={phase === "closing"} />
@@ -1157,8 +1188,11 @@ export function Sidebar(props: Props) {
               <PlusIcon />
             </button>
           )}
-          {history}
-          <SingleButton single={single} choices={choices} full={full} closing={phase === "closing"} onPick={setSingle} />
+          <span className="sb-head-space" aria-hidden />
+          <button className="icon sb-button" data-history-toggle aria-label="History" title="History" onClick={h.onHistory}>
+            <ClockIcon />
+          </button>
+          {full && <SingleButton single={single} choices={choices} closing={phase === "closing"} onPick={setSingle} />}
         </div>
         {full && timeline && (
           <Away className="sb-views-away">
@@ -1209,9 +1243,8 @@ export function Sidebar(props: Props) {
           ) : (
             shown.map((group) => (
               <Fragment key={group.folder}>
-                <div className="sb-project" title={group.label} aria-hidden style={{ "--pc": PROJECT_COLORS[colors[group.folder]] } as CSSProperties}>
-                  <span className="sb-project-initials">{group.initials}</span>
-                  <span className="sb-project-name">{group.label}</span>
+                <div className="sb-project" title={group.label} aria-hidden>
+                  <BarLabel label={group.label} />
                 </div>
                 {isExpanded(group) ? <BarGroup group={group} color={PROJECT_COLORS[colors[group.folder]]} h={h} closer={closer} /> : <FoldedBar group={group} color={PROJECT_COLORS[colors[group.folder]]} onUnfold={() => toggle(group)} />}
               </Fragment>
@@ -1220,8 +1253,16 @@ export function Sidebar(props: Props) {
         </nav>
         {full && (
           <button className="sb-foot" onClick={h.onOpenFolder}>
-            <FolderOpenIcon />
+            <FolderIcon />
             <span>Open folder…</span>
+          </button>
+        )}
+        {phones.length > 0 && (
+          <button className="sb-phone" aria-label={`${phoneText(phones)}. Remote control`} title={phones.join(", ")} onClick={onPhones}>
+            <span className="sb-phone-dot" aria-hidden />
+            <Away across>
+              <span aria-hidden>{phoneText(phones)}</span>
+            </Away>
           </button>
         )}
       </div>
@@ -1259,5 +1300,6 @@ export function Sidebar(props: Props) {
       {!full && closing && <CloseConfirm closing={closing} closer={closer} floating />}
       {mode === "pinned" && <div className="sb-resize" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={shownWidth} tabIndex={0} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onKeyDown={onResizeKey} />}
     </aside>
+    </NowContext.Provider>
   );
 }

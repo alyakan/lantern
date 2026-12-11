@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialState, type State } from "../store";
 import type { Chats } from "../sessions";
 import type { RecentFolder } from "../types";
-import { chatInitials, compactGroups, initials, needsYou, openProjects, sidebarProjects, type ProjectOpen, type SidebarChat, type SidebarItem } from "./sidebar";
+import { chatInitials, compactGroups, initials, needsYou, openProjects, rowStatus, sidebarProjects, type ProjectOpen, type SidebarChat, type SidebarItem } from "./sidebar";
 
 const idle = (over: Partial<State> = {}): State => ({ ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/work/lantern", ...over });
 const asking = { type: "permission" as const, id: "p1", toolName: "Bash", input: {}, decision: null };
@@ -296,5 +296,24 @@ describe("compactGroups", () => {
     const groups = compactGroups({ "/a/app": open([chatItem("x")]), "/b/app": open([chatItem("y")]) }, []);
     expect(groups.map((g) => g.label).sort()).toEqual(["app · a", "app · b"]);
     expect(groups.every((g) => g.initials === "AP")).toBe(true);
+  });
+});
+
+describe("rowStatus", () => {
+  const now = new Date(2026, 11, 11, 15, 0, 0).getTime();
+  it("counts a working chat from when its turn began, in its largest unit", () => {
+    expect(rowStatus({ state: "running", unread: false, at: now - 12_000 }, now)).toBe("Working · 12s");
+    expect(rowStatus({ state: "running", unread: false, at: now - 125_000 }, now)).toBe("Working · 2m");
+    expect(rowStatus({ state: "running", unread: false }, now)).toBe("Working");
+  });
+  it("says how long ago a chat finished, and only the day once that is more than a day back", () => {
+    expect(rowStatus({ state: "done", unread: true, at: now - 3_700_000 }, now)).toBe("Done · 1h");
+    expect(rowStatus({ state: "done", unread: false, at: now - 26 * 3_600_000 }, now)).toBe("Yesterday");
+    expect(rowStatus({ state: "done", unread: false, at: new Date(2026, 11, 8, 9).getTime() }, now)).toBe("Tue");
+    expect(rowStatus({ state: "done", unread: false, at: new Date(2026, 10, 3, 9).getTime() }, now)).toBe("Nov 3");
+  });
+  it("says just that when it needs you or is a draft", () => {
+    expect(rowStatus({ state: "waiting", unread: false, at: now - 60_000 }, now)).toBe("Needs you");
+    expect(rowStatus({ state: "draft", unread: false }, now)).toBe("Draft");
   });
 });

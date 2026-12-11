@@ -409,3 +409,27 @@ export const PlugIcon = () => (
     <path d="M7 10.8v1.6" />
   </svg>
 );
+
+// Two stacked rows: the sidebar's Projects (every project, or only one).
+export const ProjectsIcon = () => (
+  <svg width="15" height="14" viewBox="0 0 15 14" {...base} strokeWidth={1.5}>
+    <rect x="1" y="1" width="13" height="4.5" rx="1.6" />
+    <rect x="1" y="8.5" width="13" height="4.5" rx="1.6" />
+  </svg>
+);
+
+// Two people: a team, before its row's title in the sidebar.
+export const PeopleIcon = () => (
+  <svg width="13" height="10" viewBox="0 0 13 10" {...base}>
+    <circle cx="4.5" cy="3" r="2" />
+    <circle cx="9.5" cy="3.4" r="1.6" />
+    <path d="M1 9c.4-2 1.8-3 3.5-3S7.6 7 8 9M8.6 6.4c1.6 0 2.9.9 3.3 2.6" />
+  </svg>
+);
+
+// A chevron pointing right, turned down (by its parent) when what it folds is open.
+export const DisclosureIcon = () => (
+  <svg width="8" height="12" viewBox="0 0 8 12" {...base} strokeWidth={1.8}>
+    <path d="m2 2 4 4-4 4" />
+  </svg>
+);

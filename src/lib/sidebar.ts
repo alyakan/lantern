@@ -24,6 +24,8 @@ export interface SidebarChat {
   pinned: boolean;
   /** An agent started in a role: the role's name ("Reviewer"). */
   role?: string;
+  /** When it last did something (working: when its turn began), for the time its row shows; absent when it never has. */
+  at?: number;
 }
 
 /** A chat, or a team: its Lead's chat with the agents it runs nested under it. */
@@ -80,6 +82,8 @@ export interface CompactChip {
   background: number;
   /** An agent started in a role: the role's name ("Reviewer"). */
   role?: string;
+  /** When it last did something (working: when its turn began). */
+  at?: number;
 }
 
 export interface CompactGroup {
@@ -128,6 +132,7 @@ export function chipOf(item: SidebarChat | SidebarItem): CompactChip {
     pinned: item.pinned,
     background: item.background,
     ...(item.role ? { role: item.role } : {}),
+    ...(item.at ? { at: item.at } : {}),
   };
 }
 
@@ -197,6 +202,7 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
     const s = chats.slots[slot];
     const state = waiting ? "waiting" : chatState(s, opts.drafts[slot]);
     const agent = chats.agents[slot];
+    const { at } = recencyOf(s, state);
     return {
       slot,
       title: agent?.name ?? chatTitle(s, opts.titles),
@@ -208,6 +214,7 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
       active: slot === chats.active,
       pinned: pinnedIn(s.folder, s.sessionId),
       ...(agent?.role ? { role: agent.role.label } : {}),
+      ...(at ? { at } : {}),
     };
   };
   for (const [slot, s] of Object.entries(chats.slots)) {
@@ -231,9 +238,10 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
     for (const a of agents) if (a.sessionId) project.sessionIds.push(a.sessionId);
     const lead = row(slot, needing.has(slot));
     const all = [lead, ...agents];
-    recency.set(slot, teamRecency(all.map((c) => recencyOf(chats.slots[c.slot], c.state))));
+    const team = teamRecency(all.map((c) => recencyOf(chats.slots[c.slot], c.state)));
+    recency.set(slot, team);
     const state: ChatDot = needing.size > 0 ? "waiting" : all.some((c) => c.state === "running") ? "running" : "done";
-    project.items.push({ kind: "team", ...lead, title: lead.title === "New chat" ? "New team" : lead.title, state, unread: state !== "waiting" && all.some((c) => c.unread), background: all.reduce((n, c) => n + c.background, 0), active: lead.active, agents });
+    project.items.push({ kind: "team", ...lead, title: lead.title === "New chat" ? "New team" : lead.title, state, unread: state !== "waiting" && all.some((c) => c.unread), background: all.reduce((n, c) => n + c.background, 0), active: lead.active, ...(team.at ? { at: team.at } : {}), agents });
     if (needing.size > 0) {
       project.needs += needing.size;
       const first = [...needing][0];
@@ -278,4 +286,44 @@ export function sidebarProjects(input: { recent: RecentFolder[]; hidden: string[
       hasOpen: !!o,
     };
   });
+}
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** How long ago, in its largest unit: "12s", "2m", "1h". */
+const shortSince = (ms: number) => (ms < MINUTE ? `${Math.floor(ms / SECOND)}s` : ms < HOUR ? `${Math.floor(ms / MINUTE)}m` : `${Math.floor(ms / HOUR)}h`);
+
+/** A day before today: "Yesterday", a weekday this past week ("Mon"), then a date ("Dec 3"). */
+function dayWord(at: number, now: number): string {
+  const day = (ms: number) => {
+    const d = new Date(ms);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+  const days = Math.round((day(now) - day(at)) / DAY);
+  if (days <= 1) return "Yesterday";
+  if (days < 7) return new Date(at).toLocaleDateString("en-US", { weekday: "short" });
+  return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/**
+ * The second line of a row in the open sidebar: how it is, and since when. Working counts from when its turn began
+ * ("Working · 2m"); a finished chat says how long ago ("Done · 1h"), or only the day once that is more than a day back
+ * ("Yesterday"); needing you and a draft say just that.
+ */
+export function rowStatus(chip: Pick<CompactChip, "state" | "unread" | "at">, now: number): string {
+  const since = chip.at ? Math.max(0, now - chip.at) : null;
+  switch (chip.state) {
+    case "waiting":
+      return DOT_LABEL.waiting;
+    case "draft":
+      return DOT_LABEL.draft;
+    case "running":
+      return since === null ? DOT_LABEL.running : `${DOT_LABEL.running} · ${shortSince(since)}`;
+    case "done":
+      if (since === null) return DOT_LABEL.done;
+      return since < DAY ? `${DOT_LABEL.done} · ${shortSince(since)}` : dayWord(chip.at!, now);
+  }
 }
