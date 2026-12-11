@@ -1033,6 +1033,21 @@ describe("what waits on you, in a chat", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
   });
 
+  it("minimizes a question to one line from its grabber, and brings it back with what was picked kept", async () => {
+    const q = { kind: "permission_requested" as const, request_id: "q3", tool_name: "AskUserQuestion", input: { questions: [
+      { question: "Which channel?", header: "Channel", options: [{ label: "Stable", description: "" }, { label: "Beta", description: "" }], multiSelect: true },
+      { question: "Which day?", header: "Day", options: [{ label: "Today", description: "" }, { label: "Monday", description: "" }], multiSelect: false },
+    ] } };
+    await withSession([q]);
+    await fireEvent.press(screen.getByRole("checkbox", { name: "Beta" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Minimize the question" }));
+    // One line: what is asked, and a tap to answer; the options are out of sight.
+    const bar = screen.getByRole("button", { name: "Claude is asking 2 questions: Channel" });
+    expect(screen.queryByRole("checkbox", { name: "Beta" })).toBeNull();
+    await fireEvent.press(bar);
+    expect(screen.getByRole("checkbox", { name: "Beta" }).props.accessibilityState).toMatchObject({ checked: true });
+  });
+
   it("scrolls a long question with its answers where the message box was, set smaller, so it can't run off the top of the screen", async () => {
     const long = "The chat settings sheet on the phone stacks up to four segmented controls. I drew three ways to calm it on the canvas. In all three, Effort and Workflow become menu rows like Model. Which sheet do you want?";
     const q = { kind: "permission_requested" as const, request_id: "q2", tool_name: "AskUserQuestion", input: { questions: [{ question: long, header: "", options: [{ label: "A", description: "" }, { label: "B", description: "" }], multiSelect: false }] } };
