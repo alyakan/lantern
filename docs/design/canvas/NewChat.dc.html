@@ -11,50 +11,67 @@
 <helmet>
 <style>
 body{margin:0}
-.nc-card{text-align:left;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:5px;box-sizing:border-box}
-.nc-name{display:flex;align-items:center;gap:8px;font-size:14px}
-.nc-ex{font-size:12.5px;line-height:17px;color:var(--ink2)}
-.nc-menu-row{display:flex;align-items:center;gap:10px;height:30px;padding:0 10px;border-radius:8px;font-size:13px}
-.nc-menu-row span:first-child{flex:1}
+.nc-chip{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 14px 0 12px;border-radius:9999px;font-size:13.5px;box-sizing:border-box;white-space:nowrap}
+.nc-pick{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:9999px;background:var(--surface);color:var(--ink);font-size:12.5px;border:none;white-space:nowrap}
 </style>
 </helmet>
 <div class="sai {{tc}}" style="position: relative; width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
-  <dc-import name="PartTopBar" theme="{{theme}}" title="New chat" place="lantern · main" status="Ready" status-kind="quiet" pane-open="{{no}}" hint-size="100%,48px"></dc-import>
-  <div style="position: relative; flex: 1; display: flex; min-height: 852px;">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="New chat" place="lantern · fix/phone-wake" status="Ready" status-kind="quiet" pane-open="{{no}}" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; min-height: 852px;">
     <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
       <dc-import name="PartSidebar" theme="{{theme}}" current="new" hint-size="232px,852px"></dc-import>
     </div>
-    <main style="flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 0 32px;">
-      <div style="flex: 1;"></div>
-      <!-- An empty chat: say it in the box, or start one of these. The picked one is lit; it goes away with the first message. -->
-      <section aria-label="Start" style="width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 14px; padding-bottom: 18px;">
-        <h1 style="margin: 0; font-size: 26px; line-height: 32px; font-weight: 700;">What are you after in lantern?</h1>
-        <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--ink2);">Say it in the box, or start with one of these. <span class="more">How they work</span></p>
-        <div role="group" aria-label="Ways to start" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;">
-          <sc-for list="{{cards}}" as="c" hint-placeholder-count="5">
-            <button class="nc-card" aria-pressed="{{c.on}}" style="background: {{c.bg}}; border: 1.5px solid {{c.edge}}; color: var(--ink);">
-              <span class="nc-name" style="font-weight: {{c.fw}}; color: {{c.fg}};"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink: 0;"><path d="{{c.icon}}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>{{c.name}}</span>
-              <span class="nc-ex">{{c.example}}</span>
+    <!-- An empty chat leads with the box, in the middle. The modes sit under it as one row; the picked one is lit and says in a line how it works. Once the first message goes, the box settles at the foot like any chat. -->
+    <main aria-label="New chat" style="flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 40px 56px; box-sizing: border-box;">
+      <div style="width: 100%; max-width: 720px; display: flex; flex-direction: column; align-items: center; gap: 22px;">
+        <h1 style="margin: 0; font-size: 30px; line-height: 36px; font-weight: 700; letter-spacing: -0.01em; text-align: center;">What are you after in lantern?</h1>
+
+        <div class="glass" style="width: 100%; border-radius: 26px; padding: 18px 14px 12px 22px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px;">
+          <label style="display: block;">
+            <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Message</span>
+            <textarea rows="3" placeholder="{{placeholder}}" style="width: 100%; resize: none; background: transparent; border: none; outline: none; color: var(--ink); font-family: var(--sans); font-size: 16px; line-height: 24px; padding: 0; box-sizing: border-box;"></textarea>
+          </label>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <button aria-label="Add a picture, code or a file" style="width: 32px; height: 32px; border-radius: 9999px; border: none; background: var(--fill-tertiary); color: var(--ink); display: flex; align-items: center; justify-content: center; padding: 0;">
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+            </button>
+            <button class="pill" style="background: var(--fill-tertiary); height: 32px; padding: 0 11px 0 8px;">
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--track)" stroke-width="2.4"></circle><circle cx="8" cy="8" r="6" fill="none" stroke="var(--saffron)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="23.4 37.7" transform="rotate(-90 8 8)"></circle></svg>
+              <span style="font-weight: 600;">Opus 5.5</span><span style="color: var(--ink2);">High</span>
+            </button>
+            <button class="pill" style="background: var(--fill-tertiary); height: 32px;">
+              <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><path d="M6 1 1.5 3v3.6c0 3 2 5.4 4.5 6.4 2.5-1 4.5-3.4 4.5-6.4V3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"></path></svg>Auto
+            </button>
+            <div style="flex: 1;"></div>
+            <button aria-label="Send" disabled style="width: 36px; height: 36px; border-radius: 9999px; border: none; background: var(--fill-tertiary); display: flex; align-items: center; justify-content: center; padding: 0; color: var(--ink3);">
+              <svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><path d="M6 12.5V2M1.5 6 6 1.5 10.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            </button>
+          </div>
+        </div>
+
+        <div role="radiogroup" aria-label="How to work" style="display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;">
+          <sc-for list="{{modes}}" as="m" hint-placeholder-count="6">
+            <button class="nc-chip" role="radio" aria-checked="{{m.on}}" style="background: {{m.bg}}; border: 1.5px solid {{m.edge}}; color: {{m.fg}}; font-weight: {{m.fw}};">
+              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="{{m.icon}}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>{{m.name}}
             </button>
           </sc-for>
         </div>
-        <label style="display: flex; align-items: center; gap: 10px; font-size: 13px;">
-          <span style="width: 16px; height: 16px; border-radius: 5px; background: var(--saffron); color: var(--on-saffron); display: inline-flex; align-items: center; justify-content: center;"><svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true"><path d="m1.5 4 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></span>
-          Explain as you go <span style="color: var(--ink2);">· every page also says why</span>
-        </label>
-      </section>
-      <div style="width: 100%; max-width: 760px; padding-bottom: 20px;">
-        <dc-import name="PartComposer" theme="{{theme}}" working="{{no}}" placeholder="Say what to build" hint-size="100%,136px"></dc-import>
+
+        <div style="display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--ink2);">
+          <span><b style="color: var(--ink); font-weight: 600;">Build</b> plans it with you first, then shows one step a page for you to approve.</span>
+          <label style="display: inline-flex; align-items: center; gap: 8px; color: var(--ink);"><span class="switch on" role="switch" aria-checked="true"></span>Explain as you go</label>
+        </div>
+
+        <section aria-label="Pick up in lantern" style="width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 26px;">
+          <span class="eyebrow">Or pick up where lantern is</span>
+          <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;">
+            <button class="nc-pick"><svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><circle cx="3" cy="2.5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></circle><circle cx="3" cy="11.5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></circle><circle cx="9" cy="5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></circle><path d="M3 4.1v5.8M9 6.6c0 2.4-6 1.6-6 3.3" fill="none" stroke="currentColor" stroke-width="1.3"></path></svg><span class="mono" style="font-size: 12px;">fix/phone-wake</span><span style="color: var(--ink2);">3 changed files</span></button>
+            <button class="nc-pick">Review <span class="num">2</span> open PRs</button>
+            <button class="nc-pick"><span style="color: var(--ink2);">Resume</span>Phone reconnect</button>
+          </div>
+        </section>
       </div>
     </main>
-    <!-- The sidebar's New menu, as it was opened: glass, floating, the row under the pointer on glass-selected. -->
-    <div class="glass" role="menu" aria-label="New" style="position: absolute; left: 48px; top: 40px; width: 230px; border-radius: 14px; padding: 6px; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px;">
-      <div class="nc-menu-row" role="menuitem" style="background: var(--glass-selected); font-weight: 600;"><span>Chat</span><span class="kbd" style="background: var(--fill-tertiary);">⌘N</span></div>
-      <div class="nc-menu-row" role="menuitem"><span>Team</span><span class="kbd" style="background: var(--fill-tertiary);">⇧⌘N</span></div>
-      <div class="nc-menu-row" role="menuitem"><span>Team from a template…</span></div>
-      <div style="height: 0.5px; background: var(--line); margin: 4px 8px;"></div>
-      <div class="nc-menu-row" role="menuitem"><span>Review a pull request…</span></div>
-    </div>
   </div>
 </div>
 </x-dc>
@@ -63,24 +80,19 @@ class Component extends DCLogic {
 renderVals() {
 const theme = this.props.theme ?? 'dark';
 const icons = {
+  chat: 'M2.5 3.5h11v7.5h-6.5l-3 2.5v-2.5h-1.5z',
   build: 'M3 13 9.5 6.5M8 3.5l4.5 4.5M10 2l4 4-2 2-4-4z',
-  review: 'M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   debug: 'M5 5.5a3 3 0 0 1 6 0V10a3 3 0 0 1-6 0zM5 8H2M14 8h-3M3 4l2 1.5M13 4l-2 1.5M3 12.5 5 11M13 12.5 11 11',
   design: 'M2.5 13.5 13.5 2.5M2.5 2.5h5v5h-5zM9.5 9.5a2 2 0 1 0 4 0 2 2 0 0 0-4 0z',
+  review: 'M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   team: 'M5.5 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM11 7.5a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2zM1.5 13c.4-2.3 2-3.5 4-3.5s3.6 1.2 4 3.5M10 9.6c2 0 3.6 1 4 3.4',
 };
-const src = [
-  ['build', 'Build', '“Add a dark mode switch to Settings”'],
-  ['review', 'Review a PR', 'Pick one of the open pull requests'],
-  ['debug', 'Debug', '“The phone drops its link after sleep”'],
-  ['design', 'Design', '“How should sync work across devices?”'],
-  ['team', 'Start a team', 'A Lead splits the work between agents'],
-];
-const cards = src.map(([key, name, example]) => {
-  const on = key === 'build';
-  return { name, example, icon: icons[key], on: on ? 'true' : 'false', bg: on ? 'var(--saffron-soft)' : 'var(--surface)', edge: on ? 'var(--saffron)' : 'transparent', fw: on ? '700' : '600', fg: on ? 'var(--lit-ink)' : 'var(--ink)' };
+const picked = 'build';
+const modes = [['chat', 'Chat'], ['build', 'Build'], ['debug', 'Debug'], ['design', 'Design'], ['review', 'Review a PR'], ['team', 'Team']].map(([key, name]) => {
+  const on = key === picked;
+  return { name, icon: icons[key], on: on ? 'true' : 'false', bg: on ? 'var(--saffron-soft)' : 'var(--surface)', edge: on ? 'var(--saffron)' : 'transparent', fg: on ? 'var(--lit-ink)' : 'var(--ink)', fw: on ? '700' : '500' };
 });
-return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', cards, no: false };
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', no: false, modes, placeholder: 'Say what to build. Claude plans it with you before it writes a line.' };
 }
 }
 </script>

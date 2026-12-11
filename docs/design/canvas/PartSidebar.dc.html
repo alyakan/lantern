@@ -143,7 +143,7 @@ body{margin:0}
   </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"view":{"editor":"enum","options":["chats","timeline"],"default":"chats"},"menu":{"editor":"boolean","default":false},"team":{"editor":"boolean","default":false},"hover":{"editor":"boolean","default":false},"floating":{"editor":"boolean","default":false},"current":{"editor":"enum","options":["phone","new","team"],"default":"phone"},"$preview":{"width":232,"height":852}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"view":{"editor":"enum","options":["chats","timeline"],"default":"chats"},"menu":{"editor":"boolean","default":false},"team":{"editor":"boolean","default":false},"hover":{"editor":"boolean","default":false},"floating":{"editor":"boolean","default":false},"current":{"editor":"enum","options":["phone","new","team","sync"],"default":"phone"},"phoneState":{"editor":null},"$preview":{"width":232,"height":852}}'>
 class Component extends DCLogic {
 renderVals() {
 const light = (this.props.theme ?? 'dark') === 'light';
@@ -153,6 +153,8 @@ const teamOpen = !!this.props.team;
 const hover = !!this.props.hover;
 const floating = !!this.props.floating;
 const currentIs = this.props.current ?? 'phone';
+// The phone chat's own state, for the Step by step boards: working, waiting on your approval, or finished.
+const phoneRow = { working: { state: 'working', status: 'Working · 2m' }, needs: { state: 'needs', status: 'Build · Needs you' }, done: { state: 'unread', status: 'Done · just now' } }[this.props.phoneState ?? 'working'];
 
 // A chat's state, as Saffron & Ink colours it: cyan working, saffron needs you, green finished unread, nothing when quiet.
 const state = {
@@ -182,7 +184,8 @@ const fold = (n, sum, open) => ({ isRow: false, isFold: true, title: `${n} agent
 
 const lantern = [
   ...(currentIs === 'new' ? [row({ title: 'New chat', state: 'quiet', status: 'Just now', current: true })] : []),
-  row({ title: 'Phone reconnect after sleep', state: 'working', status: 'Working · 2m', current: currentIs === 'phone' }),
+  ...(currentIs === 'sync' ? [row({ title: 'Sync across devices', state: 'needs', status: 'Design · Needs you', current: true })] : []),
+  row({ title: 'Phone reconnect after sleep', ...phoneRow, current: currentIs === 'phone' }),
   row({ title: 'Mac facelift team', state: 'needs', status: 'Lead · Needs you', team: true, current: currentIs === 'team' }),
   fold(3, '1 needs you', teamOpen),
 ];

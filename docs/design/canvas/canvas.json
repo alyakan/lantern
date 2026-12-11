@@ -319,7 +319,7 @@
       "y": 11700,
       "w": 1440,
       "h": 900,
-      "title": "New chat · the menu and an empty chat",
+      "title": "New chat · the box first, modes under it",
       "expand": "fill"
     },
     "TeamCanvas.dc.html": {
@@ -397,6 +397,100 @@
       "w": 960,
       "h": 700,
       "title": "Light · Projects"
+    },
+    "PartStepRoute.dc.html": {
+      "x": 3628,
+      "y": 5248,
+      "w": 248,
+      "h": 852,
+      "title": "Part · Step by step route"
+    },
+    "PartStepDock.dc.html": {
+      "x": 3956,
+      "y": 5248,
+      "w": 760,
+      "h": 136,
+      "title": "Part · Step by step dock"
+    },
+    "StepsPlan.dc.html": {
+      "x": 0,
+      "y": 14540,
+      "w": 1440,
+      "h": 900,
+      "title": "Step by step · the plan to lock",
+      "expand": "fill"
+    },
+    "StepsBuild.dc.html": {
+      "x": 1520,
+      "y": 14540,
+      "w": 1440,
+      "h": 900,
+      "title": "Step by step · a Build step, explaining",
+      "expand": "fill"
+    },
+    "StepsDebug.dc.html": {
+      "x": 3040,
+      "y": 14540,
+      "w": 1440,
+      "h": 900,
+      "title": "Step by step · Debug, while Claude works",
+      "expand": "fill"
+    },
+    "StepsDesign.dc.html": {
+      "x": 4560,
+      "y": 14540,
+      "w": 1440,
+      "h": 900,
+      "title": "Step by step · a Design part, concerns to answer",
+      "expand": "fill"
+    },
+    "StepsDone.dc.html": {
+      "x": 6080,
+      "y": 14540,
+      "w": 1440,
+      "h": 900,
+      "title": "Step by step · done, what next",
+      "expand": "fill"
+    },
+    "StepsPlanLight.dc.html": {
+      "x": 0,
+      "y": 15960,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · the plan",
+      "expand": "fill"
+    },
+    "StepsBuildLight.dc.html": {
+      "x": 1520,
+      "y": 15960,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · a Build step",
+      "expand": "fill"
+    },
+    "StepsDebugLight.dc.html": {
+      "x": 3040,
+      "y": 15960,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Debug",
+      "expand": "fill"
+    },
+    "StepsDesignLight.dc.html": {
+      "x": 4560,
+      "y": 15960,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · Design",
+      "expand": "fill"
+    },
+    "StepsDoneLight.dc.html": {
+      "x": 6080,
+      "y": 15960,
+      "w": 1440,
+      "h": 900,
+      "title": "Light · done",
+      "expand": "fill"
     }
   },
   "order": [
@@ -449,7 +543,19 @@
     "NewChatLight.dc.html",
     "TeamCanvasLight.dc.html",
     "HistoryLight.dc.html",
-    "ProjectsLight.dc.html"
+    "ProjectsLight.dc.html",
+    "PartStepRoute.dc.html",
+    "PartStepDock.dc.html",
+    "StepsPlan.dc.html",
+    "StepsBuild.dc.html",
+    "StepsDebug.dc.html",
+    "StepsDesign.dc.html",
+    "StepsDone.dc.html",
+    "StepsPlanLight.dc.html",
+    "StepsBuildLight.dc.html",
+    "StepsDebugLight.dc.html",
+    "StepsDesignLight.dc.html",
+    "StepsDoneLight.dc.html"
   ],
   "notes": {
     "rowChat": {
@@ -485,7 +591,7 @@
       "y": 4860,
       "text": "Parts every board is built from",
       "kind": "title1",
-      "maxW": 3112
+      "maxW": 4716
     },
     "rowSidebar": {
       "x": 0,
@@ -528,6 +634,20 @@
       "text": "The same, the light twin",
       "kind": "title1",
       "maxW": 9740
+    },
+    "rowSteps": {
+      "x": 0,
+      "y": 14280,
+      "text": "Step by step · the route beside the page, dark",
+      "kind": "title1",
+      "maxW": 7520
+    },
+    "rowStepsLight": {
+      "x": 0,
+      "y": 15700,
+      "text": "Step by step · the light twin",
+      "kind": "title1",
+      "maxW": 7520
     }
   },
   "designSystems": [
