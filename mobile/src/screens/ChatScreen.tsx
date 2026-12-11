@@ -110,7 +110,7 @@ function WorkingFooter({ activity }: { activity: string; since: number | null })
     if (skips()) return;
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(breath, { toValue: 0.35, duration: 800, useNativeDriver: true }),
+        Animated.timing(breath, { toValue: 0.6, duration: 800, useNativeDriver: true }),
         Animated.timing(breath, { toValue: 1, duration: 800, useNativeDriver: true }),
       ]),
     );
@@ -118,10 +118,10 @@ function WorkingFooter({ activity }: { activity: string; since: number | null })
     return () => loop.stop();
   }, [breath]);
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: space.lg, paddingTop: 14, paddingBottom: 6 }}>
-      <Animated.View testID="working-dot" style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.working, opacity: breath }} />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: space.lg, paddingVertical: 4 }}>
+      <Animated.View testID="working-dot" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.working, opacity: breath }} />
       {/* What it is doing is said when it changes. */}
-      <Txt variant="body" tone="ink2" numberOfLines={1} accessibilityLiveRegion="polite" style={{ flexShrink: 1 }}>
+      <Txt variant="body" tone="ink2" numberOfLines={1} accessibilityLiveRegion="polite" style={{ flexShrink: 1, fontSize: 15, lineHeight: 20 }}>
         {activity}…
       </Txt>
     </View>
@@ -858,7 +858,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
               {/* As Saffron & Ink draws it: the title small and centred, and under it one line of where it is and what it is
                   doing, in cyan while it works. */}
               <Glass style={{ flex: 1, minHeight: control, borderRadius: control / 2, paddingHorizontal: 10, paddingVertical: 2, alignItems: "center", justifyContent: "center" }}>
-                <Txt variant="body" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} accessibilityRole="header" style={{ fontSize: 17, lineHeight: 21, fontWeight: "700", letterSpacing: -0.3, textAlign: "center" }}>
+                <Txt variant="body" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} accessibilityRole="header" style={{ fontSize: 15, lineHeight: 18, fontWeight: "600", letterSpacing: 0, textAlign: "center" }}>
                   {chat?.title?.trim() || "Chat"}
                 </Txt>
                 {(() => {
@@ -876,7 +876,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
                     <View accessible accessibilityLabel={said} style={{ flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" }}>
                       <BackgroundDot tasks={tasks} />
                       {!!words && (
-                        <Txt variant="tiny" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ flexShrink: 1, fontSize: 13, lineHeight: 16, fontWeight: "700", color: tint }}>
+                        <Txt variant="tiny" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ flexShrink: 1, fontSize: 11, lineHeight: 13, fontWeight: "600", color: tint }}>
                           {words}
                         </Txt>
                       )}
@@ -957,7 +957,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
       {asleep ? (
         // Like the message box: on iOS 26 the chat runs under it, and the notice and its button are on the box's glass, with
         // nothing laid behind them.
-        <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: barRoom(insets.bottom), backgroundColor: glass ? "transparent" : colors.paper }}>
+        <View style={{ paddingHorizontal: space.lg, paddingTop: 8, paddingBottom: barRoom(insets.bottom), backgroundColor: glass ? "transparent" : colors.paper }}>
           <Glass lift={0.12} fill={COMPOSER_FILL} style={{ borderRadius: 22, padding: 10, gap: 6 }}>
           <Txt variant="small" tone="ink2" style={{ marginHorizontal: 6 }}>
             This chat is asleep to save memory. It picks up where it left off.

@@ -108,8 +108,10 @@ export function TurnSheet({ result, took, onFile, onAllFiles, onClose }: { resul
     <Sheet onClose={onClose}>
       {(close, scroll) => (
         <View style={{ flexShrink: 1 }}>
-          <SheetBar title="What this turn did" close={{ label: "Close", onPress: close }} />
-          <ScrollView ref={scroll} contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 18 }}>
+          <View style={{ paddingTop: 6 }}>
+            <SheetBar title="What this turn did" close={{ label: "Close", onPress: close }} inset={space.xl} />
+          </View>
+          <ScrollView ref={scroll} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.xl, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 18 }}>
             {t && (
               <View style={{ gap: 8 }}>
                 <Eyebrow color={bad ? colors.stop : colors.go}>Tests</Eyebrow>
@@ -143,7 +145,7 @@ export function TurnSheet({ result, took, onFile, onAllFiles, onClose }: { resul
                               {name}
                             </Txt>
                             {!!folder && (
-                              <Txt variant="small" tone="ink2" numberOfLines={1}>
+                              <Txt variant="small" tone="ink2" numberOfLines={1} style={{ lineHeight: 18 }}>
                                 {folder}
                               </Txt>
                             )}
@@ -163,8 +165,8 @@ export function TurnSheet({ result, took, onFile, onAllFiles, onClose }: { resul
               </View>
             )}
             {result.files.length > 1 && (
-              <PressScale accessibilityRole="button" accessibilityLabel="Open all changes" onPress={() => onAllFiles(result.files.map((f) => f.path))} haptic="select" scaleTo={0.97} style={{ minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.wash, alignItems: "center", justifyContent: "center" }}>
-                <Txt variant="body" style={{ fontWeight: "600" }}>
+              <PressScale accessibilityRole="button" accessibilityLabel="Open all changes" onPress={() => onAllFiles(result.files.map((f) => f.path))} haptic="select" scaleTo={0.97} style={{ marginTop: "auto", minHeight: 48, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : "#7676801f", alignItems: "center", justifyContent: "center" }}>
+                <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
                   Open all changes
                 </Txt>
               </PressScale>
