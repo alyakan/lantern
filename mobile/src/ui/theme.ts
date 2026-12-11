@@ -277,7 +277,7 @@ export const FONT_FILES = ["BricolageGrotesque_700Bold", "BricolageGrotesque_800
 export const control = 44;
 
 /** The round buttons inside the chat bar (send, dictate, attach, Stop): a little inside its capsule. */
-export const barButton = control - 8;
+export const barButton = control - 6;
 
 /** `block`: a card in a chat that holds words (a summary, a page, a prompt, a review): one size for all of them. */
 export const radius = { card: 24, inner: 14, pill: 999, sheet: 40, block: 18, tile: 12 } as const;
@@ -299,8 +299,8 @@ export const type: Record<Variant, TextStyle> = {
   small: { fontSize: 13, lineHeight: 18 },
   tiny: { fontSize: 11, lineHeight: 14 },
   mono: { fontFamily: fonts.mono, fontSize: 13, lineHeight: 19 },
-  eyebrow: { fontSize: 13, lineHeight: 18, fontWeight: "600", letterSpacing: 0.3, textTransform: "uppercase" },
-  num: { fontFamily: fonts.rounded, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  eyebrow: { fontSize: 13, lineHeight: 18, fontWeight: "600", letterSpacing: 0.26, textTransform: "uppercase" },
+  num: { fontFamily: fonts.rounded, fontWeight: "700" },
 };
 
 /**

@@ -11,7 +11,7 @@ jest.mock("react-native-webview", () => {
 jest.mock("react-native-svg", () => {
   const React = require("react");
   const { View } = require("react-native");
-  return { SvgXml: (props: Record<string, unknown>) => React.createElement(View, { testID: "map-svg", ...props }) };
+  return { __esModule: true, ...jest.requireActual("react-native-svg"), SvgXml: (props: Record<string, unknown>) => React.createElement(View, { testID: "map-svg", ...props }) };
 });
 let mockWindow = { width: 393, height: 852 };
 jest.mock("react-native/Libraries/Utilities/useWindowDimensions", () => ({ __esModule: true, default: () => ({ ...mockWindow, scale: 3, fontScale: 1 }) }));
