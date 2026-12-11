@@ -1238,7 +1238,7 @@ impl Drop for Session<'_> {
 }
 
 /// The five-hour window and the weekly one, as a phone was last told them.
-type PlanSent = ((f64, Option<u64>, String), Option<(f64, Option<u64>)>, Option<u64>);
+type PlanSent = ((f64, Option<u64>, String), Option<(f64, Option<u64>)>, Option<u64>, Vec<protocol::RemoteAccountPlan>);
 
 /// The answer to request `id`, sealed and queued for the phone.
 fn respond(link: &Link, channel: &mut Channel, id: u64, answer: Result<serde_json::Value, String>) -> Result<(), String> {
@@ -1392,12 +1392,12 @@ impl<'a> Session<'a> {
                 self.last_provider_usage = usage;
             }
         }
-        let sent: Option<PlanSent> = self.gw.hub.plan().map(|five| (five, self.gw.hub.week(), self.gw.hub.plan_updated_at()));
+        let sent: Option<PlanSent> = self.gw.hub.plan().map(|five| (five, self.gw.hub.week(), self.gw.hub.plan_updated_at(), self.gw.hub.account_plans()));
         if !self.extras || sent.is_none() || sent == self.last_plan {
             return Ok(());
         }
-        if let Some(((used, resets_at, status), week, updated_at)) = sent.clone() {
-            send_message(link, channel, &ServerMessage::Plan { updated_at, used, resets_at, status, week_used: week.map(|w| w.0), week_resets_at: week.and_then(|w| w.1) })?;
+        if let Some(((used, resets_at, status), week, updated_at, accounts)) = sent.clone() {
+            send_message(link, channel, &ServerMessage::Plan { updated_at, used, resets_at, status, week_used: week.map(|w| w.0), week_resets_at: week.and_then(|w| w.1), accounts })?;
         }
         self.last_plan = sent;
         Ok(())

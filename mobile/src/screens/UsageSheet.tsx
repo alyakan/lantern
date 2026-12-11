@@ -30,10 +30,23 @@ function Badge({ id, off = false }: { id: string; off?: boolean }) {
   return (
     <View accessibilityElementsHidden style={{ width: 22, height: 22, borderRadius: 6, backgroundColor: look.bg, alignItems: "center", justifyContent: "center" }}>
       <Txt variant="tiny" maxFontSizeMultiplier={1.2} style={{ fontSize: 12, lineHeight: 14, fontWeight: "800", color: look.fg }}>
-        {nameOf(id).charAt(0)}
+        {id === "codex" ? "X" : nameOf(id).charAt(0)}
       </Txt>
     </View>
   );
+}
+
+/** A limit's short line as the Usage board says it: "Out Sat 12:30" is "runs out Sat at this pace", "On pace for 64%" is
+ * "on pace", and the rest ("Resets in 2 h") in lower case. */
+export function paceWords(short: string): string {
+  const out = /^Out (.+)$/.exec(short);
+  if (out) {
+    // A day's name and its time: the day alone reads as the board's; "in 3 h" or a date stays as it is.
+    const day = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun|today|tomorrow)\b/i.exec(out[1]);
+    return `runs out ${day ? day[1] : out[1]} at this pace`;
+  }
+  if (/^On pace for /.test(short)) return "on pace";
+  return short ? short.charAt(0).toLowerCase() + short.slice(1) : "";
 }
 
 /**
@@ -45,7 +58,8 @@ function Limit({ window }: { window: UsageWindow }) {
   const w = windowOf(window);
   const tight = w.tone !== "ok";
   const name = w.title === "Weekly limit" ? "Week" : w.title;
-  const when = w.tone === "stop" ? "Limit reached" : w.short ? w.short.charAt(0).toLowerCase() + w.short.slice(1) : "";
+  // The week's pace in the board's words: "runs out Sat at this pace", or "on pace" while it heads for the reset.
+  const when = w.tone === "stop" ? "Limit reached" : paceWords(w.short);
   return (
     <View accessibilityLabel={`${w.title}: ${w.percent} percent used. ${w.note}`} style={{ gap: 4 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
@@ -63,15 +77,16 @@ function Limit({ window }: { window: UsageWindow }) {
 }
 
 /** A provider's card: its badge and name, then its limits, the tightest first. */
-function ProviderCard({ id, windows, half = false }: { id: string; windows: UsageWindow[]; half?: boolean }) {
+function ProviderCard({ id, windows, half = false, sub, testID }: { id: string; windows: UsageWindow[]; half?: boolean; /** Which account, when the provider has several ("Work"). */ sub?: string; testID?: string }) {
   const colors = useColors();
   const order = [...windows].sort((a, b) => (a === tightestOf(windows) ? -1 : b === tightestOf(windows) ? 1 : 0));
   return (
-    <View testID={`usage-card-${id}`} style={{ flexGrow: 1, flexBasis: half ? 0 : "100%", minWidth: half ? 150 : undefined, backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14, gap: half ? 8 : 10 }}>
+    <View testID={testID ?? `usage-card-${id}`} style={{ flexGrow: 1, flexBasis: half ? 0 : "100%", minWidth: half ? 150 : undefined, backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14, gap: half ? 8 : 10 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Badge id={id} />
         <Txt variant="body" accessibilityRole="header" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", flexShrink: 1 }}>
           {nameOf(id)}
+          {sub ? <Txt variant="body" tone="ink2" style={{ fontSize: 17, lineHeight: 22, fontWeight: "400" }}>{` · ${sub}`}</Txt> : null}
         </Txt>
       </View>
       {order.map((w) => (
@@ -126,7 +141,10 @@ export function UsageSheet({ plan, providers = {}, onClose }: { plan: PlanUsage 
   const insets = useSafeAreaInsets();
   const now = Date.now();
   const ids = [...new Set(["claude", "codex", ...Object.keys(providers)])];
-  const read = ids.map((id) => ({ id, windows: currentUsageWindows(id === "claude" ? claudeUsage(plan) : providers[id], now) }));
+  // Each Claude account is a card of its own (the default login, then the others the Mac names), as the board has Work and Personal.
+  const others = plan?.accounts ?? [];
+  const claudeAccounts = others.map((a) => ({ key: `claude:${a.id}`, id: "claude", sub: a.name, windows: currentUsageWindows({ provider: "claude", updated_at: 0, windows: [...(a.used !== null ? [{ label: "Session", used: a.used, resets_at: a.resets_at, minutes: 300 }] : []), ...(a.week_used !== null ? [{ label: "Week", used: a.week_used, resets_at: a.week_resets_at, minutes: 10080 }] : [])] }, now) }));
+  const read = [...ids.map((id) => ({ key: id, id, sub: id === "claude" && others.length > 0 ? "Default" : undefined, windows: currentUsageWindows(id === "claude" ? claudeUsage(plan) : providers[id], now) })), ...claudeAccounts];
   const used = (ws: UsageWindow[]) => tightestOf(ws, now)?.used ?? 0;
   const live = read.filter((r) => r.windows.length > 0).sort((a, b) => used(b.windows) - used(a.windows));
   const wide = live.filter((r) => r.windows.length > 1);
@@ -149,24 +167,25 @@ export function UsageSheet({ plan, providers = {}, onClose }: { plan: PlanUsage 
           </View>
           <ScrollView ref={scroll} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 12 }}>
             {wide.map((r) => (
-              <ProviderCard key={r.id} id={r.id} windows={r.windows} />
+              <ProviderCard key={r.key} id={r.id} sub={r.sub} testID={r.key === r.id ? undefined : `usage-card-${r.key}`} windows={r.windows} />
             ))}
             {narrow.length > 0 && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
                 {narrow.map((r) => (
-                  <ProviderCard key={r.id} id={r.id} windows={r.windows} half={narrow.length > 1} />
+                  <ProviderCard key={r.key} id={r.id} sub={r.sub} testID={r.key === r.id ? undefined : `usage-card-${r.key}`} windows={r.windows} half={narrow.length > 1} />
                 ))}
               </View>
             )}
             {quiet.length > 0 && (
               <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, overflow: "hidden" }}>
                 {quiet.map((r, i) => (
-                  <View key={r.id}>
+                  <View key={r.key}>
                     {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: 14 }} />}
-                    <View accessible accessibilityLabel={`${nameOf(r.id)}: usage unavailable`} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12, paddingHorizontal: 14 }}>
+                    <View accessible accessibilityLabel={`${nameOf(r.id)}${r.sub ? ` ${r.sub}` : ""}: usage unavailable`} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12, paddingHorizontal: 14 }}>
                       <Badge id={r.id} off />
                       <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: colors.ink2, flex: 1 }}>
                         {nameOf(r.id)}
+                        {r.sub ? ` · ${r.sub}` : ""}
                       </Txt>
                       <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18 }}>
                         Usage unavailable

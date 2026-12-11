@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { resetUsageHistory, recordUsage } from "../usageHistory";
-import { UsageSheet } from "./UsageSheet";
+import { paceWords, UsageSheet } from "./UsageSheet";
 
 const mockStore = new Map<string, string>();
 jest.mock("expo-secure-store", () => ({
@@ -13,6 +13,23 @@ jest.mock("expo-secure-store", () => ({
 beforeEach(() => {
   mockStore.clear();
   resetUsageHistory();
+});
+
+it("says the week's pace in the board's words", () => {
+  expect(paceWords("Out Sat 12:30")).toBe("runs out Sat at this pace");
+  expect(paceWords("Out tomorrow 09:00")).toBe("runs out tomorrow at this pace");
+  expect(paceWords("On pace for 64%")).toBe("on pace");
+  expect(paceWords("Resets in 2 h 10 min")).toBe("resets in 2 h 10 min");
+  expect(paceWords("")).toBe("");
+});
+
+it("gives each Claude account a card of its own, named as the Mac names it", async () => {
+  const soon = Math.floor(Date.now() / 1000) + 3600;
+  await render(<UsageSheet plan={{ used: 0.64, resetsAt: soon, status: "allowed", week: { used: 0.31, resetsAt: soon + 86_400 }, accounts: [{ id: "work", name: "Work", used: 0.22, resets_at: soon, week_used: 0.86, week_resets_at: soon + 86_400 }] }} onClose={jest.fn()} />);
+  expect(screen.getByTestId("usage-card-claude")).toBeTruthy();
+  expect(screen.getByTestId("usage-card-claude:work")).toBeTruthy();
+  expect(screen.getByText(" · Work")).toBeTruthy();
+  expect(screen.getByText(" · Default")).toBeTruthy();
 });
 
 describe("the usage sheet", () => {

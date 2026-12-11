@@ -7,6 +7,7 @@
  * starts the chat over. A message the phone sent shows at once and is replaced by the Mac's copy when it comes back
  * (matched by the id the phone gave it).
  */
+import type { RemoteAccountPlan } from "../protocol/generated/RemoteAccountPlan";
 import type { RemoteChat } from "../protocol/generated/RemoteChat";
 import type { RemoteCommand } from "../protocol/generated/RemoteCommand";
 import type { RemoteDesk } from "../protocol/generated/RemoteDesk";
@@ -51,6 +52,8 @@ export interface PlanUsage {
   status: string;
   /** The weekly window, when the Mac says it (an older Mac doesn't). */
   week?: { used: number; resetsAt: number | null };
+  /** The other Claude accounts' limits, each named (a Mac that keeps them apart says them; the fields above are the default login's). */
+  accounts?: RemoteAccountPlan[];
 }
 
 export interface ChatView {
@@ -446,7 +449,7 @@ export function reducer(state: State, action: Action): State {
         case "provider_usage":
           return { ...state, providerUsage: Object.fromEntries(msg.usage.map(p => [p.provider, p])) };
         case "plan":
-          return { ...state, plan: { ...(msg.updated_at ? { updatedAt: msg.updated_at } : {}), used: msg.used, resetsAt: msg.resets_at, status: msg.status, ...(typeof msg.week_used === "number" ? { week: { used: msg.week_used, resetsAt: msg.week_resets_at ?? null } } : {}) } };
+          return { ...state, plan: { ...(msg.updated_at ? { updatedAt: msg.updated_at } : {}), used: msg.used, resetsAt: msg.resets_at, status: msg.status, ...(typeof msg.week_used === "number" ? { week: { used: msg.week_used, resetsAt: msg.week_resets_at ?? null } } : {}), ...(msg.accounts?.length ? { accounts: msg.accounts } : {}) } };
         // A message of a kind this app doesn't know (a newer Mac's): left alone.
         default:
           return state;
