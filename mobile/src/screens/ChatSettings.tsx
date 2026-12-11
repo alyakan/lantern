@@ -11,16 +11,16 @@ import type { RemoteWorkflow } from "../protocol/generated/RemoteWorkflow";
 import type { PlanUsage } from "../sync/reducer";
 import { useController } from "../shell/hooks";
 import { useControls, useMacCan } from "../shell/useControls";
-import { ContextRow, UsageRow, WeekRow, WindowRow } from "./ChatExtras";
+import { ContextRow, MeterCard, UsageRow, WeekRow, WindowRow } from "./ChatExtras";
 import { CloseChatSheet } from "./CloseChat";
 import { teamKindOf } from "../view/teamClose";
-import { Txt } from "../ui/components";
+import { Eyebrow, Segmented, Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
-import { DangerButton, LOOKS, MenuRow, noteOf, PendingRow, SettingsSection, SheetHeader, SliderRow, type Choice, type Look } from "../ui/Settings";
-import { Sheet } from "../ui/Sheet";
+import { LOOKS, MenuRow, noteOf, PendingRow, SettingsSection, type Choice } from "../ui/Settings";
+import { Sheet, SheetPill } from "../ui/Sheet";
 import { Dots } from "../ui/skeleton";
 import { radius, space, useColors } from "../ui/theme";
-import { UsageRing } from "../ui/UsageRing";
+import { projectColorOf } from "../view/home";
 import { accountName, accountsOf, autoNote, MODES, modeLabel, noAutoOn, presetName, whyNotNow, WORKFLOWS, workflowLabel } from "../view/controls";
 import { contextOf, usageOf } from "../view/plan";
 
@@ -51,35 +51,71 @@ const STANDARD = "default";
 /** The title over the presets in the Model menu, as on the Mac. */
 const PRESETS_TITLE = "Presets: a model for each role";
 
+/** Effort's levels as the segmented switch names them, short enough for five or six side by side (as Run it on's). */
+const EFFORT_SHORT: Record<string, string> = { minimal: "Min", low: "Low", medium: "Med", high: "High", xhigh: "X-High", max: "Max" };
+
 /** Effort's levels as words ("xhigh" is "Extra high"). */
 const effortLabel = (e: string) => ({ xhigh: "Extra high", max: "Max", medium: "Medium", low: "Low", high: "High", minimal: "Minimal" })[e] ?? e.charAt(0).toUpperCase() + e.slice(1);
 
-/** The chat, in a card at the top: its name, where it runs and on what, and how full its context is. */
-function Summary({ chat, model, account, context }: { chat: RemoteChat; model: string | null; /** The Claude account's name, for a chat on one. */ account?: string | null; context?: { tokens: number; window: number | null } | null }) {
+/** A fact about the chat under its name, as the Settings board's pills: 24 high, quiet. */
+function Fact({ children, dot }: { children: string; /** A coloured dot before it (the project's colour). */ dot?: string | null }) {
   const colors = useColors();
-  const held = context ? contextOf(context) : null;
-  const line = [chat.project, chat.provider ?? "Claude", account, model].filter(Boolean).join(" · ");
   return (
-    <View accessible accessibilityLabel={`${chat.title?.trim() || "This chat"}. ${line}${held ? `. ${held.label}` : ""}`} style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 18, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.rule }}>
-      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.wash, alignItems: "center", justifyContent: "center" }}>
-        <Txt variant="heading">
-          {(chat.title?.trim() || "?").charAt(0).toUpperCase()}
-        </Txt>
-      </View>
-      <View style={{ flex: 1, gap: 2 }}>
-        <Txt variant="body" numberOfLines={1} style={{ fontWeight: "700" }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 24, paddingHorizontal: 9, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : colors.wash, maxWidth: "100%" }}>
+      {!!dot && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />}
+      <Txt variant="small" tone="ink2" numberOfLines={1} style={{ fontSize: 13, lineHeight: 16, fontWeight: "600", flexShrink: 1 }}>
+        {children}
+      </Txt>
+    </View>
+  );
+}
+
+/** The sheet's head, as the Settings board's: the chat's name large, what it runs on in pills under it, and Close. */
+function Head({ chat, model, account, context, onClose }: { chat: RemoteChat; model: string | null; /** The Claude account's name, for a chat on one. */ account?: string | null; context?: { tokens: number; window: number | null } | null; onClose: () => void }) {
+  const held = context ? contextOf(context) : null;
+  const facts = [chat.provider ?? "Claude", account, model].filter((f): f is string => !!f);
+  const line = [chat.project, ...facts].filter(Boolean).join(" · ");
+  const colors = useColors();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: space.lg + 4, paddingTop: 10, paddingBottom: 6 }}>
+      <View accessible accessibilityRole="header" accessibilityLabel={`${chat.title?.trim() || "This chat"}. ${line}${held ? `. ${held.label}` : ""}`} style={{ flex: 1, gap: 8 }}>
+        <Txt variant="title" numberOfLines={2} style={{ fontSize: 22, lineHeight: 28, fontWeight: "700" }}>
           {chat.title?.trim() || "This chat"}
         </Txt>
-        <Txt variant="small" tone="ink2" numberOfLines={1}>
-          {line}
-        </Txt>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {!!chat.project && <Fact dot={projectColorOf(chat.project_color) ?? colors.ink3}>{chat.project}</Fact>}
+          {facts.map((f) => (
+            <Fact key={f}>{f}</Fact>
+          ))}
+        </View>
       </View>
-      {held?.percent != null && (
-        <UsageRing fill={held.percent / 100} tone={held.tone} size={42} stroke={4}>
-          <Txt variant="tiny" style={{ fontWeight: "700" }}>
-            {held.percent}%
-          </Txt>
-        </UsageRing>
+      <SheetPill label="Close" onPress={onClose} />
+    </View>
+  );
+}
+
+/** A note over the settings (a change waiting, a refusal, why nothing can change now): a quiet card, coral for a refusal. */
+function Note({ text, alert = false, tone = "ink2" }: { text: string; alert?: boolean; tone?: "ink2" | "stop" }) {
+  const colors = useColors();
+  return (
+    <View accessible accessibilityRole={alert ? "alert" : undefined} accessibilityLabel={text} style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, paddingVertical: 12, paddingHorizontal: 14 }}>
+      <Txt variant="small" tone={tone} style={{ fontSize: 15, lineHeight: 20 }}>
+        {text}
+      </Txt>
+    </View>
+  );
+}
+
+/** A setting picked from a few: its name over the board's segmented switch, and under it what the chosen one does (or why it can't change). */
+function Switch({ title, choices, selected, note, disabled, onPick }: { title: string; choices: Option[]; selected: string; note: string | null; disabled?: boolean; onPick: (v: string) => void }) {
+  return (
+    <View style={{ gap: 8 }}>
+      <Eyebrow style={{ paddingHorizontal: 4 }}>{title}</Eyebrow>
+      <Segmented radio label={title} value={selected} options={choices.map((c) => ({ id: c.value, label: c.label, off: !!c.off }))} onChange={onPick} disabled={disabled} />
+      {!!note && (
+        <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18, paddingHorizontal: 4 }}>
+          {note}
+        </Txt>
       )}
     </View>
   );
@@ -99,14 +135,15 @@ function SettingsSheet({ chat, plan, providerUsage, context, off, loading, workf
   // (An account move is never held for later: only an idle chat is moved.)
   const held = (kind: NonNullable<Switching>["kind"]) => (kind === "account" ? null : kind === "mode" ? pending?.permissions : kind === "workflow" ? pending?.workflow : pending?.preset) ?? null;
   const now = (kind: NonNullable<Switching>["kind"], value: string) => (switching?.kind === kind ? switching.to : (held(kind) ?? value));
-  // Ask or Auto, Chat or Step by step: a menu, with what the chosen one does (or why one is off) under it, and Switching… while it does.
-  const choiceRow = ({ look, title, kind, choices, value, onPick }: { look: Look; title: string; kind: NonNullable<Switching>["kind"]; choices: Option[]; value: string; onPick: (v: string) => void }) => {
+  // Ask or Auto, Chat or Step by step: the board's segmented switch, with what the chosen one does (or why one is off) under it, and
+  // Switching… there while it does.
+  const choiceSwitch = ({ title, kind, choices, value, onPick }: { title: string; kind: NonNullable<Switching>["kind"]; choices: Option[]; value: string; onPick: (v: string) => void }) => {
     const selected = now(kind, value);
     const busy = switching?.kind === kind || (!!held(kind) && pending?.when === "now");
     const label = choices.find((c) => c.value === selected)?.label ?? selected;
     // Held until the turn ends, it says so; being applied now, Switching…
-    const shown = busy ? "Switching…" : held(kind) ? `${label}, after this turn` : label;
-    return <MenuRow key={kind} look={look} title={title} value={shown} detail={noteOf(choices, selected, off)} choices={choices} selected={selected} onPick={onPick} disabled={busy} />;
+    const note = busy ? "Switching…" : held(kind) ? `${label}, after this turn.` : noteOf(choices, selected, off);
+    return <Switch key={kind} title={title} choices={choices} selected={selected} note={note} disabled={busy || (!!off && choices.every((c) => !!c.off))} onPick={onPick} />;
   };
   const providerName = configuration ? (providers?.find((p) => p.id === configuration.provider)?.name ?? chat.provider ?? (configuration.provider === "claude" ? "Claude" : configuration.provider)) : null;
   const presetLabel = presets.find((p) => p.value === chat.preset)?.label ?? null;
@@ -127,69 +164,70 @@ function SettingsSheet({ chat, plan, providerUsage, context, off, loading, workf
   const presetOn = !!presetSelected && presetSelected !== STANDARD;
   const presetNow = presets.find((p) => p.value === presetSelected);
   const modelValue = presetSwitching ? "Switching…" : [configuration?.model ?? "Provider default", presetOn ? presetNow?.label : null].filter(Boolean).join(" · ");
+  const effortNow = configuration?.effort ?? "";
   return (
-    <Sheet onClose={() => { onClose(); next.current?.(); }}>
+    <Sheet size="large" onClose={() => { onClose(); next.current?.(); }}>
       {(close, scroll) => (
-        <View style={{ flexShrink: 1 }}>
-          <SheetHeader title="Chat settings" onDone={close} />
-          <ScrollView ref={scroll} style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 6, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 6 }}>
-            <Summary chat={chat} model={model} account={chat.account ? accountLabel : null} context={context} />
-            {pending && (
-              <View accessible accessibilityLabel={pending.when === "now" ? `Stopping to change to ${pending.text}` : `Changes to ${pending.text} once ${chat.provider ?? "Claude"} finishes`} style={{ backgroundColor: colors.wash, borderRadius: radius.inner, padding: 12, marginTop: 6 }}>
-                <Txt variant="small" tone="ink2">
-                  {pending.when === "now" ? `Stopping to change to ${pending.text}…` : `Changes to ${pending.text} once ${chat.provider ?? "Claude"} finishes.`}
-                </Txt>
-              </View>
-            )}
-            {(problem || off) && (
-              <View accessible={!!problem} accessibilityRole={problem ? "alert" : undefined} style={{ backgroundColor: problem ? colors.wash : colors.hiSoft, borderRadius: radius.inner, padding: 12, marginTop: 6 }}>
-                <Txt variant="small" tone={problem ? "stop" : "cobalt"}>{problem ?? off}</Txt>
-              </View>
-            )}
+        <View style={{ flex: 1 }}>
+          <Head chat={chat} model={model} account={chat.account ? accountLabel : null} context={context} onClose={close} />
+          <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.lg, paddingTop: 10, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 18 }}>
+            {pending && <Note text={pending.when === "now" ? `Stopping to change to ${pending.text}…` : `Changes to ${pending.text} once ${chat.provider ?? "Claude"} finishes.`} />}
+            {(problem || off) && <Note alert={!!problem} tone={problem ? "stop" : "ink2"} text={problem ?? off ?? ""} />}
             {exhausted && (
-              <PressScale accessibilityRole="button" accessibilityLabel="Switch this chat to Codex" onPress={() => onConfigure!({ provider: "codex" })} haptic="select" scaleTo={0.98} style={{ marginTop: 6, padding: 12, borderRadius: radius.inner, backgroundColor: colors.wash }}>
-                <Txt variant="body" tone="cobalt" style={{ fontWeight: "600" }}>Switch this chat to Codex</Txt>
-                <Txt variant="tiny" tone="ink3">Claude's limit is nearly used up: Codex carries on the conversation.</Txt>
+              <PressScale accessibilityRole="button" accessibilityLabel="Switch this chat to Codex" onPress={() => onConfigure!({ provider: "codex" })} haptic="select" scaleTo={0.98} style={{ paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18, backgroundColor: colors.isDark ? "#3a2e05" : colors.hiSoft, borderWidth: 1.5, borderColor: colors.hi, gap: 2 }}>
+                <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: colors.hi }}>Switch this chat to Codex</Txt>
+                <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18 }}>Claude's limit is nearly used up: Codex carries on the conversation.</Txt>
               </PressScale>
             )}
             {loading ? (
               <View accessibilityLabel="Loading" accessibilityRole="progressbar" accessible style={{ paddingVertical: 16 }}><Dots /></View>
             ) : (
               <>
-                <SettingsSection label="How it runs">
-                  {choiceRow({ look: LOOKS.permissions, title: "Permissions", kind: "mode", choices: modes, value: chat.permissions ?? "ask", onPick: onMode })}
-                  {workflows.length > 0 && choiceRow({ look: LOOKS.workflow, title: "Workflow", kind: "workflow", choices: workflows, value: chat.workflow ?? "chat", onPick: onWorkflow })}
-                </SettingsSection>
-                <SettingsSection label="Model">
+                {choiceSwitch({ title: "Permissions", kind: "mode", choices: modes, value: chat.permissions ?? "ask", onPick: onMode })}
+                {workflows.length > 0 && choiceSwitch({ title: "Workflow", kind: "workflow", choices: workflows, value: chat.workflow ?? "chat", onPick: onWorkflow })}
+                <SettingsSection plain label="Model">
                   {configuring && <PendingRow look={LOOKS.provider} title="Provider" />}
                   {configuring && <PendingRow look={LOOKS.model} title="Model" />}
-                  {!!accounts?.length && onAccount && <MenuRow look={LOOKS.provider} title="Account" value={accountSwitching ? "Switching…" : (accountLabel ?? "Default login")} detail={accountOff ?? "Moving it restarts the chat on the same conversation. The other account reads the whole history again, so its next reply uses more of its limit."} choices={accounts.map((a) => ({ ...a, off: accountOff ?? null }))} selected={accountSelected} onPick={onAccount} disabled={!!accountOff || accountSwitching} />}
-                  {configuration && onConfigure && !!providers?.length && <MenuRow look={LOOKS.provider} title="Provider" value={providerName ?? ""} choices={providers.map((p) => ({ value: p.id, label: p.name, off }))} selected={configuration.provider} onPick={(provider) => onConfigure({ provider })} disabled={!!off} />}
-                  {configuration && onConfigure && models.length > 0 && <MenuRow look={LOOKS.model} title="Model" value={modelValue} detail={presetOn ? presetNow?.hint : null} choices={models} selected={configuration.model ?? ""} onPick={(m) => onConfigure({ model: m || null })} shown={6} moreLabel="Older models" disabled={!!off || presetSwitching} section={presets.length > 0 ? { title: PRESETS_TITLE, choices: presets, selected: presetSelected, onPick: onPreset } : undefined} />}
-                  {configuration && onConfigure && efforts.length > 0 && <SliderRow look={LOOKS.effort} title="Effort" choices={efforts} selected={configuration.effort ?? ""} onPick={(effort) => onConfigure({ effort })} disabled={!!off} />}
-                  {presets.length > 0 && !configuring && models.length === 0 && <MenuRow look={LOOKS.preset} title="Preset" value={presetSwitching ? "Switching…" : (presetLabel ?? "Standard")} detail={presetNow?.hint} choices={presets} selected={presetSelected} onPick={onPreset} disabled={!!off || presetSwitching} />}
+                  {!!accounts?.length && onAccount && <MenuRow title="Account" value={accountSwitching ? "Switching…" : (accountLabel ?? "Default login")} detail={accountOff ?? "Moving it restarts the chat on the same conversation. The other account reads the whole history again, so its next reply uses more of its limit."} choices={accounts.map((a) => ({ ...a, off: accountOff ?? null }))} selected={accountSelected} onPick={onAccount} disabled={!!accountOff || accountSwitching} />}
+                  {configuration && onConfigure && !!providers?.length && <MenuRow title="Provider" value={providerName ?? ""} choices={providers.map((p) => ({ value: p.id, label: p.name, off }))} selected={configuration.provider} onPick={(provider) => onConfigure({ provider })} disabled={!!off} />}
+                  {configuration && onConfigure && models.length > 0 && <MenuRow title="Model" value={modelValue} detail={presetOn ? presetNow?.hint : null} choices={models} selected={configuration.model ?? ""} onPick={(m) => onConfigure({ model: m || null })} shown={6} moreLabel="Older models" disabled={!!off || presetSwitching} section={presets.length > 0 ? { title: PRESETS_TITLE, choices: presets, selected: presetSelected, onPick: onPreset } : undefined} />}
+                  {presets.length > 0 && !configuring && models.length === 0 && <MenuRow title="Preset" value={presetSwitching ? "Switching…" : (presetLabel ?? "Standard")} detail={presetNow?.hint} choices={presets} selected={presetSelected} onPick={onPreset} disabled={!!off || presetSwitching} />}
                 </SettingsSection>
+                {configuration && onConfigure && efforts.length > 0 && (
+                  <View style={{ gap: 8 }}>
+                    <Eyebrow style={{ paddingHorizontal: 4 }}>Effort</Eyebrow>
+                    <Segmented radio label="Effort" value={effortNow} options={efforts.map((e) => ({ id: e.value, label: EFFORT_SHORT[e.value] ?? e.label }))} onChange={(effort) => effort !== effortNow && onConfigure({ effort })} disabled={!!off} fontSize={efforts.length > 4 ? 13 : 15} />
+                  </View>
+                )}
                 {hasUsage && (
-                  <>
-                    <Txt variant="small" tone="ink2" accessibilityRole="header" style={{ fontWeight: "600", marginLeft: 6, marginTop: 18 }}>Usage</Txt>
-                    {context && <ContextRow context={context} />}
-                    {activeUsage.length ? activeUsage.map((w) => <WindowRow key={w.label} window={w} provider={chat.provider ?? undefined} />) : plan ? <>
-                      <UsageRow plan={plan} />
-                      {plan.week && <WeekRow week={plan.week} />}
-                    </> : <Txt variant="small" tone="ink3">{chat.provider ?? "Claude"} · Usage unavailable</Txt>}
-                  </>
+                  <View style={{ gap: 8 }}>
+                    <Eyebrow style={{ paddingHorizontal: 4 }}>Usage</Eyebrow>
+                    <MeterCard>
+                      {context && <ContextRow context={context} />}
+                      {activeUsage.length ? activeUsage.map((w) => <WindowRow key={w.label} window={w} provider={chat.provider ?? undefined} />) : plan ? <>
+                        <UsageRow plan={plan} />
+                        {plan.week && <WeekRow week={plan.week} />}
+                      </> : <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18 }}>{chat.provider ?? "Claude"} · Usage unavailable</Txt>}
+                    </MeterCard>
+                  </View>
                 )}
-                {pages && (
-                  <SettingsSection label="On this phone">
-                    <MenuRow look={LOOKS.show} title="Show" value={pages.on ? "Pages" : "One list"} detail={noteOf(SHOW, pages.on ? "pages" : "list")} choices={SHOW} selected={pages.on ? "pages" : "list"} onPick={(v) => pages.onChange(v === "pages")} />
-                  </SettingsSection>
-                )}
+                {pages && <Switch title="On this phone" choices={SHOW} selected={pages.on ? "pages" : "list"} note={noteOf(SHOW, pages.on ? "pages" : "list")} onPick={(v) => pages.onChange(v === "pages")} />}
                 {onAskClose && (
-                  <DangerButton label="Close this chat" onPress={() => {
-                    // The question comes once this sheet is away: iOS shows no sheet while another is still going.
-                    next.current = onAskClose;
-                    close();
-                  }} footer="It closes on your Mac too." />
+                  // At the foot, as the Settings board's Unpair: red words, and what closing does under them.
+                  <View style={{ marginTop: "auto", alignItems: "center", gap: 2, paddingTop: 6 }}>
+                    <PressScale accessibilityRole="button" accessibilityLabel="Close this chat" accessibilityHint="It closes on your Mac too" onPress={() => {
+                      // The question comes once this sheet is away: iOS shows no sheet while another is still going.
+                      next.current = onAskClose;
+                      close();
+                    }} haptic="select" scaleTo={0.97} style={{ minHeight: 44, paddingHorizontal: 16, justifyContent: "center" }}>
+                      <Txt variant="body" tone="stop" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
+                        Close this chat
+                      </Txt>
+                    </PressScale>
+                    <Txt variant="small" tone="ink3" style={{ fontSize: 13, lineHeight: 18 }}>
+                      It closes on your Mac too.
+                    </Txt>
+                  </View>
                 )}
               </>
             )}

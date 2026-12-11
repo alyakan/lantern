@@ -8,7 +8,8 @@ import { tightestOf } from "../view/providerUsage";
 import { Animated, PanResponder, ScrollView, Share, Text, TextInput, useWindowDimensions, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button, Txt } from "../ui/components";
+import { Button, Num, Txt } from "../ui/components";
+import Svg, { Path } from "react-native-svg";
 import { Chevron } from "../ui/Chevron";
 import { Glass } from "../ui/Glass";
 import { useKeyboardUp } from "../ui/keyboard";
@@ -202,9 +203,35 @@ export function ReplyChip({ label, lead, accessibilityLabel, onPress }: { label:
   );
 }
 
+/** A plan step's place on the plan's rail: a green disc with a tick when done, saffron with its number while it is being done, an outline after. */
+function StepDot({ n, status }: { n: number; status: string }) {
+  const colors = useColors();
+  const done = status === "completed";
+  const doing = status === "in_progress";
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: PLAN_DOT, height: PLAN_DOT, borderRadius: PLAN_DOT / 2, alignItems: "center", justifyContent: "center", backgroundColor: done ? colors.go : doing ? colors.hi : colors.isDark ? colors.raised : colors.card, borderWidth: done || doing ? 0 : 1.5, borderColor: colors.ink3 }}>
+      {done ? (
+        <Svg width={10} height={8} viewBox="0 0 12 10">
+          <Path d="m1.5 5 3 3 6-6.5" fill="none" stroke={colors.onGo} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      ) : (
+        <Num size={12} color={doing ? colors.onHi : colors.ink2}>
+          {n}
+        </Num>
+      )}
+    </View>
+  );
+}
+
+/** A step's dot on the plan's rail. */
+const PLAN_DOT = 20;
+/** A step's row in the open plan, when its words fit on one line. */
+const PLAN_ROW = 36;
+
 /**
- * The agent's plan peeks out from behind the message box. Pull its header up to reveal the steps,
- * or down to tuck them away; tapping offers the same action without a gesture.
+ * The agent's plan peeks out from behind the message box, as the boards draw progress: a bar for each step (green done, saffron
+ * now, grey ahead), the step being done, and how far it is. Pull it up to reveal the steps on a rail of numbered dots, or down to
+ * tuck them away; tapping does the same without a gesture.
  */
 export function PlanCard({ todos }: { todos: RemoteTodo[] }) {
   const colors = useColors();
@@ -213,7 +240,9 @@ export function PlanCard({ todos }: { todos: RemoteTodo[] }) {
   const height = useRef(new Animated.Value(0)).current;
   const position = useRef(0);
   const from = useRef(0);
-  const limit = Math.min(260, screenHeight * 0.32, todos.length * 48 + 12);
+  // The open steps' real height once laid out (a step's words can wrap), else a guess at one line each.
+  const [measured, setMeasured] = useState(0);
+  const limit = Math.min(300, screenHeight * 0.36, measured || todos.length * PLAN_ROW + 14);
   const settle = (expanded: boolean) => {
     setOpen(expanded);
     easeLayout(height, expanded ? limit : 0, 240);
@@ -245,36 +274,46 @@ export function PlanCard({ todos }: { todos: RemoteTodo[] }) {
   })).current;
   const p = progressOf(todos);
   if (todos.length === 0 || p.finished) return null;
+  const ahead = colors.isDark ? "#39393d" : colors.rule;
+  // "3 of 5" names the step being done; with none under way, how many are done.
+  const doing = todos.findIndex((t) => t.status === "in_progress");
+  const count = `${doing >= 0 ? doing + 1 : p.done} of ${p.total}`;
   return (
-    <View testID="plan-sheet" style={{ marginHorizontal: 6, marginBottom: -22, paddingBottom: 28, backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: "hidden" }}>
+    <View testID="plan-sheet" style={{ marginHorizontal: 8, marginBottom: -22, paddingBottom: 28, backgroundColor: colors.isDark ? colors.raised : colors.card, borderColor: colors.rule, borderWidth: colors.isDark ? 0 : 1, borderTopLeftRadius: 22, borderTopRightRadius: 22, overflow: "hidden" }}>
       <View testID="plan-sheet-handle" {...pan.panHandlers}>
-        <PressScale accessibilityRole="button" accessibilityLabel={`Plan, ${p.done} of ${p.total} done${p.current ? `, now: ${p.current}` : ""}`} accessibilityHint={open ? "Tap or drag down to collapse the steps" : "Tap or drag up to show the steps"} accessibilityState={{ expanded: open }} onPress={() => settle(!open)} haptic="select" scaleTo={0.99} style={{ paddingTop: 7, paddingBottom: 12, paddingHorizontal: 14, gap: 7 }}>
-          <View style={{ alignSelf: "center", width: 32, height: 4, borderRadius: 2, backgroundColor: colors.shapeStrong }} />
+        <PressScale accessibilityRole="button" accessibilityLabel={`Plan, ${p.done} of ${p.total} done${p.current ? `, now: ${p.current}` : ""}`} accessibilityHint={open ? "Tap or drag down to collapse the steps" : "Tap or drag up to show the steps"} accessibilityState={{ expanded: open }} onPress={() => settle(!open)} haptic="select" scaleTo={0.99} style={{ paddingTop: 7, paddingBottom: 12, paddingHorizontal: 16, gap: 10 }}>
+          <View style={{ alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: colors.isDark ? "#48484a" : colors.shapeStrong }} />
+          <View style={{ flexDirection: "row", gap: 3 }}>
+            {todos.map((t, i) => (
+              <View key={i} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: t.status === "completed" ? colors.go : t.status === "in_progress" ? colors.hi : ahead }} />
+            ))}
+          </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <View style={{ backgroundColor: colors.paper, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 2 }}>
-              <Txt variant="tiny" tone="ink2" style={{ fontWeight: "700" }}>
-                {p.done}/{p.total}
-              </Txt>
-            </View>
-            <Txt variant="small" numberOfLines={1} style={{ flex: 1, fontWeight: "600" }}>
+            <Txt variant="body" numberOfLines={1} style={{ flex: 1, fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
               {p.current ?? "Plan"}
             </Txt>
+            <Num size={13} color={colors.ink2}>{count}</Num>
             <Chevron open={open} />
           </View>
         </PressScale>
       </View>
       <Animated.View style={{ height, overflow: "hidden" }} accessibilityElementsHidden={!open} importantForAccessibility={open ? "auto" : "no-hide-descendants"} pointerEvents={open ? "auto" : "none"}>
-        <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 12, gap: 12 }}>
-          {todos.map((t, i) => (
-            <View key={`${i}-${t.content}`} accessibilityLabel={`${t.status === "completed" ? "Done" : t.status === "in_progress" ? "Doing" : "To do"}: ${t.content}`} style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
-              <Txt variant="small" tone={t.status === "completed" ? "go" : t.status === "in_progress" ? "cobalt" : "ink3"} style={{ width: 16, fontWeight: "700" }}>
-                {t.status === "completed" ? "✓" : t.status === "in_progress" ? "●" : "○"}
-              </Txt>
-              <Txt variant="small" tone={t.status === "completed" ? "ink3" : "ink"} style={{ flex: 1, textDecorationLine: t.status === "completed" ? "line-through" : "none" }}>
-                {t.status === "in_progress" ? t.active_form : t.content}
-              </Txt>
-            </View>
-          ))}
+        <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 14 }} onContentSizeChange={(_, h) => setMeasured(Math.ceil(h))}>
+          {todos.map((t, i) => {
+            const last = i === todos.length - 1;
+            return (
+              <View key={`${i}-${t.content}`} accessibilityLabel={`${t.status === "completed" ? "Done" : t.status === "in_progress" ? "Doing" : "To do"}: ${t.content}`} style={{ flexDirection: "row", gap: 12, minHeight: PLAN_ROW }}>
+                {/* The step's dot, and the rail down to the next one: a row that wraps stretches its own piece of the rail. */}
+                <View style={{ width: PLAN_DOT, alignItems: "center", paddingTop: (PLAN_ROW - PLAN_DOT) / 2 }}>
+                  <StepDot n={i + 1} status={t.status} />
+                  {!last && <View pointerEvents="none" style={{ flex: 1, width: 2, marginBottom: -(PLAN_ROW - PLAN_DOT) / 2, backgroundColor: t.status === "completed" ? colors.go : ahead }} />}
+                </View>
+                <Txt variant="body" numberOfLines={3} style={{ flex: 1, paddingTop: (PLAN_ROW - 20) / 2, paddingBottom: last ? 0 : 10, fontSize: 15, lineHeight: 20, fontWeight: t.status === "in_progress" ? "600" : "400", color: t.status === "completed" ? colors.ink2 : colors.ink }}>
+                  {t.status === "in_progress" ? t.active_form : t.content}
+                </Txt>
+              </View>
+            );
+          })}
         </ScrollView>
       </Animated.View>
     </View>
@@ -313,112 +352,72 @@ export function SlashPicker({ matches, onPick }: { matches: RemoteCommand[]; onP
   );
 }
 
-/** How much of the subscription's five-hour window is used, as a bar with when it resets. */
-export function UsageRow({ plan }: { plan: PlanUsage }) {
+/**
+ * A limit, or the chat's context, as the Usage sheet draws one: its name and what to know (when it resets) in quiet words, the
+ * percent at the right in the rounded face, and a bar under it, saffron, or coral once it runs low. Several sit in one card.
+ */
+function Meter({ label, name, note, value, percent, tone }: { label: string; name: string; note?: string; value: string; percent: number | null; tone: string }) {
   const colors = useColors();
-  const u = usageOf(plan);
-  const fill = u.tone === "stop" ? colors.stop : u.tone === "warn" ? colors.hi : colors.go;
+  const tight = tone !== "ok";
   return (
-    <View accessibilityLabel={`Session: ${u.percent} percent of the five-hour window used. ${u.resets}`} style={{ backgroundColor: colors.wash, borderRadius: radius.inner, paddingVertical: 12, paddingHorizontal: 14, gap: 8 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
-        <Txt variant="body" style={{ fontWeight: "700" }}>
-          Session
+    <View accessible accessibilityLabel={label} style={{ gap: 6 }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
+        <Txt variant="body" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
+          {name}
         </Txt>
-        <Txt variant="small" tone={u.tone === "stop" ? "stop" : "ink2"} style={{ fontWeight: "700" }}>
-          {u.tone === "stop" ? "Limit reached" : `${u.percent}% used`}
-        </Txt>
+        <Num size={15} color={tight ? colors.stop : colors.ink}>
+          {value}
+        </Num>
       </View>
-      <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.rule, overflow: "hidden" }}>
-        <View style={{ width: `${Math.max(u.percent, 2)}%`, height: 6, backgroundColor: fill }} />
-      </View>
-      {u.resets !== "" && (
-        <Txt variant="tiny" tone="ink2">
-          Five-hour window · {u.resets.toLowerCase()}
-        </Txt>
-      )}
-    </View>
-  );
-}
-
-/** The weekly limit, as a bar with where the pace so far leads (when it runs out, or where the week ends up). */
-export function WeekRow({ week }: { week: { used: number; resetsAt: number | null } }) {
-  const colors = useColors();
-  const w = weekOf(week);
-  const fill = w.tone === "stop" ? colors.stop : w.tone === "warn" ? colors.hi : colors.go;
-  return (
-    <View accessibilityLabel={`Weekly limit: ${w.sentence}`} style={{ backgroundColor: colors.wash, borderRadius: radius.inner, paddingVertical: 12, paddingHorizontal: 14, gap: 8 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
-        <Txt variant="body" style={{ fontWeight: "700" }}>
-          Weekly limit
-        </Txt>
-        <Txt variant="small" tone={w.tone === "stop" ? "stop" : "ink2"} style={{ fontWeight: "700" }}>
-          {w.tone === "stop" ? "Limit reached" : `${w.percent}% used`}
-        </Txt>
-      </View>
-      <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.rule, overflow: "hidden" }}>
-        <View style={{ width: `${Math.max(w.percent, 2)}%`, height: 6, backgroundColor: fill }} />
-      </View>
-      <Txt variant="tiny" tone="ink2">
-        {w.sentence.replace(/^\d+% of the weekly limit used\. /, "")}
-      </Txt>
-    </View>
-  );
-}
-
-/** One of a provider's limits (its session, its week, or another it reports), as a bar with when it resets. */
-export function WindowRow({ window, provider }: { window: UsageWindow; /** Said before the title when the row isn't in its provider's own section. */ provider?: string }) {
-  const colors = useColors();
-  const w = windowOf(window);
-  const fill = w.tone === "stop" ? colors.stop : w.tone === "warn" ? colors.hi : colors.go;
-  const title = provider ? `${provider} · ${w.title}` : w.title;
-  return (
-    <View accessibilityLabel={`${title}: ${w.percent} percent used. ${w.note}`} style={{ backgroundColor: colors.wash, borderRadius: radius.inner, paddingVertical: 12, paddingHorizontal: 14, gap: 8 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
-        <Txt variant="body" style={{ fontWeight: "700" }}>
-          {title}
-        </Txt>
-        <Txt variant="small" tone={w.tone === "stop" ? "stop" : "ink2"} style={{ fontWeight: "700" }}>
-          {w.tone === "stop" ? "Limit reached" : `${w.percent}% used`}
-        </Txt>
-      </View>
-      <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.rule, overflow: "hidden" }}>
-        <View style={{ width: `${Math.max(w.percent, 2)}%`, height: 6, backgroundColor: fill }} />
-      </View>
-      {w.note !== "" && (
-        <Txt variant="tiny" tone="ink2">
-          {w.note}
-        </Txt>
-      )}
-    </View>
-  );
-}
-
-/** How full the chat's context is, as a bar with the tokens it holds. */
-export function ContextRow({ context }: { context: { tokens: number; window: number | null } }) {
-  const colors = useColors();
-  const c = contextOf(context);
-  const fill = c.tone === "stop" ? colors.stop : c.tone === "warn" ? colors.hi : colors.go;
-  return (
-    <View accessibilityLabel={`Context: ${c.label}`} style={{ backgroundColor: colors.wash, borderRadius: radius.inner, paddingVertical: 12, paddingHorizontal: 14, gap: 8 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
-        <Txt variant="body" style={{ fontWeight: "700" }}>
-          Context
-        </Txt>
-        <Txt variant="small" tone={c.tone === "stop" ? "stop" : "ink2"} style={{ fontWeight: "700" }}>
-          {c.label}
-        </Txt>
-      </View>
-      {c.percent !== null && (
-        <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.rule, overflow: "hidden" }}>
-          <View style={{ width: `${Math.max(c.percent, 2)}%`, height: 6, backgroundColor: fill }} />
+      {percent !== null && (
+        <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.isDark ? "#39393d" : colors.rule, overflow: "hidden" }}>
+          <View style={{ width: `${Math.max(percent, 2)}%`, height: 6, borderRadius: 3, backgroundColor: tight ? colors.stop : colors.hi }} />
         </View>
       )}
-      <Txt variant="tiny" tone="ink2">
-        {c.percent !== null && context.window ? `${shortTokens(context.tokens)} of ${shortTokens(context.window)} tokens. ` : ""}
-        {c.tone === "ok" ? "Claude forgets the oldest of it when it fills." : "Nearly full: ask for a /compact, or start a new chat."}
-      </Txt>
+      {note ? (
+        <Txt variant="small" numberOfLines={3} style={{ fontSize: 13, lineHeight: 18, color: tight ? colors.stop : colors.ink2 }}>
+          {note}
+        </Txt>
+      ) : null}
     </View>
   );
+}
+
+/** The card the meters sit in, as the Usage sheet's. */
+export function MeterCard({ children }: { children: ReactNode }) {
+  const colors = useColors();
+  return <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, paddingVertical: 12, paddingHorizontal: 14, gap: 12 }}>{children}</View>;
+}
+
+/** A note under its meter starts as a sentence ("Resets in 2 h"). */
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The subscription's five-hour window: how much is used, and when it resets. */
+export function UsageRow({ plan }: { plan: PlanUsage }) {
+  const u = usageOf(plan);
+  return <Meter label={`Session: ${u.percent} percent of the five-hour window used. ${u.resets}`} name="Session" note={u.resets ? sentence(u.resets) : undefined} value={u.tone === "stop" ? "Limit reached" : `${u.percent}%`} percent={u.percent} tone={u.tone} />;
+}
+
+/** The weekly limit, with where the pace so far leads (when it runs out, or where the week ends up). */
+export function WeekRow({ week }: { week: { used: number; resetsAt: number | null } }) {
+  const w = weekOf(week);
+  const pace = w.sentence.replace(/^\d+% of the weekly limit used\. /, "");
+  return <Meter label={`Weekly limit: ${w.sentence}`} name="Week" note={pace ? sentence(pace.replace(/\.$/, "")) : undefined} value={w.tone === "stop" ? "Limit reached" : `${w.percent}%`} percent={w.percent} tone={w.tone} />;
+}
+
+/** One of a provider's limits (its session, its week, or another it reports), with when it resets. */
+export function WindowRow({ window, provider }: { window: UsageWindow; /** Said before the title when the row isn't in its provider's own section. */ provider?: string }) {
+  const w = windowOf(window);
+  const title = provider ? `${provider} · ${w.title}` : w.title;
+  return <Meter label={`${title}: ${w.percent} percent used. ${w.note}`} name={title} note={w.note ? sentence(w.note.replace(/\.$/, "")) : undefined} value={w.tone === "stop" ? "Limit reached" : `${w.percent}%`} percent={w.percent} tone={w.tone} />;
+}
+
+/** How full the chat's context is, with the tokens it holds (and, nearly full, what to do). */
+export function ContextRow({ context }: { context: { tokens: number; window: number | null } }) {
+  const c = contextOf(context);
+  const held = c.percent !== null && context.window ? `${shortTokens(context.tokens)} of ${shortTokens(context.window)} tokens` : undefined;
+  const note = c.tone === "ok" ? held : [held, "nearly full: ask for a /compact, or start a new chat"].filter(Boolean).join(", ");
+  return <Meter label={`Context: ${c.label}. ${note ?? ""}`} name="Context" note={note} value={c.percent !== null ? `${c.percent}%` : c.label} percent={c.percent} tone={c.tone} />;
 }
 
 /** On Home: how much of the subscription's five-hour window is used, in a line with a thin bar under it. */
