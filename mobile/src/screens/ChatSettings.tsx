@@ -14,7 +14,7 @@ import { useControls, useMacCan } from "../shell/useControls";
 import { ContextRow, MeterCard, UsageRow, WeekRow, WindowRow } from "./ChatExtras";
 import { CloseChatSheet } from "./CloseChat";
 import { teamKindOf } from "../view/teamClose";
-import { Eyebrow, Segmented, Txt } from "../ui/components";
+import { Eyebrow, Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
 import { LOOKS, MenuRow, noteOf, PendingRow, SettingsSection, type Choice } from "../ui/Settings";
 import { Sheet, SheetPill } from "../ui/Sheet";
@@ -50,9 +50,6 @@ export type Switching = { kind: "mode" | "preset" | "workflow" | "account"; to: 
 const STANDARD = "default";
 /** The title over the presets in the Model menu, as on the Mac. */
 const PRESETS_TITLE = "Presets: a model for each role";
-
-/** Effort's levels as the segmented switch names them, short enough for five or six side by side (as Run it on's). */
-const EFFORT_SHORT: Record<string, string> = { minimal: "Min", low: "Low", medium: "Med", high: "High", xhigh: "X-High", max: "Max" };
 
 /** Effort's levels as words ("xhigh" is "Extra high"). */
 const effortLabel = (e: string) => ({ xhigh: "Extra high", max: "Max", medium: "Medium", low: "Low", high: "High", minimal: "Minimal" })[e] ?? e.charAt(0).toUpperCase() + e.slice(1);
@@ -106,21 +103,6 @@ function Note({ text, alert = false, tone = "ink2" }: { text: string; alert?: bo
   );
 }
 
-/** A setting picked from a few: its name over the board's segmented switch, and under it what the chosen one does (or why it can't change). */
-function Switch({ title, choices, selected, note, disabled, onPick }: { title: string; choices: Option[]; selected: string; note: string | null; disabled?: boolean; onPick: (v: string) => void }) {
-  return (
-    <View style={{ gap: 8 }}>
-      <Eyebrow style={{ paddingHorizontal: 4 }}>{title}</Eyebrow>
-      <Segmented radio label={title} value={selected} options={choices.map((c) => ({ id: c.value, label: c.label, off: !!c.off }))} onChange={onPick} disabled={disabled} />
-      {!!note && (
-        <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 18, paddingHorizontal: 4 }}>
-          {note}
-        </Txt>
-      )}
-    </View>
-  );
-}
-
 /**
  * The chat's settings, as a sheet: the chat at the top; how it runs (Ask or Auto, Chat or Step by step); what it runs on (the
  * provider, the model, its effort, the preset); its usage; how this phone shows it; and closing it. A choice is changed in place
@@ -135,15 +117,15 @@ function SettingsSheet({ chat, plan, providerUsage, context, off, loading, workf
   // (An account move is never held for later: only an idle chat is moved.)
   const held = (kind: NonNullable<Switching>["kind"]) => (kind === "account" ? null : kind === "mode" ? pending?.permissions : kind === "workflow" ? pending?.workflow : pending?.preset) ?? null;
   const now = (kind: NonNullable<Switching>["kind"], value: string) => (switching?.kind === kind ? switching.to : (held(kind) ?? value));
-  // Ask or Auto, Chat or Step by step: the board's segmented switch, with what the chosen one does (or why one is off) under it, and
-  // Switching… there while it does.
-  const choiceSwitch = ({ title, kind, choices, value, onPick }: { title: string; kind: NonNullable<Switching>["kind"]; choices: Option[]; value: string; onPick: (v: string) => void }) => {
+  // Ask or Auto, Chat or Step by step: a row of the ChatSettingsRows board, its value opening a menu of the choices, with what the
+  // chosen one does (or why one is off) under it, and Switching… there while it does.
+  const choiceRow = ({ title, kind, choices, value, onPick }: { title: string; kind: NonNullable<Switching>["kind"]; choices: Option[]; value: string; onPick: (v: string) => void }) => {
     const selected = now(kind, value);
     const busy = switching?.kind === kind || (!!held(kind) && pending?.when === "now");
     const label = choices.find((c) => c.value === selected)?.label ?? selected;
     // Held until the turn ends, it says so; being applied now, Switching…
     const note = busy ? "Switching…" : held(kind) ? `${label}, after this turn.` : noteOf(choices, selected, off);
-    return <Switch key={kind} title={title} choices={choices} selected={selected} note={note} disabled={busy || (!!off && choices.every((c) => !!c.off))} onPick={onPick} />;
+    return <MenuRow key={kind} title={title} value={busy ? "Switching…" : label} detail={note} choices={choices} selected={selected} disabled={busy || (!!off && choices.every((c) => !!c.off))} onPick={onPick} />;
   };
   const providerName = configuration ? (providers?.find((p) => p.id === configuration.provider)?.name ?? chat.provider ?? (configuration.provider === "claude" ? "Claude" : configuration.provider)) : null;
   const presetLabel = presets.find((p) => p.value === chat.preset)?.label ?? null;
@@ -183,22 +165,19 @@ function SettingsSheet({ chat, plan, providerUsage, context, off, loading, workf
               <View accessibilityLabel="Loading" accessibilityRole="progressbar" accessible style={{ paddingVertical: 16 }}><Dots /></View>
             ) : (
               <>
-                {choiceSwitch({ title: "Permissions", kind: "mode", choices: modes, value: chat.permissions ?? "ask", onPick: onMode })}
-                {workflows.length > 0 && choiceSwitch({ title: "Workflow", kind: "workflow", choices: workflows, value: chat.workflow ?? "chat", onPick: onWorkflow })}
-                <SettingsSection plain label="Model">
+                <SettingsSection plain label="How it runs">
+                  {choiceRow({ title: "Permissions", kind: "mode", choices: modes, value: chat.permissions ?? "ask", onPick: onMode })}
+                  {workflows.length > 0 && choiceRow({ title: "Workflow", kind: "workflow", choices: workflows, value: chat.workflow ?? "chat", onPick: onWorkflow })}
+                </SettingsSection>
+                <SettingsSection plain label="What it runs on">
                   {configuring && <PendingRow look={LOOKS.provider} title="Provider" />}
                   {configuring && <PendingRow look={LOOKS.model} title="Model" />}
                   {!!accounts?.length && onAccount && <MenuRow title="Account" value={accountSwitching ? "Switching…" : (accountLabel ?? "Default login")} detail={accountOff ?? "Moving it restarts the chat on the same conversation. The other account reads the whole history again, so its next reply uses more of its limit."} choices={accounts.map((a) => ({ ...a, off: accountOff ?? null }))} selected={accountSelected} onPick={onAccount} disabled={!!accountOff || accountSwitching} />}
                   {configuration && onConfigure && !!providers?.length && <MenuRow title="Provider" value={providerName ?? ""} choices={providers.map((p) => ({ value: p.id, label: p.name, off }))} selected={configuration.provider} onPick={(provider) => onConfigure({ provider })} disabled={!!off} />}
                   {configuration && onConfigure && models.length > 0 && <MenuRow title="Model" value={modelValue} detail={presetOn ? presetNow?.hint : null} choices={models} selected={configuration.model ?? ""} onPick={(m) => onConfigure({ model: m || null })} shown={6} moreLabel="Older models" disabled={!!off || presetSwitching} section={presets.length > 0 ? { title: PRESETS_TITLE, choices: presets, selected: presetSelected, onPick: onPreset } : undefined} />}
                   {presets.length > 0 && !configuring && models.length === 0 && <MenuRow title="Preset" value={presetSwitching ? "Switching…" : (presetLabel ?? "Standard")} detail={presetNow?.hint} choices={presets} selected={presetSelected} onPick={onPreset} disabled={!!off || presetSwitching} />}
+                  {configuration && onConfigure && efforts.length > 0 && <MenuRow title="Effort" value={efforts.find((e) => e.value === effortNow)?.label ?? "Default"} choices={efforts} selected={effortNow} onPick={(effort) => effort !== effortNow && onConfigure({ effort })} disabled={!!off} />}
                 </SettingsSection>
-                {configuration && onConfigure && efforts.length > 0 && (
-                  <View style={{ gap: 8 }}>
-                    <Eyebrow style={{ paddingHorizontal: 4 }}>Effort</Eyebrow>
-                    <Segmented radio label="Effort" value={effortNow} options={efforts.map((e) => ({ id: e.value, label: EFFORT_SHORT[e.value] ?? e.label }))} onChange={(effort) => effort !== effortNow && onConfigure({ effort })} disabled={!!off} fontSize={efforts.length > 4 ? 13 : 15} />
-                  </View>
-                )}
                 {hasUsage && (
                   <View style={{ gap: 8 }}>
                     <Eyebrow style={{ paddingHorizontal: 4 }}>Usage</Eyebrow>
@@ -211,7 +190,11 @@ function SettingsSheet({ chat, plan, providerUsage, context, off, loading, workf
                     </MeterCard>
                   </View>
                 )}
-                {pages && <Switch title="On this phone" choices={SHOW} selected={pages.on ? "pages" : "list"} note={noteOf(SHOW, pages.on ? "pages" : "list")} onPick={(v) => pages.onChange(v === "pages")} />}
+                {pages && (
+                  <SettingsSection plain label="On this phone">
+                    <MenuRow title="Shown as" value={pages.on ? "Pages" : "One list"} detail={noteOf(SHOW, pages.on ? "pages" : "list")} choices={SHOW} selected={pages.on ? "pages" : "list"} onPick={(v) => pages.onChange(v === "pages")} />
+                  </SettingsSection>
+                )}
                 {onAskClose && (
                   // At the foot, as the Settings board's Unpair: red words, and what closing does under them.
                   <View style={{ marginTop: "auto", alignItems: "center", gap: 2, paddingTop: 6 }}>
