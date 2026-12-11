@@ -120,9 +120,9 @@ export function SheetPill({ label, onPress, disabled = false, tone = "ink" }: { 
   const accent = useAccent();
   const colors = useColors();
   return (
-    // The board's pill is 36 points of glass; a finger's 44 is kept by reaching past it.
+    // The board's pill is 34 points of glass; a finger's 44 is kept by reaching past it.
     <PressScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} opacity={disabled ? 0.45 : 1} onPress={onPress} haptic="select" scaleTo={0.94} hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}>
-      <Glass lift={0.1} style={{ minHeight: 36, paddingHorizontal: 16, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" }}>
+      <Glass lift={0.1} style={{ minHeight: 34, paddingHorizontal: 16, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" }}>
         <Txt variant="body" maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: tone === "accent" ? accent : colors.ink }}>
           {label}
         </Txt>

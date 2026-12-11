@@ -51,6 +51,8 @@ export function Button({ label, onPress, kind = "ink", link = false, disabled, s
   const bg = link ? "transparent" : off ? (night ? colors.nightRaised : colors.shapeStrong) : { ink: regular ? EMBER : colors.ink, ghost: colors.wash, go: colors.go, hi: colors.hi, "night-stop": colors.nightRaised, "night-ghost": colors.nightRaised }[kind];
   // On "hi" the words are dark in either appearance: they are on yellow. A link has no fill, so its words are the page's.
   const fg = off ? (night ? "night" : "ink2") : link ? (kind === "night-stop" ? "night-stop" : night ? "white" : "ink") : kind === "go" ? "on-go" : kind === "ink" && regular ? "white" : kind === "ink" ? "on-ink" : kind === "night-stop" ? "night-stop" : kind === "night-ghost" ? "white" : kind === "hi" ? "on-hi" : "ink";
+  // The board's highlighter button has a pale rim and sits lifted off the page (not when it is a link or can't be pressed).
+  const hiLift: ViewStyle | null = kind === "hi" && !link && !off ? { borderWidth: 1, borderColor: "#ffffff59", shadowColor: "#000", shadowOpacity: 0.5, shadowRadius: 14, shadowOffset: { width: 0, height: 8 } } : null;
   return (
     <PressScale
       accessibilityRole="button"
@@ -60,9 +62,9 @@ export function Button({ label, onPress, kind = "ink", link = false, disabled, s
       disabled={disabled}
       onPress={onPress}
       opacity={disabled && (link || night) ? 0.45 : 1}
-      style={[{ minHeight: MIN_TARGET, borderRadius: radius.pill, paddingHorizontal: space.lg, alignItems: "center", justifyContent: "center", backgroundColor: bg }, style]}
+      style={[{ minHeight: MIN_TARGET, borderRadius: radius.pill, paddingHorizontal: space.lg, alignItems: "center", justifyContent: "center", backgroundColor: bg }, hiLift, style]}
     >
-      <Txt variant="body" tone={fg} style={link ? { fontWeight: "600", textDecorationLine: "underline" } : { fontWeight: "700" }}>
+      <Txt variant="body" tone={fg} style={link ? { fontWeight: "600", textDecorationLine: "underline" } : kind === "hi" ? { fontSize: 17, lineHeight: 22, fontWeight: "600" } : { fontWeight: "700" }}>
         {label}
       </Txt>
     </PressScale>
@@ -204,10 +206,10 @@ export function Num({ children, size = 17, color, style, ...rest }: TextProps & 
  * A capsule of glass that is a button: the facelift's way of putting a small fact or a way on at the top of a page (the usage
  * ring and its number, New chat's plus). `round` makes it a circle of the same height.
  */
-export function GlassPill({ children, onPress, onLongPress, label, hint, round = false, height = 44, testID }: { children: ReactNode; onPress: () => void; onLongPress?: () => void; label: string; hint?: string; round?: boolean; height?: number; testID?: string }) {
+export function GlassPill({ children, onPress, onLongPress, label, hint, round = false, height = 44, testID, padLeft, padRight, gap = 6 }: { children: ReactNode; onPress: () => void; onLongPress?: () => void; label: string; hint?: string; round?: boolean; height?: number; testID?: string; /** Padding before the content (12 unless said): the usage pill's is 9, so its ring sits close to the edge. */ padLeft?: number; /** Padding after the content (12 unless said). */ padRight?: number; /** Space between the children (6 unless said). */ gap?: number }) {
   return (
     <PressScale testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} onPress={onPress} onLongPress={onLongPress} delayLongPress={300} haptic="select" scaleTo={0.92} hitSlop={4}>
-      <Glass lift={0.12} style={{ height, minWidth: height, borderRadius: height / 2, paddingHorizontal: round ? 0 : 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }}>
+      <Glass lift={0.12} style={{ height, minWidth: height, borderRadius: height / 2, paddingLeft: round ? 0 : padLeft ?? 12, paddingRight: round ? 0 : padRight ?? 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap }}>
         {children}
       </Glass>
     </PressScale>
@@ -249,15 +251,15 @@ export function GroupCard({ title, count, countColor, children, inset = 68, styl
  * Saffron & Ink's segmented control (Insights' Today / Week / Month, the chats' Recent / Projects): a 36-point capsule of grey fill
  * with its choices as tabs, the chosen one on a lighter round (white on a light page, with a shadow).
  */
-export function Segmented<T extends string>({ value, options, onChange, label, style }: { value: T; options: { id: T; label: string }[]; onChange: (id: T) => void; label?: string; style?: StyleProp<ViewStyle> }) {
+export function Segmented<T extends string>({ value, options, onChange, label, style, height = 36, fontSize = 15, muted = false }: { value: T; options: { id: T; label: string }[]; onChange: (id: T) => void; label?: string; style?: StyleProp<ViewStyle>; /** The capsule's height (36; Add code's is 32, the Code sheet's 30). */ height?: number; /** The labels' size (15; the Code sheet's is 13). */ fontSize?: number; /** The unchosen labels in the softer grey (ink2), as the Code sheet's are. */ muted?: boolean }) {
   const colors = useColors();
   return (
-    <View accessibilityRole="tablist" accessibilityLabel={label} style={[{ flexDirection: "row", gap: 2, padding: 2, minHeight: 36, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : "#7676801f" }, style]}>
+    <View accessibilityRole="tablist" accessibilityLabel={label} style={[{ flexDirection: "row", gap: 0, padding: 3, minHeight: height, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : "#7676801f" }, style]}>
       {options.map((o) => {
         const on = o.id === value;
         return (
-          <PressScale key={o.id} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: on }} onPress={() => onChange(o.id)} haptic="select" scaleTo={0.95} hitSlop={{ top: 6, bottom: 6 }} style={[{ flex: 1, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, paddingVertical: 6 }, on ? (colors.isDark ? { backgroundColor: "#636366" } : [{ backgroundColor: "#ffffff" }, shadow.card, { shadowOpacity: 0.08 }]) : null]}>
-            <Txt variant="body" numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ fontSize: 15, lineHeight: 20, fontWeight: on ? "600" : "500" }}>
+          <PressScale key={o.id} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: on }} onPress={() => onChange(o.id)} haptic="select" scaleTo={0.95} hitSlop={{ top: 6, bottom: 6 }} style={[{ flex: 1, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, paddingVertical: 0 }, on ? (colors.isDark ? { backgroundColor: "#636366" } : [{ backgroundColor: "#ffffff" }, shadow.card, { shadowOpacity: 0.08 }]) : null]}>
+            <Txt variant="body" numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ fontSize, lineHeight: Math.round(fontSize * 1.33), fontWeight: "600" }} tone={!on && muted ? "ink2" : "ink"}>
               {o.label}
             </Txt>
           </PressScale>
