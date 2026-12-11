@@ -66,9 +66,12 @@ pub fn url_in(text: &str) -> Option<String> {
     text.split_whitespace().find(|w| w.starts_with("https://login.tailscale.com/")).map(|w| w.trim_end_matches(['.', ',', ')']).to_string())
 }
 
+/// Runs the `tailscale` command. Tailscale.app's binary is both the app and the command, and it acts as the command
+/// only when TERM is set: an app opened from the Dock or Finder has none, and then it tries to open its own window
+/// ("The Tailscale GUI failed to start") and prints no status. So TERM is always given, as `dumb` (no colours either).
 async fn run(cli: &PathBuf, args: &[&str], secs: u64) -> Result<(bool, String), String> {
     let mut cmd = tokio::process::Command::new(cli);
-    cmd.args(args).kill_on_drop(true).stdin(std::process::Stdio::null());
+    cmd.args(args).env("TERM", "dumb").kill_on_drop(true).stdin(std::process::Stdio::null());
     match tokio::time::timeout(Duration::from_secs(secs), cmd.output()).await {
         Ok(Ok(out)) => Ok((out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))),
         Ok(Err(e)) => Err(format!("Couldn't run tailscale: {e}")),
@@ -163,6 +166,18 @@ mod tests {
         let more = json!({"Web": {"mac.ts.net:443": {"Handlers": {"/": {"Proxy": local}, "/x": {"Path": "/tmp"}}}}});
         assert!(matches!(parse_funnel(&more, "mac.ts.net", local), Port443::Taken(_)), "a path of theirs beside ours");
         assert!(matches!(parse_funnel(&json!({"TCP": {"443": {"TCPForward": "x"}}}), "mac.ts.net", local), Port443::Taken(_)));
+    }
+
+    #[tokio::test]
+    async fn tailscale_is_run_with_a_term_so_it_acts_as_the_command_not_the_app() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("tailscale");
+        std::fs::write(&cli, "#!/bin/sh\nprintf 'TERM=%s' \"$TERM\"\n").unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (ok, out) = run(&cli, &["status"], 10).await.unwrap();
+        assert!(ok);
+        assert_eq!(out, "TERM=dumb");
     }
 
     #[test]
