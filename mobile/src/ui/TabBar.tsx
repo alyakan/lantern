@@ -4,7 +4,7 @@
  * the stack, so a chat pushed over it covers it: there is no tab bar in a chat.
  */
 import { View } from "react-native";
-import Svg, { Circle, Path, Rect } from "react-native-svg";
+import Svg, { Path, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Tab } from "../prefs";
 import { useAccent } from "./accent";
@@ -50,7 +50,7 @@ function Glyph({ id, color }: { id: Tab; color: string }) {
   );
 }
 
-/** Starting a chat (off the chats, where the circle searches instead): a plus. */
+/** Starting a chat: a plus, on every tab. */
 function Compose({ color }: { color: string }) {
   return (
     <Svg accessibilityElementsHidden width={22} height={22} viewBox="0 0 20 20">
@@ -59,17 +59,7 @@ function Compose({ color }: { color: string }) {
   );
 }
 
-/** The search circle's magnifier, as the board draws it. */
-function Search({ color }: { color: string }) {
-  return (
-    <Svg accessibilityElementsHidden width={22} height={22} viewBox="0 0 22 22">
-      <Circle cx={9.5} cy={9.5} r={6.5} fill="none" stroke={color} strokeWidth={2.4} />
-      <Path d="M14.5 14.5 19 19" stroke={color} strokeWidth={2.4} strokeLinecap="round" />
-    </Svg>
-  );
-}
-
-export function TabBar({ tabs, value, onChange, onCompose, onComposeVoice, onSearch }: { tabs: TabChoice[]; value: Tab; onChange: (tab: Tab) => void; /** Starts a chat, typed. */ onCompose: () => void; /** Held down: starts a chat by talking. */ onComposeVoice: () => void; /** On the chats, the circle searches them instead (New chat is at the top of the page there). */ onSearch?: () => void }) {
+export function TabBar({ tabs, value, onChange, onCompose, onComposeVoice }: { tabs: TabChoice[]; value: Tab; onChange: (tab: Tab) => void; /** Starts a chat, typed. */ onCompose: () => void; /** Held down: starts a chat by talking. */ onComposeVoice: () => void }) {
   const colors = useColors();
   // The chosen tab is tinted the way the app tints what is chosen and what is a way on: saffron, cobalt, or a regular's Ember.
   const accent = useAccent();
@@ -101,19 +91,11 @@ export function TabBar({ tabs, value, onChange, onCompose, onComposeVoice, onSea
           );
         })}
       </Glass>
-      {onSearch ? (
-        <PressScale accessibilityRole="button" accessibilityLabel="Search chats" onPress={onSearch} haptic="light" scaleTo={0.9}>
-          <Glass lift={0.12} style={{ width: TAB_BAR_HEIGHT, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, alignItems: "center", justifyContent: "center" }}>
-            <Search color={colors.ink} />
-          </Glass>
-        </PressScale>
-      ) : (
-        <PressScale accessibilityRole="button" accessibilityLabel="New chat" accessibilityHint="Hold to talk" onPress={onCompose} onLongPress={onComposeVoice} delayLongPress={300} accessibilityActions={[{ name: "longpress", label: "New chat by voice" }]} onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onComposeVoice()} haptic="light" scaleTo={0.9}>
-          <Glass lift={0.12} style={{ width: TAB_BAR_HEIGHT, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, alignItems: "center", justifyContent: "center" }}>
-            <Compose color={colors.ink} />
-          </Glass>
-        </PressScale>
-      )}
+      <PressScale accessibilityRole="button" accessibilityLabel="New chat" accessibilityHint="Hold to talk" onPress={onCompose} onLongPress={onComposeVoice} delayLongPress={300} accessibilityActions={[{ name: "longpress", label: "New chat by voice" }]} onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onComposeVoice()} haptic="light" scaleTo={0.9}>
+        <Glass lift={0.12} style={{ width: TAB_BAR_HEIGHT, height: TAB_BAR_HEIGHT, borderRadius: TAB_BAR_HEIGHT / 2, alignItems: "center", justifyContent: "center" }}>
+          <Compose color={colors.ink} />
+        </Glass>
+      </PressScale>
     </View>
   );
 }

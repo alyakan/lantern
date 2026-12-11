@@ -428,7 +428,7 @@ function Screens({ pendingLink, onClearLink, openSlot, onOpened, openTodos, onTo
         switch (route.name) {
           case "home":
             // A phone's bottom screen is its tabs: the chats, Your work and Insights, with the button that starts a chat.
-            return { key: `${i}:home`, kind: "push", element: <PhoneTabs onOpenChat={openChat} onReview={review} onOpenMac={() => setMacSheet(true)} onCompose={() => setPicking(true)} onNewChat={(draft) => setNewChat(draft ?? { text: "" })} onOpenStart={openStartRow} onSupport={() => setSupporting(true)} onOpenUsage={() => setUsageOpen(true)} onComposeNew={(voice) => setNewChat({ text: "", voice })} /> };
+            return { key: `${i}:home`, kind: "push", element: <PhoneTabs onOpenChat={openChat} onReview={review} onOpenMac={() => setMacSheet(true)} onCompose={() => setPicking(true)} onNewChat={(draft) => setNewChat(draft ?? { text: "" })} onOpenStart={openStartRow} onSupport={() => setSupporting(true)} onOpenUsage={() => setUsageOpen(true)} onComposeNew={(voice, project) => setNewChat({ text: "", voice, ...(project ? { project } : {}) })} /> };
           // A chat started from here keeps its starting page's key: it becomes the chat in place, not a page pushed over it.
           case "chat":
             return { key: `${i}:chat:${route.via ?? route.slot}`, kind: "push", element: <ChatScreen slot={route.slot} startedAs={route.via} onBack={back} onReview={(requestId) => go({ type: "review", slot: route.slot, requestId })} onStartNew={startNew} /> };

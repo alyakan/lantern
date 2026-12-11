@@ -18,8 +18,8 @@ import { WorkScreen } from "./WorkScreen";
 import { badgeCount, markWorkSeen, stepId, useWorkBadge } from "../workBadge";
 
 export interface PhoneTabsProps extends Omit<HomeProps, "selectedSlot" | "pinned" | "onTogglePin" | "onOpenWork" | "workShown"> {
-  /** The compose button: typed, or (held down) by talking. */
-  onComposeNew: (voice: boolean) => void;
+  /** The compose button: typed, or (held down) by talking; in the project the chats are narrowed to, if they are. */
+  onComposeNew: (voice: boolean, project?: string) => void;
 }
 
 /** A tab's own header: its name in the glass bar the chats have. */
@@ -37,7 +37,7 @@ function Kept({ shown, children }: { shown: boolean; children: ReactNode }) {
 
 export function PhoneTabs({ onComposeNew, ...home }: PhoneTabsProps) {
   const colors = useColors();
-  const { waiting, chats, work } = useSyncState();
+  const { waiting, chats, work, single } = useSyncState();
   const canWork = useMacCan("work");
   const canInsights = useMacCan("insights");
   // The tab last used, as read already in this run of the app (so the chats aren't drawn first and then swapped away).
@@ -57,8 +57,7 @@ export function PhoneTabs({ onComposeNew, ...home }: PhoneTabsProps) {
   if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
   // A tab tapped again while it is shown goes back to its start, as iOS's tabs do (a count, so each tap is news to the tab).
   const [again, setAgain] = useState<Record<Tab, number>>({ chats: 0, work: 0, insights: 0 });
-  // The chats' search: the tab bar's circle opens it (a count), and the bar steps aside while it is open.
-  const [searchAsk, setSearchAsk] = useState(0);
+  // The chats' search (opened from their header): the bar steps aside while it is open, for the field over the keyboard.
   const [searching, setSearching] = useState(false);
   const pick = (t: Tab) => {
     if (t === tab) return setAgain((a) => ({ ...a, [t]: a[t] + 1 }));
@@ -81,7 +80,7 @@ export function PhoneTabs({ onComposeNew, ...home }: PhoneTabsProps) {
     <View style={{ flex: 1, backgroundColor: colors.paper }}>
       {opened.has("chats") && (
         <Kept shown={tab === "chats"}>
-          <HomeScreen {...home} tabbed toTop={again.chats} searchAsk={searchAsk} onSearching={setSearching} />
+          <HomeScreen {...home} tabbed toTop={again.chats} onSearching={setSearching} />
         </Kept>
       )}
       {canWork && opened.has("work") && (
@@ -94,7 +93,7 @@ export function PhoneTabs({ onComposeNew, ...home }: PhoneTabsProps) {
           <InsightsScreen onOpenChat={home.onOpenChat} visible={tab === "insights"} toTop={again.insights} />
         </Kept>
       )}
-      {!(searching && tab === "chats") && <TabBar tabs={tabs} value={tab} onChange={pick} onCompose={() => onComposeNew(false)} onComposeVoice={() => onComposeNew(true)} onSearch={tab === "chats" ? () => setSearchAsk((n) => n + 1) : undefined} />}
+      {!(searching && tab === "chats") && <TabBar tabs={tabs} value={tab} onChange={pick} onCompose={() => onComposeNew(false, single?.project)} onComposeVoice={() => onComposeNew(true, single?.project)} />}
     </View>
   );
 }
