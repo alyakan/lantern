@@ -26,6 +26,7 @@ import { cards, doneWhen, groups, matches, projectTint, rows, sections, short, t
 import type { Draft } from "./NewChatSheet";
 import type { ChatStart } from "../sync/reducer";
 import { HomeSearch } from "./HomeSearch";
+import { Magnifier } from "./SearchBar";
 
 import { ChatActionsSheet } from "./ChatActions";
 import { CloseChatSheet } from "./CloseChat";
@@ -70,8 +71,6 @@ export interface HomeProps {
   toTop?: number;
   /** The usage in full: the sheet the ring pill at the top opens. */
   onOpenUsage?: () => void;
-  /** On a phone, the tab bar's search circle was pressed (a count): the search opens over the bar. */
-  searchAsk?: number;
   /** On a phone, whether the search is open: the tab bar steps aside for its field. */
   onSearching?: (on: boolean) => void;
 }
@@ -404,7 +403,7 @@ function SupportCard({ onPress }: { onPress: () => void }) {
 }
 
 /** Home: what waits on you, as a headline and a stack, then your chats. */
-export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewChat, onOpenStart, onSupport, selectedSlot, pinned = false, onTogglePin, column, onOpenInsights, insightsShown = false, tabbed = false, toTop, onOpenUsage, searchAsk, onSearching }: HomeProps) {
+export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewChat, onOpenStart, onSupport, selectedSlot, pinned = false, onTogglePin, column, onOpenInsights, insightsShown = false, tabbed = false, toTop, onOpenUsage, onSearching }: HomeProps) {
   const canInsights = useMacCan("insights");
   const scroller = useRef<ComponentRef<typeof Animated.ScrollView>>(null);
   useToTop(toTop, () => scroller.current?.scrollTo({ y: 0, animated: true }));
@@ -527,19 +526,14 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
     setRefreshing(false);
   };
 
-  // Searching from the tab bar's circle (a phone): each press opens it; the tab bar steps aside while it is open.
-  const lastAsk = useRef(searchAsk ?? 0);
-  useEffect(() => {
-    if (searchAsk === undefined || searchAsk === lastAsk.current) return;
-    lastAsk.current = searchAsk;
-    setSearching(true);
-  }, [searchAsk]);
+  // On a phone the tab bar steps aside while the search is open, for its field over the keyboard.
   useEffect(() => onSearching?.(searching), [searching, onSearching]);
   const startChat = (voice = false) => (single ? onNewChat({ text: "", project: single.project, ...(voice ? { voice } : {}) }) : voice ? onNewChat({ text: "", voice }) : onNewChat());
   const usageColor = usage ? (usage.view.tone === "stop" ? colors.stop : usage.view.tone === "warn" ? colors.hi : colors.go) : colors.ink2;
   const usagePct = usage ? Math.round(Math.max(0, Math.min(1, usage.window.used)) * 100) : null;
   // The page's head, as Saffron & Ink draws it: its name as a large title, and beside it in glass the tightest usage limit (a
-  // ring and its number in the limit's colour, opening the usage in full) and New chat. The title opens the Mac it is on (its
+  // ring and its number in the limit's colour, opening the usage in full) and New chat; on a phone, where the tab bar's circle is
+  // New chat on every tab, Search takes its place here. The title opens the Mac it is on (its
   // settings and this phone's); while a pull refreshes, dots beside it say so.
   const head = (
     <View style={{ paddingHorizontal: gutter, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
@@ -575,9 +569,15 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
             </Num>
           </GlassPill>
         )}
-        <GlassPill round label="New chat" hint={tabbed ? "Hold to talk" : undefined} onPress={() => startChat()} onLongPress={tabbed ? () => startChat(true) : undefined}>
-          <Plus color={colors.ink} />
-        </GlassPill>
+        {tabbed ? (
+          <GlassPill round label="Search chats" onPress={() => setSearching(true)}>
+            <Magnifier color={colors.ink} />
+          </GlassPill>
+        ) : (
+          <GlassPill round label="New chat" onPress={() => startChat()}>
+            <Plus color={colors.ink} />
+          </GlassPill>
+        )}
       </View>
     </View>
   );
@@ -690,7 +690,8 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
       </Animated.ScrollView>
       {/* The status bar's own strip is the page, so rows don't run under the clock. */}
       <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height: insets.top, backgroundColor: colors.paper }} />
-      {/* The search circle: for a list long enough to need it (a few chats are all in view anyway), and whenever a search is going. */}
+      {/* The search: on a tablet a circle for a list long enough to need it (a few chats are all in view anyway); on a phone it opens
+          from the header. Either way it stays while a search is going. */}
       {section === "chats" && !loading && (tabbed ? searching : list.length >= 4 || searching) && <HomeSearch active={searching} query={query} found={shown.length} lift={Platform.OS === "android" && list.length > 0 ? 70 : 0} onOpen={() => setSearching(true)} onChange={setQuery} onClose={closeSearch} />}
       {picking && <SingleSheet chats={allChats} onDismiss={() => setPicking(false)} />}
       {acting && (
