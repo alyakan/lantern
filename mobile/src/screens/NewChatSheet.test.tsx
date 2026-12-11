@@ -222,7 +222,7 @@ describe("choosing what a new chat runs on", () => {
     expect(screen.getByRole("button", { name: "Permissions: Auto" })).toBeTruthy();
     expect(screen.getByText(/starts on Auto/)).toBeTruthy();
     await openOptions();
-    await fireEvent.press(screen.getByRole("radio", { name: "Max" }));
+    await fireEvent.press(screen.getByRole("menuitem", { name: "Max" }));
     await fireEvent.press(screen.getByRole("button", { name: "Done" }));
     expect(runsOn("Chat · Auto · Max")).toBeTruthy();
     await write("Fix it");
@@ -304,7 +304,7 @@ describe("choosing where a new chat runs", () => {
     await openOptions();
     await fireEvent.press(await screen.findByRole("radio", { name: "Ollama" }));
     // The Mac's presets are Claude Code's models: not offered for a provider that runs its own.
-    expect(screen.queryByRole("radio", { name: "Max" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Max" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Done" }));
     expect(runsOn("Ollama · Chat · Ask")).toBeTruthy();
     await fireEvent.press(permissions());
@@ -318,7 +318,7 @@ describe("choosing where a new chat runs", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Permissions: Ask" })).toBeTruthy());
     await fireEvent.press(permissions());
     await openOptions();
-    await fireEvent.press(screen.getByRole("radio", { name: "Max" }));
+    await fireEvent.press(screen.getByRole("menuitem", { name: "Max" }));
     expect(runsOn("Chat · Auto · Max")).toBeTruthy();
     await fireEvent.press(screen.getByRole("radio", { name: "Ollama" }));
     expect(runsOn("Ollama · Chat · Ask")).toBeTruthy();
@@ -331,7 +331,7 @@ describe("choosing where a new chat runs", () => {
   it("sends neither Auto nor a preset to a provider without them, however the choices were made", async () => {
     const { lastOf } = await openWith({ allow_auto: true, presets, providers: [claude, ollama] });
     await openOptions();
-    await fireEvent.press(await screen.findByRole("radio", { name: "Max" }));
+    await fireEvent.press(await screen.findByRole("menuitem", { name: "Max" }));
     await fireEvent.press(screen.getByRole("radio", { name: "Ollama" }));
     const sent = (await start(lastOf)) as Record<string, unknown>;
     expect(sent).toMatchObject({ permissions: "ask", preset: null, provider: "gateway:ollama" });
@@ -377,10 +377,13 @@ describe("choosing a new chat's model", () => {
   it("offers Claude's models, then the effort the one picked takes, then the presets; and sends the model and effort", async () => {
     const { lastOf } = await openWith({ allow_auto: false, presets, providers: [], models });
     await openOptions();
-    await fireEvent.press(await screen.findByRole("tab", { name: "Opus 5.5" }));
-    expect(screen.getAllByRole("tab", { name: /^(Low|High|Max)$/ }).map((t) => t.props.accessibilityLabel)).toEqual(["Low", "High", "Max"]);
-    expect(screen.getByRole("radio", { name: "Balanced" })).toBeTruthy();
-    await fireEvent.press(screen.getByRole("tab", { name: "High" }));
+    await fireEvent.press(await screen.findByRole("menuitem", { name: "Opus 5.5" }));
+    expect(screen.getByRole("menu", { name: "Model, Opus 5.5" })).toBeTruthy();
+    // The Model menu ends on the presets (Max is one); then the Effort menu offers Default and the model's own levels.
+    expect(screen.getAllByRole("menuitem", { name: /^(Default|Low|High|Max)$/ }).map((t) => t.props.accessibilityLabel)).toEqual(["Max", "Default", "Low", "High", "Max"]);
+    expect(screen.getByRole("menuitem", { name: "Balanced" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("menuitem", { name: "High" }));
+    expect(screen.getByRole("menu", { name: "Effort, High" })).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Done" }));
     // The chip says it as the board does.
     expect(screen.getByText("Opus 5.5 · High")).toBeTruthy();
@@ -392,10 +395,11 @@ describe("choosing a new chat's model", () => {
   it("has no effort for a model that takes none, and a preset lets go of the model (and the other way round)", async () => {
     const { lastOf } = await openWith({ allow_auto: false, presets, providers: [], models });
     await openOptions();
-    await fireEvent.press(await screen.findByRole("tab", { name: "Haiku 4.5" }));
-    expect(screen.queryByRole("tablist", { name: "Effort" })).toBeNull();
-    await fireEvent.press(screen.getByRole("radio", { name: "Max" }));
-    expect(screen.getByRole("tab", { name: "Haiku 4.5" }).props.accessibilityState).toMatchObject({ selected: false });
+    await fireEvent.press(await screen.findByRole("menuitem", { name: "Haiku 4.5" }));
+    expect(screen.queryByRole("menu", { name: /^Effort/ })).toBeNull();
+    await fireEvent.press(screen.getByRole("menuitem", { name: "Max" }));
+    expect(screen.getByRole("menu", { name: "Model, Max" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Haiku 4.5" }).props.accessibilityState).not.toMatchObject({ checked: true });
     expect(runsOn("Chat · Ask · Max")).toBeTruthy();
     const sent = await start(lastOf);
     expect(sent).toMatchObject({ preset: "max" });
@@ -406,11 +410,11 @@ describe("choosing a new chat's model", () => {
     const { lastOf } = await openWith({ allow_auto: false, presets, providers: [claude, ollama], models });
     await openOptions();
     await waitFor(() => expect(screen.getByText("Pick where it runs to pick its model.")).toBeTruthy());
-    expect(screen.queryByRole("tab", { name: "Opus 5.5" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Opus 5.5" })).toBeNull();
     await fireEvent.press(screen.getByRole("radio", { name: "Ollama" }));
-    expect(screen.queryByRole("tab", { name: "Opus 5.5" })).toBeNull();
-    expect(screen.queryByRole("radio", { name: "Balanced" })).toBeNull();
-    await fireEvent.press(screen.getByRole("tab", { name: "qwen3" }));
+    expect(screen.queryByRole("menuitem", { name: "Opus 5.5" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Balanced" })).toBeNull();
+    await fireEvent.press(screen.getByRole("menuitem", { name: "qwen3" }));
     expect(await start(lastOf)).toMatchObject({ provider: "gateway:ollama", model: "qwen3", preset: null });
   });
 
@@ -418,7 +422,7 @@ describe("choosing a new chat's model", () => {
     const { lastOf } = await openWith({ allow_auto: false, presets, providers: [claude, ollama], models });
     await openOptions();
     await fireEvent.press(await screen.findByRole("radio", { name: "Ollama" }));
-    await fireEvent.press(screen.getByRole("tab", { name: "qwen3" }));
+    await fireEvent.press(screen.getByRole("menuitem", { name: "qwen3" }));
     await fireEvent.press(screen.getByRole("radio", { name: "Claude" }));
     const sent = await start(lastOf);
     expect(sent).toMatchObject({ provider: "claude" });
@@ -428,8 +432,9 @@ describe("choosing a new chat's model", () => {
   it("offers no model to pick from a Mac that can't take one, even if it lists them", async () => {
     const { lastOf } = await openWith({ allow_auto: false, presets, providers: [], models }, ["controls", "workflow"]);
     await openOptions();
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Balanced" })).toBeTruthy());
-    expect(screen.queryByRole("tab", { name: "Opus 5.5" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Balanced" })).toBeTruthy());
+    expect(screen.getByRole("menu", { name: /^Preset, / })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Opus 5.5" })).toBeNull();
     expect("model" in (await start(lastOf))).toBe(false);
   });
 });

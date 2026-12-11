@@ -5,8 +5,9 @@ import type { RemoteAccount } from "../protocol/generated/RemoteAccount";
 import type { RemoteProvider } from "../protocol/generated/RemoteProvider";
 import type { ProviderUsage } from "../protocol/generated/ProviderUsage";
 import type { PlanUsage } from "../sync/reducer";
-import { Eyebrow, Num, Segmented, Txt } from "../ui/components";
+import { Num, Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
+import { MenuRow, SettingsSection } from "../ui/Settings";
 import { Sheet } from "../ui/Sheet";
 import { radius, space, useColors } from "../ui/theme";
 import { windowOf } from "../view/plan";
@@ -18,8 +19,12 @@ export interface RunTile {
   account: string | null;
 }
 
-/** Effort's levels in the fewest letters, as the board's segments say them. */
-const EFFORT_SHORT: Record<string, string> = { minimal: "Min", low: "Low", medium: "Med", high: "High", xhigh: "X-High", max: "Max" };
+/** Effort's levels as words, as the chat's settings say them ("xhigh" is "Extra high"). */
+const effortLabel = (e: string) => ({ xhigh: "Extra high", max: "Max", medium: "Medium", low: "Low", high: "High", minimal: "Minimal" })[e] ?? e.charAt(0).toUpperCase() + e.slice(1);
+/** What no model, effort or preset picked says: the project's own. */
+const OWN = "Project's own";
+/** The title over the presets in the Model menu, as in the chat's settings and on the Mac. */
+const PRESETS_TITLE = "Presets: a model for each role";
 
 /** How much of a limit is used, as the board's ring: a track, an arc over it (coral once it is nearly out), the percent inside. `on`: on the lit tile, whose track is warmer. */
 function Ring({ percent, tight, on }: { percent: number; tight: boolean; on: boolean }) {
@@ -42,7 +47,8 @@ function Ring({ percent, tight, on }: { percent: number; tight: boolean; on: boo
 
 /**
  * "Run it on", as the NewChatModel board draws it: a tile for each place a chat can run (each Claude account its own, with how much
- * of its limit is used as a ring), the one chosen lit in saffron; then its models and the effort the model takes, as segments.
+ * of its limit is used as a ring), the one chosen lit in saffron; then rows that open iOS's menus, as the chat's settings: the model
+ * (the newest few, older ones in a menu of their own, then the presets), and the effort the model takes.
  */
 export function RunItOnSheet({ providers, accounts, plan, usage, tile, onTile, models, model, onModel, effort, onEffort, presets, preset, onPreset, pickFirst = false, onClose }: {
   providers: RemoteProvider[];
@@ -75,6 +81,7 @@ export function RunItOnSheet({ providers, accounts, plan, usage, tile, onTile, m
   // Only Claude Code to run on (or an older Mac): its accounts, with no provider to choose.
   const tiles = providers.length <= 1 ? claudeTiles(null) : [{ provider: null, account: null, name: "As on your Mac", sub: "the project's own", reading: undefined }, ...providers.flatMap((p) => (p.id === "claude" ? claudeTiles("claude") : [{ provider: p.id, account: null, name: p.name, sub: null, reading: usage[p.id] }]))];
   const picked = models.find((m) => m.value === model) ?? null;
+  const presetNow = presets.find((p) => p.id === preset) ?? null;
   return (
     <Sheet size="large" onClose={onClose}>
       {(close, scroll) => (
@@ -118,39 +125,17 @@ export function RunItOnSheet({ providers, accounts, plan, usage, tile, onTile, m
                 );
               })}
             </View>
-            {models.length > 0 && (
-              <View style={{ gap: 8 }}>
-                <Eyebrow style={{ paddingHorizontal: 4 }}>Model</Eyebrow>
-                <Segmented label="Model" value={model ?? ""} options={[{ id: "", label: "Own" }, ...models.map((m) => ({ id: m.value, label: m.name }))]} onChange={(v) => onModel(v || null)} />
-              </View>
+            {(models.length > 0 || presets.length > 0) && (
+              <SettingsSection plain>
+                {models.length > 0 && <MenuRow title="Model" value={presetNow?.name ?? picked?.name ?? OWN} detail={presetNow?.summary} choices={[{ value: "", label: OWN }, ...models.map((m) => ({ value: m.value, label: m.name }))]} selected={presetNow ? "" : (model ?? "")} onPick={(v) => onModel(v || null)} shown={7} moreLabel="Older models" section={presets.length > 0 ? { title: PRESETS_TITLE, choices: presets.map((p) => ({ value: p.id, label: p.name, hint: p.summary })), selected: preset ?? "", onPick: (id) => onPreset(id) } : undefined} />}
+                {models.length === 0 && presets.length > 0 && <MenuRow title="Preset" value={presetNow?.name ?? OWN} detail={presetNow?.summary} choices={[{ value: "", label: OWN }, ...presets.map((p) => ({ value: p.id, label: p.name, hint: p.summary }))]} selected={preset ?? ""} onPick={(id) => onPreset(id || null)} />}
+                {picked && picked.effort_levels.length > 0 && <MenuRow title="Effort" value={effort ? effortLabel(effort) : "Default"} choices={[{ value: "", label: "Default" }, ...picked.effort_levels.map((e) => ({ value: e, label: effortLabel(e) }))]} selected={effort ?? ""} onPick={(e) => onEffort(e || null)} />}
+              </SettingsSection>
             )}
             {models.length === 0 && pickFirst && (
-              <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20, marginTop: 4 }}>
+              <Txt variant="small" tone="ink2" style={{ fontSize: 15, lineHeight: 20, paddingHorizontal: 4 }}>
                 Pick where it runs to pick its model.
               </Txt>
-            )}
-            {picked && picked.effort_levels.length > 0 && (
-              <View style={{ gap: 8 }}>
-                <Eyebrow style={{ paddingHorizontal: 4 }}>Effort</Eyebrow>
-                <Segmented label="Effort" value={effort ?? ""} options={picked.effort_levels.map((e) => ({ id: e, label: EFFORT_SHORT[e] ?? e }))} onChange={(v) => onEffort(v === effort ? null : v)} />
-              </View>
-            )}
-            {presets.length > 0 && (
-              <View style={{ gap: 8 }}>
-                <Eyebrow style={{ paddingHorizontal: 4 }}>Preset</Eyebrow>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  {presets.map((p) => {
-                    const on = p.id === preset;
-                    return (
-                      <PressScale key={p.id} accessibilityRole="radio" accessibilityLabel={p.name} accessibilityHint={p.summary} accessibilityState={{ selected: on, checked: on }} onPress={() => onPreset(on ? null : p.id)} haptic="select" scaleTo={0.95} style={{ minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill, justifyContent: "center", borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? (colors.isDark ? `${colors.hi}2e` : colors.hiSoft) : colors.isDark ? "#7676803d" : colors.wash }}>
-                        <Txt variant="small" style={{ fontSize: 15, lineHeight: 20, fontWeight: on ? "700" : "500" }}>
-                          {p.name}
-                        </Txt>
-                      </PressScale>
-                    );
-                  })}
-                </View>
-              </View>
             )}
           </ScrollView>
         </View>
