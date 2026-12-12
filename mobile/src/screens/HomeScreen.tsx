@@ -323,9 +323,7 @@ function SectionRow({ label, count = 0, into = true, selected = false, onPress, 
         </View>
       )}
       {into && (
-        <Txt variant="body" tone="ink3" accessibilityElementsHidden>
-          ›
-        </Txt>
+        <Chevron open={false} size={7} />
       )}
     </PressScale>
   );
@@ -406,9 +404,7 @@ function SupportCard({ onPress }: { onPress: () => void }) {
             {pledger ? "Ember glows for you" : tipped ? "You can leave another, if you like" : "Everything stays free either way"}
           </Txt>
         </View>
-        <Txt variant="body" tone="ink3" accessibilityElementsHidden>
-          ›
-        </Txt>
+        <Chevron open={false} size={7} />
       </PressScale>
     </FadeSlideIn>
   );

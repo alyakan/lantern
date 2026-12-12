@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import { Button, Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
+import { Chevron } from "../ui/Chevron";
 import { radius, space, useColors } from "../ui/theme";
 import { excerptOf } from "../view/reviewCode";
 import { parseUnifiedDiff } from "../view/fileDiff";
@@ -40,9 +41,7 @@ export function ReviewDiffCard({ path, span, load, onOpen }: { path: string; /**
   return (
     <View testID={`review-${what}`}>
       <PressScale accessibilityRole="button" accessibilityLabel={`${open ? "Hide" : "Show"} the ${what}${lines ? `, ${lines}` : ""}`} accessibilityState={{ expanded: open }} onPress={() => setOpen((o) => !o)} hitSlop={8} haptic="select" scaleTo={0.97} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4 }}>
-        <Txt variant="small" tone="cobalt" accessibilityElementsHidden style={{ fontWeight: "700", transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-          ›
-        </Txt>
+        <Chevron open={open} color={colors.cobalt} size={6} />
         <Txt variant="small" tone="cobalt" style={{ fontWeight: "700" }}>
           {open ? `Hide the ${what}` : `Show the ${what}`}
         </Txt>

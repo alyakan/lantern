@@ -7,6 +7,7 @@ import { Txt } from "./components";
 import { PressScale } from "./motion";
 import { Dots } from "./skeleton";
 import { depth, radius, useColors } from "./theme";
+import { Chevron } from "./Chevron";
 import { SheetBar } from "./Sheet";
 
 /**
@@ -110,11 +111,7 @@ export function SettingsRow({ look, title, detail, value, right, onPress, chevro
         </Txt>
       )}
       {right}
-      {chevron && (
-        <Txt variant="body" tone="ink3" accessibilityElementsHidden>
-          ›
-        </Txt>
-      )}
+      {chevron && <Chevron open={false} size={7} />}
     </View>
   );
   if (!onPress) return body;
@@ -227,7 +224,8 @@ export function MenuRow({ look, title, value, detail, choices, selected, onPick,
                 <SwiftText modifiers={[font({ size: look ? 15 : 17 }), foregroundStyle(colors.ink)]}>{title}</SwiftText>
                 <Spacer />
                 <SwiftText modifiers={[font({ size: look ? 15 : 17 }), foregroundStyle(look ? colors.ink3 : colors.ink2), lineLimit(1)]}>{value}</SwiftText>
-                {look && <Image systemName="chevron.up.chevron.down" size={11} color={colors.ink3} />}
+                {/* A menu's mark, on every menu row (plain ones too), so a row that opens choices looks like one. */}
+                <Image systemName="chevron.up.chevron.down" size={11} color={colors.ink3} />
               </HStack>
             }
           >

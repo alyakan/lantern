@@ -5,6 +5,7 @@ import { Markdown } from "../ui/Markdown";
 import { PressScale } from "../ui/motion";
 import { Sheet, SheetBar, type SheetScroll } from "../ui/Sheet";
 import { Dots, DiffSkeleton } from "../ui/skeleton";
+import { Chevron } from "../ui/Chevron";
 import { fonts, radius, space, useColors } from "../ui/theme";
 import { type ActivityEntry, type ActivityGroup } from "../view/timeline";
 import { DiffView } from "./DiffView";
@@ -78,7 +79,7 @@ export function ActivitySheet({ entries, took, mark, files, onFile, loadDiff, lo
                           <Txt tone="ink2" numberOfLines={2} style={{ flex: 1 }}>
                             {e.text}
                           </Txt>
-                          <Txt tone="ink3">›</Txt>
+                          <Chevron open={false} size={7} />
                         </PressScale>
                       );
                     }
@@ -101,7 +102,7 @@ export function ActivitySheet({ entries, took, mark, files, onFile, loadDiff, lo
                             …
                           </Txt>
                         )}
-                        {open && <Txt tone="ink3">›</Txt>}
+                        {open && <Chevron open={false} size={7} />}
                       </>
                     );
                     return open ? (
