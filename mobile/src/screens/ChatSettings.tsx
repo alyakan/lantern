@@ -19,7 +19,7 @@ import { PressScale } from "../ui/motion";
 import { LOOKS, MenuRow, noteOf, PendingRow, SettingsSection, type Choice } from "../ui/Settings";
 import { Sheet, SheetPill } from "../ui/Sheet";
 import { Dots } from "../ui/skeleton";
-import { radius, space, useColors } from "../ui/theme";
+import { depth, radius, space, useColors } from "../ui/theme";
 import { projectColorOf } from "../view/home";
 import { accountName, accountsOf, autoNote, MODES, modeLabel, noAutoOn, presetName, whyNotNow, WORKFLOWS, workflowLabel } from "../view/controls";
 import { contextOf, usageOf } from "../view/plan";
@@ -95,7 +95,7 @@ function Head({ chat, model, account, context, onClose }: { chat: RemoteChat; mo
 function Note({ text, alert = false, tone = "ink2" }: { text: string; alert?: boolean; tone?: "ink2" | "stop" }) {
   const colors = useColors();
   return (
-    <View accessible accessibilityRole={alert ? "alert" : undefined} accessibilityLabel={text} style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, paddingVertical: 12, paddingHorizontal: 14 }}>
+    <View accessible accessibilityRole={alert ? "alert" : undefined} accessibilityLabel={text} style={[{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, paddingVertical: 12, paddingHorizontal: 14 }, depth(colors.isDark)]}>
       <Txt variant="small" tone={tone} style={{ fontSize: 15, lineHeight: 20 }}>
         {text}
       </Txt>

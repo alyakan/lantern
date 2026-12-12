@@ -18,7 +18,7 @@ import { Dots } from "../ui/skeleton";
 import { TOP_BAR_GAP, TOP_BAR_HEIGHT } from "../ui/TopBar";
 import { MenuRow, SettingsRow, SettingsSection } from "../ui/Settings";
 import { setWorkBadge, useWorkBadge, type WorkBadge } from "../workBadge";
-import { radius, setThemeChoice, space, THEME_CHOICES, useBody, useColors, useThemeChoice, type ThemeChoice } from "../ui/theme";
+import { depth, radius, setThemeChoice, space, THEME_CHOICES, useBody, useColors, useThemeChoice, type ThemeChoice } from "../ui/theme";
 import { loadVoiceEngine, saveTheme, type VoiceEngine } from "../prefs";
 
 /** A lantern being lit: its glow swells and settles, over and over, while the phone finds the Mac. */
@@ -387,7 +387,7 @@ function Badge({ text, tone = "quiet" }: { text: string; tone?: "go" | "quiet" }
 function MacTile({ big, bigTone, mark, label, hint, onPress }: { big?: string | null; bigTone?: string; mark: ReactNode; label: string; hint: string; onPress: () => void }) {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={big ? `${label}, ${big} free` : label} accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1, height: 88, padding: 12, justifyContent: "space-between", borderRadius: 20, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+    <PressScale accessibilityRole="button" accessibilityLabel={big ? `${label}, ${big} free` : label} accessibilityHint={hint} onPress={onPress} haptic="select" scaleTo={0.97} style={[{ flex: 1, height: 88, padding: 12, justifyContent: "space-between", borderRadius: 20, backgroundColor: colors.isDark ? colors.raised : colors.paper }, depth(colors.isDark)]}>
       {big ? (
         <Num size={22} color={bigTone ?? colors.ink}>
           {big}
@@ -422,7 +422,7 @@ const gb = (bytes: number) => `${bytes >= 10e9 ? Math.round(bytes / 1e9) : (byte
 function FootTile({ title, line, lineColor, label, onPress }: { title: string; line: string; lineColor?: string; label: string; onPress: () => void }) {
   const colors = useColors();
   return (
-    <PressScale accessibilityRole="button" accessibilityLabel={label} onPress={onPress} haptic="select" scaleTo={0.97} style={{ flex: 1, height: 64, padding: 12, justifyContent: "space-between", borderRadius: 20, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+    <PressScale accessibilityRole="button" accessibilityLabel={label} onPress={onPress} haptic="select" scaleTo={0.97} style={[{ flex: 1, height: 64, padding: 12, justifyContent: "space-between", borderRadius: 20, backgroundColor: colors.isDark ? colors.raised : colors.paper }, depth(colors.isDark)]}>
       <Txt variant="body" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
         {title}
       </Txt>

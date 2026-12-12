@@ -15,7 +15,7 @@ import { buzz, FadeSlideIn, PopIn, PressScale, skips } from "../ui/motion";
 import { ChatSkeleton } from "../ui/skeleton";
 import { COMPOSER_FILL, Glass, useGlass } from "../ui/Glass";
 import { PageSheet } from "../ui/PageSheet";
-import { control, radius, space, useColors } from "../ui/theme";
+import { depth, control, radius, space, useColors } from "../ui/theme";
 import { platformSpeech } from "../platformSpeech";
 import { currentMatch, findRows, quickReplies, quote, stepMatch } from "../view/chatText";
 import { hasHiddenChars, isTerminal, tellClaude } from "../view/shell";
@@ -901,7 +901,7 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
       {route && <ReviewRoute stops={route} at={pageAt} onGo={toPage} />}
 
       {banner && (
-        <View accessibilityRole="alert" style={{ marginHorizontal: gutter, marginBottom: 6, backgroundColor: colors.card, borderRadius: 10, padding: 10, flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View accessibilityRole="alert" style={[{ marginHorizontal: gutter, marginBottom: 6, backgroundColor: colors.card, borderRadius: 10, padding: 10, flexDirection: "row", alignItems: "center", gap: 8 }, depth(colors.isDark)]}>
           <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.go }} />
           <Txt variant="small" tone="ink2">
             Caught up on {view.caughtUp} {view.caughtUp === 1 ? "event" : "events"} from while you were away

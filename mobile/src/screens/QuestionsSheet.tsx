@@ -4,7 +4,7 @@ import { setPreselectPick, setQuestionLayout, usePreselectPick, useQuestionLayou
 import { Eyebrow, Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
 import { Sheet, SheetPill } from "../ui/Sheet";
-import { space, useColors } from "../ui/theme";
+import { depth, space, useColors } from "../ui/theme";
 
 /** A small picture of a question's answers drawn one way: tiles two across, or rows, the first lit as picked. */
 function Picture({ layout, on }: { layout: QuestionLayout; on: boolean }) {
@@ -78,7 +78,7 @@ export function QuestionsSheet({ onClose }: { onClose: () => void }) {
               Questions with more than four answers, or long ones, always show as rows.
             </Txt>
             {/* As the board has it: a row of its own, Claude's pick picked before you tap anything. */}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingHorizontal: 16, borderRadius: 18, backgroundColor: colors.isDark ? colors.raised : colors.paper }}>
+            <View style={[{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingHorizontal: 16, borderRadius: 18, backgroundColor: colors.isDark ? colors.raised : colors.paper }, depth(colors.isDark)]}>
               <Txt variant="body" style={{ flex: 1, fontSize: 17, lineHeight: 22 }}>
                 Pre-select Claude's pick
               </Txt>

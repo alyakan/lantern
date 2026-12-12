@@ -348,8 +348,8 @@ export const shadow = {
  */
 export function depth(isDark: boolean): ViewStyle {
   return isDark
-    ? { shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 4, borderWidth: StyleSheet.hairlineWidth, borderColor: "#ffffff1f" }
-    : { shadowColor: "#1a1712", shadowOpacity: 0.08, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 3 };
+    ? { shadowColor: "#000", shadowOpacity: 0.4, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 3, borderWidth: StyleSheet.hairlineWidth, borderColor: "#ffffff14" }
+    : { shadowColor: "#1a1712", shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 };
 }
 
 /** The smallest a touch target is: Apple's 44 points. */

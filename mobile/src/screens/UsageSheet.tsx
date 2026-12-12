@@ -7,7 +7,7 @@ import type { UsageWindow } from "../protocol/generated/UsageWindow";
 import { useUsageHistory } from "../usageHistory";
 import { Eyebrow, Num, Txt } from "../ui/components";
 import { Sheet, SheetPill } from "../ui/Sheet";
-import { radius, space, useColors } from "../ui/theme";
+import { depth, radius, space, useColors } from "../ui/theme";
 import { windowOf } from "../view/plan";
 import { dailyBars, daysKnown } from "../view/usageHistory";
 
@@ -195,7 +195,7 @@ export function UsageSheet({ plan, providers = {}, onClose }: { plan: PlanUsage 
                 ))}
               </View>
             )}
-            <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: radius.inner + 6, padding: 14, gap: 14, marginTop: 8 }}>
+            <View style={[{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: radius.inner + 6, padding: 14, gap: 14, marginTop: 8 }, depth(colors.isDark)]}>
               <Eyebrow>Highest session use each day</Eyebrow>
               {ids.map((id) => (
                 <History key={id} id={id} />

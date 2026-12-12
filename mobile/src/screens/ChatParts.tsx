@@ -36,7 +36,7 @@ import { DiffSkeleton, Dots } from "../ui/skeleton";
 import { Chevron } from "../ui/Chevron";
 import { Choice } from "./DecideScreen";
 import { COMPOSER_FILL, Glass, useGlass } from "../ui/Glass";
-import { barButton, control, fonts, MIN_TARGET, radius, shadow, space, useBody, useColors } from "../ui/theme";
+import { depth, barButton, control, fonts, MIN_TARGET, radius, shadow, space, useBody, useColors } from "../ui/theme";
 import { diffPreviewOf, fitsInline } from "../view/diffPreview";
 import { approvalOf, fieldsOf, promptView } from "../view/prompts";
 import { DiffPreviewCard } from "./DiffPreviewCard";
@@ -331,7 +331,7 @@ const ActivityLine = memo(function ActivityLine({ chips, notes = NO_NOTES, files
       </PressScale>
       {marked && (
         // A chat search that finds its words in a message shows them here, marked, without opening the sheet.
-        <View accessibilityLabel="Messages" style={{ backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderRadius: radius.inner, padding: 10, gap: 10 }}>
+        <View accessibilityLabel="Messages" style={[{ backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderRadius: radius.inner, padding: 10, gap: 10 }, depth(colors.isDark)]}>
           {notes.map((n, i) => (
             <Markdown key={i} text={n} mark={mark} files={files} onFile={onFile} surface={colors.card} />
           ))}
@@ -376,7 +376,7 @@ const ChipsRow = memo(function ChipsRow({ rowKey, chips, notes = NO_NOTES, files
       </View>
       {notesOpen && (
         <FadeSlideIn>
-          <View accessibilityLabel="Messages" style={{ backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderRadius: radius.inner, padding: 10, gap: 10 }}>
+          <View accessibilityLabel="Messages" style={[{ backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderRadius: radius.inner, padding: 10, gap: 10 }, depth(colors.isDark)]}>
             {notes.map((n, i) => (
               <Markdown key={i} text={n} mark={mark} files={files} onFile={onFile} surface={colors.card} />
             ))}
@@ -385,7 +385,7 @@ const ChipsRow = memo(function ChipsRow({ rowKey, chips, notes = NO_NOTES, files
       )}
       {opened?.items && (
         <FadeSlideIn>
-          <View accessibilityLabel={opened.label} style={{ backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderRadius: radius.inner, padding: 10, gap: 6 }}>
+          <View accessibilityLabel={opened.label} style={[{ backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderRadius: radius.inner, padding: 10, gap: 6 }, depth(colors.isDark)]}>
             {opened.items.map((it, i) => {
               const line = (
                 <Txt variant="mono" tone={it.bad ? "stop" : "ink2"} numberOfLines={3} style={{ fontSize: 12, lineHeight: 17 }}>
@@ -518,7 +518,7 @@ function DecisionCard({ title, status, mark, details }: { title: string; status:
     </View>
   );
   return (
-    <View style={{ backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderRadius: radius.inner, paddingVertical: 10, paddingHorizontal: 12, gap: 10 }}>
+    <View style={[{ backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderRadius: radius.inner, paddingVertical: 10, paddingHorizontal: 12, gap: 10 }, depth(colors.isDark)]}>
       {details ? (
         <PressScale accessibilityRole="button" accessibilityLabel={`${title}, ${status}`} accessibilityHint={open ? "Hides what was asked" : "Shows what was asked"} accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} hitSlop={4}>
           {head}
@@ -748,7 +748,7 @@ export const DesktopRow = memo(function DesktopRow({ item }: { item: Extract<Ite
   const colors = useColors();
   return (
     <View style={{ paddingHorizontal: space.lg, paddingTop: 12 }}>
-      <View style={{ backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderRadius: radius.inner, padding: 12, gap: 2 }}>
+      <View style={[{ backgroundColor: colors.card, borderColor: colors.rule, borderWidth: 1, borderRadius: radius.inner, padding: 12, gap: 2 }, depth(colors.isDark)]}>
         <Txt variant="small" style={{ fontWeight: "700" }}>
           Answer this on your Mac
         </Txt>

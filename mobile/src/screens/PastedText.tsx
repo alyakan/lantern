@@ -4,7 +4,7 @@ import { Sheet, SheetBar } from "../ui/Sheet";
 import { Num, Txt } from "../ui/components";
 import { tokenStyle } from "../ui/Markdown";
 import { highlight } from "../view/highlight";
-import { fonts, space, useColors } from "../ui/theme";
+import { depth, fonts, space, useColors } from "../ui/theme";
 import { langTag, nameAndDir, unfenced } from "../view/addCode";
 import { linesOf, previewOf } from "../view/paste";
 
@@ -95,7 +95,7 @@ export function PastedCards({ items, onOpen, onRemove }: { items: { id: string; 
       {texts.map(({ p, i }) => {
         return (
         <View key={p.id} style={{ width: 150, height: 88 }}>
-          <PressScale accessibilityRole="button" accessibilityLabel={`Pasted text ${i + 1}, ${sizeOf(p.text)}`} accessibilityHint="Opens all of it" onPress={() => onOpen(p.id)} haptic="select" scaleTo={0.96} reach={false} style={{ flex: 1, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.rule, backgroundColor: colors.card, padding: 10, justifyContent: "space-between" }}>
+          <PressScale accessibilityRole="button" accessibilityLabel={`Pasted text ${i + 1}, ${sizeOf(p.text)}`} accessibilityHint="Opens all of it" onPress={() => onOpen(p.id)} haptic="select" scaleTo={0.96} reach={false} style={[{ flex: 1, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.rule, backgroundColor: colors.card, padding: 10, justifyContent: "space-between" }, depth(colors.isDark)]}>
             <Text numberOfLines={3} style={{ color: colors.ink2, fontSize: 12, lineHeight: 16 }}>
               {previewOf(p.text)}
             </Text>

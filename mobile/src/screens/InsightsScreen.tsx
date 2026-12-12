@@ -35,7 +35,7 @@ const RANGES: { id: InsightsRange; label: string }[] = [
 function Tile({ label, value, under, delta, small = false }: { label: string; value: string; under?: string; delta?: { text: string; good: boolean } | null; /** A word rather than a number (a project's name): smaller, as the board sets "lantern". */ small?: boolean }) {
   const colors = useColors();
   return (
-    <View accessible accessibilityLabel={`${label}: ${value}${delta ? `, ${delta.text === "same" ? "about the same" : delta.text.replace("▲", "up").replace("▼", "down")}` : ""}${under ? `, ${under}` : ""}`} style={{ flexGrow: 1, flexBasis: 0, minWidth: 140 * Math.min(PixelRatio.getFontScale(), 1.6), backgroundColor: colors.card, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14, gap: 2 }}>
+    <View accessible accessibilityLabel={`${label}: ${value}${delta ? `, ${delta.text === "same" ? "about the same" : delta.text.replace("▲", "up").replace("▼", "down")}` : ""}${under ? `, ${under}` : ""}`} style={[{ flexGrow: 1, flexBasis: 0, minWidth: 140 * Math.min(PixelRatio.getFontScale(), 1.6), backgroundColor: colors.card, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14, gap: 2 }, depth(colors.isDark)]}>
       <Eyebrow>{label}</Eyebrow>
       <Num size={small ? 22 : 32} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={{ lineHeight: 34 }}>
         {value}
