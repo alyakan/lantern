@@ -6,8 +6,6 @@ import type { TextParagraph } from "../../src/view/nativeText";
 /** What the native view (iOS only) takes, see ios/LanternTextModule.swift. */
 export interface LanternTextProps {
   paragraphs: TextParagraph[];
-  /** The colour of a link's words. */
-  linkColor?: string;
   /** The selection's menu offers Quote (`onQuote`). */
   quotable?: boolean;
   style?: StyleProp<ViewStyle>;

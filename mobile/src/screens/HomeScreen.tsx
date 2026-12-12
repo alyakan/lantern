@@ -539,7 +539,8 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
   // On a phone the tab bar steps aside while the search is open, for its field over the keyboard.
   useEffect(() => onSearching?.(searching), [searching, onSearching]);
   const startChat = (voice = false) => (single ? onNewChat({ text: "", project: single.project, ...(voice ? { voice } : {}) }) : voice ? onNewChat({ text: "", voice }) : onNewChat());
-  const usageColor = usage ? (usage.view.tone === "stop" ? colors.stop : usage.view.tone === "warn" ? colors.hi : colors.go) : colors.ink2;
+  // Grey while there is room; saffron from 80% (time to act) and coral at the limit.
+  const usageColor = usage?.view.tone === "stop" ? colors.stop : usage?.view.tone === "warn" ? colors.hi : colors.ink2;
   const usagePct = usage ? Math.round(Math.max(0, Math.min(1, usage.window.used)) * 100) : null;
   // The page's head, as Saffron & Ink draws it: its name as a large title, and beside it in glass the tightest usage limit (a
   // ring and its number in the limit's colour, opening the usage in full) and New chat; on a phone, where the tab bar's circle is

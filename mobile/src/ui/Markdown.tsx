@@ -93,7 +93,7 @@ function Spans({ spans, tone, mark, inLink = false }: { spans: Span[]; tone: Ton
                 accessibilityRole={file ? "link" : undefined}
                 accessibilityHint={file ? "Shows what changed in this file" : undefined}
                 onPress={file ? () => links?.onFile(file) : undefined}
-                style={[{ fontFamily: fonts.mono, fontSize: 13, backgroundColor: look_(tone, colors).wash }, file && !links?.short ? { color: accent } : null]}
+                style={{ fontFamily: fonts.mono, fontSize: 13, backgroundColor: look_(tone, colors).wash }}
               >
                 {file && !mark && links?.short
                   ? shortFile(s.text)
@@ -311,16 +311,16 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
   const diff = tone === "ink" && lines.some((ln) => ln[0]?.kind === "add" || ln[0]?.kind === "del");
   const shown = folded ? lines.slice(0, FOLDED_LINES) : lines;
   const hit = useHit();
-  // On a dark page, Saffron & Ink's code card: a ground a shade off black, a faint white edge, the language as a saffron eyebrow.
+  // On a dark page, Saffron & Ink's code card: a ground a shade off black, a faint white edge, the language as a grey eyebrow.
   const dark = colors.isDark && tone === "ink";
   const ground = dark ? CODE_GROUND : l.raised;
   const edge = dark ? "#ffffff1a" : colors.rule;
   const accent = useAccent();
-  // A one-line shell command is a pill to copy: a saffron $, the command, and Copy.
+  // A one-line shell command is a pill to copy: a grey $, the command, and Copy.
   if (tone === "ink" && SHELL.has(lang.toLowerCase()) && total === 1 && text.trim().length <= 120) {
     return (
       <View testID="command-pill" style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48, paddingLeft: 14, paddingRight: 6, borderRadius: radius.pill, backgroundColor: ground, borderWidth: 1, borderColor: edge }}>
-        <Text style={{ fontFamily: fonts.mono, fontSize: 14, color: accent }}>$</Text>
+        <Text style={{ fontFamily: fonts.mono, fontSize: 14, color: colors.ink3 }}>$</Text>
         <Text selectable numberOfLines={1} style={{ flex: 1, fontFamily: fonts.mono, fontSize: 14, color: l.code }}>
           {text.trim().replace(/^\$\s*/, "")}
         </Text>
@@ -340,7 +340,7 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
       // It reaches almost to the bubble's edge (6 points in, where words sit 14 in), so a line of code has room to stay one line.
       <View testID="your-code" style={{ backgroundColor: dark ? "#0e0e10" : colors.paper, borderRadius: 15, paddingTop: 8, paddingHorizontal: 10, paddingBottom: 10, marginHorizontal: -8, marginTop: -4, gap: 6, overflow: "hidden" }}>
         <View style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 5, height: 24, paddingHorizontal: 9, borderRadius: 999, backgroundColor: dark ? "#00000066" : colors.wash }}>
-          <Text style={{ color: dark ? colors.hi : colors.ink, fontSize: 12, lineHeight: 12, fontWeight: "700" }}>{(lang || "code").toUpperCase()}</Text>
+          <Text style={{ color: colors.ink2, fontSize: 12, lineHeight: 12, fontWeight: "700" }}>{(lang || "code").toUpperCase()}</Text>
           <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.ink, fontSize: 12, lineHeight: 12 }}>
             {title ? fileName(title) : total === 1 ? "1 line" : `${total} lines`}
             {title && start !== undefined ? (
@@ -374,9 +374,9 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
   return (
     <View style={{ backgroundColor: ground, borderRadius: 18, overflow: "hidden", borderWidth: tone === "ink" ? (dark ? 1 : StyleSheet.hairlineWidth) : 0, borderColor: edge }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 14, paddingRight: 6, minHeight: 40, borderBottomWidth: dark ? 1 : 0, borderBottomColor: "#ffffff12" }}>
-        {/* The language as an eyebrow (saffron on the dark page), how many lines, and a round copy button. */}
+        {/* The language as a grey eyebrow, how many lines, and a quiet copy mark. */}
         {!!shownLang && (
-          <Txt variant="eyebrow" tone={l.label} style={[{ fontSize: 12, lineHeight: 16 }, dark ? { color: colors.hi } : null]}>
+          <Txt variant="eyebrow" tone={l.label} style={{ fontSize: 12, lineHeight: 16 }}>
             {shownLang}
           </Txt>
         )}
@@ -446,7 +446,7 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
             })}
           </View>
         ) : native ? (
-          <NativeProse paragraphs={codeParagraphs(shown, dark ? CODE_INK : l.code, colors)} linkColor={l.code} />
+          <NativeProse paragraphs={codeParagraphs(shown, dark ? CODE_INK : l.code, colors)} />
         ) : (
         <Text selectable style={[scale.mono, { lineHeight: 20, color: dark ? CODE_INK : l.code }]}>
           {shown.map((line, i) => (
@@ -559,7 +559,7 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, summ
       accent,
       mono: fonts.mono,
       monoSize: 13,
-      ...(summary ? { summary: { leadSize: replyLead.fontSize ?? 20, leadLineHeight: replyLead.lineHeight ?? 27, eyebrowSize: scale.eyebrow.fontSize ?? 13, eyebrowLineHeight: scale.eyebrow.lineHeight ?? 18, eyebrowColor: colors.ink2, bullet: colors.hi, rest: colors.ink2, quietBullet: colors.isDark ? "#48484a" : colors.ink3, bulletInk: colors.isDark ? "#c7c7cc" : "#48484a", bulletSize: 16, bulletLineHeight: 24 } } : {}),
+      ...(summary ? { summary: { leadSize: replyLead.fontSize ?? 20, leadLineHeight: replyLead.lineHeight ?? 27, eyebrowSize: scale.eyebrow.fontSize ?? 13, eyebrowLineHeight: scale.eyebrow.lineHeight ?? 18, eyebrowColor: colors.ink2, bullet: colors.ink3, rest: colors.ink2, quietBullet: colors.isDark ? "#48484a" : colors.ink3, bulletInk: colors.isDark ? "#c7c7cc" : "#48484a", bulletSize: 16, bulletLineHeight: 24 } } : {}),
     }),
     [colors, tone, accent, summary],
   );
@@ -601,7 +601,7 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, summ
                       <TaskBox checked={m.checked} />
                     </View>
                   ) : (
-                    <Txt variant="body" tone={tone} style={[set, { minWidth: b.ordered ? 22 : BULLET_WIDTH }, summary ? { color: colors.hi, fontWeight: "700" } : null]}>
+                    <Txt variant="body" tone={tone} style={[set, { minWidth: b.ordered ? 22 : BULLET_WIDTH }, summary ? { color: colors.ink3, fontWeight: "700" } : null]}>
                       {m.marker}
                     </Txt>
                   )}
@@ -639,7 +639,7 @@ export const Markdown = memo(function Markdown({ text, tone = "ink", voice, summ
         const nearCode = (q: (typeof all)[number] | undefined) => q?.kind === "block" && q.block.kind === "code";
         const apart = n > 0 && (nearCode(p) || nearCode(all[n - 1]));
         if (p.kind === "block") return apart ? <View key={p.at} style={{ marginTop: 6 }}>{block(p.block, p.at)}</View> : block(p.block, p.at);
-        const words = <NativeProse key={p.at} paragraphs={proseParagraphs(p.blocks, look, fileOf)} linkColor={accent} onFile={links?.onFile} onQuote={onQuote} />;
+        const words = <NativeProse key={p.at} paragraphs={proseParagraphs(p.blocks, look, fileOf)} onFile={links?.onFile} onQuote={onQuote} />;
         // A quote in its bar, as the React one has it.
         return p.quote ? (
           <View key={p.at} style={{ borderLeftWidth: 3, borderLeftColor: look_(tone, colors).bar, paddingLeft: 10, marginTop: apart ? 6 : 0 }}>

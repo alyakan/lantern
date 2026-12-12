@@ -102,7 +102,7 @@ export function spanRuns(spans: Span[], look: ProseLook, fileOf: ((code: string)
         const file = fileOf && !carried.link ? fileOf(s.text) : null;
         // As the board sets them: code on its own colour, and a file by its name and line alone ("connection.ts:112"), in the
         // ink, opening its change.
-        out.push({ ...carried, text: file && look.summary ? shortFile(s.text) : s.text, mono: true, background: look.codeBackground, ...(file ? { link: FILE_LINK + file, ...(look.summary ? {} : { color: look.accent }) } : {}) });
+        out.push({ ...carried, text: file && look.summary ? shortFile(s.text) : s.text, mono: true, background: look.codeBackground, ...(file ? { link: FILE_LINK + file } : {}) });
         break;
       }
       case "bold":

@@ -22,10 +22,12 @@ describe("native text", () => {
     ]);
   });
 
-  it("makes code naming a file of the turn a link to its change, but not code inside a link", () => {
+  it("makes code naming a file of the turn a link to its change in the code's own colour, but not code inside a link", () => {
     const fileOf = (code: string) => (code.endsWith(".ts") ? `src/${code}` : null);
     const [p] = proseParagraphs(prose("See `a.ts` and [`b.ts`](https://x.dev)."), look, fileOf);
-    expect(p.runs.find((r) => r.text === "a.ts")).toMatchObject({ link: `${FILE_LINK}src/a.ts`, color: look.accent });
+    const a = p.runs.find((r) => r.text === "a.ts");
+    expect(a).toMatchObject({ link: `${FILE_LINK}src/a.ts`, mono: true });
+    expect(a?.color).toBeUndefined();
     expect(p.runs.find((r) => r.text === "b.ts")).toMatchObject({ link: "https://x.dev" });
   });
 

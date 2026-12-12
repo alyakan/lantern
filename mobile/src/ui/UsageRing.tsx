@@ -6,11 +6,13 @@ import { useColors } from "./theme";
 /**
  * A thin ring round what it holds (the Mac's dot), filled clockwise from the top to `fill` (0 to 1), drawn like Insights' rings: a
  * track in the ring's own colour at 22%, and the used part over it with round ends. Nothing is drawn round it when `fill` is null.
+ * It is grey while there is room (not green: nothing to do), saffron from 80% (time to act: switch account or slow down), and
+ * coral at the limit.
  */
 export function UsageRing({ fill, tone, children, size = 20, stroke = 2 }: { fill: number | null; tone: "ok" | "warn" | "stop"; children: ReactNode; /** The ring's width (the Mac's dot's is 20), and its line's. */ size?: number; stroke?: number }) {
   const colors = useColors();
   const p = fill === null ? 0 : Math.max(0, Math.min(1, fill));
-  const color = tone === "stop" ? colors.stop : tone === "warn" ? colors.hi : colors.go;
+  const color = tone === "stop" ? colors.stop : tone === "warn" ? colors.hi : colors.ink3;
   const r = (size - stroke) / 2;
   const around = 2 * Math.PI * r;
   const mid = size / 2;

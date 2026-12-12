@@ -21,7 +21,7 @@ export function guessHeight(paragraphs: TextParagraph[], width: number): number 
  * part across paragraphs, and its menu has Copy, Look Up, Translate and Share, with Quote when `onQuote` is given. A link to a
  * file opens its change (`onFile`); any other link opens in the browser.
  */
-export const NativeProse = memo(function NativeProse({ paragraphs, linkColor, onFile, onQuote }: { paragraphs: TextParagraph[]; linkColor: string; onFile?: (path: string) => void; onQuote?: (text: string) => void }) {
+export const NativeProse = memo(function NativeProse({ paragraphs, onFile, onQuote }: { paragraphs: TextParagraph[]; onFile?: (path: string) => void; onQuote?: (text: string) => void }) {
   const { width } = useWindowDimensions();
   const guess = useMemo(() => guessHeight(paragraphs, width), [paragraphs, width]);
   const [height, setHeight] = useState<number | null>(null);
@@ -29,7 +29,6 @@ export const NativeProse = memo(function NativeProse({ paragraphs, linkColor, on
   return (
     <LanternText
       paragraphs={paragraphs}
-      linkColor={linkColor}
       quotable={!!onQuote}
       style={{ height: height ?? guess }}
       onHeight={(e) => setHeight(e.nativeEvent.height)}

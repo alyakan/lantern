@@ -38,9 +38,6 @@ public class LanternTextModule: Module {
       Prop("paragraphs") { (view: LanternTextView, paragraphs: [TextParagraph]) in
         view.paragraphs = paragraphs
       }
-      Prop("linkColor") { (view: LanternTextView, color: String?) in
-        view.linkColor = color
-      }
       Prop("quotable") { (view: LanternTextView, quotable: Bool?) in
         view.quotable = quotable ?? false
       }
@@ -58,7 +55,6 @@ final class LanternTextView: ExpoView, UITextViewDelegate {
   private var lastWidth: CGFloat = -1
 
   var paragraphs: [TextParagraph] = [] { didSet { redraw() } }
-  var linkColor: String? { didSet { textView.linkTextAttributes = [.foregroundColor: UIColor(hex: linkColor) ?? tintColor as Any] } }
   var quotable = false
 
   required init(appContext: AppContext? = nil) {
@@ -72,6 +68,8 @@ final class LanternTextView: ExpoView, UITextViewDelegate {
     textView.textContainer.lineFragmentPadding = 0
     textView.adjustsFontForContentSizeCategory = false
     textView.dataDetectorTypes = []
+    // A link is drawn in its run's own colour (a file reads as code, a web link in the accent), not the system's tint.
+    textView.linkTextAttributes = [:]
     textView.delegate = self
     addSubview(textView)
     NotificationCenter.default.addObserver(self, selector: #selector(sizeChanged), name: UIContentSizeCategory.didChangeNotification, object: nil)
