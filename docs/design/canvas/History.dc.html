@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>History</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.hi-cap{font-size:13px;font-weight:600}
+.hi-sub{font-size:12px;line-height:17px;color:var(--ink2)}
+.hi-pop{border-radius:18px;padding:10px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px}
+.hi-group{background:var(--surface);border-radius:14px;overflow:hidden}
+.hi-ghead{display:flex;align-items:center;gap:8px;padding:9px 12px 6px;font-size:12px;font-weight:700;color:var(--ink2)}
+.hi-row{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:13px}
+.hi-row + .hi-row{border-top:0.5px solid var(--line)}
+.hi-row .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hi-row .d{font-size:11.5px;color:var(--ink2)}
+.hi-hit{display:flex;flex-direction:column;gap:4px;padding:10px 12px}
+.hi-hit + .hi-hit{border-top:0.5px solid var(--line)}
+.hi-line{font-size:12px;line-height:17px;color:var(--ink2)}
+mark{background:var(--saffron-soft);color:var(--lit-ink);border-radius:3px;padding:0 2px;font-weight:600}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="position: relative; width: 100%; min-height: 580px; box-sizing: border-box; padding: 28px 40px; display: flex; gap: 40px; align-items: flex-start; background: var(--ground); color: var(--ink);">
+
+  <div style="display: flex; flex-direction: column; gap: 12px; width: 460px;">
+    <div><div class="hi-cap">History</div><div class="hi-sub">The sidebar's clock: past chats of every project, a project's pinned ones first.</div></div>
+    <section class="glass hi-pop" role="dialog" aria-label="Chat history">
+      <div style="display: flex; gap: 8px;">
+        <label style="flex: 1; height: 32px; border-radius: 9999px; display: flex; align-items: center; gap: 7px; padding: 0 12px; background: var(--fill-tertiary); color: var(--ink2); box-shadow: 0 0 0 3px var(--saffron-soft); outline: 1.5px solid var(--saffron);">
+          <svg width="12" height="12" viewBox="0 0 13 13" aria-hidden="true"><circle cx="5.5" cy="5.5" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path d="m8.8 8.8 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+          <span style="font-size: 13px;">Search what was said in every chat</span>
+        </label>
+        <span class="select" style="height: 32px;">All projects<svg width="7" height="10" viewBox="0 0 7 10" aria-hidden="true"><path d="m1 3.5 2.5-2.5 2.5 2.5M1 6.5 3.5 9 6 6.5" fill="none" stroke="var(--ink2)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg></span>
+      </div>
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
+        <div class="hi-group">
+          <div class="hi-ghead"><span style="flex: 1; color: var(--ink);">{{g.name}}</span><span style="font-weight: 600; color: var(--saffron-text);">+ New chat here</span></div>
+          <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3">
+            <div class="hi-row" style="background: {{r.bg}};">
+              <sc-if value="{{r.pinned}}" hint-placeholder-val="{{ false }}"><svg width="11" height="11" viewBox="0 0 12 12" aria-label="Pinned"><path d="M7.5 1.5 10.5 4.5 8.5 5.5 6.5 9 3 5.5 6.5 3.5zM4.5 7.5 1.5 10.5" fill="none" stroke="var(--ink2)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+              <span class="t" style="font-weight: {{r.fw}};">{{r.title}}</span>
+              <span class="d">{{r.date}}</span>
+              <sc-if value="{{r.hover}}" hint-placeholder-val="{{ false }}"><span class="btn-quiet" style="height: 24px; font-size: 11.5px; padding: 0 10px;">Open</span></sc-if>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </section>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 12px; width: 520px;">
+    <div><div class="hi-cap">History · searching</div><div class="hi-sub">Two letters or more look inside the chats; each hit shows the lines around it.</div></div>
+    <section class="glass hi-pop" role="dialog" aria-label="Chat history">
+      <div style="display: flex; gap: 8px;">
+        <label style="flex: 1; height: 32px; border-radius: 9999px; display: flex; align-items: center; gap: 7px; padding: 0 12px; background: var(--fill-tertiary); color: var(--ink);">
+          <svg width="12" height="12" viewBox="0 0 13 13" aria-hidden="true"><circle cx="5.5" cy="5.5" r="4.2" fill="none" stroke="var(--ink2)" stroke-width="1.6"></circle><path d="m8.8 8.8 3 3" stroke="var(--ink2)" stroke-width="1.6" stroke-linecap="round"></path></svg>
+          <span style="font-size: 13px; flex: 1;">reconnect<span style="display: inline-block; width: 1.5px; height: 14px; background: var(--saffron); vertical-align: -2px; margin-left: 1px;"></span></span>
+          <span style="font-size: 11.5px; color: var(--ink2);"><span class="num">3</span> chats</span>
+        </label>
+        <span class="select" style="height: 32px;">All projects<svg width="7" height="10" viewBox="0 0 7 10" aria-hidden="true"><path d="m1 3.5 2.5-2.5 2.5 2.5M1 6.5 3.5 9 6 6.5" fill="none" stroke="var(--ink2)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg></span>
+      </div>
+      <div class="hi-group" aria-label="Chats that mention that">
+        <sc-for list="{{hits}}" as="h" hint-placeholder-count="3">
+          <div class="hi-hit">
+            <div style="display: flex; gap: 8px; align-items: baseline;"><span style="flex: 1; font-size: 13px; font-weight: 600;">{{h.title}}</span><span style="font-size: 11.5px; color: var(--ink2);">{{h.where}}</span></div>
+            <div class="hi-line">{{h.before}}<mark>reconnect</mark>{{h.after}}</div>
+          </div>
+        </sc-for>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1100,"height":580}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+const r = (title, date, o = {}) => ({ title, date, pinned: !!o.pinned, hover: !!o.hover, fw: o.pinned ? '600' : '500', bg: o.hover ? 'var(--raised)' : 'transparent' });
+const groups = [
+  { name: 'Lantern', rows: [r('Release flow, step by step', 'Pinned', { pinned: true }), r('Review: findings in the diff', '2 Dec', { hover: true }), r('A phone\'s new chat is made once', '26 Nov'), r('Web Claude connector', '25 Nov'), r('Themes and the token contract', '6 Nov')] },
+  { name: 'FuelFox', rows: [r('Body tab metrics', '8 Dec'), r('Recipe import from links', '1 Dec'), r('Meal plan sheet', '24 Nov')] },
+  { name: 'Lumiform iOS', rows: [r('Form field description is truncated', '9 Dec')] },
+];
+const hits = [
+  { title: 'Phone reconnect after sleep', where: 'lantern · today', before: '…make it check the link when the app comes back, and ', after: ' when the old one is gone.' },
+  { title: 'Remote anywhere over Tailscale', where: 'lantern · 14 Oct', before: '…the phone should ', after: ' on its own once Tailscale is back, without a new pairing…' },
+  { title: 'Live Activities', where: 'lantern · 27 Oct', before: '…when the socket drops we ', after: ' and send the card\'s latest state again…' },
+];
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', groups, hits };
+}
+}
+</script>
+</body>
+</html>

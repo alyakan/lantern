@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sidebar</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.sb-icon{width:28px;height:28px;border-radius:8px;border:none;background:transparent;color:var(--ink2);display:flex;align-items:center;justify-content:center;padding:0;flex-shrink:0}
+.sb-menu-row{display:flex;align-items:center;gap:8px;width:100%;height:28px;padding:0 10px;border:none;border-radius:7px;background:transparent;color:var(--ink);font-size:13px;text-align:left;box-sizing:border-box}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="position: relative; width: 232px; height: 852px; box-sizing: border-box; padding: 8px 10px 12px 12px; display: flex; flex-direction: column; gap: 12px; background: {{ground}}; color: var(--ink);">
+  <!-- Head: keep it open, New, History, and which projects show. -->
+  <div style="display: flex; align-items: center; gap: 4px;">
+    <button class="sb-icon" aria-label="Collapse sidebar" style="background: var(--fill-tertiary); color: var(--ink);">
+      <svg width="16" height="13" viewBox="0 0 16 13" aria-hidden="true"><rect x="0.75" y="0.75" width="14.5" height="11.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"></rect><path d="M5.75 1v11" stroke="currentColor" stroke-width="1.5"></path></svg>
+    </button>
+    <button class="btn-saffron" aria-label="New" style="height: 28px; padding: 0 12px 0 10px; gap: 6px; margin-left: 4px; box-shadow: none;">
+      <svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><path d="M5.5 1v9M1 5.5h9" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path></svg>New
+    </button>
+    <div style="flex: 1;"></div>
+    <button class="sb-icon" aria-label="History">
+      <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true"><circle cx="7.5" cy="7.5" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M7.5 4v3.7l2.4 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    </button>
+    <button class="sb-icon" aria-label="Projects: all">
+      <svg width="15" height="14" viewBox="0 0 15 14" aria-hidden="true"><rect x="1" y="1" width="13" height="4.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"></rect><rect x="1" y="8.5" width="13" height="4.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"></rect></svg>
+    </button>
+  </div>
+
+  <!-- Chats or Timeline: the chosen one lit. -->
+  <div role="tablist" aria-label="Show" style="display: flex; gap: 2px; padding: 2px; border-radius: 9999px; background: var(--fill-tertiary);">
+    <sc-for list="{{views}}" as="v" hint-placeholder-count="2">
+      <button role="tab" aria-selected="{{v.on}}" style="flex: 1; height: 26px; border-radius: 9999px; font-size: 12.5px; background: {{v.bg}}; color: {{v.fg}}; font-weight: {{v.fw}}; border: 1.5px solid {{v.edge}};">{{v.label}}</button>
+    </sc-for>
+  </div>
+
+  <sc-if value="{{chats}}" hint-placeholder-val="{{ true }}">
+    <div style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px;">
+      <sc-for list="{{projects}}" as="p" hint-placeholder-count="2">
+        <section style="display: flex; flex-direction: column; gap: 2px;">
+          <!-- A project's header: its name in ink (no colour of its own), what it carries, and on hover + and ⋯. -->
+          <div style="display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; border-radius: 8px; background: {{p.headBg}};">
+            <svg width="8" height="12" viewBox="0 0 8 12" aria-hidden="true" style="flex-shrink: 0; transform: rotate({{p.turn}});"><path d="m2 2 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <span style="font-size: 12.5px; font-weight: 700; color: var(--ink); white-space: nowrap;">{{p.name}}</span>
+            <sc-if value="{{p.notes}}" hint-placeholder-val="{{ false }}">
+              <svg width="11" height="12" viewBox="0 0 11 12" aria-label="Has project notes" style="flex-shrink: 0;"><path d="M1.5 1.5h8v6.2L6.7 10.5H1.5z" fill="none" stroke="var(--ink3)" stroke-width="1.3" stroke-linejoin="round"></path><path d="M3.5 4.5h4M3.5 6.8h2.5" stroke="var(--ink3)" stroke-width="1.3" stroke-linecap="round"></path></svg>
+            </sc-if>
+            <sc-if value="{{p.hasTodos}}" hint-placeholder-val="{{ false }}">
+              <span aria-label="{{p.todos}} open to-dos" style="display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--ink2);"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.8" fill="none" stroke="var(--ink3)" stroke-width="1.4"></circle></svg><span class="num">{{p.todos}}</span></span>
+            </sc-if>
+            <sc-if value="{{p.hasBranch}}" hint-placeholder-val="{{ false }}">
+              <span class="mono" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--ink3);">{{p.branch}}</span>
+            </sc-if>
+            <div style="flex: 1;"></div>
+            <sc-if value="{{p.hasBadge}}" hint-placeholder-val="{{ false }}">
+              <span aria-label="{{p.badge}} needs you" class="num" style="display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 9999px; font-size: 11px; background: var(--saffron-soft); color: var(--lit-ink); border: 1px solid var(--saffron);">{{p.badge}}</span>
+            </sc-if>
+            <sc-if value="{{p.actions}}" hint-placeholder-val="{{ false }}">
+              <button class="sb-icon" aria-label="New chat in {{p.name}}" style="width: 22px; height: 22px; border-radius: 6px;"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1v8M1 5h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg></button>
+              <button class="sb-icon" aria-label="More for {{p.name}}" style="width: 22px; height: 22px; border-radius: 6px; background: {{p.moreBg}}; color: var(--ink);"><svg width="12" height="3" viewBox="0 0 12 3" aria-hidden="true"><circle cx="1.5" cy="1.5" r="1.3" fill="currentColor"></circle><circle cx="6" cy="1.5" r="1.3" fill="currentColor"></circle><circle cx="10.5" cy="1.5" r="1.3" fill="currentColor"></circle></svg></button>
+            </sc-if>
+          </div>
+
+          <sc-for list="{{p.rows}}" as="r" hint-placeholder-count="3">
+            <div style="position: relative; margin-left: {{r.indent}};">
+              <sc-if value="{{r.isFold}}" hint-placeholder-val="{{ false }}">
+                <button aria-expanded="{{r.open}}" style="display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px 0 24px; border: none; background: transparent; font-size: 11.5px; color: var(--ink2);">
+                  <svg width="7" height="10" viewBox="0 0 8 12" aria-hidden="true" style="transform: rotate({{r.turn}});"><path d="m2 2 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+                  {{r.title}}<span style="color: {{r.sColor}}; font-weight: 600;">{{r.status}}</span>
+                </button>
+              </sc-if>
+              <sc-if value="{{r.isRow}}" hint-placeholder-val="{{ true }}">
+                <button aria-current="{{r.current}}" style="width: 100%; display: flex; flex-direction: column; gap: 1px; text-align: left; border-radius: 10px; padding: 6px 30px 6px 10px; box-sizing: border-box; background: {{r.bg}}; border: 1.5px solid {{r.edge}}; color: var(--ink);">
+                  <span style="display: flex; align-items: center; gap: 7px; width: 100%;">
+                    <span aria-hidden="true" style="width: 7px; height: 7px; box-sizing: border-box; border-radius: 9999px; flex-shrink: 0; background: {{r.dotBg}}; border: 1.5px solid {{r.dotEdge}};"></span>
+                    <sc-if value="{{r.team}}" hint-placeholder-val="{{ false }}"><svg width="13" height="10" viewBox="0 0 13 10" aria-label="Team" style="flex-shrink: 0;"><circle cx="4.5" cy="3" r="2" fill="none" stroke="{{r.tfg}}" stroke-width="1.3"></circle><circle cx="9.5" cy="3.4" r="1.6" fill="none" stroke="{{r.tfg}}" stroke-width="1.3"></circle><path d="M1 9c.4-2 1.8-3 3.5-3S7.6 7 8 9M8.6 6.4c1.6 0 2.9.9 3.3 2.6" fill="none" stroke="{{r.tfg}}" stroke-width="1.3" stroke-linecap="round"></path></svg></sc-if>
+                    <span style="flex: 1; min-width: 0; font-size: 13px; font-weight: {{r.tfw}}; color: {{r.tfg}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{r.title}}</span>
+                    <sc-if value="{{r.hasProvider}}" hint-placeholder-val="{{ false }}"><span style="font-size: 10.5px; color: var(--ink3); flex-shrink: 0;">{{r.provider}}</span></sc-if>
+                  </span>
+                  <span style="padding-left: 14px; font-size: 11.5px; color: {{r.sColor}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{r.status}}</span>
+                </button>
+                <sc-if value="{{r.close}}" hint-placeholder-val="{{ false }}">
+                  <button aria-label="Close {{r.title}}" style="position: absolute; right: 6px; top: 50%; margin-top: -11px; width: 22px; height: 22px; border-radius: 9999px; border: none; background: var(--fill-tertiary); display: flex; align-items: center; justify-content: center; padding: 0;">
+                    <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="m1 1 6 6M7 1 1 7" stroke="var(--ink)" stroke-width="1.5" stroke-linecap="round"></path></svg>
+                  </button>
+                </sc-if>
+              </sc-if>
+            </div>
+          </sc-for>
+        </section>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{timeline}}" hint-placeholder-val="{{ false }}">
+    <!-- Timeline: what happened, newest first, a line each. -->
+    <div style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px;">
+      <sc-for list="{{days}}" as="d" hint-placeholder-count="2">
+        <div class="eyebrow" style="padding: 8px 10px 4px;">{{d.label}}</div>
+        <sc-for list="{{d.events}}" as="e" hint-placeholder-count="3">
+          <button style="display: flex; gap: 10px; align-items: flex-start; text-align: left; border: none; border-radius: 10px; padding: 6px 10px; background: transparent; color: var(--ink);">
+            <span class="num" style="width: 34px; flex-shrink: 0; font-size: 11px; line-height: 17px; color: var(--ink3); font-weight: 600;">{{e.at}}</span>
+            <span style="display: flex; flex-direction: column; gap: 1px; min-width: 0;">
+              <span style="font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{e.chat}}</span>
+              <span style="font-size: 11.5px; color: {{e.color}};">{{e.what}}</span>
+            </span>
+          </button>
+        </sc-for>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <!-- Foot: open a folder, and the phone. -->
+  <div style="display: flex; flex-direction: column; gap: 8px;">
+    <button style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; color: var(--ink2); font-size: 12.5px;">
+      <svg width="15" height="12" viewBox="0 0 15 12" aria-hidden="true"><path d="M1 2.2c0-.7.5-1.2 1.2-1.2h3.3l1.4 1.6h5.9c.7 0 1.2.5 1.2 1.2v6.8c0 .7-.5 1.2-1.2 1.2H2.2C1.5 11.8 1 11.3 1 10.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"></path></svg>
+      Open folder…
+    </button>
+    <span class="pill" style="align-self: flex-start; height: 26px; background: var(--surface); color: var(--ink2); font-size: 12px;"><span style="width: 7px; height: 7px; border-radius: 9999px; background: var(--green);"></span>iPhone connected</span>
+  </div>
+
+  <sc-if value="{{menu}}" hint-placeholder-val="{{ false }}">
+    <!-- A project's ⋯: floating chrome, so glass. -->
+    <div class="glass" role="menu" aria-label="Lantern" style="position: absolute; right: 10px; top: 124px; width: 196px; border-radius: 12px; padding: 5px; display: flex; flex-direction: column; gap: 1px; z-index: 2;">
+      <button class="sb-menu-row" role="menuitem">Only this project</button>
+      <button class="sb-menu-row" role="menuitem">Close finished chats</button>
+      <div style="height: 1px; margin: 4px 8px; background: var(--line);"></div>
+      <button class="sb-menu-row" role="menuitem">Project notes…</button>
+      <button class="sb-menu-row" role="menuitem">Worktree setup…</button>
+      <button class="sb-menu-row" role="menuitem">After a pull request…</button>
+      <div style="height: 1px; margin: 4px 8px; background: var(--line);"></div>
+      <button class="sb-menu-row" role="menuitem" style="color: var(--ink3);">Move up</button>
+      <button class="sb-menu-row" role="menuitem">Move down</button>
+      <div style="height: 1px; margin: 4px 8px; background: var(--line);"></div>
+      <button class="sb-menu-row" role="menuitem">Remove from sidebar</button>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"view":{"editor":"enum","options":["chats","timeline"],"default":"chats"},"menu":{"editor":"boolean","default":false},"team":{"editor":"boolean","default":false},"hover":{"editor":"boolean","default":false},"floating":{"editor":"boolean","default":false},"current":{"editor":"enum","options":["phone","new","team","sync"],"default":"phone"},"phoneState":{"editor":null},"$preview":{"width":232,"height":852}}'>
+class Component extends DCLogic {
+renderVals() {
+const light = (this.props.theme ?? 'dark') === 'light';
+const view = this.props.view ?? 'chats';
+const menu = !!this.props.menu;
+const teamOpen = !!this.props.team;
+const hover = !!this.props.hover;
+const floating = !!this.props.floating;
+const currentIs = this.props.current ?? 'phone';
+// The phone chat's own state, for the Step by step boards: working, waiting on your approval, or finished.
+const phoneRow = { working: { state: 'working', status: 'Working · 2m' }, needs: { state: 'needs', status: 'Build · Needs you' }, done: { state: 'unread', status: 'Done · just now' } }[this.props.phoneState ?? 'working'];
+
+// A chat's state, as Saffron & Ink colours it: cyan working, saffron needs you, green finished unread, nothing when quiet.
+const state = {
+  working: { dotBg: 'transparent', dotEdge: 'var(--cyan)', sColor: 'var(--cyan)' },
+  needs: { dotBg: 'var(--saffron)', dotEdge: 'var(--saffron)', sColor: 'var(--saffron-text)' },
+  unread: { dotBg: 'var(--green)', dotEdge: 'var(--green)', sColor: 'var(--ink2)' },
+  quiet: { dotBg: 'transparent', dotEdge: 'transparent', sColor: 'var(--ink2)' },
+};
+const row = (o) => {
+  const s = state[o.state];
+  const cur = !!o.current;
+  return {
+    isRow: true, isFold: false,
+    title: o.title, provider: o.provider ?? '', hasProvider: !!o.provider, status: o.status, team: !!o.team,
+    current: cur ? 'true' : 'false',
+    bg: cur ? 'var(--saffron-soft)' : (o.hover ? 'var(--surface)' : 'transparent'),
+    edge: cur ? 'var(--saffron)' : 'transparent',
+    tfg: cur ? 'var(--lit-ink)' : 'var(--ink)',
+    tfw: cur ? '700' : (o.state === 'quiet' ? '500' : '600'),
+    dotBg: s.dotBg, dotEdge: s.dotEdge,
+    sColor: cur && o.state !== 'needs' && o.state !== 'working' ? 'var(--ink2)' : s.sColor,
+    indent: o.indent ? '14px' : '0px',
+    close: !!o.hover,
+  };
+};
+const fold = (n, sum, open) => ({ isRow: false, isFold: true, title: `${n} agents · `, status: sum, sColor: 'var(--saffron-text)', open: open ? 'true' : 'false', turn: open ? '90deg' : '0deg', indent: '0px' });
+
+const lantern = [
+  ...(currentIs === 'new' ? [row({ title: 'New chat', state: 'quiet', status: 'Just now', current: true })] : []),
+  ...(currentIs === 'sync' ? [row({ title: 'Sync across devices', state: 'needs', status: 'Design · Needs you', current: true })] : []),
+  row({ title: 'Phone reconnect after sleep', ...phoneRow, current: currentIs === 'phone' }),
+  row({ title: 'Mac facelift team', state: 'needs', status: 'Lead · Needs you', team: true, current: currentIs === 'team' }),
+  fold(3, '1 needs you', teamOpen),
+];
+if (teamOpen) {
+  lantern.push(row({ title: 'Sidebar boards', state: 'needs', status: 'Designer · Needs you', indent: true }));
+  lantern.push(row({ title: 'Settings boards', state: 'working', status: 'Designer · Working · 40s', indent: true }));
+  lantern.push(row({ title: 'Token check', state: 'quiet', status: 'Reviewer · Done', provider: 'Codex', indent: true }));
+}
+lantern.push(row({ title: 'Release notes from commits', state: 'unread', status: 'Done · 1h', hover }));
+lantern.push(row({ title: 'Storage scan misses /tmp', state: 'quiet', status: 'Yesterday', provider: 'Codex' }));
+
+const projects = [
+  { name: 'Lantern', notes: true, hasTodos: true, todos: '3', hasBranch: true, branch: 'fix/phone-wake', open: true, rows: lantern, actions: hover || menu },
+  { name: 'FuelFox', notes: false, hasTodos: false, todos: '', hasBranch: false, branch: '', open: true, rows: [
+    row({ title: 'Liquid meal rows', state: 'working', status: 'Working · 12s' }),
+    row({ title: 'Ask Fox first, then log', state: 'quiet', status: 'Yesterday' }),
+  ], actions: false },
+  { name: 'Lumiform iOS', notes: true, hasTodos: true, todos: '1', hasBranch: false, branch: '', open: false, rows: [], badge: '1', actions: false },
+].map((p) => ({ ...p, turn: p.open ? '90deg' : '0deg', hasBadge: !!p.badge, badge: p.badge ?? '', headBg: p.actions ? 'var(--surface)' : 'transparent', moreBg: menu && p.name === 'Lantern' ? 'var(--glass-selected)' : 'transparent' }));
+
+const views = ['Chats', 'Timeline'].map((label) => {
+  const on = label.toLowerCase() === view;
+  return { label, on: on ? 'true' : 'false', bg: on ? 'var(--saffron-soft)' : 'transparent', fg: on ? 'var(--lit-ink)' : 'var(--ink2)', fw: on ? '700' : '500', edge: on ? 'var(--saffron)' : 'transparent' };
+});
+
+const days = [
+  { label: 'Today', events: [
+    { at: '14:02', chat: 'Phone reconnect after sleep', what: 'Edited 7 files', color: 'var(--ink2)' },
+    { at: '13:51', chat: 'Mac facelift team', what: 'Sidebar boards needs you', color: 'var(--saffron-text)' },
+    { at: '13:20', chat: 'Liquid meal rows', what: 'Tests failed · 2', color: 'var(--coral)' },
+    { at: '12:48', chat: 'Release notes from commits', what: 'Finished · 4 findings', color: 'var(--green)' },
+    { at: '11:05', chat: 'Phone reconnect after sleep', what: 'Started on fix/phone-wake', color: 'var(--ink2)' },
+  ] },
+  { label: 'Yesterday', events: [
+    { at: '18:30', chat: 'Storage scan misses /tmp', what: 'Pull request opened', color: 'var(--ink2)' },
+    { at: '16:12', chat: 'Ask Fox first, then log', what: 'Finished', color: 'var(--green)' },
+  ] },
+];
+
+return {
+  tc: light ? 'sai-light' : 'sai-dark',
+  ground: floating ? 'var(--surface)' : 'var(--ground)',
+  views, projects, days, menu,
+  chats: view === 'chats', timeline: view === 'timeline',
+};
+}
+}
+</script>
+</body>
+</html>

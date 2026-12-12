@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rail</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.rl-icon{width:32px;height:28px;border-radius:8px;border:none;background:transparent;color:var(--ink2);display:flex;align-items:center;justify-content:center;padding:0}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 56px; height: 852px; box-sizing: border-box; padding: 8px 0 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--ground); color: var(--ink);">
+  <button class="rl-icon" aria-label="Keep sidebar open">
+    <svg width="16" height="13" viewBox="0 0 16 13" aria-hidden="true"><rect x="0.75" y="0.75" width="14.5" height="11.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"></rect><path d="M5.75 1v11" stroke="currentColor" stroke-width="1.5"></path></svg>
+  </button>
+  <button class="btn-saffron" aria-label="New chat" style="width: 32px; height: 28px; padding: 0; box-shadow: none;">
+    <svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><path d="M5.5 1v9M1 5.5h9" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path></svg>
+  </button>
+  <button class="rl-icon" aria-label="History">
+    <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true"><circle cx="7.5" cy="7.5" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M7.5 4v3.7l2.4 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+  </button>
+
+  <nav aria-label="Open chats" style="display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 8px;">
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
+      <!-- A project is a hairline and its short name: no colour of its own. -->
+      <div aria-hidden="true" style="width: 40px; display: flex; flex-direction: column; align-items: center; gap: 3px; margin-top: {{g.gap}};">
+        <span style="width: 24px; height: 1px; background: var(--line);"></span>
+        <span style="font-size: 9px; line-height: 11px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink3);">{{g.short}}</span>
+      </div>
+      <sc-for list="{{g.chats}}" as="c" hint-placeholder-count="2">
+        <button aria-label="{{c.label}}" aria-current="{{c.current}}" style="position: relative; width: 40px; height: 28px; border-radius: 9999px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: {{c.fw}}; letter-spacing: 0.02em; background: {{c.bg}}; color: {{c.fg}}; border: 1.5px solid {{c.edge}}; padding: 0;">
+          {{c.initials}}
+          <sc-if value="{{c.hasMark}}" hint-placeholder-val="{{ false }}">
+            <span aria-hidden="true" style="position: absolute; right: -3px; top: -3px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 9999px; background: {{c.markBg}}; border: 2px solid {{c.markEdge}}; box-shadow: 0 0 0 2px var(--ground);"></span>
+          </sc-if>
+        </button>
+      </sc-for>
+    </sc-for>
+  </nav>
+
+  <div style="flex: 1;"></div>
+  <span aria-label="iPhone connected" style="width: 28px; height: 28px; border-radius: 9999px; background: var(--surface); display: flex; align-items: center; justify-content: center;">
+    <span style="width: 7px; height: 7px; border-radius: 9999px; background: var(--green);"></span>
+  </span>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":56,"height":852}}'>
+class Component extends DCLogic {
+renderVals() {
+// The mark in a pill's corner: a cyan ring while it works, a saffron dot when it needs you, a green dot when it finished unread.
+const mark = {
+  working: { markBg: 'transparent', markEdge: 'var(--cyan)' },
+  needs: { markBg: 'var(--saffron)', markEdge: 'var(--saffron)' },
+  unread: { markBg: 'var(--green)', markEdge: 'var(--green)' },
+};
+const chat = (initials, label, state, o = {}) => {
+  const cur = !!o.current;
+  const m = mark[state];
+  return {
+    initials, label: `${label}${state ? `, ${state === 'needs' ? 'needs you' : state}` : ''}`,
+    current: cur ? 'true' : 'false',
+    bg: cur ? 'var(--saffron-soft)' : 'var(--raised)',
+    fg: cur ? 'var(--lit-ink)' : 'var(--ink2)',
+    fw: cur ? '800' : '650',
+    edge: cur ? 'var(--saffron)' : 'transparent',
+    team: !!o.team,
+    hasMark: !!m, markBg: m ? m.markBg : 'transparent', markEdge: m ? m.markEdge : 'transparent',
+  };
+};
+const groups = [
+  { short: 'LAN', chats: [
+    chat('PR', 'Phone reconnect after sleep', 'working', { current: true }),
+    chat('MF', 'Mac facelift team', 'needs', { team: true }),
+    chat('RN', 'Release notes from commits', 'unread'),
+    chat('SS', 'Storage scan misses /tmp', null),
+  ] },
+  { short: 'FUE', chats: [
+    chat('LM', 'Liquid meal rows', 'working'),
+    chat('AF', 'Ask Fox first, then log', null),
+  ] },
+  { short: 'LUM', chats: [
+    chat('NL', 'Number limits in conduct', 'needs'),
+  ] },
+].map((g, i) => ({ ...g, gap: i === 0 ? '0px' : '8px' }));
+return { tc: (this.props.theme ?? 'dark') === 'light' ? 'sai-light' : 'sai-dark', groups };
+}
+}
+</script>
+</body>
+</html>

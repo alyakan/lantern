@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A file's diff</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:var(--saffron-text)}a:hover{color:var(--saffron)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Done" status-kind="done" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" hint-size="232px,852px"></dc-import>
+    </div>
+    <main style="flex: 999 1 440px; min-width: 0; display: flex; flex-direction: column; padding: 0 24px;">
+      <div style="flex: 1;"><dc-import name="PartChatMini" theme="{{theme}}" hint-size="100%,420px"></dc-import></div>
+      <dc-import name="PartComposer" theme="{{theme}}" working="{{no}}" hint-size="100%,136px"></dc-import>
+    </main>
+
+    <aside aria-label="Side pane" style="flex: 1 1 660px; max-width: 680px; min-width: 0; border-left: 0.5px solid var(--line); display: flex; flex-direction: column;">
+      <dc-import name="PartPaneTabs" theme="{{theme}}" active="Changes" hint-size="100%,52px"></dc-import>
+
+      <div style="padding: 4px 16px 12px; display: flex; align-items: center; gap: 10px;">
+        <a href="Main.dc.html" class="pill" style="background: var(--raised); color: var(--ink); padding: 0 12px 0 8px;">
+          <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="M5.5 1.5l-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+          <span class="num">7</span> files
+        </a>
+        <div style="min-width: 0; display: flex; flex-direction: column;">
+          <span style="font-size: 15px; font-weight: 700;">link.ts</span>
+          <span style="font-size: 11.5px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">mobile/src/net</span>
+        </div>
+        <span class="num" style="font-size: 13px; color: var(--green);">+62</span><span class="num" style="font-size: 13px; color: var(--coral);">−18</span>
+        <div style="flex: 1;"></div>
+        <div style="display: flex; padding: 2px; border-radius: 9999px; background: var(--fill-tertiary);">
+          <button style="height: 24px; padding: 0 10px; border: 1.5px solid var(--saffron); border-radius: 9999px; background: var(--saffron-soft); color: var(--lit-ink); font-size: 12px; font-weight: 700;">Unified</button>
+          <button style="height: 24px; padding: 0 10px; border: 1.5px solid transparent; border-radius: 9999px; background: transparent; color: var(--ink2); font-size: 12px;">Split</button>
+        </div>
+        <span style="display: flex; align-items: center; gap: 4px;">
+          <button aria-label="Previous file" style="width: 28px; height: 28px; border-radius: 9999px; border: none; background: var(--fill-tertiary); color: var(--ink); display: flex; align-items: center; justify-content: center; padding: 0;"><svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="M5.5 1.5l-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg></button>
+          <span style="font-size: 12px; color: var(--ink2); min-width: 32px; text-align: center;"><span class="num">1</span> / <span class="num">7</span></span>
+          <button aria-label="Next file" style="width: 28px; height: 28px; border-radius: 9999px; border: none; background: var(--fill-tertiary); color: var(--ink); display: flex; align-items: center; justify-content: center; padding: 0;"><svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="m1.5 1.5 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg></button>
+        </span>
+      </div>
+
+      <div style="flex: 1; margin: 0 12px; background: var(--surface); border-radius: 18px; overflow: hidden; display: flex; flex-direction: column;">
+        <div class="mono" style="font-size: 11.5px; color: var(--ink2); padding: 8px 16px; background: var(--raised);">@@ reconnect(link)</div>
+        <div class="mono" style="font-size: 12.5px; line-height: 21px;">
+          <sc-for list="{{partA}}" as="l" hint-placeholder-count="6">
+            <div style="display: flex; background: {{l.bg}};"><span style="width: 40px; text-align: right; padding-right: 10px; color: var(--ink3); flex-shrink: 0;">{{l.n}}</span><span style="width: 16px; color: {{l.fg}}; flex-shrink: 0;">{{l.s}}</span><span style="white-space: pre; color: var(--ink);">{{l.t}}</span></div>
+          </sc-for>
+        </div>
+        <div style="margin: 6px 16px 6px 66px; padding: 10px 14px; border-radius: 14px; background: var(--saffron-soft); display: flex; gap: 10px; align-items: flex-start;">
+          <span class="eyebrow" style="color: var(--saffron-text); padding-top: 1px;">Your note</span>
+          <span style="flex: 1; font-size: 13px; line-height: 19px; color: var(--ink);">Close it before replacing, or the old socket fires onclose later and marks the new link down.</span>
+          <button style="border: none; background: transparent; color: var(--ink2); font-size: 12px; padding: 0;">Edit</button>
+        </div>
+        <div class="mono" style="font-size: 12.5px; line-height: 21px;">
+          <sc-for list="{{partB}}" as="l" hint-placeholder-count="5">
+            <div style="display: flex; background: {{l.bg}};"><span style="width: 40px; text-align: right; padding-right: 10px; color: var(--ink3); flex-shrink: 0;">{{l.n}}</span><span style="width: 16px; color: {{l.fg}}; flex-shrink: 0;">{{l.s}}</span><span style="white-space: pre; color: var(--ink);">{{l.t}}</span></div>
+          </sc-for>
+        </div>
+        <div class="mono" style="font-size: 11.5px; color: var(--ink2); padding: 8px 16px; background: var(--raised); margin-top: 8px;">@@ onWake(link)</div>
+        <div class="mono" style="font-size: 12.5px; line-height: 21px;">
+          <sc-for list="{{partC}}" as="l" hint-placeholder-count="4">
+            <div style="display: flex; background: {{l.bg}};"><span style="width: 40px; text-align: right; padding-right: 10px; color: var(--ink3); flex-shrink: 0;">{{l.n}}</span><span style="width: 16px; color: {{l.fg}}; flex-shrink: 0;">{{l.s}}</span><span style="white-space: pre; color: var(--ink);">{{l.t}}</span></div>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="margin: 12px; padding: 8px 8px 8px 16px; border-radius: 9999px; background: var(--surface); display: flex; align-items: center; gap: 10px;">
+        <span style="width: 8px; height: 8px; border-radius: 9999px; background: var(--saffron);"></span>
+        <span style="font-size: 13px;"><span class="num">1</span> note on this branch</span>
+        <div style="flex: 1;"></div>
+        <button class="btn-quiet" style="background: transparent; color: var(--ink2);">Discard</button>
+        <button class="btn-saffron">Send to Claude</button>
+      </div>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+const line = (n, s, t) => ({
+n: n, s: s, t: t,
+bg: s === '+' ? 'var(--add-bg)' : s === '−' ? 'var(--del-bg)' : 'transparent',
+fg: s === '+' ? 'var(--green)' : 'var(--coral)',
+});
+return {
+theme: theme,
+tc: theme === 'light' ? 'sai-light' : 'sai-dark',
+no: false,
+partA: [
+line('80', '', 'export function reconnect(link: Link) {'),
+line('81', '−', '  if (link.socket) return link.socket;'),
+line('81', '+', '  if (link.socket?.readyState === WebSocket.OPEN) {'),
+line('82', '+', '    return link.socket;'),
+line('83', '+', '  }'),
+line('84', '+', '  link.socket?.close();'),
+],
+partB: [
+line('85', '', '  const socket = new WebSocket(link.url);'),
+line('86', '+', '  socket.onopen = () => link.markFresh();'),
+line('87', '', '  link.socket = socket;'),
+line('88', '', '  return socket;'),
+line('89', '', '}'),
+],
+partC: [
+line('112', '+', 'export function onWake(link: Link) {'),
+line('113', '+', '  if (!link.isFresh(5_000)) reconnect(link);'),
+line('114', '+', '}'),
+],
+};
+}
+}
+</script>
+</body>
+</html>

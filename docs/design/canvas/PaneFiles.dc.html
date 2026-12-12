@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Files</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:var(--saffron-text)}a:hover{color:var(--saffron)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Done" status-kind="done" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" hint-size="232px,852px"></dc-import>
+    </div>
+    <main style="flex: 999 1 440px; min-width: 0; display: flex; flex-direction: column; padding: 0 24px;">
+      <div style="flex: 1;"><dc-import name="PartChatMini" theme="{{theme}}" hint-size="100%,420px"></dc-import></div>
+      <dc-import name="PartComposer" theme="{{theme}}" working="{{no}}" hint-size="100%,136px"></dc-import>
+    </main>
+
+    <aside aria-label="Side pane" style="flex: 1 1 660px; max-width: 680px; min-width: 0; border-left: 0.5px solid var(--line); display: flex; flex-direction: column;">
+      <dc-import name="PartPaneTabs" theme="{{theme}}" active="Files" hint-size="100%,52px"></dc-import>
+
+      <div style="padding: 2px 12px 12px; display: flex; gap: 8px; align-items: center;">
+        <label class="glass" style="flex: 1; min-width: 0; height: 32px; border-radius: 9999px; display: flex; align-items: center; gap: 6px; padding: 0 12px; box-sizing: border-box; color: var(--ink2);">
+          <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true"><circle cx="5.5" cy="5.5" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path d="m8.8 8.8 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+          <input aria-label="Search files" placeholder="Find a file or text" style="flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: var(--ink); font-size: 13px;">
+        </label>
+        <div style="display: flex; padding: 2px; border-radius: 9999px; background: var(--fill-tertiary);">
+          <button style="height: 28px; padding: 0 12px; border: 1.5px solid var(--saffron); border-radius: 9999px; background: var(--saffron-soft); color: var(--lit-ink); font-size: 12px; font-weight: 700;">Files</button>
+          <button style="height: 28px; padding: 0 12px; border: 1.5px solid transparent; border-radius: 9999px; background: transparent; color: var(--ink2); font-size: 12px;">Text</button>
+        </div>
+        <button class="pill" style="background: var(--raised);"><span style="width: 7px; height: 7px; border-radius: 9999px; background: var(--saffron);"></span>Changed only</button>
+      </div>
+
+      <div style="flex: 1; display: flex; gap: 10px; padding: 0 12px 12px; min-height: 0;">
+        <nav aria-label="File tree" style="flex: 0 0 210px; background: var(--surface); border-radius: 18px; padding: 8px 6px; display: flex; flex-direction: column; gap: 1px;">
+          <sc-for list="{{tree}}" as="r" hint-placeholder-count="14">
+            <button style="display: flex; align-items: center; gap: 6px; height: 28px; border: none; border-radius: 8px; padding: 0 8px 0 {{r.pad}}; background: {{r.bg}}; color: var(--ink); font-size: 13px; text-align: left;">
+              <span style="width: 10px; color: var(--ink3); font-size: 10px;">{{r.arrow}}</span>
+              <span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: {{r.fw}};">{{r.name}}</span>
+              <sc-if value="{{r.isNew}}" hint-placeholder-val="{{ false }}"><span style="font-size: 9.5px; line-height: 15px; font-weight: 700; letter-spacing: 0.04em; padding: 0 5px; border-radius: 9999px; background: var(--green-soft); color: var(--green);">NEW</span></sc-if>
+              <sc-if value="{{r.changed}}" hint-placeholder-val="{{ false }}"><span style="width: 6px; height: 6px; border-radius: 9999px; background: var(--ink2);"></span></sc-if>
+            </button>
+          </sc-for>
+        </nav>
+
+        <section aria-label="link.ts" style="flex: 1; min-width: 0; background: var(--surface); border-radius: 18px; overflow: hidden; display: flex; flex-direction: column;">
+          <div style="display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 0.5px solid var(--line);">
+            <span style="font-size: 13.5px; font-weight: 700;">link.ts</span>
+            <span style="font-size: 11.5px; color: var(--ink2);">mobile/src/net</span>
+            <div style="flex: 1;"></div>
+            <a href="PaneDiff.dc.html" class="pill" style="height: 26px; background: var(--raised); color: var(--ink); font-size: 12px;">View diff <span class="num" style="color: var(--green);">+62</span><span class="num" style="color: var(--coral);">−18</span></a>
+          </div>
+          <div class="mono" style="font-size: 11.5px; line-height: 20px; padding: 8px 0;">
+            <sc-for list="{{code}}" as="l" hint-placeholder-count="18">
+              <div style="display: flex;"><span style="width: 36px; text-align: right; padding-right: 12px; color: var(--ink3); flex-shrink: 0;">{{l.n}}</span><span style="white-space: pre; color: {{l.c}};">{{l.t}}</span></div>
+            </sc-for>
+          </div>
+        </section>
+      </div>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+const row = (depth, arrow, name, opts) => {
+const o = opts || {};
+return { pad: (8 + depth * 14) + 'px', arrow: arrow, name: name, isNew: !!o.isNew, changed: !!o.changed, fw: o.sel ? '600' : '400', bg: o.sel ? 'var(--raised)' : 'transparent' };
+};
+const tree = [
+row(0, '▾', 'mobile'),
+row(1, '▾', 'src'),
+row(2, '▾', 'net'),
+row(3, '', 'link.ts', { changed: true, sel: true }),
+row(3, '', 'link.test.ts', { changed: true }),
+row(3, '', 'wake.ts', { isNew: true }),
+row(3, '', 'wake.test.ts', { isNew: true }),
+row(2, '▸', 'screens', { changed: true }),
+row(2, '▸', 'ui'),
+row(2, '', 'App.tsx'),
+row(1, '', 'package.json'),
+row(0, '▸', 'src'),
+row(0, '▸', 'src-tauri', { changed: true }),
+row(0, '', 'README.md'),
+];
+const kw = 'var(--saffron-text)';
+const plain = 'var(--ink)';
+const dim = 'var(--ink2)';
+const code = [
+['76', '// One socket per Mac, kept across screens.', dim],
+['77', 'import { Link } from "./types";', plain],
+['78', 'import { markDown } from "./status";', plain],
+['79', '', plain],
+['80', 'export function reconnect(link: Link) {', kw],
+['81', '  if (link.socket?.readyState === WebSocket.OPEN) {', plain],
+['82', '    return link.socket;', plain],
+['83', '  }', plain],
+['84', '  link.socket?.close();', plain],
+['85', '  const socket = new WebSocket(link.url);', plain],
+['86', '  socket.onopen = () => link.markFresh();', plain],
+['87', '  socket.onclose = () => markDown(link);', plain],
+['88', '  link.socket = socket;', plain],
+['89', '  return socket;', plain],
+['90', '}', plain],
+['91', '', plain],
+['92', '// Fresh: a frame came in the last few seconds.', dim],
+['93', 'export const isFresh = (link: Link, ms: number) =>', kw],
+['94', '  Date.now() - link.lastFrame < ms;', plain],
+].map((x) => ({ n: x[0], t: x[1], c: x[2] }));
+return { theme: theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', no: false, tree: tree, code: code };
+}
+}
+</script>
+</body>
+</html>
