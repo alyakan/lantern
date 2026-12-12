@@ -37,6 +37,9 @@ export type SheetScroll = RefObject<any>;
  * app switcher's picture as the app leaves: no animation is left running for it to catch). One asked for while the app is
  * covered (a handoff as it locks, a sheet at launch) is never shown: it says it closed.
  */
+/** The room at a sheet's top for the system's grabber: what is in the sheet starts below it. */
+const GRABBER_ROOM = 12;
+
 export function Sheet({ onClose, children, size = "content", wide = false }: { onClose: () => void; children: (close: () => void, scroll: SheetScroll) => ReactNode; size?: "content" | "large"; wide?: boolean }) {
   const sheet = useRef<TrueSheet>(null);
   const scroll: SheetScroll = useRef(null);
@@ -66,7 +69,9 @@ export function Sheet({ onClose, children, size = "content", wide = false }: { o
     <TrueSheet ref={sheet} style={size === "large" ? { flex: 1 } : undefined} backgroundColor={colors.card} detents={[size === "large" ? MOST : "auto"]} initialDetentIndex={0} maxContentHeight={height * MOST} maxContentWidth={wide ? wideSheet(width) : SHEET_MAX} grabber scrollableRef={scroll as never} onDidPresent={() => coveredNow.current && void sheet.current?.dismiss(false)} onDidDismiss={done}>
       {/* The sheet already sits above the home indicator: what is in it keeps only a little room at its bottom. */}
       {/* VoiceOver's two-finger scrub puts any sheet away: a menu (a message's actions) has no Cancel of its own. */}
-      <View style={size === "large" ? { flex: 1 } : { flexShrink: 1 }} accessibilityActions={[{ name: "escape" }]} onAccessibilityAction={(e) => e.nativeEvent.actionName === "escape" && close()}>
+      {/* Everything in it starts below the grabber (the system draws it over the sheet's top 11 points), so no title or Close
+          sits on it, whatever the sheet puts first. */}
+      <View style={[size === "large" ? { flex: 1 } : { flexShrink: 1 }, { paddingTop: GRABBER_ROOM }]} accessibilityActions={[{ name: "escape" }]} onAccessibilityAction={(e) => e.nativeEvent.actionName === "escape" && close()}>
         <SafeAreaInsetsContext.Provider value={{ ...insets, bottom: SHEET_INSET }}>{children(close, scroll)}</SafeAreaInsetsContext.Provider>
       </View>
       {covered && (
@@ -88,7 +93,7 @@ export function SheetBar({ title, close, right, inset = space.lg }: { title?: st
   // Done) keeps the system's order instead: the way back at the left, the name between, the way on at the right.
   if (!right)
     return (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: MIN_TARGET, paddingHorizontal: inset, paddingTop: inset ? 10 : 0, paddingBottom: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: MIN_TARGET, paddingHorizontal: inset, paddingBottom: 4 }}>
         <View style={{ flex: 1, minWidth: 0 }}>
           {!!title && (
             <Txt variant="body" accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
@@ -100,10 +105,10 @@ export function SheetBar({ title, close, right, inset = space.lg }: { title?: st
       </View>
     );
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: MIN_TARGET, paddingHorizontal: inset, paddingTop: inset ? 10 : 0, paddingBottom: 4 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: MIN_TARGET, paddingHorizontal: inset, paddingBottom: 4 }}>
       {!!title && (
         // Centred on the same line as the pills beside it: the row's own padding above and below, whatever its inset.
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", paddingTop: inset ? 10 : 0, paddingBottom: 4, paddingHorizontal: 110 }]}>
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", paddingBottom: 4, paddingHorizontal: 110 }]}>
           <Txt variant="body" accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={BAR_TEXT_SCALE} style={{ fontWeight: "600" }}>
             {title}
           </Txt>
