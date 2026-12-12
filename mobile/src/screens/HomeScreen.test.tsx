@@ -363,21 +363,16 @@ describe("Home's chats by project", () => {
 });
 
 describe("each chat's project, in its colour", () => {
-  const colorOf = (text: string) => StyleSheet.flatten(screen.getByText(text, { hidden: true } as never).props.style).color;
-
-  it("is the project's letter on the chat's tile, in the colour the Mac gave the project, while the chat works or waits on you", async () => {
-    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", title: "Release", project: "lantern", project_color: "#c2255c", status: "working" }), chat({ slot: "b", title: "Widget", project: "prayers", project_color: "#0f8a7e", status: "needs_you" })] });
-    expect(colorOf("L")).toBe("#c2255c");
-    expect(colorOf("P")).toBe("#0f8a7e");
-    // The line under the title names the project, in grey as the board has it.
+  it("starts each row with the chat's state, not a project letter (the project is named in the line under the title)", async () => {
+    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", title: "Release", project: "lantern", project_color: "#c2255c", status: "working" }), chat({ slot: "b", title: "Widget", project: "prayers", status: "needs_you" }), chat({ slot: "c", title: "Done", project: "quiet", status: "idle" }), chat({ slot: "d", title: "Nap", project: "quiet", status: "asleep" })] });
+    expect(screen.queryByText("L", { hidden: true } as never)).toBeNull();
+    expect(screen.queryByText("P", { hidden: true } as never)).toBeNull();
+    const mark = (name: RegExp, state: string) => within(screen.getByRole("button", { name })).getByTestId(`status-${state}`, HIDDEN);
+    expect(mark(/^Release/, "working")).toBeTruthy();
+    expect(mark(/^Widget/, "needs")).toBeTruthy();
+    expect(mark(/^Done/, "quiet")).toBeTruthy();
+    expect(mark(/^Nap/, "resting")).toBeTruthy();
     expect(screen.getByText(/^lantern/)).toBeTruthy();
-  });
-
-  it("is a plain grey letter for a project the Mac gave no colour, for garbage, and once a chat has finished", async () => {
-    await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", project: "lantern", project_color: null, workflow: null, status: "working" }), chat({ slot: "b", title: "Other", project: "site", project_color: "url(evil)", status: "working" }), chat({ slot: "c", title: "Done", project: "quiet", project_color: "#c2255c", status: "idle" })] });
-    expect(colorOf("L")).toBe("#566272");
-    expect(colorOf("S")).toBe("#566272");
-    expect(colorOf("Q")).not.toBe("#c2255c");
   });
 
   it("colours the count beside the project's name in the Projects view", async () => {

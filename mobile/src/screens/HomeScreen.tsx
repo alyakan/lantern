@@ -10,7 +10,7 @@ import { setPinned, settlePins, usePins } from "../pins";
 import { useConnectionState, useController, useSyncState } from "../shell/hooks";
 import { useMacCan } from "../shell/useControls";
 import { useTipJar, useTips } from "../shell/tipsContext";
-import { GlassPill, GroupCard, Num, Segmented, Tile, Txt } from "../ui/components";
+import { GlassPill, GroupCard, Num, Segmented, Txt } from "../ui/components";
 import { FadeSlideIn, PressScale, PulseDot, run, skips } from "../ui/motion";
 import { useAccent } from "../ui/accent";
 import { Chevron } from "../ui/Chevron";
@@ -153,9 +153,27 @@ function OpenBar({ selected, place, color }: { selected: boolean; place: Place; 
   );
 }
 
+/** A chat's state at the row's start: saffron and pulsing when it waits on you, a slow pulse in the working colour while it works,
+ * the accent for something unread, a hollow ring asleep or stopped, and nothing (its room kept, so titles line up) otherwise. */
+export function StatusMark({ state, accent }: { state: "needs" | "working" | "unread" | "resting" | "quiet"; accent: string }) {
+  const colors = useColors();
+  return (
+    <View accessibilityElementsHidden testID={`status-${state}`} style={{ width: 12, alignItems: "center", justifyContent: "center" }}>
+      {state === "needs" ? (
+        <PulseDot color={colors.hi} size={10} />
+      ) : state === "working" ? (
+        <PulseDot color={colors.working} size={8} ms={2600} />
+      ) : state === "unread" ? (
+        <View testID="unread-dot" style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: accent }} />
+      ) : state === "resting" ? (
+        <View style={{ width: 9, height: 9, borderRadius: 4.5, borderWidth: 1.5, borderColor: colors.ink3 }} />
+      ) : null}
+    </View>
+  );
+}
+
 function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset = space.xl, selected = false, place = { at: -1, selectedAt: -1, previousAt: -1 }, background, swipe }: { row: Row; index: number; onPress: () => void; onLongPress?: () => void; showProject?: boolean; inset?: number; selected?: boolean; place?: Place; background: string; swipe?: RowSwipe }) {
   const colors = useColors();
-  const { fg } = projectTint(row.projectColor, colors.plainTint);
   const accent = useAccent();
   const status = row.unread ? ", unread" : row.status === "needs_you" || row.team?.needsYou ? ", needs you" : row.status === "working" ? ", working" : row.status === "asleep" ? ", asleep" : row.status === "ended" ? ", stopped" : "";
   const working = row.status === "working";
@@ -170,8 +188,8 @@ function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset =
     <PressScale accessibilityRole="button" accessibilityLabel={`${row.team ? "Team: " : ""}${row.title}${row.role ? `, ${row.role}` : ""}, ${row.provider ?? "Claude"}${showProject && row.project ? `, ${row.project}` : ""}${status}${row.pinned ? ", pinned" : ""}${row.preview ? `, ${row.preview}` : ""}`} accessibilityState={{ selected }} onPress={onPress} onLongPress={onLongPress} accessibilityActions={onLongPress ? [{ name: "longpress", label: "More actions: pin, mark read, close" }] : undefined} onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onLongPress?.()} haptic="none" scaleTo={0.975} opacity={row.status === "asleep" ? 0.7 : 1} style={[{ flexDirection: "row", alignItems: "center", gap: 12, marginHorizontal: inset > 16 ? inset - 16 : 0, paddingHorizontal: inset > 16 ? 16 : inset, paddingVertical: 12, minHeight: 64 }]}>
       {/* The chat you are in: a bar of the accent down the row's left, which travels to the next chat you open. */}
       <OpenBar selected={selected} place={place} color={accent} />
-      {/* The project's letter on a raised tile, in the project's colour while the chat works or waits on you; grey once it is done. */}
-      <Tile letter={row.initial} bg={colors.raised} fg={live ? fg : colors.ink2} />
+      {/* Where the eye starts, what state the chat is in (the project is the heading above, so no letter tile repeats it). */}
+      <StatusMark state={needs ? "needs" : working ? "working" : row.unread ? "unread" : row.status === "asleep" || row.status === "ended" ? "resting" : "quiet"} accent={accent} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {row.pinned && <PinIcon />}
@@ -190,11 +208,6 @@ function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset =
         <View accessibilityLabel={row.elapsed ? `Working, ${row.elapsed}` : "Working"} accessible>
           {row.elapsed ? <Num size={17} color={colors.working}>{short(row.elapsed)}</Num> : <Dots size={3} color={colors.working} />}
         </View>
-      ) : needs ? (
-        <PulseDot color={colors.hi} />
-      ) : row.unread ? (
-        // Something new in it: a dot at the row's end, and its title in bold.
-        <View accessibilityElementsHidden testID="unread-dot" style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: accent }} />
       ) : null}
     </PressScale>
   );
@@ -257,9 +270,8 @@ function TeamFold({ row, open, onToggle, inset, background, selectedSlot, placeO
  * A chat this phone asked for that the Mac hasn't listed yet: its first words, its project, and how it goes (starting, or not
  * sent, with why). It is kept until it is a chat or let go, so going back to the chats never loses it.
  */
-function StartRow({ start, color, inset, background, onPress }: { start: ChatStart; color: string | null; inset: number; background: string; onPress: () => void }) {
+function StartRow({ start, inset, background, onPress }: { start: ChatStart; color: string | null; inset: number; background: string; onPress: () => void }) {
   const colors = useColors();
-  const { fg } = projectTint(color, colors.plainTint);
   const title = start.text.split("\n").find((l) => l.trim())?.trim() || (start.thumbs.length ? "Photos" : "New chat");
   const failed = start.problem !== null;
   const how = failed ? `Not sent: ${start.problem}` : start.slot ? "Sending your message…" : "Starting on your Mac…";
@@ -267,7 +279,7 @@ function StartRow({ start, color, inset, background, onPress }: { start: ChatSta
     <Glide>
       <FadeSlideIn from={14} delay={60}>
         <PressScale testID={`start-row-${start.id}`} accessibilityRole="button" accessibilityLabel={`${title}, ${start.projectName}, ${how}`} onPress={onPress} haptic="none" scaleTo={0.975} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: inset, paddingVertical: 12, minHeight: 64, backgroundColor: background }}>
-          <Tile letter={([...start.projectName][0] ?? title[0] ?? "N").toUpperCase()} bg={colors.raised} fg={fg} />
+          <StatusMark state={failed ? "resting" : "working"} accent={colors.working} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Txt variant="body" numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
               {title}
