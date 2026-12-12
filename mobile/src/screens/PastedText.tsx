@@ -118,13 +118,15 @@ export function PastedCards({ items, onOpen, onRemove }: { items: { id: string; 
 
 /** All of a long paste or a long message, to read and select. */
 export function PastedSheet({ text, onClose }: { text: string; onClose: () => void }) {
+  const colors = useColors();
   return (
     <Sheet size="large" onClose={onClose}>
       {(close, scroll) => (
         <View style={{ flex: 1 }}>
           <SheetBar title="Pasted text" close={{ label: "Close", onPress: close }} />
           <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: 6, paddingBottom: space.lg }}>
-            <Text selectable style={{ fontFamily: fonts.mono, fontSize: 13, lineHeight: 19 }}>
+            {/* In the page's ink: a Text with no colour is black, which can't be read on the dark sheet. */}
+            <Text selectable testID="pasted-sheet-text" style={{ color: colors.ink, fontFamily: fonts.mono, fontSize: 13, lineHeight: 19 }}>
               {text}
             </Text>
           </ScrollView>
