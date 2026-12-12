@@ -1,5 +1,7 @@
 import { Children, Fragment, isValidElement, useEffect, useRef, type ReactNode } from "react";
-import { ActivityIndicator, Animated, Easing, StyleSheet, Text, View, type StyleProp, type TextProps, type ViewStyle } from "react-native";
+import { Host, Picker, Text as SwiftText } from "@expo/ui/swift-ui";
+import { accessibilityLabel as axLabel, controlSize, disabled as swiftOff, pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
+import { ActivityIndicator, Animated, Easing, Platform, StyleSheet, Text, View, type StyleProp, type TextProps, type ViewStyle } from "react-native";
 import { EMBER, useAccent, useRegular } from "./accent";
 import { Chevron } from "./Chevron";
 import { Glass } from "./Glass";
@@ -248,10 +250,32 @@ export function GroupCard({ title, count, countColor, children, inset = 68, styl
 }
 
 /**
- * Saffron & Ink's segmented control (Insights' Today / Week / Month, the chats' Recent / Projects): a 36-point capsule of grey fill
- * with its choices as tabs, the chosen one on a lighter round (white on a light page, with a shadow).
+ * A segmented control (Insights' Today / Week / Month, the chats' Recent / Projects): on iOS the system's own, drawn by SwiftUI
+ * (a Picker in the segmented style, so it has iOS 26's glass and motion); elsewhere, and when a choice can't be taken now, a
+ * capsule of grey fill with its choices as tabs, the chosen one on a lighter round.
  */
-export function Segmented<T extends string>({ value, options, onChange, label, style, height = 36, fontSize = 15, muted = false, radio = false, disabled = false }: { value: T; options: { id: T; label: string; /** It can't be chosen now: shown, but faded and not pressable. */ off?: boolean }[]; onChange: (id: T) => void; label?: string; style?: StyleProp<ViewStyle>; /** The capsule's height (36; Add code's is 32, the Code sheet's 30). */ height?: number; /** The labels' size (15; the Code sheet's is 13). */ fontSize?: number; /** The unchosen labels in the softer grey (ink2), as the Code sheet's are. */ muted?: boolean; /** A setting's choices (said as a radio group, each checked or not) rather than views to move between (tabs). */ radio?: boolean; /** Nothing can be chosen now (a switch is going on). */ disabled?: boolean }) {
+export function Segmented<T extends string>(props: SegmentedProps<T>) {
+  const { value, options, onChange, label, style, height = 36, disabled = false } = props;
+  if (Platform.OS !== "ios" || options.some((o) => o.off)) return <DrawnSegmented {...props} />;
+  // The system's sizes: large (36 points) for a page's own switch, regular (32) and small (28) inside a sheet's bar.
+  const size = height >= 36 ? "large" : height >= 32 ? "regular" : "small";
+  return (
+    <Host style={[{ height: height >= 36 ? 36 : height >= 32 ? 32 : 28 }, style]} matchContents={{ vertical: true }}>
+      <Picker<string> selection={value} onSelectionChange={(v) => v !== value && onChange(v as T)} modifiers={[pickerStyle("segmented"), controlSize(size), ...(label ? [axLabel(label)] : []), ...(disabled ? [swiftOff(true)] : [])]}>
+        {options.map((o) => (
+          <SwiftText key={o.id} modifiers={[tag(o.id)]}>
+            {o.label}
+          </SwiftText>
+        ))}
+      </Picker>
+    </Host>
+  );
+}
+
+type SegmentedProps<T extends string> = { value: T; options: { id: T; label: string; /** It can't be chosen now: shown, but faded and not pressable. */ off?: boolean }[]; onChange: (id: T) => void; label?: string; style?: StyleProp<ViewStyle>; /** The capsule's height (36; Add code's is 32, the Code sheet's 30). */ height?: number; /** The labels' size (15; the Code sheet's is 13). */ fontSize?: number; /** The unchosen labels in the softer grey (ink2), as the Code sheet's are. */ muted?: boolean; /** A setting's choices (said as a radio group, each checked or not) rather than views to move between (tabs). */ radio?: boolean; /** Nothing can be chosen now (a switch is going on). */ disabled?: boolean };
+
+/** The segmented control drawn in React Native: Android, and a choice that can't be taken now (the system's can't fade one). */
+function DrawnSegmented<T extends string>({ value, options, onChange, label, style, height = 36, fontSize = 15, muted = false, radio = false, disabled = false }: SegmentedProps<T>) {
   const colors = useColors();
   return (
     <View accessibilityRole={radio ? "radiogroup" : "tablist"} accessibilityLabel={label} style={[{ flexDirection: "row", gap: 0, padding: 3, minHeight: height, borderRadius: radius.pill, backgroundColor: colors.isDark ? "#7676803d" : "#7676801f" }, style]}>
