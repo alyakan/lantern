@@ -639,24 +639,29 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .pill .chev { margin-left: 2px; }
 .composer-box { position: relative; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); padding: 10px 8px 8px 12px; background: var(--field); cursor: text; transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out); }
 /* The checklist sits behind the input. Only .composer-box gets the working border. */
-.agent-plan { margin: 0 6px -16px; padding-bottom: 20px; border: 1px solid var(--line); border-radius: var(--radius-float) var(--radius-float) 0 0; background: var(--sidebar); overflow: hidden; }
-.agent-plan-handle { display: flex; flex-direction: column; gap: 7px; width: 100%; border: 0; padding: 7px 12px 10px; background: transparent; color: var(--text); cursor: ns-resize; touch-action: none; user-select: none; }
-.agent-plan-handle:hover { background: var(--bg-hover); }
-.agent-plan-handle:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -3px; }
-.agent-plan-grabber { align-self: center; width: 30px; height: 3px; border-radius: var(--radius-pill); background: var(--faint); }
-.agent-plan-summary { display: flex; align-items: center; gap: 10px; width: 100%; font-size: calc(12.5px * var(--font-scale)); }
-.agent-plan-count { flex: none; border-radius: var(--radius-md); padding: 2px 7px; background: var(--field); color: var(--muted-text); font-variant-numeric: tabular-nums; }
+/* The checklist: a slim line over the composer (saffron progress, the step now, the count), opening upward into a card
+   sized to its steps. Only the card's rows and opacity move. */
+.agent-plan { display: flex; flex-direction: column; margin: 0 10px 6px; }
+.agent-plan-handle { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-radius: var(--radius); padding: 4px 6px; background: transparent; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); cursor: pointer; transition: color 0.15s, background-color 0.15s; }
+.agent-plan-handle:hover { color: var(--text); background: var(--bg-hover); }
+.agent-plan-handle:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.agent-plan-bar { flex: none; width: 56px; height: 3px; border-radius: var(--radius-pill); background: var(--line); overflow: hidden; }
+.agent-plan-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.4s var(--ease-out); }
 .agent-plan-current { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.agent-plan-details { overflow: hidden; transition: height 220ms var(--ease-out); }
-.agent-plan.dragging .agent-plan-details { transition: none; }
-.agent-plan-steps { height: 100%; margin: 0; padding: 4px 12px 12px; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
-.agent-plan-step { display: flex; align-items: baseline; gap: 9px; padding: 5px 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.5; overflow-wrap: anywhere; }
-.agent-plan-mark { flex: none; width: 14px; color: var(--muted); }
-.agent-plan-step.in_progress .agent-plan-mark { color: var(--working); }
+.agent-plan-count { flex: none; font-variant-numeric: tabular-nums; }
+.agent-plan-chevron { flex: none; transition: transform 0.2s var(--ease-out); }
+.agent-plan.open .agent-plan-chevron { transform: rotate(180deg); }
+.agent-plan-details { display: grid; grid-template-rows: 0fr; overflow: hidden; opacity: 0; transition: grid-template-rows 0.22s var(--ease-out), opacity 0.16s, margin-bottom 0.22s var(--ease-out); }
+.agent-plan.open .agent-plan-details { grid-template-rows: 1fr; opacity: 1; margin-bottom: 6px; }
+.agent-plan-steps { min-height: 0; max-height: min(280px, 35vh); margin: 0; padding: 8px 12px; list-style: none; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--pane); }
+.agent-plan-step { display: flex; align-items: flex-start; gap: 10px; padding: 4px 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.agent-plan-mark { flex: none; width: 14px; height: 14px; margin-top: calc((1.5em - 14px) / 2); box-sizing: border-box; color: var(--faint); }
+.agent-plan-mark.ring { border: 1.5px solid var(--faint); border-radius: 50%; }
+.agent-plan-step.in_progress .agent-plan-mark.ring { border: 2px solid var(--accent); background: var(--accent-soft); }
+.agent-plan-step.in_progress { font-weight: 600; }
 .agent-plan-step.completed { color: var(--muted-text); }
-.agent-plan-step.completed > span:last-child { text-decoration: line-through; }
-.agent-plan-step.completed .agent-plan-mark { color: var(--add); }
-@media (prefers-reduced-motion: reduce) { .agent-plan-details { transition: none; } }
+.agent-plan-step.completed .agent-plan-text { text-decoration: line-through; text-decoration-color: var(--faint); }
+@media (prefers-reduced-motion: reduce) { .agent-plan-details, .agent-plan-fill, .agent-plan-chevron { transition: none; } }
 /* Slash commands: opens above the chat box as you type "/". */
 .slash-menu { bottom: calc(100% + 6px); left: 0; right: 0; max-height: 300px; margin: 0; cursor: default; }
 .slash-list, .slash-section-items { list-style: none; margin: 0; padding: 0; }

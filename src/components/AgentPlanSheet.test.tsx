@@ -23,29 +23,22 @@ it("opens the current chat's checklist and collapses it with Escape", () => {
   expect(handle).toHaveAttribute("aria-expanded", "false");
 });
 
-it("follows a drag up and down without toggling again on the following click", () => {
-  const oldPointer = window.PointerEvent;
-  window.PointerEvent = class extends MouseEvent {
-    pointerId = 1;
-    isPrimary = true;
-  } as typeof PointerEvent;
-  try {
-    render(<AgentPlanSheet todos={todos} />);
-    const handle = screen.getByRole("button");
-    handle.setPointerCapture = () => {};
-    fireEvent.pointerDown(handle, { clientY: 500, button: 0 });
-    fireEvent.pointerMove(handle, { clientY: 200 });
-    fireEvent.pointerUp(handle, { clientY: 200 });
-    fireEvent.click(handle);
-    expect(handle).toHaveAttribute("aria-expanded", "true");
-    fireEvent.pointerDown(handle, { clientY: 200, button: 0 });
-    fireEvent.pointerMove(handle, { clientY: 500 });
-    fireEvent.pointerUp(handle, { clientY: 500 });
-    fireEvent.click(handle);
-    expect(handle).toHaveAttribute("aria-expanded", "false");
-  } finally {
-    window.PointerEvent = oldPointer;
-  }
+it("is one slim line closed: progress filled to what is done, the step now and the count, opening above it", () => {
+  const view = render(<AgentPlanSheet todos={todos} />);
+  const handle = screen.getByRole("button", { name: /^Plan,/ });
+  expect(handle).not.toHaveAttribute("title");
+  expect(handle.textContent).toContain("Fixing the input");
+  expect(handle.textContent).toContain("1 of 3");
+  expect((view.container.querySelector(".agent-plan-fill") as HTMLElement).style.width).toMatch(/^33\.33/);
+  // The card comes before the line, so it opens upward and the line stays against the composer.
+  const section = screen.getByRole("region", { name: "Agent checklist" });
+  expect(section.lastElementChild).toBe(handle);
+  fireEvent.click(handle);
+  expect(section).toHaveClass("open");
+  // Open, the step now is in the card only: the line doesn't say it twice.
+  expect(handle.textContent).not.toContain("Fixing the input");
+  expect(view.container.querySelector(".agent-plan-step.in_progress .agent-plan-mark.ring")).not.toBeNull();
+  expect(view.container.querySelector(".agent-plan-step.completed svg.agent-plan-mark")).not.toBeNull();
 });
 
 it("shows nothing without steps or when they are all complete", () => {

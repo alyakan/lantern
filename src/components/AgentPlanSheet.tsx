@@ -1,81 +1,60 @@
-import { useId, useRef, useState, type PointerEvent } from "react";
+import { useId, useState } from "react";
 import type { AgentTodo } from "../types";
 
-/** The current chat's progress sheet, tucked behind its composer. */
+/** The current chat's checklist: one slim line over the composer (a saffron progress bar, the step now and the count),
+ * which opens upward into a card sized to its steps. */
 export function AgentPlanSheet({ todos }: { todos: AgentTodo[] }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [dragHeight, setDragHeight] = useState<number | null>(null);
-  const drag = useRef<{ pointer: number; y: number; height: number; moved: boolean } | null>(null);
-  const suppressClick = useRef(false);
   const done = todos.filter((t) => t.status === "completed").length;
   const current = todos.find((t) => t.status === "in_progress") ?? todos.find((t) => t.status !== "completed");
-  const limit = Math.min(280, window.innerHeight * 0.35, todos.length * 48 + 12);
-  const height = dragHeight ?? (open ? limit : 0);
   if (!todos.length || done === todos.length) return null;
-
-  const finish = (e: PointerEvent<HTMLButtonElement>, cancelled = false) => {
-    const started = drag.current;
-    if (!started || started.pointer !== e.pointerId) return;
-    if (started.moved) {
-      if (!cancelled) setOpen(height > limit / 2);
-      suppressClick.current = true;
-    }
-    drag.current = null;
-    setDragHeight(null);
-  };
+  const now = current?.status === "in_progress" ? current.active_form || current.content : current?.content;
 
   return (
-    <section className={`agent-plan${dragHeight !== null ? " dragging" : ""}`} aria-label="Agent checklist">
-      <button
-        type="button"
-        className="agent-plan-handle"
-        aria-label={`Plan, ${done} of ${todos.length} done${current ? `, now: ${current.status === "in_progress" ? current.active_form || current.content : current.content}` : ""}`}
-        aria-expanded={open}
-        aria-controls={id}
-        title={open ? "Click or drag down to collapse the checklist" : "Click or drag up to show the checklist"}
-        onClick={() => {
-          if (suppressClick.current) { suppressClick.current = false; return; }
-          setOpen((v) => !v);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") { setOpen(false); e.stopPropagation(); }
-        }}
-        onPointerDown={(e) => {
-          if (e.button !== 0 || !e.isPrimary) return;
-          suppressClick.current = false;
-          drag.current = { pointer: e.pointerId, y: e.clientY, height, moved: false };
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          const started = drag.current;
-          if (!started || started.pointer !== e.pointerId) return;
-          const dy = e.clientY - started.y;
-          if (!started.moved && Math.abs(dy) < 5) return;
-          started.moved = true;
-          setDragHeight(Math.max(0, Math.min(limit, started.height - dy)));
-        }}
-        onPointerUp={(e) => finish(e)}
-        onPointerCancel={(e) => finish(e, true)}
-        onLostPointerCapture={(e) => finish(e, true)}
-      >
-        <span className="agent-plan-grabber" aria-hidden="true" />
-        <span className="agent-plan-summary">
-          <span className="agent-plan-count">{done}/{todos.length}</span>
-          <span className="agent-plan-current">{current?.status === "in_progress" ? current.active_form || current.content : current?.content}</span>
-          <span aria-hidden="true">{open ? "⌄" : "⌃"}</span>
-        </span>
-      </button>
-      <div id={id} className="agent-plan-details" style={{ height }} aria-hidden={!open} inert={!open}>
+    <section className={`agent-plan${open ? " open" : ""}`} aria-label="Agent checklist">
+      {/* The steps open above the line, so the line stays where it is, against the composer. */}
+      <div id={id} className="agent-plan-details" aria-hidden={!open} inert={!open}>
         <ol className="agent-plan-steps">
           {todos.map((t, i) => (
             <li key={i} className={`agent-plan-step ${t.status}`} aria-label={`${t.status === "completed" ? "Done" : t.status === "in_progress" ? "Doing" : "To do"}: ${t.content}`}>
-              <span className="agent-plan-mark" aria-hidden="true">{t.status === "completed" ? "✓" : t.status === "in_progress" ? "●" : "○"}</span>
-              <span>{t.status === "in_progress" ? t.active_form || t.content : t.content}</span>
+              <StepMark status={t.status} />
+              <span className="agent-plan-text">{t.status === "in_progress" ? t.active_form || t.content : t.content}</span>
             </li>
           ))}
         </ol>
       </div>
+      <button
+        type="button"
+        className="agent-plan-handle"
+        aria-label={`Plan, ${done} of ${todos.length} done${now ? `, now: ${now}` : ""}`}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && open) { setOpen(false); e.stopPropagation(); }
+        }}
+      >
+        <span className="agent-plan-bar" aria-hidden="true">
+          <span className="agent-plan-fill" style={{ width: `${(done / todos.length) * 100}%` }} />
+        </span>
+        {/* Open, the card lists the step now itself, so the line keeps only the count. */}
+        <span className="agent-plan-current" aria-hidden="true">{open ? "Plan" : now}</span>
+        <span className="agent-plan-count" aria-hidden="true">{done} of {todos.length}</span>
+        <svg className="agent-plan-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M2 6.5 5 3.5 8 6.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
     </section>
   );
+}
+
+function StepMark({ status }: { status: AgentTodo["status"] }) {
+  if (status === "completed")
+    return (
+      <svg className="agent-plan-mark" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+        <path d="M3.5 7.2 6 9.6 10.5 4.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  return <span className="agent-plan-mark ring" aria-hidden="true" />;
 }
