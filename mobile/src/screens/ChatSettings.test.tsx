@@ -39,9 +39,9 @@ const radio = (name: string) => screen.getByRole("menuitem", { name });
 const item = (name: string) => screen.getByRole("menuitem", { name });
 
 describe("the title bar's settings line", () => {
-  it("says what the chat runs on, with the preset's name, as plain text", async () => {
+  it("says nothing more for a Claude chat on the default login: its mode and model are in the sheet", async () => {
     await open();
-    await waitFor(() => expect(screen.getByText("under the title: Ask · Balanced")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("under the title: nothing")).toBeTruthy());
     expect(screen.queryByText(/▾/)).toBeNull();
   });
 
@@ -94,15 +94,15 @@ describe("the settings sheet", () => {
 });
 
 describe("a chat that isn't on Claude", () => {
-  it("says what it runs on first in the title bar's line, and not a Claude preset: the Mac records \"Standard\" for every chat", async () => {
+  it("says only what it runs on in the title bar's line, and not a Claude preset: the Mac records \"Standard\" for every chat", async () => {
     await open({ chatOver: { provider: "Ollama", preset: "default" } });
-    await waitFor(() => expect(screen.getByText("under the title: Ollama · Ask")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("under the title: Ollama")).toBeTruthy());
     expect(screen.queryByText(/Standard/)).toBeNull();
   });
 
-  it("leaves a Claude chat's line as it was", async () => {
+  it("says nothing for a Claude chat on the default login", async () => {
     await open({ chatOver: { provider: null } });
-    await waitFor(() => expect(screen.getByText("under the title: Ask · Balanced")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("under the title: nothing")).toBeTruthy());
   });
 
   it("is not offered Auto, with why, nor the Mac's presets, which are Claude Code's models", async () => {
@@ -121,7 +121,7 @@ describe("switching Ask or Auto", () => {
     await waitFor(() => expect(radio("Auto").props.accessibilityState).toMatchObject({ disabled: false }));
     await fireEvent.press(radio("Auto"));
     await waitFor(() => expect(lastOf("set_permissions")).toEqual({ op: "set_permissions", slot: "a", permissions: "auto" }));
-    await waitFor(() => expect(screen.getByText("under the title: Switching… · Balanced")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("under the title: Switching…")).toBeTruthy());
     // Still up, with Auto chosen while it switches.
     expect(radio("Auto").props.accessibilityState).toMatchObject({ checked: true, disabled: true });
     // The row's value says so, and so does the line under it.
@@ -146,7 +146,7 @@ describe("switching Ask or Auto", () => {
     await waitFor(() => expect(radio("Auto").props.accessibilityState).toMatchObject({ disabled: false }));
     await fireEvent.press(radio("Auto"));
     await waitFor(() => expect(onProblem).toHaveBeenCalledWith("It didn't change. Look at Lantern on your Mac."), { timeout: 3000 });
-    expect(screen.getByText("under the title: Ask · Balanced")).toBeTruthy();
+    expect(screen.getByText("under the title: nothing")).toBeTruthy();
     expect(screen.getByRole("alert")).toHaveTextContent("It didn't change. Look at Lantern on your Mac.");
   });
 
@@ -212,9 +212,9 @@ describe("closing the chat from its settings", () => {
 });
 
 describe("the workflow", () => {
-  it("says Step by step in the title bar's line, and nothing for a plain chat", async () => {
+  it("leaves Step by step to the sheet: the title bar's line doesn't say it", async () => {
     await open({ chatOver: { workflow: "steps" } });
-    await waitFor(() => expect(screen.getByText("under the title: Step by step · Ask · Balanced")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("under the title: nothing")).toBeTruthy());
   });
 
   it("is switched to Step by step in place, with Switching… until the chat says so", async () => {
@@ -222,7 +222,7 @@ describe("the workflow", () => {
     await openSheet();
     await fireEvent.press(radio("Step by step"));
     await waitFor(() => expect(lastOf("set_workflow")).toEqual({ op: "set_workflow", slot: "a", workflow: "steps" }));
-    await waitFor(() => expect(screen.getByText("under the title: Switching… · Ask · Balanced")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("under the title: Switching…")).toBeTruthy());
     await act(async () => controller.sync.apply({ type: "pushed", msg: { type: "chats", chats: [{ ...c, workflow: "steps" }] } }));
   });
 
@@ -413,11 +413,11 @@ describe("the Claude account", () => {
   const accounts = [{ id: "work", name: "Work" }, { id: "home", name: "Home" }];
   const withAccounts = { answers: { controls: { allow_auto: false, presets, accounts } } as Parameters<typeof attachSession>[1], features: ["controls", "close", "workflow", "accounts"] };
 
-  it("says which account a chat runs on first after Claude in the title bar's line, and nothing for the default login", async () => {
+  it("says which account a chat runs on in the title bar's line, and nothing for the default login", async () => {
     await open({ ...withAccounts, chatOver: { account: "work" } });
-    await waitFor(() => expect(screen.getByText("under the title: Work · Ask · Balanced")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("under the title: Work")).toBeTruthy());
     await open({ ...withAccounts, chatOver: { account: null } });
-    await waitFor(() => expect(screen.getAllByText("under the title: Ask · Balanced").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("under the title: nothing").length).toBeGreaterThan(0));
   });
 
   it("is moved in place from its menu, with Switching… until the chat says it is on the account", async () => {

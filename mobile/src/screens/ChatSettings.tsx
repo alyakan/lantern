@@ -21,7 +21,7 @@ import { Sheet, SheetPill } from "../ui/Sheet";
 import { Dots } from "../ui/skeleton";
 import { depth, radius, space, useColors } from "../ui/theme";
 import { projectColorOf } from "../view/home";
-import { accountName, accountsOf, autoNote, MODES, modeLabel, noAutoOn, presetName, whyNotNow, WORKFLOWS, workflowLabel } from "../view/controls";
+import { accountName, accountsOf, autoNote, MODES, noAutoOn, whyNotNow, WORKFLOWS } from "../view/controls";
 import { contextOf, usageOf } from "../view/plan";
 
 /** Why a team's chat has no choice of account: every chat of a team runs on its Lead's. */
@@ -312,18 +312,14 @@ export function ChatSettings({ slot, chat, plan, providerUsage, context, pages, 
     });
   };
   const accountOn = !chat.provider ? accountName(controls, chat.account) : null;
-  const mode = switching?.kind === "mode" ? "Switching…" : modeLabel(chat.permissions);
-  // (A chat on another provider than Claude's runs on its own model: the Mac records a preset for every chat, but it isn't one it runs on.)
-  const preset = switching?.kind === "preset" ? "Switching…" : chat.preset && !chat.provider ? presetName(controls, chat.preset) : null;
-  // Step by step is said; a plain chat is the usual, and isn't.
-  const flow = switching?.kind === "workflow" ? "Switching…" : chat.workflow && chat.workflow !== "chat" ? workflowLabel(chat.workflow) : null;
   const usage = plan ? usageOf(plan) : null;
   const providerPercent = providerUsage?.windows.filter(w => w.resets_at === null || w.resets_at * 1000 > Date.now()).reduce((n, w) => Math.max(n, Math.round(w.used * 100)), 0);
   const low = providerPercent !== undefined && providerPercent >= 80 ? providerPercent >= 100 ? "Limit reached" : `${providerPercent}% used` : usage && usage.tone !== "ok" ? (usage.tone === "stop" ? "Limit reached" : `${usage.percent}% used`) : null;
-  const held = context ? contextOf(context) : null;
-  // What it runs on, said first when that isn't Claude Code ("Ollama · Ask · 12k tokens"); a Claude chat's line is as it always was.
+  // Under the title, only what it runs on: the provider when it isn't Claude Code, else the Claude account ("Personal"), plus
+  // "Switching…" while a change goes through and a warning once the limit is near. The workflow, permissions, model and context
+  // are in the sheet the title opens.
   const provider = chat.provider ?? null;
-  const line = [provider, accountOn, flow, mode, preset, held?.label, low].filter(Boolean).join(" · ");
+  const line = [provider ?? accountOn, switching ? "Switching…" : null, low].filter(Boolean).join(" · ") || null;
 
   return (
     <>
