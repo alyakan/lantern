@@ -154,9 +154,9 @@ function OpenBar({ selected, place, color }: { selected: boolean; place: Place; 
 }
 
 /** A chat's state, just before its title, only when there is something to see: saffron and pulsing when it waits on you, a slow
- * pulse in the working colour while it works, the accent for something unread. A chat that is asleep, stopped or done has no
+ * pulse in the working colour while it works, a dot in the ink for something unread (not saffron: that is for what waits on you). A chat that is asleep, stopped or done has no
  * mark (its grey line already says which, and an asleep row is dimmed), and its title starts where the others' marks do. */
-export function StatusMark({ state, accent }: { state: "needs" | "working" | "unread" | "quiet"; accent: string }) {
+export function StatusMark({ state }: { state: "needs" | "working" | "unread" | "quiet" }) {
   const colors = useColors();
   if (state === "quiet") return null;
   return (
@@ -166,7 +166,7 @@ export function StatusMark({ state, accent }: { state: "needs" | "working" | "un
       ) : state === "working" ? (
         <PulseDot color={colors.working} size={8} ms={2600} />
       ) : (
-        <View testID="unread-dot" style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: accent }} />
+        <View testID="unread-dot" style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: colors.ink }} />
       )}
     </View>
   );
@@ -191,7 +191,7 @@ function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset =
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {/* What state the chat is in, when there is one to see, just before its title. */}
-          <StatusMark state={needs ? "needs" : working ? "working" : row.unread ? "unread" : "quiet"} accent={accent} />
+          <StatusMark state={needs ? "needs" : working ? "working" : row.unread ? "unread" : "quiet"} />
           {row.pinned && <PinIcon />}
           <Txt variant="body" numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: row.unread ? "600" : "400" }}>
             {row.title}
@@ -281,7 +281,7 @@ function StartRow({ start, inset, background, onPress }: { start: ChatStart; col
         <PressScale testID={`start-row-${start.id}`} accessibilityRole="button" accessibilityLabel={`${title}, ${start.projectName}, ${how}`} onPress={onPress} haptic="none" scaleTo={0.975} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: inset, paddingVertical: 12, minHeight: 64, backgroundColor: background }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <StatusMark state={failed ? "quiet" : "working"} accent={colors.working} />
+              <StatusMark state={failed ? "quiet" : "working"} />
               <Txt variant="body" numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
                 {title}
               </Txt>
@@ -356,7 +356,6 @@ function ProjectGroup({ group, open, onToggle, onOpenChat, onAskClose, swipeFor,
   const colors = useColors();
   const name = group.project || "No project";
   const { fg } = projectTint(group.rows[0]?.projectColor ?? null, colors.plainTint);
-  const accent = useAccent();
   return (
     <View testID={`project-card-${name}`} style={[{ gap: 8 }, style]}>
       <PressScale accessibilityRole="button" accessibilityLabel={`${name}, ${group.rows.length === 1 ? "1 chat" : `${group.rows.length} chats`}${group.needsYou ? `, ${group.needsYou} need you` : ""}${group.unread ? `, ${group.unread} unread` : ""}`} accessibilityState={{ expanded: open }} onPress={onToggle} haptic="select" scaleTo={0.985} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28, paddingHorizontal: 16 }}>
@@ -368,7 +367,7 @@ function ProjectGroup({ group, open, onToggle, onOpenChat, onAskClose, swipeFor,
         </Num>
         {group.needsYou > 0 && <PulseDot color={colors.hi} />}
         {/* A folded project keeps what is new in it in view. */}
-        {group.unread > 0 && !open && <View accessibilityElementsHidden testID="unread-card-dot" style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: accent }} />}
+        {group.unread > 0 && !open && <View accessibilityElementsHidden testID="unread-card-dot" style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.ink }} />}
         <View style={{ flex: 1 }} />
         <Chevron open={open} />
       </PressScale>
