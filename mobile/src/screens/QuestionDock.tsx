@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { PanResponder, useWindowDimensions, View } from "react-native";
+import { LayoutAnimation, PanResponder, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Item } from "../sync/reducer";
 import { Chevron } from "../ui/Chevron";
 import { Txt } from "../ui/components";
-import { buzz, FadeSlideIn, PressScale } from "../ui/motion";
+import { buzz, FadeSlideIn, PressScale, skips } from "../ui/motion";
 import { QuestionAsk } from "../ui/QuestionAsk";
 import { useColors } from "../ui/theme";
 import { questionsOf } from "../view/prompts";
@@ -15,6 +15,8 @@ const LIST_SHARE = 0.5;
 const PULL_SMALL = 28;
 /** How long a dock takes to rise into the message box's place: unhurried, as a sheet comes. */
 const DOCK_IN_MS = 380;
+/** Minimizing and opening the dock: its height and corners glide, what comes or goes fades (a spring that doesn't bounce). */
+const FOLD = { duration: 340, update: { type: LayoutAnimation.Types.spring, springDamping: 0.92 }, create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity, duration: 220 }, delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity, duration: 140 } };
 
 /**
  * Claude's question where the chat's message box was, as the Claude app asks: the box comes back once it is answered (or
@@ -58,15 +60,21 @@ export function QuestionDock({ item, onAnswer }: { item: Extract<Item, { kind: "
 export function DockShell({ small, onSmall, testID, asking, spoken = asking, what, minimizeLabel, hint, children }: { small: boolean; onSmall: (small: boolean) => void; testID: string; asking: string; /** `asking` as VoiceOver reads it, when it differs. */ spoken?: string; what: string; minimizeLabel: string; hint: string; children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  // Minimized or opened, it glides there (the chat above grows or gives way with it) instead of jumping; at once with Reduce Motion.
+  const fold = (to: boolean) => {
+    if (!skips()) LayoutAnimation.configureNext(FOLD);
+    onSmall(to);
+  };
   // The grabber pulled down far enough minimizes the panel.
   const pull = useMemo(
     () =>
       PanResponder.create({
         onMoveShouldSetPanResponder: (_e, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
         onPanResponderRelease: (_e, g) => {
-          if (g.dy > PULL_SMALL) onSmall(true);
+          if (g.dy > PULL_SMALL) fold(true);
         },
       }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [onSmall],
   );
   return (
@@ -75,7 +83,7 @@ export function DockShell({ small, onSmall, testID, asking, spoken = asking, wha
         <View style={{ borderRadius: small ? 28 : 36, paddingHorizontal: 16, paddingTop: small ? 0 : 6, paddingBottom: small ? 0 : 16, backgroundColor: colors.card, shadowColor: "#000000", shadowOpacity: 0.8, shadowRadius: 20, shadowOffset: { width: 0, height: -12 } }}>
           {small ? (
             // Minimized: one line saying what is asked, and a tap to answer it.
-            <PressScale accessibilityRole="button" accessibilityLabel={`${spoken}: ${what}`} accessibilityHint={hint} onPress={() => onSmall(false)} haptic="select" scaleTo={0.98} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 56 }}>
+            <PressScale accessibilityRole="button" accessibilityLabel={`${spoken}: ${what}`} accessibilityHint={hint} onPress={() => fold(false)} haptic="select" scaleTo={0.98} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 56 }}>
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.hi }} />
               <View style={{ flex: 1 }}>
                 <Txt variant="small" tone="ink2" style={{ fontSize: 13, lineHeight: 16, fontWeight: "600" }}>
@@ -94,7 +102,7 @@ export function DockShell({ small, onSmall, testID, asking, spoken = asking, wha
           ) : (
             // The grabber: a tap or a pull down minimizes the panel.
             <View {...pull.panHandlers} style={{ alignItems: "center", marginBottom: 6 }}>
-              <PressScale accessibilityRole="button" accessibilityLabel={minimizeLabel} accessibilityHint="It keeps waiting below the chat" onPress={() => onSmall(true)} haptic="light" scaleTo={1} style={{ height: 24, width: 120, alignItems: "center", justifyContent: "center" }}>
+              <PressScale accessibilityRole="button" accessibilityLabel={minimizeLabel} accessibilityHint="It keeps waiting below the chat" onPress={() => fold(true)} haptic="light" scaleTo={1} style={{ height: 24, width: 120, alignItems: "center", justifyContent: "center" }}>
                 <View accessibilityElementsHidden style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: colors.shapeStrong }} />
               </PressScale>
             </View>
