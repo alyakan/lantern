@@ -20,7 +20,7 @@ import { FadeSlideIn } from "../ui/motion";
 import { Dots } from "../ui/skeleton";
 import { tabBarRoom } from "../ui/TabBar";
 import { TOP_BAR_GAP, TOP_BAR_HEIGHT } from "../ui/TopBar";
-import { radius, space, useColors } from "../ui/theme";
+import { depth, radius, space, useColors } from "../ui/theme";
 import { currentUsageWindows, readingOf, tightestOf, USAGE_PROVIDERS } from "../view/providerUsage";
 import { change, percent, tokens, wait } from "../view/insights";
 
@@ -65,7 +65,7 @@ function Rings({ list }: { list: { label: string; used: number }[] }) {
   const size = 130;
   const stroke = 13;
   return (
-    <View accessible accessibilityLabel={`Usage limits: ${list.map((r) => `${r.label} ${Math.round(r.used * 100)} percent`).join(", ")}`} style={{ backgroundColor: colors.card, borderRadius: radius.card, padding: 16, flexDirection: "row", alignItems: "center", gap: 20 }}>
+    <View accessible accessibilityLabel={`Usage limits: ${list.map((r) => `${r.label} ${Math.round(r.used * 100)} percent`).join(", ")}`} style={[{ backgroundColor: colors.card, borderRadius: radius.card, padding: 16, flexDirection: "row", alignItems: "center", gap: 20 }, depth(colors.isDark)]}>
       <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
         {list.map((r, i) => {
           const rad = 52 - i * 15;
@@ -263,7 +263,7 @@ export function InsightsScreen({ top, visible = true, toTop }: { top?: ReactNode
                 {i.done.busiest && <BoardTile testID="insights-busiest" label="Busiest" value={i.done.busiest.name} word under={`${i.done.busiest.n} ${i.done.busiest.n === 1 ? "chat" : "chats"}`} />}
               </View>
             )}
-            <View style={{ backgroundColor: colors.card, borderRadius: radius.card, padding: 16, gap: 12 }}>
+            <View style={[{ backgroundColor: colors.card, borderRadius: radius.card, padding: 16, gap: 12 }, depth(colors.isDark)]}>
               <View style={{ gap: 2 }}>
                 <Eyebrow>Usage</Eyebrow>
                 <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>

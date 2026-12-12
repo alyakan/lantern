@@ -1,7 +1,7 @@
 import { View } from "react-native";
 import { Button, Eyebrow, Num, Txt } from "../ui/components";
 import { FadeSlideIn } from "../ui/motion";
-import { radius, space, useColors } from "../ui/theme";
+import { depth, radius, space, useColors } from "../ui/theme";
 import { needsSummary, type Card } from "../view/home";
 
 /**
@@ -28,7 +28,7 @@ export function NeedsCard({ list, gutter, onReview }: { list: Card[]; gutter: nu
   const chats = new Set(list.map((c) => c.waiting.slot)).size;
   const words = chats === 1 ? "chat waiting" : "chats waiting";
   return (
-    <FadeSlideIn from={10} style={{ marginHorizontal: gutter, backgroundColor: colors.card, borderRadius: radius.card, padding: space.lg, gap: 14 }}>
+    <FadeSlideIn from={10} style={[{ marginHorizontal: gutter, backgroundColor: colors.card, borderRadius: radius.card, padding: space.lg, gap: 14 }, depth(colors.isDark)]}>
       <View testID="needs-card" style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 12 }}>
         <View style={{ gap: 4, flexShrink: 1 }}>
           <Eyebrow color={colors.hi}>Needs you</Eyebrow>

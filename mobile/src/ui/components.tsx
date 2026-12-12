@@ -5,7 +5,7 @@ import { Chevron } from "./Chevron";
 import { Glass } from "./Glass";
 import { PressScale, skips } from "./motion";
 import { projectTint } from "../view/home";
-import { MIN_TARGET, radius, shadow, space, type as scale, useBody, useColors, type Variant } from "./theme";
+import { depth, MIN_TARGET, radius, shadow, space, type as scale, useBody, useColors, type Variant } from "./theme";
 
 /** Text in the type scale. Ink by default; `tone` picks another of the palette's. "white" is always white (on night, go and stop); "on-ink" is what is written on an ink fill. */
 /**
@@ -235,13 +235,16 @@ export function GroupCard({ title, count, countColor, children, inset = 68, styl
           )}
         </View>
       )}
-      <View style={{ backgroundColor: colors.card, borderRadius: radius.card, overflow: "hidden" }}>
-        {items.map((c, i) => (
-          <Fragment key={isValidElement(c) && c.key !== null ? c.key : i}>
-            {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: inset }} />}
-            {c}
-          </Fragment>
-        ))}
+      {/* Lifted off the page (the shadow on a wrapper: the card itself clips its rows to its corners). */}
+      <View style={[{ backgroundColor: colors.card, borderRadius: radius.card }, depth(colors.isDark)]}>
+        <View style={{ borderRadius: radius.card, overflow: "hidden" }}>
+          {items.map((c, i) => (
+            <Fragment key={isValidElement(c) && c.key !== null ? c.key : i}>
+              {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.rule, marginLeft: inset }} />}
+              {c}
+            </Fragment>
+          ))}
+        </View>
       </View>
     </View>
   );

@@ -8,7 +8,7 @@
  * Rosé Pine or Catppuccin Latte, in the same fields. Components read theirs with `useColors()`.
  */
 import { useSyncExternalStore } from "react";
-import { Appearance, Platform, useColorScheme, useWindowDimensions, type TextStyle } from "react-native";
+import { Appearance, Platform, StyleSheet, useColorScheme, useWindowDimensions, type TextStyle, type ViewStyle } from "react-native";
 import { layoutFor } from "../view/layout";
 
 export interface Palette {
@@ -341,6 +341,16 @@ export const shadow = {
     default: { elevation: 8 },
   }) as object,
 };
+
+/**
+ * Depth for a card or tile on its page: a soft shadow under it and, in the dark (where a shadow is hardly seen against black), a
+ * faint light edge round it. A view that clips (overflow: hidden) drops its shadow on iOS, so a clipping card puts this on a wrapper.
+ */
+export function depth(isDark: boolean): ViewStyle {
+  return isDark
+    ? { shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 4, borderWidth: StyleSheet.hairlineWidth, borderColor: "#ffffff1f" }
+    : { shadowColor: "#1a1712", shadowOpacity: 0.08, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 3 };
+}
 
 /** The smallest a touch target is: Apple's 44 points. */
 export const MIN_TARGET = 44;

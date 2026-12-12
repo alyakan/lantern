@@ -10,7 +10,7 @@ import { PressScale } from "../ui/motion";
 import { MenuRow, SettingsSection } from "../ui/Settings";
 import { ProviderMark } from "../ui/ProviderMark";
 import { Sheet } from "../ui/Sheet";
-import { radius, space, useColors } from "../ui/theme";
+import { depth, radius, space, useColors } from "../ui/theme";
 import { windowOf } from "../view/plan";
 import { accountUsage, claudeUsage, currentUsageWindows, tightestOf } from "../view/providerUsage";
 
@@ -115,7 +115,7 @@ export function RunItOnSheet({ providers, accounts, plan, usage, tile, onTile, m
                 const when = view ? (tight && view.short ? view.short.charAt(0).toLowerCase() + view.short.slice(1).replace(/^(ut (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun|today|tomorrow)) \d\d:\d\d$/, "$1") : view.title === "Weekly limit" ? "week" : view.title.toLowerCase()) : null;
                 const label = [t.name, t.sub, view ? `${view.percent} percent of its ${view.title.toLowerCase()} used` : null].filter(Boolean).join(", ");
                 return (
-                  <PressScale key={`${t.provider ?? "own"}:${t.account ?? ""}`} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected: on, checked: on }} onPress={() => onTile({ provider: t.provider, account: t.account })} haptic="select" scaleTo={0.97} style={{ width: "48.5%", minHeight: 58, paddingVertical: 10, paddingLeft: 10, paddingRight: 10, flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 16, borderWidth: 1.5, borderColor: on ? colors.hi : "transparent", backgroundColor: on ? (colors.isDark ? "#f2b7051f" : colors.hiSoft) : colors.isDark ? colors.raised : colors.paper }}>
+                  <PressScale key={`${t.provider ?? "own"}:${t.account ?? ""}`} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected: on, checked: on }} onPress={() => onTile({ provider: t.provider, account: t.account })} haptic="select" scaleTo={0.97} style={[{ width: "48.5%", minHeight: 58, paddingVertical: 10, paddingLeft: 10, paddingRight: 10, flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 16, backgroundColor: on && !colors.isDark ? colors.hiSoft : colors.isDark ? colors.raised : colors.paper }, depth(colors.isDark), { borderWidth: 1.5, borderColor: on ? colors.hi : colors.isDark ? "#ffffff1a" : "transparent" }]}>
                     <ProviderMark id={t.mark} name={t.title} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Txt variant="body" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 15, lineHeight: 19, fontWeight: "600" }}>

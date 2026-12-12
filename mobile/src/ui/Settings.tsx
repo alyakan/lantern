@@ -6,7 +6,7 @@ import type { SFSymbol } from "sf-symbols-typescript";
 import { Txt } from "./components";
 import { PressScale } from "./motion";
 import { Dots } from "./skeleton";
-import { radius, useColors } from "./theme";
+import { depth, radius, useColors } from "./theme";
 import { SheetBar } from "./Sheet";
 
 /**
@@ -59,13 +59,16 @@ export function SettingsSection({ label, footer, plain = false, children }: { la
         </Txt>
       )}
       {/* Saffron & Ink (and the other dark looks): a raised group on the sheet, no edge; a light look keeps its card's edge. */}
-      <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, overflow: "hidden" }}>
-        {rows.map((row, i) => (
-          <Fragment key={i}>
-            {i > 0 && <View style={{ height: colors.isDark ? StyleSheet.hairlineWidth : 1, marginLeft: plain ? PLAIN_PAD : PAD + TILE + 11, backgroundColor: colors.isDark ? (plain ? colors.rule : colors.shapeStrong) : colors.rule }} />}
-            {row}
-          </Fragment>
-        ))}
+      {/* Lifted off the sheet (the shadow on a wrapper: the group itself clips its rows to its corners). */}
+      <View style={[{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18 }, depth(colors.isDark), colors.isDark ? null : { borderWidth: 1, borderColor: colors.rule }]}>
+        <View style={{ borderRadius: 18, overflow: "hidden" }}>
+          {rows.map((row, i) => (
+            <Fragment key={i}>
+              {i > 0 && <View style={{ height: colors.isDark ? StyleSheet.hairlineWidth : 1, marginLeft: plain ? PLAIN_PAD : PAD + TILE + 11, backgroundColor: colors.isDark ? (plain ? colors.rule : colors.shapeStrong) : colors.rule }} />}
+              {row}
+            </Fragment>
+          ))}
+        </View>
       </View>
       {!!footer && (
         <Txt variant="tiny" tone="ink3" style={{ marginHorizontal: 6 }}>

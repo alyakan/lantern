@@ -16,7 +16,7 @@ import { Sheet, SheetPill } from "../ui/Sheet";
 import { Dots } from "../ui/skeleton";
 import { Magnifier, RoundButton, SearchContents, SidebarIcon, type BarSearch } from "./SearchBar";
 import { TOP_BAR_GAP } from "../ui/TopBar";
-import { fonts, isSaffron, MIN_TARGET, radius, space, useColors, type Palette } from "../ui/theme";
+import { depth, fonts, isSaffron, MIN_TARGET, radius, space, useColors, type Palette } from "../ui/theme";
 import { askOf, BUCKETS, bucketOf, entryCount, stackLead, featureFor, groupItems, lineUnder, linksOf, metaUnder, nextSteps, openBucket, pathOf, projectColors, stackSections, standing, toneOf, TONE_WORD, workGroups, type Bucket, type Tone, type WorkEntry, type WorkGroup } from "../view/work";
 
 export interface WorkProps {
@@ -973,7 +973,9 @@ export function WorkScreen({ beside, wide = false, onOpenChat, tabbed = false, o
                   <SheetPill label="Close" onPress={close} />
                 </View>
               </View>
-              <View style={{ backgroundColor: colors.card, borderRadius: radius.card, borderWidth: 1, borderColor: colors.rule, overflow: "hidden" }}>{next.map(nextRow)}</View>
+              <View style={[{ backgroundColor: colors.card, borderRadius: radius.card }, depth(colors.isDark), colors.isDark ? null : { borderWidth: 1, borderColor: colors.rule }]}>
+                <View style={{ borderRadius: radius.card, overflow: "hidden" }}>{next.map(nextRow)}</View>
+              </View>
             </ScrollView>
           )}
         </Sheet>

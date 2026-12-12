@@ -17,7 +17,7 @@ import { buzz, easeLayout, FadeSlideIn, PressScale } from "../ui/motion";
 import { Sheet, SheetBar } from "../ui/Sheet";
 import { SettingsSection, Tile } from "../ui/Settings";
 import { Dots } from "../ui/skeleton";
-import { fonts, MIN_TARGET, radius, space, useBody, useColors } from "../ui/theme";
+import { depth, fonts, MIN_TARGET, radius, space, useBody, useColors } from "../ui/theme";
 import { useAccent } from "../ui/accent";
 
 /** One thing a sheet offers: a row with a quiet symbol and its name; what it does is said to a screen reader. */
@@ -386,7 +386,7 @@ function Meter({ label, name, note, value, percent, tone }: { label: string; nam
 /** The card the meters sit in, as the Usage sheet's. */
 export function MeterCard({ children }: { children: ReactNode }) {
   const colors = useColors();
-  return <View style={{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, borderWidth: colors.isDark ? 0 : 1, borderColor: colors.rule, paddingVertical: 12, paddingHorizontal: 14, gap: 12 }}>{children}</View>;
+  return <View style={[{ backgroundColor: colors.isDark ? colors.raised : colors.card, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14, gap: 12 }, depth(colors.isDark), colors.isDark ? null : { borderWidth: 1, borderColor: colors.rule }]}>{children}</View>;
 }
 
 /** A note under its meter starts as a sentence ("Resets in 2 h"). */

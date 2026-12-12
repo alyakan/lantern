@@ -11,7 +11,7 @@ import { Button, Eyebrow, Num, Txt } from "../ui/components";
 import { PressScale } from "../ui/motion";
 import { SheetPill } from "../ui/Sheet";
 import { DiffSkeleton } from "../ui/skeleton";
-import { radius, space, useColors } from "../ui/theme";
+import { depth, radius, space, useColors } from "../ui/theme";
 import { agoShort, keepPulls, keptPulls } from "../view/pullsKept";
 import { pullNumber, stackPlace, thisChatsPull, withoutRow } from "../view/pullsMine";
 import { FloatIcon } from "./ChangesPane";
@@ -239,7 +239,7 @@ export function PullsPane({ slot, onHide, hideLabel = "Hide", inSheet = false, t
   const hero = mine && (
     <View key="mine" style={{ gap: 8 }}>
       <Eyebrow color={colors.hi}>This chat's branch</Eyebrow>
-      <PressScale accessibilityRole="button" accessibilityLabel={`This chat's pull request: ${mine.row.title}, ${mine.row.word}`} accessibilityHint={mine.row.url ? "Opens it on GitHub" : undefined} onPress={() => openGitHub(mine.row.url)} haptic="select" scaleTo={0.99} style={{ backgroundColor: colors.isDark ? colors.raised : colors.paper, borderRadius: 18, padding: 14, gap: 10 }}>
+      <PressScale accessibilityRole="button" accessibilityLabel={`This chat's pull request: ${mine.row.title}, ${mine.row.word}`} accessibilityHint={mine.row.url ? "Opens it on GitHub" : undefined} onPress={() => openGitHub(mine.row.url)} haptic="select" scaleTo={0.99} style={[{ backgroundColor: colors.isDark ? colors.raised : colors.paper, borderRadius: 18, padding: 14, gap: 10 }, depth(colors.isDark)]}>
         <View>
           <Txt variant="body" numberOfLines={3} style={{ fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
             {mine.row.title}
