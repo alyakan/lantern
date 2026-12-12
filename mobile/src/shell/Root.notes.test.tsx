@@ -168,7 +168,7 @@ describe("what's new, from the Mac sheet", () => {
     await open();
     expect(heading()).toBeNull();
     await press("Chats. Aly's MacBook Pro, connected");
-    await press("What's new");
+    await press(/^What's new/);
     expect(heading()).toBeTruthy();
     expect(screen.getByText("The chat list holds still while chats work.")).toBeTruthy();
     // The Mac sheet is gone: the notes took its place.

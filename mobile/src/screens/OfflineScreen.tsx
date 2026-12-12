@@ -348,7 +348,7 @@ const LAYOUTS: { value: QuestionLayout; label: string; hint: string }[] = [
 function QuestionsRow({ onPress }: { onPress: () => void }) {
   const layout = useQuestionLayout();
   const chosen = LAYOUTS.find((o) => o.value === layout) ?? LAYOUTS[0];
-  return <SettingsRow title="Questions" value={chosen.label} chevron={false} onPress={onPress} accessibilityHint="Picks how Claude's answers to choose from are drawn." />;
+  return <SettingsRow title="Questions" value={chosen.label} onPress={onPress} accessibilityHint="Picks how Claude's answers to choose from are drawn." />;
 }
 
 /** What the Work tab's number counts, on this phone. */
@@ -368,7 +368,7 @@ function VoiceRow({ onPress }: { onPress: () => void }) {
       live = false;
     };
   }, []);
-  return <SettingsRow title="Voice typing" value={engine === null ? null : engine === "server" ? "Apple's service" : "On the phone"} chevron={false} onPress={onPress} accessibilityHint="Picks what turns your words into text in the message box." />;
+  return <SettingsRow title="Voice typing" value={engine === null ? null : engine === "server" ? "Apple's service" : "On the phone"} onPress={onPress} accessibilityHint="Picks what turns your words into text in the message box." />;
 }
 
 /** A word on a pill under the Mac's name (Connected, how, which Lantern), as the Settings board has them. */
@@ -418,25 +418,10 @@ function TileMark({ kind }: { kind: "todos" | "storage" | "pair" }) {
 /** Bytes as the boards say them: "24 GB". */
 const gb = (bytes: number) => `${bytes >= 10e9 ? Math.round(bytes / 1e9) : (bytes / 1e9).toFixed(1)} GB`;
 
-/** One of the two tiles at the foot (What's new, Support): a word in bold, a line under it. */
-function FootTile({ title, line, lineColor, label, onPress }: { title: string; line: string; lineColor?: string; label: string; onPress: () => void }) {
-  const colors = useColors();
-  return (
-    <PressScale accessibilityRole="button" accessibilityLabel={label} onPress={onPress} haptic="select" scaleTo={0.97} style={[{ flex: 1, height: 64, padding: 12, justifyContent: "space-between", borderRadius: 20, backgroundColor: colors.isDark ? colors.raised : colors.paper }, depth(colors.isDark)]}>
-      <Txt variant="body" style={{ fontSize: 15, lineHeight: 20, fontWeight: "600" }}>
-        {title}
-      </Txt>
-      <Txt variant="small" style={{ fontSize: 13, lineHeight: 16, color: lineColor ?? colors.ink2 }}>
-        {line}
-      </Txt>
-    </PressScale>
-  );
-}
-
 /**
  * The Mac, as a sheet, which is the app's settings, as the Settings board draws it: the Mac's name with a green dot and Close, how it
  * is connected; "On your Mac" as tiles (to-dos, its free room, pairing another device); this phone's own settings; What's new and
- * Support as two tiles; and Unpair, in coral, at the foot.
+ * Support as rows of their own; and Unpair, in coral, at the foot.
  */
 export function MacSheet({ state, onClose, onUnpair, onVoice, onQuestions, onSupport, onPairDevice, onStorage, onTodos, onWhatsNew }: { state: ConnectionState; onClose: () => void; onUnpair: () => void; /** Kept for callers that pass it: usage opens from Chats now. */ onUsage?: () => void; /** Opens this phone's voice typing settings. */ onVoice?: () => void; /** Opens how questions' answers are drawn. */ onQuestions?: () => void; /** Opens the optional tips. */ onSupport?: () => void; /** Shows a pairing code for another device (Face ID first). Offered only to a Mac that lists "pair". */ onPairDevice?: () => void; /** Opens the Mac's storage (its disk, and what is safe to clear). Offered only to a Mac that lists "storage". */ onStorage?: () => void; /** Opens your to-do lists (kept on the Mac). Offered only to a Mac that lists "todos". */ onTodos?: () => void; /** Opens what changed in this build; given only when there is something to say. */ onWhatsNew?: () => void }) {
   const colors = useColors();
@@ -518,10 +503,10 @@ export function MacSheet({ state, onClose, onUnpair, onVoice, onQuestions, onSup
                 {canWork && <WorkBadgeRow />}
               </SettingsSection>
               {(onWhatsNew || onSupport) && (
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  {onWhatsNew && <FootTile title="What's new" line={releaseNotes.build > 0 ? `Build ${releaseNotes.build}` : "This build"} label="What's new" onPress={then(onWhatsNew)} />}
-                  {onSupport && <FootTile title="Support" line={regular ? "🔥 Ember" : "Tips, if you like it"} lineColor={regular ? colors.hi : undefined} label="Support development" onPress={then(onSupport)} />}
-                </View>
+                <SettingsSection label="Lantern" plain>
+                  {onWhatsNew && <SettingsRow title="What's new" value={releaseNotes.build > 0 ? `Build ${releaseNotes.build}` : null} onPress={then(onWhatsNew)} />}
+                  {onSupport && <SettingsRow title="Support development" value={regular ? "🔥 Ember" : null} onPress={then(onSupport)} accessibilityHint="Opens the optional tips" />}
+                </SettingsSection>
               )}
               <PressScale accessibilityRole="button" accessibilityLabel="Unpair this phone" accessibilityHint="Forgets this Mac on this phone. To stop it for good, also remove this phone in Lantern's Settings, under Remote control." onPress={() => askUnpair(then(onUnpair))} haptic="select" scaleTo={0.97} style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: 12, marginTop: "auto" }}>
                 <Txt variant="body" style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: colors.stop }}>
