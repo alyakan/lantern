@@ -324,7 +324,7 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
         <Text selectable numberOfLines={1} style={{ flex: 1, fontFamily: fonts.mono, fontSize: 14, color: l.code }}>
           {text.trim().replace(/^\$\s*/, "")}
         </Text>
-        <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy command"} onPress={copy} haptic="light" scaleTo={0.92} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 34, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: copied ? (dark ? "#0f3a1a" : `${colors.go}26`) : colors.raised }}>
+        <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy command"} onPress={copy} haptic="light" scaleTo={0.92} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 34, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: copied ? (dark ? "#0f3a1a" : `${colors.go}26`) : "transparent" }}>
           {copied ? <Tick color={colors.go} /> : <CopyMark color={colors.ink} />}
           <Txt variant="small" style={{ fontWeight: "600", color: copied ? colors.go : colors.ink }}>
             {copied ? "Copied" : "Copy"}
@@ -384,11 +384,11 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
           {title ? (start !== undefined && end !== undefined ? `${fileName(title)} · ${start}–${end}` : folds ? fileName(title) : `${fileName(title)} · ${total === 1 ? "1 line" : `${total} lines`}`) : total === 1 ? "1 line" : `${total} lines`}
         </Txt>
         {folds && tone === "ink" && (
-          <PressScale accessibilityRole="button" accessibilityLabel="Open the code in full" onPress={() => setFull(true)} hitSlop={6} haptic="select" scaleTo={0.9} style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: dark ? colors.raised : "transparent" }}>
-            <Expand color={dark ? colors.ink : colors.ink3} />
+          <PressScale accessibilityRole="button" accessibilityLabel="Open the code in full" onPress={() => setFull(true)} hitSlop={6} haptic="select" scaleTo={0.9} style={{ width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" }}>
+            <Expand color={colors.ink3} />
           </PressScale>
         )}
-        <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy code"} onPress={copy} hitSlop={6} haptic="light" scaleTo={0.9} style={{ minWidth: 32, height: 32, paddingHorizontal: copied ? 10 : 0, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: dark ? colors.raised : "transparent" }}>
+        <PressScale accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy code"} onPress={copy} hitSlop={6} haptic="light" scaleTo={0.9} style={{ minWidth: 32, height: 32, paddingHorizontal: copied ? 10 : 0, borderRadius: 16, alignItems: "center", justifyContent: "center" }}>
           {copied ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <Tick color={colors.go} />
@@ -397,7 +397,7 @@ function CodeBlock({ lang, text, tone, mark, title, start, end, onCard = false, 
               </Txt>
             </View>
           ) : (
-            <CopyMark color={dark ? colors.ink : colors.ink3} />
+            <CopyMark color={colors.ink3} />
           )}
         </PressScale>
       </View>

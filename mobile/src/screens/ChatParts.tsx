@@ -154,9 +154,9 @@ export const SummaryRow = memo(function SummaryRow({ row, onFiles, onActions, ma
           {open && parts.more > 0 && <FadeSlideIn>{words(parts.rest)}</FadeSlideIn>}
         </Pressable>
         {(parts.pr !== null || parts.more > 0) && (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 20, rowGap: 4, alignItems: "center" }}>
             {parts.pr !== null && (
-              <PressScale accessibilityRole="button" accessibilityLabel={`Pull request #${parts.pr}`} accessibilityHint={onPull ? "Opens the chat's pull requests" : undefined} disabled={!onPull} onPress={onPull} hitSlop={6} haptic="select" scaleTo={0.96} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.card }}>
+              <PressScale accessibilityRole="button" accessibilityLabel={`Pull request #${parts.pr}`} accessibilityHint={onPull ? "Opens the chat's pull requests" : undefined} disabled={!onPull} onPress={onPull} hitSlop={6} haptic="select" scaleTo={0.96} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32 }}>
                 <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.go }} />
                 <Num size={15} style={{ fontWeight: "700" }}>
                   #{parts.pr}
@@ -167,7 +167,7 @@ export const SummaryRow = memo(function SummaryRow({ row, onFiles, onActions, ma
               </PressScale>
             )}
             {parts.more > 0 && !mark && (
-              <PressScale accessibilityRole="button" accessibilityLabel={full ? "Show fewer sections" : `${parts.more} more ${parts.more === 1 ? "section" : "sections"}`} accessibilityState={{ expanded: full }} onPress={() => setFull(!full)} hitSlop={6} haptic="select" scaleTo={0.96} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.card }}>
+              <PressScale accessibilityRole="button" accessibilityLabel={full ? "Show fewer sections" : `${parts.more} more ${parts.more === 1 ? "section" : "sections"}`} accessibilityState={{ expanded: full }} onPress={() => setFull(!full)} hitSlop={6} haptic="select" scaleTo={0.96} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 }}>
                 {!full && (
                   <Num size={15} style={{ fontWeight: "700" }}>
                     {parts.more}
@@ -314,9 +314,9 @@ const ActivityLine = memo(function ActivityLine({ chips, notes = NO_NOTES, files
   const marked = !!mark && notes.some((n) => markRanges(n, mark).length > 0);
   return (
     <View style={{ paddingHorizontal: inset, paddingTop: 12 }}>
-      {/* The turn's steps as one pill, as Saffron & Ink draws them: its mark (still going, failed or done), what it did in a few
+      {/* The turn's steps as one plain line, as the Mac draws them: its mark (still going, failed or done), what it did in a few
           words, and a chevron to everything in order. */}
-      <PressScale accessibilityRole="button" accessibilityLabel={`${line.text}. Open what happened`} onPress={onActivity} haptic="select" scaleTo={0.97} style={{ alignSelf: "flex-start", maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 8, minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.card, marginVertical: 4 }}>
+      <PressScale accessibilityRole="button" accessibilityLabel={`${line.text}. Open what happened`} onPress={onActivity} haptic="select" scaleTo={0.97} style={{ alignSelf: "flex-start", maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 8, minHeight: 36, marginVertical: 4 }}>
         {line.running ? (
           <View testID="activity-busy">
             <Dots color={colors.working} />

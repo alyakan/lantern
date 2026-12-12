@@ -867,14 +867,15 @@ export function ChatScreen({ slot, onBack, onReview, lead = "back", onSidebar, l
                 </Txt>
                 {(() => {
                   const tasks = asleep ? [] : view.background;
-                  // Done in green once it has finished, as the board says it (a chat that waits for you says so in Needs you).
+                  // Done once it has finished (a chat that waits for you says so in Needs you).
                   const finished = chat?.status === "idle" && view.items.some((it) => it.kind === "turn");
                   // Something waits on you (an approval, a question): "needs you" in saffron, as the Question board has it.
                   const needs = !asleep && view.items.some((it) => it.kind === "prompt" && it.state === "open");
                   const state = asleep ? "asleep" : needs ? "needs you" : working ? "working" : finished ? "done" : null;
                   const words = [chat?.project || null, state, line].filter(Boolean).join(" · ");
                   if (!words && !tasks.length) return null;
-                  const tint = needs ? colors.hi : working ? colors.working : asleep ? colors.ink3 : finished ? colors.go : colors.ink2;
+                  // Grey, as the Mac's title bar says it; only a chat that needs you is coloured.
+                  const tint = needs ? colors.hi : asleep ? colors.ink3 : colors.ink2;
                   const said = [chat?.project || null, needs ? "needs you" : working ? "working" : finished ? "done" : null, tasks.length ? `${tasks.length} running in the background: ${tasks.join(", ")}` : null, asleep ? "asleep" : null, line].filter(Boolean).join(", ");
                   return (
                     <View accessible accessibilityLabel={said} style={{ flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" }}>
