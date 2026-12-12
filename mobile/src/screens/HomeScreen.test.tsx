@@ -124,10 +124,10 @@ describe("Home", () => {
     expect(h.onNewChat).toHaveBeenCalledWith();
   });
 
-  it("leads with how many things wait on you as a number, what they are and where, and Review opens the oldest", async () => {
+  it("leads with one row of how many chats wait on you, what they are and where, and Review opens the oldest", async () => {
     const h = handlers();
     await renderWith(<HomeScreen {...h} />, { chats: [chat()], waiting: [waiting({ request_id: "late", at: 9, input: { command: "npm publish" } }), waiting({ request_id: "early", at: 2 })] });
-    expect(screen.getByText("Needs you")).toBeTruthy();
+    expect(screen.getByText("1 chat needs you")).toBeTruthy();
     expect(screen.getByLabelText("1 chat waiting on you")).toBeTruthy();
     expect(screen.getByText("2 approvals in lantern")).toBeTruthy();
     // The detail of each is behind Review, not on the card.
@@ -500,10 +500,10 @@ describe("what is unread", () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [read, fresh] });
     const news = await screen.findByRole("button", { name: "Has news, Claude, lantern, unread" });
     expect(within(news).getByTestId("unread-dot", HIDDEN)).toBeTruthy();
-    expect(StyleSheet.flatten(within(news).getByText("Has news").props.style).fontWeight).toBe("700");
+    expect(StyleSheet.flatten(within(news).getByText("Has news").props.style).fontWeight).toBe("600");
     const plain = screen.getByRole("button", { name: "Seen already, Claude, lantern" });
     expect(within(plain).queryByTestId("unread-dot", HIDDEN)).toBeNull();
-    expect(StyleSheet.flatten(within(plain).getByText("Seen already").props.style).fontWeight).toBe("600");
+    expect(StyleSheet.flatten(within(plain).getByText("Seen already").props.style).fontWeight).toBe("400");
   });
 
   it("calls nothing unread the first time, when it has no idea what was shown", async () => {

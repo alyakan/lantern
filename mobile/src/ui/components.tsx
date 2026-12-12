@@ -217,8 +217,9 @@ export function GlassPill({ children, onPress, onLongPress, label, hint, round =
 }
 
 /**
- * A section of a page as Saffron & Ink draws one: its title (a title 2, with a count in the section's colour), then its rows on
- * one card, a hairline between each, held in past the rows' tiles (`inset`).
+ * A section of a page: its title as a small grey label over the card (as the Mac's sidebar and iOS's grouped lists name theirs),
+ * with a count beside it (grey, or the section's colour when it says something), then its rows on one card, a hairline between
+ * each, held in past the rows' tiles (`inset`).
  */
 export function GroupCard({ title, count, countColor, children, inset = 68, style, testID }: { title?: string; count?: number; countColor?: string; children: ReactNode; inset?: number; style?: StyleProp<ViewStyle>; testID?: string }) {
   const colors = useColors();
@@ -226,13 +227,9 @@ export function GroupCard({ title, count, countColor, children, inset = 68, styl
   return (
     <View testID={testID} style={[{ gap: 8 }, style]}>
       {!!title && (
-        <View accessibilityRole="header" style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-          <Txt variant="heading">{title}</Txt>
-          {count !== undefined && (
-            <Num size={22} color={countColor ?? colors.ink2}>
-              {count}
-            </Num>
-          )}
+        <View accessibilityRole="header" style={{ flexDirection: "row", alignItems: "baseline", gap: 6, paddingHorizontal: 16 }}>
+          <Eyebrow>{title}</Eyebrow>
+          {count !== undefined && <Eyebrow color={countColor ?? colors.ink3}>{count}</Eyebrow>}
         </View>
       )}
       {/* Lifted off the page (the shadow on a wrapper: the card itself clips its rows to its corners). */}

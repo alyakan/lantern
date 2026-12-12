@@ -22,7 +22,7 @@ import { SwipeRow } from "../ui/SwipeRow";
 import { radius, shadow, space, useColors } from "../ui/theme";
 import { gutterFor } from "../view/layout";
 import { useLayout } from "../shell/useLayout";
-import { cards, doneWhen, groups, matches, projectTint, rows, sections, short, teamSummary, type Grouping, type Group, type Row, type SectionKey } from "../view/home";
+import { cards, doneWhen, groups, matches, projectTint, rows, sections, short, teamSummary, type Grouping, type Group, type Row } from "../view/home";
 import type { Draft } from "./NewChatSheet";
 import type { ChatStart } from "../sync/reducer";
 import { HomeSearch } from "./HomeSearch";
@@ -193,7 +193,7 @@ function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset =
           {/* What state the chat is in, when there is one to see, just before its title. */}
           <StatusMark state={needs ? "needs" : working ? "working" : row.unread ? "unread" : "quiet"} accent={accent} />
           {row.pinned && <PinIcon />}
-          <Txt variant="body" numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: row.unread ? "700" : "600" }}>
+          <Txt variant="body" numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: row.unread ? "600" : "400" }}>
             {row.title}
           </Txt>
         </View>
@@ -204,9 +204,9 @@ function ChatRow({ row, index, onPress, onLongPress, showProject = true, inset =
         )}
       </View>
       {working ? (
-        // How long it has been at it, in cyan ("4m"); until that is known, the working dots.
+        // How long it has been at it, in grey ("4m"); until that is known, the working dots.
         <View accessibilityLabel={row.elapsed ? `Working, ${row.elapsed}` : "Working"} accessible>
-          {row.elapsed ? <Num size={17} color={colors.working}>{short(row.elapsed)}</Num> : <Dots size={3} color={colors.working} />}
+          {row.elapsed ? <Num size={15} color={colors.ink2}>{short(row.elapsed)}</Num> : <Dots size={3} color={colors.ink3} />}
         </View>
       ) : null}
     </PressScale>
@@ -348,9 +348,9 @@ function SectionHead({ title, onBack }: { title: string; onBack: () => void }) {
 }
 
 /**
- * One project and its chats, drawn as the board draws a section ("Working 3"): the project's name as the title, with how many
- * chats it has in the project's colour (a saffron dot when one waits on you), which folds the chats away when pressed, and the
- * chats under it on one card, a hairline between each.
+ * One project and its chats, as the Mac's sidebar has it: the project's name (body size, semibold), with how many chats it has in
+ * the project's colour (a saffron dot when one waits on you), which folds the chats away when pressed, and the chats under it on
+ * one card, a hairline between each.
  */
 function ProjectGroup({ group, open, onToggle, onOpenChat, onAskClose, swipeFor, selectedSlot, placeOf, teamOpen, onToggleTeam, style }: { group: Group; open: boolean; onToggle: () => void; onOpenChat: HomeProps["onOpenChat"]; onAskClose?: (r: Row) => void; swipeFor: (r: Row) => RowSwipe; selectedSlot?: string | null; placeOf: (slot: string) => Place; teamOpen: (slot: string) => boolean; onToggleTeam: (slot: string) => void; style?: StyleProp<ViewStyle> }) {
   const colors = useColors();
@@ -359,11 +359,11 @@ function ProjectGroup({ group, open, onToggle, onOpenChat, onAskClose, swipeFor,
   const accent = useAccent();
   return (
     <View testID={`project-card-${name}`} style={[{ gap: 8 }, style]}>
-      <PressScale accessibilityRole="button" accessibilityLabel={`${name}, ${group.rows.length === 1 ? "1 chat" : `${group.rows.length} chats`}${group.needsYou ? `, ${group.needsYou} need you` : ""}${group.unread ? `, ${group.unread} unread` : ""}`} accessibilityState={{ expanded: open }} onPress={onToggle} haptic="select" scaleTo={0.985} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 }}>
-        <Txt variant="heading" numberOfLines={1} style={{ flexShrink: 1 }}>
+      <PressScale accessibilityRole="button" accessibilityLabel={`${name}, ${group.rows.length === 1 ? "1 chat" : `${group.rows.length} chats`}${group.needsYou ? `, ${group.needsYou} need you` : ""}${group.unread ? `, ${group.unread} unread` : ""}`} accessibilityState={{ expanded: open }} onPress={onToggle} haptic="select" scaleTo={0.985} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28, paddingHorizontal: 16 }}>
+        <Txt variant="body" numberOfLines={1} style={{ flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: "600" }}>
           {name}
         </Txt>
-        <Num size={22} color={fg}>
+        <Num size={15} color={fg}>
           {group.rows.length}
         </Num>
         {group.needsYou > 0 && <PulseDot color={colors.hi} />}
@@ -373,7 +373,7 @@ function ProjectGroup({ group, open, onToggle, onOpenChat, onAskClose, swipeFor,
         <Chevron open={open} />
       </PressScale>
       {open && (
-        <GroupCard>
+        <GroupCard inset={16}>
           {group.rows.map((r, i) => (
             <View key={r.slot} testID={`card-row-${r.slot}`}>
               <ChatRow row={r} index={i} showProject={false} inset={16} background={colors.card} swipe={swipeFor(r)} selected={r.slot === selectedSlot} place={placeOf(r.slot)} onPress={() => onOpenChat(r.slot)} onLongPress={onAskClose && (() => onAskClose(r))} />
@@ -648,7 +648,7 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
         )}
         {/* Chats asked for from this phone, not listed yet: at the top, until each is a chat or let go. */}
         {!asked && onOpenStart && starts.length > 0 && (
-          <GroupCard title="Starting" style={{ marginHorizontal: gutter, marginTop: 24 }}>
+          <GroupCard title="Starting" inset={16} style={{ marginHorizontal: gutter, marginTop: 24 }}>
             {starts.map((st) => <StartRow key={st.id} start={st} color={allChats.find((c) => c.project === st.projectName)?.project_color ?? null} inset={16} background={colors.card} onPress={() => onOpenStart(st.id)} />)}
           </GroupCard>
         )}
@@ -676,13 +676,12 @@ export function HomeScreen({ onOpenChat, onReview, onOpenMac, onCompose, onNewCh
         ) : grouping === "project" && !asked ? (
           groups(shown).map((g) => <ProjectGroup key={g.project} group={g} open={!folded.includes(g.project)} onToggle={() => toggle(g.project)} onOpenChat={onOpenChat} onAskClose={setActing} swipeFor={swipeFor} selectedSlot={selectedSlot} placeOf={placeOf} teamOpen={teamOpen} onToggleTeam={toggleTeam} style={{ marginHorizontal: gutter, marginTop: 24 }} />)
         ) : (
-          // The board's stretches (Pinned, Working, Earlier), each its rows on one card; Working's count is in cyan.
+          // The board's stretches (Pinned, Working, Earlier), each its rows on one card under a small grey label.
           (() => {
             const parts = sections(shown);
-            const tint: Partial<Record<SectionKey, string>> = { working: colors.working };
             let n = 0;
             return parts.map((sec, i) => (
-              <GroupCard key={sec.key} testID={`section-${sec.key}`} title={parts.length > 1 || !asked ? sec.label : undefined} count={sec.key === "earlier" ? undefined : sec.rows.length} countColor={tint[sec.key]} style={{ marginHorizontal: gutter, marginTop: asked && i === 0 ? 8 : 24 }}>
+              <GroupCard key={sec.key} testID={`section-${sec.key}`} title={parts.length > 1 || !asked ? sec.label : undefined} count={sec.key === "earlier" ? undefined : sec.rows.length} inset={16} style={{ marginHorizontal: gutter, marginTop: asked && i === 0 ? 8 : 24 }}>
                 {sec.rows.map((r) => (
                   <View key={r.slot}>
                     <ChatRow row={r} index={n++} inset={16} background={colors.card} swipe={swipeFor(r)} selected={r.slot === selectedSlot} place={placeOf(r.slot)} onPress={() => onOpenChat(r.slot)} onLongPress={() => setActing(r)} />
