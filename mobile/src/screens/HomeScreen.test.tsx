@@ -363,15 +363,16 @@ describe("Home's chats by project", () => {
 });
 
 describe("each chat's project, in its colour", () => {
-  it("starts each row with the chat's state, not a project letter (the project is named in the line under the title)", async () => {
+  it("marks a chat's state before its title only when there is one to see, and never with a project letter", async () => {
     await renderWith(<HomeScreen {...handlers()} />, { chats: [chat({ slot: "a", title: "Release", project: "lantern", project_color: "#c2255c", status: "working" }), chat({ slot: "b", title: "Widget", project: "prayers", status: "needs_you" }), chat({ slot: "c", title: "Done", project: "quiet", status: "idle" }), chat({ slot: "d", title: "Nap", project: "quiet", status: "asleep" })] });
     expect(screen.queryByText("L", { hidden: true } as never)).toBeNull();
     expect(screen.queryByText("P", { hidden: true } as never)).toBeNull();
     const mark = (name: RegExp, state: string) => within(screen.getByRole("button", { name })).getByTestId(`status-${state}`, HIDDEN);
     expect(mark(/^Release/, "working")).toBeTruthy();
     expect(mark(/^Widget/, "needs")).toBeTruthy();
-    expect(mark(/^Done/, "quiet")).toBeTruthy();
-    expect(mark(/^Nap/, "resting")).toBeTruthy();
+    // Done and asleep chats carry no mark: their grey line says "done 15:21" or "asleep".
+    for (const name of [/^Done/, /^Nap/]) expect(within(screen.getByRole("button", { name })).queryByTestId(/^status-/, HIDDEN)).toBeNull();
+    expect(screen.getByText(/asleep$/)).toBeTruthy();
     expect(screen.getByText(/^lantern/)).toBeTruthy();
   });
 
