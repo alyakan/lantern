@@ -186,6 +186,16 @@ describe("a chat a paired phone starts on Auto or on a preset", () => {
     expect(presets.map((p) => p.id)).toEqual(expect.arrayContaining(["default", "balanced", "thrifty", "max"]));
     expect(presets.find((p) => p.id === "balanced")?.summary).toBe("Sonnet · Opus advisor · Haiku subagents");
   });
+
+  it("tells the backend what a project's new chats run on when a phone chooses nothing, so the phone can name it", async () => {
+    localStorage.setItem("settings.harnessByFolder", JSON.stringify({ "/p/a": "max" }));
+    const calls = await launch();
+    const runs = () => (calls.filter(([c]) => c === "remote_window_controls").slice(-1)[0]?.[1]?.runs ?? []) as { folder: string | null; provider: string; model: string | null }[];
+    await waitFor(() => expect(runs().length).toBeGreaterThan(0));
+    // Every project without a choice of its own: Claude Code, on Standard. The one on Max says so, by the preset's name.
+    expect(runs().find((r) => r.folder === null)).toMatchObject({ provider: "claude" });
+    expect(runs().find((r) => r.folder === "/p/a")).toMatchObject({ provider: "claude", model: "Max" });
+  });
 });
 
 describe("a chat a paired phone starts on a model of its own", () => {

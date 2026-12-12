@@ -3809,10 +3809,12 @@ async fn respond_permission(state: State<'_, AppState>, slot: String, request_id
 
 /// What the window offers a phone to choose between: its presets (Settings › Models), by id, name and a line on what each does,
 /// where a chat may run (Claude Code, and an endpoint or two; the window leaves out any whose questions a phone can't answer), and
-/// each of those providers' models.
+/// each of those providers' models, and what each project's new chats run on when a phone chooses nothing.
 #[tauri::command]
-fn remote_window_controls(state: State<'_, AppState>, presets: Vec<remote::protocol::RemotePreset>, providers: Option<Vec<remote::protocol::RemoteProvider>>, models: Option<Vec<remote::protocol::RemoteModels>>, accounts: Option<Vec<remote::protocol::RemoteAccount>>) {
+fn remote_window_controls(state: State<'_, AppState>, presets: Vec<remote::protocol::RemotePreset>, providers: Option<Vec<remote::protocol::RemoteProvider>>, models: Option<Vec<remote::protocol::RemoteModels>>, accounts: Option<Vec<remote::protocol::RemoteAccount>>, runs: Option<Vec<remote::protocol::RemoteProjectRun>>) {
     state.remote.hub.set_presets(presets);
+    // What each project's new chats run on, so a phone names it in place of "the project's own".
+    state.remote.hub.set_runs(runs.unwrap_or_default());
     state.remote.hub.set_providers(providers.unwrap_or_default());
     state.remote.hub.set_models(models.unwrap_or_default());
     // Only an account the Mac really has (what the window says is checked against its own list), under the name the Mac keeps.

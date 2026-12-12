@@ -808,7 +808,13 @@ export class Sync {
     for (const a of Array.isArray(c.accounts) ? c.accounts : []) {
       if (a && text(a.id) && text(a.name) && !accounts.some((k) => k.id === a.id)) accounts.push({ id: a.id, name: a.name });
     }
-    return { allow_auto: c.allow_auto, presets: c.presets.filter((p) => p && typeof p.id === "string" && typeof p.name === "string").map((p) => ({ id: p.id, name: p.name, summary: typeof p.summary === "string" ? p.summary : "" })), providers, models, ...(accounts.length > 0 ? { accounts } : {}) };
+    // What each project runs on when nothing is chosen (an older Mac leaves it out): only well-formed ones, each folder once.
+    const runs: { folder: string | null; provider: string; model: string | null; effort: string | null }[] = [];
+    for (const r of Array.isArray(c.runs) ? c.runs : []) {
+      if (!r || !text(r.provider) || !(r.folder === null || text(r.folder)) || runs.some((k) => k.folder === r.folder)) continue;
+      runs.push({ folder: r.folder, provider: r.provider, model: text(r.model) ? r.model : null, effort: text(r.effort) ? r.effort : null });
+    }
+    return { allow_auto: c.allow_auto, presets: c.presets.filter((p) => p && typeof p.id === "string" && typeof p.name === "string").map((p) => ({ id: p.id, name: p.name, summary: typeof p.summary === "string" ? p.summary : "" })), providers, models, ...(accounts.length > 0 ? { accounts } : {}), ...(runs.length > 0 ? { runs } : {}) };
   }
 
   /** Moves a chat to one of controls()' accounts (null: the default login); it restarts on the same conversation. Rejects with why not (busy, a team…). Only for a Mac that lists "accounts". */

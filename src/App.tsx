@@ -7,7 +7,7 @@ import { useAutoTidy } from "./lib/useAutoTidy";
 import { pushRestorePoints } from "./lib/restorePointsSetting";
 import { agentsAtRest, canSleep, membersToSleep, sleepNote, sweep, teamSlots, teamsAtRest, useSleepMinutes } from "./lib/idleSleep";
 import { knownProject, menuBarChats, pushMenuBar, validChatText } from "./lib/menuBar";
-import { checkRemoteAccount, checkRemoteClose, checkRemoteModel, checkRemoteNewChat, checkRemoteSetAccount, checkRemoteSwitch, windowChats, windowModels, windowPresets, windowProviders, type RemoteContext, type RemoteNewChat, type RemoteSetAccount, type RemoteSetPermissions, type RemoteSetPreset, type RemoteSetWorkflow, type WindowAccount, type WindowPending } from "./lib/remoteChats";
+import { checkRemoteAccount, checkRemoteClose, checkRemoteModel, checkRemoteNewChat, checkRemoteSetAccount, checkRemoteSwitch, windowChats, windowModels, windowPresets, windowProviders, type RemoteContext, type RemoteNewChat, type RemoteSetAccount, type RemoteSetPermissions, type RemoteSetPreset, type RemoteSetWorkflow, type WindowAccount, type WindowPending, type WindowRun } from "./lib/remoteChats";
 import { changeOf, CONTINUE_TEXT, describe as describeChange, nextStep, queue as queueChange, ready as switchReady, wasStopped, type Change, type ConversationChange, type Current, type Pending, type When } from "./lib/pendingSwitch";
 import { connectedNames } from "./lib/remoteControl";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -31,7 +31,7 @@ import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type
 import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionActions } from "./lib/sessionActions";
 import { chatsReducer, chatState, chatTitle, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type Chats } from "./sessions";
 import type { Account, AgentTools, Capabilities, Mode, ProjectPulls, ProviderInfo, ProviderListing, UiEvent } from "./types";
-import { modelOptionsFor } from "./lib/models";
+import { choiceName, modelLabel, modelOptionsFor } from "./lib/models";
 import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesOf, choicesOf, isGateway, modeOn, providerIdOf, providerName, wireProvider } from "./lib/provider";
 import { batchPerFrame } from "./lib/frameBatch";
 import { useSteady } from "./lib/steady";
@@ -1103,6 +1103,18 @@ export default function App() {
   const phoneModels = windowModels(phoneProviders, claudeOptions, providers.list);
   // The Claude accounts a phone may choose besides the default login (Settings → Accounts).
   const phoneAccounts: WindowAccount[] = accounts.map((a) => ({ id: a.id, name: a.name }));
+  // What a project's new chats run on when a phone chooses nothing (as newChatRef starts them), so a phone names it ("Codex",
+  // "Max", "Opus 5.5") instead of saying "the project's own". The one with no folder is every project without a choice of its own.
+  const runOf = (folder: string | null): WindowRun => {
+    const own = providerFor(folder);
+    const id = capabilitiesOf(infoOf(own)).phone_approvals ? own : CLAUDE;
+    const h = presetFor(capabilitiesOf(infoOf(id)), folder ? presetByFolder[folder] : undefined);
+    if (h.id !== DEFAULT_HARNESS) return { folder, provider: id, model: h.name, effort: h.effort ?? null };
+    const p = prefsOf(id);
+    const model = id === CLAUDE ? (p.model ? choiceName(p.model, null, modelIds) : defaultModel ? modelLabel(defaultModel) : null) : p.model;
+    return { folder, provider: id, model, effort: p.effort };
+  };
+  const phoneRuns: WindowRun[] = [runOf(null), ...[...new Set([...Object.keys(providerByFolder), ...Object.keys(presetByFolder)])].map(runOf)];
   // `web`: for web Claude's work, whose chats may start on Auto by Settings › Web Claude's own switch (read here, never from the request).
   const remoteContext = async (web = false): Promise<RemoteContext> => {
     const webView = web ? await api.webclaudeView().catch(() => null) : null;
@@ -1230,9 +1242,9 @@ export default function App() {
   }, []);
   // The presets a phone may choose between, as Settings › Models has them, and where it may start a chat: told again when an
   // endpoint is added or removed, so a phone isn't left offering one that is gone (or missing one that was just set up).
-  const controlsKey = JSON.stringify([windowPresets(presets), phoneProviders, phoneModels, phoneAccounts]);
+  const controlsKey = JSON.stringify([windowPresets(presets), phoneProviders, phoneModels, phoneAccounts, phoneRuns]);
   useEffect(() => {
-    void api.remoteWindowControls(windowPresets(presets), phoneProviders, phoneModels, phoneAccounts).catch(() => {});
+    void api.remoteWindowControls(windowPresets(presets), phoneProviders, phoneModels, phoneAccounts, phoneRuns).catch(() => {});
   }, [controlsKey]);
 
   // An agent's conversation is recorded once it has one, so it can be told from the user's own chats.

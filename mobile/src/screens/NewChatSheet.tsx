@@ -15,7 +15,7 @@ import { Sheet, SheetPill } from "../ui/Sheet";
 import { Bar, Pulse } from "../ui/skeleton";
 import { RunItOnSheet } from "./RunItOnSheet";
 import { radius, space, useColors } from "../ui/theme";
-import { accountsOf, autoNote, MODES, noAutoOn, providersOf, WORKFLOWS } from "../view/controls";
+import { accountsOf, autoNote, MODES, noAutoOn, projectRun, projectRunLabel, providersOf, WORKFLOWS } from "../view/controls";
 import { projectColorOf, projectTint } from "../view/home";
 import { loadLastProject, loadNewChatPermissions, saveLastProject, saveNewChatPermissions } from "../prefs";
 import { useAttachments } from "../ui/useAttachments";
@@ -241,7 +241,12 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
   };
 
   const workflowName = WORKFLOWS.find((w) => w.value === workflow)?.label ?? "Chat";
-  const presetLabel = controls?.presets.find((p) => p.id === preset)?.name ?? "Project's own";
+  // What the project runs on when nothing is chosen, named as the Mac says it ("Opus 5.5", "Max"); its model only while it runs
+  // where the project does. "Project's own" only from a Mac too old to say.
+  const ownRun = projectRun(controls, project);
+  const ownModel = !chosen || chosen.id === ownRun?.provider ? (ownRun?.model ?? null) : null;
+  const ownLabel = projectRunLabel(controls, project);
+  const presetLabel = controls?.presets.find((p) => p.id === preset)?.name ?? ownModel ?? "Project's own";
   // What it runs on, said in a word or two: the model picked (and its effort), the preset, or the project's own.
   const modelLabel = pickedModel ? [pickedModel.name, effort ? EFFORT_WORDS[effort] ?? effort : null].filter(Boolean).join(", ") : presetLabel;
   // Where it runs has no Auto, or no presets (the Mac's presets are Claude Code's): what it can't do is shown off, with why.
@@ -263,7 +268,7 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
     setAccount(t.account);
   };
   // The model chip says the model and its effort ("Opus · High"), else the preset, where it runs, or the project's own.
-  const modelChip = pickedModel ? [pickedModel.name, effort ? EFFORT_WORDS[effort] ?? effort : null].filter(Boolean).join(" · ") : preset ? presetLabel : (chosenAccount?.name ?? chosen?.name ?? "Project's own");
+  const modelChip = pickedModel ? [pickedModel.name, effort ? EFFORT_WORDS[effort] ?? effort : null].filter(Boolean).join(" · ") : preset ? presetLabel : (chosenAccount?.name ?? (chosen ? [chosen.name, ownModel].filter(Boolean).join(" · ") : null) ?? ownLabel ?? "Project's own");
   const projectName = projects?.find((p) => p.id === project)?.name ?? null;
 
   return (
@@ -420,6 +425,8 @@ export function NewChatSheet({ initialText = "", initialProject, initialProjectN
               preset={preset}
               onPreset={pickPreset}
               pickFirst={canModel && providers.length > 0 && !chosen}
+              own={ownModel}
+              ownCaption={ownLabel}
               onClose={() => setRunOn(false)}
             />
           )}

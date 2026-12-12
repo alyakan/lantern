@@ -670,6 +670,23 @@ pub struct RemoteModels {
     pub models: Vec<RemoteModel>,
 }
 
+/// What a project's new chats run on when a phone chooses nothing, named as a phone shows it in place of "the project's own".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+pub struct RemoteProjectRun {
+    /// The project's folder; None for every project without a choice of its own.
+    #[ts(type = "string | null")]
+    pub folder: Option<String>,
+    /// Where it runs: a provider's id as Controls' `providers` name it, or "claude" for Claude Code.
+    pub provider: String,
+    /// What it runs on, in a word or two: the preset's name, else the model's ("Opus 5.5"). None when the Mac doesn't know yet.
+    #[ts(type = "string | null")]
+    pub model: Option<String>,
+    /// The effort it runs at ("high"), when one is set. None: the provider's own.
+    #[ts(type = "string | null")]
+    pub effort: Option<String>,
+}
+
 /// What a phone may choose for a chat (the answer to Request::Controls).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
@@ -692,6 +709,11 @@ pub struct Controls {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub accounts: Option<Vec<RemoteAccount>>,
+    /// What each project's new chats run on when a phone chooses nothing (the one with no folder: every other project), so a
+    /// phone names it instead of saying "the project's own". A Mac that doesn't say leaves it out.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub runs: Option<Vec<RemoteProjectRun>>,
 }
 
 /// A pairing code made for a phone to show another device (the answer to Request::PairOffer). Secret until it is used or has

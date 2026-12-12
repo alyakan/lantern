@@ -464,6 +464,7 @@ pub struct SessionHub {
     models: Mutex<Vec<RemoteModels>>,
     /// The Claude accounts a chat may run on besides the default login, as the window last said (empty: only the default login).
     accounts: Mutex<Vec<super::protocol::RemoteAccount>>,
+    runs: Mutex<Vec<super::protocol::RemoteProjectRun>>,
     /// The subscription's usage as the last chat to report it said (it is the account's, the same in every chat).
     plan: Mutex<PlanSeen>,
     /// The Desk as the window last said it (see desk.rs).
@@ -504,7 +505,7 @@ impl Default for SessionHub {
 
 impl SessionHub {
     pub fn with_cap(cap: usize) -> Self {
-        Self { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap, now: now_ms }
+        Self { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap, now: now_ms }
     }
 
     /// Keeps an event the bus numbered, and what it says about where its chat stands.
@@ -714,6 +715,26 @@ impl SessionHub {
         self.accounts.lock().unwrap().clone()
     }
 
+    /// What each project's new chats run on, as the window says it: a few hundred projects, names cut short, no folder twice, and
+    /// an effort only of the few words there are.
+    pub fn set_runs(&self, runs: Vec<super::protocol::RemoteProjectRun>) {
+        let cut = |s: String, n: usize| s.chars().take(n).collect::<String>();
+        let mut kept: Vec<super::protocol::RemoteProjectRun> = Vec::new();
+        for r in runs.into_iter().take(300) {
+            if r.provider.is_empty() || r.provider.chars().count() > 80 || kept.iter().any(|k| k.folder == r.folder) {
+                continue;
+            }
+            let model = r.model.map(|m| cut(m, 60)).filter(|m| !m.is_empty() && !m.chars().any(char::is_control));
+            let effort = r.effort.filter(|e| EFFORT_WORDS.contains(&e.as_str()));
+            kept.push(super::protocol::RemoteProjectRun { folder: r.folder.map(|f| cut(f, 1024)), provider: r.provider, model, effort });
+        }
+        *self.runs.lock().unwrap() = kept;
+    }
+
+    pub fn runs(&self) -> Vec<super::protocol::RemoteProjectRun> {
+        self.runs.lock().unwrap().clone()
+    }
+
     /// The id of the Claude account a chat runs on, as the window says it; None for the default login. Only a chat that is listed.
     pub fn set_account_of(&self, slot: &str, account: Option<&str>) {
         if let Some(log) = self.chats.lock().unwrap().get_mut(slot) {
@@ -879,7 +900,7 @@ mod tests {
     use super::*;
 
     fn hub() -> SessionHub {
-        SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: CHAT_CAP, now: || 1000 }
+        SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: CHAT_CAP, now: || 1000 }
     }
 
     fn feed(hub: &SessionHub, slot: &str, events: Vec<UiEvent>) {
@@ -976,7 +997,7 @@ mod tests {
 
     #[test]
     fn a_chat_keeps_no_more_than_its_cap_and_a_client_too_far_behind_starts_again() {
-        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 400, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 400, now: || 1 };
         let long = "x".repeat(150);
         feed(&hub, "a", (0..6).map(|_| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: long.clone() }).collect());
         let Some(Since::TooOld { kept }) = hub.since("a", 0) else { panic!("events 1.. are gone") };
@@ -1006,14 +1027,14 @@ mod tests {
 
     #[test]
     fn the_newest_event_is_kept_even_when_it_is_bigger_than_the_cap() {
-        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         feed(&hub, "a", vec![user("a long message, longer than the cap")]);
         assert_eq!(events(hub.since("a", 0).unwrap()).len(), 1);
     }
 
     #[test]
     fn a_chats_steps_are_counted_and_its_real_title_is_never_the_stand_in() {
-        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         let todo = |s: &str| crate::ui_event::Todo { content: "secret step".into(), status: s.into(), active_form: "a".into() };
         feed(&hub, "a", vec![UiEvent::UserText { text: "my first message".into(), at: None, sent_by: None, images: 0 }]);
         assert_eq!(hub.steps("a"), None, "no plan yet");
@@ -1029,6 +1050,14 @@ mod tests {
     }
 
     #[test]
+    fn keeps_what_each_project_runs_on_with_no_folder_twice_and_only_known_efforts() {
+        let hub = hub();
+        let run = |folder: Option<&str>, provider: &str, model: Option<&str>, effort: Option<&str>| super::super::protocol::RemoteProjectRun { folder: folder.map(Into::into), provider: provider.into(), model: model.map(Into::into), effort: effort.map(Into::into) };
+        hub.set_runs(vec![run(None, "claude", Some("Opus 5.5"), Some("high")), run(Some("/p/a"), "codex", Some("Max"), Some("loud")), run(Some("/p/a"), "claude", None, None), run(Some("/p/b"), "", None, None), run(Some("/p/c"), "claude", Some("bad\nname"), None)]);
+        assert_eq!(hub.runs(), vec![run(None, "claude", Some("Opus 5.5"), Some("high")), run(Some("/p/a"), "codex", Some("Max"), None), run(Some("/p/c"), "claude", None, None)]);
+    }
+
+    #[test]
     fn provider_usage_does_not_replace_claudes_subscription() {
         let hub = hub();
         feed(&hub, "a", vec![UiEvent::PlanUsage { used: 1.0, resets_at: None, status: "rejected".into() }]);
@@ -1040,7 +1069,7 @@ mod tests {
 
     #[test]
     fn a_chat_on_a_second_account_keeps_its_limits_apart_from_the_default_logins() {
-        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         hub.set_accounts(vec![super::super::protocol::RemoteAccount { id: "work".into(), name: "Work".into() }]);
         feed(&hub, "a", vec![UiEvent::PlanUsage { used: 0.2, resets_at: Some(5), status: "allowed".into() }]);
         feed(&hub, "b", vec![UiEvent::AssistantText { parent: None, block_id: "x".into(), text: "y".into() }]);
@@ -1058,7 +1087,7 @@ mod tests {
 
     #[test]
     fn the_latest_commands_plan_and_context_are_kept_past_the_events_cap() {
-        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         let todo = |s: &str| crate::ui_event::Todo { content: "a".into(), status: s.into(), active_form: "a".into() };
         feed(&hub, "a", vec![UiEvent::Todos { parent: None, items: vec![todo("pending")] }, UiEvent::Todos { parent: None, items: vec![todo("completed")] }, UiEvent::ContextUsed { tokens: 50_000 }, UiEvent::PlanUsage { used: 0.2, resets_at: None, status: "allowed".into() }]);
         feed(&hub, "b", vec![UiEvent::PlanUsage { used: 0.3, resets_at: Some(5), status: "allowed".into() }]);
@@ -1088,7 +1117,7 @@ mod tests {
 
     #[test]
     fn what_runs_in_the_background_is_told_until_it_ends_or_the_chat_sleeps() {
-        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         let task = |d: &str| crate::ui_event::BackgroundTask { id: d.into(), task_type: "local_bash".into(), description: d.into() };
         use super::super::protocol::RemoteEvent as R;
         let background = |hub: &SessionHub| hub.extras("a").into_iter().find(|e| matches!(e, R::Background { .. }));
@@ -1325,7 +1354,7 @@ mod tests {
     #[test]
     fn chats_are_listed_most_recently_active_first() {
         static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: CHAT_CAP, now: || TICK.fetch_add(1, std::sync::atomic::Ordering::SeqCst) };
+        let hub = SessionHub { chats: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: CHAT_CAP, now: || TICK.fetch_add(1, std::sync::atomic::Ordering::SeqCst) };
         hub.opened("old", "/p");
         hub.opened("new", "/p");
         feed(&hub, "old", vec![user("again")]);

@@ -95,6 +95,15 @@ export function windowProviders(listed: ProviderInfo[], nameOf: (id: string) => 
   return all.map((l) => ({ id: l.id, name: nameOf(l.id), auto: capabilitiesOf(l).supports_auto_mode, presets: capabilitiesOf(l).supports_advisor }));
 }
 
+/** What a project's new chats run on when a phone chooses nothing (folder null: every other project), as a phone names it. */
+export interface WindowRun {
+  folder: string | null;
+  provider: string;
+  /** The preset's name, else the model's ("Opus 5.5"); null when not known yet. */
+  model: string | null;
+  effort: string | null;
+}
+
 /** A Claude account a phone may put a chat on, as the backend lists it: Settings → Accounts' id and name (the default login is always there). */
 export interface WindowAccount {
   id: string;

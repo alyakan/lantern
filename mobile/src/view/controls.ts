@@ -3,6 +3,7 @@ import type { Controls } from "../protocol/generated/Controls";
 import type { RemoteAccount } from "../protocol/generated/RemoteAccount";
 import type { RemoteChat } from "../protocol/generated/RemoteChat";
 import type { RemotePermissions } from "../protocol/generated/RemotePermissions";
+import type { RemoteProjectRun } from "../protocol/generated/RemoteProjectRun";
 import type { RemoteProvider } from "../protocol/generated/RemoteProvider";
 import type { RemoteWorkflow } from "../protocol/generated/RemoteWorkflow";
 
@@ -30,6 +31,29 @@ export function autoNote(controls: Controls | null): string | null {
 
 /** Where a chat may be started, when the Mac offers more than Claude Code. A Mac that is older leaves the field out: only Claude, as before. */
 export const providersOf = (controls: Controls | null): RemoteProvider[] => controls?.providers ?? [];
+
+/** What a project's new chats run on when the phone chooses nothing, as the Mac says it: the project's own entry, else the one for
+ * every project without a choice of its own. Null from a Mac that doesn't say (an older one). */
+export function projectRun(controls: Controls | null, folder: string | null): RemoteProjectRun | null {
+  const runs = controls?.runs ?? [];
+  return (folder ? runs.find((r) => r.folder === folder) : undefined) ?? runs.find((r) => r.folder === null) ?? null;
+}
+
+/** A provider's name by its id, as the Mac lists it ("claude" is Claude). */
+export function providerName(controls: Controls | null, id: string): string {
+  return providersOf(controls).find((p) => p.id === id)?.name ?? (id === "claude" ? "Claude" : id);
+}
+
+/**
+ * What a project runs on, in place of "the project's own": its model or preset ("Opus 5.5", "Max"), after where it runs when that
+ * isn't Claude ("Codex · gpt-5"). Null when the Mac doesn't say.
+ */
+export function projectRunLabel(controls: Controls | null, folder: string | null): string | null {
+  const run = projectRun(controls, folder);
+  if (!run) return null;
+  const where = run.provider === "claude" ? null : providerName(controls, run.provider);
+  return [where, run.model].filter(Boolean).join(" · ") || "Claude";
+}
 
 /** The Claude accounts a chat may run on besides the default login (a Mac with none, or an older one, leaves the field out). */
 export const accountsOf = (controls: Controls | null): RemoteAccount[] => controls?.accounts ?? [];

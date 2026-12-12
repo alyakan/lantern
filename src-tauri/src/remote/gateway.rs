@@ -1674,7 +1674,7 @@ impl<'a> Session<'a> {
                 self.gw.switchable(&slot)?;
                 host.conversation_action(slot, action).await.map(|_| serde_json::Value::Null)
             }
-            Request::Controls => Ok(json(&protocol::Controls { allow_auto: self.gw.store.saved().allow_phone_auto, presets: self.gw.hub.presets(), providers: Some(self.gw.hub.providers()), models: Some(self.gw.hub.models()), accounts: Some(self.gw.hub.accounts()) })),
+            Request::Controls => Ok(json(&protocol::Controls { allow_auto: self.gw.store.saved().allow_phone_auto, presets: self.gw.hub.presets(), providers: Some(self.gw.hub.providers()), models: Some(self.gw.hub.models()), accounts: Some(self.gw.hub.accounts()), runs: Some(self.gw.hub.runs()) })),
             Request::SetPermissions { slot, permissions, when } => {
                 self.gw.check_choice(permissions, None)?;
                 let (chat, waits) = self.gw.switch_target(&slot, when)?;
@@ -3290,7 +3290,7 @@ pub(crate) mod tests {
         let (_, mut p) = paired(&r).await;
         let (ok, _, _) = p.ask(Request::Controls).await;
         // No providers when the Mac has only Claude Code to offer (an older phone reads this as it always did).
-        assert_eq!(ok, Some(json!({"allow_auto": false, "presets": [{"id": "balanced", "name": "BALANCED", "summary": "balanced does it"}, {"id": "max", "name": "MAX", "summary": "max does it"}], "providers": [], "models": [], "accounts": []})));
+        assert_eq!(ok, Some(json!({"allow_auto": false, "presets": [{"id": "balanced", "name": "BALANCED", "summary": "balanced does it"}, {"id": "max", "name": "MAX", "summary": "max does it"}], "providers": [], "models": [], "accounts": [], "runs": []})));
         r.store.set_allow_phone_auto(true).unwrap();
         assert_eq!(p.ask(Request::Controls).await.0.unwrap()["allow_auto"], json!(true), "the setting is read each time, not remembered");
     }

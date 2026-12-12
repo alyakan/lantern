@@ -2,6 +2,7 @@
 import type { RemoteAccount } from "./RemoteAccount";
 import type { RemoteModels } from "./RemoteModels";
 import type { RemotePreset } from "./RemotePreset";
+import type { RemoteProjectRun } from "./RemoteProjectRun";
 import type { RemoteProvider } from "./RemoteProvider";
 
 /**
@@ -26,4 +27,9 @@ models?: Array<RemoteModels> | null,
  * The Claude accounts a chat may run on besides the default login (only from a Mac whose Welcome lists "accounts"). Empty or
  * left out: there is only the default login, and a phone shows no choice.
  */
-accounts?: Array<RemoteAccount> | null, };
+accounts?: Array<RemoteAccount> | null, 
+/**
+ * What each project's new chats run on when a phone chooses nothing (the one with no folder: every other project), so a
+ * phone names it instead of saying "the project's own". A Mac that doesn't say leaves it out.
+ */
+runs?: Array<RemoteProjectRun> | null, };

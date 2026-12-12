@@ -288,6 +288,23 @@ describe("choosing where a new chat runs", () => {
     return lastOf("new_chat");
   };
 
+  it("names what the project runs on in place of \"Project's own\", by the project picked, as the Mac says it", async () => {
+    const runs = [{ folder: null, provider: "claude", model: "Opus 5.5", effort: null }, { folder: "/Users/me/website", provider: "gateway:ollama", model: "qwen3", effort: null }];
+    await openWith({ allow_auto: true, presets, providers: [claude, ollama], runs });
+    await waitFor(() => expect(screen.getByText("Opus 5.5")).toBeTruthy());
+    await pick("website");
+    await waitFor(() => expect(screen.getByText("Ollama · qwen3")).toBeTruthy());
+    expect(screen.queryByText("Project's own")).toBeNull();
+    await openOptions();
+    // The "Mac's own" tile says where and on what, too.
+    await waitFor(() => expect(screen.getAllByText("Ollama · qwen3").length).toBeGreaterThan(1));
+  });
+
+  it("still says \"Project's own\" to a Mac too old to say what that is", async () => {
+    await openWith({ allow_auto: true, presets, providers: [claude, ollama] });
+    await waitFor(() => expect(screen.getByText("Project's own")).toBeTruthy());
+  });
+
   it("offers the providers beside the project's own when the Mac has more than Claude, and sends none unless one is chosen", async () => {
     const { lastOf } = await openWith({ allow_auto: true, presets, providers: [claude, ollama] });
     await openOptions();
