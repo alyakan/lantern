@@ -56,6 +56,12 @@ public struct AssistantItem: Equatable, Hashable, Sendable, Codable {
     public var id: String
     public var text: String
     public var streaming: Bool
+
+    public init(id: String, text: String, streaming: Bool) {
+        self.id = id
+        self.text = text
+        self.streaming = streaming
+    }
 }
 
 public struct StepItem: Equatable, Hashable, Sendable, Codable {
@@ -86,6 +92,15 @@ public struct PromptItem: Equatable, Hashable, Sendable, Codable {
     public var by: String?
     /// What this phone answered a question with.
     public var answer: String?
+
+    public init(id: String, toolName: String, input: JSONValue?, state: PromptState, by: String?, answer: String? = nil) {
+        self.id = id
+        self.toolName = toolName
+        self.input = input
+        self.state = state
+        self.by = by
+        self.answer = answer
+    }
 }
 
 public struct DesktopItem: Equatable, Hashable, Sendable, Codable {
@@ -104,6 +119,14 @@ public struct TurnItem: Equatable, Hashable, Sendable, Codable {
     public var stopped = false
     public var result: String?
     public var durationMs: Int?
+
+    public init(id: String, isError: Bool, stopped: Bool = false, result: String?, durationMs: Int?) {
+        self.id = id
+        self.isError = isError
+        self.stopped = stopped
+        self.result = result
+        self.durationMs = durationMs
+    }
 }
 
 /// The user's post-hook was sent after Claude's answer: what Claude says and does after this, to the turn's end, is the hook's.
