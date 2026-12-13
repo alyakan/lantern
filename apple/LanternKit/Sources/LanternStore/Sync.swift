@@ -270,6 +270,9 @@ public final class Sync {
 
     public var hasControls: Bool { has("controls") }
 
+    /// What this Mac says it can do; empty with no session.
+    public var features: [String] { session?.welcome.features ?? [] }
+
     private func ask(_ request: Request, within wait: Duration? = nil) async throws -> JSONValue? {
         guard let session else { throw Self.notConnected }
         return try await session.ask(request, within: wait)

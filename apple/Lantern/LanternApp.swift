@@ -5,6 +5,7 @@ import UIKit
 
 @main
 struct LanternApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model: AppModel
     @Environment(\.scenePhase) private var phase
 
@@ -28,10 +29,12 @@ struct LanternApp: App {
             RootView()
                 .themed()
                 .environment(model)
+                .environment(PushCenter.shared)
                 .task {
                     #if DEBUG
                         if Fixture.requested != nil { return }
                     #endif
+                    PushCenter.shared.start(model)
                     await model.start()
                 }
                 .onChange(of: phase) { _, now in
@@ -39,6 +42,7 @@ struct LanternApp: App {
                         if Fixture.requested != nil { return }
                     #endif
                     model.setForeground(now == .active)
+                    if now == .active { PushCenter.shared.recheck() }
                 }
         }
     }

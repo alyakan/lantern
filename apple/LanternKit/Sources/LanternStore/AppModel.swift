@@ -15,6 +15,8 @@ public final class AppModel {
     /// Words typed and not sent, carried from a start's page to the chat it becomes (by the start's id, then by the chat's slot).
     @ObservationIgnored public var drafts: [String: String] = [:]
     @ObservationIgnored public let connection: Connection
+    /// Called each time a session with the Mac is ready (its Welcome read): what the phone tells every new connection goes here.
+    @ObservationIgnored public var onSessionReady: (() -> Void)?
     /// Where the connection stands.
     public private(set) var state: ConnectionState = .connecting
 
@@ -37,7 +39,10 @@ public final class AppModel {
         connection = Connection(transport: transport, store: store, deviceName: deviceName, appVersion: appVersion)
         connection.discovery = discovery
         connection.onPushed = { [weak self] in self?.sync.onPushed($0) }
-        connection.onSession = { [weak self] in self?.sync.onSession($0) }
+        connection.onSession = { [weak self] in
+            self?.sync.onSession($0)
+            self?.onSessionReady?()
+        }
         connection.onStillUp = { [weak self] in self?.sync.onStillUp($0) }
         connection.onState = { [weak self] in self?.state = $0 }
         sync.onChange = { [weak self] in self?.settleMarks() }

@@ -25,6 +25,7 @@ struct RootView: View {
 /// The chats list with the open chat: a stack on a phone, side by side on an iPad.
 struct ChatsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(PushCenter.self) private var push
     @Environment(\.theme) private var theme
     #if DEBUG
         @State private var open: String? = Fixture.openSlot
@@ -56,6 +57,13 @@ struct ChatsView: View {
                 .themed()
                 .environment(model)
                 .presentationDetents([.large])
+        }
+        // A tapped notification opens its chat (once the chats are listed, so a chat the phone hasn't heard of yet still opens).
+        .task(id: push.opening) {
+            guard let slot = push.opening else { return }
+            newChat = nil
+            open = slot
+            push.opening = nil
         }
         // A start's page becomes its chat once the Mac has made it, keeping what was typed in its box; let go, it closes.
         .onChange(of: model.sync.state.starts) { _, starts in

@@ -28,6 +28,8 @@ targets:
     dependencies:
       - package: LanternKit
         product: LanternKit
+      - target: NotificationService
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.alyakan.lantern
@@ -64,6 +66,29 @@ targets:
         NSMicrophoneUsageDescription: Lantern listens only while dictation is on, to turn your voice into text for the message box.
         NSSpeechRecognitionUsageDescription: "Lantern turns your voice into text for the message box. Your phone does this itself where it can; for other languages Apple's speech service does."
         NSFaceIDUsageDescription: Lantern asks for Face ID before it runs a command on your Mac, and to unlock itself if you turn the lock on.
+  # Opens the sealed words a push from the Mac carries (the same code the React Native app shipped; it reads the key the app
+  # keeps in the shared push keychain group).
+  NotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alyakan.lantern.NotificationService
+        CODE_SIGN_ENTITLEMENTS: NotificationService/NotificationService.entitlements
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Lantern notifications
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
   LanternTests:
     type: bundle.unit-test
     platform: iOS

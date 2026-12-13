@@ -29,6 +29,21 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    let line = pushLine(PushCenter.shared.status)
+                    Text(line.isEmpty ? "Setting up notifications…" : line)
+                        .foregroundStyle(theme.ink2)
+                    if PushCenter.shared.status == .denied {
+                        Button("Open Settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                        .foregroundStyle(theme.accentInk)
+                    }
+                } header: {
+                    Text("Notifications")
+                } footer: {
+                    Text("Your Mac tells you when a chat needs you or finishes. What Claude asks shows in them only if you turn that on in Lantern on your Mac; Apple carries it sealed.")
+                }
+                Section {
                     Button("Unpair this \(thisDevice)", role: .destructive) { unpairing = true }
                 } footer: {
                     Text("Your Mac keeps listing this \(thisDevice) until you remove it there.")
