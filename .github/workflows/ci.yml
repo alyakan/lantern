@@ -43,8 +43,8 @@ jobs:
       # that wasn't regenerated and committed fails here, a new type's file included.
       - name: Phone protocol types match the Rust ones
         run: |
-          git status --porcelain -- mobile/src/protocol/generated apple/LanternKit/Sources/LanternProtocol/Generated apple/LanternKit/Tests/LanternProtocolTests/Fixtures
-          test -z "$(git status --porcelain -- mobile/src/protocol/generated apple/LanternKit/Sources/LanternProtocol/Generated apple/LanternKit/Tests/LanternProtocolTests/Fixtures)"
+          git status --porcelain -- mobile/src/protocol/generated apple/LanternKit/Sources/LanternProtocol/Generated apple/LanternKit/Tests/LanternProtocolTests/Fixtures apple/LanternKit/Tests/LanternNoiseTests/Fixtures/noise-vectors.json
+          test -z "$(git status --porcelain -- mobile/src/protocol/generated apple/LanternKit/Sources/LanternProtocol/Generated apple/LanternKit/Tests/LanternProtocolTests/Fixtures apple/LanternKit/Tests/LanternNoiseTests/Fixtures/noise-vectors.json)"
 
       # Clean today; a new warning in the crate fails the check.
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
