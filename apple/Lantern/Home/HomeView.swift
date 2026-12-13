@@ -116,20 +116,24 @@ struct HomeView: View {
                 ForEach(groups(shown)) { group in
                     // A search shows what it found in every project, folded or not.
                     let folded = query.isEmpty && model.home.isFolded(group.project)
+                    // Each project is a card: its head, which folds its chats away, and its chats under it.
                     Section {
-                        if !folded {
-                            ForEach(group.rows) { rowView($0, now: now, showProject: false) }
-                        }
-                    } header: {
                         ProjectHeader(group: group, folded: folded) {
                             withAnimation(.smooth(duration: 0.3)) { model.home.toggleFolded(group.project) }
+                        }
+                        .listRowBackground(theme.surface)
+                        .listRowSeparator(folded ? .hidden : .visible, edges: .bottom)
+                        .listRowSeparatorTint(theme.line)
+                        .selectionDisabled()
+                        if !folded {
+                            ForEach(group.rows) { rowView($0, now: now, showProject: false) }
                         }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
-        .listSectionSpacing(.compact)
+        .listSectionSpacing(model.home.grouping == .project ? .custom(12) : .compact)
         .environment(\.defaultMinListHeaderHeight, 28)
         .scrollContentBackground(.hidden)
         .background(theme.ground)
@@ -274,44 +278,59 @@ struct SectionHeader: View {
     }
 }
 
-/// A project's name over its chats, which folds them away when tapped (remembered on this phone): how many chats it has, a
-/// saffron dot when one needs you, and, folded, a dot when one has something new.
+/// A project's head, at the top of its card: its tile, its name, how its chats stand, and a chevron. A tap folds its chats away
+/// under it, or opens them again (remembered on this phone).
 struct ProjectHeader: View {
     let group: LanternView.Group
     let folded: Bool
     let toggle: () -> Void
     @Environment(\.theme) private var theme
 
+    private var name: String { group.project.isEmpty ? "No project" : group.project }
+    private var chats: String { group.rows.count == 1 ? "1 chat" : "\(group.rows.count) chats" }
+
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 6) {
-                Text(group.project.isEmpty ? "No project" : group.project)
-                    .font(.lantern(.footnote).weight(.semibold))
-                    .foregroundStyle(theme.muted)
-                    .lineLimit(1)
-                Text("\(group.rows.count)")
-                    .font(.lantern(.footnote).weight(.semibold).monospacedDigit())
-                    .foregroundStyle(theme.muted.opacity(0.7))
-                if group.needsYou > 0 {
-                    Circle().fill(theme.accent).frame(width: 7, height: 7)
-                } else if folded, group.unread > 0 {
-                    Circle().fill(theme.ink2).frame(width: 7, height: 7)
+            HStack(spacing: 12) {
+                ProjectTile(initial: group.initial.isEmpty ? "·" : group.initial, color: group.color, size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(.lantern(.body).weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                    standing
+                        .font(.lantern(.footnote))
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(theme.muted)
-                    .rotationEffect(.degrees(folded ? -90 : 0))
+                if folded, group.needsYou == 0, group.unread > 0 {
+                    Dot(color: theme.done)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.faint)
+                    .rotationEffect(.degrees(folded ? 0 : 90))
             }
-            .textCase(nil)
-            .padding(.top, 2)
+            .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .sensoryFeedback(.selection, trigger: folded)
-        .accessibilityLabel("\(group.project.isEmpty ? "No project" : group.project), \(group.rows.count == 1 ? "1 chat" : "\(group.rows.count) chats")\(group.needsYou > 0 ? ", \(group.needsYou) need you" : "")")
+        .accessibilityLabel("\(name), \(chats)\(group.needsYou > 0 ? ", \(group.needsYou) need you" : "")\(group.working > 0 ? ", \(group.working) working" : "")")
         .accessibilityValue(folded ? "Folded" : "Open")
         .accessibilityHint(folded ? "Shows its chats" : "Folds its chats away")
+    }
+
+    /// "8 chats · 1 needs you · 2 working": what waits on you in saffron, what works in its colour.
+    private var standing: Text {
+        var line = Text(chats).foregroundStyle(theme.muted)
+        if group.needsYou > 0 {
+            line = line + Text(" · ").foregroundStyle(theme.faint) + Text(group.needsYou == 1 ? "1 needs you" : "\(group.needsYou) need you").foregroundStyle(theme.accentInk).fontWeight(.semibold)
+        }
+        if group.working > 0 {
+            line = line + Text(" · ").foregroundStyle(theme.faint) + Text("\(group.working) working").foregroundStyle(theme.working)
+        }
+        return line
     }
 }
 

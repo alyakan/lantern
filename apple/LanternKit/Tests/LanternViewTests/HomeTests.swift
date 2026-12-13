@@ -85,6 +85,17 @@ struct HomeTests {
         #expect(groups([]).isEmpty)
     }
 
+    @Test func aProjectSaysHowManyOfItsChatsWorkAndCarriesItsColour() {
+        let list = rows([
+            chat("a1", project: "alpha", status: .working, activeAt: 100, color: "#5b5bd6"), chat("a2", project: "alpha", status: .working, activeAt: 200),
+            chat("a3", project: "alpha", activeAt: 300), chat("b1", project: "beta", activeAt: 900),
+        ], now: 2000, workingSince: ["a1": 50, "a2": 60])
+        let g = groups(list)
+        #expect(g.map(\.working) == [2, 0])
+        #expect(g.map(\.color) == ["#5b5bd6", nil])
+        #expect(g.map(\.initial) == ["A", "B"])
+    }
+
     @Test func keepsProjectsInNameOrderWhateverTheirChatsAreDoing() {
         let list = rows([
             chat("a", project: "alpha", status: .working, activeAt: 900), chat("b", project: "beta", activeAt: 990),

@@ -330,6 +330,12 @@ public struct Group: Equatable, Identifiable, Sendable {
     public var rows: [Row]
     public var needsYou: Int
     public var unread: Int
+    /// How many of its chats Claude works in.
+    public var working: Int = 0
+    /// The project's colour, from the first of its chats the Mac gave one.
+    public var color: String? = nil
+    /// Its letter, as its chats' tiles show it.
+    public var initial: String = ""
 }
 
 /// The rows under their projects, in the list's order inside each. The projects are by name (chats with no project last) and stay
@@ -343,7 +349,8 @@ public func groups(_ list: [Row]) -> [Group] {
     }
     return order.map { project in
         let rs = byProject[project] ?? []
-        return Group(project: project, rows: rs.sorted(by: byOrder), needsYou: rs.reduce(0) { $0 + ($1.status == .needsYou ? 1 : 0) + ($1.team?.needsYou ?? 0) }, unread: rs.filter(\.unread).count)
+        return Group(project: project, rows: rs.sorted(by: byOrder), needsYou: rs.reduce(0) { $0 + ($1.status == .needsYou ? 1 : 0) + ($1.team?.needsYou ?? 0) }, unread: rs.filter(\.unread).count,
+                     working: rs.filter { $0.status == .working }.count, color: rs.lazy.compactMap(\.projectColor).first, initial: rs.first?.initial ?? "")
     }.sorted { a, b in
         if a.project.isEmpty != b.project.isEmpty { return b.project.isEmpty }
         let c = a.project.compare(b.project, options: .caseInsensitive)
