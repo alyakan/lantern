@@ -1,0 +1,88 @@
+#if DEBUG
+    import Foundation
+    import LanternLink
+    import LanternProtocol
+    import LanternStore
+    import LanternSync
+
+    /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
+    /// nothing is kept: the phone's own marks live in memory.
+    enum Fixture: String {
+        case home, empty, pair, offline
+
+        static var requested: Fixture? {
+            let args = ProcessInfo.processInfo.arguments
+            guard let i = args.firstIndex(of: "-fixture"), i + 1 < args.count else { return nil }
+            return Fixture(rawValue: args[i + 1])
+        }
+
+        @MainActor
+        func model(appVersion: String) -> AppModel {
+            let m = AppModel(transport: Nowhere(), store: Kept(), secrets: Memory(), deviceName: "Preview", appVersion: appVersion)
+            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart"], macName: "Aly's MacBook Pro", protocol: 1)
+            switch self {
+            case .pair:
+                m.pretend(.unpaired)
+            case .empty:
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                m.sync.apply(.welcome(epoch: 1))
+                m.sync.apply(.pushed(.chats(.init(chats: []))))
+                m.sync.apply(.waiting([], observed: [:]))
+            case .offline:
+                m.pretend(.offline(reason: "Your Mac didn't answer.", retryIn: .seconds(8)))
+                fill(m)
+            case .home:
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+            }
+            m.sync.flush()
+            return m
+        }
+
+        @MainActor
+        private func fill(_ m: AppModel) {
+            let now = Int(Date().timeIntervalSince1970 * 1000)
+            let min = 60000
+            func chat(_ slot: String, _ title: String, _ project: String, _ status: ChatStatus, ago: Int, color: String? = nil, preview: String? = nil) -> RemoteChat {
+                RemoteChat(activeAt: now - ago, lastSeq: 10, preview: preview, project: project, projectColor: color, slot: slot, status: status, title: title)
+            }
+            let chats = [
+                chat("a", "Phone reconnect after sleep", "lantern", .needsYou, ago: 2 * min, color: "#e0a100", preview: "Run npm test in mobile/?"),
+                chat("b", "Native app: chats list", "lantern", .working, ago: 14 * min, color: "#e0a100", preview: "Writing HomeView.swift"),
+                chat("c", "Meal plan sync", "fuelfox", .working, ago: 3 * min, color: "#2f9e6e", preview: "Running the migration tests"),
+                chat("d", "Release 0.1.170", "lantern", .idle, ago: 35 * min, color: "#e0a100", preview: "Published the draft. Ready to install."),
+                chat("e", "Weight chart polish", "fuelfox", .idle, ago: 26 * 60 * min, color: "#2f9e6e", preview: "The chart now eases between weeks."),
+                chat("f", "Storage audit", "network-monitor", .asleep, ago: 4 * 24 * 60 * min, color: "#5b5bd6", preview: "Cleared 38 GB of build output."),
+                chat("g", "Form field truncation", "ios-app", .idle, ago: 9 * 24 * 60 * min, preview: "The description wraps now."),
+            ]
+            m.sync.apply(.welcome(epoch: 1))
+            m.sync.apply(.pushed(.chats(.init(chats: chats))))
+            let waiting = [
+                Waiting(at: now - 2 * min, chatTitle: "Phone reconnect after sleep", input: .object(["command": .string("npm test"), "description": .string("Run the phone's tests")]), requestId: "p1", slot: "a", toolName: "Bash"),
+            ]
+            m.sync.apply(.waiting(waiting, observed: [:]))
+            m.pins.set("d", pinned: true)
+            m.seen.markSeen("e", at: now)
+        }
+    }
+
+    /// A transport that never reaches anything.
+    private struct Nowhere: Transport {
+        func open(host _: String, port _: Int, within _: Duration) async throws -> any Link {
+            throw TransportError.unreachable("Nothing here.")
+        }
+    }
+
+    private final class Kept: MacStore {
+        func load() async throws -> PairedMac? { nil }
+        func save(_: PairedMac) async throws {}
+        func forget() async throws {}
+    }
+
+    private final class Memory: SecretStore {
+        var values: [String: String] = [:]
+        func get(_ key: String) throws -> String? { values[key] }
+        func set(_ value: String, for key: String) throws { values[key] = value }
+        func delete(_ key: String) throws { values[key] = nil }
+    }
+#endif

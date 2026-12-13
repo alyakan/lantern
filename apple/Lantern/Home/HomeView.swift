@@ -1,0 +1,292 @@
+import LanternLink
+import LanternProtocol
+import LanternStore
+import LanternView
+import SwiftUI
+
+/// Home: the chats on the Mac, what waits on you above them, and a search. How the list is grouped is chosen in the settings
+/// menu, not on the page.
+struct HomeView: View {
+    @Binding var open: String?
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+    @State private var query = ""
+    @State private var settings = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            list(now: Int(context.date.timeIntervalSince1970 * 1000))
+        }
+        .navigationTitle("Chats")
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search chats")
+        .toolbar { toolbar }
+        .sheet(isPresented: $settings) {
+            SettingsView().themed().environment(model)
+        }
+    }
+
+    private func list(now: Int) -> some View {
+        let s = model.sync.state
+        let all = rows(s.chats.filter { s.single == nil || $0.project == s.single?.name }, now: now, seen: model.seen.marks, workingSince: s.workingSince, pins: model.pins.slots)
+        let shown = all.filter { matches($0, query) }
+        let waiting = cards(s.waiting, chats: s.chats)
+        return List(selection: $open) {
+            if query.isEmpty, !waiting.isEmpty {
+                NeedsYouCard(cards: waiting) { open = waiting.first?.waiting.slot }
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
+            }
+            switch model.home.grouping {
+            case .recent:
+                ForEach(sections(shown)) { section in
+                    Section {
+                        ForEach(section.rows) { rowView($0, now: now) }
+                    } header: {
+                        SectionHeader(text: section.label)
+                    }
+                }
+            case .project:
+                ForEach(groups(shown)) { group in
+                    Section {
+                        ForEach(group.rows) { rowView($0, now: now) }
+                    } header: {
+                        SectionHeader(text: group.project.isEmpty ? "No project" : group.project)
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .listSectionSpacing(0)
+        .environment(\.defaultMinListHeaderHeight, 30)
+        .scrollContentBackground(.hidden)
+        .background(theme.ground)
+        .refreshable { await model.sync.refreshWaiting() }
+        .overlay { emptyState(all: all, shown: shown) }
+        .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
+        .animation(.smooth(duration: 0.3), value: shown.map(\.slot))
+    }
+
+    private func rowView(_ row: Row, now: Int) -> some View {
+        ChatRow(row: row, now: now)
+            .tag(row.slot)
+            .listRowBackground(open == row.slot ? theme.raised : theme.ground)
+            .listRowSeparatorTint(theme.line)
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                Button {
+                    model.pins.set(row.slot, pinned: !row.pinned)
+                } label: {
+                    Label(row.pinned ? "Unpin" : "Pin", systemImage: row.pinned ? "pin.slash.fill" : "pin.fill")
+                }
+                .tint(theme.accentInk)
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if row.status == .idle, !row.unread {
+                    Button {
+                        model.seen.markUnread(row.slot)
+                    } label: {
+                        Label("Unread", systemImage: "circlebadge.fill")
+                    }
+                    .tint(theme.done)
+                }
+            }
+            .contextMenu {
+                Button(row.pinned ? "Unpin" : "Pin", systemImage: row.pinned ? "pin.slash" : "pin") { model.pins.set(row.slot, pinned: !row.pinned) }
+                if row.status == .idle, !row.unread {
+                    Button("Mark as unread", systemImage: "circlebadge") { model.seen.markUnread(row.slot) }
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func emptyState(all: [Row], shown: [Row]) -> some View {
+        let s = model.sync.state
+        if !s.chatsLoaded {
+            if case let .offline(reason, _) = model.state {
+                OfflineView(reason: reason)
+            } else {
+                ProgressView().controlSize(.large).tint(theme.muted)
+            }
+        } else if all.isEmpty {
+            ContentUnavailableView {
+                Label("No chats yet", systemImage: "bubble.left.and.bubble.right")
+            } description: {
+                Text("Chats you start on your Mac, or here, show up in this list.")
+            }
+        } else if shown.isEmpty {
+            ContentUnavailableView.search(text: query)
+        }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Menu {
+                @Bindable var home = model.home
+                Picker(selection: $home.grouping) {
+                    Label("Recent", systemImage: "clock").tag(Grouping.recent)
+                    Label("By project", systemImage: "folder").tag(Grouping.project)
+                } label: {
+                    Label("Group chats", systemImage: "list.bullet.indent")
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Button("Settings", systemImage: "gearshape") { settings = true }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .accessibilityLabel("Home settings")
+            }
+        }
+    }
+}
+
+struct SectionHeader: View {
+    let text: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Text(text)
+            .font(.lantern(.footnote).weight(.semibold))
+            .foregroundStyle(theme.muted)
+            .textCase(nil)
+            .padding(.top, 2)
+    }
+}
+
+/// What waits on you, above the chats: how many, and of what kind and where. Tapping it goes to the first.
+struct NeedsYouCard: View {
+    let cards: [Card]
+    let go: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(action: go) {
+            HStack(spacing: 12) {
+                Image(systemName: cards.count == 1 ? "hand.raised.fill" : "tray.full.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(theme.onAccent)
+                    .frame(width: 34, height: 34)
+                    .background(theme.accent, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cards.count == 1 ? "1 thing needs you" : "\(cards.count) things need you")
+                        .font(.lantern(.body).weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                    Text(needsSummary(cards))
+                        .font(.lantern(.footnote))
+                        .foregroundStyle(theme.ink2)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.accentInk)
+            }
+            .padding(14)
+            .background(theme.accentSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.accent.opacity(0.45), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the first")
+    }
+}
+
+/// A quiet line under the title while the Mac can't be reached, with Try again.
+struct ConnectionBanner: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Group {
+            switch model.state {
+            case .offline where model.sync.state.chatsLoaded:
+                pill(icon: "wifi.exclamationmark", text: "Can't reach your Mac", action: "Try again") { model.connection.resume() }
+            case .connecting where model.sync.state.chatsLoaded:
+                pill(icon: nil, text: "Connecting…", action: nil) {}
+            default:
+                EmptyView()
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: model.state)
+    }
+
+    private func pill(icon: String?, text: String, action: String?, run: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            if let icon { Image(systemName: icon).foregroundStyle(theme.muted) } else { ProgressView().controlSize(.mini) }
+            Text(text).foregroundStyle(theme.ink2)
+            if let action {
+                Button(action, action: run)
+                    .font(.lantern(.footnote).weight(.semibold))
+                    .foregroundStyle(theme.accentInk)
+            }
+        }
+        .font(.lantern(.footnote))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: Capsule())
+        .padding(.vertical, 6)
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+/// Home before anything came from the Mac and it can't be reached: why, Try again, and an address to try instead.
+struct OfflineView: View {
+    let reason: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+    @State private var address = ""
+    @State private var problem: String?
+    @State private var trying = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "laptopcomputer.slash")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(theme.faint)
+            VStack(spacing: 6) {
+                Text("Can't reach your Mac")
+                    .font(.lantern(.heading))
+                    .foregroundStyle(theme.ink)
+                Text(reason)
+                    .font(.lantern(.callout))
+                    .foregroundStyle(theme.muted)
+                    .multilineTextAlignment(.center)
+            }
+            Button("Try again") { model.connection.resume() }
+                .buttonStyle(.glassProminent)
+                .tint(theme.accent)
+                .foregroundStyle(theme.onAccent)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Or type its address")
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.muted)
+                HStack {
+                    TextField("192.168.1.20 or a Tailscale address", text: $address)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .submitLabel(.go)
+                        .onSubmit(tryAddress)
+                    if trying { ProgressView().controlSize(.small) }
+                }
+                .padding(12)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                if let problem {
+                    Text(problem).font(.lantern(.footnote)).foregroundStyle(theme.del)
+                }
+            }
+            .padding(.top, 8)
+        }
+        .padding(28)
+        .frame(maxWidth: 420)
+    }
+
+    private func tryAddress() {
+        let text = address.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        trying = true
+        Task {
+            problem = await model.useAddress(text)
+            trying = false
+        }
+    }
+}

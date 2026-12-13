@@ -1,0 +1,136 @@
+import LanternDesign
+import LanternView
+import SwiftUI
+
+/// One chat in the list, as a message app lists a conversation: the project's tile, the title, the line it last said, and at
+/// the right when it was, or how it stands.
+struct ChatRow: View {
+    let row: Row
+    let now: Int
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            ProjectTile(initial: row.initial, color: row.projectColor, size: 42)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(row.title)
+                        .font(.lantern(.body).weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    when
+                }
+                HStack(alignment: .center, spacing: 8) {
+                    Text(subtitle)
+                        .font(.lantern(.callout))
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    StatusMark(row: row)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(accessibilityStatus)
+    }
+
+    /// What it last said, or its project when the Mac sent no line; an agent says its role.
+    private var subtitle: String {
+        if let preview = row.preview { return preview }
+        if let role = row.role { return role }
+        if let team = row.team { return teamSummary(team) }
+        return row.project.isEmpty ? "No project" : row.project
+    }
+
+    @ViewBuilder private var when: some View {
+        switch row.status {
+        case .working:
+            Text(row.elapsed.map(short) ?? "now")
+                .font(.lantern(.footnote).monospacedDigit())
+                .foregroundStyle(theme.working)
+        case .needsYou:
+            Text("Needs you")
+                .font(.lantern(.footnote).weight(.semibold))
+                .foregroundStyle(theme.accentInk)
+        default:
+            Text(row.status == .asleep ? "Asleep" : row.status == .ended ? "Stopped" : String(doneWhen(row.activeAt, now: now).dropFirst(5)))
+                .font(.lantern(.footnote))
+                .foregroundStyle(row.unread ? theme.ink2 : theme.faint)
+        }
+    }
+
+    private var accessibilityStatus: String {
+        switch row.status {
+        case .working: "Working"
+        case .needsYou: "Needs you"
+        default: row.unread ? "Unread" : ""
+        }
+    }
+}
+
+/// A project's letter on its colour: the chat is placed before it is read.
+struct ProjectTile: View {
+    let initial: String
+    let color: String?
+    var size: CGFloat = 42
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let tint = theme.tint(color)
+        Text(initial)
+            .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
+            .foregroundStyle(tint.fg)
+            .frame(width: size, height: size)
+            .background(tint.bg, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// How a chat stands, as a dot: saffron for what waits on you, cyan breathing while Claude works, green for what is new.
+struct StatusMark: View {
+    let row: Row
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if row.pinned, row.status != .working, row.status != .needsYou, !row.unread {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(theme.faint)
+                .rotationEffect(.degrees(45))
+        } else if row.status == .needsYou || (row.team?.needsYou ?? 0) > 0 {
+            Dot(color: theme.accent)
+        } else if row.status == .working {
+            WorkingDot(color: theme.working)
+        } else if row.unread {
+            Dot(color: theme.done)
+        }
+    }
+}
+
+struct Dot: View {
+    let color: Color
+    var body: some View {
+        Circle().fill(color).frame(width: 9, height: 9)
+    }
+}
+
+/// A dot that breathes, slowly, while Claude works (still when the reader asks for less motion).
+struct WorkingDot: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var lit = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 9, height: 9)
+            .opacity(still ? 1 : lit ? 1 : 0.35)
+            .onAppear {
+                guard !still else { return }
+                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { lit = true }
+            }
+    }
+}

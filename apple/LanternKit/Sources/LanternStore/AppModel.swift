@@ -95,6 +95,11 @@ public final class AppModel {
         }
     }
 
+    /// Shows the screens a state without a Mac behind it (screenshots and previews only).
+    public func pretend(_ state: ConnectionState) {
+        self.state = state
+    }
+
     /// Forgets the Mac: this phone is unpaired (the Mac still lists it until it is removed there), and what it kept of that Mac
     /// goes with it.
     public func unpair() async {
