@@ -1,0 +1,396 @@
+import LanternProtocol
+
+/// How much of a terminal command's output is kept (its end).
+public let shellKeepChars = 60000
+
+/// The client id a message's `sent_by` ends with ("phone-…:<client id>").
+private func clientId(of sentBy: String?) -> String? {
+    guard let sentBy, let colon = sentBy.lastIndex(of: ":") else { return nil }
+    return String(sentBy[sentBy.index(after: colon)...])
+}
+
+private func upsert(_ items: [Item], _ item: Item, merge: ((Item) -> Item)? = nil) -> [Item] {
+    guard let i = items.firstIndex(where: { $0.kind == item.kind && $0.id == item.id }) else { return items + [item] }
+    var next = items
+    next[i] = merge?(items[i]) ?? item
+    return next
+}
+
+private func mapUser(_ items: [Item], _ id: String, _ f: (inout UserItem) -> Void) -> [Item] {
+    items.map { if case var .user(u) = $0, u.id == id { f(&u); return .user(u) } else { return $0 } }
+}
+
+private func mapPrompt(_ items: [Item], _ id: String, _ f: (inout PromptItem) -> Void) -> [Item] {
+    items.map { if case var .prompt(p) = $0, p.id == id { f(&p); return .prompt(p) } else { return $0 } }
+}
+
+private func mapShell(_ items: [Item], _ id: String, _ f: (inout ShellItem) -> Void) -> [Item] {
+    items.map { if case var .shell(s) = $0, s.id == id { f(&s); return .shell(s) } else { return $0 } }
+}
+
+/// The step a file edit or test run belongs to (one that started it, or a new one when catching up mid-turn).
+private func onStep(_ items: [Item], _ id: String, _ f: (inout StepItem) -> Void) -> [Item] {
+    let base = items.contains { $0.kind == .step && $0.id == id } ? items : items + [.step(StepItem(id: id))]
+    return base.map { if case var .step(s) = $0, s.id == id { f(&s); return .step(s) } else { return $0 } }
+}
+
+private func isCompacting(_ item: Item) -> Bool {
+    if case let .compact(c) = item { c.state == .running } else { false }
+}
+
+/// The id of the message (or hook) that began the current turn.
+private func began(_ items: [Item], hooks: Bool) -> String? {
+    items.last { $0.kind == .user || (hooks && $0.kind == .hook) }?.id
+}
+
+/// A new compaction's id: named for the message that began its turn, like the turn's end, so an earlier page (built on its
+/// own) never names one the same as a later page's. A second one in the same turn is numbered.
+private func compactId(_ items: [Item]) -> String {
+    let base = "compact-\(began(items, hooks: false) ?? "start")"
+    let taken = items.filter { $0.kind == .compact && ($0.id == base || $0.id.hasPrefix("\(base)-")) }.count
+    return taken > 0 ? "\(base)-\(taken)" : base
+}
+
+private func keepEnd(_ text: String) -> String {
+    text.count > shellKeepChars ? String(text.suffix(shellKeepChars)) : text
+}
+
+/// One event, applied to a chat's view.
+public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
+    var v = view
+    let items = view.items
+    switch event {
+    case let .userText(e):
+        let cid = clientId(of: e.sentBy)
+        // The Mac's copy of a message this phone sent takes its place; the first message of a chat this phone started names
+        // no client id, and the first one waiting takes it.
+        var mine = cid.flatMap { cid in items.firstIndex { $0.kind == .user && $0.id == "local-\(cid)" } }
+        if mine == nil {
+            mine = items.firstIndex { if case let .user(u) = $0 { u.opening && u.sending } else { false } }
+        }
+        var item = UserItem(id: cid.map { "local-\($0)" } ?? "u-\(e.at.map(String.init) ?? "")-\(e.text.prefix(40))", text: e.text, at: e.at, sentBy: e.sentBy)
+        item.images = max(e.images ?? 0, 0)
+        if let mine, case let .user(kept) = items[mine] {
+            // An opening message keeps its id, so its row doesn't come in again; the pictures this phone sent are still where it kept them.
+            if kept.opening { item.id = kept.id }
+            if !kept.thumbs.isEmpty { item.thumbs = kept.thumbs }
+            v.items[mine] = .user(item)
+            v.thinking = true
+            v.stopping = false
+            return v
+        }
+        // A new message is a new turn, whoever sent it: a stop asked for earlier no longer ends this one.
+        v.items = upsert(items, .user(item))
+        v.thinking = e.sentBy != nil
+        v.stopping = false
+    case .thinking:
+        v.thinking = true
+    case let .textDelta(e):
+        if case let .assistant(a)? = items.first(where: { $0.kind == .assistant && $0.id == e.blockId }), !a.streaming { return view }
+        v.thinking = false
+        v.items = upsert(items, .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: true))) { old in
+            guard case var .assistant(a) = old else { return old }
+            a.text += e.text
+            return .assistant(a)
+        }
+    case let .assistantText(e):
+        v.thinking = false
+        v.items = upsert(items, .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: false)))
+    case let .toolStarted(e):
+        v.items = upsert(items, .step(StepItem(id: e.toolUseId, name: e.name, summary: e.summary))) { old in
+            guard case var .step(s) = old else { return old }
+            s.name = e.name
+            s.summary = e.summary
+            return .step(s)
+        }
+    case let .toolFinished(e):
+        // A step the person's Stop cut short ends with an error result: that is the stop's doing, not the work failing.
+        v.items = onStep(items, e.toolUseId) {
+            $0.done = true
+            $0.isError = e.isError && !view.stopping
+        }
+    case let .fileEdited(e):
+        v.items = onStep(items, e.toolUseId) { s in
+            s.edits = s.edits.filter { $0.path != e.path } + [FileEdit(path: e.path, created: e.created, added: e.added, removed: e.removed)]
+        }
+    case let .testsRan(e):
+        v.items = onStep(items, e.toolUseId) { $0.tests = StepTests(passed: e.passed, failed: e.failed, skipped: e.skipped) }
+    case .turnStopping:
+        v.stopping = true
+    case .compacting:
+        v.thinking = false
+        // Claude Code says it started as well as the Mac: one line all the same.
+        if !items.contains(where: isCompacting) { v.items = items + [.compact(CompactItem(id: compactId(items), state: .running))] }
+    case .compacted:
+        if items.contains(where: isCompacting) {
+            v.items = items.map { isCompacting($0) ? .compact(CompactItem(id: $0.id, state: .done)) : $0 }
+        } else {
+            // A chat caught up from its history, or one this phone heard only the end of.
+            v.items = items + [.compact(CompactItem(id: compactId(items), state: .done))]
+        }
+    case let .turnDone(e):
+        // A turn is named for the message (or post-hook) that began it, so the same end applied twice is one end.
+        let end = TurnItem(id: "turn-\(began(items, hooks: true) ?? "start")", isError: e.isError && !view.stopping, stopped: view.stopping, result: e.result, durationMs: e.durationMs)
+        v.thinking = false
+        v.stopping = false
+        if var context = view.context, let window = e.contextWindow {
+            context.window = window
+            v.context = context
+        }
+        // A compaction the turn ended without no longer says it is compacting.
+        let settled: [Item] = items.map {
+            switch $0 {
+            case var .assistant(a) where a.streaming:
+                a.streaming = false
+                return .assistant(a)
+            case let .compact(c) where c.state == .running:
+                return .compact(CompactItem(id: c.id, state: .ended))
+            default:
+                return $0
+            }
+        }
+        v.items = upsert(settled, .turn(end))
+    case let .permissionRequested(e):
+        v.items = upsert(items, .prompt(PromptItem(id: e.requestId, toolName: e.toolName, input: e.input, state: .open, by: nil))) { $0 }
+    case let .permissionWithdrawn(e):
+        v.items = mapPrompt(items, e.requestId) { if $0.state == .open { $0.state = .withdrawn } }
+    case let .permissionResolved(e):
+        v.items = mapPrompt(items, e.requestId) {
+            guard $0.state == .open || $0.state == .withdrawn else { return }
+            $0.state = e.allow ? .allowed : .denied
+            $0.by = e.by
+        }
+    case let .hookTurn(e):
+        v.items = upsert(items, .hook(HookItem(id: "hook-\(began(items, hooks: false) ?? "start")", text: e.text)))
+    case let .needsDesktop(e):
+        v.items = upsert(items, .desktop(DesktopItem(id: "desktop-\(e.what)", what: e.what)))
+    case .sessionStarted, .sessionEnded:
+        // A new claude, or none: nothing it was asking can be answered any more, and nothing it ran goes on.
+        v.thinking = false
+        v.background = []
+        v.items = items.map { if case var .prompt(p) = $0, p.state == .open { p.state = .withdrawn; return .prompt(p) } else { return $0 } }
+    case let .asleep(e):
+        if e.asleep { v.background = [] }
+    case .conversationReset:
+        v.items = []
+        v.todos = []
+        v.context = nil
+        v.hidden = 0
+        v.thinking = false
+    case let .commands(e):
+        v.commands = e.commands
+    case let .todos(e):
+        v.todos = e.items
+    case let .context(e):
+        v.context = ContextUse(tokens: e.tokens, window: e.window ?? view.context?.window)
+    case let .background(e):
+        v.background = e.tasks
+    case let .shellStarted(e):
+        v.items = upsert(items, .shell(ShellItem(id: e.id, command: e.command, output: "", status: .running, code: nil, secret: false))) { $0 }
+    case let .shellOutput(e):
+        v.items = mapShell(items, e.id) { $0.output = keepEnd($0.output + e.text) }
+    case let .shellSecret(e):
+        v.items = mapShell(items, e.id) { $0.secret = e.secret }
+    case let .shellDone(e):
+        v.items = mapShell(items, e.id) {
+            $0.status = e.stopped ? .stopped : e.code == 0 ? .done : .failed
+            $0.code = e.code
+            $0.secret = false
+        }
+    case .unknown:
+        // An event of a kind this app doesn't know (a newer Mac's): left alone, never a blank chat.
+        return view
+    }
+    return v
+}
+
+private func applyAll(_ view: ChatView, _ events: [RemoteEvent]) -> ChatView {
+    events.reduce(view, applyEvent)
+}
+
+/// Prompts that aren't waiting any more leave the home screen's stack.
+private func settleWaiting(_ waiting: [Waiting], _ slot: String, _ event: RemoteEvent) -> [Waiting] {
+    switch event {
+    case let .permissionResolved(e): waiting.filter { !($0.slot == slot && $0.requestId == e.requestId) }
+    case let .permissionWithdrawn(e): waiting.filter { !($0.slot == slot && $0.requestId == e.requestId) }
+    case .sessionStarted, .sessionEnded: waiting.filter { $0.slot != slot }
+    default: waiting
+    }
+}
+
+/// Keeps when each working chat was first seen working, and forgets the ones that are not working.
+private func workingSince(_ before: [String: Int], _ chats: [RemoteChat]) -> [String: Int] {
+    var next: [String: Int] = [:]
+    for c in chats where c.status == .working { next[c.slot] = before[c.slot] ?? c.activeAt }
+    return next
+}
+
+private func onStart(_ state: SyncState, _ id: String, _ f: (inout ChatStart) -> Void) -> SyncState {
+    guard let i = state.starts.firstIndex(where: { $0.id == id }) else { return state }
+    var s = state
+    f(&s.starts[i])
+    return s
+}
+
+/// The phone's picture of its Mac after `action`. Applying anything twice changes nothing: a catch-up (Reset) can overlap with
+/// live events, so every item has an id and events at or below a chat's last number are skipped.
+public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
+    var s = state
+    switch action {
+    case let .startAdded(start):
+        s.starts = state.starts.filter { $0.id != start.id } + [start]
+    case let .startMade(id, slot):
+        return onStart(state, id) {
+            $0.slot = slot
+            $0.problem = nil
+            $0.queued = []
+        }
+    case let .startFailed(id, problem):
+        return onStart(state, id) { $0.problem = problem }
+    case let .startAgain(id):
+        return onStart(state, id) { $0.problem = nil }
+    case let .startQueued(id, text):
+        return onStart(state, id) { $0.queued.append(text) }
+    case let .startGone(id):
+        s.starts = state.starts.filter { $0.id != id }
+    case let .welcome(epoch):
+        // Each connection is told the One project afresh: until it is, every project shows.
+        s.single = nil
+        guard state.epoch != epoch else { return s }
+        // Another run of Lantern: its numbers start again. A chat made for a start was the last run's: the start is done with.
+        s.epoch = epoch
+        s.plan = nil
+        s.providerUsage = [:]
+        s.starts = state.starts.filter { $0.slot == nil }
+        for slot in s.views.keys { s.views[slot]?.seq = 0 }
+    case let .waiting(list, observed):
+        for (slot, ids) in observed {
+            guard var view = s.views[slot] else { continue }
+            let pending = Set(list.filter { $0.slot == slot }.map(\.requestId))
+            let seen = Set(ids)
+            view.items = view.items.map {
+                if case var .prompt(p) = $0, p.state == .open, seen.contains(p.id), !pending.contains(p.id) {
+                    p.state = .withdrawn
+                    return .prompt(p)
+                }
+                return $0
+            }
+            s.views[slot] = view
+        }
+        s.waitingLoaded = true
+        s.waiting = list.sorted { $0.at < $1.at }
+    case let .desk(desk):
+        s.desk = desk
+    case let .work(work):
+        s.work = work
+    case let .webCards(cards):
+        s.webCards = cards
+    case let .sending(slot, cid, text, at, thumbs, opening):
+        var view = state.views[slot] ?? ChatView()
+        // A new chat whose first message the Mac has already told of: it is there, and isn't shown twice.
+        if opening, view.items.contains(where: { $0.kind == .user && !$0.id.hasPrefix("local-") }) { return state }
+        var item = UserItem(id: "local-\(cid)", text: text, at: at, sentBy: nil)
+        item.sending = true
+        item.images = thumbs.count
+        item.thumbs = thumbs
+        item.opening = opening
+        view.items = upsert(view.items, .user(item))
+        s.views[slot] = view
+    case let .held(slot, cid, text, at):
+        var view = state.views[slot] ?? ChatView()
+        var item = UserItem(id: "local-\(cid)", text: text, at: at, sentBy: nil)
+        item.held = true
+        view.items = upsert(view.items, .user(item))
+        s.views[slot] = view
+    case let .loadStarted(slot):
+        guard state.views[slot]?.loadError != nil else { return state }
+        s.views[slot]?.loadError = nil
+    case let .loadFailed(slot, why):
+        var view = state.views[slot] ?? ChatView()
+        view.loadError = why
+        s.views[slot] = view
+    case let .sendFailed(slot, cid, error, stale):
+        guard let view = state.views[slot] else { return state }
+        s.views[slot]?.items = mapUser(view.items, "local-\(cid)") {
+            $0.sending = false
+            $0.held = false
+            $0.failed = error
+            if stale { $0.stale = true }
+        }
+    case let .forget(slot):
+        // A message that is still going, or didn't go, is kept: it is what was typed, and the Mac has no copy of it.
+        guard let view = state.views[slot] else { return state }
+        let unsent = view.items.contains { if case let .user(u) = $0 { u.sending || u.held || u.failed != nil } else { false } }
+        if unsent { return state }
+        s.views[slot] = nil
+    case let .answeredWith(slot, requestId, text):
+        guard let view = state.views[slot] else { return state }
+        s.views[slot]?.items = mapPrompt(view.items, requestId) { $0.answer = text }
+    case let .earlier(slot, events, hidden):
+        var view = state.views[slot] ?? ChatView()
+        let earlier = applyAll(ChatView(), events).items.map { item -> Item in
+            // An answered prompt stays answered, whatever the older page says.
+            guard case .prompt = item, case let .prompt(current)? = view.items.first(where: { $0.kind == .prompt && $0.id == item.id }), current.state != .open else { return item }
+            return .prompt(current)
+        }
+        view.hidden = hidden
+        view.items = earlier + view.items.filter { it in !earlier.contains { $0.kind == it.kind && $0.id == it.id } }
+        s.views[slot] = view
+    case let .pushed(msg):
+        return pushed(state, msg)
+    }
+    return s
+}
+
+private func pushed(_ state: SyncState, _ msg: ServerMessage) -> SyncState {
+    var s = state
+    switch msg {
+    case let .chats(m):
+        s.chatsLoaded = true
+        s.chats = m.chats
+        s.workingSince = workingSince(state.workingSince, m.chats)
+        // A start whose chat is listed is that chat now.
+        s.starts = state.starts.filter { start in start.slot.map { slot in !m.chats.contains { $0.slot == slot } } ?? true }
+    case let .desk(m):
+        s.desk = m.desk
+    case let .work(m):
+        s.work = m.work
+    case let .webCards(m):
+        s.webCards = m.cards
+    case let .single(m):
+        s.single = m.single
+    case let .providerUsage(m):
+        s.providerUsage = Dictionary(m.usage.map { ($0.provider, $0) }, uniquingKeysWith: { $1 })
+    case let .plan(m):
+        s.plan = PlanUsage(updatedAt: m.updatedAt, used: m.used, resetsAt: m.resetsAt, status: m.status, week: m.weekUsed.map { .init(used: $0, resetsAt: m.weekResetsAt) }, accounts: m.accounts ?? [])
+    case let .event(m):
+        let view = state.views[m.slot] ?? ChatView()
+        s.waiting = settleWaiting(state.waiting, m.slot, m.event)
+        guard m.seq > view.seq else { return s }
+        var next = applyEvent(view, m.event)
+        next.seq = m.seq
+        s.views[m.slot] = next
+    case let .reset(m):
+        let view = state.views[m.slot] ?? ChatView()
+        // Page 0 starts the chat over, keeping only messages this phone sent that the Mac hasn't echoed yet, or that didn't go.
+        var base = view
+        if m.page == 0 {
+            base = ChatView()
+            base.commands = view.commands
+            base.items = view.items.filter { if case let .user(u) = $0 { u.sending || u.failed != nil } else { false } }
+        }
+        var next = applyAll(base, m.events)
+        next.seq = m.seq
+        next.hidden = m.hidden
+        next.resetting = !m.done
+        // A chat this phone already followed, started over because it was away too long: say how much it missed.
+        next.caughtUp = m.page == 0 ? (view.seq > 0 && m.seq > view.seq ? m.seq - view.seq : 0) : view.caughtUp
+        next.loaded = true
+        next.loadError = nil
+        s.views[m.slot] = next
+    case .welcome, .response, .unknown:
+        // A message of a kind this app doesn't know (a newer Mac's): left alone.
+        return state
+    }
+    return s
+}
