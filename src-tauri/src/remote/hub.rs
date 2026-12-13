@@ -444,8 +444,11 @@ struct PlanSeen {
     week: Option<(f64, Option<u64>)>,
     /// The other Claude accounts' windows, by account id: what a chat on each last said (the fields above are the default
     /// login's, so a chat on a second account no longer overwrites them).
-    accounts: std::collections::BTreeMap<String, (Option<(f64, Option<u64>)>, Option<(f64, Option<u64>)>)>,
+    accounts: std::collections::BTreeMap<String, (Window, Window)>,
 }
+
+/// A usage window: how much of it is used, and when it resets.
+type Window = Option<(f64, Option<u64>)>;
 
 /// The effort levels a model may take (Claude Code's and Codex's words): anything else the window says is left out.
 pub const EFFORT_WORDS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max"];

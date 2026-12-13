@@ -836,12 +836,6 @@ mod tests {
         assert!(tokio::time::timeout(Duration::from_millis(200), rx.recv()).await.is_err(), "a card was shown");
     }
 
-    fn main_agent_bridge() -> (Arc<PermissionBridge>, mpsc::UnboundedReceiver<UiEvent>, tempfile::TempDir) {
-        let (bridge, rx, dir) = setup();
-        bridge.set_orchestra(Arc::new(|_, _| Box::pin(async { BridgeResponse { allow: true, message: None, updated_input: None, failed: false } })));
-        (bridge, rx, dir)
-    }
-
     #[tokio::test]
     async fn a_chat_that_is_not_the_main_agent_refuses_orchestra_calls() {
         let (bridge, mut rx, _dir) = setup();
