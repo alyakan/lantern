@@ -87,7 +87,8 @@ private struct PreviewLineView: View {
 }
 
 /// Picks for a question prompt, one question after another: each option a row, ticked when picked (one, or several when the
-/// question allows), and a field for words of your own. `onSend` gets the answers once every question has one.
+/// question allows), and a field for words of your own. `onSend` gets the answers once every question has one. A question with
+/// one answer folds to its pick once made (held lit a moment first, the others dimmed), with Change to see them all again.
 struct QuestionForm: View {
     let questions: [Question]
     var sending = false
@@ -97,6 +98,13 @@ struct QuestionForm: View {
     @Environment(\.theme) private var theme
     @State private var picks: [String: [String]] = [:]
     @State private var typed: [String: String] = [:]
+    /// The one-answer questions folded to their pick.
+    @State private var folded: Set<String> = []
+    /// The one-answer questions whose pick is being held before they fold.
+    @State private var holding: Set<String> = []
+
+    /// How long a pick stays lit, the others dimmed, before its question folds.
+    private static let holdMs = 450
 
     var body: some View {
         let answers = answersFrom(questions, picks: picks, typed: typed)
@@ -107,16 +115,22 @@ struct QuestionForm: View {
                         Text(q.header.uppercased()).font(.lantern(.caption).weight(.bold)).tracking(0.6).foregroundStyle(theme.accentInk)
                     }
                     Text(q.question).font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink)
-                    ForEach(q.options, id: \.label) { option in
-                        optionRow(q, option)
+                    let isFolded = folded.contains(q.question)
+                    let chosen = picks[q.question, default: []]
+                    ForEach(q.options.filter { !isFolded || chosen.contains($0.label) }, id: \.label) { option in
+                        optionRow(q, option, folded: isFolded)
+                            .transition(.opacity)
                     }
-                    TextField("Or say something else", text: Binding(get: { typed[q.question] ?? "" }, set: { typed[q.question] = $0 }), axis: .vertical)
-                        .font(.lantern(.callout))
-                        .lineLimit(1 ... 4)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(fill ?? theme.sheetCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(fill == nil ? theme.line : .clear, lineWidth: 0.5))
+                    if !isFolded {
+                        TextField("Or say something else", text: Binding(get: { typed[q.question] ?? "" }, set: { typed[q.question] = $0 }), axis: .vertical)
+                            .font(.lantern(.callout))
+                            .lineLimit(1 ... 4)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(fill ?? theme.sheetCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(fill == nil ? theme.line : .clear, lineWidth: 0.5))
+                            .transition(.opacity)
+                    }
                 }
             }
             Button {
@@ -133,16 +147,37 @@ struct QuestionForm: View {
         }
     }
 
-    private func optionRow(_ q: Question, _ option: QuestionOption) -> some View {
-        let picked = picks[q.question, default: []].contains(option.label)
+    private func optionRow(_ q: Question, _ option: QuestionOption, folded isFolded: Bool) -> some View {
+        let chosen = picks[q.question, default: []]
+        let picked = chosen.contains(option.label)
+        // A one-answer question just picked: the others dim while the pick is held, before the fold.
+        let dimmed = holding.contains(q.question) && !picked
         return Button {
-            var now = picks[q.question, default: []]
+            if isFolded {
+                withAnimation(.smooth(duration: 0.35)) { _ = folded.remove(q.question) }
+                return
+            }
+            var now = chosen
             if q.multiSelect {
                 if picked { now.removeAll { $0 == option.label } } else { now.append(option.label) }
             } else {
                 now = picked ? [] : [option.label]
             }
-            withAnimation(.smooth(duration: 0.2)) { picks[q.question] = now }
+            withAnimation(.smooth(duration: 0.2)) {
+                picks[q.question] = now
+                if !q.multiSelect, !now.isEmpty { holding.insert(q.question) } else { holding.remove(q.question) }
+            }
+            guard !q.multiSelect, !now.isEmpty else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(Self.holdMs))
+                guard picks[q.question] == now else { return }
+                withAnimation(.smooth(duration: 0.35)) {
+                    holding.remove(q.question)
+                    folded.insert(q.question)
+                    // Words typed would be sent in place of the pick: folded, the pick is the answer.
+                    typed[q.question] = nil
+                }
+            }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: picked ? (q.multiSelect ? "checkmark.square.fill" : "checkmark.circle.fill") : (q.multiSelect ? "square" : "circle"))
@@ -154,14 +189,22 @@ struct QuestionForm: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if isFolded {
+                    Text("Change")
+                        .font(.lantern(.footnote).weight(.semibold))
+                        .foregroundStyle(theme.accentInk)
+                        .transition(.opacity)
+                }
             }
             .padding(12)
             .background(picked ? theme.accentSoft : fill ?? theme.sheetCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(picked ? theme.accent : fill == nil ? theme.line : .clear, lineWidth: picked ? 1.5 : 0.5))
+            .opacity(dimmed ? 0.45 : 1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .sensoryFeedback(.selection, trigger: picked)
         .accessibilityAddTraits(picked ? .isSelected : [])
+        .accessibilityHint(isFolded ? "Shows the other choices again" : "")
     }
 }
