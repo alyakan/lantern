@@ -309,6 +309,66 @@ struct HeroTests {
         let h = try #require(heroOf(cards([wait()], chats: [chat(project: nil)])))
         #expect(h.kicker == "Needs you")
     }
+
+    /// Inside a project the card holds only that project's, and doesn't name it (its name is the page's title).
+    @Test func aProjectsCardShowsOnlyWhatWaitsInIt() throws {
+        let list = cards([wait("f", slot: "b", at: 1), wait("l1", at: 2), wait("l2", at: 3)],
+                         chats: [chat(title: "Reconnect"), chat("b", title: "Plant badges", project: "fuelfox")])
+        let h = try #require(heroOf(list, in: "lantern"))
+        #expect(h.requestId == "l1" && h.title == "Reconnect")
+        #expect(h.kicker == "Needs you")
+        #expect(h.more == "1 more needs you")
+        #expect(heroOf(list, in: "rayak") == nil)
+    }
+}
+
+@Suite("The calm card, when nothing needs you")
+struct CalmTests {
+    private let list = [
+        chat("b", title: "Native app: chats list", status: .working, activeAt: 8000, preview: "Writing HomeView.swift"),
+        chat("c", title: "Arabic date picker", project: "rayak", status: .working, activeAt: 7000, preview: "Running the tests"),
+        chat("d", title: "Release 0.1.170", activeAt: 5000),
+        chat("e", title: "Older", activeAt: 3000),
+        chat("f", title: "Asleep since the Mac started", project: "rayak", activeAt: 0),
+    ]
+
+    @Test func homeSaysWhatWorksWhereAndWhatFinishedLast() {
+        let c = calmOf(rows(list, now: 9000))
+        #expect(c.kicker == "All clear · 2 working")
+        #expect(c.title == "Nothing needs you")
+        #expect(c.running.map(\.title) == ["Native app: chats list", "Arabic date picker"])
+        #expect(c.running.map(\.line) == ["lantern · Writing HomeView.swift", "rayak · Running the tests"])
+        #expect(c.last?.title == "Release 0.1.170")
+        #expect(c.last?.at == 5000)
+    }
+
+    @Test func aProjectsCalmCardHoldsOnlyItsChats() {
+        let c = calmOf(rows(list, now: 9000), in: "rayak")
+        #expect(c.kicker == "All clear · 1 working")
+        #expect(c.title == "Nothing needs you here")
+        #expect(c.running.map(\.line) == ["Running the tests"])
+        // A chat the Mac has no time for didn't finish at any time it can say.
+        #expect(c.last == nil)
+    }
+
+    @Test func aChatThatWentToSleepStillFinishedWhenItSays() {
+        let c = calmOf(rows([chat("s", title: "Storage audit", status: .asleep, activeAt: 4000)], now: 9000))
+        #expect(c.last?.title == "Storage audit")
+    }
+
+    @Test func nothingWorkingIsAllClear() {
+        let c = calmOf(rows([chat("d", title: "Release 0.1.170", activeAt: 5000)], now: 9000))
+        #expect(c.kicker == "All clear")
+        #expect(c.running.isEmpty)
+        #expect(c.more == 0)
+    }
+
+    @Test func showsThreeAtWorkAndCountsTheRest() {
+        let five = (1 ... 5).map { chat("w\($0)", title: "W\($0)", status: .working, activeAt: $0) }
+        let c = calmOf(rows(five, now: 9000))
+        #expect(c.running.count == 3)
+        #expect(c.more == 2)
+    }
 }
 
 @Suite("A project's row on Home")
@@ -320,17 +380,29 @@ struct ProjectRowTests {
         #expect(shortWhen(1_765_620_000_000 - 60_000, now: 1_765_620_000_000)?.hasPrefix("done") == false)
     }
 
-    @Test func saysWhatNeedsYouWorksAndIsNewThenHowManyChatsWhenQuiet() {
+    @Test func saysWhatNeedsYouThenWhatWorksThenItsLatestChat() {
         let g = groups(rows([
             chat("a", project: "lantern", status: .needsYou), chat("b", project: "lantern", status: .working), chat("c", project: "lantern", status: .working),
-            chat("d", project: "fuelfox", activeAt: 2000), chat("e", project: "fuelfox"), chat("f", project: "solo"),
-        ], now: 9000, seen: ["d": 1000, "e": 5000, "f": 5000]))
-        #expect(g.map { projectLine($0) } == ["1 new · 2 chats", "1 needs you · 2 working", "1 chat"])
+            chat("d", title: "Plant badges", project: "fuelfox", activeAt: 2000), chat("e", title: "Older", project: "fuelfox"),
+            chat("f", title: "Qibla", project: "solo"),
+            chat("g", title: "Date picker", project: "rayak", status: .working, preview: "Running the tests"), chat("h", project: "rayak"),
+        ], now: 9000, seen: ["d": 1000, "e": 5000, "f": 5000, "h": 5000]))
+        #expect(g.map { projectLine($0) } == [
+            ProjectLine(text: "Plant badges · 1 new · 2 chats", tone: .plain),
+            ProjectLine(text: "1 needs you · 2 working", tone: .needsYou),
+            ProjectLine(text: "Running the tests", tone: .working),
+            ProjectLine(text: "Qibla", tone: .plain),
+        ])
     }
 
     @Test func aTeamsAgentsThatNeedYouCount() {
         let g = groups(rows([chat("lead", project: "lantern", workflow: .team), chat("x", project: "lantern", status: .needsYou, lead: "lead"), chat("y", project: "lantern", status: .needsYou, lead: "lead")], now: 9000))
-        #expect(projectLine(g[0]) == "2 need you")
+        #expect(projectLine(g[0]).text == "2 need you")
+    }
+
+    @Test func twoAtWorkAreCounted() {
+        let g = groups(rows([chat("a", status: .working, preview: "One"), chat("b", status: .working, preview: "Two")], now: 9000))
+        #expect(projectLine(g[0]) == ProjectLine(text: "2 working", tone: .working))
     }
 
     @Test func knowsWhenItsLatestChatLastMoved() {

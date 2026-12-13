@@ -49,18 +49,7 @@ struct HomeView: View {
                 .presentationDetents([.medium, .large])
         }
         // Review goes through what waits in one sheet: each answered decision gives its place to the next.
-        .sheet(isPresented: Binding(get: { deciding != nil }, set: { if !$0 { deciding = nil } })) {
-            if let current = deciding {
-                DecideSheet(request: $deciding, current: current)
-                    .id(current.requestId)
-                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
-                    .animation(.smooth(duration: 0.35), value: current.requestId)
-                    .themed()
-                    .environment(model)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
-        }
+        .decideSheet($deciding)
     }
 
     private func list(now: Int) -> some View {
@@ -74,6 +63,17 @@ struct HomeView: View {
                     deciding = DecideRequest(slot: hero.slot, requestId: hero.requestId, queue: queue)
                 }
                 .id(hero.requestId)
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 0, trailing: 16))
+                .selectionDisabled()
+            } else if query.isEmpty, s.chatsLoaded, !all.isEmpty {
+                // Nothing needs you: the card's place holds what works and what finished last, so the page keeps its shape.
+                CalmCard(calm: calmOf(all), now: now) { slot in
+                    project = all.first { $0.slot == slot }?.project ?? project
+                    open = slot
+                }
                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
@@ -106,7 +106,7 @@ struct HomeView: View {
                         }
                         .buttonStyle(.plain)
                         .listRowBackground(theme.ground)
-                        .listRowSeparatorTint(theme.line)
+                        .listRowSeparator(.hidden)
                         .selectionDisabled()
                     }
                 } header: {
@@ -119,7 +119,8 @@ struct HomeView: View {
                         ProjectRow(group: group, now: now)
                             .tag(group.project)
                             .listRowBackground(project == group.project ? theme.raised : theme.ground)
-                            .listRowSeparatorTint(theme.line)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                     }
                 } header: {
                     SectionHeader(text: "Projects")
@@ -136,7 +137,7 @@ struct HomeView: View {
                         }
                         .buttonStyle(.plain)
                         .listRowBackground(theme.ground)
-                        .listRowSeparatorTint(theme.line)
+                        .listRowSeparator(.hidden)
                         .selectionDisabled()
                     }
                 }

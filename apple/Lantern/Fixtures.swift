@@ -10,7 +10,7 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, byproject, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose, live
+        case home, calm, byproject, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose, live
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
@@ -237,6 +237,9 @@
             case .byproject:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
+            case .calm:
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m, calm: true)
             case .starting:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
@@ -276,7 +279,7 @@
         }
 
         @MainActor
-        private func fill(_ m: AppModel) {
+        private func fill(_ m: AppModel, calm: Bool = false) {
             let now = Int(Date().timeIntervalSince1970 * 1000)
             let min = 60000
             func chat(_ slot: String, _ title: String, _ project: String, _ status: ChatStatus, ago: Int, color: String? = nil, preview: String? = nil) -> RemoteChat {
@@ -284,7 +287,7 @@
                            title: title, workflow: .chat)
             }
             let chats = [
-                chat("a", "Phone reconnect after sleep", "lantern", .needsYou, ago: 2 * min, color: "#e0a100", preview: "Run npm test in mobile/?"),
+                chat("a", "Phone reconnect after sleep", "lantern", calm ? .idle : .needsYou, ago: 2 * min, color: "#e0a100", preview: "Run npm test in mobile/?"),
                 chat("b", "Native app: chats list", "lantern", .working, ago: 14 * min, color: "#e0a100", preview: "Writing HomeView.swift"),
                 chat("c", "Meal plan sync", "fuelfox", .working, ago: 3 * min, color: "#2f9e6e", preview: "Running the migration tests"),
                 chat("d", "Release 0.1.170", "lantern", .idle, ago: 35 * min, color: "#e0a100", preview: "Published the draft. Ready to install."),
@@ -315,7 +318,7 @@
                     ]),
                 ])])]), requestId: "p3", slot: "a", toolName: "AskUserQuestion"),
             ]
-            m.sync.apply(.waiting(waiting, observed: [:]))
+            m.sync.apply(.waiting(calm ? [] : waiting, observed: [:]))
             m.pins.set("d", pinned: true)
             m.seen.markSeen("e", at: now)
         }

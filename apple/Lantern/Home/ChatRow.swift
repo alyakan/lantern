@@ -35,7 +35,6 @@ struct InboxRow: View {
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 20 }
         .accessibilityElement(children: .combine)
         .accessibilityValue(accessibilityStatus)
     }
@@ -77,8 +76,9 @@ struct InboxRow: View {
     }
 }
 
-/// A project on Home: a dot for what is in it (saffron needs you, cyan working, ink new), its name in its colour, when its
-/// latest chat moved, and how its chats stand in grey under it. A tap opens its chats.
+/// A project on Home: its letter on its colour (with a mark at the corner while something in it needs you, works or is new),
+/// its name, when its latest chat moved, and under it what needs you, what its chat is doing, or its latest chat. A tap opens
+/// its chats.
 struct ProjectRow: View {
     let group: LanternView.Group
     let now: Int
@@ -87,30 +87,38 @@ struct ProjectRow: View {
     private var name: String { group.project.isEmpty ? "No project" : group.project }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            ZStack { mark }.frame(width: 10, height: 20)
-            VStack(alignment: .leading, spacing: 3) {
+        let line = projectLine(group)
+        HStack(spacing: 12) {
+            ProjectTile(initial: group.project.isEmpty ? "·" : group.initial, color: group.color, size: 40)
+                .overlay(alignment: .bottomTrailing) {
+                    if group.needsYou > 0 || group.working > 0 || group.unread > 0 {
+                        mark
+                            .padding(2.5)
+                            .background(theme.ground, in: Circle())
+                            .offset(x: 4, y: 4)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(name)
                         .font(.lantern(.body).weight(.semibold))
-                        .foregroundStyle(group.project.isEmpty ? theme.ink2 : theme.tint(group.color).fg)
+                        .foregroundStyle(group.project.isEmpty ? theme.ink2 : theme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Text(group.working > 0 ? "now" : (shortWhen(group.latestAt, now: now) ?? ""))
                         .font(.lantern(.footnote))
                         .foregroundStyle(theme.muted)
                 }
-                Text(projectLine(group))
+                Text(line.text)
                     .font(.lantern(.callout))
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(line.tone == .needsYou ? theme.accentInk : line.tone == .working ? theme.working : theme.muted)
                     .lineLimit(1)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 5)
         .contentShape(Rectangle())
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 20 }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name), \(projectLine(group))")
+        .accessibilityLabel("\(name), \(line.text)")
     }
 
     @ViewBuilder private var mark: some View {

@@ -381,16 +381,35 @@ public func standingLine(_ row: Row, now: Int) -> String {
     }
 }
 
-/// A project's grey line on Home: what needs you, works and is new in it ("1 needs you · 2 working"), and how many chats it has
-/// when none of them needs you or works.
-public func projectLine(_ g: Group) -> String {
+/// A project's line on Home, and how it is coloured.
+public struct ProjectLine: Equatable, Sendable {
+    public enum Tone: Equatable, Sendable { case needsYou, working, plain }
+    public var text: String
+    public var tone: Tone
+    public init(text: String, tone: Tone) {
+        self.text = text
+        self.tone = tone
+    }
+}
+
+/// A project's line under its name on Home: what needs you ("1 needs you · 2 working"); else what its one working chat is doing
+/// ("Running the tests", or "2 working"); else its latest chat, what is new and how many it has ("Plant badges · 1 new · 4 chats").
+public func projectLine(_ g: Group) -> ProjectLine {
+    if g.needsYou > 0 {
+        var text = g.needsYou == 1 ? "1 needs you" : "\(g.needsYou) need you"
+        if g.working > 0 { text += " · \(g.working) working" }
+        return ProjectLine(text: text, tone: .needsYou)
+    }
+    if g.working > 1 { return ProjectLine(text: "\(g.working) working", tone: .working) }
+    if g.working == 1 {
+        let doing = g.rows.first { $0.status == .working }?.preview?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ProjectLine(text: doing.flatMap { $0.isEmpty ? nil : $0 } ?? "Working", tone: .working)
+    }
     var parts: [String] = []
-    if g.needsYou > 0 { parts.append(g.needsYou == 1 ? "1 needs you" : "\(g.needsYou) need you") }
-    if g.working > 0 { parts.append("\(g.working) working") }
-    let busy = !parts.isEmpty
+    if let latest = g.rows.max(by: { $0.activeAt < $1.activeAt }) { parts.append(latest.title) }
     if g.unread > 0 { parts.append("\(g.unread) new") }
-    if !busy { parts.append(g.rows.count == 1 ? "1 chat" : "\(g.rows.count) chats") }
-    return parts.joined(separator: " · ")
+    if g.rows.count > 1 { parts.append("\(g.rows.count) chats") }
+    return ProjectLine(text: parts.joined(separator: " · "), tone: .plain)
 }
 
 /// Home's Needs you card: the oldest thing waiting, large, with how many more wait behind it.
@@ -413,10 +432,12 @@ public struct Hero: Equatable, Sendable {
     public var more: String?
 }
 
-/// The card for what waits (`list` oldest first, as `cards` gives it), or nil when nothing does.
-public func heroOf(_ list: [Card]) -> Hero? {
+/// The card for what waits (`list` oldest first, as `cards` gives it), or nil when nothing does. In a project (`in`), only what
+/// waits in it, and the card doesn't name the project (it is the page's title).
+public func heroOf(_ all: [Card], in only: String? = nil) -> Hero? {
+    let list = only.map { p in all.filter { ($0.chat?.project?.trimmingCharacters(in: .whitespaces) ?? "") == p } } ?? all
     guard let c = list.first else { return nil }
-    let project = c.chat?.project?.trimmingCharacters(in: .whitespaces) ?? ""
+    let project = only == nil ? c.chat?.project?.trimmingCharacters(in: .whitespaces) ?? "" : ""
     let approval = approvalOf(c.waiting.toolName, c.waiting.input)
     let others = list.count - 1
     return Hero(
@@ -425,4 +446,53 @@ public func heroOf(_ list: [Card]) -> Hero? {
         code: approval == nil && c.view.kind == .allow ? c.view.detail : nil, note: approval.flatMap { $0.why.isEmpty ? nil : $0.why },
         allows: c.view.kind == .allow, more: others == 0 ? nil : others == 1 ? "1 more needs you" : "\(others) more need you"
     )
+}
+
+/// A chat at work on the calm card: its name, and where it is and what it is doing ("lantern · Writing HomeView.swift"; in a
+/// project, without the project, and how long it has been at it).
+public struct CalmRun: Equatable, Sendable {
+    public var slot: String
+    public var title: String
+    public var line: String
+}
+
+/// What the Needs you card turns into when nothing needs you: what works, and what finished last.
+public struct Calm: Equatable, Sendable {
+    /// "All clear · 2 working"
+    public var kicker: String
+    /// "Nothing needs you" (in a project: "… here")
+    public var title: String
+    /// The first three at work.
+    public var running: [CalmRun]
+    /// How many more work beyond them.
+    public var more: Int
+    /// The chat that finished last, and when (nil when none did at a time the Mac knows).
+    public var last: (slot: String, title: String, at: Int)?
+
+    public static func == (a: Calm, b: Calm) -> Bool {
+        a.kicker == b.kicker && a.title == b.title && a.running == b.running && a.more == b.more
+            && a.last?.slot == b.last?.slot && a.last?.title == b.last?.title && a.last?.at == b.last?.at
+    }
+}
+
+/// The calm card for `list` (the rows, in their order), or for one project's (`in`).
+public func calmOf(_ list: [Row], in only: String? = nil) -> Calm {
+    let mine = only.map { p in list.filter { $0.project == p } } ?? list
+    let working = mine.filter { $0.status == .working }
+    let running = working.prefix(3).map { r in
+        let doing = r.preview?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Working"
+        let line = only == nil ? [r.project.nilIfEmpty, doing].compactMap { $0 }.joined(separator: " · ") : [doing, r.elapsed].compactMap { $0 }.joined(separator: " · ")
+        return CalmRun(slot: r.slot, title: r.title, line: line)
+    }
+    let last = mine.filter { ($0.status == .idle || $0.status == .asleep) && $0.activeAt > 0 }.max { $0.activeAt < $1.activeAt }
+    return Calm(
+        kicker: working.isEmpty ? "All clear" : "All clear · \(working.count) working",
+        title: only == nil ? "Nothing needs you" : "Nothing needs you here",
+        running: Array(running), more: max(0, working.count - 3),
+        last: last.map { ($0.slot, $0.title, $0.activeAt) }
+    )
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

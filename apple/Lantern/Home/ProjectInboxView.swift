@@ -14,11 +14,13 @@ struct ProjectInboxView: View {
     #else
         @State private var closing: Closing?
     #endif
+    @State private var deciding: DecideRequest?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             list(now: Int(context.date.timeIntervalSince1970 * 1000))
         }
+        .decideSheet($deciding)
         .sheet(item: $closing) { c in
             CloseChatSheet(closing: c) { if open == c.slot { open = nil } }.themed().environment(model)
         }
@@ -28,13 +30,32 @@ struct ProjectInboxView: View {
         let s = model.sync.state
         let mine = rows(s.chats.filter { ($0.project ?? "") == project }, now: now, seen: model.seen.marks, workingSince: s.workingSince, pins: model.pins.slots)
         let starts = s.starts.filter { $0.projectName == project }
+        let hero = heroOf(cards(s.waiting, chats: s.chats), in: project)
         return List(selection: $open) {
+            // The project's own card: the oldest thing waiting in it, or, when nothing does, what works in it and what finished last.
+            if let hero {
+                NeedsYouHero(hero: hero) { queue in
+                    deciding = DecideRequest(slot: hero.slot, requestId: hero.requestId, queue: queue)
+                }
+                .id(hero.requestId)
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                .selectionDisabled()
+            } else if !mine.isEmpty {
+                CalmCard(calm: calmOf(mine, in: project), now: now) { slot in open = slot }
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                    .selectionDisabled()
+            }
             ForEach(starts, id: \.id) { start in
                 StartRow(start: start, color: mine.lazy.compactMap(\.projectColor).first)
                     .tag(startTag(start.id))
                     .listRowBackground(open == startTag(start.id) ? theme.raised : theme.ground)
-                    .listRowSeparatorTint(theme.line)
-                    .listRowSeparator(.hidden, edges: .top)
+                    .listRowSeparator(.hidden)
             }
             ForEach(mine) { row in
                 actions(InboxRow(row: row, now: now), row)
@@ -54,14 +75,16 @@ struct ProjectInboxView: View {
         }
         .animation(.smooth(duration: 0.3), value: mine.map(\.slot))
         .animation(.smooth(duration: 0.3), value: starts.map(\.id))
+        .animation(.smooth(duration: 0.35), value: hero?.requestId)
     }
 
     private func actions(_ content: some View, _ row: Row) -> some View {
         content
             .tag(row.slot)
             .listRowBackground(open == row.slot ? theme.raised : theme.ground)
-            .listRowSeparatorTint(theme.line)
-            .listRowSeparator(.hidden, edges: .top)
+            .listRowSeparator(.hidden)
+            // No lines between chats: a little less air holds them together.
+            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button {
                     model.pins.set(row.slot, pinned: !row.pinned)
