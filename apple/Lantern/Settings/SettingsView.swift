@@ -3,7 +3,7 @@ import LanternStore
 import LanternView
 import SwiftUI
 
-/// The phone's settings: which Mac, notifications, and unpairing. (How the chats are listed is on the Chats page.)
+/// The phone's settings: which Mac, how the chats are listed, notifications, and unpairing.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var unpairing = false
 
     var body: some View {
+        @Bindable var home = model.home
         NavigationStack {
             Form {
                 Section("Mac") {
@@ -19,6 +20,12 @@ struct SettingsView: View {
                     if case let .connected(welcome, host) = model.state {
                         LabeledContent("Lantern", value: welcome.appVersion)
                         LabeledContent("Address", value: host)
+                    }
+                }
+                Section("Chats") {
+                    Picker("List chats by", selection: $home.grouping) {
+                        Text("Recent").tag(Grouping.recent)
+                        Text("Project").tag(Grouping.project)
                     }
                 }
                 Section {

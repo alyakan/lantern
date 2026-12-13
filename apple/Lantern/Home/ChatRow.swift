@@ -80,6 +80,54 @@ struct ChatRow: View {
     }
 }
 
+/// A chat in its project's card: a dot before the title only when there is something to see (working, needs you, new), the
+/// title, its state in grey under it ("editing 3 files", "asleep", "done 01:10"), and how long it has worked at the right.
+struct ProjectChatRow: View {
+    let row: Row
+    let now: Int
+    @Environment(\.theme) private var theme
+
+    private var quiet: Bool { row.status == .asleep || row.status == .ended }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .center, spacing: 8) {
+                    mark
+                    Text(row.title)
+                        .font(.lantern(.body).weight(row.unread || row.status == .needsYou ? .semibold : .regular))
+                        .foregroundStyle(quiet ? theme.muted : theme.ink)
+                        .lineLimit(1)
+                }
+                Text(standingLine(row, now: now))
+                    .font(.lantern(.callout))
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if row.status == .working, let elapsed = row.elapsed {
+                Text(short(elapsed))
+                    .font(.lantern(.callout).weight(.semibold).monospacedDigit())
+                    .foregroundStyle(theme.ink2)
+            }
+        }
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var mark: some View {
+        if row.status == .needsYou || (row.team?.needsYou ?? 0) > 0 {
+            Dot(color: theme.accent)
+        } else if row.status == .working {
+            WorkingDot(color: theme.working)
+                .background(Circle().fill(theme.working.opacity(0.22)).frame(width: 17, height: 17))
+        } else if row.unread {
+            Dot(color: theme.ink)
+        }
+    }
+}
+
 /// A project's letter on its colour: the chat is placed before it is read.
 struct ProjectTile: View {
     let initial: String

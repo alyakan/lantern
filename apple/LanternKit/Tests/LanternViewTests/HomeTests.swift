@@ -237,3 +237,24 @@ struct UnreadTests {
         #expect(!isUnread(chat(status: .working, activeAt: 51), seen: ["a": 50]))
     }
 }
+
+@Suite("A chat's grey line under its title, in a project's card")
+struct StandingLineTests {
+    private let now = 1_000_000_000
+    private func one(_ c: RemoteChat) -> Row { rows([c], now: now)[0] }
+
+    @Test func aWorkingChatSaysWhatItIsDoingInLowerCaseOrThatItWorks() {
+        #expect(standingLine(one(chat(status: .working, activeAt: now, preview: "Editing 3 files")), now: now) == "editing 3 files")
+        #expect(standingLine(one(chat(status: .working, activeAt: now)), now: now) == "working")
+    }
+
+    @Test func aChatThatNeedsYouSaysSo() {
+        #expect(standingLine(one(chat(status: .needsYou, activeAt: now, preview: "Run npm test?")), now: now) == "needs you")
+    }
+
+    @Test func aQuietChatSaysWhenItWasDoneAndAnAsleepOrStoppedOneSaysThat() {
+        #expect(standingLine(one(chat(status: .idle, activeAt: now)), now: now).hasPrefix("done "))
+        #expect(standingLine(one(chat(status: .asleep, activeAt: now)), now: now) == "asleep")
+        #expect(standingLine(one(chat(status: .ended, activeAt: now)), now: now) == "stopped")
+    }
+}

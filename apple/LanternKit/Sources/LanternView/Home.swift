@@ -357,3 +357,17 @@ public func groups(_ list: [Row]) -> [Group] {
         return c == .orderedSame ? a.project < b.project : c == .orderedAscending
     }
 }
+
+/// A chat's grey line under its title in a project's card: what it is doing while it works ("editing 3 files"), "needs you",
+/// "asleep", "stopped", or when it was done ("done 01:10").
+public func standingLine(_ row: Row, now: Int) -> String {
+    switch row.status {
+    case .working:
+        guard let said = row.preview, let first = said.first else { return "working" }
+        return first.lowercased() + said.dropFirst()
+    case .needsYou: return "needs you"
+    case .asleep: return "asleep"
+    case .ended: return "stopped"
+    default: return doneWhen(row.activeAt, now: now)
+    }
+}

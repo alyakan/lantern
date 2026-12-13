@@ -4,8 +4,8 @@ import LanternStore
 import LanternView
 import SwiftUI
 
-/// Home, as Saffron & Ink draws it: "Chats" with the tightest usage limit, Search and Settings beside it,
-/// what waits on you, Recent or Projects, and the chats. New chat is the tab bar's circle.
+/// Home, as Saffron & Ink draws it: "Chats" with the tightest usage limit, Search and Settings beside it, what waits on you,
+/// and the chats. How they are listed (Recent or Projects) is tucked away in Settings; New chat is the tab bar's circle.
 struct HomeView: View {
     @Binding var open: String?
     /// Opens New chat.
@@ -82,19 +82,6 @@ struct HomeView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
             }
-            // How the chats are listed: neutral, iOS's own switch (saffron is for what you act on).
-            if query.isEmpty, !searching, all.count > 1 {
-                @Bindable var home = model.home
-                Picker("List the chats", selection: $home.grouping) {
-                    Text("Recent").tag(Grouping.recent)
-                    Text("Projects").tag(Grouping.project)
-                }
-                .pickerStyle(.segmented)
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
-                .selectionDisabled()
-            }
             // Work web Claude sent from claude.ai, waiting for a Run.
             if query.isEmpty, !s.webCards.isEmpty {
                 Section {
@@ -135,24 +122,21 @@ struct HomeView: View {
                 ForEach(groups(shown)) { group in
                     // A search shows what it found in every project, folded or not.
                     let folded = query.isEmpty && model.home.isFolded(group.project)
-                    // Each project is a card: its head, which folds its chats away, and its chats under it.
+                    // Each project: its name and count over a card of its chats; its head folds the card away.
                     Section {
+                        if !folded {
+                            ForEach(group.rows) { projectRowView($0, now: now) }
+                        }
+                    } header: {
                         ProjectHeader(group: group, folded: folded) {
                             withAnimation(.smooth(duration: 0.3)) { model.home.toggleFolded(group.project) }
-                        }
-                        .listRowBackground(theme.surface)
-                        .listRowSeparator(folded ? .hidden : .visible, edges: .bottom)
-                        .listRowSeparatorTint(theme.line)
-                        .selectionDisabled()
-                        if !folded {
-                            ForEach(group.rows) { rowView($0, now: now, showProject: false) }
                         }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
-        .listSectionSpacing(model.home.grouping == .project ? .custom(12) : .compact)
+        .listSectionSpacing(model.home.grouping == .project ? .custom(4) : .compact)
         .environment(\.defaultMinListHeaderHeight, 28)
         .scrollContentBackground(.hidden)
         .background(theme.ground)
@@ -175,7 +159,16 @@ struct HomeView: View {
     }
 
     private func rowView(_ row: Row, now: Int, showProject: Bool) -> some View {
-        ChatRow(row: row, now: now, showProject: showProject)
+        actions(ChatRow(row: row, now: now, showProject: showProject), row)
+    }
+
+    /// A chat in its project's card: no tile (the project is its head), its state as a grey line.
+    private func projectRowView(_ row: Row, now: Int) -> some View {
+        actions(ProjectChatRow(row: row, now: now), row)
+    }
+
+    private func actions(_ content: some View, _ row: Row) -> some View {
+        content
             .tag(row.slot)
             .listRowBackground(open == row.slot ? theme.raised : theme.surface)
             .listRowSeparatorTint(theme.line)
@@ -323,8 +316,8 @@ struct SectionHeader: View {
     }
 }
 
-/// A project's head, at the top of its card: its tile, its name, how its chats stand, and a chevron. A tap folds its chats away
-/// under it, or opens them again (remembered on this phone).
+/// A project's head, over its card: its name, how many chats it has in its colour, and a chevron. A tap folds its card away,
+/// or opens it again (remembered on this phone).
 struct ProjectHeader: View {
     let group: LanternView.Group
     let folded: Bool
@@ -332,50 +325,39 @@ struct ProjectHeader: View {
     @Environment(\.theme) private var theme
 
     private var name: String { group.project.isEmpty ? "No project" : group.project }
-    private var chats: String { group.rows.count == 1 ? "1 chat" : "\(group.rows.count) chats" }
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 12) {
-                ProjectTile(initial: group.initial.isEmpty ? "·" : group.initial, color: group.color, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
-                        .font(.lantern(.body).weight(.semibold))
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-                    standing
-                        .font(.lantern(.footnote))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if folded, group.needsYou == 0, group.unread > 0 {
+            HStack(spacing: 8) {
+                Text(name)
+                    .font(.lantern(.body).weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+                Text("\(group.rows.count)")
+                    .font(.lantern(.body).weight(.semibold).monospacedDigit())
+                    .foregroundStyle(theme.tint(group.color).fg)
+                if folded, group.needsYou > 0 {
+                    Dot(color: theme.accent)
+                } else if folded, group.unread > 0 {
                     Dot(color: theme.ink)
                 }
-                Image(systemName: "chevron.right")
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.down")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(theme.faint)
-                    .rotationEffect(.degrees(folded ? 0 : 90))
+                    .rotationEffect(.degrees(folded ? -90 : 0))
             }
-            .padding(.vertical, 4)
+            .textCase(nil)
+            .padding(.leading, 4)
+            .padding(.top, 2)
+            .padding(.bottom, -2)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .sensoryFeedback(.selection, trigger: folded)
-        .accessibilityLabel("\(name), \(chats)\(group.needsYou > 0 ? ", \(group.needsYou) need you" : "")\(group.working > 0 ? ", \(group.working) working" : "")")
+        .accessibilityLabel("\(name), \(group.rows.count == 1 ? "1 chat" : "\(group.rows.count) chats")\(group.needsYou > 0 ? ", \(group.needsYou) need you" : "")\(group.working > 0 ? ", \(group.working) working" : "")")
         .accessibilityValue(folded ? "Folded" : "Open")
         .accessibilityHint(folded ? "Shows its chats" : "Folds its chats away")
-    }
-
-    /// "8 chats · 1 needs you · 2 working": what waits on you in saffron, what works in its colour.
-    private var standing: Text {
-        var line = Text(chats).foregroundStyle(theme.muted)
-        if group.needsYou > 0 {
-            line = line + Text(" · ").foregroundStyle(theme.faint) + Text(group.needsYou == 1 ? "1 needs you" : "\(group.needsYou) need you").foregroundStyle(theme.accentInk).fontWeight(.semibold)
-        }
-        if group.working > 0 {
-            line = line + Text(" · ").foregroundStyle(theme.faint) + Text("\(group.working) working").foregroundStyle(theme.working)
-        }
-        return line
     }
 }
 
