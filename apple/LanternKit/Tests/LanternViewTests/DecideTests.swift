@@ -15,14 +15,15 @@ private func waiting(_ id: String, at: Int, slot: String = "a") -> Waiting {
 struct SwipeTests {
     @Test func aPressAShortDragAndADragBackNeverAllow() {
         #expect(!swipeAllows(0, track: 300))
-        #expect(!swipeAllows(200, track: 300))
+        #expect(!swipeAllows(100, track: 300))
         #expect(!swipeAllows(-400, track: 300))
     }
 
-    @Test func farEnoughAlongAllows() {
-        #expect(swipeAllows(255, track: 300))
+    /// Half a swipe is enough (Aly: "it used to be like half a swipe, not full width").
+    @Test func halfwayAlongAllows() {
+        #expect(swipeAllows(150, track: 300))
         #expect(swipeAllows(900, track: 300))
-        #expect(!swipeAllows(254, track: 300))
+        #expect(!swipeAllows(149, track: 300))
     }
 
     @Test func progressStaysOnTheTrack() {

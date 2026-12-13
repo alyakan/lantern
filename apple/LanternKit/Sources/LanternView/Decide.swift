@@ -6,8 +6,8 @@ import LanternSync
 // is, what a decision came to and when its screen goes, and what comes next when Home's Review goes through everything waiting
 // (swipe.ts, ApprovalDock.tsx's docksInPlaceOfBox, DecideScreen.tsx's outcome and queue).
 
-/// How far along the track the knob must be when it is let go.
-public let swipeAllowAt = 0.85
+/// How far along the track the knob must be when it is let go: half way (a full-width swipe felt like too much).
+public let swipeAllowAt = 0.5
 
 /// How far along, from 0 to 1, a drag of `dx` points is on a track `track` points long.
 public func swipeProgress(_ dx: Double, track: Double) -> Double {
