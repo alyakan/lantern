@@ -112,7 +112,7 @@ struct ChatsView: View {
                     .id(open)
                     .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
             } else if let open {
-                ChatScreen(slot: open)
+                ChatScreen(slot: open) { self.open = $0 }
                     .id(open)
                     // On a phone a chat has the whole screen; its box sits where the tab bar was.
                     .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)

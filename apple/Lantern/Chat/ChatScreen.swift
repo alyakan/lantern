@@ -7,6 +7,8 @@ import SwiftUI
 /// One chat: what was said and done, newest at the foot, with the message box under it.
 struct ChatScreen: View {
     let slot: String
+    /// Opens another chat in this one's place (the inbox in the bar picks one).
+    var switchTo: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     #if DEBUG
@@ -136,49 +138,7 @@ struct ChatScreen: View {
         .navigationTitle(chat?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let chat {
-                ToolbarItem(placement: .principal) {
-                    // The title opens the chat's settings; under it, the project, and what it runs on when that isn't the default.
-                    let under = [chat.project, settingsLine(chat: chat, controls: nil, switching: nil)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                    Button { settings = true } label: {
-                        VStack(spacing: 0) {
-                            HStack(spacing: 4) {
-                                Text(chat.title ?? "Chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
-                                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.faint)
-                            }
-                            if !under.isEmpty {
-                                Text(under).font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(chat.title ?? "Chat"), chat settings")
-                    .accessibilityHint("Opens this chat's permissions and models")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    let count = changedFiles(view?.items ?? []).count
-                    Button { changes = ChangesRequest() } label: {
-                        Image(systemName: "plus.forwardslash.minus")
-                    }
-                    .accessibilityLabel(count == 0 ? "Changes" : "Changes, \(count) file\(count == 1 ? "" : "s")")
-                }
-                if canFiles || canArtifacts {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            if canFiles {
-                                Button("Files", systemImage: "doc.text.magnifyingglass") { files = true }
-                            }
-                            if canArtifacts {
-                                Button("Artifacts", systemImage: "square.on.square") { artifacts = true }
-                            }
-                            Button("Chat settings", systemImage: "slider.horizontal.3") { settings = true }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                        }
-                        .accessibilityLabel("More")
-                    }
-                }
-            }
+            if let chat { bar(chat, changed: changedFiles(view?.items ?? []).count) }
         }
         .environment(\.openURL, OpenURLAction { url in
             if let path = FileLink.path(of: url) {
@@ -266,6 +226,55 @@ struct ChatScreen: View {
         #else
             FilesSheet(slot: slot, quote: quote)
         #endif
+    }
+
+    /// The chat's bar: the inbox, the title (which opens its settings), Changes, and More.
+    @ToolbarContentBuilder
+    private func bar(_ chat: RemoteChat, changed count: Int) -> some ToolbarContent {
+        // The other chats that need you or are working, a tap away.
+        ToolbarItem(placement: .topBarLeading) {
+            InboxButton(slot: slot, switchTo: switchTo)
+        }
+        ToolbarItem(placement: .principal) {
+            // The title opens the chat's settings; under it, the project, and what it runs on when that isn't the default.
+            let under = [chat.project, settingsLine(chat: chat, controls: nil, switching: nil)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            Button { settings = true } label: {
+                VStack(spacing: 0) {
+                    HStack(spacing: 4) {
+                        Text(chat.title ?? "Chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.faint)
+                    }
+                    if !under.isEmpty {
+                        Text(under).font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(chat.title ?? "Chat"), chat settings")
+            .accessibilityHint("Opens this chat's permissions and models")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button { changes = ChangesRequest() } label: {
+                Image(systemName: "plus.forwardslash.minus")
+            }
+            .accessibilityLabel(count == 0 ? "Changes" : "Changes, \(count) file\(count == 1 ? "" : "s")")
+        }
+        if canFiles || canArtifacts {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if canFiles {
+                        Button("Files", systemImage: "doc.text.magnifyingglass") { files = true }
+                    }
+                    if canArtifacts {
+                        Button("Artifacts", systemImage: "square.on.square") { artifacts = true }
+                    }
+                    Button("Chat settings", systemImage: "slider.horizontal.3") { settings = true }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .accessibilityLabel("More")
+            }
+        }
     }
 
     @ViewBuilder
