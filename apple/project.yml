@@ -1,0 +1,83 @@
+# The native Lantern app for iPhone and iPad. XcodeGen writes Lantern.xcodeproj from this (it isn't committed):
+#   xcodegen generate --spec apple/project.yml
+name: Lantern
+options:
+  bundleIdPrefix: com.alyakan
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: 2NT5QR24SX
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  LanternKit:
+    path: LanternKit
+targets:
+  Lantern:
+    type: application
+    platform: iOS
+    sources:
+      - path: Lantern
+    dependencies:
+      - package: LanternKit
+        product: LanternKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alyakan.lantern
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_ENTITLEMENTS: Lantern/Lantern.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_CFBundleDisplayName: Lantern
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    info:
+      path: Lantern/Info.plist
+      properties:
+        CFBundleDisplayName: Lantern
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: Lantern finds your Mac on this Wi-Fi and connects to it.
+        NSBonjourServices:
+          - _lantern._tcp
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSCameraUsageDescription: Lantern reads the pairing code your Mac shows, and takes the photos you choose to send to Claude.
+        NSPhotoLibraryUsageDescription: Lantern sends the photos you pick to Claude, in the chat you pick them in.
+        NSMicrophoneUsageDescription: Lantern listens only while dictation is on, to turn your voice into text for the message box.
+        NSSpeechRecognitionUsageDescription: "Lantern turns your voice into text for the message box. Your phone does this itself where it can; for other languages Apple's speech service does."
+        NSFaceIDUsageDescription: Lantern asks for Face ID to unlock itself, only if you turn the lock on.
+  LanternTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LanternTests
+    dependencies:
+      - target: Lantern
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.alyakan.lantern.tests
+schemes:
+  Lantern:
+    build:
+      targets:
+        Lantern: all
+        LanternTests: [test]
+    test:
+      targets:
+        - LanternTests

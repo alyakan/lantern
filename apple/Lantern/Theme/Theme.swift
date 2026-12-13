@@ -1,0 +1,75 @@
+import SwiftUI
+import LanternDesign
+
+extension Color {
+    /// A Saffron & Ink token as a SwiftUI colour (sRGB, as styles.css writes them).
+    init(_ rgba: RGBA) {
+        self.init(.sRGB, red: rgba.r, green: rgba.g, blue: rgba.b, opacity: rgba.a)
+    }
+}
+
+/// The palette a view draws in: Saffron & Ink's light or dark, by the appearance the system (or Settings) gives the screen.
+struct Theme: Equatable {
+    let palette: Palette
+
+    static func `for`(_ scheme: ColorScheme) -> Theme {
+        Theme(palette: scheme == .dark ? .dark : .light)
+    }
+
+    var ground: Color { Color(palette.ground) }
+    var surface: Color { Color(palette.surface) }
+    var raised: Color { Color(palette.raised) }
+    var line: Color { Color(palette.line) }
+    var ink: Color { Color(palette.ink) }
+    var ink2: Color { Color(palette.ink2) }
+    var muted: Color { Color(palette.muted) }
+    var faint: Color { Color(palette.faint) }
+    var accent: Color { Color(palette.accent) }
+    var accentSoft: Color { Color(palette.accentSoft) }
+    var onAccent: Color { Color(palette.onAccent) }
+    var accentInk: Color { Color(palette.accentInk) }
+    var attn: Color { Color(palette.attn) }
+    var working: Color { Color(palette.working) }
+    var done: Color { Color(palette.done) }
+    var notice: Color { Color(palette.notice) }
+    var add: Color { Color(palette.add) }
+    var del: Color { Color(palette.del) }
+    var codeBackground: Color { Color(palette.codeBackground) }
+}
+
+private struct ThemeReader: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content.environment(\.theme, Theme.for(scheme))
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var theme = Theme.for(.light)
+}
+
+extension View {
+    /// Gives everything under it the theme for the appearance it is drawn in. Put on the root of each scene (and of a
+    /// sheet, which may be drawn in its own appearance).
+    func themed() -> some View {
+        modifier(ThemeReader())
+    }
+}
+
+extension Font {
+    /// Lantern's type scale, set in SF on Dynamic Type's styles so it follows the reader's text size.
+    static func lantern(_ role: TextRole) -> Font {
+        switch role {
+        case .largeTitle: .largeTitle.bold()
+        case .title: .title.bold()
+        case .heading: .title2.bold()
+        case .body: .body
+        case .reply: .body
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption
+        case .mono: .system(.footnote, design: .monospaced)
+        }
+    }
+}
