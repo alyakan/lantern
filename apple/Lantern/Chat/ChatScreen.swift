@@ -98,8 +98,13 @@ struct ChatScreen: View {
                         WakeBar(slot: slot)
                             .transition(.opacity)
                     } else {
-                        Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, files: codeFiles, send: send, stop: stop)
-                            .transition(.opacity)
+                        VStack(spacing: 0) {
+                            PlanCard(todos: view?.todos ?? [])
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                            Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, files: codeFiles, send: send, stop: stop)
+                        }
+                        .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
+                        .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: 760)

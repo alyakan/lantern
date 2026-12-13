@@ -384,6 +384,17 @@
                 ? .prompt(PromptItem(id: "q1", toolName: approvalTool, input: .object(["action": .string("Push feat/native-ios and open a pull request"), "details": .string("12 commits: the native app's shell, chat and deciding.")]), state: .open, by: nil))
                 : .prompt(PromptItem(id: "q1", toolName: "Bash", input: .object(["command": .string("npm test -- mobile"), "description": .string("Run the phone's tests")]), state: .open, by: nil)),
         ]
+        // `-at plan` (or `plan-open`): no question open, and the plan card over the message box.
+        if Fixture.at?.hasPrefix("plan") == true {
+            v.items.removeLast()
+            v.todos = [
+                RemoteTodo(activeForm: "Porting the timeline", content: "Port the timeline", status: "completed"),
+                RemoteTodo(activeForm: "Drawing the rows", content: "Draw the rows", status: "completed"),
+                RemoteTodo(activeForm: "Adding the plan card over the message box", content: "Add the plan card over the message box", status: "in_progress"),
+                RemoteTodo(activeForm: "Screenshotting it", content: "Screenshot it in light and dark", status: "pending"),
+                RemoteTodo(activeForm: "Installing it", content: "Install it on the phone", status: "pending"),
+            ]
+        }
         return v
     }
 
