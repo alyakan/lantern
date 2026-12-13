@@ -28,7 +28,7 @@ struct ChatSettingsView: View {
 
     /// How long "Switching…" waits for the chat to say it changed before it gives up and says so.
     private static let switchWait: Duration = .seconds(20)
-    private static let featureNames = ["conversation", "close", "teamclose", "workflow", "switchbusy", "accounts"]
+    private static let featureNames = ["conversation", "close", "teamclose", "workflow", "switchbusy", "accounts", "rename"]
 
     struct Asked {
         let go: (RemoteWhen?) -> Void
@@ -131,14 +131,16 @@ struct ChatSettingsView: View {
                 .listRowBackground(theme.surface)
                 runsOn(chat, sheet: sheet)
             }
-            Section {
-                Button("Rename") {
-                    newTitle = chat.title ?? ""
-                    renaming = true
+            if sheet.canRename {
+                Section {
+                    Button("Rename") {
+                        newTitle = chat.title ?? ""
+                        renaming = true
+                    }
+                    .foregroundStyle(theme.accentInk)
                 }
-                .foregroundStyle(theme.accentInk)
+                .listRowBackground(theme.surface)
             }
-            .listRowBackground(theme.surface)
             if sheet.canClose {
                 let team = teamKindOf(chat)
                 Section {

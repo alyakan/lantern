@@ -15,7 +15,7 @@ struct Composer: View {
     @Environment(\.theme) private var theme
     @FocusState private var focused: Bool
 
-    private var terminal: Bool { canRun && isTerminal(text) }
+    private var terminal: Bool { isTerminal(text, canRun: canRun) }
     private var ready: Bool { !(terminal ? commandOf(text) : text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {

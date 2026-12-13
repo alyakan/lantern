@@ -29,7 +29,7 @@ private func config(provider: String = "claude", model: String? = "opus", effort
     ConversationConfiguration(capabilities: c, effort: effort, effortLevels: ["low", "high", "xhigh"], model: model, models: ["opus", "sonnet"], provider: provider)
 }
 
-private let all: Set<String> = ["conversation", "close", "teamclose", "workflow", "switchbusy", "accounts"]
+private let all: Set<String> = ["conversation", "close", "teamclose", "workflow", "switchbusy", "accounts", "rename"]
 
 @Suite("Why a chat can't change now")
 struct WhyNotNowTests {
@@ -151,6 +151,9 @@ struct ChatSettingsSheetTests {
         #expect(s.workflows.isEmpty)
         #expect(s.accounts.isEmpty)
         #expect(!s.canClose)
+        // An older Mac closes the link on a rename it doesn't know.
+        #expect(!s.canRename)
+        #expect(chatSettingsSheet(chat: chat(), controls: controls(), configuration: nil, features: all).canRename)
         #expect(s.presets.map(\.value) == ["default", "max"])
     }
 

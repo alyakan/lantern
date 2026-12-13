@@ -93,7 +93,7 @@ struct ChatScreen: View {
                         .id(docked.id)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
-                        Composer(text: $draft, working: working, send: send, stop: stop)
+                        Composer(text: $draft, working: working, canRun: canRun, send: send, stop: stop)
                             .transition(.opacity)
                     }
                 }
@@ -305,8 +305,16 @@ struct ChatScreen: View {
         return try await model.sync.diff(slot, path: path)
     }
 
+    /// Whether this Mac runs commands typed after "!".
+    private var canRun: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.has("shell")
+    }
+
     private func send() {
-        if isTerminal(draft) {
+        if isTerminal(draft, canRun: canRun) {
             Task { await runCommand(commandTyped(commandOf(draft)).trimmingCharacters(in: .whitespaces)) }
             return
         }

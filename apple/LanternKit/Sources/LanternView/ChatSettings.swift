@@ -123,6 +123,8 @@ public struct ChatSettingsSheet: Equatable, Sendable {
     public var models: [SettingChoice]
     public var efforts: [SettingChoice]
     public var canClose: Bool
+    /// Only a Mac that lists "rename" (an older one closes the link on it).
+    public var canRename: Bool
     /// A change the Mac holds for the chat, in words.
     public var pendingNote: String?
 }
@@ -174,6 +176,7 @@ public func chatSettingsSheet(chat: RemoteChat, controls: Controls?, configurati
         models: models,
         efforts: efforts,
         canClose: features.contains("close") && (!team || features.contains("teamclose")),
+        canRename: features.contains("rename"),
         pendingNote: pendingNote
     )
 }

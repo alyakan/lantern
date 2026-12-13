@@ -17,6 +17,13 @@ struct ShellTests {
         #expect(commandOf("plain") == "plain")
     }
 
+    /// A Mac that can't run commands closes the link on `op: shell`: there "!" is just text, sent as a message.
+    @Test func onAMacThatCantRunCommandsTheBoxIsNeverATerminal() {
+        #expect(isTerminal("!ls", canRun: true))
+        #expect(!isTerminal("!ls", canRun: false))
+        #expect(!isTerminal("ls", canRun: true))
+    }
+
     @Test func cleanOutputDropsColourAndKeepsARedrawnLinesLastDraw() {
         #expect(cleanOutput("\u{1b}[32mok\u{1b}[0m\r\n 10%\r 50%\r100%\ndone\n") == "ok\n100%\ndone\n")
         #expect(cleanOutput("\u{1b}]0;title\u{07}a\tb\u{07}\u{08}c\n") == "a\tbc\n")

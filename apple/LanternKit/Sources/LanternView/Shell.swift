@@ -8,6 +8,9 @@ import LanternSync
 /// Whether the box is a terminal: it starts with "!". The "!" itself is not shown.
 public func isTerminal(_ text: String) -> Bool { text.unicodeScalars.first == "!" }
 
+/// Whether the box is a terminal on this Mac: only one whose welcome lists "shell" (an older one closes the link on a command).
+public func isTerminal(_ text: String, canRun: Bool) -> Bool { canRun && isTerminal(text) }
+
 /// What is typed after the "!".
 public func commandOf(_ text: String) -> String {
     isTerminal(text) ? String(String.UnicodeScalarView(text.unicodeScalars.dropFirst())) : text
