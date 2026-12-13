@@ -266,12 +266,14 @@ struct Composer: View {
                     .accessibilityLabel(terminal ? "Run" : working ? "Send after this turn" : "Send")
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else {
+                    // While Claude works and nothing is written, the one saffron button is Stop.
                     Button(action: stop) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(theme.ink)
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(theme.onAccent)
+                            .frame(width: 12, height: 12)
                             .frame(width: 34, height: 34)
-                            .background(theme.raised, in: Circle())
+                            .background(theme.accent, in: Circle())
+                            .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
                     }
                     .keyboardShortcut(".", modifiers: .command)
                     .accessibilityLabel("Stop")
