@@ -186,8 +186,8 @@ struct ResultPills: View {
                     pill {
                         Image(systemName: "doc.text")
                         Text(result.files.count == 1 ? "1 file" : "\(result.files.count) files")
-                        Text("+\(added)").foregroundStyle(theme.add)
-                        Text("−\(removed)").foregroundStyle(theme.del)
+                        if added > 0 || removed == 0 { Text("+\(added)").foregroundStyle(theme.add) }
+                        if removed > 0 { Text("−\(removed)").foregroundStyle(theme.del) }
                     }
                 }
                 .buttonStyle(.plain)

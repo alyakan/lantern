@@ -9,12 +9,12 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting
+        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
             if requested == .starting { return startTag("s1") }
-            return [.chat, .diff, .settings, .approval].contains(requested) ? "b" : nil
+            return [.chat, .diff, .settings, .approval, .changes, .files].contains(requested) ? "b" : nil
         }
 
         /// What `-at` names, if anything.
@@ -55,6 +55,47 @@
             effort: "high", effortLevels: ["low", "medium", "high", "xhigh", "max"], model: "claude-opus-5-5",
             models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"], provider: "claude"
         )
+
+        /// What the made-up Mac lists as changed, in each view.
+        static func changes(_ scope: RemoteChangeScope) -> [RemoteChangedFile] {
+            let root = "/Users/aly/dev/lantern/"
+            let chat = [
+                RemoteChangedFile(added: 214, created: true, deleted: false, path: root + "apple/Lantern/Home/HomeView.swift", removed: 0),
+                RemoteChangedFile(added: 38, created: false, deleted: false, path: root + "apple/LanternKit/Sources/LanternView/Home.swift", removed: 12),
+                RemoteChangedFile(added: 0, created: false, deleted: true, path: root + "mobile/src/screens/OldHome.tsx", removed: 96),
+            ]
+            switch scope {
+            case .uncommitted: return [chat[1]]
+            case .branch: return chat + [RemoteChangedFile(added: 61, created: false, deleted: false, path: root + "apple/project.yml", removed: 4)]
+            default: return chat
+            }
+        }
+
+        /// The made-up chat's files, and one of them.
+        static let fileList = ["apple/Lantern/Home/HomeView.swift", "apple/Lantern/Home/ChatRow.swift", "apple/LanternKit/Sources/LanternView/Home.swift", "mobile/src/screens/HomeScreen.tsx"]
+        static let fileText = """
+        import LanternView
+        import SwiftUI
+
+        /// One chat in the list, as a message app lists a conversation.
+        struct ChatRow: View {
+            let row: Row
+            let now: Int
+            @Environment(\\.theme) private var theme
+
+            var body: some View {
+                HStack(alignment: .center, spacing: 12) {
+                    ProjectTile(initial: row.initial, color: row.projectColor, size: 42)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.title)
+                            .font(.lantern(.body).weight(.semibold))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+        }
+        """
 
         /// A file's change for the made-up chat's diff sheet.
         static let sampleDiff = """
@@ -109,7 +150,7 @@
                                                    text: "In fuelfox, make the weekly chart start on Monday and keep the week's total under it.", at: now)))
                 m.sync.apply(.startQueued(id: "s1", text: "And keep the old week view behind a setting."))
                 if Fixture.at == "failed" { m.sync.apply(.startFailed(id: "s1", problem: "Your Mac didn't answer in time.")) }
-            case .chat, .diff, .settings, .approval:
+            case .chat, .diff, .settings, .approval, .changes, .files:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()

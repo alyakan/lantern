@@ -22,6 +22,13 @@ struct ChatScreen: View {
     #else
         @State private var settings = false
     #endif
+    #if DEBUG
+        @State private var changes: ChangesRequest? = Fixture.requested == .changes ? ChangesRequest() : nil
+        @State private var files = Fixture.requested == .files
+    #else
+        @State private var changes: ChangesRequest?
+        @State private var files = false
+    #endif
     @Environment(\.dismiss) private var dismiss
     /// A decision opened whole from the dock's Details.
     @State private var decide: DecideRequest?
@@ -116,11 +123,29 @@ struct ChatScreen: View {
                     .accessibilityLabel("\(chat.title ?? "Chat"), chat settings")
                     .accessibilityHint("Opens this chat's permissions and models")
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    let count = changedFiles(view?.items ?? []).count
+                    Button { changes = ChangesRequest() } label: {
+                        Image(systemName: "plus.forwardslash.minus")
+                    }
+                    .accessibilityLabel(count == 0 ? "Changes" : "Changes, \(count) file\(count == 1 ? "" : "s")")
+                }
+                if canFiles {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button("Files", systemImage: "doc.text.magnifyingglass") { files = true }
+                            Button("Chat settings", systemImage: "slider.horizontal.3") { settings = true }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                        }
+                        .accessibilityLabel("More")
+                    }
+                }
             }
         }
         .environment(\.openURL, OpenURLAction { url in
             if let path = FileLink.path(of: url) {
-                diff = DiffRequest(files: [path])
+                changes = ChangesRequest(focus: path)
                 return .handled
             }
             return .systemAction
@@ -141,6 +166,12 @@ struct ChatScreen: View {
                     .presentationDragIndicator(.visible)
             }
         }
+        .sheet(item: $changes) { request in
+            ChangesSheet(slot: slot, focus: request.focus).themed()
+        }
+        .sheet(isPresented: $files) {
+            filesSheet.themed()
+        }
         .sheet(item: $diff) { request in
             DiffSheet(request: request, load: loadDiff).themed()
         }
@@ -159,6 +190,29 @@ struct ChatScreen: View {
         .onChange(of: chat?.activeAt) { _, at in
             if let at { model.seen.markSeen(slot, at: at) }
         }
+    }
+
+    @ViewBuilder
+    private var canFiles: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.has("files")
+    }
+
+    @ViewBuilder private var filesSheet: some View {
+        let quote: (String) -> Void = { code in draft = draft.isEmpty ? code + "\n\n" : draft + "\n\n" + code + "\n\n" }
+        #if DEBUG
+            if Fixture.requested == .files, Fixture.at == "file" {
+                FilesSheet(slot: slot, quote: quote, startQuery: "Row", startPath: ["apple/Lantern/Home/ChatRow.swift"], startPicked: 11 ... 15)
+            } else if Fixture.requested == .files {
+                FilesSheet(slot: slot, quote: quote, startQuery: "Home")
+            } else {
+                FilesSheet(slot: slot, quote: quote)
+            }
+        #else
+            FilesSheet(slot: slot, quote: quote)
+        #endif
     }
 
     @ViewBuilder
@@ -241,6 +295,12 @@ struct ChatScreen: View {
             do { try await model.sync.loadEarlier(slot) } catch { problem = error.localizedDescription }
         }
     }
+}
+
+/// The Changes sheet, and a file a link named to open first.
+struct ChangesRequest: Identifiable {
+    var focus: String?
+    var id: String { focus ?? "" }
 }
 
 extension StepsRow: @retroactive Identifiable {
