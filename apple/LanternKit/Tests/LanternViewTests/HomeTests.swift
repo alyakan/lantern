@@ -258,3 +258,76 @@ struct StandingLineTests {
         #expect(standingLine(one(chat(status: .ended, activeAt: now)), now: now) == "stopped")
     }
 }
+
+@Suite("Home's Needs you card: the oldest thing waiting, large")
+struct HeroTests {
+    @Test func nothingWaitingIsNoCard() {
+        #expect(heroOf([]) == nil)
+    }
+
+    @Test func aCommandSaysWhatItIsForWithTheCommandUnderItAndCanBeAllowedThere() throws {
+        let list = cards([wait("a1", input: #"{"command":"npm test","description":"Run npm test in mobile/ to check the reconnect fix?"}"#, at: 1)],
+                         chats: [chat(title: "Phone reconnect after sleep")])
+        let h = try #require(heroOf(list))
+        #expect(h.kicker == "Needs you · lantern")
+        #expect(h.title == "Phone reconnect after sleep")
+        #expect(h.ask == "Run npm test in mobile/ to check the reconnect fix?")
+        #expect(h.code == "npm test")
+        #expect(h.allows)
+        #expect(h.more == nil)
+        #expect(h.slot == "a" && h.requestId == "a1")
+    }
+
+    @Test func aQuestionAsksItAndIsAnsweredInItsSheet() throws {
+        let list = cards([wait("q", tool: "AskUserQuestion", input: #"{"questions":[{"question":"Which way?","header":"W","options":[{"label":"A"}]}]}"#)],
+                         chats: [chat(project: "fuelfox")])
+        let h = try #require(heroOf(list))
+        #expect(h.kicker == "Needs you · fuelfox")
+        #expect(h.ask == "Which way?")
+        #expect(h.code == nil)
+        #expect(!h.allows)
+    }
+
+    @Test func anApprovalSaysWhatItApprovesAndWhyInWords() throws {
+        let list = cards([wait("ap", tool: "Approval", input: #"{"action":"push the branch","details":"It goes to origin."}"#)], chats: [chat()])
+        let h = try #require(heroOf(list))
+        #expect(h.ask == "Approve push the branch?")
+        #expect(h.note == "It goes to origin.")
+        #expect(h.code == nil)
+        #expect(h.allows)
+    }
+
+    @Test func showsTheOldestAndCountsTheRest() throws {
+        let list = cards([wait("b", at: 5), wait("a", slot: "b", at: 1), wait("c", at: 9)], chats: [chat(), chat("b", title: "Older", project: "fuelfox")])
+        let h = try #require(heroOf(list))
+        #expect(h.requestId == "a" && h.title == "Older")
+        #expect(h.more == "2 more need you")
+        #expect(heroOf(Array(list.prefix(2)))?.more == "1 more needs you")
+    }
+
+    @Test func aChatWithNoProjectSaysOnlyThatItNeedsYou() throws {
+        let h = try #require(heroOf(cards([wait()], chats: [chat(project: nil)])))
+        #expect(h.kicker == "Needs you")
+    }
+}
+
+@Suite("A project's row on Home")
+struct ProjectRowTests {
+    @Test func saysWhatNeedsYouWorksAndIsNewThenHowManyChatsWhenQuiet() {
+        let g = groups(rows([
+            chat("a", project: "lantern", status: .needsYou), chat("b", project: "lantern", status: .working), chat("c", project: "lantern", status: .working),
+            chat("d", project: "fuelfox", activeAt: 2000), chat("e", project: "fuelfox"), chat("f", project: "solo"),
+        ], now: 9000, seen: ["d": 1000, "e": 5000, "f": 5000]))
+        #expect(g.map { projectLine($0) } == ["1 new · 2 chats", "1 needs you · 2 working", "1 chat"])
+    }
+
+    @Test func aTeamsAgentsThatNeedYouCount() {
+        let g = groups(rows([chat("lead", project: "lantern", workflow: .team), chat("x", project: "lantern", status: .needsYou, lead: "lead"), chat("y", project: "lantern", status: .needsYou, lead: "lead")], now: 9000))
+        #expect(projectLine(g[0]) == "2 need you")
+    }
+
+    @Test func knowsWhenItsLatestChatLastMoved() {
+        let g = groups(rows([chat("a", project: "lantern", activeAt: 300), chat("b", project: "lantern", activeAt: 700), chat("c", project: "api", activeAt: 50)], now: 9000))
+        #expect(g.map(\.latestAt) == [50, 700])
+    }
+}

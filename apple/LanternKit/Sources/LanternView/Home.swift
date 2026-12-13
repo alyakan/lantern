@@ -336,6 +336,8 @@ public struct Group: Equatable, Identifiable, Sendable {
     public var color: String? = nil
     /// Its letter, as its chats' tiles show it.
     public var initial: String = ""
+    /// When the last of its chats (or their agents) moved.
+    public var latestAt: Int = 0
 }
 
 /// The rows under their projects, in the list's order inside each. The projects are by name (chats with no project last) and stay
@@ -350,7 +352,8 @@ public func groups(_ list: [Row]) -> [Group] {
     return order.map { project in
         let rs = byProject[project] ?? []
         return Group(project: project, rows: rs.sorted(by: byOrder), needsYou: rs.reduce(0) { $0 + ($1.status == .needsYou ? 1 : 0) + ($1.team?.needsYou ?? 0) }, unread: rs.filter(\.unread).count,
-                     working: rs.filter { $0.status == .working }.count, color: rs.lazy.compactMap(\.projectColor).first, initial: rs.first?.initial ?? "")
+                     working: rs.filter { $0.status == .working }.count, color: rs.lazy.compactMap(\.projectColor).first, initial: rs.first?.initial ?? "",
+                     latestAt: rs.flatMap { [$0] + ($0.team?.agents ?? []) }.map(\.activeAt).max() ?? 0)
     }.sorted { a, b in
         if a.project.isEmpty != b.project.isEmpty { return b.project.isEmpty }
         let c = a.project.compare(b.project, options: .caseInsensitive)
@@ -370,4 +373,50 @@ public func standingLine(_ row: Row, now: Int) -> String {
     case .ended: return "stopped"
     default: return doneWhen(row.activeAt, now: now)
     }
+}
+
+/// A project's grey line on Home: what needs you, works and is new in it ("1 needs you · 2 working"), and how many chats it has
+/// when none of them needs you or works.
+public func projectLine(_ g: Group) -> String {
+    var parts: [String] = []
+    if g.needsYou > 0 { parts.append(g.needsYou == 1 ? "1 needs you" : "\(g.needsYou) need you") }
+    if g.working > 0 { parts.append("\(g.working) working") }
+    let busy = !parts.isEmpty
+    if g.unread > 0 { parts.append("\(g.unread) new") }
+    if !busy { parts.append(g.rows.count == 1 ? "1 chat" : "\(g.rows.count) chats") }
+    return parts.joined(separator: " · ")
+}
+
+/// Home's Needs you card: the oldest thing waiting, large, with how many more wait behind it.
+public struct Hero: Equatable, Sendable {
+    public var slot: String
+    public var requestId: String
+    /// "Needs you · lantern"
+    public var kicker: String
+    /// The chat's name.
+    public var title: String
+    /// What it asks, in words: a command's purpose, a question, "Approve push the branch?".
+    public var ask: String
+    /// A command or path to read before allowing, set as code.
+    public var code: String?
+    /// What Claude says about an approval.
+    public var note: String?
+    /// Whether it is allowed or denied (a swipe on the card); a question is answered in its sheet.
+    public var allows: Bool
+    /// "2 more need you", or nil.
+    public var more: String?
+}
+
+/// The card for what waits (`list` oldest first, as `cards` gives it), or nil when nothing does.
+public func heroOf(_ list: [Card]) -> Hero? {
+    guard let c = list.first else { return nil }
+    let project = c.chat?.project?.trimmingCharacters(in: .whitespaces) ?? ""
+    let approval = approvalOf(c.waiting.toolName, c.waiting.input)
+    let others = list.count - 1
+    return Hero(
+        slot: c.waiting.slot, requestId: c.waiting.requestId, kicker: project.isEmpty ? "Needs you" : "Needs you · \(project)",
+        title: c.waiting.chatTitle ?? c.chat?.title ?? "A chat", ask: c.view.title,
+        code: approval == nil && c.view.kind == .allow ? c.view.detail : nil, note: approval.flatMap { $0.why.isEmpty ? nil : $0.why },
+        allows: c.view.kind == .allow, more: others == 0 ? nil : others == 1 ? "1 more needs you" : "\(others) more need you"
+    )
 }

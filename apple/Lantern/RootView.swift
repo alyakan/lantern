@@ -45,6 +45,12 @@ struct ChatsView: View {
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var width
     @State private var tab = AppTab.chats
+    /// The project whose chats are open (a phone pushes it over Home; an iPad shows it beside the projects).
+    #if DEBUG
+        @State private var project: String? = Fixture.openProject
+    #else
+        @State private var project: String?
+    #endif
     #if DEBUG
         @State private var open: String? = Fixture.openSlot
         @State private var newChat: NewChatDraft? = Fixture.requested == .newchat
@@ -56,7 +62,8 @@ struct ChatsView: View {
 
     var body: some View {
         TabView(selection: Binding(get: { tab }, set: { picked in
-            if picked == .new { newChat = NewChatDraft() } else { tab = picked }
+            // In a project, a new chat starts in it.
+            if picked == .new { newChat = NewChatDraft(project: project) } else { tab = picked }
         })) {
             Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: AppTab.chats) {
                 chats
@@ -79,8 +86,15 @@ struct ChatsView: View {
 
     private var chats: some View {
         NavigationSplitView {
-            HomeView(open: $open, startNew: { newChat = NewChatDraft() })
-                .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
+            HomeView(project: $project, open: $open, startNew: { newChat = NewChatDraft() })
+                .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 400)
+        } content: {
+            if let project {
+                ProjectInboxView(project: project, open: $open)
+                    .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
+            } else {
+                NoProjectView()
+            }
         } detail: {
             if let id = startIdOf(open) {
                 StartingChatView(id: id) { newChat = $0 }
@@ -96,6 +110,9 @@ struct ChatsView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        // A chat opened from anywhere (a notification, a new chat, a search) opens in its project.
+        .onAppear { followOpen() }
+        .onChange(of: open) { _, _ in followOpen() }
         // A tapped notification opens its chat (once the chats are listed, so a chat the phone hasn't heard of yet still opens).
         .task(id: push.opening) {
             guard let slot = push.opening else { return }
@@ -114,6 +131,16 @@ struct ChatsView: View {
             }
             open = next
         }
+    }
+}
+
+extension ChatsView {
+    /// The project of the open chat (or of the chat being started), so the chat sits in its project's inbox.
+    func followOpen() {
+        guard let open else { return }
+        let s = model.sync.state
+        let home = startIdOf(open).flatMap { id in s.starts.first { $0.id == id }?.projectName } ?? s.chats.first { $0.slot == open }.map { $0.project ?? "" }
+        if let home, home != project { project = home }
     }
 }
 

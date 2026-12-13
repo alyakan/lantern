@@ -3,7 +3,7 @@ import LanternStore
 import LanternView
 import SwiftUI
 
-/// The phone's settings: which Mac, how the chats are listed, notifications, and unpairing.
+/// The phone's settings: which Mac, notifications, and unpairing.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
@@ -11,7 +11,6 @@ struct SettingsView: View {
     @State private var unpairing = false
 
     var body: some View {
-        @Bindable var home = model.home
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -21,25 +20,6 @@ struct SettingsView: View {
                         if case let .connected(welcome, host) = model.state {
                             ValueRow("Lantern", value: welcome.appVersion)
                             ValueRow("Address", value: host)
-                        }
-                    }
-                    SettingsGroup(label: "Chats") {
-                        Menu {
-                            Picker("List chats by", selection: $home.grouping) {
-                                Text("Recent").tag(Grouping.recent)
-                                Text("Project").tag(Grouping.project)
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text("List chats by").foregroundStyle(theme.ink)
-                                Spacer(minLength: 8)
-                                Text(home.grouping == .project ? "Project" : "Recent").foregroundStyle(theme.muted)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(theme.faint)
-                            }
-                            .font(.lantern(.body))
-                            .settingsRow()
                         }
                     }
                     SettingsGroup(label: "Notifications", footer: "Your Mac tells you when a chat needs you or finishes. What Claude asks shows in them only if you turn that on in Lantern on your Mac; Apple carries it sealed.") {

@@ -26,6 +26,11 @@
             return [.chat, .diff, .settings, .approval, .changes, .files, .terminal, .artifacts].contains(requested) ? "b" : nil
         }
 
+        /// The project a fixture opens on: `byproject` opens lantern's inbox.
+        static var openProject: String? {
+            requested == .byproject || requested == .teamclose ? "lantern" : nil
+        }
+
         /// What `-at` names, if anything.
         static var at: String? {
             let args = ProcessInfo.processInfo.arguments
@@ -232,8 +237,6 @@
             case .byproject:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
-                m.home.grouping = .project
-                m.home.toggleFolded("fuelfox")
             case .starting:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)

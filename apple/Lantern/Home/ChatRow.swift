@@ -2,56 +2,53 @@ import LanternDesign
 import LanternView
 import SwiftUI
 
-/// One chat in the list, as a message app lists a conversation: the project's tile, the title, the line it last said, and at
-/// the right when it was, or how it stands.
-struct ChatRow: View {
+/// A chat in a project's inbox, as a mail app lists a message: a dot when there is something to see (saffron needs you, cyan
+/// working, ink new), the title (bold while it holds something for you), when at the right, and what it last said in two grey
+/// lines under it. A search across projects puts the project's name, in its colour, before what it said.
+struct InboxRow: View {
     let row: Row
     let now: Int
-    /// Its project before the line it said (not under a project's own header).
-    var showProject = true
+    var showProject = false
     @Environment(\.theme) private var theme
 
+    private var quiet: Bool { row.status == .asleep || row.status == .ended }
+
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            ProjectTile(initial: row.initial, color: row.projectColor, size: 40)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .top, spacing: 10) {
+            // The dot's column is kept when there is no dot, so every title starts in the same place.
+            ZStack { StatusMark(row: row) }
+                .frame(width: 10, height: 20)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    // Regular, and semibold only while it holds something new.
                     Text(row.title)
-                        .font(.lantern(.body).weight(row.unread ? .semibold : .regular))
-                        .foregroundStyle(theme.ink)
+                        .font(.lantern(.body).weight(row.unread || row.status == .needsYou ? .semibold : .regular))
+                        .foregroundStyle(quiet ? theme.muted : theme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     when
                 }
-                HStack(alignment: .center, spacing: 8) {
-                    (projectWords + Text(subtitle).foregroundStyle(theme.muted))
-                        .font(.lantern(.callout))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    StatusMark(row: row)
-                }
+                (projectWords + Text(subtitle).foregroundStyle(theme.muted))
+                    .font(.lantern(.callout))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 2)
-        .opacity(row.status == .asleep ? 0.6 : 1)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 20 }
         .accessibilityElement(children: .combine)
         .accessibilityValue(accessibilityStatus)
     }
 
-    /// Its project's name in the project's colour, before what it last said.
     private var projectWords: Text {
-        guard showProject, !row.project.isEmpty, row.preview != nil || row.role != nil || row.team != nil else { return Text("") }
+        guard showProject, !row.project.isEmpty else { return Text("") }
         return Text(row.project).foregroundStyle(theme.tint(row.projectColor).fg) + Text(" · ").foregroundStyle(theme.faint)
     }
 
-    /// What it last said, or its project when the Mac sent no line; an agent says its role.
+    /// What it last said; an agent says its role, a Lead how its team stands.
     private var subtitle: String {
-        if let preview = row.preview { return preview }
-        if let role = row.role { return role }
-        if let team = row.team { return teamSummary(team) }
-        return row.project.isEmpty ? "No project" : row.project
+        if let team = row.team, row.preview == nil { return teamSummary(team) }
+        return row.preview ?? row.role ?? (row.status == .needsYou ? "Needs you" : "Nothing said yet")
     }
 
     @ViewBuilder private var when: some View {
@@ -80,49 +77,48 @@ struct ChatRow: View {
     }
 }
 
-/// A chat in its project's card: a dot before the title only when there is something to see (working, needs you, new), the
-/// title, its state in grey under it ("editing 3 files", "asleep", "done 01:10"), and how long it has worked at the right.
-struct ProjectChatRow: View {
-    let row: Row
+/// A project on Home: a dot for what is in it (saffron needs you, cyan working, ink new), its name in its colour, when its
+/// latest chat moved, and how its chats stand in grey under it. A tap opens its chats.
+struct ProjectRow: View {
+    let group: LanternView.Group
     let now: Int
     @Environment(\.theme) private var theme
 
-    private var quiet: Bool { row.status == .asleep || row.status == .ended }
+    private var name: String { group.project.isEmpty ? "No project" : group.project }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
+            ZStack { mark }.frame(width: 10, height: 20)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .center, spacing: 8) {
-                    mark
-                    Text(row.title)
-                        .font(.lantern(.body).weight(row.unread || row.status == .needsYou ? .semibold : .regular))
-                        .foregroundStyle(quiet ? theme.muted : theme.ink)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(name)
+                        .font(.lantern(.body).weight(.semibold))
+                        .foregroundStyle(group.project.isEmpty ? theme.ink2 : theme.tint(group.color).fg)
                         .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(group.working > 0 ? "now" : String(doneWhen(group.latestAt, now: now).dropFirst(5)))
+                        .font(.lantern(.footnote))
+                        .foregroundStyle(theme.muted)
                 }
-                Text(standingLine(row, now: now))
+                Text(projectLine(group))
                     .font(.lantern(.callout))
                     .foregroundStyle(theme.muted)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
-            if row.status == .working, let elapsed = row.elapsed {
-                Text(short(elapsed))
-                    .font(.lantern(.callout).weight(.semibold).monospacedDigit())
-                    .foregroundStyle(theme.ink2)
-            }
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 20 }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(name), \(projectLine(group))")
     }
 
     @ViewBuilder private var mark: some View {
-        if row.status == .needsYou || (row.team?.needsYou ?? 0) > 0 {
+        if group.needsYou > 0 {
             Dot(color: theme.accent)
-        } else if row.status == .working {
+        } else if group.working > 0 {
             WorkingDot(color: theme.working)
-                .background(Circle().fill(theme.working.opacity(0.22)).frame(width: 17, height: 17))
-        } else if row.unread {
+        } else if group.unread > 0 {
             Dot(color: theme.ink)
         }
     }

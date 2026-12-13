@@ -1,0 +1,128 @@
+import LanternStore
+import LanternView
+import SwiftUI
+
+/// Home's Needs you card: the oldest thing waiting, large. Which project and chat, what it asks (a command set as code), and
+/// the answer right there: an approval is swiped to allow or denied on the card, a question opens its sheet with Answer. A tap
+/// on the words opens the whole of it; how many more wait sits at the foot and goes through them.
+struct NeedsYouHero: View {
+    let hero: Hero
+    /// Opens what waits in its sheet: this one, or (`queue`) everything, the oldest first.
+    let open: (_ queue: Bool) -> Void
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+    @State private var sending = false
+    @State private var problem: String?
+    /// Answers that didn't go: each brings a fresh swipe back.
+    @State private var tries = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button { open(false) } label: { words }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens all of it")
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.del)
+            }
+            if hero.allows {
+                VStack(spacing: 2) {
+                    SwipeToAllow(label: hero.note != nil ? "Swipe to approve" : "Swipe to allow", doneLabel: hero.note != nil ? "Approved" : "Allowed", compact: true) {
+                        answer(true)
+                    }
+                    .id(tries)
+                    QuietAction(label: "Deny", disabled: sending) { answer(false) }
+                }
+            } else {
+                Button { open(false) } label: {
+                    Text("Answer")
+                        .font(.lantern(.body).weight(.bold))
+                        .foregroundStyle(theme.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(theme.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            if let more = hero.more {
+                Button { open(true) } label: {
+                    Text(more)
+                        .font(.lantern(.footnote))
+                        .foregroundStyle(theme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Goes through what waits, the oldest first")
+            }
+        }
+        .padding(18)
+        .background(
+            LinearGradient(colors: [theme.accentSoft, theme.surface], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.75)),
+            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+        )
+        .animation(.smooth(duration: 0.25), value: problem)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(hero.kicker)
+                .font(.system(size: 13, weight: .bold))
+                .tracking(0.6)
+                .textCase(.uppercase)
+                .foregroundStyle(theme.accentInk)
+                .lineLimit(1)
+            Text(hero.title)
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(theme.ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(hero.ask)
+                .font(.lantern(.body))
+                .foregroundStyle(theme.ink2)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+            if let code = hero.code {
+                Text(code)
+                    .font(.system(.callout, design: .monospaced))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(3)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            if let note = hero.note {
+                Text(note)
+                    .font(.lantern(.callout))
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(3)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func answer(_ allow: Bool) {
+        guard !sending else { return }
+        sending = true
+        problem = nil
+        Task {
+            defer { sending = false }
+            do {
+                #if DEBUG
+                    if Fixture.requested != nil {
+                        try await Task.sleep(for: .milliseconds(300))
+                        return
+                    }
+                #endif
+                // Once the Mac has it, it stops listing it and the next thing waiting takes this card's place.
+                try await model.sync.answer(hero.slot, requestId: hero.requestId, allow: allow, answers: nil, message: nil)
+            } catch {
+                tries += 1
+                problem = error.localizedDescription
+            }
+        }
+    }
+}

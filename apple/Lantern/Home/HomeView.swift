@@ -4,9 +4,12 @@ import LanternStore
 import LanternView
 import SwiftUI
 
-/// Home, as Saffron & Ink draws it: "Chats" with the tightest usage limit, Search and Settings beside it, what waits on you,
-/// and the chats. How they are listed (Recent or Projects) is tucked away in Settings; New chat is the tab bar's circle.
+/// Home, as Saffron & Ink draws it: "Chats" with the tightest usage limit, Search and Settings beside it, the oldest thing
+/// waiting on you as a large card (allowed or denied right there), then the projects. A project opens its chats as an inbox;
+/// a search lists the chats it finds across them. New chat is the tab bar's circle.
 struct HomeView: View {
+    /// The project whose chats are open.
+    @Binding var project: String?
     @Binding var open: String?
     /// Opens New chat.
     var startNew: () -> Void = {}
@@ -20,11 +23,6 @@ struct HomeView: View {
         @State private var usage = Fixture.requested == .usage
     #else
         @State private var usage = false
-    #endif
-    #if DEBUG
-        @State private var closing: Closing? = Fixture.requested == .teamclose ? Fixture.closingTeam : nil
-    #else
-        @State private var closing: Closing?
     #endif
     #if DEBUG
         @State private var deciding: DecideRequest? = Fixture.requested == .review ? Fixture.firstDecision : nil
@@ -50,9 +48,6 @@ struct HomeView: View {
             UsageSheet().themed().environment(model)
                 .presentationDetents([.medium, .large])
         }
-        .sheet(item: $closing) { c in
-            CloseChatSheet(closing: c) { if open == c.slot { open = nil } }.themed().environment(model)
-        }
         // Review goes through what waits in one sheet: each answered decision gives its place to the next.
         .sheet(isPresented: Binding(get: { deciding != nil }, set: { if !$0 { deciding = nil } })) {
             if let current = deciding {
@@ -71,16 +66,19 @@ struct HomeView: View {
     private func list(now: Int) -> some View {
         let s = model.sync.state
         let all = rows(s.chats.filter { s.single == nil || $0.project == s.single?.name }, now: now, seen: model.seen.marks, workingSince: s.workingSince, pins: model.pins.slots)
-        let shown = all.filter { matches($0, query) }
-        let waiting = cards(s.waiting, chats: s.chats)
-        return List(selection: $open) {
-            if query.isEmpty, !waiting.isEmpty {
-                NeedsYouCard(cards: waiting) {
-                    if let first = firstWaiting(s.waiting) { deciding = DecideRequest(slot: first.slot, requestId: first.requestId, queue: true) }
+        let found = query.isEmpty ? all : all.filter { matches($0, query) }
+        let hero = heroOf(cards(s.waiting, chats: s.chats))
+        return List(selection: $project) {
+            if query.isEmpty, let hero {
+                NeedsYouHero(hero: hero) { queue in
+                    deciding = DecideRequest(slot: hero.slot, requestId: hero.requestId, queue: queue)
                 }
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
+                .id(hero.requestId)
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 0, trailing: 16))
+                .selectionDisabled()
             }
             // Work web Claude sent from claude.ai, waiting for a Run.
             if query.isEmpty, !s.webCards.isEmpty {
@@ -100,43 +98,51 @@ struct HomeView: View {
             if query.isEmpty, !s.starts.isEmpty {
                 Section {
                     ForEach(s.starts, id: \.id) { start in
-                        StartRow(start: start, color: s.chats.first { $0.project == start.projectName }?.projectColor)
-                            .tag(startTag(start.id))
-                            .listRowBackground(open == startTag(start.id) ? theme.raised : theme.surface)
-                            .listRowSeparatorTint(theme.line)
+                        Button {
+                            project = start.projectName
+                            open = startTag(start.id)
+                        } label: {
+                            StartRow(start: start, color: s.chats.first { $0.project == start.projectName }?.projectColor)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(theme.ground)
+                        .listRowSeparatorTint(theme.line)
+                        .selectionDisabled()
                     }
                 } header: {
                     SectionHeader(text: "Starting")
                 }
             }
-            switch model.home.grouping {
-            case .recent:
-                ForEach(sections(shown)) { section in
-                    Section {
-                        ForEach(section.rows) { rowView($0, now: now, showProject: true) }
-                    } header: {
-                        SectionHeader(text: section.label)
+            if query.isEmpty {
+                Section {
+                    ForEach(groups(all)) { group in
+                        ProjectRow(group: group, now: now)
+                            .tag(group.project)
+                            .listRowBackground(project == group.project ? theme.raised : theme.ground)
+                            .listRowSeparatorTint(theme.line)
                     }
+                } header: {
+                    SectionHeader(text: "Projects")
                 }
-            case .project:
-                ForEach(groups(shown)) { group in
-                    // A search shows what it found in every project, folded or not.
-                    let folded = query.isEmpty && model.home.isFolded(group.project)
-                    // Each project: its name and count over a card of its chats; its head folds the card away.
-                    Section {
-                        if !folded {
-                            ForEach(group.rows) { projectRowView($0, now: now) }
+            } else {
+                // A search finds chats in every project: a tap opens the chat in its project.
+                Section {
+                    ForEach(found) { row in
+                        Button {
+                            project = row.project
+                            open = row.slot
+                        } label: {
+                            InboxRow(row: row, now: now, showProject: true)
                         }
-                    } header: {
-                        ProjectHeader(group: group, folded: folded) {
-                            withAnimation(.smooth(duration: 0.3)) { model.home.toggleFolded(group.project) }
-                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(theme.ground)
+                        .listRowSeparatorTint(theme.line)
+                        .selectionDisabled()
                     }
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(model.home.grouping == .project ? .custom(4) : .compact)
+        .listStyle(.plain)
         .environment(\.defaultMinListHeaderHeight, 28)
         .scrollContentBackground(.hidden)
         .background(theme.ground)
@@ -145,7 +151,7 @@ struct HomeView: View {
             async let web: Void = model.sync.refreshWebCards()
             _ = await (waiting, web)
         }
-        .overlay { emptyState(all: all, shown: shown) }
+        .overlay { emptyState(all: all, shown: found) }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 ConnectionBanner()
@@ -153,72 +159,10 @@ struct HomeView: View {
             }
         }
         .animation(.smooth(duration: 0.3), value: searching)
-        .animation(.smooth(duration: 0.3), value: shown.map(\.slot))
+        .animation(.smooth(duration: 0.35), value: hero?.requestId)
+        .animation(.smooth(duration: 0.3), value: found.map(\.slot))
         .animation(.smooth(duration: 0.3), value: s.starts.map(\.id))
         .animation(.smooth(duration: 0.3), value: s.webCards.map(\.id))
-    }
-
-    private func rowView(_ row: Row, now: Int, showProject: Bool) -> some View {
-        actions(ChatRow(row: row, now: now, showProject: showProject), row)
-    }
-
-    /// A chat in its project's card: no tile (the project is its head), its state as a grey line.
-    private func projectRowView(_ row: Row, now: Int) -> some View {
-        actions(ProjectChatRow(row: row, now: now), row)
-    }
-
-    private func actions(_ content: some View, _ row: Row) -> some View {
-        content
-            .tag(row.slot)
-            .listRowBackground(open == row.slot ? theme.raised : theme.surface)
-            .listRowSeparatorTint(theme.line)
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                Button {
-                    model.pins.set(row.slot, pinned: !row.pinned)
-                } label: {
-                    Label(row.pinned ? "Unpin" : "Pin", systemImage: row.pinned ? "pin.slash.fill" : "pin.fill")
-                }
-                .tint(theme.accentInk)
-            }
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                if row.status == .idle, !row.unread {
-                    Button {
-                        model.seen.markUnread(row.slot)
-                    } label: {
-                        Label("Unread", systemImage: "circlebadge.fill")
-                    }
-                    .tint(theme.done)
-                }
-                if mayClose(row) {
-                    Button { closing = closingOf(row) } label: {
-                        Label("Close", systemImage: "xmark")
-                    }
-                    .tint(theme.del)
-                }
-            }
-            .contextMenu {
-                Button(row.pinned ? "Unpin" : "Pin", systemImage: row.pinned ? "pin.slash" : "pin") { model.pins.set(row.slot, pinned: !row.pinned) }
-                if row.status == .idle, !row.unread {
-                    Button("Mark as unread", systemImage: "circlebadge") { model.seen.markUnread(row.slot) }
-                }
-                if mayClose(row) {
-                    Button(row.teamKind == .agent ? "Close agent…" : row.teamKind == .lead ? "Close team…" : "Close chat…", systemImage: "xmark", role: .destructive) {
-                        closing = closingOf(row)
-                    }
-                }
-            }
-    }
-
-    /// Whether this Mac can close the chat from here: a team's only once it can say what that would throw away.
-    private func mayClose(_ row: Row) -> Bool {
-        #if DEBUG
-            if Fixture.requested != nil { return true }
-        #endif
-        return model.sync.has("close") && (row.teamKind == nil || model.sync.has("teamclose"))
-    }
-
-    private func closingOf(_ row: Row) -> Closing {
-        Closing(slot: row.slot, title: row.title, team: row.teamKind, busy: row.status == .working || row.status == .needsYou)
     }
 
     @ViewBuilder
@@ -313,88 +257,6 @@ struct SectionHeader: View {
             .foregroundStyle(theme.muted)
             .textCase(nil)
             .padding(.top, 2)
-    }
-}
-
-/// A project's head, over its card: its name, how many chats it has in its colour, and a chevron. A tap folds its card away,
-/// or opens it again (remembered on this phone).
-struct ProjectHeader: View {
-    let group: LanternView.Group
-    let folded: Bool
-    let toggle: () -> Void
-    @Environment(\.theme) private var theme
-
-    private var name: String { group.project.isEmpty ? "No project" : group.project }
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 8) {
-                Text(name)
-                    .font(.lantern(.body).weight(.semibold))
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-                Text("\(group.rows.count)")
-                    .font(.lantern(.body).weight(.semibold).monospacedDigit())
-                    .foregroundStyle(theme.tint(group.color).fg)
-                if folded, group.needsYou > 0 {
-                    Dot(color: theme.accent)
-                } else if folded, group.unread > 0 {
-                    Dot(color: theme.ink)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(theme.faint)
-                    .rotationEffect(.degrees(folded ? -90 : 0))
-            }
-            .textCase(nil)
-            .padding(.leading, 4)
-            .padding(.top, 2)
-            .padding(.bottom, -2)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .sensoryFeedback(.selection, trigger: folded)
-        .accessibilityLabel("\(name), \(group.rows.count == 1 ? "1 chat" : "\(group.rows.count) chats")\(group.needsYou > 0 ? ", \(group.needsYou) need you" : "")\(group.working > 0 ? ", \(group.working) working" : "")")
-        .accessibilityValue(folded ? "Folded" : "Open")
-        .accessibilityHint(folded ? "Shows its chats" : "Folds its chats away")
-    }
-}
-
-/// What waits on you, above the chats, in one row: a saffron dot, how many, what and where, and Review, which goes through
-/// them, the oldest first.
-struct NeedsYouCard: View {
-    let cards: [Card]
-    let go: () -> Void
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        Button(action: go) {
-            HStack(spacing: 12) {
-                Dot(color: theme.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(cards.count == 1 ? "1 chat needs you" : "\(cards.count) chats need you")
-                        .font(.lantern(.body).weight(.semibold))
-                        .foregroundStyle(theme.ink)
-                    Text(needsSummary(cards))
-                        .font(.lantern(.footnote))
-                        .foregroundStyle(theme.muted)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Text("Review")
-                    .font(.lantern(.footnote).weight(.semibold))
-                    .foregroundStyle(theme.onAccent)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(theme.accent, in: Capsule())
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Goes through what waits, the oldest first")
     }
 }
 
