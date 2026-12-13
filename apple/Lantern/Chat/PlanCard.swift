@@ -8,7 +8,11 @@ import SwiftUI
 struct PlanCard: View {
     let todos: [RemoteTodo]
 
-    @State private var open = Fixture.at == "plan-open"
+    #if DEBUG
+        @State private var open = Fixture.at == "plan-open"
+    #else
+        @State private var open = false
+    #endif
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
