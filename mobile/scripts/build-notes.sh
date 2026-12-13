@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# What's new in a phone build: feat/fix changes and user-facing PRs with a plain title that touched the app in mobile/ between $1 (the previous build's tag) and $2
+# What's new in a phone build: feat/fix changes and user-facing PRs with a plain title that touched the phone app (the native one, in apple/) between $1 (the previous build's tag) and $2
 # (the commit being built, HEAD when left out), oldest first, as "- " bullets. It is for the person using the app, so what only
-# builds it is left out: a change that only touched mobile/fastlane or mobile/scripts (how a build is made and signed), and a PR
+# builds it is left out: a change that only touched apple/fastlane (how a build is made and signed), and a PR
 # whose "## Changelog" says "- none" (an internal change). A PR whose description has a "## Changelog" section adds its bullets;
 # any other adds its title. Version bumps, chores, docs and Dependabot are left out, and so is a change that only regenerated
 # the protocol bindings (a Mac-side change, which the Mac's release notes already tell). Needs gh logged in
@@ -41,6 +41,6 @@ while IFS= read -r subject; do
     # Capitalised by hand: macOS's bash 3.2 has no ${title^}.
     notes+="- $(printf %s "${title:0:1}" | tr '[:lower:]' '[:upper:]')${title:1}"$'\n'
   fi
-done < <(git log --reverse --format=%s "$from..$to" -- mobile/ ':(exclude)mobile/src/protocol/generated' ':(exclude)mobile/fastlane' ':(exclude)mobile/scripts')
+done < <(git log --reverse --format=%s "$from..$to" -- apple/ ':(exclude)apple/LanternKit/Sources/LanternProtocol/Generated' ':(exclude)apple/fastlane')
 
 printf %s "$notes"

@@ -102,4 +102,6 @@ jobs:
           xcodegen generate --spec apple/project.yml
           sim=$(xcrun simctl list devices available | grep -m1 -E '^ +iPhone' | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           echo "Simulator $sim"
-          xcodebuild test -project apple/Lantern.xcodeproj -scheme Lantern -destination "id=$sim" CODE_SIGNING_ALLOWED=NO
+          # Signed to run locally (no certificate, no profile), so the app gets its entitlements on the simulator: without
+          # them the Keychain refuses it (-34018) and the Keychain's tests can't run.
+          xcodebuild test -project apple/Lantern.xcodeproj -scheme Lantern -destination "id=$sim" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER=

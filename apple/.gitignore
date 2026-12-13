@@ -2,3 +2,5 @@
 .build/
 DerivedData/
 .swiftpm/
+build/
+fastlane/report.xml

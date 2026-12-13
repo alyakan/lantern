@@ -1,0 +1,184 @@
+# The native Lantern app for iPhone and iPad: release automation, run from `apple/`.
+#
+#   fastlane ios archive       # build and sign for the App Store, upload nothing (the dry run of beta)
+#   fastlane ios notes         # say what the next build's notes would be (what changed since the last tagged build); sends nothing
+#   fastlane ios beta          # build for the App Store and upload to TestFlight, with those notes as What to Test
+#
+# It replaces the React Native app's lane (mobile/fastlane) on the same App Store record: the same bundle id, the same build
+# numbers (mobile-build-0.1.0-N tags), the same push and keychain groups, so an update keeps the phone's pairing.
+#
+# Nothing secret is in this file or in the repository. ASC_KEY_ID and ASC_ISSUER_ID name the App Store Connect API key; the key
+# file itself is ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8 (scripts/release/asc.sh sets them).
+
+default_platform(:ios)
+
+BUNDLE_ID = "com.alyakan.lantern"
+# The Live Activity's widget extension (LanternWidgets).
+WIDGET_ID = "#{BUNDLE_ID}.Widgets"
+# The notification service extension: it opens the sealed words a push from the Mac carries, with the key the app keeps in the
+# shared push keychain group (<team>.com.alyakan.lantern.push, covered by the TEAMID.* every App Store profile carries).
+NOTIFICATION_ID = "#{BUNDLE_ID}.NotificationService"
+# A team id is printed on every app in the store: it is not a secret.
+TEAM_ID = ENV["APPLE_TEAM_ID"] || "2NT5QR24SX"
+# What the stores call the release: the build tags carry it, so it stays what the React Native app had.
+APP_VERSION = "0.1.0"
+# Each phone build is tagged with its number, so the next one can say what changed since. (The Mac's releases are the v* tags.)
+BUILD_TAG = "mobile-build-"
+# TestFlight's limit for the "What to Test" text.
+TESTFLIGHT_NOTES_MAX = 4000
+
+def need(name)
+  value = ENV[name].to_s
+  UI.user_error!("#{name} is not set (see the top of apple/fastlane/Fastfile).") if value.empty?
+  value
+end
+
+def apple_dir
+  File.expand_path("..", __dir__)
+end
+
+def repo_dir
+  File.expand_path("..", apple_dir)
+end
+
+# The phone build before this commit, by its tag; nil when none was tagged yet.
+def previous_build_tag
+  tag = `git -C #{apple_dir} describe --tags --abbrev=0 --match '#{BUILD_TAG}*' HEAD 2>/dev/null`.strip
+  tag.empty? ? nil : tag
+end
+
+# What changed in the phone app since the previous build, one entry per bullet. LANTERN_NOTES names a file of bullets to use
+# instead (the first native build: its history is the whole rewrite, which says less than a few words do).
+def whats_new
+  override = ENV["LANTERN_NOTES"].to_s
+  unless override.empty?
+    return File.read(File.expand_path(override)).lines.map { |l| l.strip.sub(/\A- /, "") }.reject(&:empty?)
+  end
+  previous = previous_build_tag
+  unless previous
+    UI.important("No #{BUILD_TAG}* tag yet, so there is nothing to say what is new since.")
+    return []
+  end
+  out = `#{File.join(repo_dir, "mobile", "scripts", "build-notes.sh")} #{previous} HEAD`
+  UI.user_error!("build-notes.sh failed, so the notes can't be made.") unless $?.success?
+  UI.message("Since #{previous}:\n#{out}")
+  out.lines.map { |l| l.strip.sub(/\A- /, "") }.reject(&:empty?)
+end
+
+# The notes as TestFlight's text: bullets, cut at a whole bullet to fit its limit (in bytes: that is how Apple counts).
+def testflight_notes(bullets)
+  lines = bullets.map { |b| "- #{b}\n" }
+  return lines.join if lines.join.bytesize <= TESTFLIGHT_NOTES_MAX
+  kept = []
+  lines.each do |line|
+    break if (kept + [line]).join.bytesize > TESTFLIGHT_NOTES_MAX - 60
+    kept << line
+  end
+  kept.join + "…and #{lines.size - kept.size} more changes."
+end
+
+# The same notes as a file beside the .ipa (apple/build, which git ignores).
+def write_notes_file(build_number, bullets)
+  out = File.join(apple_dir, "build")
+  FileUtils.mkdir_p(out)
+  body = bullets.empty? ? "Nothing new to say.\n" : bullets.map { |b| "- #{b}\n" }.join
+  File.write(File.join(out, "RELEASE_NOTES.md"), "# Lantern #{APP_VERSION}, build #{build_number}\n\n#{body}")
+end
+
+platform :ios do
+  def asc_key
+    key_id = need("ASC_KEY_ID")
+    app_store_connect_api_key(
+      key_id: key_id,
+      issuer_id: need("ASC_ISSUER_ID"),
+      key_filepath: File.expand_path("~/.appstoreconnect/private_keys/AuthKey_#{key_id}.p8"),
+      in_house: false,
+    )
+  end
+
+  # Xcode signs with the same API key the upload uses, so it needs no Apple ID signed in to it. (gym hands `xcargs` to the export
+  # step as well; the key flags are given once, there.)
+  def xcode_auth
+    key_id = ENV["ASC_KEY_ID"].to_s
+    issuer = ENV["ASC_ISSUER_ID"].to_s
+    return "" if key_id.empty? || issuer.empty?
+    "-authenticationKeyPath #{File.expand_path("~/.appstoreconnect/private_keys/AuthKey_#{key_id}.p8")} -authenticationKeyID #{key_id} -authenticationKeyIssuerID #{issuer}"
+  end
+
+  # Registers the App ID `id` when the developer account has none (an existing one is left alone): a profile can only be made
+  # for an App ID that exists.
+  def ensure_app_id(id)
+    found = Spaceship::ConnectAPI::BundleId.all(filter: { identifier: id }).any? { |b| b.identifier == id }
+    return UI.message("App ID #{id} exists.") if found
+    UI.important("Registering the App ID #{id} (it did not exist).")
+    Spaceship::ConnectAPI::BundleId.create(name: "Lantern #{id.split(".").last}", platform: "IOS", identifier: id)
+  end
+
+  # The App Store profiles for the app and its two extensions, made through the API key when one is missing, as
+  # { id => profile name }: the export signs with them by name. Needs the Apple Distribution certificate in this Mac's keychain.
+  def app_store_profiles(key)
+    [BUNDLE_ID, WIDGET_ID, NOTIFICATION_ID].each_with_object({}) do |id, names|
+      ensure_app_id(id)
+      get_provisioning_profile(app_identifier: id, api_key: key, provisioning_name: "Lantern #{id} App Store", team_id: TEAM_ID)
+      names[id] = lane_context[SharedValues::SIGH_NAME]
+    end
+  end
+
+  # The project is generated from project.yml, never kept: every build starts from it.
+  def build(build_number, profiles)
+    sh("cd #{apple_dir} && xcodegen generate --spec project.yml")
+    build_app(
+      project: File.join(apple_dir, "Lantern.xcodeproj"),
+      scheme: "Lantern",
+      configuration: "Release",
+      export_method: "app-store",
+      export_options: { provisioningProfiles: profiles },
+      clean: true,
+      output_directory: File.join(apple_dir, "build"),
+      output_name: "Lantern.ipa",
+      # The build number reaches the app and both extensions through CURRENT_PROJECT_VERSION (their Info.plists read it).
+      xcargs: "-allowProvisioningUpdates #{xcode_auth} DEVELOPMENT_TEAM=#{TEAM_ID} MARKETING_VERSION=#{APP_VERSION} CURRENT_PROJECT_VERSION=#{build_number}",
+      export_xcargs: "-allowProvisioningUpdates",
+    )
+  end
+
+  desc "Build and sign for the App Store, and upload nothing: the dry run of `beta`"
+  lane :archive do
+    build(1, app_store_profiles(asc_key))
+    UI.success("Built and signed apple/build/Lantern.ipa. Nothing was uploaded.")
+  end
+
+  desc "Say what the next build's notes would be; nothing is built or sent"
+  lane :notes do
+    bullets = whats_new
+    UI.success(bullets.empty? ? "Nothing new to say." : "TestFlight's What to Test would be:\n#{testflight_notes(bullets)}")
+  end
+
+  desc "Build for the App Store and upload the build to TestFlight"
+  lane :beta do
+    key = asc_key
+    profiles = app_store_profiles(key)
+    # TestFlight wants each build of a version to have a number above the last one's.
+    last = latest_testflight_build_number(api_key: key, app_identifier: BUNDLE_ID, version: APP_VERSION, initial_build_number: 0)
+    build_number = last + 1
+    UI.message("Build #{build_number} of #{APP_VERSION}")
+    bullets = whats_new
+    build(build_number, profiles)
+
+    # With a changelog, fastlane waits only until the build shows up in App Store Connect (to set What to Test), not for
+    # processing, and gives up after a quarter of an hour.
+    options = { api_key: key, skip_waiting_for_build_processing: true, skip_submission: true, wait_processing_timeout_duration: 900 }
+    options[:changelog] = testflight_notes(bullets) unless bullets.empty?
+    write_notes_file(build_number, bullets)
+    begin
+      upload_to_testflight(**options)
+    rescue StandardError => e
+      there = latest_testflight_build_number(api_key: key, app_identifier: BUNDLE_ID, version: APP_VERSION, initial_build_number: 0) >= build_number
+      raise e unless there
+      UI.important("Build #{build_number} was uploaded, but #{e.message}\nIts What to Test may not be set: it is in apple/build/RELEASE_NOTES.md.")
+    end
+    tag = "#{BUILD_TAG}#{APP_VERSION}-#{build_number}"
+    sh("git -C #{apple_dir} tag -a #{tag} -m 'Phone build #{build_number} of #{APP_VERSION}' HEAD")
+    UI.success("Uploaded build #{build_number}. Tagged #{tag} here: push it (git push origin #{tag}) so the next build counts from it.")
+  end
+end
