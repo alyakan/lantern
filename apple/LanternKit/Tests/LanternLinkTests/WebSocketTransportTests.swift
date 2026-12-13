@@ -1,0 +1,117 @@
+import Foundation
+import LanternLink
+import Network
+import Testing
+
+/// A WebSocket server on the loopback address, standing in for the Mac's: it sends each binary message back reversed, and
+/// closes the connection when it gets "bye".
+nonisolated private final class EchoServer: @unchecked Sendable {
+    let listener: NWListener
+    let queue = DispatchQueue(label: "echo")
+    var textOnOpen = false
+
+    init() throws {
+        let params = NWParameters.tcp
+        let ws = NWProtocolWebSocket.Options()
+        ws.autoReplyPing = true
+        params.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: params)
+    }
+
+    func start() async throws -> Int {
+        listener.newConnectionHandler = { [self] c in
+            c.start(queue: queue)
+            if textOnOpen {
+                let meta = NWProtocolWebSocket.Metadata(opcode: .text)
+                c.send(content: Data("hi".utf8), contentContext: .init(identifier: "t", metadata: [meta]), completion: .idempotent)
+            }
+            receive(c)
+        }
+        return try await withCheckedThrowingContinuation { cont in
+            let once = OnceBox()
+            listener.stateUpdateHandler = { [listener] state in
+                switch state {
+                case .ready: once.run { cont.resume(returning: Int(listener.port!.rawValue)) }
+                case let .failed(e): once.run { cont.resume(throwing: e) }
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    private func receive(_ c: NWConnection) {
+        c.receiveMessage { [self] data, _, _, error in
+            guard error == nil, let data else { return c.cancel() }
+            if data == Data("bye".utf8) { return c.cancel() }
+            let meta = NWProtocolWebSocket.Metadata(opcode: .binary)
+            c.send(content: Data(data.reversed()), contentContext: .init(identifier: "b", metadata: [meta]), completion: .idempotent)
+            receive(c)
+        }
+    }
+
+    func stop() { listener.cancel() }
+}
+
+nonisolated final class OnceBox: @unchecked Sendable {
+    private var done = false
+    private let lock = NSLock()
+    func run(_ f: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !done else { return }
+        done = true
+        f()
+    }
+}
+
+@Suite("The WebSocket to the Mac")
+struct WebSocketTransportTests {
+    @Test func carriesBinaryFramesBothWays() async throws {
+        let server = try EchoServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        let link = try await WebSocketTransport().open(host: "127.0.0.1", port: port, within: .seconds(2))
+        try link.send([1, 2, 3])
+        try link.send([4, 5])
+        #expect(await link.next(within: .seconds(2)) == [3, 2, 1])
+        #expect(await link.next(within: .seconds(2)) == [5, 4])
+        link.close()
+        #expect(link.isClosed)
+    }
+
+    @Test func endsWhenTheMacHangsUp() async throws {
+        let server = try EchoServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        let link = try await WebSocketTransport().open(host: "127.0.0.1", port: port, within: .seconds(2))
+        try link.send(Array("bye".utf8))
+        #expect(await link.next(within: .seconds(2)) == nil)
+        await link.untilClosed()
+        #expect(link.isClosed)
+    }
+
+    @Test func aTextMessageIsNotTheMacsAndClosesTheLink() async throws {
+        let server = try EchoServer()
+        server.textOnOpen = true
+        let port = try await server.start()
+        defer { server.stop() }
+        let link = try await WebSocketTransport().open(host: "127.0.0.1", port: port, within: .seconds(2))
+        #expect(await link.next(within: .seconds(2)) == nil)
+        #expect(link.isClosed)
+    }
+
+    @Test func nothingListeningIsUnreachableWithinItsTime() async throws {
+        // A port nothing listens on: the server is started to find a free one, then stopped.
+        let server = try EchoServer()
+        let port = try await server.start()
+        server.stop()
+        try await Task.sleep(for: .milliseconds(50))
+        let started = ContinuousClock.now
+        await #expect(throws: TransportError.self) {
+            _ = try await WebSocketTransport().open(host: "127.0.0.1", port: port, within: .milliseconds(800))
+        }
+        #expect(ContinuousClock.now - started < .seconds(2))
+    }
+}

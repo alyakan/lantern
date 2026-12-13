@@ -9,6 +9,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    # As LanternKit's link and sync targets: UI and link code reason on the main actor unless marked otherwise.
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
     DEVELOPMENT_TEAM: 2NT5QR24SX
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "0.1.0"
