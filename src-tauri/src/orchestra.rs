@@ -579,7 +579,7 @@ impl Orchestra {
         let inner = self.inner.lock().unwrap();
         match inner.workers.get(id) {
             Some(w) if w.parent == main => Ok(id.to_string()),
-            _ => Err(format!("No agent {id:?}. list_threads shows yours.")),
+            _ => Err(format!("No thread {id:?}. list_threads shows yours.")),
         }
     }
 
@@ -775,7 +775,7 @@ impl Orchestra {
         if let (Some(wt), false) = (&worktree, setup.is_empty()) {
             self.begin_setup(&id, req, wt.clone(), folder, setup, path_env);
             let reply = format!(
-                "Started agent {id} (\"{name}\") {} in its own worktree. The project's setup commands are running in it first, and it starts on its brief when they are done: you'll get a note if one fails.{note}",
+                "Started thread {id} (\"{name}\") {} in its own worktree. The project's setup commands are running in it first, and it starts on its brief when they are done: you'll get a note if one fails.{note}",
                 if wt.detached() { "in a copy of one commit".to_string() } else { format!("on branch {}", wt.branch) }
             );
             return Ok((id, reply));
@@ -785,9 +785,9 @@ impl Orchestra {
             note.push_str(&format!(" It runs on {}.", provider.name()));
         }
         let reply = match &worktree {
-            Some(wt) if wt.detached() => format!("Started agent {id} (\"{name}\") in a copy of one commit. It runs on its own; you'll get a note when it finishes a turn.{note}"),
-            Some(wt) => format!("Started agent {id} (\"{name}\") on branch {} in its own worktree. It runs on its own; you'll get a note when it finishes a turn.{note}", wt.branch),
-            None => format!("Started agent {id} (\"{name}\"). It runs on its own; you'll get a note when it finishes a turn.{note}"),
+            Some(wt) if wt.detached() => format!("Started thread {id} (\"{name}\") in a copy of one commit. It runs on its own; you'll get a note when it finishes a turn.{note}"),
+            Some(wt) => format!("Started thread {id} (\"{name}\") on branch {} in its own worktree. It runs on its own; you'll get a note when it finishes a turn.{note}", wt.branch),
+            None => format!("Started thread {id} (\"{name}\"). It runs on its own; you'll get a note when it finishes a turn.{note}"),
         };
         Ok((id, reply))
     }
@@ -1525,7 +1525,7 @@ impl Orchestra {
         let args = serde_json::json!({ "name": name, "brief": task, "isolation": isolation, "model": model, "provider": provider });
         // The limit's message tells the main agent what to do about it; the user closes a worker instead.
         let reply = self.spawn(main, &args, role).await.map_err(|e| e.replace("or stop_thread one.", "or close one."))?;
-        let id = reply.strip_prefix("Started agent ").and_then(|r| r.split_whitespace().next()).ok_or("The agent started, but its id couldn't be read.")?.to_string();
+        let id = reply.strip_prefix("Started thread ").and_then(|r| r.split_whitespace().next()).ok_or("The thread started, but its id couldn't be read.")?.to_string();
         let (name, place) = {
             let inner = self.inner.lock().unwrap();
             let w = inner.workers.get(&id).ok_or(GONE)?;

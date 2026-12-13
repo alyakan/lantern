@@ -265,7 +265,7 @@ async fn bad_arguments_are_refused_with_what_to_fix() {
     assert!(call(&o, "start_thread", json!({"name": "x"})).await.unwrap_err().contains("`brief`"));
     assert!(call(&o, "start_thread", json!({"name": "x", "brief": "y", "isolation": "moon"})).await.unwrap_err().contains("isolation"));
     assert!(call(&o, "start_thread", json!({"name": "x", "brief": "y", "model": "--bare"})).await.unwrap_err().contains("not a model name"));
-    assert!(call(&o, "read_thread", json!({"id": "w9"})).await.unwrap_err().contains("No agent"));
+    assert!(call(&o, "read_thread", json!({"id": "w9"})).await.unwrap_err().contains("No thread"));
     assert!(call(&o, "frobnicate", json!({})).await.unwrap_err().contains("not a Team tool"));
 }
 
@@ -297,7 +297,7 @@ async fn only_the_main_agent_that_started_a_worker_can_use_it() {
     o.register_main("s2");
     spawn(&o, "mine").await;
     let err = o.call("s2", "message_thread", &json!({"id": "w1", "text": "hi"})).await.unwrap_err();
-    assert!(err.contains("No agent"), "{err}");
+    assert!(err.contains("No thread"), "{err}");
     assert!(o.call("s9", "list_threads", &json!({})).await.unwrap_err().contains("not a Team's lead"));
     assert_eq!(o.call("s2", "list_threads", &json!({})).await.unwrap(), "No agents yet.");
 }
@@ -883,7 +883,7 @@ async fn a_worker_closed_mid_call_is_an_error_and_not_a_crash() {
     o.forget("w1");
     for (tool, args) in [("read_thread", json!({"id": "w1"})), ("message_thread", json!({"id": "w1", "text": "x"})), ("propose_merge", json!({"id": "w1", "summary": "x"})), ("stop_thread", json!({"id": "w1"}))] {
         let err = call(&o, tool, args).await.unwrap_err();
-        assert!(err.contains("No agent"), "{tool}: {err}");
+        assert!(err.contains("No thread"), "{tool}: {err}");
     }
     assert!(o.approve_merge("w1").await.unwrap_err().contains("no longer part"));
 }
@@ -1247,7 +1247,7 @@ async fn a_tool_call_travels_from_the_helper_over_the_bridge_to_the_orchestra_an
     .unwrap();
     let replies: Vec<Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(replies.len(), 3);
-    assert!(replies[0]["result"]["content"][0]["text"].as_str().unwrap().starts_with("Started agent w1 (\"Login\") on branch lantern/login"), "{}", replies[0]);
+    assert!(replies[0]["result"]["content"][0]["text"].as_str().unwrap().starts_with("Started thread w1 (\"Login\") on branch lantern/login"), "{}", replies[0]);
     assert_eq!(replies[0]["result"]["isError"], false);
     assert!(replies[1]["result"]["content"][0]["text"].as_str().unwrap().starts_with("w1 \"Login\" — working"), "{}", replies[1]);
     assert_eq!(replies[2]["result"]["isError"], true, "a bad call is a tool error the model can read");
