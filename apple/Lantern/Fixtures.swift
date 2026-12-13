@@ -9,12 +9,12 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web
+        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
             if requested == .starting { return startTag("s1") }
-            return [.chat, .diff, .settings, .approval, .changes, .files, .terminal].contains(requested) ? "b" : nil
+            return [.chat, .diff, .settings, .approval, .changes, .files, .terminal, .artifacts].contains(requested) ? "b" : nil
         }
 
         /// What `-at` names, if anything.
@@ -72,6 +72,48 @@
         }
 
         /// The made-up chat's files, and one of them.
+        static var artifactItems: [Artifact] {
+            let now = Int(Date().timeIntervalSince1970 * 1000)
+            let min = 60000
+            return [
+                Artifact(name: "reconnect-flow.html", kind: .html, modified: now - 4 * min, size: 4200),
+                Artifact(name: "maps/native-app-map.svg", kind: .svg, modified: now - 50 * min, size: 9100),
+                Artifact(name: "release-notes.md", kind: .markdown, modified: now - 26 * 60 * min, size: 800),
+                Artifact(name: "sync-states.mmd", kind: .mermaid, modified: now - 3 * 24 * 60 * min, size: 300),
+            ]
+        }
+
+        /// The artifact `-at page|notes|flow` opens.
+        static var openArtifact: Artifact? {
+            switch at {
+            case "page": artifactItems[0]
+            case "notes": artifactItems[2]
+            case "flow": artifactItems[3]
+            default: nil
+            }
+        }
+
+        static func artifactText(_ name: String) -> String {
+            switch name {
+            case "reconnect-flow.html":
+                """
+                <h2>Reconnect after sleep</h2>
+                <p style="color:var(--text-2)">What the phone does when it wakes, step by step.</p>
+                <ol>
+                <li><b>Wake</b>: the socket iOS closed is let go.</li>
+                <li><b>Dial</b>: the Mac's last address first, then Tailscale.</li>
+                <li><b>Resume</b>: each open chat follows on from its last event.</li>
+                </ol>
+                <table><tr><th>Step</th><th>Budget</th></tr><tr><td>Dial</td><td>2 s</td></tr><tr><td>Handshake</td><td>300 ms</td></tr><tr><td>Replay</td><td>1 s</td></tr></table>
+                <p style="margin-top:16px;padding:10px 12px;border-radius:10px;background:var(--field);border:1px solid var(--line)">Scripts are off, and <a href="https://example.com">links</a> go nowhere.</p>
+                """
+            case "release-notes.md":
+                "# 0.1.170\n\n- **Run cards** wait on Home.\n- The terminal runs `!` commands after Face ID.\n- Artifacts open from a chat's ⋯ menu.\n"
+            default:
+                "flowchart TD\n  sleep[Asleep] --> wake[Wake]\n  wake --> dial{Mac answers?}\n  dial -- yes --> resume[Resume chats]\n  dial -- no --> offline[Offline banner]\n"
+            }
+        }
+
         static let fileList = ["apple/Lantern/Home/HomeView.swift", "apple/Lantern/Home/ChatRow.swift", "apple/LanternKit/Sources/LanternView/Home.swift", "mobile/src/screens/HomeScreen.tsx"]
         static let fileText = """
         import LanternView
@@ -162,7 +204,7 @@
                                   message: "Add a weekly total under the weight chart, and start the week on Monday.",
                                   title: "Work for a project"),
                 ]))
-            case .chat, .diff, .settings, .approval, .changes, .files, .terminal:
+            case .chat, .diff, .settings, .approval, .changes, .files, .terminal, .artifacts:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()

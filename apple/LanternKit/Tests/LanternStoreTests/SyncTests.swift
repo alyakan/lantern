@@ -428,6 +428,41 @@ struct SuggestTests {
 }
 
 @MainActor
+@Suite("A chat's artifacts")
+struct ArtifactRequestTests {
+    @Test func listsWhatTheMacSentCheckedAndNewestFirst() async throws {
+        let r = Rig()
+        let s = FakeSession(epoch: 1, answers: ["artifacts": json(#"[{"name":"a.md","kind":"markdown","modified":1,"size":2},{"name":"../x.md","kind":"markdown","modified":9,"size":1},{"name":"m/b.html","kind":"html","modified":5,"size":3}]"#)], features: ["artifacts"])
+        r.sync.onSession(s)
+        #expect(try await r.sync.artifacts("a").map(\.name) == ["m/b.html", "a.md"])
+        #expect(s.asked.contains(.artifacts(.init(slot: "a"))))
+    }
+
+    @Test func readsOneByItsName() async throws {
+        let r = Rig()
+        let s = FakeSession(epoch: 1, answers: ["artifact_read": .string("# Notes")], features: ["artifacts"])
+        r.sync.onSession(s)
+        #expect(try await r.sync.artifactRead("a", "notes.md") == "# Notes")
+        #expect(s.asked.contains(.artifactRead(.init(name: "notes.md", slot: "a"))))
+    }
+
+    @Test func saysSoWhenWhatCameIsntText() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 1, answers: ["artifact_read": .null], features: ["artifacts"]))
+        await #expect(throws: SyncError("That artifact didn't come through.")) { try await r.sync.artifactRead("a", "notes.md") }
+    }
+
+    @Test func aMacWithoutArtifactsIsNeverAsked() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 1)
+        r.sync.onSession(s)
+        #expect(!r.sync.has("artifacts"))
+        await #expect(throws: (any Error).self) { try await r.sync.artifacts("a") }
+        #expect(!s.asked.contains(.artifacts(.init(slot: "a"))))
+    }
+}
+
+@MainActor
 @Suite("What a phone may choose for a chat")
 struct ControlsTests {
     @Test func asksAMacThatHasControlsAndKeepsOnlyWhatItMakesSenseOf() async throws {

@@ -1,0 +1,46 @@
+import Foundation
+
+public extension RGBA {
+    /// `#rrggbb`, or `#rrggbbaa` when it isn't opaque.
+    var hex: String {
+        let byte = { (v: Double) in String(format: "%02x", Int((min(max(v, 0), 1) * 255).rounded())) }
+        return "#" + byte(r) + byte(g) + byte(b) + (a < 1 ? byte(a) : "")
+    }
+}
+
+/// The phone's colours as the variables `lantern.css` gives a page on the Mac, so an artifact written for one looks right on the
+/// other: `:root{--text:…;--bg:…}`.
+public func pageVariables(_ p: Palette) -> String {
+    let dark = p == .dark
+    let series = dark
+        ? ["#5aa2ff", "#f0914a", "#5fd08a", "#b48bf0", "#4ccfd0", "#f074b0", "#e3c341"]
+        : ["#1d6fd6", "#c4570c", "#1f8a4c", "#8a4fc7", "#0f8a8f", "#c2307a", "#8a7a10"]
+    var vars: [(String, String)] = [
+        ("--color-scheme", dark ? "dark" : "light"),
+        ("--bg", p.ground.hex),
+        ("--pane", p.ground.hex),
+        ("--sidebar", p.surface.hex),
+        ("--field", p.surface.hex),
+        ("--bg-subtle", p.surface.hex),
+        ("--bg-hover", p.raised.hex),
+        ("--code-bg", p.codeBackground.hex),
+        ("--line", p.line.hex),
+        ("--line-strong", p.lineStrong.hex),
+        ("--text", p.ink.hex),
+        ("--text-2", p.ink2.hex),
+        ("--muted", p.muted.hex),
+        ("--faint", p.faint.hex),
+        ("--accent", p.accent.hex),
+        ("--accent-text", p.onAccent.hex),
+        ("--accent-ink", p.accentInk.hex),
+        ("--add", p.add.hex),
+        ("--del", p.del.hex),
+        ("--attn", p.attn.hex),
+        ("--ui", "-apple-system, system-ui, sans-serif"),
+        ("--mono", "Menlo, ui-monospace, monospace"),
+        ("--radius", "6px"),
+        ("--radius-md", "10px"),
+    ]
+    for (i, c) in series.enumerated() { vars.append(("--series-\(i + 1)", c)) }
+    return ":root{" + vars.map { "\($0.0):\($0.1)" }.joined(separator: ";") + "}"
+}

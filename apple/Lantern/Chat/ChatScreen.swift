@@ -31,9 +31,11 @@ struct ChatScreen: View {
     #if DEBUG
         @State private var changes: ChangesRequest? = Fixture.requested == .changes ? ChangesRequest() : nil
         @State private var files = Fixture.requested == .files
+        @State private var artifacts = Fixture.requested == .artifacts
     #else
         @State private var changes: ChangesRequest?
         @State private var files = false
+        @State private var artifacts = false
     #endif
     @Environment(\.dismiss) private var dismiss
     /// A decision opened whole from the dock's Details.
@@ -136,10 +138,15 @@ struct ChatScreen: View {
                     }
                     .accessibilityLabel(count == 0 ? "Changes" : "Changes, \(count) file\(count == 1 ? "" : "s")")
                 }
-                if canFiles {
+                if canFiles || canArtifacts {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Button("Files", systemImage: "doc.text.magnifyingglass") { files = true }
+                            if canFiles {
+                                Button("Files", systemImage: "doc.text.magnifyingglass") { files = true }
+                            }
+                            if canArtifacts {
+                                Button("Artifacts", systemImage: "square.on.square") { artifacts = true }
+                            }
                             Button("Chat settings", systemImage: "slider.horizontal.3") { settings = true }
                         } label: {
                             Image(systemName: "ellipsis")
@@ -181,6 +188,9 @@ struct ChatScreen: View {
         .sheet(isPresented: $files) {
             filesSheet.themed()
         }
+        .sheet(isPresented: $artifacts) {
+            ArtifactsSheet(slot: slot).themed()
+        }
         .sheet(item: $diff) { request in
             DiffSheet(request: request, load: loadDiff).themed()
         }
@@ -201,7 +211,13 @@ struct ChatScreen: View {
         }
     }
 
-    @ViewBuilder
+    private var canArtifacts: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.has("artifacts")
+    }
+
     private var canFiles: Bool {
         #if DEBUG
             if Fixture.requested != nil { return true }

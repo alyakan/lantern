@@ -2,6 +2,7 @@ import Foundation
 import LanternLink
 import LanternProtocol
 import LanternSync
+import LanternView
 import Observation
 
 /// What Sync asks the Mac through: an open Session, or a test's fake.
@@ -872,6 +873,20 @@ public final class Sync {
 
     public func fileRead(_ slot: String, _ path: String) async throws -> String {
         guard let text = try await ask(.fileRead(.init(path: path, slot: slot))).string else { throw SyncError("That file didn't come through.") }
+        return text
+    }
+
+    /// The chat's folder's artifacts (`.lantern/artifacts/`), checked and newest first. Only for a Mac that lists "artifacts".
+    public func artifacts(_ slot: String) async throws -> [Artifact] {
+        try need("artifacts", "Update Lantern on your Mac to see artifacts here.")
+        return artifactList(try await ask(.artifacts(.init(slot: slot))))
+    }
+
+    /// One artifact's text, by the name `artifacts` gave: Markdown and Mermaid as written, HTML and SVG with what makes a page
+    /// reach a server on its own taken out by the Mac (the page is drawn with scripts off too).
+    public func artifactRead(_ slot: String, _ name: String) async throws -> String {
+        try need("artifacts", "Update Lantern on your Mac to see artifacts here.")
+        guard let text = try await ask(.artifactRead(.init(name: name, slot: slot))).string else { throw SyncError("That artifact didn't come through.") }
         return text
     }
 
