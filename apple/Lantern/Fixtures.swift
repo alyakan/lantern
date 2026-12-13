@@ -14,6 +14,8 @@
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
             if requested == .starting { return startTag("s1") }
+            // `-at asleep`: the chat the Mac let go to sleep, with its wake button.
+            if requested == .chat, at == "asleep" { return "f" }
             return [.chat, .diff, .settings, .approval, .changes, .files, .terminal, .artifacts].contains(requested) ? "b" : nil
         }
 

@@ -92,6 +92,9 @@ struct ChatScreen: View {
                         })
                         .id(docked.id)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if chat?.status == .asleep {
+                        WakeBar(slot: slot)
+                            .transition(.opacity)
                     } else {
                         Composer(text: $draft, working: working, canRun: canRun, send: send, stop: stop)
                             .transition(.opacity)
@@ -403,5 +406,67 @@ private struct WorkingLine: View {
                 .foregroundStyle(theme.muted)
         }
         .padding(.top, 2)
+    }
+}
+
+/// In place of the message box while a chat is asleep (the Mac let its agent go to save memory): what that means, and a button
+/// that wakes it. "Waking…" holds until the chat is awake, or the wait runs out and the button comes back.
+struct WakeBar: View {
+    let slot: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+    @State private var since: Int?
+    @State private var problem: String?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = Int(context.date.timeIntervalSince1970 * 1000)
+            let waking = isWaking(since: since, asleep: true, now: now)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(problem ?? "This chat is asleep to save memory. It picks up where it left off.")
+                    .font(.lantern(.callout))
+                    .foregroundStyle(problem == nil ? theme.ink2 : theme.del)
+                    .padding(.horizontal, 6)
+                Button {
+                    wake(now: now)
+                } label: {
+                    HStack(spacing: 8) {
+                        if waking { ProgressView().tint(theme.onAccent) }
+                        Text(wakeLabel(waking: waking)).font(.lantern(.body).weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 30)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(theme.accent)
+                .foregroundStyle(theme.onAccent)
+                .disabled(waking || !connected)
+                .sensoryFeedback(.impact(weight: .light), trigger: since)
+            }
+            .padding(12)
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+        }
+    }
+
+    private var connected: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        if case .connected = model.state { return true }
+        return false
+    }
+
+    private func wake(now: Int) {
+        since = now
+        problem = nil
+        Task {
+            do {
+                try await model.sync.wake(slot)
+            } catch {
+                since = nil
+                problem = error.localizedDescription
+            }
+        }
     }
 }
