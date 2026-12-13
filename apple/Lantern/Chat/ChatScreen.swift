@@ -68,14 +68,26 @@ struct ChatScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if let view, view.hidden > 0 {
-                        Button("Load earlier messages") { earlier() }
-                            .font(.lantern(.footnote).weight(.semibold))
-                            .foregroundStyle(theme.ink2)
-                            .frame(maxWidth: .infinity)
+                        let fetching = model.sync.loadingEarlier.contains(slot)
+                        Button { earlier() } label: {
+                            HStack(spacing: 8) {
+                                if fetching { ProgressView().controlSize(.small).tint(theme.muted) }
+                                Text(fetching ? "Loading earlier messages…" : "Load earlier messages")
+                            }
+                        }
+                        .font(.lantern(.footnote).weight(.semibold))
+                        .foregroundStyle(fetching ? theme.muted : theme.ink2)
+                        .disabled(fetching)
+                        .frame(maxWidth: .infinity)
                     }
                     ForEach(rows) { row in
                         TimelineRowView(row: row, actions: actions(rows), now: now)
                             .id(row.id)
+                    }
+                    // What the Mac has that this phone hasn't drawn yet is on its way (the whole chat waiting shows the spinner).
+                    if (model.sync.catchingUp[slot] != nil || drawn.hold.holding), !rows.isEmpty {
+                        CatchingUpLine()
+                            .transition(.opacity)
                     }
                     if working {
                         WorkingLine(since: model.sync.state.workingSince[slot], now: now)
@@ -94,6 +106,8 @@ struct ChatScreen: View {
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
+            // A tap anywhere in the chat puts the keyboard away (what the tap lands on still gets it).
+            .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Group {
                     if let docked {
@@ -460,6 +474,37 @@ private struct WorkingLine: View {
                 .foregroundStyle(theme.muted)
         }
         .padding(.top, 2)
+    }
+}
+
+private func putKeyboardAway() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
+
+/// At the chat's foot while the Mac sends what this phone missed, so a chat that is behind doesn't look stuck. A quick catch-up
+/// (most are) is over before it shows, so opening a chat doesn't flicker.
+private struct CatchingUpLine: View {
+    @Environment(\.theme) private var theme
+    @State private var shown = false
+
+    var body: some View {
+        Group {
+            if shown {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(theme.muted)
+                    Text("Getting the latest from your Mac…")
+                        .font(.lantern(.footnote))
+                        .foregroundStyle(theme.muted)
+                }
+                .padding(.top, 2)
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(400))
+            withAnimation(.smooth(duration: 0.25)) { shown = true }
+        }
     }
 }
 

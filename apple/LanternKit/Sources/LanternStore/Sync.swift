@@ -172,6 +172,12 @@ public final class Sync {
     static let notConnected = LinkError.linkLost("Not connected to your Mac.")
 
     public private(set) var state = SyncState()
+    /// The chats whose follow is out, by the ask's number: the Mac answers once it has sent all the chat missed, so until then the
+    /// chat may be behind and says so.
+    public private(set) var catchingUp: [String: Int] = [:]
+    /// The chats whose earlier messages were asked for and haven't come.
+    public private(set) var loadingEarlier: Set<String> = []
+    @ObservationIgnored private var asks = 0
     /// Counts the times `state` changed (a frame that changed nothing doesn't count).
     public private(set) var revision = 0
 
@@ -329,6 +335,8 @@ public final class Sync {
         session = nil
         followed = []
         closed = []
+        catchingUp = [:]
+        loadingEarlier = []
         state = SyncState()
         revision += 1
         onChange?()
@@ -369,7 +377,12 @@ public final class Sync {
         let view = state.views[slot]
         let after = view.map { $0.resetting ? 0 : $0.seq } ?? 0
         let request = Request.subscribe(.init(after: after, epoch: state.epoch ?? 0, slot: slot))
+        asks += 1
+        let asked = asks
+        catchingUp[slot] = asked
         Task {
+            // Only the latest follow of a chat says when it is done (a connection coming back follows it again).
+            defer { if self.catchingUp[slot] == asked { self.catchingUp[slot] = nil } }
             do {
                 _ = try await self.ask(request)
             } catch {
@@ -908,7 +921,9 @@ public final class Sync {
 
     public func loadEarlier(_ slot: String) async throws {
         let hidden = state.views[slot]?.hidden ?? 0
-        guard hidden > 0 else { return }
+        guard hidden > 0, !loadingEarlier.contains(slot) else { return }
+        loadingEarlier.insert(slot)
+        defer { loadingEarlier.remove(slot) }
         let page = try await ask(.earlier(.init(hidden: hidden, slot: slot)), as: EarlierPage.self)
         apply(.earlier(slot: slot, events: page.events, hidden: page.hidden))
         Task { await self.refreshWaiting() }

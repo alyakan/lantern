@@ -68,6 +68,25 @@ struct SyncTests {
         #expect(second.asked.contains(subscribe("a", after: 12, epoch: 7)))
     }
 
+    @Test func aChatIsCatchingUpUntilTheMacAnswersItsLatestFollow() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7)
+        s.gated = ["subscribe"]
+        r.sync.onSession(s)
+        r.sync.follow("a")
+        await settle()
+        #expect(r.sync.catchingUp["a"] != nil)
+        // Followed again (the link came back) before the first answer: the first answer doesn't end the second.
+        r.sync.onStillUp(s)
+        await settle()
+        s.letGo()
+        await settle()
+        #expect(r.sync.catchingUp["a"] != nil)
+        s.letGo()
+        await settle()
+        #expect(r.sync.catchingUp["a"] == nil)
+    }
+
     @Test func letsGoOfOpenChatsWhileInTheBackAndFollowsThemAgainFromWhereTheyWere() async {
         let r = Rig()
         let s = FakeSession(epoch: 7)
