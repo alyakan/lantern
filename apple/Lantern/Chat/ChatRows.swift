@@ -55,7 +55,7 @@ struct TimelineRowView: View {
 }
 
 /// What the person wrote: on the right, in a soft bubble, as a messages app has it.
-private struct UserBubble: View {
+struct UserBubble: View {
     let item: UserItem
     let showTime: Bool
     let now: Int

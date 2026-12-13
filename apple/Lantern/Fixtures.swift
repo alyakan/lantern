@@ -9,24 +9,43 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff, settings, review, approval
+        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting
 
         /// The chat a fixture opens on, when it opens on one.
-        static var openSlot: String? { [.chat, .diff, .settings, .approval].contains(requested) ? "b" : nil }
+        static var openSlot: String? {
+            if requested == .starting { return startTag("s1") }
+            return [.chat, .diff, .settings, .approval].contains(requested) ? "b" : nil
+        }
+
+        /// What `-at` names, if anything.
+        static var at: String? {
+            let args = ProcessInfo.processInfo.arguments
+            return args.firstIndex(of: "-at").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+        }
+
+        /// The projects the made-up Mac lets a chat start in.
+        static let projects = [RemoteProject(id: "/Users/aly/dev/lantern", name: "lantern"), RemoteProject(id: "/Users/aly/dev/fuelfox", name: "fuelfox"),
+                               RemoteProject(id: "/Users/aly/dev/network-monitor", name: "network-monitor"), RemoteProject(id: "/Users/aly/dev/ios-app", name: "ios-app")]
 
         /// The decision Home's Review opens on in the review fixture: the oldest waiting.
         /// `-at p2` opens on another one, for its screenshot.
         static var firstDecision: DecideRequest {
-            let args = ProcessInfo.processInfo.arguments
-            let at = args.firstIndex(of: "-at").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "p1"
+            let at = at ?? "p1"
             return DecideRequest(slot: ["p2": "c"][at] ?? "a", requestId: at, queue: true)
         }
 
         /// What the made-up Mac lets a phone choose.
         static let controls = Controls(
             accounts: [RemoteAccount(id: "work", name: "Work")], allowAuto: true,
+            models: [
+                RemoteModels(models: [RemoteModel(effortLevels: ["low", "medium", "high", "xhigh", "max"], name: "Opus 5.5", value: "claude-opus-5-5"),
+                                      RemoteModel(effortLevels: ["low", "medium", "high"], name: "Sonnet 5.5", value: "claude-sonnet-5-5"),
+                                      RemoteModel(effortLevels: [], name: "Haiku 5.5", value: "claude-haiku-5-5")], provider: "claude"),
+                RemoteModels(models: [RemoteModel(effortLevels: ["low", "medium", "high"], name: "GPT-5", value: "gpt-5")], provider: "codex"),
+            ],
             presets: [RemotePreset(id: "default", name: "Standard", summary: "One model for everything"), RemotePreset(id: "max", name: "Max", summary: "Opus 5.5 · Fable advisor · Sonnet subagents")],
-            providers: [RemoteProvider(auto: true, id: "claude", name: "Claude", presets: true), RemoteProvider(auto: false, id: "codex", name: "Codex", presets: false)]
+            providers: [RemoteProvider(auto: true, id: "claude", name: "Claude", presets: true), RemoteProvider(auto: false, id: "codex", name: "Codex", presets: false)],
+            runs: [RemoteProjectRun(folder: nil, model: "Opus 5.5", provider: "claude")]
         )
 
         /// What the made-up chat's provider can do.
@@ -67,7 +86,7 @@
         @MainActor
         func model(appVersion: String) -> AppModel {
             let m = AppModel(transport: Nowhere(), store: Kept(), secrets: Memory(), deviceName: "Preview", appVersion: appVersion)
-            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "conversation", "close", "workflow", "switchbusy", "accounts"], macName: "Aly's MacBook Pro", protocol: 1)
+            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "newchatmodel", "conversation", "close", "workflow", "switchbusy", "accounts"], macName: "Aly's MacBook Pro", protocol: 1)
             switch self {
             case .pair:
                 m.pretend(.unpaired)
@@ -79,9 +98,17 @@
             case .offline:
                 m.pretend(.offline(reason: "Your Mac didn't answer.", retryIn: .seconds(8)))
                 fill(m)
-            case .home, .review:
+            case .home, .review, .newchat:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
+            case .starting:
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                let now = Int(Date().timeIntervalSince1970 * 1000)
+                m.sync.apply(.startAdded(ChatStart(id: "s1", project: "/Users/aly/dev/fuelfox", projectName: "fuelfox",
+                                                   text: "In fuelfox, make the weekly chart start on Monday and keep the week's total under it.", at: now)))
+                m.sync.apply(.startQueued(id: "s1", text: "And keep the old week view behind a setting."))
+                if Fixture.at == "failed" { m.sync.apply(.startFailed(id: "s1", problem: "Your Mac didn't answer in time.")) }
             case .chat, .diff, .settings, .approval:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)

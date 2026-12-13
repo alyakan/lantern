@@ -151,6 +151,8 @@ struct ChatScreen: View {
         }
         .onAppear {
             model.sync.follow(slot)
+            // Typed on its start's page and not sent: it stays in the box.
+            if let carried = model.drafts.removeValue(forKey: slot), !carried.isEmpty { draft = carried }
             if let chat { model.seen.markSeen(slot, at: chat.activeAt) }
         }
         .onDisappear { model.sync.unfollow(slot) }

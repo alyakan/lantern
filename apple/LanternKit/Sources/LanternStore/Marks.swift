@@ -1,5 +1,6 @@
 import Foundation
 import LanternLink
+import LanternProtocol
 import LanternView
 import Observation
 
@@ -172,5 +173,28 @@ public final class HomePrefs {
     public init(store: any SecretStore = ExpoKeychain.app) {
         self.store = store
         grouping = (try? store.get(Self.groupingKey)) == "project" ? .project : .recent
+    }
+}
+
+/// What New chat remembers between chats: the project this phone last started one in, and Ask or Auto. Kept where the React
+/// Native app kept them.
+@Observable
+public final class NewChatPrefs {
+    static let lastProjectKey = "lantern.last-project"
+    static let permissionsKey = "lantern.new-chat-permissions"
+    @ObservationIgnored private let store: any SecretStore
+
+    public var lastProject: String? {
+        didSet { if let lastProject { try? store.set(lastProject, for: Self.lastProjectKey) } }
+    }
+
+    public var permissions: RemotePermissions {
+        didSet { try? store.set(permissions.rawValue, for: Self.permissionsKey) }
+    }
+
+    public init(store: any SecretStore = ExpoKeychain.app) {
+        self.store = store
+        lastProject = try? store.get(Self.lastProjectKey)
+        permissions = (try? store.get(Self.permissionsKey)) == "auto" ? .auto : .ask
     }
 }

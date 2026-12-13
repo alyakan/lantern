@@ -11,6 +11,9 @@ public final class AppModel {
     public let seen: SeenMarks
     public let pins: Pins
     public let home: HomePrefs
+    public let newChat: NewChatPrefs
+    /// Words typed and not sent, carried from a start's page to the chat it becomes (by the start's id, then by the chat's slot).
+    @ObservationIgnored public var drafts: [String: String] = [:]
     @ObservationIgnored public let connection: Connection
     /// Where the connection stands.
     public private(set) var state: ConnectionState = .connecting
@@ -30,6 +33,7 @@ public final class AppModel {
         seen = SeenMarks(store: secrets)
         pins = Pins(store: secrets)
         home = HomePrefs(store: secrets)
+        newChat = NewChatPrefs(store: secrets)
         connection = Connection(transport: transport, store: store, deviceName: deviceName, appVersion: appVersion)
         connection.discovery = discovery
         connection.onPushed = { [weak self] in self?.sync.onPushed($0) }

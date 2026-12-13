@@ -1,4 +1,5 @@
 import LanternLink
+import LanternProtocol
 import LanternStore
 import LanternView
 import Testing
@@ -94,5 +95,25 @@ struct GroupingTests {
         #expect(again.grouping == .project)
         try? secrets.set("nonsense", for: "lantern.home-grouping")
         #expect(HomePrefs(store: secrets).grouping == .recent)
+    }
+}
+
+@MainActor
+@Suite("What New chat remembers")
+struct NewChatPrefsTests {
+    @Test func theLastProjectAndAutoAreKeptWhereTheReactNativeAppKeptThem() {
+        let secrets = MemorySecrets()
+        let prefs = NewChatPrefs(store: secrets)
+        #expect(prefs.lastProject == nil)
+        #expect(prefs.permissions == .ask)
+        prefs.lastProject = "/a/rayak"
+        prefs.permissions = .auto
+        #expect(secrets.values["lantern.last-project"] == "/a/rayak")
+        #expect(secrets.values["lantern.new-chat-permissions"] == "auto")
+        let again = NewChatPrefs(store: secrets)
+        #expect(again.lastProject == "/a/rayak")
+        #expect(again.permissions == .auto)
+        try? secrets.set("nonsense", for: "lantern.new-chat-permissions")
+        #expect(NewChatPrefs(store: secrets).permissions == .ask)
     }
 }

@@ -8,6 +8,8 @@ import SwiftUI
 /// menu, not on the page.
 struct HomeView: View {
     @Binding var open: String?
+    /// Opens New chat.
+    var startNew: () -> Void = {}
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @State private var query = ""
@@ -58,6 +60,19 @@ struct HomeView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
             }
+            // Chats asked for from this phone, not listed yet: at the top, until each is a chat or let go.
+            if query.isEmpty, !s.starts.isEmpty {
+                Section {
+                    ForEach(s.starts, id: \.id) { start in
+                        StartRow(start: start, color: s.chats.first { $0.project == start.projectName }?.projectColor)
+                            .tag(startTag(start.id))
+                            .listRowBackground(open == startTag(start.id) ? theme.raised : theme.ground)
+                            .listRowSeparatorTint(theme.line)
+                    }
+                } header: {
+                    SectionHeader(text: "Starting")
+                }
+            }
             switch model.home.grouping {
             case .recent:
                 ForEach(sections(shown)) { section in
@@ -86,6 +101,7 @@ struct HomeView: View {
         .overlay { emptyState(all: all, shown: shown) }
         .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
         .animation(.smooth(duration: 0.3), value: shown.map(\.slot))
+        .animation(.smooth(duration: 0.3), value: s.starts.map(\.id))
     }
 
     private func rowView(_ row: Row, now: Int) -> some View {
@@ -128,11 +144,16 @@ struct HomeView: View {
             } else {
                 ProgressView().controlSize(.large).tint(theme.muted)
             }
-        } else if all.isEmpty {
+        } else if all.isEmpty, s.starts.isEmpty {
             ContentUnavailableView {
                 Label("No chats yet", systemImage: "bubble.left.and.bubble.right")
             } description: {
                 Text("Chats you start on your Mac, or here, show up in this list.")
+            } actions: {
+                Button("New chat", action: startNew)
+                    .buttonStyle(.glassProminent)
+                    .tint(theme.accent)
+                    .foregroundStyle(theme.onAccent)
             }
         } else if shown.isEmpty {
             ContentUnavailableView.search(text: query)
@@ -156,6 +177,13 @@ struct HomeView: View {
                 Image(systemName: "ellipsis")
                     .accessibilityLabel("Home settings")
             }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: startNew) {
+                Image(systemName: "square.and.pencil")
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .accessibilityLabel("New chat")
         }
     }
 }

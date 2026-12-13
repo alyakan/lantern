@@ -1,5 +1,6 @@
 import LanternLink
 import LanternStore
+import LanternView
 import SwiftUI
 
 /// The app's first choice: pair with a Mac, or show its chats. A chats list is home; a chat is pushed onto it (on an iPad, or a
@@ -27,16 +28,22 @@ struct ChatsView: View {
     @Environment(\.theme) private var theme
     #if DEBUG
         @State private var open: String? = Fixture.openSlot
+        @State private var newChat: NewChatDraft? = Fixture.requested == .newchat
+            ? NewChatDraft(text: Fixture.at == "typed" ? "In fuelfox, make the weekly chart start on Monday" : "") : nil
     #else
         @State private var open: String?
+        @State private var newChat: NewChatDraft?
     #endif
 
     var body: some View {
         NavigationSplitView {
-            HomeView(open: $open)
+            HomeView(open: $open, startNew: { newChat = NewChatDraft() })
                 .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
         } detail: {
-            if let open {
+            if let id = startIdOf(open) {
+                StartingChatView(id: id) { newChat = $0 }
+                    .id(open)
+            } else if let open {
                 ChatScreen(slot: open)
                     .id(open)
             } else {
@@ -44,6 +51,19 @@ struct ChatsView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .sheet(item: $newChat) { draft in
+            NewChatSheet(draft: draft) { id in open = startTag(id) }
+                .themed()
+                .environment(model)
+                .presentationDetents([.large])
+        }
+        // A start's page becomes its chat once the Mac has made it, keeping what was typed in its box; let go, it closes.
+        .onChange(of: model.sync.state.starts) { _, starts in
+            let next = openAfterStarts(open, starts)
+            guard next != open else { return }
+            if let id = startIdOf(open), let slot = next, let typed = model.drafts.removeValue(forKey: id) { model.drafts[slot] = typed }
+            open = next
+        }
     }
 }
 

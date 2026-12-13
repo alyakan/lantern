@@ -5,6 +5,8 @@ import SwiftUI
 struct Composer: View {
     @Binding var text: String
     let working: Bool
+    /// In place of the chat's own words ("Sends once your chat starts").
+    var placeholder: String?
     let send: () -> Void
     let stop: () -> Void
     @Environment(\.theme) private var theme
@@ -14,7 +16,7 @@ struct Composer: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField(working ? "Add to what Claude is doing" : "Reply to Claude", text: $text, axis: .vertical)
+            TextField(placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude"), text: $text, axis: .vertical)
                 .font(.lantern(.body))
                 .lineLimit(1 ... 8)
                 .focused($focused)
