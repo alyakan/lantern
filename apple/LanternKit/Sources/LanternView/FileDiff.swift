@@ -107,3 +107,30 @@ public func languageOf(_ path: String) -> String {
     let ext = name[name.index(after: dot)...].lowercased()
     return extensions[ext] ?? ext
 }
+
+/// `lines` without the indent every one that isn't blank shares (tabs and spaces alike, character for character), so a change
+/// deep in a file wraps in a phone's width instead of spending it on indent. Blank lines lose theirs.
+public func dedent(_ lines: [String]) -> [String] {
+    let indents = lines.compactMap { line -> Substring? in
+        let lead = line.prefix { $0 == " " || $0 == "\t" }
+        return lead.count == line.count ? nil : lead
+    }
+    guard var shared = indents.first else { return lines.map { $0.allSatisfy { $0 == " " || $0 == "\t" } ? "" : $0 } }
+    for lead in indents.dropFirst() {
+        shared = shared.prefix(zip(shared, lead).prefix { $0 == $1 }.count)
+        if shared.isEmpty { break }
+    }
+    return lines.map { line in
+        if line.allSatisfy({ $0 == " " || $0 == "\t" }) { return "" }
+        return String(line.dropFirst(shared.count))
+    }
+}
+
+/// A change's rows with the indent its lines share taken off (gaps and notes are left as they are).
+public func dedentRows(_ rows: [DiffRow]) -> [DiffRow] {
+    let code = rows.indices.filter { [.add, .del, .ctx].contains(rows[$0].kind) }
+    let texts = dedent(code.map { rows[$0].text })
+    var out = rows
+    for (i, text) in zip(code, texts) { out[i].text = text }
+    return out
+}

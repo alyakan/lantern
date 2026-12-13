@@ -27,7 +27,6 @@ struct CommandWell: View {
 struct PreviewView: View {
     let preview: DiffPreview
     @Environment(\.theme) private var theme
-    @State private var width: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -36,17 +35,14 @@ struct PreviewView: View {
                     if let title = block.title {
                         Text(title).font(.lantern(.caption).weight(.semibold)).foregroundStyle(theme.muted)
                     }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        // Each line as wide as the widest, and never narrower than the box, so the tints run edge to edge.
-                        // A one-column grid: the column is as wide as its widest line, and each line fills it.
-                        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                            ForEach(Array(block.lines.enumerated()), id: \.offset) { _, line in
-                                GridRow { PreviewLineView(line: line, minWidth: width) }
-                            }
+                    // As wide as the box, a long line wrapping under itself, as GitHub shows a change on a phone.
+                    VStack(alignment: .leading, spacing: 0) {
+                        let texts = dedent(block.lines.map(\.text))
+                        ForEach(Array(block.lines.enumerated()), id: \.offset) { i, line in
+                            PreviewLineView(sign: line.sign, text: texts[i])
                         }
-                        .padding(.vertical, 6)
                     }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                    .padding(.vertical, 6)
                     .background(theme.codeBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
@@ -68,24 +64,25 @@ struct PreviewView: View {
 }
 
 private struct PreviewLineView: View {
-    let line: PreviewLine
-    var minWidth: CGFloat = 0
+    let sign: PreviewLine.Sign
+    let text: String
     @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(spacing: 0) {
-            Text(line.sign == .add ? "+" : line.sign == .del ? "−" : " ")
-                .foregroundStyle(line.sign == .add ? theme.add : theme.del)
-                .frame(width: 22)
-            Text(line.text.isEmpty ? " " : line.text)
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(sign == .add ? "+" : sign == .del ? "−" : " ")
+                .foregroundStyle(sign == .add ? theme.add : theme.del)
+                .frame(width: 20)
+            Text(text.isEmpty ? " " : text)
                 .foregroundStyle(theme.ink)
-                .fixedSize()
-                .padding(.trailing, 12)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 10)
         }
-        .font(.lantern(.mono))
-        .padding(.vertical, 1)
-        .frame(minWidth: minWidth, maxWidth: .infinity, alignment: .leading)
-        .background(line.sign == .add ? theme.add.opacity(0.14) : line.sign == .del ? theme.del.opacity(0.14) : .clear)
+        .font(.system(size: 13, design: .monospaced))
+        .padding(.vertical, 1.5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(sign == .add ? theme.add.opacity(0.14) : sign == .del ? theme.del.opacity(0.14) : .clear)
     }
 }
 

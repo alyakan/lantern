@@ -52,14 +52,13 @@ struct DiffSheet: View {
 private func name(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
 private func folder(_ path: String) -> String { path.split(separator: "/").dropLast().joined(separator: "/") }
 
-/// One file's change, as rows with the old and new line numbers, the added and removed lines tinted.
+/// One file's change, as rows with the old and new line numbers, the added and removed lines tinted, as wide as the screen.
 struct FileDiffView: View {
     let path: String
     let load: (String) async throws -> String
     @Environment(\.theme) private var theme
     @State private var rows: [DiffRow]?
     @State private var problem: String?
-    @State private var width: CGFloat = 0
 
     var body: some View {
         Group {
@@ -67,21 +66,15 @@ struct FileDiffView: View {
                 if rows.isEmpty {
                     ContentUnavailableView("No change", systemImage: "doc", description: Text("Nothing in this file differs from before."))
                 } else {
-                    ScrollView([.vertical, .horizontal]) {
-                        // Each line as wide as the widest, and never narrower than the screen, so the tints run edge to edge.
-                        // A one-column grid: the column is as wide as its widest line, and each line fills it.
-                        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                    // As GitHub shows a change on a phone: as wide as the screen, a long line wrapping under itself.
+                    ScrollView(.vertical) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                                GridRow {
-                                    DiffLine(row: row)
-                                        .frame(minWidth: width, maxWidth: .infinity, alignment: .leading)
-                                }
+                                DiffLine(row: row)
                             }
                         }
                         .padding(.vertical, 8)
                     }
-                    .defaultScrollAnchor(.topLeading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 }
             } else if let problem {
                 ContentUnavailableView {
@@ -104,7 +97,7 @@ struct FileDiffView: View {
     private func fetch() async {
         problem = nil
         do {
-            rows = parseUnifiedDiff(try await load(path))
+            rows = dedentRows(parseUnifiedDiff(try await load(path)))
         } catch {
             problem = error.localizedDescription
         }
@@ -131,19 +124,21 @@ private struct DiffLine: View {
                 .foregroundStyle(theme.muted)
                 .padding(12)
         default:
-            HStack(alignment: .top, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
                 number(row.oldNo)
                 number(row.newNo)
                 Text(row.kind == .add ? "+" : row.kind == .del ? "−" : " ")
                     .foregroundStyle(row.kind == .add ? theme.add : theme.del)
                     .frame(width: 14)
+                // A long line wraps within the screen, under itself, as GitHub does.
                 Text(row.text.isEmpty ? " " : row.text)
                     .foregroundStyle(theme.ink)
-                    .fixedSize()
-                    .padding(.trailing, 16)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 10)
             }
-            .font(.lantern(.mono))
-            .padding(.vertical, 1)
+            .font(.system(size: 13, design: .monospaced))
+            .padding(.vertical, 1.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(tint)
         }
@@ -159,8 +154,9 @@ private struct DiffLine: View {
 
     private func number(_ n: Int?) -> some View {
         Text(n.map(String.init) ?? "")
+            .font(.system(size: 11, design: .monospaced))
             .foregroundStyle(theme.faint)
-            .frame(width: 40, alignment: .trailing)
-            .padding(.trailing, 6)
+            .frame(width: 30, alignment: .trailing)
+            .padding(.trailing, 4)
     }
 }

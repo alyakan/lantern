@@ -58,3 +58,25 @@ struct FileDiffTests {
         #expect(languageOf("/p/.gitignore") == "")
     }
 }
+
+@Suite("A change's lines, drawn as wide as a phone")
+struct DedentTests {
+    @Test func dropsTheIndentEveryLineShares() {
+        #expect(dedent(["        if a {", "            b()", "        }"]) == ["if a {", "    b()", "}"])
+    }
+
+    @Test func aBlankLineNeitherCountsNorBreaks() {
+        #expect(dedent(["    one", "", "  ", "    two"]) == ["one", "", "", "two"])
+    }
+
+    @Test func tabsAndSpacesShareOnlyWhatIsTheSame() {
+        #expect(dedent(["\t\tx", "\t y"]) == ["\tx", " y"])
+        #expect(dedent(["x", "    y"]) == ["x", "    y"])
+    }
+
+    @Test func aChangesRowsLoseTheirSharedIndentAndKeepTheRest() {
+        let rows = dedentRows(parseUnifiedDiff("@@ -1,2 +1,2 @@\n-    old\n+    new\n     same\n"))
+        #expect(rows.map(\.text) == ["old", "new", "same"])
+        #expect(rows.map(\.oldNo) == [1, nil, 2])
+    }
+}
