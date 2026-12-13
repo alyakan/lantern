@@ -20,6 +20,9 @@ public final class FakeMac: Transport {
         public var answer: ((Request) throws -> JSONValue?)?
         /// Drops each connection right after letting the phone in (a Mac that takes the phone and then shuts it out).
         public var dropAfterWelcome = false
+        /// A whole message to answer a request with, as JSON, given the request's id (a newer Mac's answer in a shape this
+        /// phone can't read); nil: answer as usual.
+        public var rawAnswer: ((Request, Int) -> String?)?
 
         public init(reachable: [String]? = nil, protocolVersion: Int = 1, hosts: [String] = [], features: [String] = [], dropAfterWelcome: Bool = false, answer: ((Request) throws -> JSONValue?)? = nil) {
             self.reachable = reachable
@@ -99,6 +102,7 @@ public final class FakeMac: Transport {
             case let .request(r):
                 requests.append(r.request)
                 if silent { return }
+                if let raw = o.rawAnswer?(r.request, r.id) { return sendRaw(raw, on: conn) }
                 var ok: JSONValue?
                 var error: String?
                 do { ok = try o.answer?(r.request) ?? nil } catch let e as FakeMacError { error = e.message } catch { }
@@ -140,6 +144,16 @@ public final class FakeMac: Transport {
             conn.draining = false
             for f in out { conn.link.push(f) }
         }
+    }
+
+    private func sendRaw(_ json: String, on conn: Live) {
+        // swiftlint:disable:next force_try
+        deliver(try! conn.channel!.seal(Array(json.utf8)), on: conn)
+    }
+
+    /// Sends any JSON, sealed, to the phone on the newest connection (what a newer Mac might say).
+    public func pushRaw(_ json: String) {
+        if let conn = live.last, conn.channel != nil { sendRaw(json, on: conn) }
     }
 
     /// Sends a message to the phone on the newest connection.

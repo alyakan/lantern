@@ -52,6 +52,32 @@ private func nextMessage(_ link: any Link, _ channel: Channel, within: Duration?
     }
 }
 
+/// What came from the Mac on an open connection: a message, or one in a shape this phone can't read (a newer Mac's), with the
+/// id of the request it answers when it says so.
+private enum Heard {
+    case message(ServerMessage)
+    case unreadable(answering: Int?)
+}
+
+/// Like `nextMessage`, but a message that doesn't decode is handed back as such rather than ending the connection: only a frame
+/// that doesn't open (the channel) is fatal.
+private func nextHeard(_ link: any Link, _ channel: Channel, heard: (() -> Void)? = nil) async throws -> Heard? {
+    while true {
+        guard let frame = await link.next(within: nil) else { return nil }
+        let plain = try channel.open(frame)
+        heard?()
+        guard let plain else { continue }
+        do {
+            return .message(try JSONDecoder().decode(ServerMessage.self, from: Data(plain)))
+        } catch {
+            let loose = (try? JSONSerialization.jsonObject(with: Data(plain))) as? [String: Any]
+            return .unreadable(answering: loose?["type"] as? String == "response" ? loose?["id"] as? Int : nil)
+        }
+    }
+}
+
+private let unreadableAnswer = "Your Mac's answer couldn't be read here. Update Lantern on your Mac and this app."
+
 public struct HandshakeOptions {
     /// Pairing: the QR code's secret. Connecting again: none.
     public var secret: [UInt8]?
@@ -217,7 +243,12 @@ public final class Session {
 
     private func read() async {
         do {
-            while let msg = try await nextMessage(link, channel, heard: { [weak self] in self?.hearing.values.forEach { $0() } }) {
+            while let heard = try await nextHeard(link, channel, heard: { [weak self] in self?.hearing.values.forEach { $0() } }) {
+                guard case let .message(msg) = heard else {
+                    // Skipped; a request it answered fails now rather than waiting out its time.
+                    if case let .unreadable(id?) = heard { answers.removeValue(forKey: id)?.resume(throwing: LinkError.failed(unreadableAnswer)) }
+                    continue
+                }
                 switch msg {
                 case let .response(r):
                     guard let waiting = answers.removeValue(forKey: r.id) else { continue }

@@ -38,6 +38,34 @@ struct PairingConnectionTests {
         #expect(r.pushed == [.chats(.init(chats: []))])
     }
 
+    /// A newer Mac may send something in a shape this phone can't read: that one message is skipped, not the whole link.
+    @Test func aMessageThatDoesntDecodeIsSkippedAndTheLinkStaysOpen() async throws {
+        let r = Rig()
+        try await r.conn.pair(offer(r.k))
+        let session = try #require(r.conn.current())
+        r.mac.pushRaw(#"{"type":"chats","chats":"not a list"}"#)
+        r.mac.push(.chats(.init(chats: [])))
+        #expect(await until { r.pushed.count == 1 })
+        #expect(r.pushed == [.chats(.init(chats: []))])
+        #expect(session.isOpen)
+    }
+
+    /// An answer this phone can't read fails its own request at once, in words, and the link carries on.
+    @Test func anAnswerThatDoesntDecodeFailsThatRequestAlone() async throws {
+        var o = FakeMac.Options(answer: { _ in .array([]) })
+        o.rawAnswer = { req, id in req == .listChats ? #"{"type":"response","id":\#(id),"error":5}"# : nil }
+        let r = Rig(.pair, o)
+        try await r.conn.pair(offer(r.k))
+        let session = try #require(r.conn.current())
+        let started = ContinuousClock.now
+        let error = await thrown { _ = try await session.ask(.listChats) }
+        #expect(error != nil)
+        #expect(error?.contains("DecodingError") == false)
+        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(session.isOpen)
+        #expect(try await session.ask(.listWaiting) == .array([]))
+    }
+
     @Test func triesTheNextAddressWhenOneDoesntAnswer() async throws {
         let r = Rig(.pair, .init(reachable: ["10.0.0.5"]))
         try await r.conn.pair(offer(r.k, hosts: ["192.168.1.20", "10.0.0.5"]))
