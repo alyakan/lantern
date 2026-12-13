@@ -370,9 +370,10 @@
     private func chatView() -> ChatView {
         let now = Int(Date().timeIntervalSince1970 * 1000)
         let min = 60000
-        func step(_ id: String, _ name: String, _ summary: String = "", edits: [FileEdit] = [], tests: StepTests? = nil, done: Bool = true) -> Item {
+        func step(_ id: String, _ name: String, _ summary: String = "", edits: [FileEdit] = [], tests: StepTests? = nil, done: Bool = true, isError: Bool = false) -> Item {
             var s = StepItem(id: id, name: name, summary: summary)
             s.done = done
+            s.isError = isError
             s.edits = edits
             s.tests = tests
             return .step(s)
@@ -420,7 +421,9 @@
             you("u2", "Looks good. Now the chat screen, step by step.", at: now - 6 * min),
             said("a2", "# Step 1 of 3 — The rows\n\nEach item becomes a row: messages, a quiet line for each run of steps, and cards for summaries and pages."),
             step("s6", "Read", "timeline.ts"),
-            step("s7", "Bash", "npm test -- mobile", done: false),
+            // `-at failedstep`: a step of the run failed along the way, and the run went on.
+            step("s6b", "Bash", "swift build", isError: Fixture.at == "failedstep"),
+            step("s7", "Bash", "npm test -- mobile", done: Fixture.at == "failedstep"),
             Fixture.requested == .approval
                 ? .prompt(PromptItem(id: "q1", toolName: approvalTool, input: .object(["action": .string("Push feat/native-ios and open a pull request"), "details": .string("12 commits: the native app's shell, chat and deciding.")]), state: .open, by: nil))
                 : .prompt(PromptItem(id: "q1", toolName: "Bash", input: .object(["command": .string("npm test -- mobile"), "description": .string("Run the phone's tests")]), state: .open, by: nil)),

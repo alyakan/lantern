@@ -407,6 +407,19 @@ struct ActivityLineTests {
         #expect(l.bad)
     }
 
+    @Test func setsTheFailureApartFromTheRestSoOnlyItIsRed() {
+        let l = line([step("1", "Read"), edited("2", "a.ts"), step("3", "Bash", summary: "swift build", isError: true)])
+        #expect(l.text == "1 step failed · read 1 file · edited 1 · 1 more")
+        #expect(l.failing == "1 step failed")
+        #expect(l.rest == "read 1 file · edited 1 · 1 more")
+        let calm = line([step("1", "Read"), edited("2", "a.ts")])
+        #expect(calm.failing.isEmpty)
+        #expect(calm.rest == calm.text)
+        let only = line([step("1", "Bash", summary: "swift build", isError: true)])
+        #expect(only.failing == "1 step failed")
+        #expect(only.rest == "ran 1 command")
+    }
+
     @Test func isRunningWhileAStepGoes() {
         #expect(line([step("1", "Bash", done: false)]).running)
         #expect(!line([step("1", "Bash")]).running)

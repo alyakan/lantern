@@ -217,6 +217,11 @@ public struct ActivityLine: Equatable, Sendable {
     public var text: String
     public var bad: Bool
     public var running: Bool
+    /// What failed, at the head of `text` ("1 step failed"), or nothing: only these words are drawn red, so a failure along
+    /// the way doesn't turn the whole line red.
+    public var failing: String = ""
+    /// The rest of `text`, after `failing` and its separator.
+    public var rest: String = ""
 }
 
 /// A run of steps as the one quiet line that stands for it ("Read 6 files · edited 2 · ran tests"): the three that matter most, in
@@ -235,8 +240,10 @@ public func activityLine(_ chips: [StepChip]) -> ActivityLine {
         return i == 0 ? l : l.prefix(1).lowercased() + l.dropFirst()
     }
     let left = ordered.count - head.count
-    let text = head.isEmpty ? "Worked" : (head + (left > 0 ? ["\(left) more"] : [])).joined(separator: " · ")
-    return ActivityLine(text: text, bad: chips.contains { $0.tone == .bad }, running: chips.contains(where: \.running))
+    let parts = head.isEmpty ? ["Worked"] : head + (left > 0 ? ["\(left) more"] : [])
+    let failed = ordered.prefix(3).filter(failing).count
+    return ActivityLine(text: parts.joined(separator: " · "), bad: chips.contains { $0.tone == .bad }, running: chips.contains(where: \.running),
+                        failing: parts.prefix(failed).joined(separator: " · "), rest: parts.dropFirst(failed).joined(separator: " · "))
 }
 
 public struct TestTotal: Equatable, Hashable, Sendable {

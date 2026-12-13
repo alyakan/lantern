@@ -142,15 +142,18 @@ private struct StepsLine: View {
                     if line.running {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Image(systemName: line.bad ? "exclamationmark.triangle.fill" : "checklist")
+                        Image(systemName: "checklist")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(line.bad ? theme.del : theme.faint)
+                            .foregroundStyle(theme.faint)
                     }
                 }
                 .frame(width: 16)
-                Text(line.text)
+                // A step that failed along the way is said in red; the rest of the line stays quiet.
+                (Text(line.failing).foregroundStyle(theme.del)
+                    + Text(line.failing.isEmpty || line.rest.isEmpty ? "" : " · ")
+                    + Text(line.rest))
                     .font(.lantern(.footnote))
-                    .foregroundStyle(line.bad ? theme.del : theme.muted)
+                    .foregroundStyle(theme.muted)
                     .lineLimit(1)
                 if !row.notes.isEmpty {
                     Text("· \(row.notes.count == 1 ? "1 note" : "\(row.notes.count) notes")")
