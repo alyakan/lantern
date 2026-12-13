@@ -14,6 +14,8 @@ struct Composer: View {
     var canRun = true
     /// The photos attached; nil: this box takes none (a Mac that can't, or before the chat is there).
     var photos: Binding<[PickedImage]>?
+    /// The chat's files, for Add code's From a file; nil when the Mac doesn't send them.
+    var files: CodeFiles?
     let send: () -> Void
     let stop: () -> Void
     @Environment(\.theme) private var theme
@@ -24,12 +26,15 @@ struct Composer: View {
     @State private var preparing = false
     @State private var photoProblem: String?
     @State private var dictation = Dictation()
+    /// Code added from the +, as the fenced blocks it is sent as.
+    @State private var codes: [String] = []
+    @State private var addingCode: AddCodeSheet.Source?
 
     private var terminal: Bool { isTerminal(text, canRun: canRun) }
     private var attached: [PickedImage] { photos?.wrappedValue ?? [] }
     private var ready: Bool {
         guard !preparing else { return false }
-        return !(terminal ? commandOf(text) : text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && !attached.isEmpty)
+        return !(terminal ? commandOf(text) : text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !codes.isEmpty))
     }
 
     var body: some View {
@@ -42,6 +47,16 @@ struct Composer: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            if !codes.isEmpty, !terminal {
+                VStack(spacing: 6) {
+                    ForEach(Array(codes.enumerated()), id: \.offset) { i, block in
+                        CodeCard(block: block) { codes.remove(at: i) }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
             if !attached.isEmpty || preparing {
                 thumbnails
@@ -62,6 +77,12 @@ struct Composer: View {
         .animation(.snappy(duration: 0.22), value: working)
         .animation(.smooth(duration: 0.25), value: terminal)
         .animation(.smooth(duration: 0.25), value: attached.map(\.id))
+        .animation(.smooth(duration: 0.25), value: codes)
+        .sheet(item: $addingCode) { source in
+            AddCodeSheet(files: files, add: { codes.append($0) }, source: source)
+                .themed()
+                .presentationDetents([.large])
+        }
         .animation(.snappy(duration: 0.22), value: dictation.listening)
         // Typing by hand ends dictation; so does a "!" (a terminal is never dictated).
         .onChange(of: text) { _, now in
@@ -123,12 +144,24 @@ struct Composer: View {
         .accessibilityLabel(photosLabel(attached.count))
     }
 
-    /// The "+": photos from the library, or one taken now.
+    /// The "+": what can be added to the message (a photo taken now, photos from the library, code) as tiles across the
+    /// menu's top, and lines from one of the chat's files under them.
     private var plus: some View {
         Menu {
-            Button("Photo Library", systemImage: "photo.on.rectangle") { library = true }
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button("Take Photo", systemImage: "camera") { camera = true }
+            ControlGroup {
+                if photos != nil {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button("Camera", systemImage: "camera") { camera = true }
+                            .disabled(photoRoom(attached: attached.count) == 0 || preparing)
+                    }
+                    Button("Photos", systemImage: "photo.on.rectangle") { library = true }
+                        .disabled(photoRoom(attached: attached.count) == 0 || preparing)
+                }
+                Button("Code", systemImage: "chevron.left.forwardslash.chevron.right") { addingCode = .paste }
+            }
+            .controlGroupStyle(.menu)
+            if files != nil {
+                Button("Lines from a file", systemImage: "doc.text") { addingCode = .file }
             }
         } label: {
             Image(systemName: "plus")
@@ -137,8 +170,7 @@ struct Composer: View {
                 .frame(width: 34, height: 34)
                 .background(theme.raised, in: Circle())
         }
-        .disabled(photoRoom(attached: attached.count) == 0 || preparing)
-        .accessibilityLabel("Add photos")
+        .accessibilityLabel("Add photos or code")
     }
 
     private func take(_ items: [PhotosPickerItem]) async {
@@ -161,6 +193,16 @@ struct Composer: View {
         preparing = false
         photos?.wrappedValue = Array((attached + ready).prefix(maxImages))
         if lost { photoProblem = "A picture couldn't be used. Try another." }
+    }
+
+    /// Sends what is typed with the code added above it (the code first, as fenced blocks), and empties the cards.
+    private func sendAll() {
+        dictation.cancel()
+        if !codes.isEmpty, !terminal {
+            text = (codes + [text.trimmingCharacters(in: .whitespacesAndNewlines)]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            codes = []
+        }
+        send()
     }
 
     /// The microphone: says the message instead of typing it. Red while it listens; a tap then stops it.
@@ -190,7 +232,7 @@ struct Composer: View {
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            if photos != nil, !terminal {
+            if !terminal {
                 plus
                     .padding(.leading, 6)
                     .padding(.bottom, 5)
@@ -202,7 +244,7 @@ struct Composer: View {
                 .autocorrectionDisabled(terminal)
                 .lineLimit(1 ... 8)
                 .focused($focused)
-                .padding(.leading, photos != nil && !terminal ? 2 : 16)
+                .padding(.leading, terminal ? 16 : 2)
                 .padding(.vertical, 11)
                 .submitLabel(.return)
             if showsMic {
@@ -211,7 +253,7 @@ struct Composer: View {
             }
             Group {
                 if ready || !working || terminal {
-                    Button(action: send) {
+                    Button(action: sendAll) {
                         Image(systemName: terminal ? "return" : "arrow.up")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(ready ? theme.onAccent : theme.faint)

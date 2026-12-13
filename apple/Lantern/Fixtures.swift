@@ -159,6 +159,18 @@
         """
 
         /// A file's change for the made-up chat's diff sheet.
+        /// A chat folder's files, for Add code's From a file.
+        static let codeFiles = CodeFiles(
+            find: { q in
+                ["mobile/src/net/connection.ts", "apple/Lantern/RootView.swift", "apple/Lantern/Chat/Composer.swift", "src-tauri/src/remote/gateway.rs"]
+                    .filter { $0.localizedCaseInsensitiveContains(q) }
+            },
+            read: { _ in
+                (1 ... 60).map { n in n % 7 == 0 ? "" : n % 5 == 0 ? "    // step \(n): keep the link alive" : "    let value\(n) = compute(\(n))" }
+                    .joined(separator: "\n")
+            }
+        )
+
         static let sampleDiff = """
         --- a/apple/Lantern/Home/HomeView.swift
         +++ b/apple/Lantern/Home/HomeView.swift

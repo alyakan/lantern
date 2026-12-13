@@ -112,7 +112,7 @@ public struct CodeFrom: Equatable, Sendable {
 
 /// Code as the fenced block it is sent as: a fence longer than any run of backticks in it, and the file and its lines after the
 /// language ("```ts mobile/src/net/connection.ts:84-87"), which the chat's code card shows as its header.
-public func fenced(_ code: String, lang: String, from: CodeFrom?) -> String {
+public func fenced(_ code: String, lang: String, from: CodeFrom? = nil) -> String {
     var body = Substring(code)
     while body.first == "\n" { body = body.dropFirst() }
     while body.last?.isWhitespace == true { body = body.dropLast() }

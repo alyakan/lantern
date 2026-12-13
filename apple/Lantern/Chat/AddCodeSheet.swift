@@ -1,0 +1,322 @@
+import LanternView
+import SwiftUI
+
+/// How the sheet asks the Mac for a chat's files: found by name, read as text.
+struct CodeFiles {
+    let find: (String) async throws -> [String]
+    let read: (String) async throws -> String
+}
+
+/// "Add code", from the message box's +: Paste (code typed or pasted, its language guessed until one is picked) or From a file
+/// (a file of the chat's folder, found by name, and lines of it picked), and a saffron button that puts it above the box as a
+/// code card, sent as a fenced block with the message. From a file is only offered when the Mac sends files.
+struct AddCodeSheet: View {
+    enum Source: String, Hashable, Identifiable {
+        case paste, file
+        var id: String { rawValue }
+    }
+
+    let files: CodeFiles?
+    let add: (String) -> Void
+    @State var source: Source
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
+
+    @State private var code = ""
+    /// The language picked, or nil while it is guessed from the code.
+    @State private var picked: String?
+    @State private var query = ""
+    @State private var found: [String]?
+    @State private var path: String?
+    @State private var text: String?
+    @State private var pick: LinePick?
+    @State private var problem: String?
+    @FocusState private var typing: Bool
+
+    private var lang: String { picked ?? guessLang(code) }
+    private var lines: [String] { text?.components(separatedBy: "\n") ?? [] }
+    private var ready: Bool { source == .paste ? !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : path != nil && text != nil && pick != nil }
+    private var words: String {
+        guard source == .file else { return "Add code" }
+        guard let pick else { return "Pick lines to add" }
+        return pick.start == pick.end ? "Add line \(pick.label)" : "Add lines \(pick.label)"
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 14) {
+                if files != nil {
+                    Picker("Where the code comes from", selection: $source) {
+                        Text("Paste").tag(Source.paste)
+                        Text("From a file").tag(Source.file)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                }
+                if source == .paste { paste } else { fromFile }
+                Button {
+                    finish()
+                } label: {
+                    Text(words)
+                        .font(.lantern(.body).weight(.semibold))
+                        .monospacedDigit()
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(theme.accent)
+                .foregroundStyle(theme.onAccent)
+                .disabled(!ready)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
+            .padding(.top, 8)
+            .navigationTitle("Add code")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+            }
+        }
+        .task(id: query) { await search() }
+    }
+
+    private var paste: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text((codeLangs.first { $0.id == lang }?.label ?? (lang.isEmpty ? "Plain text" : lang)) + (picked == nil && !lang.isEmpty ? " · guessed" : ""))
+                        .font(.lantern(.caption).weight(.bold))
+                        .textCase(.uppercase)
+                        .foregroundStyle(theme.accentInk)
+                    ZStack(alignment: .topLeading) {
+                        if code.isEmpty {
+                            Text("Paste or type code")
+                                .font(.system(size: 14, design: .monospaced))
+                                .foregroundStyle(theme.faint)
+                                .padding(.top, 8)
+                                .padding(.leading, 5)
+                        }
+                        TextEditor(text: $code)
+                            .font(.system(size: 14, design: .monospaced))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .scrollContentBackground(.hidden)
+                            .focused($typing)
+                            .frame(minHeight: 200)
+                    }
+                }
+                .padding(14)
+                .background(theme.raised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Language")
+                        .font(.lantern(.caption).weight(.semibold))
+                        .textCase(.uppercase)
+                        .foregroundStyle(theme.muted)
+                        .padding(.leading, 4)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(codeLangs, id: \.id) { l in
+                                let on = l.id == lang
+                                Button { picked = l.id } label: {
+                                    Text(l.label)
+                                        .font(.lantern(.callout).weight(on ? .bold : .medium))
+                                        .foregroundStyle(theme.ink)
+                                        .padding(.horizontal, 14)
+                                        .frame(minHeight: 36)
+                                        .background(on ? theme.accent.opacity(0.22) : theme.raised, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(on ? theme.accent : .clear, lineWidth: 1.5))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(on ? .isSelected : [])
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .onAppear { typing = true }
+    }
+
+    private var fromFile: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let path {
+                Button {
+                    self.path = nil
+                    text = nil
+                    pick = nil
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.text").foregroundStyle(theme.muted)
+                        Text(nameAndDir(path).name).font(.lantern(.callout)).foregroundStyle(theme.ink).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(nameAndDir(path).dir).font(.lantern(.footnote)).foregroundStyle(theme.muted).lineLimit(1).truncationMode(.head)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 40)
+                    .background(theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(path). Pick another file")
+                .padding(.horizontal, 16)
+                Text("Tap a line, then another to pick the lines between.")
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.muted)
+                    .padding(.horizontal, 16)
+                if let problem { problemLine(problem) }
+                if text == nil, problem == nil {
+                    ProgressView().frame(maxWidth: .infinity).padding(20)
+                    Spacer()
+                } else if text != nil {
+                    linePicker
+                }
+            } else {
+                TextField("Find a file by its name", text: $query)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.lantern(.body))
+                    .padding(.horizontal, 12)
+                    .frame(height: 40)
+                    .background(theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .focused($typing)
+                    .padding(.horizontal, 16)
+                    .onAppear { typing = true }
+                if let problem { problemLine(problem) }
+                List {
+                    if found?.isEmpty == true {
+                        Text("No file of this chat's folder is called that.").font(.lantern(.callout)).foregroundStyle(theme.muted)
+                    }
+                    ForEach(found ?? [], id: \.self) { p in
+                        Button { open(p) } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "doc.text").foregroundStyle(theme.faint)
+                                Text(nameAndDir(p).name).font(.lantern(.body)).foregroundStyle(theme.ink).lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(nameAndDir(p).dir).font(.lantern(.footnote)).foregroundStyle(theme.faint).lineLimit(1).truncationMode(.head)
+                            }
+                        }
+                        .accessibilityLabel(p)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+        }
+    }
+
+    private var linePicker: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
+                        let n = i + 1
+                        let on = pick.map { n >= $0.start && n <= $0.end } ?? false
+                        HStack(spacing: 0) {
+                            Text("\(n)")
+                                .frame(width: 40, alignment: .trailing)
+                                .padding(.trailing, 10)
+                                .foregroundStyle(on ? theme.accentInk : theme.faint)
+                            Text(line.isEmpty ? " " : line)
+                                .lineLimit(1)
+                                .foregroundStyle(theme.ink)
+                            Spacer(minLength: 0)
+                        }
+                        .font(.system(size: 13, design: .monospaced))
+                        .frame(height: 22)
+                        .background(on ? theme.accent.opacity(0.18) : .clear)
+                        .overlay(alignment: .leading) { Rectangle().fill(on ? theme.accent : .clear).frame(width: 3) }
+                        .contentShape(Rectangle())
+                        .onTapGesture { pick = pickLine(pick, n) }
+                        .sensoryFeedback(.selection, trigger: on)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Line \(n): \(line)")
+                        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                        .id(n)
+                    }
+                }
+                .padding(.vertical, 10)
+            }
+            .background(theme.raised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.horizontal, 8)
+            .onAppear { if let pick { reader.scrollTo(max(1, pick.start - 4), anchor: .top) } }
+        }
+    }
+
+    private func problemLine(_ text: String) -> some View {
+        Text(text).font(.lantern(.footnote)).foregroundStyle(theme.del).padding(.horizontal, 20)
+    }
+
+    private func search() async {
+        guard let files, source == .file, path == nil else { return }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { found = nil; return }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        do {
+            found = try await files.find(q)
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func open(_ p: String) {
+        guard let files else { return }
+        path = p
+        text = nil
+        pick = nil
+        problem = nil
+        Task {
+            do { text = try await files.read(p) } catch { problem = "That file didn't come through." }
+        }
+    }
+
+    private func finish() {
+        if source == .file, let path, let pick {
+            add(fenced(lines[(pick.start - 1) ..< min(pick.end, lines.count)].joined(separator: "\n"), lang: langOfPath(path),
+                       from: CodeFrom(path: path, start: pick.start, end: pick.end)))
+        } else {
+            add(fenced(code, lang: lang))
+        }
+        dismiss()
+    }
+}
+
+/// Code added to the message, held above the box until it goes: its language, its first lines, and a way to take it off.
+struct CodeCard: View {
+    let block: String
+    let remove: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let parts = unfenced(block)
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(langTag(parts?.lang ?? "")).font(.lantern(.caption).weight(.bold)).foregroundStyle(theme.accentInk)
+                    if let path = parts?.path, let start = parts?.start, let end = parts?.end {
+                        Text("\(nameAndDir(path).name):\(start)–\(end)").font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1)
+                    }
+                }
+                Text(parts?.code ?? block)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(3)
+            }
+            Spacer(minLength: 0)
+            Button(action: remove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(theme.muted)
+                    .frame(width: 22, height: 22)
+                    .background(theme.raised, in: Circle())
+            }
+            .accessibilityLabel("Remove code")
+        }
+        .padding(10)
+        .background(theme.raised.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}

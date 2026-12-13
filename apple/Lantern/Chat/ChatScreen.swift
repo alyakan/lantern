@@ -98,7 +98,7 @@ struct ChatScreen: View {
                         WakeBar(slot: slot)
                             .transition(.opacity)
                     } else {
-                        Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, send: send, stop: stop)
+                        Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, files: codeFiles, send: send, stop: stop)
                             .transition(.opacity)
                     }
                 }
@@ -319,6 +319,16 @@ struct ChatScreen: View {
             if Fixture.requested != nil { return true }
         #endif
         return model.sync.has("images")
+    }
+
+    /// The chat's files for Add code, from a Mac that sends them.
+    private var codeFiles: CodeFiles? {
+        #if DEBUG
+            if Fixture.requested != nil { return Fixture.codeFiles }
+        #endif
+        guard model.sync.has("files") else { return nil }
+        let sync = model.sync, slot = slot
+        return CodeFiles(find: { try await sync.fileFind(slot, $0) }, read: { try await sync.fileRead(slot, $0) })
     }
 
     /// Whether this Mac runs commands typed after "!".
