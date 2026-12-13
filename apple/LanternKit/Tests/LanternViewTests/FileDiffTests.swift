@@ -27,6 +27,13 @@ struct FileDiffTests {
         #expect(shape("--- a\n+++ /dev/null\n@@ -5,2 +0,0 @@\n-x\n-y\n").first == "gap -/- 4")
     }
 
+    /// The line-number columns are as wide as the longest number in the change, and never less than two digits.
+    @Test func theGutterFitsTheLongestNumber() {
+        #expect(gutterDigits(parseUnifiedDiff("@@ -1,2 +1,2 @@\n-a\n+b\n")) == 2)
+        #expect(gutterDigits(parseUnifiedDiff("@@ -98,3 +98,4 @@\n x\n+y\n z\n w\n")) == 3)
+        #expect(gutterDigits([]) == 2)
+    }
+
     @Test func aGapIsSaidInWords() {
         #expect(gapWords(DiffRow(kind: .gap, oldNo: nil, newNo: nil, text: "1")) == "1 unchanged line")
         #expect(gapWords(DiffRow(kind: .gap, oldNo: nil, newNo: nil, text: "37")) == "37 unchanged lines")

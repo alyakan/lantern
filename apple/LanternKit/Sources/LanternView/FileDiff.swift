@@ -103,6 +103,12 @@ public func parseUnifiedDiff(_ text: String) -> [DiffRow] {
     return rows
 }
 
+/// How many digits the line-number columns need: the longest number in the change, at least two.
+public func gutterDigits(_ rows: [DiffRow]) -> Int {
+    let top = rows.flatMap { [$0.oldNo ?? 0, $0.newNo ?? 0] }.max() ?? 0
+    return max(String(top).count, 2)
+}
+
 /// A gap in words, as GitHub says it: "37 unchanged lines".
 public func gapWords(_ row: DiffRow) -> String {
     guard let n = Int(row.text), n > 0 else { return "Unchanged lines" }

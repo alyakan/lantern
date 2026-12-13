@@ -68,9 +68,10 @@ struct FileDiffView: View {
                 } else {
                     // As GitHub shows a change on a phone: as wide as the screen, a long line wrapping under itself.
                     ScrollView(.vertical) {
+                        let digits = gutterDigits(rows)
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                                DiffLine(row: row)
+                                DiffLine(row: row, digits: digits)
                             }
                         }
                         .padding(.vertical, 8)
@@ -106,6 +107,8 @@ struct FileDiffView: View {
 
 private struct DiffLine: View {
     let row: DiffRow
+    /// How many digits the number columns hold, so the gutter is no wider than the file's longest line number.
+    let digits: Int
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -130,7 +133,7 @@ private struct DiffLine: View {
                 number(row.newNo)
                 Text(row.kind == .add ? "+" : row.kind == .del ? "−" : " ")
                     .foregroundStyle(row.kind == .add ? theme.add : theme.del)
-                    .frame(width: 14)
+                    .frame(width: 12)
                 // A long line wraps within the screen, under itself, as GitHub does.
                 Text(row.text.isEmpty ? " " : row.text)
                     .foregroundStyle(theme.ink)
@@ -139,6 +142,7 @@ private struct DiffLine: View {
                     .padding(.trailing, 10)
             }
             .font(.system(size: 13, design: .monospaced))
+            .padding(.leading, 6)
             .padding(.vertical, 1.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(tint)
@@ -155,9 +159,11 @@ private struct DiffLine: View {
 
     private func number(_ n: Int?) -> some View {
         Text(n.map(String.init) ?? "")
-            .font(.system(size: 11, design: .monospaced))
+            .font(.system(size: 10, design: .monospaced))
             .foregroundStyle(theme.faint)
-            .frame(width: 30, alignment: .trailing)
-            .padding(.trailing, 4)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(width: CGFloat(digits) * 6.6, alignment: .trailing)
+            .padding(.trailing, 5)
     }
 }
