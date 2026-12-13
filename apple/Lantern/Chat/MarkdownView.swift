@@ -182,7 +182,6 @@ struct CodeBlockView: View {
                 Text(code.text)
                     .font(.lantern(.mono))
                     .foregroundStyle(theme.ink)
-                    .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(12)
             }

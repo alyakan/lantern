@@ -31,7 +31,7 @@ struct TimelineRowView: View {
             UserBubble(item: item, showTime: showTime, now: now, retry: actions.retry)
         case let .assistant(item, _):
             MarkdownView(text: item.streaming ? item.text + " ▍" : item.text)
-                .textSelection(.enabled)
+                .messageMenu(item.text)
         case let .page(page):
             PageCard(row: page, send: actions.send)
         case let .summary(summary):
@@ -96,11 +96,11 @@ struct UserBubble: View {
                     Text(item.text)
                         .font(.lantern(.reply))
                         .foregroundStyle(theme.ink)
-                        .textSelection(.enabled)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .opacity(item.sending || item.held ? 0.6 : 1)
+                        .messageMenu(item.text, markdown: false)
                 }
             }
             if let failed = item.failed {
@@ -189,7 +189,7 @@ private struct SummaryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             MarkdownView(text: row.item.text)
-                .textSelection(.enabled)
+                .messageMenu(row.item.text)
             ResultPills(result: row.result, took: tookOf(row.durationMs)) { files(row.result.files.map(\.path)) }
         }
     }
@@ -262,7 +262,7 @@ private struct PageCard: View {
                 .foregroundStyle(theme.ink)
             if !row.page.body.isEmpty {
                 MarkdownView(text: row.page.body)
-                    .textSelection(.enabled)
+                    .messageMenu(row.page.body)
             }
             if row.live, !row.page.actions.isEmpty {
                 HStack(spacing: 10) {

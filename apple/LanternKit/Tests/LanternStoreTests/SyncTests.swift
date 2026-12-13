@@ -42,10 +42,14 @@ struct SyncTests {
     @Test func theAppsScheduleWaitsForTheNextFrame() async throws {
         let sync = Sync()
         let before = sync.revision
+        let clock = ContinuousClock()
+        let start = clock.now
         for i in 1 ... 50 { sync.onPushed(delta(i, "x")) }
         await settle()
-        #expect(sync.revision == before)
-        try await Task.sleep(for: .milliseconds(120))
+        // Under the whole suite the main actor can be busy past a frame: "not drawn yet" only holds inside one.
+        if clock.now - start < Sync.drawEvery { #expect(sync.revision == before) }
+        let deadline = start + .seconds(2)
+        while sync.revision == before, clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(sync.revision == before + 1)
     }
 

@@ -446,3 +446,24 @@ public func settledCuts(_ text: String) -> [Int] {
     }
     return cuts
 }
+
+/// A message's words without its marks, as the phone's Select Text sheet shows them to pick from: blocks a blank line apart,
+/// a list's markers and depth kept, code as it is without its fence, a table's cells a tab apart.
+public func readableText(_ markdown: String) -> String {
+    parseMarkdown(markdown).compactMap { block -> String? in
+        switch block {
+        case let .heading(_, spans), let .paragraph(spans), let .quote(spans):
+            return plainText(spans)
+        case let .code(code):
+            return code.text.hasSuffix("\n") ? String(code.text.dropLast()) : code.text
+        case let .list(list):
+            return zip(list.items, list.meta).map { spans, meta in
+                String(repeating: "  ", count: meta.depth) + meta.marker + " " + plainText(spans)
+            }.joined(separator: "\n")
+        case let .table(table):
+            return ([table.head] + table.rows).map { $0.map(plainText).joined(separator: "\t") }.joined(separator: "\n")
+        case .rule:
+            return nil
+        }
+    }.joined(separator: "\n\n")
+}
