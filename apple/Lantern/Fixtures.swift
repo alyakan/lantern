@@ -9,7 +9,7 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal
+        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
@@ -150,6 +150,18 @@
                                                    text: "In fuelfox, make the weekly chart start on Monday and keep the week's total under it.", at: now)))
                 m.sync.apply(.startQueued(id: "s1", text: "And keep the old week view behind a setting."))
                 if Fixture.at == "failed" { m.sync.apply(.startFailed(id: "s1", problem: "Your Mac didn't answer in time.")) }
+            case .web:
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                let now = Int(Date().timeIntervalSince1970 * 1000)
+                m.sync.apply(.webCards([
+                    RemoteWebCard(answer: false, at: now - 4 * 60000, canvas: "https://claude.ai/artifact/9M5ydxb2", id: "w1",
+                                  message: "Build the chats list from the canvas: the Saffron & Ink rows, the Starting section above them, and grouping in Home's ⋯ menu. Keep the row height at 64 points and the project tile at 42.",
+                                  project: "/Users/aly/dev/lantern", projectName: "lantern", title: "Lantern design canvas"),
+                    RemoteWebCard(answer: false, at: now - 12 * 60000, canvas: "", id: "w2",
+                                  message: "Add a weekly total under the weight chart, and start the week on Monday.",
+                                  title: "Work for a project"),
+                ]))
             case .chat, .diff, .settings, .approval, .changes, .files, .terminal:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)

@@ -60,6 +60,20 @@ struct HomeView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
             }
+            // Work web Claude sent from claude.ai, waiting for a Run.
+            if query.isEmpty, !s.webCards.isEmpty {
+                Section {
+                    ForEach(s.webCards, id: \.id) { card in
+                        WebCardView(card: card, now: now)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                            .selectionDisabled()
+                    }
+                } header: {
+                    SectionHeader(text: "From web Claude")
+                }
+            }
             // Chats asked for from this phone, not listed yet: at the top, until each is a chat or let go.
             if query.isEmpty, !s.starts.isEmpty {
                 Section {
@@ -97,11 +111,16 @@ struct HomeView: View {
         .environment(\.defaultMinListHeaderHeight, 30)
         .scrollContentBackground(.hidden)
         .background(theme.ground)
-        .refreshable { await model.sync.refreshWaiting() }
+        .refreshable {
+            async let waiting: Void = model.sync.refreshWaiting()
+            async let web: Void = model.sync.refreshWebCards()
+            _ = await (waiting, web)
+        }
         .overlay { emptyState(all: all, shown: shown) }
         .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
         .animation(.smooth(duration: 0.3), value: shown.map(\.slot))
         .animation(.smooth(duration: 0.3), value: s.starts.map(\.id))
+        .animation(.smooth(duration: 0.3), value: s.webCards.map(\.id))
     }
 
     private func rowView(_ row: Row, now: Int) -> some View {
