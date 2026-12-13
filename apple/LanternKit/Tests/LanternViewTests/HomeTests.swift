@@ -313,6 +313,13 @@ struct HeroTests {
 
 @Suite("A project's row on Home")
 struct ProjectRowTests {
+    /// The Mac gives a chat asleep since it started no time (0): that is not 1 January 1970.
+    @Test func aTimeTheMacDoesNotKnowShowsNothing() {
+        #expect(shortWhen(0, now: 1_765_620_000_000) == nil)
+        #expect(shortWhen(1_765_620_000_000 - 60_000, now: 1_765_620_000_000) != nil)
+        #expect(shortWhen(1_765_620_000_000 - 60_000, now: 1_765_620_000_000)?.hasPrefix("done") == false)
+    }
+
     @Test func saysWhatNeedsYouWorksAndIsNewThenHowManyChatsWhenQuiet() {
         let g = groups(rows([
             chat("a", project: "lantern", status: .needsYou), chat("b", project: "lantern", status: .working), chat("c", project: "lantern", status: .working),

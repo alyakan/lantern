@@ -62,7 +62,7 @@ struct InboxRow: View {
                 .font(.lantern(.footnote).weight(.semibold))
                 .foregroundStyle(theme.accentInk)
         default:
-            Text(row.status == .asleep ? "Asleep" : row.status == .ended ? "Stopped" : String(doneWhen(row.activeAt, now: now).dropFirst(5)))
+            Text(row.status == .asleep ? "Asleep" : row.status == .ended ? "Stopped" : (shortWhen(row.activeAt, now: now) ?? ""))
                 .font(.lantern(.footnote))
                 .foregroundStyle(theme.muted)
         }
@@ -96,7 +96,7 @@ struct ProjectRow: View {
                         .foregroundStyle(group.project.isEmpty ? theme.ink2 : theme.tint(group.color).fg)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(group.working > 0 ? "now" : String(doneWhen(group.latestAt, now: now).dropFirst(5)))
+                    Text(group.working > 0 ? "now" : (shortWhen(group.latestAt, now: now) ?? ""))
                         .font(.lantern(.footnote))
                         .foregroundStyle(theme.muted)
                 }

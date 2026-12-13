@@ -28,6 +28,12 @@ public func short(_ time: String) -> String {
 }
 
 /// When a chat finished, as its row says it: "done 15:21" today, "done Tue" this week, "done 3 Nov" before that.
+/// When a chat or project last moved, as a list's right edge says it ("10:53", "Tue", "4 Dec"); nil when the Mac doesn't know
+/// (it sends 0 for a chat asleep since it started).
+public func shortWhen(_ at: Int, now: Int, calendar: Calendar = .current) -> String? {
+    at > 0 ? String(doneWhen(at, now: now, calendar: calendar).dropFirst(5)) : nil
+}
+
 public func doneWhen(_ at: Int, now: Int, calendar: Calendar = .current) -> String {
     let d = Date(timeIntervalSince1970: Double(at) / 1000)
     let today = Date(timeIntervalSince1970: Double(now) / 1000)
