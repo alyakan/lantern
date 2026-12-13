@@ -14,7 +14,8 @@ public struct DiffRow: Equatable, Hashable, Sendable {
     public var oldNo: Int?
     /// The line's number in the file after it (nil for a removed line, or when the diff gave none).
     public var newNo: Int?
-    /// The line without its "+", "-" or space. For a gap, the line it goes on at; for a note, the words.
+    /// The line without its "+", "-" or space. For a gap, how many unchanged lines it hides ("" when the diff can't say); for a
+    /// note, the words.
     public var text: String
 
     public init(kind: DiffKind, oldNo: Int?, newNo: Int?, text: String) {
@@ -61,11 +62,15 @@ public func parseUnifiedDiff(_ text: String) -> [DiffRow] {
             continue
         }
         if let h = hunkStart(line) {
+            // Lines above the first change are skipped too, unless the change starts at the top. A gap counts the lines it
+            // hides, in the new file (in the old one for a deleted file, which has no new lines).
+            if seen || max(h.old, h.new) > 1 {
+                let hidden = h.new != 0 ? h.new - (newNo ?? 1) : h.old - (oldNo ?? 1)
+                rows.append(DiffRow(kind: .gap, oldNo: nil, newNo: nil, text: hidden > 0 ? String(hidden) : ""))
+            }
             oldNo = h.old
             newNo = h.new
             inHunk = true
-            // Lines above the first change are skipped too, unless the change starts at the top.
-            if seen || max(h.old, h.new) > 1 { rows.append(DiffRow(kind: .gap, oldNo: nil, newNo: nil, text: String(h.new != 0 ? h.new : h.old))) }
             seen = true
             continue
         }
@@ -96,6 +101,12 @@ public func parseUnifiedDiff(_ text: String) -> [DiffRow] {
         }
     }
     return rows
+}
+
+/// A gap in words, as GitHub says it: "37 unchanged lines".
+public func gapWords(_ row: DiffRow) -> String {
+    guard let n = Int(row.text), n > 0 else { return "Unchanged lines" }
+    return n == 1 ? "1 unchanged line" : "\(n) unchanged lines"
 }
 
 private let extensions = ["mjs": "js", "cjs": "js", "mts": "ts", "cts": "ts", "h": "c", "hpp": "cpp", "cc": "cpp", "hh": "cpp", "jsonc": "json", "json5": "json", "plist": "xml", "svg": "xml", "htm": "html", "scss": "css", "less": "css", "markdown": "md", "mdx": "md"]

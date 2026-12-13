@@ -111,9 +111,10 @@ private struct DiffLine: View {
     var body: some View {
         switch row.kind {
         case .gap:
-            Text("⋯ line \(row.text)")
+            // As GitHub says it: how many unchanged lines sit between the two changes.
+            Text(gapWords(row))
                 .font(.lantern(.caption))
-                .foregroundStyle(theme.faint)
+                .foregroundStyle(theme.muted)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)

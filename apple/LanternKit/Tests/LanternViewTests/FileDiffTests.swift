@@ -10,15 +10,27 @@ private func shape(_ text: String) -> [String] {
 @Suite("A file's change, read into rows")
 struct FileDiffTests {
     @Test func numbersEachLineAndDropsSignsAndHeaders() {
-        #expect(shape("--- a.ts\n+++ a.ts\n@@ -3,4 +3,4 @@\n one\n-two\n+TWO\n+more\n three\n") == ["gap -/- 3", "ctx 3/3 one", "del 4/- two", "add -/4 TWO", "add -/5 more", "ctx 5/6 three"])
+        #expect(shape("--- a.ts\n+++ a.ts\n@@ -3,4 +3,4 @@\n one\n-two\n+TWO\n+more\n three\n") == ["gap -/- 2", "ctx 3/3 one", "del 4/- two", "add -/4 TWO", "add -/5 more", "ctx 5/6 three"])
     }
 
     @Test func readsAHunkWithNoCountsAndNoGapAtTheTop() {
         #expect(shape("--- a\n+++ a\n@@ -1 +1 @@\n-old\n+new\n") == ["del 1/- old", "add -/1 new"])
     }
 
-    @Test func marksWhereLinesAreSkipped() {
-        #expect(shape("--- a\n+++ a\n@@ -1,2 +1,2 @@\n-a\n+b\n same\n@@ -40,2 +40,2 @@\n x\n-y\n+z\n").filter { $0.hasPrefix("gap") } == ["gap -/- 40"])
+    /// A gap says how many unchanged lines it hides, as GitHub's does: here lines 3 to 39.
+    @Test func marksWhereLinesAreSkippedAndHowMany() {
+        #expect(shape("--- a\n+++ a\n@@ -1,2 +1,2 @@\n-a\n+b\n same\n@@ -40,2 +40,2 @@\n x\n-y\n+z\n").filter { $0.hasPrefix("gap") } == ["gap -/- 37"])
+    }
+
+    /// A deleted file counts in the old file's lines (the new one has none).
+    @Test func aDeletedFilesGapCountsTheOldLines() {
+        #expect(shape("--- a\n+++ /dev/null\n@@ -5,2 +0,0 @@\n-x\n-y\n").first == "gap -/- 4")
+    }
+
+    @Test func aGapIsSaidInWords() {
+        #expect(gapWords(DiffRow(kind: .gap, oldNo: nil, newNo: nil, text: "1")) == "1 unchanged line")
+        #expect(gapWords(DiffRow(kind: .gap, oldNo: nil, newNo: nil, text: "37")) == "37 unchanged lines")
+        #expect(gapWords(DiffRow(kind: .gap, oldNo: nil, newNo: nil, text: "")) == "Unchanged lines")
     }
 
     @Test func readsANewFileAsAddedLinesFromOne() {
