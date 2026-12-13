@@ -135,8 +135,8 @@ struct DecideSheet: View {
                     .lineLimit(1 ... 5)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(note.isEmpty ? .clear : theme.accent, lineWidth: 1.5))
+                    .background(theme.sheetCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(note.isEmpty ? theme.line : theme.accent, lineWidth: note.isEmpty ? 0.5 : 1.5))
             }
         }
 

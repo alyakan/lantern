@@ -26,7 +26,7 @@ struct DecisionDock: View {
             if !small {
                 if view.kind == .question {
                     ScrollView {
-                        QuestionForm(questions: view.questions, sending: sent != nil) { answers in
+                        QuestionForm(questions: view.questions, sending: sent != nil, fill: theme.surface) { answers in
                             go(true, answers: answers, message: nil)
                         }
                     }

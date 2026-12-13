@@ -94,6 +94,8 @@ private struct PreviewLineView: View {
 struct QuestionForm: View {
     let questions: [Question]
     var sending = false
+    /// The options' fill: the sheet's card colour (it stands off a sheet that has gone solid), or what the dock gives.
+    var fill: Color?
     let onSend: ([(String, String)]) -> Void
     @Environment(\.theme) private var theme
     @State private var picks: [String: [String]] = [:]
@@ -116,7 +118,8 @@ struct QuestionForm: View {
                         .lineLimit(1 ... 4)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(fill ?? theme.sheetCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(fill == nil ? theme.line : .clear, lineWidth: 0.5))
                 }
             }
             Button {
@@ -156,8 +159,8 @@ struct QuestionForm: View {
                 Spacer(minLength: 0)
             }
             .padding(12)
-            .background(picked ? theme.accentSoft : theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(picked ? theme.accent : .clear, lineWidth: 1.5))
+            .background(picked ? theme.accentSoft : fill ?? theme.sheetCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(picked ? theme.accent : fill == nil ? theme.line : .clear, lineWidth: picked ? 1.5 : 0.5))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
