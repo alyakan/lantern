@@ -274,6 +274,15 @@ struct SentMessageTests {
         #expect(echoed.at == 6 && echoed.images == 2 && echoed.thumbs == ["file:///a.jpg", "file:///b.jpg"] && !echoed.sending)
     }
 
+    @Test func keepsItsPhotosWhenTheMacSendsTheChatOverAgain() {
+        var s = reduce(SyncState(), .sending(slot: "a", clientId: "m-1", text: "what is this?", at: 5, thumbs: ["file:///a.jpg"]))
+        s = reduce(s, event("a", 1, user("what is this?", at: 6, by: "phone-abc:m-1", images: 1)))
+        // Back after a while: the Mac sends the whole chat again, and its copy only says how many pictures there were.
+        s = reduce(s, .pushed(.reset(.init(done: true, events: [user("what is this?", at: 6, by: "phone-abc:m-1", images: 1)], hidden: 0, page: 0, seq: 9, slot: "a"))))
+        guard case let .user(u) = items(s)[0] else { Issue.record("no message"); return }
+        #expect(u.images == 1 && u.thumbs == ["file:///a.jpg"])
+    }
+
     @Test func withNoPicturesCarriesNoCountWhetherTheMacSaysNoneOrNothing() {
         for images in [nil, 0] as [Int?] {
             let s = reduce(SyncState(), event("a", 1, user("hi", at: 1, by: "phone-abc:m-9", images: images)))
@@ -363,6 +372,30 @@ struct PromptTests {
         let s = run([reset("a", 12, []), event("a", 13, asked)])
         let next = reduce(s, .waiting([], observed: ["a": []]))
         #expect(next.views["a"]?.openPrompts.map(\.id) == ["p1"])
+    }
+
+    @Test func aPromptTheMacStillListsIsOpenAgainInItsChatAfterARaceWithdrewIt() {
+        // The phone asked what waits just before the Mac had it in its list: the chat's card was taken as withdrawn.
+        var s = run([reset("a", 12, []), event("a", 13, asked)])
+        s = reduce(s, .waiting([], observed: ["a": ["p1"]]))
+        #expect(s.views["a"]?.openPrompts.isEmpty == true)
+        let pending = Waiting(at: 1, chatTitle: "A chat", input: .object(["command": .string("ls")]), requestId: "p1", slot: "a", toolName: "Bash")
+        s = reduce(s, .waiting([pending], observed: ["a": []]))
+        #expect(s.views["a"]?.openPrompts.map(\.id) == ["p1"])
+    }
+
+    @Test func aPromptTheMacListsThatTheChatNeverHeardOfIsAskedInIt() {
+        var s = run([reset("a", 12, [])])
+        let question = Waiting(at: 1, input: .object(["questions": .array([])]), requestId: "q1", slot: "a", toolName: "AskUserQuestion")
+        s = reduce(s, .waiting([question], observed: ["a": []]))
+        #expect(s.views["a"]?.openPrompts.map(\.id) == ["q1"])
+        #expect(s.views["a"]?.openPrompts.first?.toolName == "AskUserQuestion")
+        // A chat the phone hasn't opened gets nothing made up for it: it hears all of it when it is opened.
+        #expect(s.views["b"] == nil)
+        // An answered one stays answered, whatever an older list says.
+        s = reduce(s, event("a", 13, .permissionResolved(.init(allow: true, by: "phone-1", requestId: "q1"))))
+        s = reduce(s, .waiting([question], observed: ["a": []]))
+        #expect(prompt(items(s)[0])?.state == .allowed)
     }
 
     @Test func doesNotReopenAnAnsweredApprovalWhenLoadingOverlappingEarlierHistory() {

@@ -277,6 +277,18 @@ public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
             }
             s.views[slot] = view
         }
+        // The Mac's list is what waits: a prompt it lists is open in its chat. One a race took as withdrawn (the phone asked just
+        // before the Mac listed it) opens again, and one the chat never heard of is asked in it, last, where an open prompt goes.
+        // Only in a chat the phone has loaded; one it hasn't hears all of it when it is opened.
+        for w in list {
+            guard var view = s.views[w.slot], view.loaded else { continue }
+            if view.items.contains(where: { if case let .prompt(p) = $0 { p.id == w.requestId } else { false } }) {
+                view.items = mapPrompt(view.items, w.requestId) { if $0.state == .withdrawn { $0.state = .open } }
+            } else {
+                view.items.append(.prompt(PromptItem(id: w.requestId, toolName: w.toolName, input: w.input, state: .open, by: nil)))
+            }
+            s.views[w.slot] = view
+        }
         s.waitingLoaded = true
         s.waiting = list.sorted { $0.at < $1.at }
     case let .desk(desk):
@@ -379,8 +391,19 @@ private func pushed(_ state: SyncState, _ msg: ServerMessage) -> SyncState {
             base = ChatView()
             base.commands = view.commands
             base.items = view.items.filter { if case let .user(u) = $0 { u.sending || u.failed != nil } else { false } }
+            var photos = view.resetting ? view.photos ?? [:] : [:]
+            for case let .user(u) in view.items where !u.thumbs.isEmpty { photos[u.id] = u.thumbs }
+            base.photos = photos.isEmpty ? nil : photos
         }
         var next = applyAll(base, m.events)
+        if let photos = next.photos {
+            next.items = next.items.map { item in
+                guard case var .user(u) = item, u.thumbs.isEmpty, let kept = photos[u.id] else { return item }
+                u.thumbs = kept
+                return .user(u)
+            }
+            if m.done { next.photos = nil }
+        }
         next.seq = m.seq
         next.hidden = m.hidden
         next.resetting = !m.done

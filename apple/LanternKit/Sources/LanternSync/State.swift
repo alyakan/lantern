@@ -72,6 +72,9 @@ public struct ChatView: Equatable, Sendable, Codable {
     public var loadError: String?
     /// The person stopped this turn: what the interrupt leaves behind is the stop's.
     public var stopping = false
+    /// While the Mac sends the chat over again: the photos this phone sent, by message, put back on the Mac's copies (which only
+    /// say how many there were) whichever page they come in.
+    public var photos: [String: [String]]?
 
     public init() {}
 
