@@ -38,12 +38,13 @@ jobs:
 
       - run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      # The phone app's protocol types are generated from the Rust ones (the test above writes them): a change to either
+      # The phone apps' protocol types are generated from the Rust ones (the test above writes them, in TypeScript for the
+      # React Native app and in Swift for the native one, with the native one's test messages): a change to either side
       # that wasn't regenerated and committed fails here, a new type's file included.
       - name: Phone protocol types match the Rust ones
         run: |
-          git status --porcelain -- mobile/src/protocol/generated
-          test -z "$(git status --porcelain -- mobile/src/protocol/generated)"
+          git status --porcelain -- mobile/src/protocol/generated apple/LanternKit/Sources/LanternProtocol/Generated apple/LanternKit/Tests/LanternProtocolTests/Fixtures
+          test -z "$(git status --porcelain -- mobile/src/protocol/generated apple/LanternKit/Sources/LanternProtocol/Generated apple/LanternKit/Tests/LanternProtocolTests/Fixtures)"
 
       # Clean today; a new warning in the crate fails the check.
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
@@ -78,3 +79,27 @@ jobs:
       - run: npm test
 
       - run: npm run typecheck
+
+  # The native app (apple/): its Swift package's tests (the protocol types, the tokens, and later the link and the sync) on
+  # the Mac, then the app and its tests on an iPhone simulator.
+  apple:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The newest Xcode 26
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "Using $xcode"
+          sudo xcode-select -s "$xcode"
+
+      - run: brew install xcodegen
+
+      - run: swift test --package-path apple/LanternKit
+
+      - name: The app and its tests on a simulator
+        run: |
+          xcodegen generate --spec apple/project.yml
+          sim=$(xcrun simctl list devices available | grep -m1 -E '^ +iPhone' | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "Simulator $sim"
+          xcodebuild test -project apple/Lantern.xcodeproj -scheme Lantern -destination "id=$sim" CODE_SIGNING_ALLOWED=NO
