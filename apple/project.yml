@@ -25,10 +25,13 @@ targets:
     platform: iOS
     sources:
       - path: Lantern
+      - path: Shared
     dependencies:
       - package: LanternKit
         product: LanternKit
       - target: NotificationService
+        embed: true
+      - target: LanternWidgets
         embed: true
     settings:
       base:
@@ -65,6 +68,7 @@ targets:
         NSPhotoLibraryUsageDescription: Lantern sends the photos you pick to Claude, in the chat you pick them in.
         NSMicrophoneUsageDescription: Lantern listens only while dictation is on, to turn your voice into text for the message box.
         NSSpeechRecognitionUsageDescription: "Lantern turns your voice into text for the message box. Your phone does this itself where it can; for other languages Apple's speech service does."
+        NSSupportsLiveActivities: true
         NSFaceIDUsageDescription: Lantern asks for Face ID before it runs a command on your Mac, and to unlock itself if you turn the lock on.
   # Opens the sealed words a push from the Mac carries (the same code the React Native app shipped; it reads the key the app
   # keeps in the shared push keychain group).
@@ -89,6 +93,29 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+  # Draws the lock-screen card and the Dynamic Island from what the Mac pushes (LanternLive works out the words).
+  LanternWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LanternWidgets
+      - path: Shared
+    dependencies:
+      - package: LanternKit
+        product: LanternLive
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alyakan.lantern.Widgets
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: LanternWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Lantern
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   LanternTests:
     type: bundle.unit-test
     platform: iOS

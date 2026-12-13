@@ -30,7 +30,10 @@ final class PushCenter: NSObject {
         self.model = model
         let center = UNUserNotificationCenter.current()
         center.setNotificationCategories(Set(notificationCategories.map(Self.category)))
-        model.onSessionReady = { [weak self] in self?.connected() }
+        model.onSessionReady = { [weak self] in
+            self?.connected()
+            LiveCenter.shared.connected()
+        }
     }
 
     private func connected() {

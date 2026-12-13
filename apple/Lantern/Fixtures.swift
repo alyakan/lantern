@@ -9,7 +9,7 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose
+        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose, live
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
@@ -188,7 +188,7 @@
             case .offline:
                 m.pretend(.offline(reason: "Your Mac didn't answer.", retryIn: .seconds(8)))
                 fill(m)
-            case .home, .review, .newchat, .teamclose:
+            case .home, .review, .newchat, .teamclose, .live:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
             case .starting:

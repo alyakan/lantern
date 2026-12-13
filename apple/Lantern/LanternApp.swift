@@ -24,6 +24,12 @@ struct LanternApp: App {
         ))
     }
 
+    /// What the lock-screen card depends on, as one value to watch.
+    private var liveKey: String {
+        let busy = model.sync.state.chats.contains { $0.status == .working || $0.status == .needsYou }
+        return "\(model.state):\(busy):\(phase == .active)"
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -32,10 +38,19 @@ struct LanternApp: App {
                 .environment(PushCenter.shared)
                 .task {
                     #if DEBUG
+                        if Fixture.requested == .live { LiveCenter.shared.showSample() }
                         if Fixture.requested != nil { return }
                     #endif
                     PushCenter.shared.start(model)
+                    LiveCenter.shared.start(model)
                     await model.start()
+                }
+                // The lock-screen card is looked at whenever the connection, the chats' states or the app's place changes.
+                .onChange(of: liveKey, initial: true) {
+                    #if DEBUG
+                        if Fixture.requested != nil { return }
+                    #endif
+                    LiveCenter.shared.look(foreground: phase == .active)
                 }
                 .onChange(of: phase) { _, now in
                     #if DEBUG

@@ -891,3 +891,25 @@ final class MemorySecrets: SecretStore {
     func set(_ value: String, for key: String) throws { values[key] = value }
     func delete(_ key: String) throws { values[key] = nil }
 }
+
+struct LiveActivityRequestTests {
+    @Test func saysWhetherTheMacHadEndedTheCardItWasToldOf() async throws {
+        let r = Rig()
+        let card = RemoteLiveCard(project: "Lantern", since: 1, slot: "", summary: true, token: "ab")
+        let s = FakeSession(epoch: 1, answers: ["live_activity": json(#"{"ended":true}"#)], features: ["liveactivity"])
+        r.sync.onSession(s)
+        #expect(try await r.sync.liveActivity(card: card, startToken: "5a"))
+        #expect(s.asked.contains(.liveActivity(.init(card: card, startToken: "5a"))))
+        let older = FakeSession(epoch: 1, answers: ["live_activity": .null], features: ["liveactivity"])
+        r.sync.onSession(older)
+        #expect(try await r.sync.liveActivity(card: nil) == false)
+    }
+
+    @Test func aMacWithoutLiveActivitiesIsNeverAsked() async throws {
+        let r = Rig()
+        let s = FakeSession(epoch: 1)
+        r.sync.onSession(s)
+        #expect(try await r.sync.liveActivity(card: nil) == false)
+        #expect(s.asked.isEmpty)
+    }
+}

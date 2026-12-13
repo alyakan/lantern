@@ -969,8 +969,12 @@ public final class Sync {
     }
 
     /// Tells the Mac which card this phone shows on its lock screen (nil: none now), and its token for starting one by push.
-    public func liveActivity(card: RemoteLiveCard?, startToken: String? = nil) async throws {
-        guard has("liveactivity") else { return }
-        _ = try await ask(.liveActivity(.init(card: card, startToken: startToken)))
+    /// Says whether the Mac had ended the card it was told of (its chats went quiet while the phone was away).
+    @discardableResult
+    public func liveActivity(card: RemoteLiveCard?, startToken: String? = nil) async throws -> Bool {
+        guard has("liveactivity") else { return false }
+        let reply = try await ask(.liveActivity(.init(card: card, startToken: startToken)))
+        if case let .object(o)? = reply, case .bool(true)? = o["ended"] { return true }
+        return false
     }
 }

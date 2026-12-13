@@ -11,11 +11,21 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if model.state == .unpaired {
+            #if DEBUG
+                if Fixture.requested == .live {
+                    LiveCardPreview()
+                } else if model.state == .unpaired {
+                    PairView()
+                } else {
+                    ChatsView()
+                }
+            #else
+                if model.state == .unpaired {
                 PairView()
             } else {
                 ChatsView()
             }
+            #endif
         }
         .tint(theme.accentInk)
         .animation(.smooth(duration: 0.35), value: model.state == .unpaired)
