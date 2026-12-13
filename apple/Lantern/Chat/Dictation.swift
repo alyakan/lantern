@@ -136,11 +136,17 @@ final class Dictation {
 
     private func allowed() async -> Bool {
         let speech = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) }
+            SFSpeechRecognizer.requestAuthorization(answered(c))
         }
         guard speech else { return false }
         return await AVAudioApplication.requestRecordPermission()
     }
+}
+
+/// Speech answers the permission question on its own queue. Written inline in the class above, this closure was taken for
+/// main-actor code and Swift stopped the app the moment the mic was tapped (build 126).
+private nonisolated func answered(_ c: CheckedContinuation<Bool, Never>) -> (SFSpeechRecognizerAuthorizationStatus) -> Void {
+    { c.resume(returning: $0 == .authorized) }
 }
 
 // The microphone and the recognizer call back on their own threads: these closures are made outside the main actor, so
