@@ -9,7 +9,7 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts
+        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
@@ -192,6 +192,16 @@
                                                    text: "In fuelfox, make the weekly chart start on Monday and keep the week's total under it.", at: now)))
                 m.sync.apply(.startQueued(id: "s1", text: "And keep the old week view behind a setting."))
                 if Fixture.at == "failed" { m.sync.apply(.startFailed(id: "s1", problem: "Your Mac didn't answer in time.")) }
+            case .usage:
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                let secs = Int(Date().timeIntervalSince1970)
+                m.sync.apply(.pushed(.plan(.init(accounts: [RemoteAccountPlan(id: "work", name: "Work", resetsAt: secs + 3 * 3600, used: 0.22, weekResetsAt: secs + 5 * 86400, weekUsed: 0.31)],
+                                                 resetsAt: secs + 130 * 60, status: "allowed", updatedAt: secs, used: 0.42, weekResetsAt: secs + 2 * 86400, weekUsed: 0.74))))
+                m.sync.apply(.pushed(.providerUsage(ServerMessage.ProviderUsagePayload(usage: [
+                    ProviderUsage(provider: "codex", updatedAt: secs, windows: [UsageWindow(label: "5 hours", minutes: 300, resetsAt: secs + 4 * 3600, used: 0.18)]),
+                    ProviderUsage(provider: "antigravity", updatedAt: secs, windows: []),
+                ]))))
             case .web:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)

@@ -15,6 +15,11 @@ struct HomeView: View {
     @State private var query = ""
     @State private var settings = false
     #if DEBUG
+        @State private var usage = Fixture.requested == .usage
+    #else
+        @State private var usage = false
+    #endif
+    #if DEBUG
         @State private var deciding: DecideRequest? = Fixture.requested == .review ? Fixture.firstDecision : nil
     #else
         @State private var deciding: DecideRequest?
@@ -30,6 +35,9 @@ struct HomeView: View {
         .toolbar { toolbar }
         .sheet(isPresented: $settings) {
             SettingsView().themed().environment(model)
+        }
+        .sheet(isPresented: $usage) {
+            UsageSheet().themed().environment(model)
         }
         // Review goes through what waits in one sheet: each answered decision gives its place to the next.
         .sheet(isPresented: Binding(get: { deciding != nil }, set: { if !$0 { deciding = nil } })) {
@@ -191,10 +199,17 @@ struct HomeView: View {
                 }
                 .pickerStyle(.inline)
                 Divider()
+                Button("Usage", systemImage: "gauge.with.dots.needle.50percent") { usage = true }
                 Button("Settings", systemImage: "gearshape") { settings = true }
             } label: {
                 Image(systemName: "ellipsis")
                     .accessibilityLabel("Home settings")
+            }
+        }
+        // The limit nearest its end, across the providers: a small ring, a tap from the rest of them.
+        if let t = tightest(plan: model.sync.state.plan, providers: model.sync.state.providerUsage, now: Int(Date().timeIntervalSince1970 * 1000)) {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { usage = true } label: { UsageRing(t: t) }
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
