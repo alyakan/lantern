@@ -1,0 +1,858 @@
+import LanternLink
+import LanternProtocol
+import LanternStore
+import LanternSync
+import Testing
+
+private func subscribe(_ slot: String, after: Int, epoch: Int) -> Request {
+    .subscribe(.init(after: after, epoch: epoch, slot: slot))
+}
+
+private func send(_ slot: String, _ text: String, _ id: String = "m-1", images: [RemoteImage]? = nil) -> Request {
+    .send(.init(clientId: id, images: images, slot: slot, text: text))
+}
+
+private let question: RemoteEvent = .permissionRequested(.init(input: .object([:]), requestId: "q1", toolName: "AskUserQuestion"))
+
+@MainActor
+@Suite("The phone's sync")
+struct SyncTests {
+    @Test func refreshesPendingApprovalsAfterReplaySoAnsweredRequestsCannotBeAnsweredAgain() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7, answers: ["list_waiting": .array([])]))
+        await settle()
+        r.sync.onPushed(.reset(.init(done: true, events: [.permissionRequested(.init(input: .object([:]), requestId: "old", toolName: "Bash"))], hidden: 0, page: 0, seq: 20, slot: "a")))
+        await settle()
+        r.frame()
+        #expect(prompt(r.items().first)?.state == .withdrawn)
+    }
+
+    @Test func appliesStreamedPiecesOnceAFrameNotOneRedrawEach() {
+        let r = Rig()
+        let before = r.sync.revision
+        for i in 1 ... 50 { r.sync.onPushed(delta(i, "x")) }
+        #expect(r.sync.revision == before)
+        r.frame()
+        #expect(r.sync.revision == before + 1)
+        #expect(r.items().first?.text == String(repeating: "x", count: 50))
+    }
+
+    @Test func followsAChatFromWhereItWasWhenAConnectionComesBackInTheMacsEpoch() async {
+        let r = Rig()
+        let first = FakeSession(epoch: 7)
+        r.sync.onSession(first)
+        r.sync.follow("a")
+        await settle()
+        #expect(first.asked.contains(subscribe("a", after: 0, epoch: 7)))
+        r.sync.onPushed(delta(12, "hi"))
+        r.frame()
+        let second = FakeSession(epoch: 7)
+        r.sync.onSession(second)
+        await settle()
+        #expect(second.asked.contains(subscribe("a", after: 12, epoch: 7)))
+    }
+
+    @Test func letsGoOfOpenChatsWhileInTheBackAndFollowsThemAgainFromWhereTheyWere() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7)
+        r.sync.onSession(s)
+        r.sync.follow("a")
+        await settle()
+        r.sync.onPushed(delta(12, "hi"))
+        r.frame()
+        r.sync.setAway(true)
+        await settle()
+        #expect(s.asked.contains(.unsubscribe(.init(slot: "a"))))
+        // A connection that comes up while away follows nothing; one opened while away waits too.
+        let away = FakeSession(epoch: 7)
+        r.sync.onSession(away)
+        r.sync.follow("b")
+        await settle()
+        #expect(away.ops("subscribe").isEmpty)
+        // Back in front: nothing until the link is known to work, then both, the first from where it was.
+        r.sync.setAway(false)
+        await settle()
+        #expect(away.ops("subscribe").isEmpty)
+        r.sync.onStillUp(away)
+        await settle()
+        #expect(away.asked.contains(subscribe("a", after: 12, epoch: 7)))
+        #expect(away.asked.contains(subscribe("b", after: 0, epoch: 7)))
+        // A link dialled again meanwhile is the new one's to follow: the old one's word is ignored.
+        let before = away.asked.count
+        r.sync.onStillUp(s)
+        await settle()
+        #expect(away.asked.count == before)
+    }
+
+    @Test func keepsTheLastFewClosedChatsAndLetsOlderOnesGo() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7))
+        let slots = ["a", "b", "c", "d", "e", "f"]
+        for s in slots {
+            r.sync.follow(s)
+            r.sync.onPushed(delta(1, s, slot: s))
+        }
+        r.frame()
+        for s in slots { r.sync.unfollow(s) }
+        r.frame()
+        #expect(r.state.views.keys.sorted() == ["c", "d", "e", "f"])
+        // One opened again asks from the start.
+        let again = FakeSession(epoch: 7)
+        r.sync.onSession(again)
+        r.sync.follow("a")
+        await settle()
+        #expect(again.asked.contains(subscribe("a", after: 0, epoch: 7)))
+    }
+
+    @Test func sendsAMessageThatDidntGoAgainUnderItsOwnIdInItsOwnPlace() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7, fail: ["send": "Your Mac didn't answer in time."]))
+        await r.sync.send("a", "ship it")
+        r.frame()
+        #expect(user(r.items().first)?.failed == "Your Mac didn't answer in time.")
+        let ok = FakeSession(epoch: 7)
+        r.sync.onSession(ok)
+        await r.sync.retry("a", itemId: "local-m-1")
+        r.frame()
+        #expect(ok.asked.contains(send("a", "ship it")))
+        #expect(r.items().count == 1)
+        #expect(user(r.items().first)?.failed == nil)
+    }
+
+    @Test func neverLetsGoOfAClosedChatsMessageThatDidntGo() {
+        let r = Rig()
+        r.sync.apply(.sending(slot: "a", clientId: "m-1", text: "hi", at: 1))
+        r.sync.apply(.sendFailed(slot: "a", clientId: "m-1", error: "No"))
+        r.sync.apply(.forget(slot: "a"))
+        r.frame()
+        #expect(user(r.items().first)?.text == "hi")
+        #expect(user(r.items().first)?.failed == "No")
+    }
+
+    @Test func aChatWhosePagesStoppedPartWayIsAskedForFromTheStart() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7))
+        r.sync.follow("a")
+        await settle()
+        // The first of several pages: it carries the chat's latest number, and the rest are still to come.
+        r.sync.onPushed(.reset(.init(done: false, events: [.userText(.init(at: 1, sentBy: "desktop", text: "first"))], hidden: 0, page: 0, seq: 900, slot: "a")))
+        r.frame()
+        let again = FakeSession(epoch: 7)
+        r.sync.onSession(again)
+        await settle()
+        #expect(again.asked.contains(subscribe("a", after: 0, epoch: 7)))
+    }
+
+    @Test func afterTheMacRestartedItFollowsFromTheStart() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7))
+        r.sync.follow("a")
+        r.sync.onPushed(delta(40, "hi"))
+        r.frame()
+        let after = FakeSession(epoch: 8)
+        r.sync.onSession(after)
+        await settle()
+        #expect(after.asked.contains(subscribe("a", after: 0, epoch: 8)))
+    }
+
+    @Test func showsASentMessageAtOnceSendsItWithItsIdAndSaysWhyWhenItDidntGo() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, fail: ["send": "That chat isn't open on your Mac."])
+        r.sync.onSession(s)
+        await r.sync.send("a", "ship it")
+        #expect(s.asked.contains(send("a", "ship it")))
+        r.frame()
+        #expect(user(r.items().first)?.text == "ship it")
+        #expect(user(r.items().first)?.failed == "That chat isn't open on your Mac.")
+    }
+
+    @Test func sendsPhotosOnlyToAMacThatTakesThemAndShowsThemAtOnce() async {
+        let r = Rig()
+        let takes = FakeSession(epoch: 7, features: ["images"])
+        takes.gated = ["send"]
+        r.sync.onSession(takes)
+        Task { await r.sync.send("a", "what is this?", images: [photo(1), photo(2)]) }
+        await settle()
+        #expect(takes.asked.contains(send("a", "what is this?", images: [.init(data: "DATA1", mediaType: "image/jpeg"), .init(data: "DATA2", mediaType: "image/jpeg")])))
+        r.frame()
+        let shown = user(r.items().first)
+        #expect(shown?.images == 2 && shown?.thumbs == ["file:///p1.jpg", "file:///p2.jpg"] && shown?.sending == true)
+        takes.letGo()
+        takes.gated = []
+        // A message with none says nothing of them, so an older Mac reads it as it always did.
+        await r.sync.send("a", "no photos")
+        #expect(takes.asked.last == send("a", "no photos"))
+    }
+
+    @Test func givesASendWithPhotosLongToBeAnsweredAndWordsTheUsualWait() async {
+        let r = Rig()
+        let takes = FakeSession(epoch: 7, features: ["images"])
+        r.sync.onSession(takes)
+        await r.sync.send("a", "words")
+        await r.sync.send("a", "look", images: [photo(1)])
+        let waits = zip(takes.asked, takes.waits).filter { $0.0.op == "send" }.map(\.1)
+        #expect(waits == [nil, Session.uploadWait])
+        #expect(Session.uploadWait > Session.answerWait * 4)
+    }
+
+    @Test func doesntSendPhotosToAMacThatCantTakeThem() async {
+        let r = Rig()
+        let old = FakeSession(epoch: 7)
+        r.sync.onSession(old)
+        await r.sync.send("a", "what is this?", images: [photo(1)])
+        #expect(old.ops("send").isEmpty)
+        r.frame()
+        #expect(user(r.items().first)?.failed?.contains("can't take photos") == true)
+    }
+
+    @Test func tellsItsCardControllerAsAMessageGoesToAMacThatKeepsCards() async {
+        let r = Rig()
+        var told: [String] = []
+        r.sync.onSending = { id, slot, project in told.append("sending \(id) \(slot) \(project ?? "null")") }
+        r.sync.onSent = { told.append("sent \($0)") }
+        r.sync.onFailed = { told.append("failed \($0)") }
+        r.sync.onPushed(.chats(.init(chats: [chat("a", project: "lantern")])))
+        r.frame()
+        // A Mac that doesn't keep cards: nothing to start.
+        r.sync.onSession(FakeSession(epoch: 7))
+        await r.sync.send("a", "hi")
+        #expect(told.isEmpty)
+        // One that does: told as the message goes (before the Mac answers), then that it was taken.
+        let keeps = FakeSession(epoch: 7, features: ["liveactivity"])
+        keeps.gated = ["send"]
+        r.sync.onSession(keeps)
+        let sending = Task { await r.sync.send("a", "hi") }
+        await settle()
+        #expect(told == ["sending m-1 a lantern"])
+        keeps.letGo()
+        await sending.value
+        #expect(told == ["sending m-1 a lantern", "sent m-1"])
+        keeps.gated = []
+        await r.sync.send("unlisted", "hi")
+        #expect(told.dropLast().last == "sending m-1 unlisted null")
+        // A message the Mac didn't take: the card started for it is given back.
+        told = []
+        r.sync.onSession(FakeSession(epoch: 7, fail: ["send": "That chat isn't open on your Mac."], features: ["liveactivity"]))
+        await r.sync.send("a", "hi")
+        #expect(told == ["sending m-1 a lantern", "failed m-1"])
+        // A message that never went (photos to a Mac that can't take them) starts no card.
+        told = []
+        r.sync.onSession(FakeSession(epoch: 7, features: ["liveactivity"]))
+        await r.sync.send("a", "look", images: [photo(1)])
+        #expect(told.isEmpty)
+    }
+
+    @Test func saysWhatCardItShowsOnlyToAMacThatKeepsThemAndClearsIt() async throws {
+        let r = Rig()
+        let card = RemoteLiveCard(project: "p", since: 1, slot: "a", token: String(repeating: "ab", count: 32))
+        let old = FakeSession(epoch: 7)
+        r.sync.onSession(old)
+        try await r.sync.liveActivity(card: card)
+        #expect(old.ops("live_activity").isEmpty)
+        let keeps = FakeSession(epoch: 7, features: ["liveactivity"])
+        r.sync.onSession(keeps)
+        try await r.sync.liveActivity(card: card)
+        try await r.sync.liveActivity(card: nil)
+        #expect(keeps.ops("live_activity") == [.liveActivity(.init(card: card)), .liveActivity(.init())])
+    }
+
+    @Test func saysWhenAConnectionCameUp() {
+        let r = Rig()
+        var up = 0
+        r.sync.onConnected = { up += 1 }
+        r.sync.onSession(FakeSession(epoch: 7))
+        r.sync.onSession(FakeSession(epoch: 7))
+        #expect(up == 2)
+    }
+
+    @Test func refreshesWhatWaitsWhenTheChatListMovesOnAndAfterAnswering() async throws {
+        let r = Rig()
+        let waiting = [Waiting(at: 1, input: .object([:]), requestId: "p1", slot: "a", toolName: "Bash")]
+        let s = FakeSession(epoch: 7, answers: ["list_waiting": json(#"[{"slot":"a","chat_title":null,"request_id":"p1","tool_name":"Bash","input":{},"at":1}]"#)])
+        r.sync.onSession(s)
+        await settle()
+        r.frame()
+        #expect(r.state.waiting == waiting)
+        let before = s.ops("list_waiting").count
+        r.sync.onPushed(.chats(.init(chats: [chat("a", status: .needsYou)])))
+        try await r.sync.answer("a", requestId: "p1", allow: true, answers: [("Which?", "Dark")])
+        await settle()
+        #expect(s.asked.contains(.answer(.init(allow: true, answers: ["Which?": "Dark"], message: nil, requestId: "p1", slot: "a"))))
+        #expect(s.ops("list_waiting").count == before + 2)
+    }
+
+    @Test func knowsWhatWaitsOnceTheMacHasAnsweredAndStillWhenItCouldntAnswer() async {
+        let answered = Rig()
+        answered.sync.onSession(FakeSession(epoch: 7, answers: ["list_waiting": .array([])]))
+        await settle()
+        answered.frame()
+        #expect(answered.state.waitingLoaded)
+
+        let failed = Rig()
+        failed.sync.onSession(FakeSession(epoch: 7, fail: ["list_waiting": "The Mac is busy."]))
+        await settle()
+        failed.frame()
+        #expect(failed.state.waitingLoaded)
+        #expect(failed.state.waiting.isEmpty)
+    }
+
+    @Test func doesNotClaimToKnowItWhileThereIsNoConnectionToAsk() async {
+        let r = Rig()
+        await r.sync.refreshWaiting()
+        r.frame()
+        #expect(!r.state.waitingLoaded)
+    }
+
+    @Test func keepsWhatAQuestionWasAnsweredWithJoinedForAMultiSelect() async throws {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7))
+        await settle()
+        r.sync.onPushed(.event(.init(event: question, seq: 1, slot: "a")))
+        r.frame()
+        try await r.sync.answer("a", requestId: "q1", allow: true, answers: [("Which channel?", "Stable"), ("Which tests?", "Unit, Integration")])
+        r.frame()
+        #expect(prompt(r.items().first)?.answer == "Stable, Unit, Integration")
+    }
+
+    @Test func doesntKeepAnAnswerTheMacRefused() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7, fail: ["answer": "That was answered already."]))
+        await settle()
+        r.sync.onPushed(.event(.init(event: question, seq: 1, slot: "a")))
+        r.frame()
+        await #expect(throws: LinkError.mac("That was answered already.")) {
+            try await r.sync.answer("a", requestId: "q1", allow: true, answers: [("Which?", "Dark")])
+        }
+        r.frame()
+        #expect(prompt(r.items().first)?.answer == nil)
+    }
+
+    @Test func doesntCallADeclinedQuestionAnsweredWithAnything() async throws {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7))
+        await settle()
+        r.sync.onPushed(.event(.init(event: question, seq: 1, slot: "a")))
+        r.frame()
+        try await r.sync.answer("a", requestId: "q1", allow: false, answers: [("Which?", "Dark")])
+        r.frame()
+        #expect(prompt(r.items().first)?.answer == nil)
+    }
+
+    @Test func loadsEarlierTurnsWhenThereAreSomeAndSaysSoWhenNotConnected() async throws {
+        let r = Rig()
+        await #expect(throws: LinkError.linkLost("Not connected to your Mac.")) { try await r.sync.wake("a") }
+        let s = FakeSession(epoch: 7, answers: ["earlier": json(#"{"events":[{"kind":"user_text","text":"first","at":1,"sent_by":null}],"hidden":0}"#)])
+        r.sync.onSession(s)
+        r.sync.onPushed(.reset(.init(done: true, events: [], hidden: 2, page: 0, seq: 3, slot: "a")))
+        r.frame()
+        try await r.sync.loadEarlier("a")
+        r.frame()
+        #expect(s.asked.contains(.earlier(.init(hidden: 2, slot: "a"))))
+        #expect(r.items().first?.text == "first")
+        #expect(r.state.views["a"]?.hidden == 0)
+    }
+}
+
+@MainActor
+@Suite("What Claude suggests")
+struct SuggestTests {
+    let suggestions = json(#"{"items":[{"id":"s1","title":"Write the notes","why":"It is cut.","message":"Write the release notes.","target":{"kind":"continue","slot":"a"}}],"generated_at":1}"#)
+
+    final class Clock {
+        var now = 1000
+    }
+
+    private func connected(_ clock: Clock, answers: [String: JSONValue] = [:], fail: [String: String] = [:], features: [String] = []) async -> (Sync, FakeSession) {
+        let sync = Sync(schedule: { $0() }, now: { clock.now })
+        let s = FakeSession(epoch: 7, answers: answers, fail: fail, features: features)
+        sync.onSession(s)
+        await settle()
+        return (sync, s)
+    }
+
+    @Test func isAskedOnceAndKeptForAFewMinutesAndARefreshAsksAgain() async throws {
+        let clock = Clock()
+        let (sync, s) = await connected(clock, answers: ["suggest": suggestions])
+        #expect(try await sync.suggest().items.first?.id == "s1")
+        _ = try await sync.suggest()
+        #expect(s.ops("suggest") == [.suggest(.init(refresh: false))])
+        clock.now += Sync.suggestionsKeptMs - 1
+        _ = try await sync.suggest()
+        #expect(s.ops("suggest").count == 1)
+        clock.now += 1
+        _ = try await sync.suggest()
+        #expect(s.ops("suggest").count == 2)
+        _ = try await sync.suggest(refresh: true)
+        #expect(s.ops("suggest")[2] == .suggest(.init(refresh: true)))
+    }
+
+    @Test func saysWhyWhenTheMacCouldntMakeThemAndDoesntKeepThat() async {
+        let (sync, s) = await connected(Clock(), fail: ["suggest": "Claude didn't answer in time."])
+        await #expect(throws: LinkError.mac("Claude didn't answer in time.")) { try await sync.suggest() }
+        await #expect(throws: LinkError.mac("Claude didn't answer in time.")) { try await sync.suggest() }
+        #expect(s.ops("suggest").count == 2)
+    }
+
+    @Test(arguments: [JSONValue.null, json("{}"), json(#"{"items":"none"}"#), .string("text")])
+    func doesntTakeOrKeepAnAnswerThatIsntSuggestions(bad: JSONValue) async {
+        let (sync, s) = await connected(Clock(), answers: ["suggest": bad])
+        await #expect(throws: SyncError("Claude's suggestions didn't come through.")) { try await sync.suggest() }
+        await #expect(throws: SyncError("Claude's suggestions didn't come through.")) { try await sync.suggest() }
+        #expect(s.ops("suggest").count == 2)
+    }
+
+    @Test func cantBeAskedWhileNotConnected() async {
+        let sync = Sync(schedule: { $0() })
+        await #expect(throws: LinkError.linkLost("Not connected to your Mac.")) { try await sync.suggest() }
+    }
+
+    @Test func cruiseAsksTheMacEveryTimeAndSaysWhetherItWasARefresh() async throws {
+        let drafts = json(#"{"items":[{"id":"c1","title":"Re-run","why":"It failed.","message":"Re-run the tests.","target":{"kind":"continue","slot":"a"}}],"generated_at":1}"#)
+        let (sync, s) = await connected(Clock(), answers: ["cruise": drafts], features: ["cruise"])
+        #expect(try await sync.cruise("a").items.first?.id == "c1")
+        _ = try await sync.cruise("a")
+        _ = try await sync.cruise("a", refresh: true)
+        _ = try await sync.cruise("b")
+        #expect(s.ops("cruise") == [
+            .cruise(.init(refresh: false, slot: "a")),
+            .cruise(.init(refresh: false, slot: "a")),
+            .cruise(.init(refresh: true, slot: "a")),
+            .cruise(.init(refresh: false, slot: "b")),
+        ])
+    }
+
+    @Test func cruiseDoesntTakeAnAnswerThatIsntDrafts() async {
+        let (sync, _) = await connected(Clock(), answers: ["cruise": json(#"{"items":"none"}"#)], features: ["cruise"])
+        await #expect(throws: SyncError("Claude's next step didn't come through.")) { try await sync.cruise("a") }
+    }
+}
+
+@MainActor
+@Suite("What a phone may choose for a chat")
+struct ControlsTests {
+    @Test func asksAMacThatHasControlsAndKeepsOnlyWhatItMakesSenseOf() async throws {
+        let r = Rig()
+        let s = FakeSession(epoch: 1, answers: ["controls": json(#"{"allow_auto":true,"presets":[{"id":"a","name":"A","summary":"x"},{"id":5,"name":"bad"},{"id":"b","name":"B"}]}"#)], features: ["controls"])
+        r.sync.onSession(s)
+        #expect(r.sync.hasControls)
+        // (A Mac that says nothing of providers is only Claude Code: none.)
+        #expect(try await r.sync.controls() == Controls(allowAuto: true, models: [], presets: [.init(id: "a", name: "A", summary: "x"), .init(id: "b", name: "B", summary: "")], providers: []))
+        #expect(s.asked.contains(.controls))
+    }
+
+    @Test func keepsTheProvidersThatAreWellFormedAndNothingElse() async throws {
+        let r = Rig()
+        let listed = #"[{"id":"claude","name":"Claude","auto":true,"presets":true},{"id":"gateway:ollama","name":"Ollama","auto":false,"presets":false},{"id":"","name":"No id","auto":true,"presets":true},{"id":"x","name":"","auto":true,"presets":true},{"id":7,"name":"Number","auto":true,"presets":true},null,{"id":"odd","name":"Odd","auto":"yes","presets":1}]"#
+        r.sync.onSession(FakeSession(epoch: 1, answers: ["controls": json(#"{"allow_auto":false,"presets":[],"providers":"# + listed + "}")], features: ["controls"]))
+        // What isn't exactly true counts as not having it: a phone never offers more than the Mac said.
+        #expect(try await r.sync.controls()?.providers == [
+            .init(auto: true, id: "claude", name: "Claude", presets: true),
+            .init(auto: false, id: "gateway:ollama", name: "Ollama", presets: false),
+            .init(auto: false, id: "odd", name: "Odd", presets: false),
+        ])
+    }
+
+    @Test func readsAProvidersFieldThatIsntAListAsNone() async throws {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 1, answers: ["controls": json(#"{"allow_auto":true,"presets":[],"providers":"claude"}"#)], features: ["controls"]))
+        #expect(try await r.sync.controls() == Controls(allowAuto: true, models: [], presets: [], providers: []))
+    }
+
+    @Test func keepsEachProvidersModelsThatAreWellFormed() async throws {
+        let r = Rig()
+        let models = #"[{"provider":"claude","models":[{"value":"opus","name":"Opus 5.5","effort_levels":["low",3,"max"]},{"value":"","name":"x","effort_levels":[]},{"value":"haiku","effort_levels":"high"},null]},{"provider":"","models":[]},{"provider":"codex","models":"gpt"},null]"#
+        r.sync.onSession(FakeSession(epoch: 1, answers: ["controls": json(#"{"allow_auto":true,"presets":[],"models":"# + models + "}")], features: ["controls"]))
+        #expect(try await r.sync.controls()?.models == [.init(models: [.init(effortLevels: ["low", "max"], name: "Opus 5.5", value: "opus"), .init(effortLevels: [], name: "haiku", value: "haiku")], provider: "claude")])
+    }
+
+    @Test func keepsTheAccountsThatAreWellFormedEachOnceAndLeavesTheFieldOutWhenNone() async throws {
+        let r = Rig()
+        let accounts = #"[{"id":"work","name":"Work"},{"id":"work","name":"Again"},{"id":"","name":"No id"},{"id":"x","name":""},{"id":4,"name":"Number"},null]"#
+        r.sync.onSession(FakeSession(epoch: 1, answers: ["controls": json(#"{"allow_auto":true,"presets":[],"accounts":"# + accounts + "}")], features: ["controls"]))
+        #expect(try await r.sync.controls()?.accounts == [.init(id: "work", name: "Work")])
+        let none = Rig()
+        none.sync.onSession(FakeSession(epoch: 1, answers: ["controls": json(#"{"allow_auto":true,"presets":[],"accounts":"work"}"#)], features: ["controls"]))
+        #expect(try await none.sync.controls()?.accounts == nil)
+    }
+
+    @Test func sendsANewChatsAccountAndMovesAChatBetweenAccountsOnlyToAMacThatListsThem() async throws {
+        let r = Rig()
+        let s = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], features: ["controls", "accounts"])
+        r.sync.onSession(s)
+        r.sync.startChat(id: "start-1", project: "/p", projectName: "p", text: "hi", choice: .init(account: "work"))
+        r.sync.startChat(id: "start-2", project: "/p", projectName: "p", text: "hi")
+        await settle()
+        try await r.sync.setAccount("a", "work")
+        try await r.sync.setAccount("a", nil)
+        #expect(s.asked.filter { $0.op != "list_waiting" && $0.op != "send" } == [
+            .newChat(.init(account: "work", project: "/p", text: "hi")),
+            // No account chosen: the field isn't there at all.
+            .newChat(.init(project: "/p", text: "hi")),
+            .setAccount(.init(account: "work", slot: "a")),
+            .setAccount(.init(account: nil, slot: "a")),
+        ])
+        // An older Mac ends the connection at a request it doesn't know: nothing is sent.
+        let old = Rig()
+        let oldSession = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], features: ["controls"])
+        old.sync.onSession(oldSession)
+        old.sync.startChat(id: "start-1", project: "/p", projectName: "p", text: "hi", choice: .init(account: "work"))
+        await settle()
+        old.sync.flush()
+        #expect(old.state.starts.first?.problem?.contains("Update Lantern") == true)
+        await #expect(throws: SyncError.self) { try await old.sync.setAccount("a", "work") }
+        #expect(!oldSession.asked.contains { $0.op == "set_account" || $0.op == "new_chat" })
+    }
+
+    @Test func neverAsksAMacThatCantSay() async throws {
+        let r = Rig()
+        let s = FakeSession(epoch: 1)
+        r.sync.onSession(s)
+        #expect(!r.sync.hasControls)
+        #expect(try await r.sync.controls() == nil)
+        #expect(s.ops("controls").isEmpty)
+    }
+
+    @Test func refusesAnAnswerThatIsntWhatItAskedFor() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 1, answers: ["controls": json(#"{"allow_auto":"yes","presets":[]}"#)], features: ["controls"]))
+        await #expect(throws: SyncError("What you can choose didn't come through.")) { try await r.sync.controls() }
+    }
+
+    @Test func sendsTheModeOrPresetItIsAskedToSwitchToAndANewChatsChoice() async throws {
+        let r = Rig()
+        let s = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], features: ["controls"])
+        r.sync.onSession(s)
+        try await r.sync.setPermissions("a", .auto)
+        try await r.sync.setPreset("a", "max")
+        r.sync.startChat(id: "start-1", project: "/p", projectName: "p", text: "hi", choice: .init(permissions: .auto, preset: "max"))
+        r.sync.startChat(id: "start-2", project: "/p", projectName: "p", text: "hi")
+        r.sync.startChat(id: "start-3", project: "/p", projectName: "p", text: "hi", choice: .init(permissions: .ask, provider: "gateway:ollama"))
+        await settle()
+        #expect(s.asked.filter { $0.op != "list_waiting" && $0.op != "send" } == [
+            .setPermissions(.init(permissions: .auto, slot: "a")),
+            .setPreset(.init(preset: "max", slot: "a")),
+            .newChat(.init(permissions: .auto, preset: "max", project: "/p", text: "hi")),
+            .newChat(.init(project: "/p", text: "hi")),
+            .newChat(.init(permissions: .ask, project: "/p", provider: "gateway:ollama", text: "hi")),
+        ])
+    }
+}
+
+@MainActor
+@Suite("A chat started from the phone")
+struct StartTests {
+    let pic = PickedImage(id: "p1", uri: "file:///a.jpg", data: "/9j/", mediaType: "image/jpeg", width: 10, height: 10)
+    let jpeg = RemoteImage(data: "/9j/", mediaType: "image/jpeg")
+
+    @Test func isAskedByItsIdWithNoMessageThenItsFirstMessageGoesIntoTheChatWithItsPhotos() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], features: ["newchatstart", "images"])
+        r.sync.onSession(s)
+        r.sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "Fix the footer", images: [pic])
+        r.sync.flush()
+        // It shows at once, starting, before the Mac has answered.
+        let start = r.state.starts.first
+        #expect(r.state.starts.count == 1 && start?.id == "start-1" && start?.slot == nil && start?.problem == nil && start?.text == "Fix the footer" && start?.thumbs == ["file:///a.jpg"])
+        await settle()
+        r.sync.flush()
+        #expect(s.asked.filter { $0.op == "new_chat" || $0.op == "send" } == [
+            .newChat(.init(project: "/p", startId: "start-1", text: "")),
+            send("s9", "Fix the footer", images: [jpeg]),
+        ])
+        #expect(zip(s.asked, s.waits).filter { $0.0.op == "new_chat" || $0.0.op == "send" }.map(\.1) == [Sync.newChatWait, Sync.firstSendWait])
+        // Made: it is that chat now, its message in it as any message is.
+        #expect(r.state.starts.first?.slot == "s9")
+        let first = user(r.items("s9").first)
+        #expect(r.items("s9").count == 1 && first?.id == "local-m-1" && first?.text == "Fix the footer" && first?.thumbs == ["file:///a.jpg"])
+        // Once the Mac lists the chat, the chat's own row takes the start's place.
+        r.sync.apply(.pushed(.chats(.init(chats: [chat("s9", project: "web", lastSeq: 0)]))))
+        r.sync.flush()
+        #expect(r.state.starts.isEmpty)
+    }
+
+    @Test func isntLostWhenTheMacDoesntMakeItAndTryAgainAsksByTheSameId() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], fail: ["new_chat": "Not connected to your Mac."], features: ["newchatstart"])
+        r.sync.onSession(s)
+        r.sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "hi")
+        await settle()
+        r.sync.flush()
+        #expect(r.state.starts.first?.slot == nil && r.state.starts.first?.problem == "Not connected to your Mac.")
+        s.fail = [:]
+        r.sync.retryStart("start-1")
+        r.sync.flush()
+        #expect(r.state.starts.first?.problem == nil)
+        await settle()
+        r.sync.flush()
+        let starts = s.ops("new_chat")
+        #expect(starts.count == 2)
+        #expect(starts.allSatisfy { if case let .newChat(n) = $0 { n.startId == "start-1" } else { false } })
+        #expect(r.state.starts.first?.slot == "s9")
+        #expect(s.ops("send") == [send("s9", "hi")])
+    }
+
+    @Test func sendsWhatWasWrittenOnItsPageAfterTheFirstMessageInOrder() async {
+        var n = 0
+        let sync = Sync(schedule: { _ in }, now: { 100 }, newId: { n += 1
+            return "m-\(n)" })
+        let s = FakeSession(epoch: 1, features: ["newchatstart"])
+        s.gated = ["send"]
+        var made: CheckedContinuation<JSONValue?, any Error>?
+        s.newChat = { try await withCheckedThrowingContinuation { made = $0 } }
+        sync.onSession(s)
+        sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "one")
+        sync.queueStart("start-1", "two")
+        sync.flush()
+        #expect(sync.state.starts.first?.queued == ["two"])
+        await settle()
+        made?.resume(returning: json(#"{"slot":"s9"}"#))
+        await settle()
+        sync.flush()
+        let texts = { sync.state.views["s9"]?.items.map(\.text) ?? [] }
+        // Both show in the chat, in order; only the first has gone to the Mac.
+        #expect(texts() == ["one", "two"])
+        Task { await sync.send("s9", "three") }
+        await settle()
+        sync.flush()
+        #expect(s.sentTexts == ["one"])
+        #expect(texts() == ["one", "two", "three"])
+        s.letGo()
+        await settle()
+        #expect(s.sentTexts == ["one", "two"])
+        s.letGo()
+        await settle()
+        #expect(s.sentTexts == ["one", "two", "three"])
+        s.letGo()
+    }
+
+    @Test func holdsBackWhatWasWrittenAfterAFirstMessageThatDidntGo() async {
+        var n = 0
+        let sync = Sync(schedule: { _ in }, now: { 100 }, newId: { n += 1
+            return "m-\(n)" })
+        let s = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], fail: ["send": "The chat's agent didn't start on your Mac."], features: ["newchatstart"])
+        sync.onSession(s)
+        sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "one")
+        sync.queueStart("start-1", "two")
+        await settle()
+        sync.flush()
+        #expect(s.sentTexts == ["one"])
+        let items = (sync.state.views["s9"]?.items ?? []).map(user)
+        #expect(items.map { $0?.text } == ["one", "two"])
+        #expect(items.map { $0?.failed } == ["The chat's agent didn't start on your Mac.", "Not sent: the message before it didn't go."])
+    }
+
+    @Test func saysInTheChatWhenItsFirstMessageDidntGoAndTryAgainSendsItUnderTheSameId() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], fail: ["send": "The chat's agent didn't start on your Mac."], features: ["newchatstart", "images"])
+        r.sync.onSession(s)
+        r.sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "look", images: [pic])
+        await settle()
+        r.sync.flush()
+        #expect(user(r.items("s9").first)?.id == "local-m-1")
+        #expect(user(r.items("s9").first)?.failed == "The chat's agent didn't start on your Mac.")
+        s.fail = [:]
+        await r.sync.retry("s9", itemId: "local-m-1")
+        let sends = s.ops("send")
+        #expect(sends.count == 2)
+        #expect(sends.last == send("s9", "look", images: [jpeg]))
+    }
+
+    @Test func goesOnByItselfOverTheNextConnectionWhenItsAskWasLostWithTheLink() async {
+        let r = Rig()
+        let first = FakeSession(epoch: 1, features: ["newchatstart"])
+        first.fail = ["new_chat": LinkError.linkLost("The connection to your Mac closed.")]
+        r.sync.onSession(first)
+        r.sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "hi")
+        await settle()
+        r.sync.flush()
+        #expect(r.state.starts.first?.slot == nil && r.state.starts.first?.problem == "The connection to your Mac closed.")
+        // Back: nothing to tap. The Mac made it (or is making it) for that id, and answers with that chat.
+        let s = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], features: ["newchatstart"])
+        r.sync.onSession(s)
+        await settle()
+        r.sync.flush()
+        #expect(s.ops("new_chat") == [.newChat(.init(project: "/p", startId: "start-1", text: ""))])
+        #expect(r.state.starts.first?.slot == "s9")
+        #expect(s.ops("send") == [send("s9", "hi")])
+    }
+
+    @Test func sendsAgainByItselfAFirstMessageLostWithTheLinkOnceAMacThatKeepsALineIsBack() async {
+        var n = 0
+        let sync = Sync(schedule: { _ in }, now: { 100 }, newId: { n += 1
+            return "m-\(n)" })
+        let first = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], features: ["newchatstart", "sendline"])
+        first.fail = ["send": LinkError.linkLost("The connection to your Mac closed.")]
+        sync.onSession(first)
+        sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "one")
+        sync.queueStart("start-1", "two")
+        await settle()
+        sync.flush()
+        // Said for what it is, not as a failure to deal with.
+        #expect((sync.state.views["s9"]?.items ?? []).map { user($0)?.failed } == [Sync.lostSend, Sync.lostSend])
+        let s = FakeSession(epoch: 1, features: ["newchatstart", "sendline"])
+        sync.onSession(s)
+        await settle()
+        sync.flush()
+        // Under their own ids, in order: the Mac sent each once, whatever became of the link.
+        #expect(s.ops("send") == [send("s9", "one", "m-1"), send("s9", "two", "m-2")])
+        #expect((sync.state.views["s9"]?.items ?? []).allSatisfy { user($0)?.failed == nil })
+    }
+
+    @Test func leavesAMessageLostWithTheLinkToAnOlderMacForTryAgain() async {
+        let r = Rig()
+        let first = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], features: ["newchatstart"])
+        first.fail = ["send": LinkError.linkLost("The connection to your Mac closed.")]
+        r.sync.onSession(first)
+        r.sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "one")
+        await settle()
+        r.sync.flush()
+        #expect(user(r.items("s9").first)?.failed == "The connection to your Mac closed.")
+        let s = FakeSession(epoch: 1, features: ["newchatstart"])
+        r.sync.onSession(s)
+        await settle()
+        #expect(s.ops("send").isEmpty)
+    }
+
+    @Test func letsAStartGoAndOneTheMacThenRefusesSaysNothing() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 1, features: ["newchatstart"])
+        var refuse: CheckedContinuation<JSONValue?, any Error>?
+        s.newChat = { try await withCheckedThrowingContinuation { refuse = $0 } }
+        r.sync.onSession(s)
+        r.sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "one")
+        r.sync.queueStart("start-1", "two")
+        #expect(r.sync.startText("start-1") == "one\n\ntwo")
+        r.sync.dropStart("start-1")
+        await settle()
+        refuse?.resume(throwing: SyncError("nope"))
+        await settle()
+        r.sync.flush()
+        #expect(r.state.starts.isEmpty)
+    }
+
+    @Test func sendsAnOlderMacTheMessageWithTheChatAndShowsItGoingUntilTheMacTellsOfIt() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 1, answers: ["new_chat": json(#"{"slot":"s9"}"#)], features: ["newchatimages"])
+        r.sync.onSession(s)
+        r.sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "hi", images: [pic])
+        await settle()
+        r.sync.flush()
+        #expect(s.ops("new_chat") == [.newChat(.init(images: [jpeg], project: "/p", text: "hi"))])
+        #expect(zip(s.asked, s.waits).first { $0.0.op == "new_chat" }?.1 == Session.uploadWait)
+        #expect(s.ops("send").isEmpty)
+        let shown = user(r.items("s9").first)
+        #expect(r.items("s9").count == 1 && shown?.text == "hi" && shown?.sending == true && shown?.opening == true)
+    }
+}
+
+@MainActor
+@Suite("Messages written while the Mac was out of reach")
+struct HeldTests {
+    private func held(_ sync: Sync) -> UserItem? {
+        sync.state.views["a"]?.items.compactMap(user).first
+    }
+
+    /// A connection as the Mac makes one: welcome, then its chat list first.
+    private func connect(_ sync: Sync, _ epoch: Int, project: String? = "web") async -> FakeSession {
+        let s = FakeSession(epoch: epoch)
+        sync.onSession(s)
+        sync.onPushed(.chats(.init(chats: [chat("a", project: project)])))
+        await settle()
+        return s
+    }
+
+    @Test func goInTheOrderWrittenOnceTheSameMacRunIsBackAndAreKeptUntilThen() async {
+        let store = MemoryOutbox()
+        var n = 0
+        let sync = Sync(schedule: { $0() }, now: { n += 1
+            return n }, newId: { "m-\(n)" }, outbox: store)
+        _ = await connect(sync, 7)
+        sync.hold("a", "first")
+        sync.hold("a", "second")
+        await settle()
+        #expect(store.kept.held.map(\.text) == ["first", "second"])
+        #expect(store.kept.held.map(\.epoch) == [7, 7])
+        #expect(store.kept.held.map(\.project) == ["web", "web"])
+        #expect(held(sync)?.held == true)
+        let back = await connect(sync, 7)
+        #expect(back.sentTexts == ["first", "second"])
+        #expect(store.kept.held.isEmpty)
+    }
+
+    @Test func arentSentWhenTheMacCameBackAsAnotherRun() async {
+        let store = MemoryOutbox()
+        let sync = Sync(schedule: { $0() }, now: { 100 }, newId: { "m-1" }, outbox: store)
+        _ = await connect(sync, 7)
+        sync.hold("a", "for project A")
+        let restarted = await connect(sync, 8)
+        #expect(restarted.sentTexts.isEmpty)
+        #expect(held(sync)?.failed == Sync.restarted && held(sync)?.stale == true && held(sync)?.held == false)
+        #expect(store.kept.held.isEmpty)
+    }
+
+    @Test func arentSentWhenTheirChatIsNowAnotherProjects() async {
+        let sync = Sync(schedule: { $0() }, now: { 100 }, newId: { "m-1" }, outbox: MemoryOutbox())
+        _ = await connect(sync, 7, project: nil)
+        sync.hold("a", "for the empty chat")
+        let back = await connect(sync, 7, project: "billing")
+        #expect(back.sentTexts.isEmpty)
+        #expect(held(sync)?.failed == Sync.restarted && held(sync)?.stale == true)
+    }
+
+    @Test func writtenBeforeAnyConnectionAreForTheMacRunThePhoneLastSpokeTo() async {
+        let store = MemoryOutbox([], epoch: 7)
+        let sync = Sync(schedule: { $0() }, now: { 100 }, newId: { "m-1" }, outbox: store)
+        await sync.restoreHeld()
+        sync.hold("a", "on the train")
+        let back = await connect(sync, 7, project: nil)
+        #expect(back.sentTexts == ["on the train"])
+        _ = await connect(sync, 9)
+        #expect(store.kept.epoch == 9)
+    }
+
+    @Test func showAgainWaitingAfterTheAppWasClosedAndGoToTheRunTheyWereWrittenFor() async {
+        let store = MemoryOutbox([Held(slot: "a", text: "kept", clientId: "m-9", epoch: 7, at: 50, project: "web")])
+        let sync = Sync(schedule: { $0() }, now: { 100 }, outbox: store)
+        await sync.restoreHeld()
+        #expect(held(sync)?.id == "local-m-9" && held(sync)?.text == "kept" && held(sync)?.held == true)
+        let back = await connect(sync, 7)
+        #expect(back.asked.contains(send("a", "kept", "m-9")))
+    }
+
+    @Test func arentLostWhenAConnectionComesBeforeTheyAreReadBackAndGoFirst() async {
+        let store = MemoryOutbox([Held(slot: "a", text: "older", clientId: "m-9", epoch: 7, at: 50, project: "web")], epoch: 7)
+        store.slow = true
+        let sync = Sync(schedule: { $0() }, now: { 100 }, newId: { "m-10" }, outbox: store)
+        Task { await sync.restoreHeld() }
+        await settle()
+        let back = FakeSession(epoch: 7)
+        sync.onSession(back)
+        sync.onPushed(.chats(.init(chats: [chat("a", project: "web")])))
+        sync.hold("a", "newer")
+        await settle()
+        // Nothing was written over what is kept while it was still being read.
+        #expect(store.kept.held.map(\.text) == ["older"])
+        store.read()
+        await settle()
+        #expect(back.sentTexts == ["older", "newer"])
+        #expect(store.kept.held.isEmpty)
+    }
+
+    @Test func theKeychainOutboxReadsWhatTheReactNativeAppKept() async {
+        let secrets = MemorySecrets()
+        try? secrets.set(#"{"held":[{"slot":"a","text":"hi","clientId":"m-1","epoch":7,"at":5,"project":null},{"slot":"b","text":"old","clientId":"m-2","epoch":null,"at":6},{"bad":1}],"epoch":7}"#, for: "lantern.outbox")
+        let box = KeychainOutbox(store: secrets)
+        let kept = await box.load()
+        #expect(kept.epoch == 7)
+        #expect(kept.held == [Held(slot: "a", text: "hi", clientId: "m-1", epoch: 7, at: 5, project: nil), Held(slot: "b", text: "old", clientId: "m-2", epoch: nil, at: 6, project: nil, projectKnown: false)])
+        await box.save(kept)
+        #expect(await box.load() == kept)
+    }
+}
+
+final class MemorySecrets: SecretStore {
+    var values: [String: String] = [:]
+    func get(_ key: String) throws -> String? { values[key] }
+    func set(_ value: String, for key: String) throws { values[key] = value }
+    func delete(_ key: String) throws { values[key] = nil }
+}
