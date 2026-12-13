@@ -61,6 +61,8 @@ struct Composer: View {
                             .background(ready ? theme.accent : theme.raised, in: Circle())
                     }
                     .disabled(!ready)
+                    // An iPad's keyboard sends as the Mac does.
+                    .keyboardShortcut(.return, modifiers: .command)
                     .accessibilityLabel(terminal ? "Run" : working ? "Send after this turn" : "Send")
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else {
@@ -71,6 +73,7 @@ struct Composer: View {
                             .frame(width: 34, height: 34)
                             .background(theme.raised, in: Circle())
                     }
+                    .keyboardShortcut(".", modifiers: .command)
                     .accessibilityLabel("Stop")
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }

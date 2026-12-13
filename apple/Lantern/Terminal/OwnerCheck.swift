@@ -19,7 +19,7 @@ func ownerCheck(of code: LAError.Code?) -> OwnerCheck {
 func ownerCheckProblem(_ check: OwnerCheck) -> String? {
     switch check {
     case .ok, .cancelled: nil
-    case .unavailable: "Running commands needs Face ID (or Touch ID) set up on this phone, and it isn't. Turn it on in the phone's Settings."
+    case .unavailable: "Running commands needs Face ID (or Touch ID) set up on this \(thisDevice), and it isn't. Turn it on in the \(thisDevice)'s Settings."
     case .failed: "That didn't work, so nothing was run. Try again."
     }
 }

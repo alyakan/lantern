@@ -29,9 +29,9 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    Button("Unpair this phone", role: .destructive) { unpairing = true }
+                    Button("Unpair this \(thisDevice)", role: .destructive) { unpairing = true }
                 } footer: {
-                    Text("Your Mac keeps listing this phone until you remove it there.")
+                    Text("Your Mac keeps listing this \(thisDevice) until you remove it there.")
                 }
                 Section {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")

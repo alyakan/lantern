@@ -123,8 +123,8 @@ struct NewChatSheet: View {
         if controlled, saidWhy, let why = start.note { return why }
         let mode = controlled ? (start.choice.permissions ?? .ask) : .ask
         return mode == .auto
-            ? "It starts on Auto: a classifier approves most actions, so the agent rarely asks. Its questions come to this phone."
-            : "It starts on Ask: the agent asks you before it runs anything, and its questions come to this phone."
+            ? "It starts on Auto: a classifier approves most actions, so the agent rarely asks. Its questions come to this \(thisDevice)."
+            : "It starts on Ask: the agent asks you before it runs anything, and its questions come to this \(thisDevice)."
     }
 
     @ViewBuilder private var projectChip: some View {
