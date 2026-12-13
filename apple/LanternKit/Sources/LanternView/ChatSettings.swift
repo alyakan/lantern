@@ -23,7 +23,7 @@ public let permissionModes = [
     SettingChoice(value: "auto", label: "Auto", hint: "A classifier approves most actions; you're rarely asked"),
 ]
 
-/// What a phone may put a chat on: Chat or Step by step (a team is started and led on the Mac).
+/// What a phone may put a chat on: Chat or Step by step (a chat in threads keeps its Workflow until its threads are closed).
 public let workflowChoices = [
     SettingChoice(value: "chat", label: "Chat", hint: "A plain conversation: Claude works as you ask"),
     SettingChoice(value: "steps", label: "Step by step", hint: "One page at a time: Claude suggests whether to build, review, debug or design, and you start it"),
@@ -32,8 +32,8 @@ public let workflowChoices = [
 /// Why Auto can't be chosen: the Mac's setting (Settings › Remote control) is the Mac's to turn on.
 public let autoOffNote = "Turn on “Let paired phones use Auto” in Lantern's Settings, under Remote control."
 
-/// Why a team's chat has no choice of account: every chat of a team runs on its Lead's.
-public let teamAccountNote = "A team runs on its Lead's account. Change it on your Mac."
+/// Why a chat in threads has no choice of account: a thread runs on the account of the chat that started it.
+public let teamAccountNote = "Threads run on the account of the chat that started them. Change it on your Mac."
 
 /// What the account row says about a move.
 public let accountMoveNote = "Moving it restarts the chat on the same conversation. The other account reads the whole history again, so its next reply uses more of its limit."
@@ -111,7 +111,7 @@ public struct ChatSettingsSheet: Equatable, Sendable {
     /// The chat is working on a Mac that can change it anyway: ask whether to stop it now or wait for it to finish.
     public var asksWhen: Bool
     public var modes: [SettingChoice]
-    /// Empty when this Mac can't switch it, or the chat is in a team.
+    /// Empty when this Mac can't switch it, or the chat is in threads.
     public var workflows: [SettingChoice]
     /// Empty for a provider with no advisor (the presets are Claude Code's models).
     public var presets: [SettingChoice]
@@ -130,12 +130,12 @@ public struct ChatSettingsSheet: Equatable, Sendable {
 }
 
 /// What the sheet offers for a chat, given what the Mac allows (`controls`), what its provider can do (`configuration`, nil until it
-/// has said) and the features this Mac has.
-public func chatSettingsSheet(chat: RemoteChat, controls: Controls?, configuration: ConversationConfiguration?, features: Set<String>) -> ChatSettingsSheet {
+/// has said), the features this Mac has, and every chat (`chats`), which says whether this one has threads.
+public func chatSettingsSheet(chat: RemoteChat, chats: [RemoteChat] = [], controls: Controls?, configuration: ConversationConfiguration?, features: Set<String>) -> ChatSettingsSheet {
     let working = chat.status == .working || chat.status == .needsYou
     let asksWhen = features.contains("switchbusy") && working
     let off = asksWhen ? nil : whyNotNow(chat)
-    let team = teamKindOf(chat) != nil
+    let team = teamKindOf(chat, in: chats) != nil
     let provider = chat.provider
 
     let autoOff: String? = if let configuration {

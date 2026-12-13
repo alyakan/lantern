@@ -17,6 +17,8 @@
             if requested == .starting { return startTag("s1") }
             // `-at asleep`: the chat the Mac let go to sleep, with its wake button.
             if requested == .chat, at == "asleep" { return "f" }
+            // `-at thread`: a thread of chat "b", with its link back over the box (`-at threads`: "b" with its Threads line).
+            if requested == .chat, at == "thread" { return "t1" }
             // `-at photos`: a quiet chat with two photos attached in its box.
             if requested == .chat, at == "photos" { return "a" }
             // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
@@ -198,7 +200,7 @@
                  }
         """
 
-        /// A team's Lead, closing with two agents that would lose work.
+        /// A chat with threads, closing with two threads that would lose work.
         static let closingTeam = Closing(slot: "t", title: "Number gate", team: .lead, busy: false)
         static let closeCheck = RemoteCloseCheck(agents: [
             RemoteAgentLoss(slot: "t1", uncommitted: 3, unmergedCommits: 0, worktree: true),
@@ -314,6 +316,7 @@
                 fill(m)
                 m.sync.flush()
                 m.sync.pretend(chatView(), for: "b")
+                if Fixture.at == "thread" { m.sync.pretend(chatView(), for: "t1") }
             }
             m.sync.flush()
             return m
@@ -327,7 +330,19 @@
                 RemoteChat(activeAt: now - ago, lastSeq: 10, permissions: .auto, preset: "max", preview: preview, project: project, projectColor: color, slot: slot, status: status,
                            title: title, workflow: .chat)
             }
-            let chats = [
+            // `-at threads` / `-at thread`: chat "b" started three threads.
+            func thread(_ slot: String, _ title: String, _ status: ChatStatus, ago: Int, role: String? = nil, preview: String? = nil) -> RemoteChat {
+                var c = chat(slot, title, "lantern", status, ago: ago, color: "#e0a100", preview: preview)
+                c.lead = "b"
+                c.role = role
+                return c
+            }
+            let threads = Fixture.at?.hasPrefix("thread") == true ? [
+                thread("t1", "Sync layer", .needsYou, ago: min, preview: "Push the branch for review?"),
+                thread("t2", "Chat rows", .working, ago: 6 * min, preview: "Writing ChatRow.swift"),
+                thread("t3", "reviewer-home", .idle, ago: 20 * min, role: "Reviewer", preview: "Two findings, both small."),
+            ] : []
+            let chats = threads + [
                 chat("a", "Phone reconnect after sleep", "lantern", calm ? .idle : .needsYou, ago: 2 * min, color: "#e0a100", preview: "Run npm test in mobile/?"),
                 chat("b", "Native app: chats list", "lantern", .working, ago: 14 * min, color: "#e0a100", preview: "Writing HomeView.swift"),
                 chat("c", "Meal plan sync", "fuelfox", .working, ago: 3 * min, color: "#2f9e6e", preview: "Running the migration tests"),

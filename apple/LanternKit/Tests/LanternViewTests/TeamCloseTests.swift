@@ -13,24 +13,25 @@ private func loss(_ slot: String, _ uncommitted: Int = 0, _ commits: Int = 0, wo
         #expect(lostWords(uncommitted: 0, commits: 0) == nil)
     }
 
-    @Test func asksOfAnAgentAsTheMacsSidebarDoes() {
+    @Test func asksOfAThreadAsTheMacsSidebarDoes() {
         #expect(teamCloseQuestion(.agent, title: "gate", check: RemoteCloseCheck(agents: [loss("a")]))
-            == TeamCloseQuestion(heading: "Close this agent?", body: "“gate” stops, its worktree and branch are removed, and its Lead is told.", lost: nil, yes: "Close agent"))
+            == TeamCloseQuestion(heading: "Close this thread?", body: "“gate” stops, its worktree and branch are removed, and the chat that started it is told.", lost: nil, yes: "Close thread"))
         #expect(teamCloseQuestion(.agent, title: "gate", check: RemoteCloseCheck(agents: [loss("a", worktree: false)])).body.contains("nothing is removed"))
         let lost = teamCloseQuestion(.agent, title: "gate", check: RemoteCloseCheck(agents: [loss("a", 2)]))
         #expect(lost.lost == "It has 2 uncommitted files. Closing it throws that away for good.")
         #expect(lost.yes == "Discard work and close")
     }
 
-    @Test func asksOfALeadForTheWholeTeamAddingUpWhatItsAgentsLose() {
+    @Test func asksOfAChatWithThreadsForAllOfThemAddingUpWhatTheyLose() {
         let q = teamCloseQuestion(.lead, title: "Number gate", check: RemoteCloseCheck(agents: [loss("a", 1, 0), loss("b", 0, 2)]))
         #expect(q == TeamCloseQuestion(
-            heading: "Close this team?",
-            body: "“Number gate” and its 2 agents close on your Mac. Each agent's worktree and branch are removed.",
-            lost: "Between them they have 1 uncommitted file and 2 commits that aren't merged. Closing the team throws that away for good.",
-            yes: "Discard work and close team"))
+            heading: "Close the chat and its 2 threads?",
+            body: "“Number gate” and its 2 threads close on your Mac. Each thread's worktree and branch are removed.",
+            lost: "Between them they have 1 uncommitted file and 2 commits that aren't merged. Closing them throws that away for good.",
+            yes: "Discard work and close all"))
+        #expect(teamCloseQuestion(.lead, title: "One", check: RemoteCloseCheck(agents: [loss("a")])).heading == "Close the chat and its 1 thread?")
         let solo = teamCloseQuestion(.lead, title: "Solo", check: RemoteCloseCheck(agents: []))
-        #expect(solo.lost == nil && solo.yes == "Close team")
+        #expect(solo.heading == "Close the chat?" && solo.lost == nil && solo.yes == "Close chat")
     }
 
     @Test func agreesToLoseExactlyWhatWasShownAgentByAgent() {

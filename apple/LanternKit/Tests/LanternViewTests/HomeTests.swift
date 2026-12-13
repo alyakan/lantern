@@ -176,7 +176,32 @@ struct RowTests {
         #expect(r[0].team?.agents.map(\.slot) == ["rev", "qa"])
         #expect(r[0].note == "Needs you" && r[0].rank == 0)
         #expect(r[0].team?.agents.first?.title == "docs")
-        #expect(teamSummary(r[0].team!) == "2 agents · 1 working · 1 needs you")
+        #expect(teamSummary(r[0].team!) == "2 threads · 1 needs you · 1 working")
+    }
+
+    @Test func foldsAChatsThreadsUnderItWhenTheMacNoLongerSaysTeam() {
+        // A Mac with threads says Chat for the chat that started them: that it has threads is what makes it their lead.
+        let list = [chat("main", title: "Split it"), chat("w1", title: "Part one", status: .working, lead: "main"), chat("plain")]
+        let r = rows(list, now: now)
+        #expect(r.first { $0.slot == "main" }?.teamKind == .lead)
+        #expect(r.first { $0.slot == "plain" }?.teamKind == nil)
+        #expect(teamKindOf(list[0], in: list) == .lead)
+        #expect(teamKindOf(list[1], in: list) == .agent)
+        #expect(teamKindOf(list[2], in: list) == nil)
+        // An older Mac's Team still counts, threads or not.
+        #expect(teamKindOf(chat("old", workflow: .team), in: []) == .lead)
+    }
+
+    @Test func callsAnUntitledChatANewChatEvenOnAnOlderMacsTeam() {
+        #expect(rows([chat("t", title: nil, workflow: .team)], now: now)[0].title == "New chat")
+    }
+
+    @Test func saysHowAChatsThreadsStandAsTheMacsLineDoes() {
+        let row = { (s: ChatStatus) in rows([chat("x", status: s)], now: now)[0] }
+        #expect(teamSummary(Team(agents: [row(.working)], working: 1, needsYou: 0)) == "1 thread · working")
+        #expect(teamSummary(Team(agents: [row(.idle), row(.idle), row(.idle)], working: 0, needsYou: 0)) == "3 threads · all idle")
+        #expect(teamSummary(Team(agents: [row(.needsYou), row(.working), row(.working)], working: 2, needsYou: 1)) == "3 threads · 1 needs you · 2 working")
+        #expect(teamSummary(Team(agents: [row(.needsYou), row(.needsYou)], working: 0, needsYou: 2)) == "2 threads · 2 need you")
     }
 }
 

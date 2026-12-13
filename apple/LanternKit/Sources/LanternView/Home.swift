@@ -134,15 +134,18 @@ func mix(_ hex: String, _ to: String, _ by: Double) -> String {
     return "#" + zip(a, b).map { String(format: "%02x", Int(($0 + ($1 - $0) * by).rounded())) }.joined()
 }
 
-/// A team's chat: one of its agents, or its Lead.
+/// A chat in threads: a thread (`agent`), or the chat that started threads (`lead`). The Mac's own names for them are older.
 public enum TeamKind: Sendable, Equatable {
     case agent, lead
 }
 
-public func teamKindOf(_ chat: RemoteChat?) -> TeamKind? {
+/// Whether `chat` is a thread, a chat with threads among `chats`, or neither. A Mac with threads says Chat for the chat that
+/// started them, so having threads is what makes it their lead; an older Mac's Team counts too.
+public func teamKindOf(_ chat: RemoteChat?, in chats: [RemoteChat]) -> TeamKind? {
     guard let chat else { return nil }
     if chat.lead != nil { return .agent }
-    return chat.workflow == .team ? .lead : nil
+    if chat.workflow == .team { return .lead }
+    return chats.contains { $0.lead == chat.slot && $0.slot != chat.slot } ? .lead : nil
 }
 
 public struct Row: Equatable, Identifiable, Sendable {
@@ -171,26 +174,36 @@ public struct Row: Equatable, Identifiable, Sendable {
     public var preview: String?
     /// How long it has been working ("4 min"), once it has been for a while.
     public var elapsed: String?
-    /// A team's agent: its role as the Mac names it ("Reviewer").
+    /// A thread: its role as the Mac names it ("Reviewer").
     public var role: String?
-    /// A team's Lead: its agents, folded under it, and what they add up to.
+    /// A chat with threads: its threads, folded under it, and what they add up to.
     public var team: Team?
     public var teamKind: TeamKind?
 }
 
-/// A team's agents as its Lead's row holds them.
+/// A chat's threads as its row holds them.
 public struct Team: Equatable, Sendable {
     public var agents: [Row]
     public var working: Int
     public var needsYou: Int
+
+    public init(agents: [Row], working: Int, needsYou: Int) {
+        self.agents = agents
+        self.working = working
+        self.needsYou = needsYou
+    }
 }
 
-/// What a team's folded agents add up to, in a few words: "6 agents · 2 working · 1 needs you".
+/// How a chat's threads stand, as the Mac's line over its box says it: "3 threads · 1 needs you · 2 working".
 public func teamSummary(_ team: Team) -> String {
-    let n = team.agents.count
-    var parts = [n == 1 ? "1 agent" : "\(n) agents"]
-    if team.working > 0 { parts.append("\(team.working) working") }
-    if team.needsYou > 0 { parts.append(team.needsYou == 1 ? "1 needs you" : "\(team.needsYou) need you") }
+    threadsLine(total: team.agents.count, working: team.working, needsYou: team.needsYou)
+}
+
+func threadsLine(total n: Int, working: Int, needsYou: Int) -> String {
+    var parts = [n == 1 ? "1 thread" : "\(n) threads"]
+    if needsYou > 0 { parts.append(needsYou == 1 ? "1 needs you" : "\(needsYou) need you") }
+    if working > 0 { parts.append(n == 1 && needsYou == 0 ? "working" : "\(working) working") }
+    if needsYou == 0, working == 0 { parts.append("all idle") }
     return parts.joined(separator: " · ")
 }
 
@@ -244,20 +257,20 @@ private func trimmed(_ s: String?) -> String? {
     return t
 }
 
-/// Every chat as a row, in the list's order. `workingSince` is when each working chat was first seen working. A team's agents
-/// are folded under their Lead's row, and the Lead stands where its most pressing one would. An agent whose Lead isn't listed is
-/// a row of its own.
+/// Every chat as a row, in the list's order. `workingSince` is when each working chat was first seen working. A chat's threads
+/// are folded under its row, and it stands where its most pressing one would. A thread whose chat isn't listed is a row of its
+/// own.
 public func rows(_ chats: [RemoteChat], now: Int, seen: [String: Int]? = nil, workingSince: [String: Int] = [:], pins: [String] = []) -> [Row] {
     let all = chats.map { c -> Row in
         let role = trimmed(c.role)
-        let title = trimmed(withoutRole(c.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", role)) ?? role ?? (c.workflow == .team ? "New team" : "New chat")
+        let title = trimmed(withoutRole(c.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", role)) ?? role ?? "New chat"
         let sortAt = c.status == .working ? workingSince[c.slot] ?? c.activeAt : c.activeAt
         let spent = c.status == .working ? ago(sortAt, now: now) : "now"
         let initial = (role ?? trimmed(c.project) ?? title).first.map { String($0).uppercased() } ?? "?"
         return Row(
             slot: c.slot, title: title, provider: trimmed(c.provider) ?? "Claude", project: c.project ?? "", projectColor: projectColorOf(c.projectColor),
             initial: initial, status: c.status, activeAt: c.activeAt, note: statusNote(c, now: now), unread: isUnread(c, seen: seen), rank: rank(c.status),
-            sortAt: sortAt, pinned: pins.contains(c.slot), preview: trimmed(c.preview), elapsed: spent == "now" ? nil : spent, role: role, team: nil, teamKind: teamKindOf(c)
+            sortAt: sortAt, pinned: pins.contains(c.slot), preview: trimmed(c.preview), elapsed: spent == "now" ? nil : spent, role: role, team: nil, teamKind: teamKindOf(c, in: chats)
         )
     }
     let bySlot = Dictionary(all.map { ($0.slot, $0) }, uniquingKeysWith: { a, _ in a })

@@ -115,14 +115,14 @@ struct ProjectInboxView: View {
                     Button("Mark as unread", systemImage: "circlebadge") { model.seen.markUnread(row.slot) }
                 }
                 if mayClose(row) {
-                    Button(row.teamKind == .agent ? "Close agent…" : row.teamKind == .lead ? "Close team…" : "Close chat…", systemImage: "xmark", role: .destructive) {
+                    Button(row.teamKind == .agent ? "Close thread…" : row.teamKind == .lead ? "Close chat and threads…" : "Close chat…", systemImage: "xmark", role: .destructive) {
                         closing = closingOf(row)
                     }
                 }
             }
     }
 
-    /// Whether this Mac can close the chat from here: a team's only once it can say what that would throw away.
+    /// Whether this Mac can close the chat from here: one in threads only once it can say what that would throw away.
     private func mayClose(_ row: Row) -> Bool {
         #if DEBUG
             if Fixture.requested != nil { return true }

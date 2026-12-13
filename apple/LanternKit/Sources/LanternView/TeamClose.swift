@@ -24,26 +24,27 @@ public struct TeamCloseQuestion: Equatable, Sendable {
     }
 }
 
-/// The question, as the Mac's sidebar asks it: an agent is stopped, its worktree and branch removed and its Lead told; a Lead
-/// closes with each of its agents. What would be thrown away is said, and the button says it is thrown away.
+/// The question, as the Mac's sidebar asks it: a thread is stopped, its worktree and branch removed and the chat that started it
+/// told; a chat with threads closes with each of them. What would be thrown away is said, and the button says it is thrown away.
 public func teamCloseQuestion(_ kind: TeamKind, title: String, check: RemoteCloseCheck) -> TeamCloseQuestion {
     let lost = lostWords(uncommitted: check.agents.reduce(0) { $0 + $1.uncommitted }, commits: check.agents.reduce(0) { $0 + $1.unmergedCommits })
     switch kind {
     case .agent:
         let own = check.agents.first?.worktree ?? true
         let body = own
-            ? "“\(title)” stops, its worktree and branch are removed, and its Lead is told."
-            : "“\(title)” stops and its Lead is told. It works in its Lead's folder, so nothing is removed."
-        return TeamCloseQuestion(heading: "Close this agent?", body: body, lost: lost.map { "It has \($0). Closing it throws that away for good." },
-                                 yes: lost == nil ? "Close agent" : "Discard work and close")
+            ? "“\(title)” stops, its worktree and branch are removed, and the chat that started it is told."
+            : "“\(title)” stops and the chat that started it is told. It works in that chat's folder, so nothing is removed."
+        return TeamCloseQuestion(heading: "Close this thread?", body: body, lost: lost.map { "It has \($0). Closing it throws that away for good." },
+                                 yes: lost == nil ? "Close thread" : "Discard work and close")
     case .lead:
         let n = check.agents.count
         let body = n == 0
             ? "“\(title)” closes on your Mac too. Its conversation stays in History there."
-            : "“\(title)” and its \(n == 1 ? "agent" : "\(n) agents") close on your Mac. Each agent's worktree and branch are removed."
-        return TeamCloseQuestion(heading: "Close this team?", body: body,
-                                 lost: lost.map { "\(n == 1 ? "It has" : "Between them they have") \($0). Closing the team throws that away for good." },
-                                 yes: lost == nil ? "Close team" : "Discard work and close team")
+            : "“\(title)” and its \(n == 1 ? "thread" : "\(n) threads") close on your Mac. Each thread's worktree and branch are removed."
+        let heading = n == 0 ? "Close the chat?" : "Close the chat and its \(n == 1 ? "1 thread" : "\(n) threads")?"
+        return TeamCloseQuestion(heading: heading, body: body,
+                                 lost: lost.map { "\(n == 1 ? "It has" : "Between them they have") \($0). Closing \(n == 1 ? "it" : "them") throws that away for good." },
+                                 yes: lost == nil ? (n == 0 ? "Close chat" : "Close chat and threads") : "Discard work and close all")
     }
 }
 

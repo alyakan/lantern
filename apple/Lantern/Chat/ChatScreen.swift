@@ -109,30 +109,34 @@ struct ChatScreen: View {
             // A tap anywhere in the chat puts the keyboard away (what the tap lands on still gets it).
             .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Group {
-                    if let docked {
-                        DecisionDock(item: docked, answer: { allow, answers, message in
-                            await answerDocked(docked.id, allow: allow, answers: answers, message: message)
-                        }, details: {
-                            decide = DecideRequest(slot: slot, requestId: docked.id)
-                        })
-                        .id(docked.id)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else if chat?.status == .asleep {
-                        WakeBar(slot: slot)
+                VStack(spacing: 0) {
+                    // A chat's threads, or the way back from a thread, stay over whatever holds the box: a docked question, Wake.
+                    ThreadsLine(slot: slot, switchTo: switchTo)
+                    Group {
+                        if let docked {
+                            DecisionDock(item: docked, answer: { allow, answers, message in
+                                await answerDocked(docked.id, allow: allow, answers: answers, message: message)
+                            }, details: {
+                                decide = DecideRequest(slot: slot, requestId: docked.id)
+                            })
+                            .id(docked.id)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else if chat?.status == .asleep {
+                            WakeBar(slot: slot)
+                                .transition(.opacity)
+                        } else {
+                            VStack(spacing: 0) {
+                                PlanCard(todos: view?.todos ?? [])
+                                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                                Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, files: codeFiles, send: send, stop: stop)
+                            }
+                            .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
                             .transition(.opacity)
-                    } else {
-                        VStack(spacing: 0) {
-                            PlanCard(todos: view?.todos ?? [])
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
-                            Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, files: codeFiles, send: send, stop: stop)
                         }
-                        .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
-                        .transition(.opacity)
                     }
+                    .animation(.smooth(duration: 0.35), value: docked?.id)
                 }
                 .frame(maxWidth: 760)
-                .animation(.smooth(duration: 0.35), value: docked?.id)
             }
             .onChange(of: rows.last?.id) { position.scrollTo(edge: .bottom) }
             .task(id: view?.items.count) {

@@ -44,7 +44,7 @@ struct InboxRow: View {
         return Text(row.project).foregroundStyle(theme.tint(row.projectColor).fg) + Text(" · ").foregroundStyle(theme.faint)
     }
 
-    /// What it last said; an agent says its role, a Lead how its team stands.
+    /// What it last said; a thread says its role, a chat with threads how they stand.
     private var subtitle: String {
         if let team = row.team, row.preview == nil { return teamSummary(team) }
         return row.preview ?? row.role ?? (row.status == .needsYou ? "Needs you" : "Nothing said yet")

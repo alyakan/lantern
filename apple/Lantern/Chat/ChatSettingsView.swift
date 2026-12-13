@@ -78,7 +78,7 @@ struct ChatSettingsView: View {
         }
         .sheet(isPresented: $closing) {
             if let chat {
-                CloseChatSheet(closing: Closing(slot: slot, title: chat.title ?? "this chat", team: teamKindOf(chat),
+                CloseChatSheet(closing: Closing(slot: slot, title: chat.title ?? "this chat", team: teamKindOf(chat, in: model.sync.state.chats),
                                                 busy: chat.status == .working || chat.status == .needsYou)) {
                     dismiss()
                     onClosed()
@@ -96,7 +96,7 @@ struct ChatSettingsView: View {
 
     @ViewBuilder
     private func form(_ chat: RemoteChat) -> some View {
-        let sheet = chatSettingsSheet(chat: chat, controls: controls, configuration: configuration, features: features)
+        let sheet = chatSettingsSheet(chat: chat, chats: model.sync.state.chats, controls: controls, configuration: configuration, features: features)
         let busy = chat.status == .working || chat.status == .needsYou
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -116,11 +116,11 @@ struct ChatSettingsView: View {
                     usage(chat)
                 }
                 if sheet.canClose {
-                    let team = teamKindOf(chat)
-                    FootAction(title: team == .agent ? "Close this agent" : team == .lead ? "Close this team" : "Close this chat",
+                    let team = teamKindOf(chat, in: model.sync.state.chats)
+                    FootAction(title: team == .agent ? "Close this thread" : team == .lead ? "Close this chat and its threads" : "Close this chat",
                                note: busy && team == nil ? "The agent is busy in this chat. Stop it first, then close it."
-                                   : team == .agent ? "It stops, and its worktree and branch are removed. Its Lead is told."
-                                   : team == .lead ? "The team and its agents close on your Mac too."
+                                   : team == .agent ? "It stops, and its worktree and branch are removed. The chat that started it is told."
+                                   : team == .lead ? "The chat and its threads close on your Mac too."
                                    : "It closes on your Mac too.",
                                disabled: busy && team == nil) { closing = true }
                 }

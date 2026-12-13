@@ -140,10 +140,19 @@ struct ChatSettingsSheetTests {
     @Test func aTeamKeepsItsWorkflowAndAccountOnTheMac() {
         let s = chatSettingsSheet(chat: chat(workflow: .team), controls: controls(accounts: [RemoteAccount(id: "p", name: "Personal")]), configuration: config(), features: all)
         #expect(s.workflows.isEmpty)
-        #expect(s.accountOff == "A team runs on its Lead's account. Change it on your Mac.")
+        #expect(s.accountOff == "Threads run on the account of the chat that started them. Change it on your Mac.")
         #expect(s.canClose)
         let older = chatSettingsSheet(chat: chat(workflow: .team), controls: controls(), configuration: config(), features: all.subtracting(["teamclose"]))
         #expect(!older.canClose)
+    }
+
+    @Test func aChatWithThreadsKeepsItsWorkflowOnTheMacThoughTheMacSaysChat() {
+        let me = chat()
+        var thread = RemoteChat(activeAt: 1, lastSeq: 1, lead: "a", project: "lantern", slot: "w1", status: .working, title: "Part one", workflow: .chat)
+        thread.permissions = .ask
+        let s = chatSettingsSheet(chat: me, chats: [me, thread], controls: controls(), configuration: config(), features: all)
+        #expect(s.workflows.isEmpty)
+        #expect(!chatSettingsSheet(chat: me, chats: [me], controls: controls(), configuration: config(), features: all).workflows.isEmpty)
     }
 
     @Test func aMacWithoutTheFeaturesOffersLess() {

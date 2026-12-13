@@ -9,13 +9,14 @@ struct Closing: Identifiable {
     let slot: String
     let title: String
     let team: TeamKind?
-    /// The agent is working or waiting: a chat that isn't a team's can't be closed until it stops.
+    /// The agent is working or waiting: a chat that isn't in threads can't be closed until it stops.
     let busy: Bool
 }
 
-/// Closing a chat, asked first: it closes on the Mac too, as closing it in the window's sidebar does. A team's chat is closed as
-/// the sidebar closes it: the Mac is asked what that would throw away (an agent's uncommitted files and unmerged commits; for a
-/// Lead, all its agents'), the question says so, and yes agrees to lose exactly that. The Mac measures again and refuses more.
+/// Closing a chat, asked first: it closes on the Mac too, as closing it in the window's sidebar does. A chat in threads is closed
+/// as the sidebar closes it: the Mac is asked what that would throw away (a thread's uncommitted files and unmerged commits; for
+/// the chat that started them, all its threads'), the question says so, and yes agrees to lose exactly that. The Mac measures
+/// again and refuses more.
 struct CloseChatSheet: View {
     let closing: Closing
     var onClosed: () -> Void = {}
@@ -38,7 +39,7 @@ struct CloseChatSheet: View {
     }
 
     private var heading: String {
-        question?.heading ?? (closing.team == .agent ? "Close this agent?" : closing.team == .lead ? "Close this team?" : "Close this chat?")
+        question?.heading ?? (closing.team == .agent ? "Close this thread?" : closing.team == .lead ? "Close the chat and its threads?" : "Close this chat?")
     }
 
     var body: some View {
