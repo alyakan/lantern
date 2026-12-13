@@ -32,10 +32,10 @@ struct RootView: View {
     }
 }
 
-/// The app's tabs: Chats (Work and Insights join it), and beside them the tab bar's circle, New chat, which opens its sheet
-/// and leaves the tab you were on.
+/// The app's tabs: Chats and Work (Insights joins them), and beside them the tab bar's circle, New chat, which opens its
+/// sheet and leaves the tab you were on.
 enum AppTab: Hashable {
-    case chats, new
+    case chats, work, new
 }
 
 /// The chats list with the open chat: a stack on a phone, side by side on an iPad.
@@ -44,7 +44,11 @@ struct ChatsView: View {
     @Environment(PushCenter.self) private var push
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var width
-    @State private var tab = AppTab.chats
+    #if DEBUG
+        @State private var tab = Fixture.requested == .work ? AppTab.work : .chats
+    #else
+        @State private var tab = AppTab.chats
+    #endif
     /// The project whose chats are open (a phone pushes it over Home; an iPad shows it beside the projects).
     #if DEBUG
         @State private var project: String? = Fixture.openProject
@@ -67,6 +71,13 @@ struct ChatsView: View {
         })) {
             Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: AppTab.chats) {
                 chats
+            }
+            Tab("Work", systemImage: "arrow.triangle.branch", value: AppTab.work) {
+                // A piece of work's chat opens on Chats, in its project.
+                WorkView { slot in
+                    open = slot
+                    tab = .chats
+                }
             }
             Tab("New chat", systemImage: "plus", value: AppTab.new, role: .search) {
                 Color.clear

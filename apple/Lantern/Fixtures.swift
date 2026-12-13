@@ -10,7 +10,7 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, calm, byproject, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose, live
+        case home, calm, byproject, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose, live, work
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
@@ -205,6 +205,43 @@
             RemoteAgentLoss(slot: "t2", uncommitted: 0, unmergedCommits: 2, worktree: true),
         ])
 
+        /// Your work as the made-up Mac has it: something of each kind, a stack of three, and a release waiting.
+        static var sampleWork: RemoteWork {
+            let now = Int(Date().timeIntervalSince1970 * 1000)
+            let min = 60000
+            func it(_ key: String, _ title: String, repo: String = "lantern", stage: String, tone: String, word: String, meta: String, at: Int? = nil,
+                    number: Int? = nil, next: RemoteWorkNext? = nil, stack: RemoteWorkStack? = nil, fold: String? = nil, stepOnly: Bool = false,
+                    branch: String? = nil, chat: RemoteWorkChat? = nil) -> RemoteWorkItem {
+                RemoteWorkItem(at: at, branch: branch, chat: chat, fold: fold, key: key, meta: meta, next: next, number: number, repo: repo, sig: "s",
+                               stack: stack, stage: stage, stepOnly: stepOnly, title: title, tone: tone,
+                               url: number.map { "https://github.com/alyakan/\(repo)/pull/\($0)" }, word: word)
+            }
+            return RemoteWork(blind: [], issues: false, items: [
+                it("pr-415", "Phone keeps its link after sleep", stage: "merge", tone: "you", word: "Approved", meta: "lantern · approved {ago}", at: now - 25 * min,
+                   number: 415, next: RemoteWorkNext(button: "Merge…", what: "Merge", yours: true), branch: "fix/phone-link"),
+                it("pr-412", "Native Work tab", stage: "checks", tone: "bad", word: "Checks failing", meta: "lantern · 2 of 9 failed {ago}", at: now - 8 * min,
+                   number: 412, next: RemoteWorkNext(button: "Fix failing checks", what: "Fix failing checks on", yours: false), branch: "feat/native-work",
+                   chat: RemoteWorkChat(slot: "b", title: "Native app: chats list")),
+                it("pr-530", "Sync: a cursor per chat", stage: "review", tone: "wait", word: "In review", meta: "lantern · asked {ago}", at: now - 3 * 60 * min,
+                   number: 530, stack: RemoteWorkStack(id: 530, of: 3, pos: 1), branch: "sync/cursor"),
+                it("pr-531", "Sync: pages from the cursor", stage: "checks", tone: "bad", word: "Conflicts", meta: "lantern · behind main", number: 531,
+                   next: RemoteWorkNext(button: "Rebase", what: "Rebase", yours: false), stack: RemoteWorkStack(id: 530, of: 3, on: 530, pos: 2), branch: "sync/pages"),
+                it("pr-532", "Sync: drop the old replay", stage: "pr", tone: "wait", word: "Draft", meta: "lantern · opened {ago}", at: now - 50 * min, number: 532,
+                   stack: RemoteWorkStack(id: 530, of: 3, on: 531, pos: 3), branch: "sync/replay"),
+                it("pr-88", "Weekly chart starts on Monday", repo: "fuelfox", stage: "merge", tone: "you", word: "Not approved", meta: "fuelfox · checks passed",
+                   number: 88, next: RemoteWorkNext(button: "Merge anyway…", warn: true, what: "Merge without review", yours: true)),
+                it("pr-90", "Meal plan sync", repo: "fuelfox", stage: "review", tone: "wait", word: "In review", meta: "fuelfox · asked {ago}", at: now - 26 * 60 * min, number: 90),
+                it("local-1", "Storage audit", repo: "network-monitor", stage: "local", tone: "local", word: "Not pushed", meta: "network-monitor · 3 commits",
+                   next: RemoteWorkNext(button: "Push and open a PR", what: "Open a pull request for", yours: false)),
+                it("pr-409", "Calm motion on the phone", stage: "release", tone: "ready", word: "Merged", meta: "lantern · merged {ago}", at: now - 5 * 60 * min, number: 409, fold: "ready"),
+                it("pr-410", "Saffron segmented control", stage: "release", tone: "ready", word: "Merged", meta: "lantern · merged {ago}", at: now - 4 * 60 * min, number: 410, fold: "ready"),
+                it("release-lantern", "Release lantern", stage: "release", tone: "ready", word: "Ready", meta: "lantern",
+                   next: RemoteWorkNext(button: "Release…", what: "Release", yours: true), stepOnly: true),
+                it("pr-401", "Live Activity in Saffron & Ink", stage: "release", tone: "done", word: "Released", meta: "lantern · 0.1.170", number: 401, fold: "done"),
+                it("pr-86", "Body tab cards", repo: "fuelfox", stage: "release", tone: "done", word: "Released", meta: "fuelfox · 2.3", number: 86, fold: "done"),
+            ], looked: true)
+        }
+
         static var requested: Fixture? {
             let args = ProcessInfo.processInfo.arguments
             guard let i = args.firstIndex(of: "-fixture"), i + 1 < args.count else { return nil }
@@ -214,7 +251,7 @@
         @MainActor
         func model(appVersion: String) -> AppModel {
             let m = AppModel(transport: Nowhere(), store: Kept(), secrets: Memory(), deviceName: "Preview", appVersion: appVersion)
-            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "newchatmodel", "conversation", "close", "workflow", "switchbusy", "accounts"], macName: "Aly's MacBook Pro", protocol: 1)
+            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "newchatmodel", "conversation", "close", "workflow", "switchbusy", "accounts", "work"], macName: "Aly's MacBook Pro", protocol: 1)
             switch self {
             case .pair:
                 m.pretend(.unpaired)
@@ -268,6 +305,10 @@
                                   message: "Add a weekly total under the weight chart, and start the week on Monday.",
                                   title: "Work for a project"),
                 ]))
+            case .work:
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                m.sync.apply(.work(Self.sampleWork))
             case .chat, .diff, .settings, .approval, .changes, .files, .terminal, .artifacts:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
