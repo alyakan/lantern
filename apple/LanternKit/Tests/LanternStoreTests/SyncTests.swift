@@ -37,6 +37,18 @@ struct SyncTests {
         #expect(r.items().first?.text == String(repeating: "x", count: 50))
     }
 
+    /// The app's own scheduler waits for the next frame, as requestAnimationFrame did in the RN app: what comes in a burst is
+    /// drawn once, not piece by piece as it lands (which flashed in a busy chat).
+    @Test func theAppsScheduleWaitsForTheNextFrame() async throws {
+        let sync = Sync()
+        let before = sync.revision
+        for i in 1 ... 50 { sync.onPushed(delta(i, "x")) }
+        await settle()
+        #expect(sync.revision == before)
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(sync.revision == before + 1)
+    }
+
     @Test func followsAChatFromWhereItWasWhenAConnectionComesBackInTheMacsEpoch() async {
         let r = Rig()
         let first = FakeSession(epoch: 7)

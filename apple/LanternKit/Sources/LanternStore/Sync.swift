@@ -214,8 +214,17 @@ public final class Sync {
     /// A chat's first message while it goes: what is sent after it in the same chat waits for it, so they arrive in order.
     @ObservationIgnored private var firstGoing: [String: Task<Void, Never>] = [:]
 
+    /// How long what the Mac pushes gathers before it is drawn: a burst (a busy chat's steps, a page of words) lands as one calm
+    /// redraw, about twenty a second, instead of one per piece as it arrives, which flashed (the RN app waited a frame).
+    public static let drawEvery: Duration = .milliseconds(50)
+
     public init(
-        schedule: @escaping (@escaping @MainActor () -> Void) -> Void = { fn in Task { @MainActor in fn() } },
+        schedule: @escaping (@escaping @MainActor () -> Void) -> Void = { fn in
+            Task { @MainActor in
+                try? await Task.sleep(for: Sync.drawEvery)
+                fn()
+            }
+        },
         now: @escaping () -> Int = { Int(Date().timeIntervalSince1970 * 1000) },
         newId: (() -> String)? = nil,
         outbox: any OutboxStore = NoOutbox()

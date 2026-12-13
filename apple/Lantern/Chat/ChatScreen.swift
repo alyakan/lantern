@@ -44,6 +44,10 @@ struct ChatScreen: View {
     @State private var decide: DecideRequest?
     /// Where the chat is scrolled: at its foot until the reader scrolls up.
     @State private var position = ScrollPosition(edge: .bottom)
+    /// What of the chat is drawn while its pages come (see PageHold), and how many rows were drawn last.
+    @State private var drawn = Drawn()
+    /// Bumped when pages that stopped coming should be drawn after all.
+    @State private var stallTick = 0
 
     var body: some View {
         let chat = model.sync.state.chats.first { $0.slot == slot }
@@ -53,7 +57,9 @@ struct ChatScreen: View {
             let now = Int(context.date.timeIntervalSince1970 * 1000)
             // A prompt that docks is asked where the message box is, so it isn't drawn in the chat as well.
             let docked = view?.openPrompts.last(where: docksInPlaceOfBox)
-            let rows = timeline(view?.items ?? [], now: now, working: working).filter { row in
+            let _ = stallTick
+            let items = view.map { drawn.hold.items($0, now: Int(Date().timeIntervalSince1970 * 1000)) } ?? []
+            let rows = timeline(items, now: now, working: working).filter { row in
                 if case let .prompt(p) = row, p.id == docked?.id { return false }
                 return true
             }
@@ -78,7 +84,9 @@ struct ChatScreen: View {
                 .padding(.bottom, 16)
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity)
-                .animation(.smooth(duration: 0.3), value: rows.map(\.id))
+                // Only a row or two arriving at the foot comes in with a glide; a page of history, or the whole chat once
+                // its pages are in, just is (animating those flashed).
+                .animation(drawn.arrives(rows.count) ? .smooth(duration: 0.3) : nil, value: rows.last?.id)
             }
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom)
@@ -110,7 +118,13 @@ struct ChatScreen: View {
                 .frame(maxWidth: 760)
                 .animation(.smooth(duration: 0.35), value: docked?.id)
             }
-            .onChange(of: rows.count) { position.scrollTo(edge: .bottom) }
+            .onChange(of: rows.last?.id) { position.scrollTo(edge: .bottom) }
+            .task(id: view?.items.count) {
+                // Pages that stop coming are drawn after a while (PageHold.stallMs): look again then.
+                guard view?.resetting == true else { return }
+                try? await Task.sleep(for: .milliseconds(PageHold.stallMs))
+                stallTick += 1
+            }
             .task(id: view?.loaded) {
                 // The rows are laid out lazily, so the foot is only known once they have been: settle there after the first pass.
                 try? await Task.sleep(for: .milliseconds(60))
@@ -118,7 +132,7 @@ struct ChatScreen: View {
             }
         }
         .background(theme.ground)
-        .overlay { loading(view) }
+        .overlay { loading(view, held: drawn.hold.holding && drawn.nothing) }
         .navigationTitle(chat?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -255,8 +269,8 @@ struct ChatScreen: View {
     }
 
     @ViewBuilder
-    private func loading(_ view: ChatView?) -> some View {
-        if view?.loaded != true {
+    private func loading(_ view: ChatView?, held: Bool) -> some View {
+        if view?.loaded != true || held {
             if let why = view?.loadError {
                 ContentUnavailableView {
                     Label("Couldn't load this chat", systemImage: "exclamationmark.bubble")
@@ -499,5 +513,26 @@ struct WakeBar: View {
                 problem = error.localizedDescription
             }
         }
+    }
+}
+
+/// The chat's drawing between redraws: the page hold, and the rows drawn last time (so only a new row or two glides in).
+@MainActor
+private final class Drawn {
+    var hold = PageHold()
+    /// The rows drawn before the last change, and the last count seen (a redraw with no change asks again: same answer).
+    private var before = 0
+    private var count = 0
+
+    /// Nothing drawn yet (a chat still on its first pages shows the spinner).
+    var nothing: Bool { count == 0 }
+
+    /// Whether going to `rows` rows is a row or two arriving (true) or a page or a whole chat landing (false).
+    func arrives(_ rows: Int) -> Bool {
+        if rows != count {
+            before = count
+            count = rows
+        }
+        return before > 0 && count > before && count - before <= 2
     }
 }
