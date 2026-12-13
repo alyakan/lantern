@@ -74,7 +74,7 @@ struct HomeView: View {
                 }
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
             }
             // Work web Claude sent from claude.ai, waiting for a Run.
             if query.isEmpty, !s.webCards.isEmpty {
@@ -96,7 +96,7 @@ struct HomeView: View {
                     ForEach(s.starts, id: \.id) { start in
                         StartRow(start: start, color: s.chats.first { $0.project == start.projectName }?.projectColor)
                             .tag(startTag(start.id))
-                            .listRowBackground(open == startTag(start.id) ? theme.raised : theme.ground)
+                            .listRowBackground(open == startTag(start.id) ? theme.raised : theme.surface)
                             .listRowSeparatorTint(theme.line)
                     }
                 } header: {
@@ -107,7 +107,7 @@ struct HomeView: View {
             case .recent:
                 ForEach(sections(shown)) { section in
                     Section {
-                        ForEach(section.rows) { rowView($0, now: now) }
+                        ForEach(section.rows) { rowView($0, now: now, showProject: true) }
                     } header: {
                         SectionHeader(text: section.label)
                     }
@@ -118,7 +118,7 @@ struct HomeView: View {
                     let folded = query.isEmpty && model.home.isFolded(group.project)
                     Section {
                         if !folded {
-                            ForEach(group.rows) { rowView($0, now: now) }
+                            ForEach(group.rows) { rowView($0, now: now, showProject: false) }
                         }
                     } header: {
                         ProjectHeader(group: group, folded: folded) {
@@ -128,9 +128,9 @@ struct HomeView: View {
                 }
             }
         }
-        .listStyle(.plain)
-        .listSectionSpacing(0)
-        .environment(\.defaultMinListHeaderHeight, 30)
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListHeaderHeight, 28)
         .scrollContentBackground(.hidden)
         .background(theme.ground)
         .refreshable {
@@ -145,10 +145,10 @@ struct HomeView: View {
         .animation(.smooth(duration: 0.3), value: s.webCards.map(\.id))
     }
 
-    private func rowView(_ row: Row, now: Int) -> some View {
-        ChatRow(row: row, now: now)
+    private func rowView(_ row: Row, now: Int, showProject: Bool) -> some View {
+        ChatRow(row: row, now: now, showProject: showProject)
             .tag(row.slot)
-            .listRowBackground(open == row.slot ? theme.raised : theme.ground)
+            .listRowBackground(open == row.slot ? theme.raised : theme.surface)
             .listRowSeparatorTint(theme.line)
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button {

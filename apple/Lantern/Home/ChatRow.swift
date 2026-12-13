@@ -7,12 +7,14 @@ import SwiftUI
 struct ChatRow: View {
     let row: Row
     let now: Int
+    /// Its project before the line it said (not under a project's own header).
+    var showProject = true
     @Environment(\.theme) private var theme
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            ProjectTile(initial: row.initial, color: row.projectColor, size: 42)
-            VStack(alignment: .leading, spacing: 3) {
+            ProjectTile(initial: row.initial, color: row.projectColor, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(row.title)
                         .font(.lantern(.body).weight(.semibold))
@@ -22,19 +24,25 @@ struct ChatRow: View {
                     when
                 }
                 HStack(alignment: .center, spacing: 8) {
-                    Text(subtitle)
+                    (projectWords + Text(subtitle).foregroundStyle(theme.muted))
                         .font(.lantern(.callout))
-                        .foregroundStyle(theme.muted)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     StatusMark(row: row)
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 2)
+        .opacity(row.status == .asleep ? 0.6 : 1)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue(accessibilityStatus)
+    }
+
+    /// Its project's name in the project's colour, before what it last said.
+    private var projectWords: Text {
+        guard showProject, !row.project.isEmpty, row.preview != nil || row.role != nil || row.team != nil else { return Text("") }
+        return Text(row.project).foregroundStyle(theme.tint(row.projectColor).fg) + Text(" · ").foregroundStyle(theme.faint)
     }
 
     /// What it last said, or its project when the Mac sent no line; an agent says its role.
