@@ -1,0 +1,108 @@
+import Foundation
+import LanternLink
+import LanternProtocol
+import Observation
+
+/// The app's one object: the connection to the Mac and the sync of what it says, where the connection stands, and what this
+/// phone keeps for itself (which chats were seen, the pins, how Home groups). The screens read it from the environment.
+@Observable
+public final class AppModel {
+    public let sync: Sync
+    public let seen: SeenMarks
+    public let pins: Pins
+    public let home: HomePrefs
+    @ObservationIgnored public let connection: Connection
+    /// Where the connection stands.
+    public private(set) var state: ConnectionState = .connecting
+
+    @ObservationIgnored private let now: () -> Double
+    @ObservationIgnored private let outbox: KeychainOutbox
+    /// The chats the marks were last settled for, so a change in anything else is no reason to settle again.
+    @ObservationIgnored private var settledFor: [String] = []
+
+    public init(
+        transport: any Transport, store: any MacStore, secrets: any SecretStore = ExpoKeychain.app, discovery: (any Discovery)? = nil,
+        deviceName: String, appVersion: String, now: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 }
+    ) {
+        self.now = now
+        outbox = KeychainOutbox(store: secrets)
+        sync = Sync(outbox: outbox)
+        seen = SeenMarks(store: secrets)
+        pins = Pins(store: secrets)
+        home = HomePrefs(store: secrets)
+        connection = Connection(transport: transport, store: store, deviceName: deviceName, appVersion: appVersion)
+        connection.discovery = discovery
+        connection.onPushed = { [weak self] in self?.sync.onPushed($0) }
+        connection.onSession = { [weak self] in self?.sync.onSession($0) }
+        connection.onStillUp = { [weak self] in self?.sync.onStillUp($0) }
+        connection.onState = { [weak self] in self?.state = $0 }
+        sync.onChange = { [weak self] in self?.settleMarks() }
+        Task {
+            await self.seen.load()
+            await self.pins.load()
+            self.settledFor = []
+            self.settleMarks()
+            // What was written offline and hadn't gone when the app last closed waits again.
+            await self.sync.restoreHeld()
+        }
+    }
+
+    /// The chats the Mac lists settle what this phone keeps of them: the first time, everything counts as seen; a chat no longer
+    /// listed loses its mark and its pin.
+    private func settleMarks() {
+        let chats = sync.state.chats
+        let key = chats.map { "\($0.slot):\($0.activeAt)" }
+        guard key != settledFor else { return }
+        settledFor = key
+        seen.settle(chats.map { ($0.slot, $0.activeAt) })
+        pins.settle(chats.map(\.slot))
+    }
+
+    /// Connects to the paired Mac (or says there is none).
+    public func start() async {
+        await connection.start()
+    }
+
+    /// The app came to the front (true) or went to the back: the open chats are let go of while away, and the link is checked
+    /// now and then only while in front.
+    public func setForeground(_ active: Bool) {
+        sync.setAway(!active)
+        connection.watch(inFront: active)
+        if active { connection.resume() }
+    }
+
+    /// Dials an address typed in for the Mac, and keeps it: why it was refused, or nil.
+    public func useAddress(_ text: String) async -> String? {
+        await connection.useAddress(text)
+    }
+
+    /// What a scanned or pasted link would pair with, to confirm first; or why it can't.
+    public func preview(_ text: String) -> Result<PairingOffer, PairingCodeError> {
+        readPairingLink(text, now: now())
+    }
+
+    /// Pairs with the Mac a link names: why it didn't work, or nil once it has.
+    public func pair(_ text: String) async -> String? {
+        switch preview(text) {
+        case let .failure(why): return why.message
+        case let .success(offer):
+            do {
+                try await connection.pair(offer)
+                return nil
+            } catch {
+                return (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            }
+        }
+    }
+
+    /// Forgets the Mac: this phone is unpaired (the Mac still lists it until it is removed there), and what it kept of that Mac
+    /// goes with it.
+    public func unpair() async {
+        await connection.forget()
+        sync.reset()
+        pins.forget()
+        seen.forget()
+        outbox.forget()
+        state = .unpaired
+    }
+}

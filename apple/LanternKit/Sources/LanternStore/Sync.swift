@@ -180,6 +180,8 @@ public final class Sync {
     @ObservationIgnored public var onFailed: ((String) -> Void)?
     /// Told when a connection to the Mac came up.
     @ObservationIgnored public var onConnected: (() -> Void)?
+    /// Told after `state` changed.
+    @ObservationIgnored public var onChange: (() -> Void)?
 
     @ObservationIgnored private let schedule: (@escaping @MainActor () -> Void) -> Void
     @ObservationIgnored private let now: () -> Int
@@ -248,6 +250,7 @@ public final class Sync {
         if next != state {
             state = next
             revision += 1
+            onChange?()
         }
     }
 
@@ -307,6 +310,7 @@ public final class Sync {
         closed = []
         state = SyncState()
         revision += 1
+        onChange?()
     }
 
     /// A connection came up (Connection's onSession): follow the same chats from where they were, and send what waited for it.

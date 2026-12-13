@@ -30,7 +30,7 @@ let package = Package(
         ),
         .testTarget(name: "LanternNoiseTests", dependencies: ["LanternNoise", "LanternTestSupport"], resources: [.copy("Fixtures")]),
         .testTarget(name: "LanternLinkTests", dependencies: ["LanternLink", "LanternTestSupport"], swiftSettings: mainActor),
-        .testTarget(name: "LanternStoreTests", dependencies: ["LanternStore", "LanternLink", "LanternSync", "LanternView", "LanternProtocol"], swiftSettings: mainActor),
+        .testTarget(name: "LanternStoreTests", dependencies: ["LanternStore", "LanternLink", "LanternSync", "LanternView", "LanternProtocol", "LanternTestSupport"], swiftSettings: mainActor),
         .testTarget(name: "LanternViewTests", dependencies: ["LanternView", "LanternProtocol", "LanternSync"]),
         .testTarget(name: "LanternSyncTests", dependencies: ["LanternSync", "LanternProtocol"]),
         .testTarget(name: "LanternDesignTests", dependencies: ["LanternDesign"]),
