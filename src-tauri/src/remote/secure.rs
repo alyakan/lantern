@@ -327,10 +327,10 @@ mod tests {
                 "mac_to_phone": {"plain": "hello phone", "frames": down.iter().map(|f| hex(f)).collect::<Vec<_>>()},
             }));
         }
-        // For both phone apps: the React Native one's, and the native one's Noise tests.
+        // For both phone apps: the React Native one's, and the native one's tests (its fake Mac replays them too).
         let text = serde_json::to_string_pretty(&cases).unwrap() + "\n";
         std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../mobile/src/protocol/generated/noise-vectors.json"), &text).unwrap();
-        let native = concat!(env!("CARGO_MANIFEST_DIR"), "/../apple/LanternKit/Tests/LanternNoiseTests/Fixtures");
+        let native = concat!(env!("CARGO_MANIFEST_DIR"), "/../apple/LanternKit/Sources/LanternTestSupport/Resources");
         std::fs::create_dir_all(native).unwrap();
         std::fs::write(format!("{native}/noise-vectors.json"), &text).unwrap();
     }

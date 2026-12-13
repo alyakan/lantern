@@ -1,26 +1,10 @@
 import Foundation
 import Testing
 @testable import LanternNoise
+import LanternTestSupport
 
 /// The Mac's own handshakes (snow, with fixed keys) recorded by src-tauri's secure.rs tests, and the published Noise test
 /// vectors (cacophony's): the phone's Noise must match both byte for byte.
-private struct MacCase: Decodable {
-    struct Frames: Decodable {
-        let plain: String
-        let frames: [String]
-    }
-
-    let impostor: Bool
-    let pattern: String
-    let psk: String
-    let phone_static: String
-    let phone_ephemeral: String
-    let mac_static: String
-    let messages: [String]
-    let phone_to_mac: Frames
-    let mac_to_phone: Frames
-}
-
 private struct Vector: Decodable {
     struct Message: Decodable {
         let payload: String
@@ -42,23 +26,8 @@ private func load<T: Decodable>(_ name: String) throws -> T {
     return try JSONDecoder().decode(T.self, from: Data(contentsOf: url))
 }
 
-private func bytes(_ hex: String) -> [UInt8] {
-    var out: [UInt8] = []
-    var index = hex.startIndex
-    while index < hex.endIndex {
-        let next = hex.index(index, offsetBy: 2)
-        out.append(UInt8(hex[index ..< next], radix: 16)!)
-        index = next
-    }
-    return out
-}
-
-private func hex(_ bytes: [UInt8]) -> String {
-    bytes.map { String(format: "%02x", $0) }.joined()
-}
-
 private func macCases() throws -> [MacCase] {
-    try load("noise-vectors")
+    try MacCase.all()
 }
 
 /// Plays the phone's side of a case's handshake with its fixed keys; the Mac's message is the one snow recorded.

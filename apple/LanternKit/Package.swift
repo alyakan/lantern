@@ -1,19 +1,30 @@
 // swift-tools-version: 6.2
-// The native Lantern app's core: the protocol the Mac speaks, and (in later milestones) the link and the sync. No SwiftUI and
-// no UIKit here, so all of it is tested on the Mac with `swift test`.
 import PackageDescription
+
+/// What runs on the main actor by default: the link and everything above it reason like the React Native app's single
+/// thread did (generation counters, a session swapped while a try was in flight), and the work in them is small.
+let mainActor: [SwiftSetting] = [.defaultIsolation(MainActor.self)]
 
 let package = Package(
     name: "LanternKit",
     platforms: [.iOS(.v26), .macOS(.v26)],
     products: [
-        .library(name: "LanternKit", targets: ["LanternProtocol", "LanternDesign", "LanternNoise"]),
+        .library(name: "LanternKit", targets: ["LanternProtocol", "LanternDesign", "LanternNoise", "LanternLink"]),
     ],
     targets: [
         .target(name: "LanternProtocol"),
         .target(name: "LanternDesign"),
         .target(name: "LanternNoise"),
-        .testTarget(name: "LanternNoiseTests", dependencies: ["LanternNoise"], resources: [.copy("Fixtures")]),
+        .target(name: "LanternLink", dependencies: ["LanternNoise", "LanternProtocol"], swiftSettings: mainActor),
+        /// The fake Mac and the Mac's recorded handshakes (written by src-tauri's secure.rs tests), for the tests above.
+        .target(
+            name: "LanternTestSupport",
+            dependencies: ["LanternNoise", "LanternLink", "LanternProtocol"],
+            resources: [.copy("Resources/noise-vectors.json")],
+            swiftSettings: mainActor
+        ),
+        .testTarget(name: "LanternNoiseTests", dependencies: ["LanternNoise", "LanternTestSupport"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "LanternLinkTests", dependencies: ["LanternLink", "LanternTestSupport"], swiftSettings: mainActor),
         .testTarget(name: "LanternDesignTests", dependencies: ["LanternDesign"]),
         .testTarget(name: "LanternProtocolTests", dependencies: ["LanternProtocol"], resources: [.copy("Fixtures")]),
     ]
