@@ -9,10 +9,10 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff, settings, review
+        case home, empty, pair, offline, chat, diff, settings, review, approval
 
         /// The chat a fixture opens on, when it opens on one.
-        static var openSlot: String? { requested == .chat || requested == .diff || requested == .settings ? "b" : nil }
+        static var openSlot: String? { [.chat, .diff, .settings, .approval].contains(requested) ? "b" : nil }
 
         /// The decision Home's Review opens on in the review fixture: the oldest waiting.
         /// `-at p2` opens on another one, for its screenshot.
@@ -82,7 +82,7 @@
             case .home, .review:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
-            case .chat, .diff, .settings:
+            case .chat, .diff, .settings, .approval:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()
@@ -180,7 +180,9 @@
             said("a2", "# Step 1 of 3 — The rows\n\nEach item becomes a row: messages, a quiet line for each run of steps, and cards for summaries and pages."),
             step("s6", "Read", "timeline.ts"),
             step("s7", "Bash", "npm test -- mobile", done: false),
-            .prompt(PromptItem(id: "p1", toolName: "Bash", input: .object(["command": .string("npm test -- mobile"), "description": .string("Run the phone's tests")]), state: .open, by: nil)),
+            Fixture.requested == .approval
+                ? .prompt(PromptItem(id: "q1", toolName: approvalTool, input: .object(["action": .string("Push feat/native-ios and open a pull request"), "details": .string("12 commits: the native app's shell, chat and deciding.")]), state: .open, by: nil))
+                : .prompt(PromptItem(id: "q1", toolName: "Bash", input: .object(["command": .string("npm test -- mobile"), "description": .string("Run the phone's tests")]), state: .open, by: nil)),
         ]
         return v
     }

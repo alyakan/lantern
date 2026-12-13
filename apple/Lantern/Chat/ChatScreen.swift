@@ -23,6 +23,8 @@ struct ChatScreen: View {
         @State private var settings = false
     #endif
     @Environment(\.dismiss) private var dismiss
+    /// A decision opened whole from the dock's Details.
+    @State private var decide: DecideRequest?
     /// Where the chat is scrolled: at its foot until the reader scrolls up.
     @State private var position = ScrollPosition(edge: .bottom)
 
@@ -32,7 +34,12 @@ struct ChatScreen: View {
         let working = chat?.status == .working
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = Int(context.date.timeIntervalSince1970 * 1000)
-            let rows = timeline(view?.items ?? [], now: now, working: working)
+            // A prompt that docks is asked where the message box is, so it isn't drawn in the chat as well.
+            let docked = view?.openPrompts.last(where: docksInPlaceOfBox)
+            let rows = timeline(view?.items ?? [], now: now, working: working).filter { row in
+                if case let .prompt(p) = row, p.id == docked?.id { return false }
+                return true
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if let view, view.hidden > 0 {
@@ -61,8 +68,22 @@ struct ChatScreen: View {
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Composer(text: $draft, working: working, send: send, stop: stop)
-                    .frame(maxWidth: 760)
+                Group {
+                    if let docked {
+                        DecisionDock(item: docked, answer: { allow, answers, message in
+                            await answerDocked(docked.id, allow: allow, answers: answers, message: message)
+                        }, details: {
+                            decide = DecideRequest(slot: slot, requestId: docked.id)
+                        })
+                        .id(docked.id)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        Composer(text: $draft, working: working, send: send, stop: stop)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(maxWidth: 760)
+                .animation(.smooth(duration: 0.35), value: docked?.id)
             }
             .onChange(of: rows.count) { position.scrollTo(edge: .bottom) }
             .task(id: view?.loaded) {
@@ -112,6 +133,14 @@ struct ChatScreen: View {
                 .themed()
                 .presentationDetents([.large])
         }
+        .sheet(isPresented: Binding(get: { decide != nil }, set: { if !$0 { decide = nil } })) {
+            if let current = decide {
+                DecideSheet(request: $decide, current: current)
+                    .themed()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+        }
         .sheet(item: $diff) { request in
             DiffSheet(request: request, load: loadDiff).themed()
         }
@@ -160,6 +189,7 @@ struct ChatScreen: View {
             }
         }
         a.activity = { activity = $0 }
+        a.decide = { decide = DecideRequest(slot: slot, requestId: $0) }
         a.files = { diff = DiffRequest(files: $0) }
         a.retry = { id in Task { await model.sync.retry(slot, itemId: id) } }
         // Only the last turn's failure can be tried again: it sends that turn's message once more.
@@ -168,6 +198,19 @@ struct ChatScreen: View {
             a.retryTurn = { Task { await model.sync.send(slot, u.text) } }
         }
         return a
+    }
+
+    private func answerDocked(_ requestId: String, allow: Bool, answers: [(String, String)]?, message: String?) async -> Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        do {
+            try await model.sync.answer(slot, requestId: requestId, allow: allow, answers: answers, message: message)
+            return true
+        } catch {
+            problem = error.localizedDescription
+            return false
+        }
     }
 
     private func loadDiff(_ path: String) async throws -> String {

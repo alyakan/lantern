@@ -1,0 +1,142 @@
+import LanternSync
+import LanternView
+import SwiftUI
+
+/// A prompt asked where the chat's message box was, as the Mac docks it. A tool Claude wants to run: what it is, the command (or
+/// the change) in its well, a swipe to allow, and Deny and Reply instead as quiet words under it (Reply denies it with your words
+/// for Claude). A question: its options, and your own words. What was done stays until the chat takes the dock away and gives the
+/// box back; an answer that didn't go brings the swipe back. It can be made small to read the chat behind it.
+struct DecisionDock: View {
+    let item: PromptItem
+    /// Sends the answer; false when it didn't go.
+    let answer: (_ allow: Bool, _ answers: [(String, String)]?, _ message: String?) async -> Bool
+    let details: () -> Void
+    @Environment(\.theme) private var theme
+    @State private var small = false
+    @State private var replying = false
+    @State private var note = ""
+    @State private var sent: Bool?
+    @State private var tries = 0
+    @FocusState private var noteFocused: Bool
+
+    var body: some View {
+        let view = promptView(item.toolName, item.input)
+        VStack(alignment: .leading, spacing: 12) {
+            header(view)
+            if !small {
+                if view.kind == .question {
+                    ScrollView {
+                        QuestionForm(questions: view.questions, sending: sent != nil) { answers in
+                            go(true, answers: answers, message: nil)
+                        }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: 360)
+                } else {
+                    if let preview = diffPreviewOf(item.toolName, item.input) {
+                        PreviewView(preview: preview)
+                    } else if let detail = view.detail {
+                        CommandWell(text: detail, command: view.tag == "Run a command", lines: 5)
+                    }
+                    if replying, sent == nil {
+                        replyBox
+                    } else {
+                        VStack(spacing: 2) {
+                            SwipeToAllow(compact: true) { go(true, answers: nil, message: nil) }
+                                .id("\(item.id):\(tries)")
+                            HStack(spacing: 18) {
+                                QuietAction(label: sent == false ? (note.isEmpty ? "Denied" : "Replied") : "Deny", disabled: sent != nil) {
+                                    go(false, answers: nil, message: nil)
+                                }
+                                QuietAction(label: "Reply instead", disabled: sent != nil) {
+                                    withAnimation(.smooth) { replying = true }
+                                    noteFocused = true
+                                }
+                            }
+                            .opacity(sent == true ? 0 : 1)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(theme.raised, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(theme.accent.opacity(0.5), lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+        .animation(.smooth(duration: 0.3), value: small)
+        .animation(.smooth(duration: 0.3), value: replying)
+    }
+
+    private func header(_ view: PromptView) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(view.kind == .question ? "CLAUDE ASKS" : view.tag == "Run a command" ? "CLAUDE WANTS TO RUN" : "NEEDS YOUR OK")
+                    .font(.lantern(.caption).weight(.bold))
+                    .tracking(0.6)
+                    .foregroundStyle(theme.accentInk)
+                Text(view.kind == .question ? (view.questions.count > 1 ? "Claude has questions" : view.questions.first?.question ?? view.title) : view.title)
+                    .font(.lantern(.body).weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(small ? 1 : 3)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Spacer(minLength: 4)
+            Button("Details", action: details)
+                .font(.lantern(.footnote).weight(.semibold))
+                .foregroundStyle(theme.ink2)
+            Button {
+                small.toggle()
+            } label: {
+                Image(systemName: small ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.muted)
+                    .frame(width: 30, height: 30)
+                    .background(theme.surface, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(small ? "Show the decision again" : "Make the decision small")
+        }
+    }
+
+    private var replyBox: some View {
+        VStack(spacing: 10) {
+            TextField("Tell Claude what to do instead", text: $note, axis: .vertical)
+                .font(.lantern(.callout))
+                .lineLimit(1 ... 5)
+                .focused($noteFocused)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(note.isEmpty ? .clear : theme.accent, lineWidth: 1.5))
+            HStack(spacing: 18) {
+                QuietAction(label: "Back") { withAnimation(.smooth) { replying = false } }
+                Button {
+                    go(false, answers: nil, message: note.trimmingCharacters(in: .whitespacesAndNewlines))
+                } label: {
+                    Text("Send")
+                        .font(.lantern(.callout).weight(.semibold))
+                        .foregroundStyle(theme.onAccent)
+                        .padding(.horizontal, 22)
+                        .frame(minHeight: 40)
+                        .background(theme.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    private func go(_ allow: Bool, answers: [(String, String)]?, message: String?) {
+        guard sent == nil else { return }
+        sent = allow
+        if message != nil { replying = false }
+        Task {
+            if await !answer(allow, answers, message) {
+                sent = nil
+                tries += 1
+            }
+        }
+    }
+}

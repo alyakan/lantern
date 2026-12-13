@@ -13,6 +13,8 @@ struct ChatActions {
     var files: ([String]) -> Void = { _ in }
     var retry: (String) -> Void = { _ in }
     var retryTurn: (() -> Void)?
+    /// Opens a prompt whole, to read all of it before deciding.
+    var decide: (String) -> Void = { _ in }
 }
 
 /// One row of the chat.
@@ -35,7 +37,7 @@ struct TimelineRowView: View {
         case let .steps(steps):
             StepsLine(row: steps) { actions.activity(steps) }
         case let .prompt(item):
-            PromptCard(item: item, answer: actions.answer)
+            PromptCard(item: item, answer: actions.answer, open: { actions.decide(item.id) })
         case let .desktop(item):
             DesktopCard(item: item)
         case let .turn(item):
@@ -267,8 +269,11 @@ private struct PageCard: View {
 private struct PromptCard: View {
     let item: PromptItem
     let answer: (_ requestId: String, _ allow: Bool, _ answers: [(String, String)]?) async -> Bool
+    let open: () -> Void
     @Environment(\.theme) private var theme
     @State private var sent: Bool?
+    /// Answers that didn't go: each brings a fresh swipe back.
+    @State private var tries = 0
 
     var body: some View {
         let view = promptView(item.toolName, item.input)
@@ -303,12 +308,19 @@ private struct PromptCard: View {
                     }
                 }
                 .padding(.top, 4)
-            } else if view.kind == .allow {
-                HStack(spacing: 10) {
-                    choice(sent == false ? "Denied" : "Deny", primary: false) { await go(false, nil) }
-                    choice(sent == true ? "Allowed" : "Allow", primary: true) { await go(true, nil) }
+            } else if view.kind == .allow, approvalOf(item.toolName, item.input) != nil {
+                // An approval Claude asks for by name is all in its title: it is swiped here, Deny under it.
+                VStack(spacing: 2) {
+                    SwipeToAllow(label: "Swipe to approve", doneLabel: "Approved", compact: true, trackColor: theme.surface) { Task { await go(true, nil) } }
+                        .id(tries)
+                    QuietAction(label: sent == false ? "Not approved" : "Don't approve", disabled: sent != nil) { Task { await go(false, nil) } }
+                        .opacity(sent == true ? 0 : 1)
                 }
                 .padding(.top, 4)
+            } else {
+                // A plan, a change too long to read here, or a question of several parts: read it whole before deciding.
+                choice("Review", primary: true) { open() }
+                    .padding(.top, 4)
             }
         }
         .padding(14)
@@ -337,7 +349,10 @@ private struct PromptCard: View {
     private func go(_ allow: Bool, _ answers: [(String, String)]?) async {
         guard sent == nil else { return }
         sent = allow
-        if await !answer(item.id, allow, answers) { sent = nil }
+        if await !answer(item.id, allow, answers) {
+            sent = nil
+            tries += 1
+        }
     }
 
     private func decided(_ view: PromptView) -> some View {

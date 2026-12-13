@@ -8,6 +8,8 @@ struct SwipeToAllow: View {
     var label = "Swipe to allow"
     var doneLabel = "Allowed"
     var compact = false
+    /// The track's colour, where the default (saffron's soft tint) is what it sits on.
+    var trackColor: Color?
     let onAllow: () -> Void
     @Environment(\.theme) private var theme
     @State private var dx: CGFloat = 0
@@ -21,7 +23,7 @@ struct SwipeToAllow: View {
             let room = max(0, geo.size.width - knob - 8)
             let progress = allowed ? 1 : swipeProgress(Double(dx), track: Double(room))
             ZStack(alignment: .leading) {
-                Capsule().fill(theme.accentSoft)
+                Capsule().fill(trackColor ?? theme.accentSoft)
                 // What has been swiped over fills in saffron behind the knob.
                 Capsule()
                     .fill(theme.accent.opacity(allowed ? 1 : 0.35))
