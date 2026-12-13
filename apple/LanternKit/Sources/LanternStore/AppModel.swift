@@ -12,8 +12,9 @@ public final class AppModel {
     public let pins: Pins
     public let home: HomePrefs
     public let newChat: NewChatPrefs
-    /// Words typed and not sent, carried from a start's page to the chat it becomes (by the start's id, then by the chat's slot).
-    @ObservationIgnored public var drafts: [String: String] = [:]
+    /// Words typed and not sent (and photos attached), by chat slot or a start's id: kept when a chat is left or the app closes,
+    /// and carried from a start's page to the chat it becomes.
+    @ObservationIgnored public let drafts: Drafts
     @ObservationIgnored public let connection: Connection
     /// Called each time a session with the Mac is ready (its Welcome read): what the phone tells every new connection goes here.
     @ObservationIgnored public var onSessionReady: (() -> Void)?
@@ -35,6 +36,7 @@ public final class AppModel {
         seen = SeenMarks(store: secrets)
         pins = Pins(store: secrets)
         home = HomePrefs(store: secrets)
+        drafts = Drafts(store: secrets)
         newChat = NewChatPrefs(store: secrets)
         connection = Connection(transport: transport, store: store, deviceName: deviceName, appVersion: appVersion)
         connection.discovery = discovery
@@ -115,6 +117,7 @@ public final class AppModel {
         await connection.forget()
         sync.reset()
         pins.forget()
+        drafts.forget()
         seen.forget()
         outbox.forget()
         state = .unpaired

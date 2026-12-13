@@ -69,8 +69,8 @@ struct StartingChatView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Composer(text: $draft, working: false, placeholder: "Sends once your chat starts", canRun: false, send: queue, stop: {})
         }
-        .onAppear { draft = model.drafts[id] ?? "" }
-        .onChange(of: draft) { _, now in model.drafts[id] = now }
+        .onAppear { draft = model.drafts.load(id) }
+        .onChange(of: draft) { _, now in model.drafts.save(id, now) }
     }
 
     private func first(_ start: ChatStart) -> UserItem {
@@ -98,7 +98,7 @@ struct StartingChatView: View {
     private func editIt(_ start: ChatStart) {
         let text = model.sync.startText(id) ?? start.text
         model.sync.dropStart(id)
-        model.drafts[id] = nil
+        model.drafts.save(id, "")
         edit(NewChatDraft(text: text, project: start.project))
     }
 }

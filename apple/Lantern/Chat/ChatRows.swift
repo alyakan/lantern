@@ -72,16 +72,36 @@ struct UserBubble: View {
                     .foregroundStyle(theme.faint)
                     .frame(maxWidth: .infinity)
             }
-            HStack {
-                Spacer(minLength: 48)
-                Text(item.text)
-                    .font(.lantern(.reply))
-                    .foregroundStyle(theme.ink)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .opacity(item.sending || item.held ? 0.6 : 1)
+            // The photos this phone sent with it, above the words.
+            if !item.thumbs.isEmpty {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 48)
+                    ForEach(item.thumbs, id: \.self) { uri in
+                        AsyncImage(url: URL(string: uri)) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            theme.raised
+                        }
+                        .frame(width: item.thumbs.count == 1 ? 180 : 96, height: item.thumbs.count == 1 ? 180 : 96)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                }
+                .opacity(item.sending || item.held ? 0.6 : 1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(photosLabel(item.thumbs.count))
+            }
+            if !item.text.isEmpty {
+                HStack {
+                    Spacer(minLength: 48)
+                    Text(item.text)
+                        .font(.lantern(.reply))
+                        .foregroundStyle(theme.ink)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .opacity(item.sending || item.held ? 0.6 : 1)
+                }
             }
             if let failed = item.failed {
                 HStack(spacing: 6) {
@@ -98,7 +118,7 @@ struct UserBubble: View {
                 Label("Sends when your Mac is back", systemImage: "clock")
                     .font(.lantern(.footnote))
                     .foregroundStyle(theme.muted)
-            } else if item.images > 0 {
+            } else if item.images > 0, item.thumbs.isEmpty {
                 Label(item.images == 1 ? "1 photo" : "\(item.images) photos", systemImage: "photo")
                     .font(.lantern(.footnote))
                     .foregroundStyle(theme.muted)

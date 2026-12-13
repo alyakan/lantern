@@ -29,7 +29,7 @@ public struct SyncError: Error, LocalizedError, Equatable {
 }
 
 /// A photo picked for a message: where the phone has it (`uri`, for its thumbnail), and the JPEG as base64 (`data`).
-public struct PickedImage: Equatable, Sendable {
+nonisolated public struct PickedImage: Equatable, Sendable {
     public var id: String
     public var uri: String
     public var data: String

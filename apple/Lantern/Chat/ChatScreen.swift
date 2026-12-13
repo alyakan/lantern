@@ -18,6 +18,8 @@ struct ChatScreen: View {
     #endif
     @State private var activity: StepsRow?
     @State private var problem: String?
+    /// Photos attached to the next message.
+    @State private var photos: [PickedImage] = []
     #if DEBUG
         @State private var diff: DiffRequest? = Fixture.requested == .diff ? DiffRequest(files: ["apple/Lantern/Home/HomeView.swift"]) : nil
     #else
@@ -96,7 +98,7 @@ struct ChatScreen: View {
                         WakeBar(slot: slot)
                             .transition(.opacity)
                     } else {
-                        Composer(text: $draft, working: working, canRun: canRun, send: send, stop: stop)
+                        Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, send: send, stop: stop)
                             .transition(.opacity)
                     }
                 }
@@ -204,11 +206,14 @@ struct ChatScreen: View {
         }
         .onAppear {
             model.sync.follow(slot)
-            // Typed on its start's page and not sent: it stays in the box.
-            if let carried = model.drafts.removeValue(forKey: slot), !carried.isEmpty { draft = carried }
+            // What was typed here (or on its start's page) and not sent is back in the box, with the photos attached.
+            if draft.isEmpty { draft = model.drafts.load(slot) }
+            if photos.isEmpty { photos = model.drafts.photos(slot) }
             if let chat { model.seen.markSeen(slot, at: chat.activeAt) }
         }
         .onDisappear { model.sync.unfollow(slot) }
+        .onChange(of: draft) { _, now in model.drafts.save(slot, now) }
+        .onChange(of: photos) { _, now in model.drafts.setPhotos(slot, now) }
         .onChange(of: chat?.activeAt) { _, at in
             if let at { model.seen.markSeen(slot, at: at) }
         }
@@ -308,6 +313,14 @@ struct ChatScreen: View {
         return try await model.sync.diff(slot, path: path)
     }
 
+    /// Whether this Mac takes photos with a message.
+    private var canPhoto: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.has("images")
+    }
+
     /// Whether this Mac runs commands typed after "!".
     private var canRun: Bool {
         #if DEBUG
@@ -322,10 +335,12 @@ struct ChatScreen: View {
             return
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let images = photos
+        guard !text.isEmpty || !images.isEmpty else { return }
         draft = ""
+        photos = []
         withAnimation(.smooth) { position.scrollTo(edge: .bottom) }
-        Task { await model.sync.send(slot, text) }
+        Task { await model.sync.send(slot, text, images: images) }
     }
 
     /// A command typed in the terminal: refused if it holds a character that can't be seen (it can't be read back to be

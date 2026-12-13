@@ -5,6 +5,7 @@
     import LanternStore
     import LanternSync
     import LanternView
+    import UIKit
 
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
@@ -16,6 +17,8 @@
             if requested == .starting { return startTag("s1") }
             // `-at asleep`: the chat the Mac let go to sleep, with its wake button.
             if requested == .chat, at == "asleep" { return "f" }
+            // `-at photos`: a quiet chat with two photos attached in its box.
+            if requested == .chat, at == "photos" { return "a" }
             return [.chat, .diff, .settings, .approval, .changes, .files, .terminal, .artifacts].contains(requested) ? "b" : nil
         }
 
@@ -23,6 +26,18 @@
         static var at: String? {
             let args = ProcessInfo.processInfo.arguments
             return args.firstIndex(of: "-at").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+        }
+
+        /// A made-up photo, drawn and made small the way a picked one is.
+        static func samplePhoto(_ color: UIColor) -> PickedImage? {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 900)).image { ctx in
+                color.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 900))
+                UIColor.white.withAlphaComponent(0.5).setFill()
+                ctx.fill(CGRect(x: 60, y: 120, width: 480, height: 80))
+                ctx.fill(CGRect(x: 60, y: 240, width: 300, height: 40))
+            }
+            return preparePhoto(image)
         }
 
         /// The projects the made-up Mac lets a chat start in.
@@ -193,6 +208,11 @@
             case .home, .review, .newchat, .teamclose, .live:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
+            case .chat where Fixture.at == "photos":
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                m.drafts.save("a", "What's wrong with this screen?")
+                m.drafts.setPhotos("a", [Self.samplePhoto(.systemOrange), Self.samplePhoto(.systemTeal)].compactMap { $0 })
             case .byproject:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)

@@ -79,7 +79,11 @@ struct ChatsView: View {
         .onChange(of: model.sync.state.starts) { _, starts in
             let next = openAfterStarts(open, starts)
             guard next != open else { return }
-            if let id = startIdOf(open), let slot = next, let typed = model.drafts.removeValue(forKey: id) { model.drafts[slot] = typed }
+            if let id = startIdOf(open), let slot = next {
+                let typed = model.drafts.load(id)
+                if !typed.isEmpty { model.drafts.save(slot, typed) }
+                model.drafts.save(id, "")
+            }
             open = next
         }
     }

@@ -1,4 +1,6 @@
+import LanternStore
 import LanternView
+import PhotosUI
 import SwiftUI
 
 /// The message box at the foot of a chat: the words, and Send (saffron, once there is something to send) or Stop while Claude
@@ -10,13 +12,24 @@ struct Composer: View {
     var placeholder: String?
     /// Whether a "!" first makes it a terminal (not before the chat is there).
     var canRun = true
+    /// The photos attached; nil: this box takes none (a Mac that can't, or before the chat is there).
+    var photos: Binding<[PickedImage]>?
     let send: () -> Void
     let stop: () -> Void
     @Environment(\.theme) private var theme
     @FocusState private var focused: Bool
+    @State private var library = false
+    @State private var camera = false
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var preparing = false
+    @State private var photoProblem: String?
 
     private var terminal: Bool { isTerminal(text, canRun: canRun) }
-    private var ready: Bool { !(terminal ? commandOf(text) : text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var attached: [PickedImage] { photos?.wrappedValue ?? [] }
+    private var ready: Bool {
+        guard !preparing else { return false }
+        return !(terminal ? commandOf(text) : text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && !attached.isEmpty)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,6 +42,17 @@ struct Composer: View {
                     .padding(.top, 10)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
+            if !attached.isEmpty || preparing {
+                thumbnails
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            if let photoProblem {
+                Text(photoProblem)
+                    .font(.lantern(.caption))
+                    .foregroundStyle(theme.del)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
             field
         }
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -36,19 +60,117 @@ struct Composer: View {
         .animation(.snappy(duration: 0.22), value: ready)
         .animation(.snappy(duration: 0.22), value: working)
         .animation(.smooth(duration: 0.25), value: terminal)
+        .animation(.smooth(duration: 0.25), value: attached.map(\.id))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
+        .photosPicker(isPresented: $library, selection: $picked, maxSelectionCount: photoRoom(attached: attached.count), selectionBehavior: .ordered, matching: .images)
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            Task { await take(items) }
+        }
+        .fullScreenCover(isPresented: $camera) {
+            CameraPicker { image in
+                camera = false
+                if let image { Task { await add([image]) } }
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    /// The photos attached, each with a way to take it off.
+    private var thumbnails: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(attached, id: \.id) { photo in
+                    ZStack(alignment: .topTrailing) {
+                        AsyncImage(url: URL(string: photo.uri)) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            theme.raised
+                        }
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        Button {
+                            photos?.wrappedValue.removeAll { $0.id == photo.id }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(.black.opacity(0.6), in: Circle())
+                        }
+                        .padding(4)
+                        .accessibilityLabel("Remove photo")
+                    }
+                }
+                if preparing {
+                    ProgressView()
+                        .frame(width: 64, height: 64)
+                        .background(theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+        }
+        .accessibilityLabel(photosLabel(attached.count))
+    }
+
+    /// The "+": photos from the library, or one taken now.
+    private var plus: some View {
+        Menu {
+            Button("Photo Library", systemImage: "photo.on.rectangle") { library = true }
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button("Take Photo", systemImage: "camera") { camera = true }
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(theme.ink)
+                .frame(width: 34, height: 34)
+                .background(theme.raised, in: Circle())
+        }
+        .disabled(photoRoom(attached: attached.count) == 0 || preparing)
+        .accessibilityLabel("Add photos")
+    }
+
+    private func take(_ items: [PhotosPickerItem]) async {
+        var images: [UIImage] = []
+        preparing = true
+        for item in items {
+            if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) { images.append(image) }
+        }
+        await add(images, failed: images.count < items.count)
+    }
+
+    private func add(_ images: [UIImage], failed: Bool = false) async {
+        preparing = true
+        photoProblem = nil
+        var ready: [PickedImage] = []
+        var lost = failed
+        for image in images {
+            if let made = await Task.detached(priority: .userInitiated, operation: { preparePhoto(image) }).value { ready.append(made) } else { lost = true }
+        }
+        preparing = false
+        photos?.wrappedValue = Array((attached + ready).prefix(maxImages))
+        if lost { photoProblem = "A picture couldn't be used. Try another." }
     }
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            if photos != nil, !terminal {
+                plus
+                    .padding(.leading, 6)
+                    .padding(.bottom, 5)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
             TextField(placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude"), text: $text, axis: .vertical)
                 .font(terminal ? .lantern(.mono) : .lantern(.body))
                 .textInputAutocapitalization(terminal ? .never : .sentences)
                 .autocorrectionDisabled(terminal)
                 .lineLimit(1 ... 8)
                 .focused($focused)
-                .padding(.leading, 16)
+                .padding(.leading, photos != nil && !terminal ? 2 : 16)
                 .padding(.vertical, 11)
                 .submitLabel(.return)
             Group {
@@ -82,5 +204,32 @@ struct Composer: View {
             .padding(.bottom, 5)
             .sensoryFeedback(.impact(weight: .light), trigger: ready)
         }
+    }
+}
+
+/// The camera, for one photo taken now (SwiftUI has no camera view of its own).
+struct CameraPicker: UIViewControllerRepresentable {
+    let done: (UIImage?) -> Void
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_: UIImagePickerController, context _: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let done: (UIImage?) -> Void
+        init(done: @escaping (UIImage?) -> Void) { self.done = done }
+
+        func imagePickerController(_: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            done(info[.originalImage] as? UIImage)
+        }
+
+        func imagePickerControllerDidCancel(_: UIImagePickerController) { done(nil) }
     }
 }
