@@ -97,7 +97,7 @@ pub fn checked_custom(roles: Vec<RoleDef>) -> Result<Vec<RoleDef>, String> {
     Ok(roles)
 }
 
-/// What the Lead's spawn_agent says of the built-in roles.
+/// What the Lead's start_thread says of the built-in roles.
 pub fn builtin_summary() -> String {
     builtin()
         .iter()

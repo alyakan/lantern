@@ -63,20 +63,19 @@ pub fn instructions(offer: Offer) -> String {
     }
     if offer.orchestrator {
         text.push_str(
-            "\nYour Workflow is Team and you are its Lead (the user's Permissions, Ask or Auto, cap every agent's too), and these tools run its agents:
-- spawn_agent: start an agent with a chat of its own. It runs on its own and returns at once.
-- list_agents, read_agent: see every agent's status and latest message, or read one's conversation.
-- message_agent, stop_agent: instruct an agent, or stop it (its worktree and branch are kept).
-- propose_merge: ask the user to merge an agent's branch; only they can approve it.
-Your built-in Agent tool follows the team's Subagents setting: on the canvas (the default) it is refused and you use spawn_agent instead; inline it runs inside this chat.
-None of them waits: when an agent finishes a turn, stops, or waits on the user, a \"[Lantern: \" note reaches you.",
+            "\nThis chat can start threads: chats of their own that work on parts of the job in parallel (the user's Permissions, Ask or Auto, cap every thread's too). These tools run them:
+- start_thread: start a thread. It runs on its own and returns at once. Only when the work splits into independent parts, or the user asks.
+- list_threads, read_thread: see every thread's status and latest message, or read one's conversation.
+- message_thread, stop_thread: instruct a thread, or stop it (its worktree and branch are kept).
+- propose_merge: ask the user to merge a thread's branch; only they can approve it.
+None of them waits: when a thread finishes a turn, stops, or waits on the user, a \"[Lantern: \" note reaches you.",
         );
     }
     text
 }
 
 fn id_schema() -> Value {
-    json!({"type": "string", "description": "The agent's id, as spawn_agent or list_agents gave it (w1, w2…)."})
+    json!({"type": "string", "description": "The thread's id, as start_thread or list_threads gave it (w1, w2…)."})
 }
 
 /// The git tool a read-only agent has in place of a shell.
@@ -175,30 +174,30 @@ fn base_tools(steps: bool) -> Vec<Value> {
     tools
 }
 
-/// The Team tools, which only a lead has.
+/// The thread tools, which every chat that can start threads has (never a thread itself).
 fn orchestra_tools() -> Vec<Value> {
     vec![
         json!({
-            "name": "spawn_agent",
-            "description": "Start an agent with a chat of its own. Returns at once with its id; it runs on its own and you get a note when it finishes a turn. Its brief is its whole task: write it for someone who has not seen this chat. Agents have no advisor, plugins or subagents, so give each one job.",
+            "name": "start_thread",
+            "description": "Start a thread: a chat of its own that works on one part of the job, in parallel with you. Only when the work splits into independent parts that each take real effort, or the user asks for threads: do small or quick work yourself. Returns at once with its id; it runs on its own and you get a note when it finishes a turn. Its brief is its whole task: write it for someone who has not seen this chat. Threads have no advisor, plugins or subagents, so give each one job.",
             "inputSchema": {"type": "object", "properties": {
-                "name": {"type": "string", "maxLength": 60, "description": "A short name for the agent (a few words), shown on the canvas and used for its branch."},
+                "name": {"type": "string", "maxLength": 60, "description": "A short name for the thread (a few words), shown in the chat's Threads list and used for its branch."},
                 "brief": {"type": "string", "maxLength": 50_000, "description": "The task: goal, files or areas involved, constraints, how to verify, what done looks like."},
                 "isolation": {"type": "string", "enum": ["worktree", "shared"], "default": "worktree", "description": "worktree (default): its own git worktree and branch. shared: your folder, for read-only work (research or review). It can read files, search and list them (Read, Grep, Glob) and run read-only git (log, diff, show, blame…) with a git tool of its own, but has no shell and no edits: it cannot run tests, builds or other commands, so name the branch or the files in its brief."},
-                "role": {"type": "string", "maxLength": 40, "description": format!("A ready-made role for the agent: its instructions, model, place and access come with it, so `brief` only says what to work on (the branch to review, the feature to build). Built-in roles: {}. A role of the project's own may be named in your instructions. Name and brief are still yours; `isolation` and `model` override the role's. An unknown role is refused with the list of roles.", crate::roles::builtin_summary())},
+                "role": {"type": "string", "maxLength": 40, "description": format!("A ready-made role for the thread: its instructions, model, place and access come with it, so `brief` only says what to work on (the branch to review, the feature to build). Built-in roles: {}. A role of the project's own may be named in your instructions. Name and brief are still yours; `isolation` and `model` override the role's. An unknown role is refused with the list of roles.", crate::roles::builtin_summary())},
                 "provider": {"type": "string", "description": "Which agent provider runs it, from the providers your instructions list; omit to use yours. Only a listed one is available."},
                 "model": {"type": "string", "maxLength": 64, "description": "A model for it, as the provider that runs it names models (for claude: sonnet, opus, haiku…); omit for claude's sonnet (another provider's default when it isn't claude). Use opus only for work that needs it: every agent spends the user's plan."},
                 "tools": {"type": "array", "maxItems": 40, "items": {"type": "string", "maxLength": 200}, "description": "Tools to give it beyond the core ones, by their exact names: MCP tools you have yourself (mcp__claude_ai_Figma__get_screenshot, mcp__claude_ai_Linear__get_issue…) and WebFetch or WebSearch. Only what its task needs: it can use no other tool of those servers, and each call is still judged by its mode, as yours are. Works for a read-only agent too. Agents on Claude only."}
             }, "required": ["name", "brief"], "additionalProperties": false}
         }),
         json!({
-            "name": "list_agents",
-            "description": "Every agent you started: id, name, status, branch, turns and its latest message.",
+            "name": "list_threads",
+            "description": "Every thread you started: id, name, status, branch, turns and its latest message.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         }),
         json!({
-            "name": "read_agent",
-            "description": "An agent's conversation, as plain entries numbered from 0 at its oldest. Without a cursor you get the newest page (the last `limit` entries); with one, the entries from that index on. The reply says which cursor reads the previous page and which the next. An agent's newest message comes whole (up to 8000 characters), older entries are cut at 1500 and a page at about 60000 characters; anything cut says so, and `entry` reads one entry in full (up to 20000 characters).",
+            "name": "read_thread",
+            "description": "A thread's conversation, as plain entries numbered from 0 at its oldest. Without a cursor you get the newest page (the last `limit` entries); with one, the entries from that index on. The reply says which cursor reads the previous page and which the next. A thread's newest message comes whole (up to 8000 characters), older entries are cut at 1500 and a page at about 60000 characters; anything cut says so, and `entry` reads one entry in full (up to 20000 characters).",
             "inputSchema": {"type": "object", "properties": {
                 "id": id_schema(),
                 "cursor": {"type": "integer", "minimum": 0, "description": "Index of the first entry to return, counted from the oldest entry (0)."},
@@ -207,21 +206,21 @@ fn orchestra_tools() -> Vec<Value> {
             }, "required": ["id"], "additionalProperties": false}
         }),
         json!({
-            "name": "message_agent",
-            "description": "Send an agent an instruction or an answer. It appears in the agent's chat as from the lead.",
+            "name": "message_thread",
+            "description": "Send a thread an instruction or an answer. It appears in the thread's chat as from the chat that started it.",
             "inputSchema": {"type": "object", "properties": {
                 "id": id_schema(),
                 "text": {"type": "string", "maxLength": 50_000, "description": "The message, written for the agent to act on without seeing this chat."}
             }, "required": ["id", "text"], "additionalProperties": false}
         }),
         json!({
-            "name": "stop_agent",
-            "description": "Stop an agent. Its worktree and branch are kept. Only the user can restart it.",
+            "name": "stop_thread",
+            "description": "Stop a thread. Its worktree and branch are kept. Only the user can restart it.",
             "inputSchema": {"type": "object", "properties": {"id": id_schema()}, "required": ["id"], "additionalProperties": false}
         }),
         json!({
             "name": "propose_merge",
-            "description": "Ask the user to merge an agent's branch into the main checkout. Only the user can approve it; you get a note with their answer. The agent must have finished its turn, or be stopped. Proposing again after it changed replaces the earlier proposal.",
+            "description": "Ask the user to merge a thread's branch into the main checkout. Only the user can approve it; you get a note with their answer. The thread must have finished its turn, or be stopped. Proposing again after it changed replaces the earlier proposal.",
             "inputSchema": {"type": "object", "properties": {"id": id_schema(), "summary": {"type": "string", "description": "What the branch does and what you checked, in plain language."}}, "required": ["id", "summary"], "additionalProperties": false}
         }),
     ]
@@ -254,11 +253,11 @@ const HINTS: &[(&str, &str, bool, bool, bool)] = &[
     ("web_ask", "Ask web Claude about the design", false, false, false),
     ("web_note", "Leave web Claude a note", false, false, false),
     ("checklist_set", "Set the chat's checklist", false, false, true),
-    ("spawn_agent", "Start an agent", false, false, false),
-    ("list_agents", "List agents", true, false, true),
-    ("read_agent", "Read an agent's conversation", true, false, true),
-    ("message_agent", "Message an agent", false, false, false),
-    ("stop_agent", "Stop an agent", false, true, true),
+    ("start_thread", "Start a thread", false, false, false),
+    ("list_threads", "List threads", true, false, true),
+    ("read_thread", "Read a thread's conversation", true, false, true),
+    ("message_thread", "Message a thread", false, false, false),
+    ("stop_thread", "Stop a thread", false, true, true),
     ("propose_merge", "Propose a merge", false, false, true),
     ("git", "Run read-only git", true, false, true),
 ];
@@ -341,14 +340,14 @@ mod tests {
             }
         }
         let get = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["annotations"].clone();
-        for n in ["steps_guide", "network_requests", "network_request", "network_watches", "storage_results", "list_agents", "read_agent"] {
+        for n in ["steps_guide", "network_requests", "network_request", "network_watches", "storage_results", "list_threads", "read_thread"] {
             assert_eq!(get(n)["readOnlyHint"], true, "{n}");
         }
         for n in ["review_target", "network_watch", "network_unwatch", "network_summarize", "storage_scan", "storage_suggest", "propose_merge", "enter_worktree"] {
             assert_eq!((get(n)["readOnlyHint"].clone(), get(n)["destructiveHint"].clone(), get(n)["idempotentHint"].clone()), (json!(false), json!(false), json!(true)), "{n}");
         }
-        assert_eq!((get("stop_agent")["destructiveHint"].clone(), get("stop_agent")["idempotentHint"].clone()), (json!(true), json!(true)));
-        for n in ["spawn_agent", "message_agent", "reproduce", "request_approval", "approve"] {
+        assert_eq!((get("stop_thread")["destructiveHint"].clone(), get("stop_thread")["idempotentHint"].clone()), (json!(true), json!(true)));
+        for n in ["start_thread", "message_thread", "reproduce", "request_approval", "approve"] {
             assert_eq!((get(n)["destructiveHint"].clone(), get(n)["idempotentHint"].clone()), (json!(false), json!(false)), "{n}");
         }
     }
@@ -358,8 +357,8 @@ mod tests {
         let list = |orchestrator, steps| tool_list(Offer { orchestrator, steps, git: false }, "2025-11-25");
         assert!(!names(&list(false, false)).contains(&"reproduce"));
         assert!(names(&list(false, true)).contains(&"reproduce"));
-        assert!(!names(&list(false, true)).contains(&"spawn_agent"));
-        assert!(names(&list(true, false)).contains(&"spawn_agent"));
+        assert!(!names(&list(false, true)).contains(&"start_thread"));
+        assert!(names(&list(true, false)).contains(&"start_thread"));
     }
 
     #[test]
@@ -395,7 +394,7 @@ mod tests {
                     assert!(text.contains(name), "{offer:?}: instructions don't mention {name}");
                 }
             }
-            for (name, listed) in [("reproduce", offer.steps), ("spawn_agent", offer.orchestrator), ("propose_merge", offer.orchestrator), ("git:", offer.git)] {
+            for (name, listed) in [("reproduce", offer.steps), ("start_thread", offer.orchestrator), ("propose_merge", offer.orchestrator), ("git:", offer.git)] {
                 assert_eq!(text.contains(name), listed, "{offer:?}: {name}");
             }
             assert!(text.contains("[Lantern: "));

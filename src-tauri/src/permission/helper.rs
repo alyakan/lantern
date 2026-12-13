@@ -29,7 +29,7 @@ pub const LANTERN_TOOLS: &[&str] = &["steps_guide", "review_target", CHECKLIST_T
 
 /// The tools only a Team's lead has (see orchestra.rs). Each returns at once: this helper answers one message at a
 /// time, so a call that waited would hold up the permission prompts behind it.
-pub const ORCHESTRA_TOOLS: &[&str] = &["spawn_agent", "list_agents", "read_agent", "message_agent", "stop_agent", "propose_merge"];
+pub const ORCHESTRA_TOOLS: &[&str] = &["start_thread", "list_threads", "read_thread", "message_thread", "stop_thread", "propose_merge"];
 
 /// The git tool of a read-only agent (see read_git.rs), the only one that has it.
 pub const READ_ONLY_GIT_TOOL: &str = "git";
@@ -575,9 +575,9 @@ mod tests {
     fn initialize_carries_instructions_for_this_chats_tools() {
         let init = |offer| handle_message_as(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}), &allow_all, offer).unwrap()["result"]["instructions"].as_str().unwrap().to_string();
         let plain = init(Offer::default());
-        assert!(plain.contains("[Lantern: ") && plain.contains("network_summarize") && !plain.contains("reproduce") && !plain.contains("spawn_agent"));
-        assert!(init(STEPS).contains("reproduce") && !init(STEPS).contains("spawn_agent"));
-        assert!(init(LEAD).contains("spawn_agent") && !init(LEAD).contains("reproduce"));
+        assert!(plain.contains("[Lantern: ") && plain.contains("network_summarize") && !plain.contains("reproduce") && !plain.contains("start_thread"));
+        assert!(init(STEPS).contains("reproduce") && !init(STEPS).contains("start_thread"));
+        assert!(init(LEAD).contains("start_thread") && !init(LEAD).contains("reproduce"));
     }
 
     #[test]
@@ -938,7 +938,7 @@ mod tests {
         assert_eq!(r["result"]["isError"], true);
         let text = r["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.starts_with("Lantern has no tool \"frobnicate\". Its tools here are: steps_guide, review_target, request_approval, network_requests"), "{text}");
-        assert!(!text.contains("approve") && !text.contains("spawn_agent") && text.ends_with("todo_done, enter_worktree, web_ask, web_note, checklist_set."), "{text}");
+        assert!(!text.contains("approve") && !text.contains("start_thread") && text.ends_with("todo_done, enter_worktree, web_ask, web_note, checklist_set."), "{text}");
         let tools = handle_message(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), &allow_all).unwrap();
         let approve = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "approve").unwrap().clone();
         assert_eq!(approve["description"], "Internal: Claude Code's permission prompt. Lantern calls it for the CLI; never call it yourself.");
@@ -1041,7 +1041,7 @@ mod tests {
     fn spawn_agent_takes_an_optional_provider_and_leaves_the_choice_of_one_to_the_app() {
         let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
         let tools = handle_message_as(&list, &allow_all, LEAD).unwrap();
-        let spawn = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "spawn_agent").unwrap().clone();
+        let spawn = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "start_thread").unwrap().clone();
         assert_eq!(spawn["inputSchema"]["required"], json!(["name", "brief"]));
         // No list of names in the schema: which providers exist is up to the app, which answers a wrong one with the right ones.
         assert_eq!(spawn["inputSchema"]["properties"]["provider"]["type"], "string");
@@ -1053,7 +1053,7 @@ mod tests {
     fn spawn_agent_takes_an_optional_role_and_lists_the_built_in_ones() {
         let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
         let tools = handle_message_as(&list, &allow_all, LEAD).unwrap();
-        let spawn = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "spawn_agent").unwrap().clone();
+        let spawn = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "start_thread").unwrap().clone();
         assert_eq!(spawn["inputSchema"]["required"], json!(["name", "brief"]));
         let role = &spawn["inputSchema"]["properties"]["role"];
         assert_eq!(role["type"], "string");
@@ -1111,7 +1111,7 @@ mod tests {
     #[test]
     fn an_orchestra_call_goes_to_the_app_flagged_and_its_result_comes_back_as_the_tool_result() {
         let seen = std::cell::RefCell::new(None);
-        let msg = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "spawn_agent", "arguments": {"name": "login", "brief": "Build it"}}});
+        let msg = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "start_thread", "arguments": {"name": "login", "brief": "Build it"}}});
         let r = handle_message_as(&msg, &|req| {
             *seen.borrow_mut() = Some(req);
             BridgeResponse { allow: true, message: Some("Started w1.".into()), updated_input: None, failed: false }
@@ -1121,7 +1121,7 @@ mod tests {
         assert_eq!(r["result"]["isError"], false);
         let req = seen.borrow().clone().unwrap();
         assert!(req.orchestra);
-        assert_eq!((req.tool_name.as_str(), req.input["brief"].as_str()), ("spawn_agent", Some("Build it")));
+        assert_eq!((req.tool_name.as_str(), req.input["brief"].as_str()), ("start_thread", Some("Build it")));
         // A failure reaches the model as a tool error with the reason.
         let r = handle_message_as(&msg, &|_| BridgeResponse { allow: false, message: Some("At most 6 workers.".into()), updated_input: None, failed: false }, LEAD).unwrap();
         assert_eq!((r["result"]["isError"].clone(), r["result"]["content"][0]["text"].clone()), (json!(true), json!("At most 6 workers.")));
@@ -1130,7 +1130,7 @@ mod tests {
     #[test]
     fn a_helper_that_is_not_the_main_agents_refuses_orchestra_calls_instead_of_treating_them_as_permission_prompts() {
         let called = std::cell::Cell::new(false);
-        let msg = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "spawn_agent", "arguments": {"name": "x", "brief": "y"}}});
+        let msg = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "start_thread", "arguments": {"name": "x", "brief": "y"}}});
         let r = handle_message_as(&msg, &|_| {
             called.set(true);
             BridgeResponse { allow: true, message: None, updated_input: None, failed: false }
@@ -1138,14 +1138,14 @@ mod tests {
         .unwrap();
         assert!(!called.get());
         assert_eq!(r["result"]["isError"], true);
-        assert_eq!(r["result"]["content"][0]["text"], "spawn_agent is only available to a Team's lead.");
+        assert_eq!(r["result"]["content"][0]["text"], "start_thread is only available to a Team's lead.");
     }
 
     #[test]
     fn a_permission_prompt_cannot_pose_as_an_orchestra_call() {
         // `approve` always builds its request from the arguments with `orchestra` false, whatever they claim.
         let seen = std::cell::RefCell::new(None);
-        let msg = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "approve", "arguments": {"tool_name": "spawn_agent", "input": {}, "orchestra": true}}});
+        let msg = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "approve", "arguments": {"tool_name": "start_thread", "input": {}, "orchestra": true}}});
         handle_message_as(&msg, &|req| {
             *seen.borrow_mut() = Some(req);
             BridgeResponse { allow: true, message: None, updated_input: None, failed: false }

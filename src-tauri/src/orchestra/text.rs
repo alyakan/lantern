@@ -18,9 +18,9 @@ pub(super) fn clip_flagged(s: &str, max: usize) -> (String, bool) {
     }
 }
 
-/// What a note and `list_agents` add after a closing message that was cut: fixed words, none of the agent's.
+/// What a note and `list_threads` add after a closing message that was cut: fixed words, none of the agent's.
 pub(super) fn clipped_hint(id: &str) -> String {
-    format!(" (clipped: read_agent with id=\"{id}\" shows the whole message)")
+    format!(" (clipped: read_thread with id=\"{id}\" shows the whole message)")
 }
 
 /// Brackets, braces, angle brackets and quote marks of every script, which could stand in for the ones a note is made of.
@@ -67,7 +67,7 @@ pub(super) fn untrusted_flagged(s: &str, max: usize) -> (String, bool) {
     clip_flagged(&lantern.replace_all(&cleaned, "Lantern -"), max)
 }
 
-/// What `read_agent` returns keeps a worker's words as they were (code has brackets and line breaks in it), but not a line
+/// What `read_thread` returns keeps a worker's words as they were (code has brackets and line breaks in it), but not a line
 /// that opens like one of Lantern's own notes, which would pass for one in what the main agent reads.
 pub(super) fn defang(s: &str) -> String {
     static NOTE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
@@ -77,7 +77,7 @@ pub(super) fn defang(s: &str) -> String {
     note.replace_all(&visible, "(Lantern -").into_owned()
 }
 
-/// One entry as `read_agent` shows it: what was said cut to `max` characters, and when it was cut, a fixed line (numbers
+/// One entry as `read_thread` shows it: what was said cut to `max` characters, and when it was cut, a fixed line (numbers
 /// only, never the agent's words) saying so and how to read the rest: `index` is the entry to ask for, None when there is
 /// no more to ask for.
 pub(super) fn show_entry(entry: &str, max: usize, index: Option<usize>) -> String {
@@ -89,7 +89,7 @@ pub(super) fn show_entry(entry: &str, max: usize, index: Option<usize>) -> Strin
     let prefix = if head.is_empty() { String::new() } else { format!("{head}: ") };
     let kept: String = body.chars().take(max).collect();
     let how = match index {
-        Some(i) => format!("read_agent with entry={i}"),
+        Some(i) => format!("read_thread with entry={i}"),
         None => "ask the agent to put the rest in a file or send it in pieces".to_string(),
     };
     format!("{prefix}{}… (clipped, {} more characters: {how})", kept.trim_end(), n - max)
@@ -113,8 +113,8 @@ pub(super) fn permission_summary(tool: &str, input: &Value) -> String {
     }
 }
 
-/// A worker's entries for `read_agent`: what was said and done on its own thread, one line or paragraph each. What was
-/// said is whole; `read_agent` clips it to what it shows.
+/// A worker's entries for `read_thread`: what was said and done on its own thread, one line or paragraph each. What was
+/// said is whole; `read_thread` clips it to what it shows.
 pub fn condense(events: &[UiEvent]) -> Vec<String> {
     let mut out = Vec::new();
     for ev in events {

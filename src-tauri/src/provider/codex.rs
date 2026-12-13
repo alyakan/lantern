@@ -15,7 +15,7 @@ pub const MIN_VERSION: (u64, u64, u64) = (0, 150, 0);
 
 /// What Codex's `model/list` offered on 2026-10-14, headline models only, the default first. The live list (asked of the
 /// session's own app-server) is what pickers show; this is for telling the main agent what to choose from, and Codex
-/// rotates its models faster than this file does, so a model left out of a spawn_agent call means the CLI's own default.
+/// rotates its models faster than this file does, so a model left out of a start_thread call means the CLI's own default.
 const MODELS: &[&str] = &["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"];
 
 impl Provider for CodexProvider {

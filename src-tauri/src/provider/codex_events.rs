@@ -555,7 +555,7 @@ impl CodexMapper {
 }
 
 /// A thread as `thread/read` returns it (its turns, each with its items) as the events it would have shown: for a worker's
-/// conversation read by its main agent (see orchestra's read_agent), not for the window. Tool steps are announced as they
+/// conversation read by its main agent (see orchestra's read_thread), not for the window. Tool steps are announced as they
 /// finish, and the files an edit touched are looked at only to show their hunks; none of it is recorded anywhere.
 pub fn thread_events(cwd: &Path, thread: &Value) -> Vec<UiEvent> {
     let mut mapper = CodexMapper::new(cwd);

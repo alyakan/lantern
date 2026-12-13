@@ -39,7 +39,7 @@ pub const ACTIONS: &[(&str, &str, Option<&str>)] = &[
     ("work-review-pr", "Review a PR…", None),
     ("work-debug", "Debug", None),
     ("work-design", "Design", None),
-    ("work-team", "Start a Team", Some("Shift+CmdOrCtrl+N")),
+    ("new-thread", "New Thread", Some("Shift+CmdOrCtrl+N")),
     ("keyboard-shortcuts", "Keyboard Shortcuts   ⌘/", None),
     ("report-bug", "Report a Bug…", None),
 ];
@@ -171,7 +171,7 @@ fn build(app: &AppHandle, recent: &[String]) -> tauri::Result<Menu<Wry>> {
         app,
         "Work",
         true,
-        &[&action("work-build")?, &action("work-review-pr")?, &action("work-debug")?, &action("work-design")?, &separator()?, &action("work-team")?],
+        &[&action("work-build")?, &action("work-review-pr")?, &action("work-debug")?, &action("work-design")?, &separator()?, &action("new-thread")?],
     )?;
     let window = Submenu::with_id_and_items(
         app,

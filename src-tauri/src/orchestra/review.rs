@@ -30,7 +30,7 @@ pub struct ReviewSetting {
     pub checks: Vec<String>,
 }
 
-/// What `spawn_inner` is told when Lantern starts a check, on top of what a Lead's `spawn_agent` says.
+/// What `spawn_inner` is told when Lantern starts a check, on top of what a Lead's `start_thread` says.
 #[derive(Default)]
 pub struct Extra {
     /// Start it in a copy of this commit, with no branch, instead of on a branch of its own.
@@ -264,7 +264,7 @@ pub fn report_message(builder_name: &str, builder: &str, branch: &str, commit: &
             Err(why) => out.push_str(&format!("\n{who} did not finish: {}\n", untrusted(why, 120))),
         }
     }
-    out.push_str("\nYou decide what happens next: pass what matters on to the builder with message_agent, or propose the merge once you are satisfied.]");
+    out.push_str("\nYou decide what happens next: pass what matters on to the builder with message_thread, or propose the merge once you are satisfied.]");
     out
 }
 

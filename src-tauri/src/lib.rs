@@ -1557,7 +1557,7 @@ impl orchestra::Host for AppHost {
             let mut session = s.session.lock().await;
             match session.as_mut() {
                 Some(x) if x.is_running() => x.transcript().await,
-                _ => Err(format!("This {} worker isn't running, and its conversation is read from the running agent: start it again (message_agent or the user) to read it.", provider.display_name())),
+                _ => Err(format!("This {} worker isn't running, and its conversation is read from the running agent: start it again (message_thread or the user) to read it.", provider.display_name())),
             }
         }))
     }
@@ -2118,7 +2118,7 @@ struct WorkerSettings {
     name: String,
     /// The main agent's slot, which has to be open already.
     parent: String,
-    /// The branch Lantern made for it, as the canvas saved it (None: a shared folder, or a save from before it was kept).
+    /// The branch Lantern made for it, as the app saved it (None: a shared folder, or a save from before it was kept).
     /// Its worktree's HEAD is the worker's to switch, so this is what says which branch is the worker's.
     #[serde(default)]
     branch: Option<String>,
@@ -2131,7 +2131,7 @@ struct WorkerSettings {
     /// The role it was started in, which decides whether a finished turn of its starts a review (see orchestra/review.rs).
     #[serde(default)]
     role: Option<roles::RoleTag>,
-    /// The tools its Lead gave it (see args::AgentTools), as the canvas saved them from its agent_spawned event.
+    /// The tools its Lead gave it (see args::AgentTools), as the app saved them from its agent_spawned event.
     #[serde(default)]
     tools: args::AgentTools,
 }
@@ -2847,7 +2847,7 @@ fn lead_provider(provider: ProviderId) -> Result<(), String> {
     if capabilities_of(provider).can_lead_team {
         Ok(())
     } else {
-        Err("A team's Lead runs on Claude Code: this chat's agent can't lead a team yet.".into())
+        Err("Threads start from a chat on Claude Code: this chat's agent can't start threads yet.".into())
     }
 }
 
@@ -2855,15 +2855,15 @@ fn role_after(role: &Role, team: Option<bool>, agents: usize) -> Result<Role, St
     match (role, team) {
         (Role::Worker { .. }, _) | (_, None) => Ok(role.clone()),
         (_, Some(true)) => Ok(Role::Main),
-        (Role::Main, Some(false)) if agents > 0 => Err("This team still has agents. Close them first, then switch its Workflow.".into()),
+        (Role::Main, Some(false)) if agents > 0 => Err("This chat still has threads. Close them first, then switch its Workflow.".into()),
         (_, Some(false)) => Ok(Role::Normal),
     }
 }
 
 /// Restarts a chat's claude on the same session (`--resume`), e.g. with new Permissions, Workflow or effort. `mode` and
-/// `auto_approve` are the launch flags those make (Auto is `Auto`, or `Steps` with `auto_approve`); `team` is Workflow Team:
-/// true makes the chat the Lead of a team (its claude restarts with the Lead's tools and instructions, on the same
-/// conversation), false makes a Lead an ordinary chat again, and None leaves its role alone.
+/// `auto_approve` are the launch flags those make (Auto is `Auto`, or `Steps` with `auto_approve`); `team` is whether it can
+/// start threads: true gives it the thread tools and instructions (its claude restarts with them, on the same conversation),
+/// false takes them away (Step by step, which can't have threads), and None leaves its role alone.
 #[tauri::command]
 async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: String, mode: Mode, effort: Option<String>, auto_approve: Option<bool>, team: Option<bool>) -> Result<(), String> {
     let s = state.slots.get(&slot)?;
@@ -3292,7 +3292,7 @@ async fn orchestra_setup_answer(state: State<'_, AppState>, worker: String, answ
     state.orchestra.setup_answer(&worker, &answer).await
 }
 
-/// Starts a worker the user asked for from the canvas (the main agent `main` is told). Returns the worker's id.
+/// Starts a thread the user asked for with New thread (the chat `main` that owns it is told). Returns the worker's id.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn orchestra_spawn(state: State<'_, AppState>, main: String, task: String, name: Option<String>, isolation: String, model: Option<String>, role: Option<roles::RoleTag>, provider: Option<String>) -> Result<String, String> {
@@ -4173,13 +4173,6 @@ fn list_permission_rules(state: State<'_, AppState>, slot: Option<String>) -> Ve
     chat.chain(folders).collect()
 }
 
-/// The team's Subagents setting: where the Lead's built-in helpers run from now on, on the canvas or inline. Only a
-/// Lead's calls are ever answered by it (ordinary chats run their subagents inline).
-#[tauri::command]
-fn set_subagents(state: State<'_, AppState>, slot: String, subagents: permission::bridge::Subagents) -> Result<(), String> {
-    state.slots.get(&slot)?.bridge.set_subagents(subagents);
-    Ok(())
-}
 
 /// The open pull requests of the folder's repository, for the start screen's "Review a PR" picker. An error is a message
 /// for the user: gh missing, not logged in, or not a GitHub repository.
@@ -5239,7 +5232,6 @@ pub fn run() {
             linear_work,
             pr_failure_log,
             gh_access,
-            set_subagents,
             list_permission_rules,
             add_permission_rule,
             remove_permission_rule,
@@ -5723,7 +5715,7 @@ mod tests {
         assert_eq!(role_after(&Role::Main, Some(true), 3), Ok(Role::Main));
         assert_eq!(role_after(&Role::Main, None, 3), Ok(Role::Main));
         assert_eq!(role_after(&Role::Main, Some(false), 0), Ok(Role::Normal));
-        assert!(role_after(&Role::Main, Some(false), 2).unwrap_err().contains("still has agents"));
+        assert!(role_after(&Role::Main, Some(false), 2).unwrap_err().contains("still has threads"));
         let worker = Role::Worker { name: "w".into(), read_only: false };
         for team in [Some(true), Some(false), None] {
             assert_eq!(role_after(&worker, team, 0), Ok(worker.clone()), "{team:?}");
@@ -5734,7 +5726,7 @@ mod tests {
     #[test]
     fn only_a_provider_with_lanterns_tools_can_lead_a_team() {
         assert!(lead_provider(ProviderId::Claude).is_ok());
-        assert!(lead_provider(ProviderId::Codex).unwrap_err().contains("Lead runs on Claude Code"));
+        assert!(lead_provider(ProviderId::Codex).unwrap_err().contains("chat on Claude Code"));
     }
 
     /// Permissions mean the same in every workflow: a team whose Lead is on Auto (in Chat or Step by step terms) lets its
@@ -5747,7 +5739,7 @@ mod tests {
         }
     }
 
-    /// A restored worker's settings carry the branch the canvas saved, and older saves (without one) still read.
+    /// A restored worker's settings carry the branch the app saved, and older saves (without one) still read.
     #[test]
     fn a_restored_workers_settings_carry_its_saved_branch() {
         let saved: Settings = serde_json::from_str(r#"{"mode":"auto","model":null,"effort":null,"worker":{"name":"w","parent":"s1","branch":"lantern/w"}}"#).unwrap();

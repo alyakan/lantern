@@ -24,21 +24,6 @@ pub type OrchestraHandler = Arc<dyn Fn(String, serde_json::Value) -> std::pin::P
 /// Serves the network_* tool calls of any chat: (the chat's folder key, tool, arguments) in, as OrchestraHandler answers.
 pub type NetworkHandler = Arc<dyn Fn(Option<String>, String, serde_json::Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = BridgeResponse> + Send>> + Send + Sync>;
 
-/// The team's Subagents setting: where the Lead's helpers (its built-in Agent tool) run. A team is on the canvas until the
-/// user says otherwise; a chat that isn't a team's Lead never has this asked of it (its subagents run inline).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Subagents {
-    /// As agents on the canvas, with a chat each.
-    #[default]
-    Canvas,
-    /// Inline, as Claude Code's own Agent tool runs them.
-    Inline,
-}
-
-/// What a Lead reads when its Agent call is turned down because the team's Subagents are on the canvas.
-pub const CANVAS_REFUSAL: &str = "Not run inline: the team's Subagents setting is the canvas: helpers are agents with a chat of their own. Start this one with spawn_agent instead, using the same task as its brief (isolation \"shared\" if it only reads), then carry on or end your turn; you'll get a note when it finishes a turn.";
-
 /// A prompt waiting for the user's answer, as any client may be shown it (a phone that connects after its card appeared).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Pending {
@@ -90,8 +75,6 @@ pub struct PermissionBridge {
     auth: CallerAuth,
     /// Answers the network_* tools (see network.rs); set on every chat.
     network: Mutex<Option<NetworkHandler>>,
-    /// The team's Subagents setting, for a chat that is its Lead (see `Subagents`).
-    subagents: Mutex<Subagents>,
     /// Set only while this chat's claude runs as a read-only agent: where its git tool runs (see read_git.rs). Every other
     /// chat's git calls are refused, whatever its helper offered.
     read_git: Mutex<Option<crate::read_git::Scope>>,
@@ -145,7 +128,6 @@ impl PermissionBridge {
             orchestra: Mutex::new(None),
             auth,
             network: Mutex::new(None),
-            subagents: Mutex::new(Subagents::default()),
             read_git: Mutex::new(None),
             judge: Mutex::new(None),
             user_messages: Mutex::new(std::collections::VecDeque::new()),
@@ -239,18 +221,6 @@ impl PermissionBridge {
                     BridgeResponse { allow: true, message: Some(says), updated_input: None, failed: false }
                 }
                 Err(e) => BridgeResponse { allow: false, message: Some(e), updated_input: None, failed: false },
-            };
-            if let Ok(json) = serde_json::to_string(&resp) {
-                let _ = write.write_all(format!("{json}\n").as_bytes()).await;
-            }
-            return;
-        }
-        // The Lead's helper run inline: answered by the team's Subagents setting, with no card. Only a Lead is ever asked
-        // (see build_args), and this bridge is the one that has an orchestra.
-        if crate::args::INLINE_AGENT_TOOLS.contains(&req.tool_name.as_str()) && self.orchestra.lock().unwrap().is_some() {
-            let resp = match self.subagents() {
-                Subagents::Canvas => BridgeResponse { allow: false, message: Some(CANVAS_REFUSAL.into()), updated_input: None, failed: false },
-                Subagents::Inline => BridgeResponse { allow: true, message: None, updated_input: None, failed: false },
             };
             if let Ok(json) = serde_json::to_string(&resp) {
                 let _ = write.write_all(format!("{json}\n").as_bytes()).await;
@@ -384,21 +354,11 @@ impl PermissionBridge {
         self.chat_rules.lock().unwrap().clone()
     }
 
-    /// A new conversation starts in this chat, so its "this chat" rules go with the old one. The team's Subagents setting
-    /// is the team's, not the conversation's: it stays.
+    /// A new conversation starts in this chat, so its "this chat" rules go with the old one.
     pub fn clear_chat_rules(&self) {
         self.chat_rules.lock().unwrap().clear();
         // A new conversation: what the user asked for in the old one is no reason to allow anything now.
         self.user_messages.lock().unwrap().clear();
-    }
-
-    /// Where the Lead's helpers run from now on.
-    pub fn set_subagents(&self, subagents: Subagents) {
-        *self.subagents.lock().unwrap() = subagents;
-    }
-
-    pub fn subagents(&self) -> Subagents {
-        *self.subagents.lock().unwrap()
     }
 
     /// Makes a rule, if it's one `rules::validate` accepts. A folder rule needs the chat to have a folder.
@@ -651,7 +611,7 @@ mod tests {
     }
 
     fn orchestra_call() -> BridgeRequest {
-        BridgeRequest { tool_name: "list_agents".into(), input: json!({}), tool_use_id: None, orchestra: true, network: false, review: false, git: false }
+        BridgeRequest { tool_name: "list_threads".into(), input: json!({}), tool_use_id: None, orchestra: true, network: false, review: false, git: false }
     }
 
     #[tokio::test]
@@ -872,7 +832,7 @@ mod tests {
         );
         let socket = bridge.socket_path.display().to_string();
         let reply = tokio::task::spawn_blocking(move || ask_bridge(Some(&socket), &orchestra_call())).await.unwrap();
-        assert_eq!(reply, BridgeResponse { allow: true, message: Some("list_agents {}".into()), updated_input: None, failed: false });
+        assert_eq!(reply, BridgeResponse { allow: true, message: Some("list_threads {}".into()), updated_input: None, failed: false });
         assert!(tokio::time::timeout(Duration::from_millis(200), rx.recv()).await.is_err(), "a card was shown");
     }
 
@@ -880,53 +840,6 @@ mod tests {
         let (bridge, rx, dir) = setup();
         bridge.set_orchestra(Arc::new(|_, _| Box::pin(async { BridgeResponse { allow: true, message: None, updated_input: None, failed: false } })));
         (bridge, rx, dir)
-    }
-
-    fn agent_input() -> Value {
-        json!({"description": "Find the callers", "prompt": "List every caller of fetchJson.", "subagent_type": "Explore"})
-    }
-
-    #[tokio::test]
-    async fn the_leads_inline_helper_is_refused_with_how_to_start_an_agent_and_no_card_by_default() {
-        let (bridge, mut rx, _dir) = main_agent_bridge();
-        assert_eq!(bridge.subagents(), Subagents::Canvas);
-        for tool in ["Agent", "Task"] {
-            let reply = ask_tool_in_background(&bridge, tool, agent_input()).await.unwrap();
-            assert_eq!(reply, BridgeResponse { allow: false, message: Some(CANVAS_REFUSAL.into()), updated_input: None, failed: false }, "{tool}");
-        }
-        assert!(CANVAS_REFUSAL.contains("spawn_agent") && CANVAS_REFUSAL.contains("same task as its brief"));
-        assert!(tokio::time::timeout(Duration::from_millis(200), rx.recv()).await.is_err(), "a card was shown");
-    }
-
-    #[tokio::test]
-    async fn with_subagents_inline_the_helper_runs_without_a_card_and_other_tools_still_ask() {
-        let (bridge, mut rx, _dir) = main_agent_bridge();
-        bridge.set_subagents(Subagents::Inline);
-        let reply = ask_tool_in_background(&bridge, "Agent", agent_input()).await.unwrap();
-        assert_eq!(reply, BridgeResponse { allow: true, message: None, updated_input: None, failed: false });
-        assert!(tokio::time::timeout(Duration::from_millis(200), rx.recv()).await.is_err(), "a card was shown");
-        // The setting is about helpers only.
-        let bash = ask_in_background(&bridge);
-        next_request_id(&mut rx).await;
-        bridge.cancel_all();
-        assert!(!bash.await.unwrap().allow);
-    }
-
-    #[tokio::test]
-    async fn the_setting_is_the_leads_alone_and_a_new_conversation_keeps_it() {
-        // A chat with no orchestra (an ordinary chat, whose subagents run inline as Claude Code runs them) is asked as usual.
-        let (bridge, mut rx, _dir) = setup();
-        bridge.set_subagents(Subagents::Canvas);
-        let helper = ask_tool_in_background(&bridge, "Agent", agent_input());
-        match next_event(&mut rx).await {
-            UiEvent::PermissionRequested { request_id, .. } => assert!(bridge.respond(&request_id, true, None, None)),
-            other => panic!("unexpected {other:?}"),
-        }
-        assert!(helper.await.unwrap().allow);
-        // Starting a new conversation clears the chat's rules, not the team's setting.
-        bridge.set_subagents(Subagents::Inline);
-        bridge.clear_chat_rules();
-        assert_eq!(bridge.subagents(), Subagents::Inline);
     }
 
     #[tokio::test]

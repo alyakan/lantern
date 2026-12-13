@@ -643,13 +643,13 @@ mod tests {
         for gone in ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK"] {
             assert_eq!(envs.get(gone), Some(&None), "{gone}");
         }
-        // A Lead's own settings are kept beside it, not replaced.
+        // A chat that can start threads has no settings of its own beyond the endpoint's: one --settings, the endpoint's.
         let mut lead = cfg.clone();
         lead.helper.role = crate::args::Role::Main;
         let args: Vec<String> = command(&lead).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args.iter().filter(|a| *a == "--settings").count(), 1);
         let settings: serde_json::Value = serde_json::from_str(&args[args.iter().position(|a| a == "--settings").unwrap() + 1]).unwrap();
-        assert!(settings["permissions"]["ask"].is_array() && settings["env"]["ANTHROPIC_MODEL"] == "qwen3-coder:30b");
+        assert!(settings.get("permissions").is_none() && settings["env"]["ANTHROPIC_MODEL"] == "qwen3-coder:30b");
     }
 
     /// Real `claude` against an Anthropic-compatible endpoint, started as a gateway chat is: it answers from that endpoint, on
