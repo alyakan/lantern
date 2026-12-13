@@ -75,7 +75,7 @@ import Testing
         #expect(l.rows.map(\.project) == ["p0", "p1", "p2"])
         #expect(l.more == 3)
         #expect(l.compact == "6")
-        #expect(summaryLook(summary([], CardCounts(needsYou: 2, working: 1, done: 0, failed: 0)), stale: false).compact == "2!")
+        #expect(summaryLook(summary([], CardCounts(needsYou: 2, working: 1, done: 0, failed: 0)), stale: false).compact == "2")
         #expect(summaryLook(summary([], CardCounts(needsYou: 0, working: 0, done: 1, failed: 0)), stale: false).compact == "✓")
     }
 }

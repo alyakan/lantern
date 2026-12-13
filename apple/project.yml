@@ -103,6 +103,8 @@ targets:
     dependencies:
       - package: LanternKit
         product: LanternLive
+      - package: LanternKit
+        product: LanternDesign
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.alyakan.lantern.Widgets

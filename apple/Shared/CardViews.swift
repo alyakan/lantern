@@ -1,22 +1,30 @@
+import LanternDesign
 import LanternLive
 import SwiftUI
 
-// The card's views: drawn by the widget extension, and by the app's screenshot fixture (`-fixture live`).
+// The card's views, in Saffron & Ink's dark palette (the card is always dark, on the lock screen as in the island): drawn
+// by the widget extension, and by the app's screenshot fixture (`-fixture live`). A small uppercase kicker in the state's
+// colour says what is going on, the chat's title is in ink, the rest is grey; colour means one thing each, as in the app.
+
+private let ink = Palette.dark
 
 func cardHueOf(_ p: CardProps, stale: Bool) -> CardHue {
     p.chats != nil ? summaryLook(p, stale: stale).hue : chatLook(p, stale: stale).hue
 }
 
-/// The card's colours: the states as the app shows them, grey once stale.
+/// The card's colours: saffron waits for you, cyan is Claude working, green is done, coral stopped, grey once stale.
 func cardColor(_ hue: CardHue) -> Color {
     switch hue {
-    case .working: Color(red: 0.23, green: 0.51, blue: 0.96)
-    case .needsYou: Color(red: 0.95, green: 0.72, blue: 0.02)
-    case .done: Color(red: 0.13, green: 0.77, blue: 0.37)
-    case .failed: Color(red: 0.94, green: 0.27, blue: 0.27)
-    case .stale: Color(red: 0.56, green: 0.56, blue: 0.58)
+    case .working: Color(ink.working)
+    case .needsYou: Color(ink.accent)
+    case .done: Color(ink.done)
+    case .failed: Color(ink.del)
+    case .stale: Color(ink.muted)
     }
 }
+
+/// The card's ground behind the lock screen's glass.
+let cardGround = Color(ink.surface).opacity(0.88)
 
 /// With the screen dimmed (always-on) colour gives way to white.
 struct CardHued: ViewModifier {
@@ -32,6 +40,7 @@ extension View {
     func hued(_ hue: CardHue) -> some View { modifier(CardHued(hue: hue)) }
 }
 
+/// The island's compact and minimal mark: the state's symbol.
 struct CardSymbol: View {
     let props: CardProps?
     let stale: Bool
@@ -45,23 +54,60 @@ struct CardSymbol: View {
     }
 }
 
-struct CardHeadline: View {
-    let props: CardProps?
-    let stale: Bool
+/// A state's dot; a working one has a soft ring round it, as the app's working dot does.
+struct CardDot: View {
+    let hue: CardHue
+    var size: CGFloat = 8
 
     var body: some View {
-        if let p = props {
-            if p.chats != nil {
-                let l = summaryLook(p, stale: stale)
-                Text(l.headline).font(.system(size: 15, weight: .semibold)).hued(l.hue)
-            } else {
-                let l = chatLook(p, stale: stale)
-                Text(l.words).font(.system(size: 15, weight: .semibold)).hued(l.hue)
+        ZStack {
+            if hue == .working { Circle().stroke(cardColor(hue).opacity(0.35), lineWidth: 2).frame(width: size + 6, height: size + 6) }
+            Circle().frame(width: size, height: size).hued(hue)
+        }
+        .frame(width: size + 6, height: size + 6)
+    }
+}
+
+/// What is going on, small and in capitals, in the state's colour.
+struct CardKicker: View {
+    let text: String
+    let hue: CardHue
+
+    var body: some View {
+        Text(text.uppercased()).font(.system(size: 12, weight: .bold)).tracking(0.6).lineLimit(1).hued(hue)
+    }
+}
+
+/// How long a chat has been at it, ticking.
+struct CardTimer: View {
+    let since: Int
+
+    var body: some View {
+        Text(Date(timeIntervalSince1970: Double(since) / 1000), style: .timer)
+            .font(.system(size: 13, weight: .medium).monospacedDigit())
+            .foregroundStyle(Color(ink.muted))
+            .multilineTextAlignment(.trailing)
+            .frame(maxWidth: 64, alignment: .trailing)
+    }
+}
+
+/// A chat's steps as segments, filled in its colour as they are done (a long plan is drawn in twelve).
+struct CardSteps: View {
+    let steps: StepsLook
+    let hue: CardHue
+
+    var body: some View {
+        let count = min(steps.total, 12)
+        let filled = steps.total <= 12 ? steps.done : Int((Double(steps.done) * 12 / Double(steps.total)).rounded())
+        HStack(spacing: 3) {
+            ForEach(0..<count, id: \.self) { i in
+                Capsule().frame(height: 4).foregroundStyle(i < filled ? AnyShapeStyle(cardColor(hue)) : AnyShapeStyle(Color.white.opacity(0.14)))
             }
         }
     }
 }
 
+/// The lock-screen card: a chat's, or every chat's.
 struct CardBanner: View {
     let props: CardProps?
     let stale: Bool
@@ -71,80 +117,82 @@ struct CardBanner: View {
             if let p = props {
                 if p.chats != nil {
                     let l = summaryLook(p, stale: stale)
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 10) {
-                            Image(systemName: l.symbol).font(.system(size: 22, weight: .semibold)).hued(l.hue)
-                            Text("Lantern").font(.system(size: 17, weight: .bold))
-                            Spacer()
-                            Text(l.headline).font(.system(size: 14, weight: .semibold)).hued(l.hue)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 7) {
+                            CardDot(hue: l.hue)
+                            CardKicker(text: l.headline, hue: l.hue)
+                            Spacer(minLength: 8)
+                            Text("Lantern").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(ink.muted))
                         }
                         CardRows(look: l)
                     }
                 } else {
                     let l = chatLook(p, stale: stale)
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 12) {
-                            Image(systemName: l.symbol).font(.system(size: 26, weight: .semibold)).hued(l.hue)
-                            CardHeading(props: p)
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(l.words).font(.system(size: 15, weight: .semibold)).hued(l.hue)
-                                if l.timer {
-                                    Text(Date(timeIntervalSince1970: Double(p.since) / 1000), style: .timer)
-                                        .font(.system(size: 13).monospacedDigit()).hued(l.hue)
-                                        .multilineTextAlignment(.trailing).fixedSize()
-                                }
-                            }
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 7) {
+                            CardDot(hue: l.hue)
+                            CardKicker(text: l.words, hue: l.hue)
+                            Spacer(minLength: 8)
+                            if l.timer { CardTimer(since: p.since) }
                         }
-                        CardChatBody(props: p, look: l, heading: false)
+                        CardChatBody(props: p, look: l)
                     }
                 }
             } else {
-                HStack {
-                    Image(systemName: "ellipsis.bubble.fill")
-                    Text("Lantern").font(.system(size: 17, weight: .bold))
+                HStack(spacing: 7) {
+                    CardDot(hue: .stale)
+                    CardKicker(text: "Lantern", hue: .stale)
                     Spacer()
                 }
             }
         }
-        .foregroundStyle(.white)
-        .padding(14)
+        .foregroundStyle(Color(ink.ink))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
     }
 }
 
-struct CardHeading: View {
-    let props: CardProps
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(props.project).font(.system(size: 17, weight: .bold)).lineLimit(1)
-            if let title = props.title, !title.isEmpty {
-                Text(title).font(.system(size: 13)).opacity(0.7).lineLimit(1).minimumScaleFactor(0.8)
-            }
-        }
-    }
-}
-
-/// A chat's steps and what it asks, under its heading.
+/// A chat's title, its project and what it asks, then its steps and the session's use.
 struct CardChatBody: View {
     let props: CardProps
     let look: ChatLook
-    var heading = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if heading { CardHeading(props: props) }
-            if let steps = look.steps {
-                ProgressView(value: Double(steps.done), total: Double(steps.total)).tint(cardColor(look.hue))
-                Text(steps.words).font(.system(size: 12).monospacedDigit()).opacity(0.7)
+        let title = props.title.flatMap { $0.isEmpty ? nil : $0 }
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title ?? props.project).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color(ink.ink)).lineLimit(1)
+                subline(title: title).font(.system(size: 14)).lineLimit(1)
             }
-            if !look.asks.isEmpty || look.plan != nil {
-                HStack(spacing: 8) {
-                    if !look.asks.isEmpty { Text(look.asks).font(.system(size: 13, weight: .semibold)).hued(look.hue) }
-                    Spacer()
-                    if let plan = look.plan { Text("Session \(plan.percent)%").font(.system(size: 12).monospacedDigit()).hued(plan.hue) }
+            if look.steps != nil || look.plan != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let steps = look.steps { CardSteps(steps: steps, hue: look.hue) }
+                    HStack {
+                        if let steps = look.steps { Text(steps.words) }
+                        Spacer(minLength: 8)
+                        if let plan = look.plan {
+                            Text("Session \(plan.percent)%").foregroundStyle(plan.hue == .stale ? Color(ink.muted) : cardColor(plan.hue))
+                        }
+                    }
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Color(ink.muted))
                 }
             }
+        }
+    }
+
+    /// The project (when the title took the first line), then what the chat asks, in saffron.
+    private func subline(title: String?) -> Text {
+        let project = title == nil ? nil : props.project
+        let asks = look.asks.isEmpty ? nil : look.asks
+        let projectText = Text(project ?? "").foregroundStyle(Color(ink.muted))
+        switch (project, asks) {
+        case let (.some, .some(a)):
+            return projectText + Text("  ·  ").foregroundStyle(Color(ink.faint)) + Text(a).fontWeight(.semibold).foregroundStyle(cardColor(look.hue))
+        case let (nil, .some(a)):
+            return Text(a).fontWeight(.semibold).foregroundStyle(cardColor(look.hue))
+        default:
+            return projectText
         }
     }
 }
@@ -154,23 +202,26 @@ struct CardRows: View {
     let look: SummaryLook
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 9) {
             ForEach(Array(look.rows.enumerated()), id: \.offset) { _, r in
                 let hue = rowHue(r.status, stale: look.stale)
                 HStack(spacing: 8) {
-                    Image(systemName: cardSymbol(r.status)).font(.system(size: 14)).hued(hue)
-                    Text(r.project).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                    if let title = r.title, !title.isEmpty { Text(title).font(.system(size: 13)).opacity(0.7).lineLimit(1) }
-                    Spacer()
+                    CardDot(hue: hue, size: 7)
+                    Text(r.project).font(.system(size: 13, weight: .medium)).foregroundStyle(Color(ink.muted)).lineLimit(1).fixedSize()
+                    if let title = r.title, !title.isEmpty {
+                        Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color(ink.ink)).lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
                     if r.status == .working, !look.stale, let since = r.since {
-                        Text(Date(timeIntervalSince1970: Double(since) / 1000), style: .timer)
-                            .font(.system(size: 13).monospacedDigit()).hued(hue).multilineTextAlignment(.trailing).fixedSize()
-                    } else {
-                        Text(cardWord(r.status)).font(.system(size: 13, weight: .semibold)).hued(hue)
+                        CardTimer(since: since)
+                    } else if r.status != .working {
+                        Text(cardWord(r.status)).font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize().hued(hue)
                     }
                 }
             }
-            if look.more > 0 { Text("and \(look.more) more").font(.system(size: 12)).opacity(0.6) }
+            if look.more > 0 {
+                Text("and \(look.more) more").font(.system(size: 12, weight: .medium)).foregroundStyle(Color(ink.faint)).padding(.leading, 22)
+            }
         }
     }
 }

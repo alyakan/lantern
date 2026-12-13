@@ -1,13 +1,6 @@
 import SwiftUI
 import LanternDesign
 
-extension Color {
-    /// A Saffron & Ink token as a SwiftUI colour (sRGB, as styles.css writes them).
-    init(_ rgba: RGBA) {
-        self.init(.sRGB, red: rgba.r, green: rgba.g, blue: rgba.b, opacity: rgba.a)
-    }
-}
-
 /// The palette a view draws in: Saffron & Ink's light or dark, by the appearance the system (or Settings) gives the screen.
 struct Theme: Equatable {
     let palette: Palette

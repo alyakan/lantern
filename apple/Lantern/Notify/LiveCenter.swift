@@ -86,13 +86,37 @@ final class LiveCenter {
         var body: some View {
             ScrollView {
                 VStack(spacing: 14) {
-                    ForEach(Array([(SampleCards.summary, false), (SampleCards.chat, false), (SampleCards.working, false), (SampleCards.working, true)].enumerated()), id: \.offset) { _, c in
+                    ForEach(Array([(SampleCards.chat, false), (SampleCards.working, false), (SampleCards.working, true), (SampleCards.summary, false)].enumerated()), id: \.offset) { _, c in
                         CardBanner(props: c.0, stale: c.1)
-                            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                            .background(cardGround, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    }
+                    // The island, expanded and compact, as the phone draws it at the top.
+                    ForEach(Array([SampleCards.chat, SampleCards.summary].enumerated()), id: \.offset) { _, p in
+                        VStack(spacing: 0) {
+                            HStack(alignment: .top) {
+                                IslandLead(props: p, stale: false)
+                                Spacer()
+                                IslandTrail(props: p, stale: false)
+                            }
+                            IslandBody(props: p, stale: false).padding(.top, 6)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22).padding(.vertical, 18)
+                        .background(.black, in: RoundedRectangle(cornerRadius: 40, style: .continuous))
+                    }
+                    HStack(spacing: 24) {
+                        ForEach(Array([SampleCards.chat, SampleCards.working, SampleCards.summary].enumerated()), id: \.offset) { _, p in
+                            HStack(spacing: 34) {
+                                CardSymbol(props: p, stale: false, size: 14)
+                                IslandCompact(props: p, stale: false)
+                            }
+                            .padding(.horizontal, 12).frame(height: 36)
+                            .background(.black, in: Capsule())
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.top, 120)
+                .padding(.top, 70)
             }
             .background(LinearGradient(colors: [Color(red: 0.16, green: 0.2, blue: 0.32), Color(red: 0.42, green: 0.3, blue: 0.22)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         }

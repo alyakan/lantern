@@ -210,7 +210,7 @@ public func summaryLook(_ p: CardProps, stale isStale: Bool) -> SummaryLook {
         headline: stale ? "Not updating" : parts.isEmpty ? "Nothing running" : parts.joined(separator: " · "),
         symbol: stale ? "zzz" : cardSymbol(p.status), hue: stale ? .stale : hue(p.status),
         rows: rows, more: max(needs + working + done + failed - rows.count, 0),
-        compact: stale ? "…" : needs > 0 ? "\(needs)!" : working > 0 ? "\(working)" : "✓", stale: stale
+        compact: stale ? "…" : needs > 0 ? "\(needs)" : working > 0 ? "\(working)" : "✓", stale: stale
     )
 }
 

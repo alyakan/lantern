@@ -11,38 +11,34 @@ struct LanternWidgets: WidgetBundle {
 }
 
 /// The card on the lock screen and in the Dynamic Island: a chat's state, or (a Mac that keeps one) every chat's. What it says
-/// is worked out in LanternLive (cardProps, chatLook, summaryLook); this only draws it.
+/// is worked out in LanternLive (cardProps, chatLook, summaryLook); this only draws it (Shared/CardViews.swift).
 struct LanternChatActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LiveActivityAttributes.self) { context in
             CardBanner(props: cardProps(context.state.props), stale: context.isStale)
-                .activityBackgroundTint(Color.black.opacity(0.55))
+                .activityBackgroundTint(cardGround)
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let props = cardProps(context.state.props)
             let stale = context.isStale
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    CardSymbol(props: props, stale: stale, size: 28).padding(.leading, 6)
+                    IslandLead(props: props, stale: stale).padding(.leading, 6).padding(.top, 2)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    CardHeadline(props: props, stale: stale).padding(.trailing, 6)
+                    IslandTrail(props: props, stale: stale).padding(.trailing, 6).padding(.top, 2)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if let props {
-                        if props.chats != nil { CardRows(look: summaryLook(props, stale: stale)) } else { CardChatBody(props: props, look: chatLook(props, stale: stale)) }
-                    }
+                    IslandBody(props: props, stale: stale).padding(.horizontal, 6).padding(.top, 6)
                 }
             } compactLeading: {
-                CardSymbol(props: props, stale: stale, size: 15)
+                CardSymbol(props: props, stale: stale, size: 14)
             } compactTrailing: {
-                Text(props.map { $0.chats != nil ? summaryLook($0, stale: stale).compact : chatLook($0, stale: stale).compact } ?? "")
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(cardColor(props.map { cardHueOf($0, stale: stale) } ?? .stale))
+                IslandCompact(props: props, stale: stale)
             } minimal: {
-                CardSymbol(props: props, stale: stale, size: 15)
+                CardSymbol(props: props, stale: stale, size: 14)
             }
+            .keylineTint(cardColor(props.map { cardHueOf($0, stale: stale) } ?? .stale))
         }
     }
 }
-

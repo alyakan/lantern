@@ -12,6 +12,8 @@ let package = Package(
         .library(name: "LanternKit", targets: ["LanternProtocol", "LanternDesign", "LanternNoise", "LanternLink", "LanternSync", "LanternStore", "LanternView", "LanternLive"]),
         /// The lock-screen card alone, for the widget extension (nothing else of the app's goes in it).
         .library(name: "LanternLive", targets: ["LanternLive"]),
+        /// Saffron & Ink's colours, for the widget extension's card.
+        .library(name: "LanternDesign", targets: ["LanternDesign"]),
     ],
     targets: [
         .target(name: "LanternProtocol"),
