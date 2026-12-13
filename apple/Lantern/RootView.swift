@@ -57,8 +57,9 @@ struct ChatsView: View {
     #endif
     #if DEBUG
         @State private var open: String? = Fixture.openSlot
+        // `-at inproject`: opened from lantern's inbox, as its project page passes it (by name).
         @State private var newChat: NewChatDraft? = Fixture.requested == .newchat
-            ? NewChatDraft(text: Fixture.at == "typed" ? "In fuelfox, make the weekly chart start on Monday" : "") : nil
+            ? NewChatDraft(text: Fixture.at == "typed" ? "In fuelfox, make the weekly chart start on Monday" : "", project: Fixture.at == "inproject" ? "lantern" : nil) : nil
     #else
         @State private var open: String?
         @State private var newChat: NewChatDraft?

@@ -30,6 +30,15 @@ struct GuessProjectTests {
     @Test func caseAndPunctuationDontMatter() {
         #expect(guessProject("In Rayak, the header.", projects, last: nil)?.project.id == "/a/rayak")
     }
+
+    @Test func theProjectItWasOpenedInByFolderOrName() {
+        #expect(givenProject("/a/rayak", projects)?.id == "/a/rayak")
+        // A project's page knows its name only.
+        #expect(givenProject("lantern-mobile", projects)?.id == "/a/lantern-mobile")
+        #expect(givenProject("gone", projects) == nil)
+        #expect(givenProject("", projects) == nil)
+        #expect(givenProject(nil, projects) == nil)
+    }
 }
 
 private let claude = RemoteProvider(auto: true, id: "claude", name: "Claude", presets: true)

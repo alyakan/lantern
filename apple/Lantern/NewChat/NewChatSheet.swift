@@ -311,7 +311,7 @@ struct NewChatSheet: View {
     private func finish(_ list: [RemoteProject]) {
         let sorted = list.map { ProjectChoice(id: $0.id, name: $0.name) }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         projects = sorted
-        if let given = draft.project, let p = sorted.first(where: { $0.id == given }) {
+        if let p = givenProject(draft.project, sorted) {
             project = p
             byHand = true
         } else {

@@ -37,6 +37,13 @@ public func guessProject(_ text: String, _ projects: [ProjectChoice], last: Stri
     return projects.first.map { ($0, false) }
 }
 
+/// The project New chat was opened in. A start's Edit gives its folder (the id); a project's page knows only its name, as the
+/// chats list carries it, so a name is matched too.
+public func givenProject(_ given: String?, _ projects: [ProjectChoice]) -> ProjectChoice? {
+    guard let given, !given.isEmpty else { return nil }
+    return projects.first { $0.id == given } ?? projects.first { $0.name == given }
+}
+
 /// What was picked in the sheet (nil: the project's own).
 public struct NewChatPicks: Equatable, Sendable {
     public var permissions: RemotePermissions = .ask
