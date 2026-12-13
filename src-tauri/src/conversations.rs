@@ -346,6 +346,7 @@ impl Store {
 /// Shared wire contract consumed by both clients. The provider's adapter supplies the operations;
 /// the clients do not classify providers by their names.
 #[derive(Clone, Serialize, Deserialize, ts_rs::TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct ConversationConfiguration {
     pub provider: String,

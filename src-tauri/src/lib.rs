@@ -62,6 +62,9 @@ pub mod ui_event;
 pub mod updates;
 pub mod webclaude;
 pub mod workdir;
+/// The native phone app's protocol types, written in Swift from these Rust types by `cargo test` (see swift_types/).
+#[cfg(test)]
+mod swift_types;
 
 use args::{HelperConfig, Mode, Role};
 use changes::FileDiff;

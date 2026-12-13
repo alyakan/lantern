@@ -42,6 +42,7 @@ pub const CHANGE_SCOPES: &str = "changescopes";
 /// A picture a phone attaches to a message, as it travels: the phone has already made it small (a JPEG at most 1568 px
 /// on its long side), and `data` is its bytes in base64 (standard alphabet, no line breaks).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteImage {
     /// "image/jpeg", "image/png", "image/webp" or "image/gif".
@@ -152,6 +153,7 @@ pub const PHONE_WEB: &str = "webclaude";
 
 /// A slash command or skill the chat's claude offers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteCommand {
     pub name: String,
@@ -161,6 +163,7 @@ pub struct RemoteCommand {
 
 /// One line of the plan Claude keeps. `status`: "pending", "in_progress" or "completed".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteTodo {
     pub content: String,
@@ -174,6 +177,7 @@ const BINDINGS: &str = "../../mobile/src/protocol/generated/";
 
 /// An event of a chat, as the phone sees it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum RemoteEvent {
@@ -391,6 +395,7 @@ pub fn trimmed(input: &serde_json::Value) -> serde_json::Value {
 
 /// Where a chat stands, as the phone lists it (the hub's ChatStatus).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum ChatStatus {
@@ -416,6 +421,7 @@ impl From<super::hub::ChatStatus> for ChatStatus {
 
 /// Earlier turns of a chat (the answer to Request::Earlier): `hidden` is how many still come before them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct EarlierPage {
     pub events: Vec<RemoteEvent>,
@@ -424,6 +430,7 @@ pub struct EarlierPage {
 
 /// What closing an agent would throw away, for the question a phone asks before it closes a team's chat (Request::CloseCheck).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteAgentLoss {
     /// The agent's slot (what Close's `agreed` is keyed by).
@@ -438,6 +445,7 @@ pub struct RemoteAgentLoss {
 
 /// What closing a team's Lead or agent would throw away: each agent it closes (one for an agent, all of a Lead's for a Lead).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteCloseCheck {
     pub agents: Vec<RemoteAgentLoss>,
@@ -445,6 +453,7 @@ pub struct RemoteCloseCheck {
 
 /// What a person agreed to lose when they closed an agent from a phone: CloseCheck's numbers, as they were shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteAgreed {
     pub uncommitted: u32,
@@ -453,6 +462,7 @@ pub struct RemoteAgreed {
 
 /// One chat in the phone's list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteChat {
     pub slot: String,
@@ -509,6 +519,7 @@ pub struct RemoteChat {
 /// When a change to a working chat's settings is made: `now` stops its turn first (and tells it to carry on), `finished` waits
 /// for the turn to end by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum RemoteWhen {
@@ -528,6 +539,7 @@ impl RemoteWhen {
 /// A change waiting for a chat, as the Mac's window holds it: when it is made, what it is in words ("Auto, Step by step"), and
 /// what it puts the chat on, so a phone shows the new value with the setting it changes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemotePending {
     pub when: RemoteWhen,
@@ -546,6 +558,7 @@ pub struct RemotePending {
 /// How a chat goes about its work: a plain conversation, one page at a time in a flavour (Build, Review, Debug or Design), or a
 /// Lead running a team of agents. A phone can put a chat on Chat or Step by step; a team is started on the Mac.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum RemoteWorkflow {
@@ -575,6 +588,7 @@ impl RemoteWorkflow {
 
 /// Ask or Auto: what a chat does about asking before it acts. A phone may ask for Auto only when the Mac's setting allows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum RemotePermissions {
@@ -601,6 +615,7 @@ impl RemotePermissions {
 
 /// A preset of the Mac's Settings › Models, as a phone lists it: which model does what, in a chat.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemotePreset {
     /// What a phone sends back to choose it. The Mac only takes one it listed.
@@ -613,6 +628,7 @@ pub struct RemotePreset {
 /// A place a chat can run besides Claude Code's own default, as a phone lists it: Claude Code, Codex when a phone can answer its
 /// questions, or an endpoint the user set up. What a chat started here does is the Mac's; this is only what the phone shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteProvider {
     /// What a phone sends back to choose it. The Mac only takes one it listed.
@@ -627,6 +643,7 @@ pub struct RemoteProvider {
 /// A Claude account a chat may run on besides the user's own login, as a phone lists it (the default login is "no account" and is
 /// always there). Only the id and the name: where its folder is and who it is signed in as stay on the Mac.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteAccount {
     /// What a phone sends back to choose it. The Mac only takes one it listed.
@@ -637,6 +654,7 @@ pub struct RemoteAccount {
 /// A Claude account's limits besides the default login's (a chat on it reported them): its name, its five-hour window and its
 /// week, for a phone's Usage sheet.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteAccountPlan {
     pub id: String,
@@ -653,6 +671,7 @@ pub struct RemoteAccountPlan {
 
 /// A model a phone may start a chat on, as the window lists it: what to send back, its name, and the effort levels it takes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteModel {
     /// What a phone sends back to choose it. The Mac only takes one it listed.
@@ -664,6 +683,7 @@ pub struct RemoteModel {
 
 /// One provider's models: `provider` is its id as Controls' `providers` name it, or "claude" for Claude Code.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteModels {
     pub provider: String,
@@ -672,6 +692,7 @@ pub struct RemoteModels {
 
 /// What a project's new chats run on when a phone chooses nothing, named as a phone shows it in place of "the project's own".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteProjectRun {
     /// The project's folder; None for every project without a choice of its own.
@@ -689,6 +710,7 @@ pub struct RemoteProjectRun {
 
 /// What a phone may choose for a chat (the answer to Request::Controls).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct Controls {
     /// The Mac lets phones use Auto (Settings › Remote control). Off: Ask is the only choice, and the Mac refuses Auto.
@@ -719,6 +741,7 @@ pub struct Controls {
 /// A pairing code made for a phone to show another device (the answer to Request::PairOffer). Secret until it is used or has
 /// expired: it is never logged, and the phone shows it only behind Face ID.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct PairOffer {
     /// The link the QR code holds (lantern://pair?…), for pasting where a camera can't scan it.
@@ -732,6 +755,7 @@ pub struct PairOffer {
 
 /// One of a chat's folder's artifacts (`.lantern/artifacts/`), as the phone lists it: no path, only the name it asks for it by.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteArtifact {
     /// From the artifacts folder, with `/` between folders: `maps/auth.html`.
@@ -749,6 +773,7 @@ pub struct RemoteArtifact {
 /// those quiet for over a month, and the reviews asked of you. `empty` says why there is nothing (gh missing or logged out, not on
 /// GitHub), and is None when there is a list, even an empty one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemotePulls {
     /// "owner/name" on GitHub.
@@ -759,6 +784,7 @@ pub struct RemotePulls {
 
 /// "Yours", "Quiet for over a month" (shown folded) or "Review requested".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemotePullSection {
     pub title: String,
@@ -768,6 +794,7 @@ pub struct RemotePullSection {
 
 /// One row: a pull request, or a stack of them (`rungs` set) that opens to its pull requests.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemotePullRow {
     pub key: String,
@@ -795,6 +822,7 @@ pub struct RemotePullRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemotePullHeadline {
     pub ready: bool,
@@ -803,6 +831,7 @@ pub struct RemotePullHeadline {
 
 /// A button: Request::PullStep sends its `key` back, and the Mac does the step it names, written there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemotePullStep {
     pub key: String,
@@ -811,6 +840,7 @@ pub struct RemotePullStep {
 
 /// One pull request in an opened stack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemotePullRung {
     pub number: u32,
@@ -825,6 +855,7 @@ pub struct RemotePullRung {
 
 /// One of a chat's project's dashboards (`.lantern/dashboards/`), as the phone shows it to be trusted: what each form runs, whole.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteDashboard {
     /// The file's name in `.lantern/dashboards/`.
@@ -840,6 +871,7 @@ pub struct RemoteDashboard {
 
 /// A command a dashboard runs: a form's button ("action") or what loads a select's options ("options", for `field`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteDashboardCommand {
     /// The form's title, or its id.
@@ -855,6 +887,7 @@ pub struct RemoteDashboardCommand {
 
 /// Which changes the phone's Changes pane shows, as the Mac's Changes tab names them: "This chat", "Uncommitted", "This branch".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum RemoteChangeScope {
@@ -865,6 +898,7 @@ pub enum RemoteChangeScope {
 
 /// One changed file in a Changes view.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteChangedFile {
     /// Absolute, on the Mac.
@@ -877,6 +911,7 @@ pub struct RemoteChangedFile {
 
 /// The answer to Request::Changes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteChanges {
     pub files: Vec<RemoteChangedFile>,
@@ -887,6 +922,7 @@ pub struct RemoteChanges {
 /// One item of the Mac's storage a phone may clear, as it is shown: no path, only what the user needs to decide. The phone sends
 /// the ids back to clear them, and the Mac clears only those it still finds safe (see storage/phone.rs).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteStorageItem {
     pub id: String,
@@ -903,6 +939,7 @@ pub struct RemoteStorageItem {
 
 /// How the last clear a phone started went.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteStorageReport {
     pub ok: u32,
@@ -916,6 +953,7 @@ pub struct RemoteStorageReport {
 
 /// The Mac's disk, and what a phone may clear from it (the answer to Request::Storage).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteStorage {
     #[ts(type = "number | null")]
@@ -969,6 +1007,7 @@ impl From<super::hub::ChatInfo> for RemoteChat {
 
 /// The one project the Mac's sidebar shows on its own (its One project): the phone shows only its chats, under a banner in `color`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteSingle {
     /// The project's folder, as RemoteProject's `id` (what Request::SetSingle names).
@@ -981,6 +1020,7 @@ pub struct RemoteSingle {
 
 /// A project a phone may start a chat in: one the user already works in on this Mac (a chat open there, or a recent one).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteProject {
     /// What the phone sends back to start a chat there: the project's folder. The Mac decides whether it is one.
@@ -991,6 +1031,7 @@ pub struct RemoteProject {
 
 /// What a suggestion would do if the user chose it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum SuggestionTarget {
@@ -1002,6 +1043,7 @@ pub enum SuggestionTarget {
 
 /// One thing Claude suggests doing next. It only ever fills in a draft the user can change: nothing is sent by itself.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct Suggestion {
     pub id: String,
@@ -1015,6 +1057,7 @@ pub struct Suggestion {
 
 /// The answer to Request::Suggest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct Suggestions {
     pub items: Vec<Suggestion>,
@@ -1025,6 +1068,7 @@ pub struct Suggestions {
 
 /// The chat a phone started, once it is open on the Mac.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct StartedChat {
     pub slot: String,
@@ -1032,6 +1076,7 @@ pub struct StartedChat {
 
 /// A prompt waiting on the user, in any chat (the home screen's stack, oldest first).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct Waiting {
     pub slot: String,
@@ -1047,6 +1092,7 @@ pub struct Waiting {
 /// Your work as the Mac's window has it (see remote/work.rs): every piece of the user's work, from an issue or branch to its release, and
 /// the step each waits on. The window works it out (git, GitHub and Linear are asked on the Mac); the phone only shows it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteWork {
     /// Linear is connected: paths start at the issue.
@@ -1062,6 +1108,7 @@ pub struct RemoteWork {
 
 /// One piece of work. Every word is what git, GitHub or Linear said, cut short; the phone shows it and never sends it anywhere.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteWorkItem {
     /// What Request::WorkStep names.
@@ -1110,6 +1157,7 @@ pub struct RemoteWorkItem {
 
 /// A chat open on the Mac, by its slot and title.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteWorkChat {
     pub slot: String,
@@ -1118,6 +1166,7 @@ pub struct RemoteWorkChat {
 
 /// A pull request's place in a stack: each is based on the branch of the one below.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteWorkStack {
     /// The bottom one's number: what the stack is known by.
@@ -1134,6 +1183,7 @@ pub struct RemoteWorkStack {
 
 /// What an item waits on. The words of the message a chat is sent stay on the Mac.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteWorkNext {
     /// What to do, before the item's name ("Fix failing checks on").
@@ -1149,6 +1199,7 @@ pub struct RemoteWorkNext {
 
 /// Work web Claude sent from claude.ai, waiting for the user's Run (the Mac's Run card, see webclaude/store.rs).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteWebCard {
     /// What Request::WebRun names it by.
@@ -1174,6 +1225,7 @@ pub struct RemoteWebCard {
 
 /// The answer to Request::WorkStep: what the Mac did with the step.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteWorkStep {
     /// "sent" (to a chat already open) or "started" (a new chat).
@@ -1185,6 +1237,7 @@ pub struct RemoteWorkStep {
 /// The Desk as the Mac's window has it (see remote/desk.rs): its Desks, and a card for each answer that finished in their chats.
 /// What each chat is doing now is the chat list's (`RemoteChat`), and what waits on the user is ListWaiting's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteDesk {
     /// The first is home: it has every project no other Desk has.
@@ -1195,6 +1248,7 @@ pub struct RemoteDesk {
 
 /// One Desk: a named set of projects, with their open chats.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteDeskInfo {
     pub id: String,
@@ -1207,6 +1261,7 @@ pub struct RemoteDeskInfo {
 
 /// An answer that finished, in one of a Desk's chats.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteDeskCard {
     pub key: String,
@@ -1230,6 +1285,7 @@ pub struct RemoteDeskCard {
 /// Where a message typed on a phone's Desk goes (the answer to Request::DeskRoute). The phone sends it there itself, as it would
 /// from the chat or the New chat sheet: the Mac only decides.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum RemoteDeskRoute {
@@ -1250,6 +1306,7 @@ pub enum RemoteDeskRoute {
 
 /// An earlier exchange on a phone's Desk, as the phone tells it: what the user said, and what came of it in a few words.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteDeskExchange {
     pub you: String,
@@ -1259,6 +1316,7 @@ pub struct RemoteDeskExchange {
 /// What the Desk says back to a message typed on a phone's Desk (the answer to Request::DeskTalk), and what it does with it, as
 /// RemoteDeskRoute (None: it only replied). `say` is plain text, only ever shown to the user.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteDeskTalk {
     pub say: String,
@@ -1269,6 +1327,7 @@ pub struct RemoteDeskTalk {
 /// finished yet. `off`: the chat runs on another provider than Claude, so nothing said there is summed up. `summary`: a sentence
 /// or two (None with `error` when it couldn't be made); `full`: Claude's last words in the turn, for "Show full answer".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteDeskReply {
     pub done: bool,
@@ -1281,6 +1340,7 @@ pub struct RemoteDeskReply {
 
 /// A past chat a Desk's search found.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteDeskHit {
     pub title: String,
@@ -1295,6 +1355,7 @@ pub struct RemoteDeskHit {
 
 /// What a phone may ask. Nothing else is accepted: no commands, no files (not what Claude read from them either), no settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum Request {
@@ -1603,6 +1664,7 @@ pub enum Request {
 /// The user's own to-dos for one project, kept on the Mac (see todos.rs). `project` is the key a reminder names and the phone
 /// sends back; `name` is the project's folder name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteUserTodos {
     pub project: String,
@@ -1613,6 +1675,7 @@ pub struct RemoteUserTodos {
 /// One of the user's to-dos. `due_date` is "YYYY-MM-DD" and `due_time` "HH:MM", the Mac's local time; `overdue` is the Mac's
 /// word for it now.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteUserTodo {
     pub id: String,
@@ -1630,6 +1693,7 @@ pub struct RemoteUserTodo {
 
 /// What a phone may change on a to-do list. `until` is ms since 1970.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum RemoteTodoEdit {
@@ -1651,6 +1715,7 @@ pub enum RemoteTodoEdit {
 
 /// A phone's card on its lock screen, which the Mac keeps right with pushes to Apple.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct RemoteLiveCard {
     /// The chat the card is for; empty for a summary card.
@@ -1671,6 +1736,7 @@ pub struct RemoteLiveCard {
 
 /// A phone's message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum ClientMessage {
@@ -1692,6 +1758,7 @@ pub enum ClientMessage {
 
 /// Lantern's message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub enum ServerMessage {

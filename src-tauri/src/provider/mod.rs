@@ -106,6 +106,7 @@ impl ProviderId {
 /// What a provider can do, which the rest of the app asks instead of assuming it is Claude. Claude Code does all of it;
 /// a CLI that lacks one says so here, and what depends on it falls back (see args::worker_mode) or is hidden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, ts_rs::TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../mobile/src/protocol/generated/")]
 pub struct Capabilities {
     /// It has an auto mode where the CLI itself decides what runs. Without one, a chat on it is never freer than Ask.

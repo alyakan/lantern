@@ -77,3 +77,6 @@ tempfile = "3.27.0"
 muda = "0.20"
 # The gateway's handshake timeout is tested on a paused clock.
 tokio = { version = "1.53.1", features = ["test-util"] }
+# The protocol types describe themselves as JSON Schema, which the native phone app's Swift types are written from
+# (src/swift_types): only in tests, so the app itself never carries it.
+schemars = "1"
