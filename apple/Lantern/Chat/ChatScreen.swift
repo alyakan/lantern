@@ -12,6 +12,11 @@ struct ChatScreen: View {
     @State private var draft = ""
     @State private var activity: StepsRow?
     @State private var problem: String?
+    #if DEBUG
+        @State private var diff: DiffRequest? = Fixture.requested == .diff ? DiffRequest(files: ["apple/Lantern/Home/HomeView.swift"]) : nil
+    #else
+        @State private var diff: DiffRequest?
+    #endif
     /// Where the chat is scrolled: at its foot until the reader scrolls up.
     @State private var position = ScrollPosition(edge: .bottom)
 
@@ -75,11 +80,17 @@ struct ChatScreen: View {
             }
         }
         .environment(\.openURL, OpenURLAction { url in
-            if FileLink.path(of: url) != nil { return .handled }
+            if let path = FileLink.path(of: url) {
+                diff = DiffRequest(files: [path])
+                return .handled
+            }
             return .systemAction
         })
         .sheet(item: $activity) { row in
-            ActivitySheet(row: row).themed()
+            ActivitySheet(row: row, load: loadDiff).themed()
+        }
+        .sheet(item: $diff) { request in
+            DiffSheet(request: request, load: loadDiff).themed()
         }
         .alert("Couldn't do that", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
@@ -126,6 +137,7 @@ struct ChatScreen: View {
             }
         }
         a.activity = { activity = $0 }
+        a.files = { diff = DiffRequest(files: $0) }
         a.retry = { id in Task { await model.sync.retry(slot, itemId: id) } }
         // Only the last turn's failure can be tried again: it sends that turn's message once more.
         if case let .turn(t) = rows.last, t.isError, !t.stopped,
@@ -133,6 +145,13 @@ struct ChatScreen: View {
             a.retryTurn = { Task { await model.sync.send(slot, u.text) } }
         }
         return a
+    }
+
+    private func loadDiff(_ path: String) async throws -> String {
+        #if DEBUG
+            if Fixture.requested != nil { return Fixture.sampleDiff }
+        #endif
+        return try await model.sync.diff(slot, path: path)
     }
 
     private func send() {

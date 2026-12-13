@@ -9,10 +9,31 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat
+        case home, empty, pair, offline, chat, diff
 
         /// The chat a fixture opens on, when it opens on one.
-        static var openSlot: String? { requested == .chat ? "b" : nil }
+        static var openSlot: String? { requested == .chat || requested == .diff ? "b" : nil }
+
+        /// A file's change for the made-up chat's diff sheet.
+        static let sampleDiff = """
+        --- a/apple/Lantern/Home/HomeView.swift
+        +++ b/apple/Lantern/Home/HomeView.swift
+        @@ -38,9 +38,12 @@ struct HomeView: View {
+                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
+                 }
+        -        ForEach(sections(shown)) { section in
+        -            Section(section.label) {
+        +        switch model.home.grouping {
+        +        case .recent:
+        +            ForEach(sections(shown)) { section in
+        +                Section {
+                             ForEach(section.rows) { rowView($0, now: now) }
+                         }
+        +            }
+        +        case .project:
+        +            ForEach(groups(shown)) { group in
+                 }
+        """
 
         static var requested: Fixture? {
             let args = ProcessInfo.processInfo.arguments
@@ -38,7 +59,7 @@
             case .home:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
-            case .chat:
+            case .chat, .diff:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()

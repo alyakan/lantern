@@ -9,7 +9,8 @@ struct ChatActions {
     var send: (String) -> Void = { _ in }
     var answer: (_ requestId: String, _ allow: Bool, _ answers: [(String, String)]?) async -> Bool = { _, _, _ in false }
     var activity: (StepsRow) -> Void = { _ in }
-    var file: (String) -> Void = { _ in }
+    /// Opens the changes of these files.
+    var files: ([String]) -> Void = { _ in }
     var retry: (String) -> Void = { _ in }
     var retryTurn: (() -> Void)?
 }
@@ -30,7 +31,7 @@ struct TimelineRowView: View {
         case let .page(page):
             PageCard(row: page, send: actions.send)
         case let .summary(summary):
-            SummaryCard(row: summary)
+            SummaryCard(row: summary, files: actions.files)
         case let .steps(steps):
             StepsLine(row: steps) { actions.activity(steps) }
         case let .prompt(item):
@@ -155,13 +156,14 @@ private struct StepsLine: View {
 /// The message a turn that did real work ended on: its words, and what the turn did in numbers.
 private struct SummaryCard: View {
     let row: SummaryRow
+    let files: ([String]) -> Void
     @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             MarkdownView(text: row.item.text)
                 .textSelection(.enabled)
-            ResultPills(result: row.result, took: tookOf(row.durationMs))
+            ResultPills(result: row.result, took: tookOf(row.durationMs)) { files(row.result.files.map(\.path)) }
         }
     }
 }
@@ -170,6 +172,7 @@ private struct SummaryCard: View {
 struct ResultPills: View {
     let result: TurnResult
     let took: String?
+    var openFiles: (() -> Void)?
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -177,12 +180,17 @@ struct ResultPills: View {
         let removed = result.files.reduce(0) { $0 + $1.removed }
         HStack(spacing: 8) {
             if !result.files.isEmpty {
-                pill {
-                    Image(systemName: "doc.text")
-                    Text(result.files.count == 1 ? "1 file" : "\(result.files.count) files")
-                    Text("+\(added)").foregroundStyle(theme.add)
-                    Text("−\(removed)").foregroundStyle(theme.del)
+                Button { openFiles?() } label: {
+                    pill {
+                        Image(systemName: "doc.text")
+                        Text(result.files.count == 1 ? "1 file" : "\(result.files.count) files")
+                        Text("+\(added)").foregroundStyle(theme.add)
+                        Text("−\(removed)").foregroundStyle(theme.del)
+                    }
                 }
+                .buttonStyle(.plain)
+                .disabled(openFiles == nil)
+                .accessibilityHint("Shows what changed")
             }
             if let tests = result.tests {
                 pill {
