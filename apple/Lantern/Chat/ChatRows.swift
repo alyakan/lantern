@@ -1,0 +1,503 @@
+import LanternProtocol
+import LanternStore
+import LanternSync
+import LanternView
+import SwiftUI
+
+/// What a row can ask the chat to do: send words (a page's button), answer what waits, open the steps, open a file's change.
+struct ChatActions {
+    var send: (String) -> Void = { _ in }
+    var answer: (_ requestId: String, _ allow: Bool, _ answers: [(String, String)]?) async -> Bool = { _, _, _ in false }
+    var activity: (StepsRow) -> Void = { _ in }
+    var file: (String) -> Void = { _ in }
+    var retry: (String) -> Void = { _ in }
+    var retryTurn: (() -> Void)?
+}
+
+/// One row of the chat.
+struct TimelineRowView: View {
+    let row: TimelineRow
+    let actions: ChatActions
+    let now: Int
+
+    var body: some View {
+        switch row {
+        case let .user(item, showTime):
+            UserBubble(item: item, showTime: showTime, now: now, retry: actions.retry)
+        case let .assistant(item, _):
+            MarkdownView(text: item.streaming ? item.text + " ▍" : item.text)
+                .textSelection(.enabled)
+        case let .page(page):
+            PageCard(row: page, send: actions.send)
+        case let .summary(summary):
+            SummaryCard(row: summary)
+        case let .steps(steps):
+            StepsLine(row: steps) { actions.activity(steps) }
+        case let .prompt(item):
+            PromptCard(item: item, answer: actions.answer)
+        case let .desktop(item):
+            DesktopCard(item: item)
+        case let .turn(item):
+            TurnRowView(item: item, retry: actions.retryTurn)
+        case let .shell(item):
+            ShellCard(item: item)
+        case let .compact(item):
+            CompactRow(item: item)
+        case let .day(_, label):
+            DayRow(label: label)
+        case let .hook(hook):
+            HookLine(row: hook)
+        }
+    }
+}
+
+/// What the person wrote: on the right, in a soft bubble, as a messages app has it.
+private struct UserBubble: View {
+    let item: UserItem
+    let showTime: Bool
+    let now: Int
+    let retry: (String) -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            if showTime, let at = item.at {
+                Text(Date(timeIntervalSince1970: Double(at) / 1000), format: .dateTime.hour().minute())
+                    .font(.lantern(.caption))
+                    .foregroundStyle(theme.faint)
+                    .frame(maxWidth: .infinity)
+            }
+            HStack {
+                Spacer(minLength: 48)
+                Text(item.text)
+                    .font(.lantern(.reply))
+                    .foregroundStyle(theme.ink)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .opacity(item.sending || item.held ? 0.6 : 1)
+            }
+            if let failed = item.failed {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(theme.del)
+                    Text(failed).foregroundStyle(theme.ink2)
+                    if !item.stale {
+                        Button("Try again") { retry(item.id) }
+                            .fontWeight(.semibold)
+                            .foregroundStyle(theme.accentInk)
+                    }
+                }
+                .font(.lantern(.footnote))
+            } else if item.held {
+                Label("Sends when your Mac is back", systemImage: "clock")
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.muted)
+            } else if item.images > 0 {
+                Label(item.images == 1 ? "1 photo" : "\(item.images) photos", systemImage: "photo")
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.muted)
+            }
+        }
+        .padding(.top, 8)
+    }
+}
+
+/// A run of steps as one quiet line ("Read 6 files · edited 2 · ran tests"), and how long the turn took. A tap lists them.
+private struct StepsLine: View {
+    let row: StepsRow
+    let open: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let line = activityLine(row.chips)
+        Button(action: open) {
+            HStack(spacing: 8) {
+                Group {
+                    if line.running {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: line.bad ? "exclamationmark.triangle.fill" : "checklist")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(line.bad ? theme.del : theme.faint)
+                    }
+                }
+                .frame(width: 16)
+                Text(line.text)
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(line.bad ? theme.del : theme.muted)
+                    .lineLimit(1)
+                if !row.notes.isEmpty {
+                    Text("· \(row.notes.count == 1 ? "1 note" : "\(row.notes.count) notes")")
+                        .font(.lantern(.footnote))
+                        .foregroundStyle(theme.faint)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let took = row.took {
+                    Text(took)
+                        .font(.lantern(.caption).monospacedDigit())
+                        .foregroundStyle(theme.faint)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(theme.faint)
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(line.text)
+        .accessibilityHint("Lists what it did")
+    }
+}
+
+/// The message a turn that did real work ended on: its words, and what the turn did in numbers.
+private struct SummaryCard: View {
+    let row: SummaryRow
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MarkdownView(text: row.item.text)
+                .textSelection(.enabled)
+            ResultPills(result: row.result, took: tookOf(row.durationMs))
+        }
+    }
+}
+
+/// What a turn changed and how its tests went, as small pills.
+struct ResultPills: View {
+    let result: TurnResult
+    let took: String?
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let added = result.files.reduce(0) { $0 + $1.added }
+        let removed = result.files.reduce(0) { $0 + $1.removed }
+        HStack(spacing: 8) {
+            if !result.files.isEmpty {
+                pill {
+                    Image(systemName: "doc.text")
+                    Text(result.files.count == 1 ? "1 file" : "\(result.files.count) files")
+                    Text("+\(added)").foregroundStyle(theme.add)
+                    Text("−\(removed)").foregroundStyle(theme.del)
+                }
+            }
+            if let tests = result.tests {
+                pill {
+                    Image(systemName: tests.failed > 0 ? "xmark.circle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(tests.failed > 0 ? theme.del : theme.done)
+                    Text(tests.failed > 0 ? "\(tests.failed) failed" : "\(tests.passed) passed")
+                }
+            }
+            if let took {
+                Text(took)
+                    .font(.lantern(.caption).monospacedDigit())
+                    .foregroundStyle(theme.faint)
+            }
+        }
+    }
+
+    private func pill(@ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: 5) { content() }
+            .font(.lantern(.caption).weight(.medium).monospacedDigit())
+            .foregroundStyle(theme.ink2)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(theme.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(theme.line, lineWidth: 1))
+    }
+}
+
+/// A Step by step page: its kicker, its title, what it says, and its buttons while it is the live one.
+private struct PageCard: View {
+    let row: PageRow
+    let send: (String) -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(row.page.kicker.uppercased())
+                .font(.lantern(.caption).weight(.bold))
+                .tracking(0.6)
+                .foregroundStyle(theme.accentInk)
+            Text(row.page.title)
+                .font(.lantern(.heading))
+                .foregroundStyle(theme.ink)
+            if !row.page.body.isEmpty {
+                MarkdownView(text: row.page.body)
+                    .textSelection(.enabled)
+            }
+            if row.live, !row.page.actions.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(row.page.actions, id: \.label) { action in
+                        Button(action.label) {
+                            if let reply = action.reply { send(reply) }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.lantern(.callout).weight(.semibold))
+                        .foregroundStyle(action.primary ? theme.onAccent : theme.ink)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
+                        .background(action.primary ? theme.accent : theme.raised, in: Capsule())
+                        .disabled(action.reply == nil && action.go == nil)
+                    }
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(16)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(row.live ? theme.accent.opacity(0.5) : theme.line, lineWidth: 1))
+        .opacity(row.live ? 1 : 0.85)
+    }
+}
+
+/// What waits on the person, in the chat: allowed or denied right here; once decided, a small card says how it went.
+private struct PromptCard: View {
+    let item: PromptItem
+    let answer: (_ requestId: String, _ allow: Bool, _ answers: [(String, String)]?) async -> Bool
+    @Environment(\.theme) private var theme
+    @State private var sent: Bool?
+
+    var body: some View {
+        let view = promptView(item.toolName, item.input)
+        if item.state == .open {
+            open(view)
+                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+        } else {
+            decided(view)
+                .transition(.opacity)
+        }
+    }
+
+    private func open(_ view: PromptView) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(view.tag.uppercased())
+                .font(.lantern(.caption).weight(.bold))
+                .tracking(0.6)
+                .foregroundStyle(theme.accentInk)
+            Text(view.title)
+                .font(.lantern(.body).weight(.semibold))
+                .foregroundStyle(theme.ink)
+            if let detail = view.detail {
+                Text(detail)
+                    .font(view.kind == .allow && approvalOf(item.toolName, item.input) == nil ? .lantern(.mono) : .lantern(.callout))
+                    .foregroundStyle(theme.ink2)
+                    .lineLimit(4)
+            }
+            if view.kind == .question, view.questions.count == 1, let q = view.questions.first, !q.multiSelect {
+                VStack(spacing: 8) {
+                    ForEach(q.options, id: \.label) { option in
+                        choice(option.label, primary: false) { await go(true, [(q.question, option.label)]) }
+                    }
+                }
+                .padding(.top, 4)
+            } else if view.kind == .allow {
+                HStack(spacing: 10) {
+                    choice(sent == false ? "Denied" : "Deny", primary: false) { await go(false, nil) }
+                    choice(sent == true ? "Allowed" : "Allow", primary: true) { await go(true, nil) }
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.accentSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.accent, lineWidth: 1.5))
+    }
+
+    private func choice(_ label: String, primary: Bool, run: @escaping () async -> Void) -> some View {
+        Button {
+            Task { await run() }
+        } label: {
+            Text(label)
+                .font(.lantern(.callout).weight(.semibold))
+                .foregroundStyle(primary ? theme.onAccent : theme.ink)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
+                .background(primary ? theme.accent : theme.surface, in: Capsule())
+                .overlay(Capsule().strokeBorder(primary ? .clear : theme.line, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(sent != nil)
+        .sensoryFeedback(.impact(weight: .light), trigger: sent)
+    }
+
+    private func go(_ allow: Bool, _ answers: [(String, String)]?) async {
+        guard sent == nil else { return }
+        sent = allow
+        if await !answer(item.id, allow, answers) { sent = nil }
+    }
+
+    private func decided(_ view: PromptView) -> some View {
+        let title = view.title.hasSuffix("?") ? String(view.title.dropLast()) : view.title
+        let how: String = switch item.state {
+        case .withdrawn: "No longer pending"
+        case .allowed: view.kind == .question ? (item.answer.map { "Answered: \($0)" } ?? "Answered") : "Allowed"
+        default: view.kind == .question ? "Declined" : "Denied"
+        }
+        let by = item.by.map { " on \($0)" } ?? ""
+        return HStack(spacing: 10) {
+            Image(systemName: item.state == .allowed ? "checkmark.circle.fill" : item.state == .denied ? "xmark.circle.fill" : "minus.circle.fill")
+                .foregroundStyle(item.state == .allowed ? theme.done : item.state == .denied ? theme.del : theme.faint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.lantern(.footnote).weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+                Text(how + by)
+                    .font(.lantern(.caption))
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+private struct DesktopCard: View {
+    let item: DesktopItem
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "laptopcomputer")
+                .foregroundStyle(theme.muted)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Answer this on your Mac")
+                    .font(.lantern(.footnote).weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                Text(item.what)
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.ink2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.line, lineWidth: 1))
+    }
+}
+
+/// A turn's end, only when it is worth a line: a stop, or a failure with a way to try again.
+private struct TurnRowView: View {
+    let item: TurnItem
+    let retry: (() -> Void)?
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let line = turnLine(item)
+        if line.bad || item.stopped {
+            HStack(spacing: 10) {
+                Image(systemName: line.bad ? "exclamationmark.octagon" : "stop.circle")
+                Text(line.text)
+                    .lineLimit(3)
+                if line.bad, let retry {
+                    Button("Try again", action: retry)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.accentInk)
+                }
+            }
+            .font(.lantern(.footnote))
+            .foregroundStyle(line.bad ? theme.del : theme.faint)
+        }
+    }
+}
+
+private struct ShellCard: View {
+    let item: ShellItem
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("$").foregroundStyle(theme.faint)
+                Text(item.command).foregroundStyle(theme.ink)
+                Spacer(minLength: 4)
+                if item.status == .running { ProgressView().controlSize(.mini) }
+                if let code = item.code, code != 0 { Text("exit \(code)").foregroundStyle(theme.del) }
+            }
+            .font(.lantern(.mono).weight(.semibold))
+            if !item.output.isEmpty {
+                Text(item.output.suffix(4000))
+                    .font(.lantern(.mono))
+                    .foregroundStyle(theme.ink2)
+                    .lineLimit(14)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+private struct CompactRow: View {
+    let item: CompactItem
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(theme.line).frame(height: 1)
+            HStack(spacing: 6) {
+                if item.state == .running { ProgressView().controlSize(.mini) }
+                Text(item.state == .running ? "Compacting the conversation" : item.state == .done ? "Conversation compacted" : "Compacting stopped")
+            }
+            .font(.lantern(.caption))
+            .foregroundStyle(theme.faint)
+            .fixedSize()
+            Rectangle().fill(theme.line).frame(height: 1)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+private struct DayRow: View {
+    let label: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Text(label)
+            .font(.lantern(.caption).weight(.semibold))
+            .foregroundStyle(theme.faint)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 14)
+    }
+}
+
+/// What the person's post-hook made Claude do, folded into one quiet line: the hook, and what it ended on.
+private struct HookLine: View {
+    let row: HookRow
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if row.going { ProgressView().controlSize(.mini) } else {
+                    Image(systemName: "arrow.turn.down.right")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+            }
+            .frame(width: 16)
+            .foregroundStyle(theme.faint)
+            Text(row.text)
+                .foregroundStyle(theme.muted)
+                .lineLimit(1)
+            let said = lastLine(row.said)
+            if !said.isEmpty {
+                Text("· \(said)")
+                    .foregroundStyle(theme.faint)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.lantern(.footnote))
+        .padding(.vertical, 4)
+    }
+}

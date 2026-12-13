@@ -25,7 +25,11 @@ struct RootView: View {
 struct ChatsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
-    @State private var open: String?
+    #if DEBUG
+        @State private var open: String? = Fixture.openSlot
+    #else
+        @State private var open: String?
+    #endif
 
     var body: some View {
         NavigationSplitView {

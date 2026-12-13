@@ -1,42 +1,178 @@
+import LanternProtocol
 import LanternStore
 import LanternSync
+import LanternView
 import SwiftUI
 
-/// One chat. For now its messages as plain text; the stream, steps and composer come next.
+/// One chat: what was said and done, newest at the foot, with the message box under it.
 struct ChatScreen: View {
     let slot: String
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    @State private var draft = ""
+    @State private var activity: StepsRow?
+    @State private var problem: String?
+    /// Where the chat is scrolled: at its foot until the reader scrolls up.
+    @State private var position = ScrollPosition(edge: .bottom)
 
     var body: some View {
         let chat = model.sync.state.chats.first { $0.slot == slot }
         let view = model.sync.state.views[slot]
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                ForEach(view?.items ?? [], id: \.key) { item in
-                    if !item.text.isEmpty {
-                        Text(item.text)
-                            .font(.lantern(.reply))
-                            .foregroundStyle(theme.ink)
-                            .frame(maxWidth: .infinity, alignment: item.kind == .user ? .trailing : .leading)
+        let working = chat?.status == .working
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let now = Int(context.date.timeIntervalSince1970 * 1000)
+            let rows = timeline(view?.items ?? [], now: now, working: working)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let view, view.hidden > 0 {
+                        Button("Load earlier messages") { earlier() }
+                            .font(.lantern(.footnote).weight(.semibold))
+                            .foregroundStyle(theme.accentInk)
+                            .frame(maxWidth: .infinity)
+                    }
+                    ForEach(rows) { row in
+                        TimelineRowView(row: row, actions: actions(rows), now: now)
+                            .id(row.id)
+                    }
+                    if working {
+                        WorkingLine(since: model.sync.state.workingSince[slot], now: now)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
+                .animation(.smooth(duration: 0.3), value: rows.map(\.id))
+            }
+            .scrollPosition($position)
+            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Composer(text: $draft, working: working, send: send, stop: stop)
+                    .frame(maxWidth: 760)
+            }
+            .onChange(of: rows.count) { position.scrollTo(edge: .bottom) }
+            .task(id: view?.loaded) {
+                // The rows are laid out lazily, so the foot is only known once they have been: settle there after the first pass.
+                try? await Task.sleep(for: .milliseconds(60))
+                position.scrollTo(edge: .bottom)
+            }
+        }
+        .background(theme.ground)
+        .overlay { loading(view) }
+        .navigationTitle(chat?.title ?? "Chat")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let chat, let project = chat.project, !project.isEmpty {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text(chat.title ?? "Chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
+                        Text(project).font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1)
                     }
                 }
             }
-            .padding(16)
         }
-        .defaultScrollAnchor(.bottom)
-        .background(theme.ground)
-        .overlay {
-            if view?.loaded != true {
-                ProgressView().tint(theme.muted)
-            }
+        .environment(\.openURL, OpenURLAction { url in
+            if FileLink.path(of: url) != nil { return .handled }
+            return .systemAction
+        })
+        .sheet(item: $activity) { row in
+            ActivitySheet(row: row).themed()
         }
-        .navigationTitle(chat?.title ?? "Chat")
-        .navigationBarTitleDisplayMode(.inline)
+        .alert("Couldn't do that", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(problem ?? "")
+        }
         .onAppear {
             model.sync.follow(slot)
             if let chat { model.seen.markSeen(slot, at: chat.activeAt) }
         }
         .onDisappear { model.sync.unfollow(slot) }
+        .onChange(of: chat?.activeAt) { _, at in
+            if let at { model.seen.markSeen(slot, at: at) }
+        }
+    }
+
+    @ViewBuilder
+    private func loading(_ view: ChatView?) -> some View {
+        if view?.loaded != true {
+            if let why = view?.loadError {
+                ContentUnavailableView {
+                    Label("Couldn't load this chat", systemImage: "exclamationmark.bubble")
+                } description: {
+                    Text(why)
+                } actions: {
+                    Button("Try again") { model.sync.retryLoad(slot) }
+                }
+            } else {
+                ProgressView().tint(theme.muted)
+            }
+        }
+    }
+
+    private func actions(_ rows: [TimelineRow]) -> ChatActions {
+        var a = ChatActions()
+        a.send = { text in Task { await model.sync.send(slot, text) } }
+        a.answer = { requestId, allow, answers in
+            do {
+                try await model.sync.answer(slot, requestId: requestId, allow: allow, answers: answers)
+                return true
+            } catch {
+                problem = error.localizedDescription
+                return false
+            }
+        }
+        a.activity = { activity = $0 }
+        a.retry = { id in Task { await model.sync.retry(slot, itemId: id) } }
+        // Only the last turn's failure can be tried again: it sends that turn's message once more.
+        if case let .turn(t) = rows.last, t.isError, !t.stopped,
+           case let .user(u, _)? = rows.last(where: { $0.kind == .user }) {
+            a.retryTurn = { Task { await model.sync.send(slot, u.text) } }
+        }
+        return a
+    }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draft = ""
+        withAnimation(.smooth) { position.scrollTo(edge: .bottom) }
+        Task { await model.sync.send(slot, text) }
+    }
+
+    private func stop() {
+        Task {
+            do { try await model.sync.interrupt(slot) } catch { problem = error.localizedDescription }
+        }
+    }
+
+    private func earlier() {
+        Task {
+            do { try await model.sync.loadEarlier(slot) } catch { problem = error.localizedDescription }
+        }
+    }
+}
+
+extension StepsRow: @retroactive Identifiable {
+    public var id: String { key }
+}
+
+/// While Claude works: a breathing dot, and for how long.
+private struct WorkingLine: View {
+    let since: Int?
+    let now: Int
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            WorkingDot(color: theme.working)
+            Text(since.map { "Working · \(ago($0, now: now))" } ?? "Working")
+                .font(.lantern(.footnote))
+                .foregroundStyle(theme.muted)
+        }
+        .padding(.top, 2)
     }
 }

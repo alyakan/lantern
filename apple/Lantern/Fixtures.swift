@@ -4,11 +4,15 @@
     import LanternProtocol
     import LanternStore
     import LanternSync
+    import LanternView
 
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline
+        case home, empty, pair, offline, chat
+
+        /// The chat a fixture opens on, when it opens on one.
+        static var openSlot: String? { requested == .chat ? "b" : nil }
 
         static var requested: Fixture? {
             let args = ProcessInfo.processInfo.arguments
@@ -34,6 +38,11 @@
             case .home:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
+            case .chat:
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                m.sync.flush()
+                m.sync.pretend(chatView(), for: "b")
             }
             m.sync.flush()
             return m
@@ -64,6 +73,57 @@
             m.pins.set("d", pinned: true)
             m.seen.markSeen("e", at: now)
         }
+    }
+
+    /// A chat in the middle of its work: a finished turn with its summary, a page, then a turn still going that waits on an approval.
+    @MainActor
+    private func chatView() -> ChatView {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let min = 60000
+        func step(_ id: String, _ name: String, _ summary: String = "", edits: [FileEdit] = [], tests: StepTests? = nil, done: Bool = true) -> Item {
+            var s = StepItem(id: id, name: name, summary: summary)
+            s.done = done
+            s.edits = edits
+            s.tests = tests
+            return .step(s)
+        }
+        func said(_ id: String, _ text: String, streaming: Bool = false) -> Item {
+            .assistant(AssistantItem(id: id, text: text, streaming: streaming))
+        }
+        func you(_ id: String, _ text: String, at: Int) -> Item {
+            .user(UserItem(id: id, text: text, at: at, sentBy: nil))
+        }
+        var v = ChatView()
+        v.loaded = true
+        v.items = [
+            you("u1", "Build the chats list for the native app. Grouping goes in Home's settings menu, not on the page.", at: now - 40 * min),
+            said("a0", "I'll start with the list logic in `LanternView`, then the SwiftUI screen."),
+            step("s1", "Read", "Home.swift"), step("s2", "Read", "home.ts"), step("s3", "Grep", "sections"),
+            said("n1", "The RN app sorts pinned first, then working."),
+            step("s4", "Edit", edits: [FileEdit(path: "apple/Lantern/Home/HomeView.swift", created: true, added: 214, removed: 0)]),
+            step("s5", "Bash", "swift test", tests: StepTests(passed: 243, failed: 0, skipped: 0)),
+            said("a1", """
+            Home is in. Here is what changed:
+
+            - **HomeView** lists chats as *Pinned*, *Working* and *Earlier*, or by project.
+            - Grouping lives in the `⋯` menu, so the page has no sort control.
+            - Swipe a row to pin it or mark it unread.
+
+            ```swift HomeView.swift:41
+            switch model.home.grouping {
+            case .recent: sections(shown)
+            case .project: groups(shown)
+            }
+            ```
+            """),
+            .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 312_000)),
+            you("u2", "Looks good. Now the chat screen, step by step.", at: now - 6 * min),
+            said("a2", "# Step 1 of 3 — The rows\n\nEach item becomes a row: messages, a quiet line for each run of steps, and cards for summaries and pages."),
+            step("s6", "Read", "timeline.ts"),
+            step("s7", "Bash", "npm test -- mobile", done: false),
+            .prompt(PromptItem(id: "p1", toolName: "Bash", input: .object(["command": .string("npm test -- mobile"), "description": .string("Run the phone's tests")]), state: .open, by: nil)),
+        ]
+        return v
     }
 
     /// A transport that never reaches anything.

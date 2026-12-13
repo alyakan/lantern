@@ -254,6 +254,14 @@ public final class Sync {
         }
     }
 
+    #if DEBUG
+        /// Puts a chat's messages in place with no Mac behind them (screenshots and previews only).
+        public func pretend(_ view: ChatView, for slot: String) {
+            state.views[slot] = view
+            revision += 1
+        }
+    #endif
+
     /// Whether this Mac says it can do `feature` (Welcome's features); an older Mac ends the connection at a request it doesn't know.
     public func has(_ feature: String) -> Bool {
         session?.welcome.features.contains(feature) == true
