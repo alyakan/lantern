@@ -1,0 +1,352 @@
+import Foundation
+import LanternProtocol
+
+// What the Home screen says: what waits on you, and each chat's row.
+
+/// A relative time in a few words: "now", "4 min", "2 h", "3 days".
+public func ago(_ at: Int, now: Int) -> String {
+    let s = max(0, Int((Double(now - at) / 1000).rounded()))
+    if s < 45 { return "now" }
+    let min = Int((Double(s) / 60).rounded())
+    if min < 60 { return "\(min) min" }
+    let h = Int((Double(min) / 60).rounded())
+    if h < 24 { return "\(h) h" }
+    let d = Int((Double(h) / 24).rounded())
+    return d == 1 ? "1 day" : "\(d) days"
+}
+
+/// A time in the fewest letters, as a row's right side says how long a chat has worked: "4 min" is "4m", "2 h" "2h", "3 days" "3d".
+public func short(_ time: String) -> String {
+    let parts = time.split(separator: " ")
+    guard parts.count == 2, Int(parts[0]) != nil else { return time }
+    switch parts[1] {
+    case "min": return "\(parts[0])m"
+    case "h": return "\(parts[0])h"
+    case "day", "days": return "\(parts[0])d"
+    default: return time
+    }
+}
+
+/// When a chat finished, as its row says it: "done 15:21" today, "done Tue" this week, "done 3 Nov" before that.
+public func doneWhen(_ at: Int, now: Int, calendar: Calendar = .current) -> String {
+    let d = Date(timeIntervalSince1970: Double(at) / 1000)
+    let today = Date(timeIntervalSince1970: Double(now) / 1000)
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_GB")
+    f.calendar = calendar
+    f.timeZone = calendar.timeZone
+    if calendar.isDate(d, inSameDayAs: today) {
+        f.dateFormat = "HH:mm"
+    } else if now - at < 6 * 86_400_000 {
+        f.dateFormat = "EEE"
+    } else {
+        f.dateFormat = "d MMM"
+    }
+    return "done \(f.string(from: d))"
+}
+
+/// A prompt that waits on you, with what it says and the chat it is in.
+public struct Card: Equatable, Sendable {
+    public var waiting: Waiting
+    public var view: PromptView
+    /// "Release 0.1.53, in lantern"
+    public var from: String
+    public var chat: RemoteChat?
+}
+
+/// The stack, oldest first: each waiting prompt with what it says and the chat it is in.
+public func cards(_ waiting: [Waiting], chats: [RemoteChat]) -> [Card] {
+    waiting.sorted { $0.at < $1.at }.map { w in
+        let chat = chats.first { $0.slot == w.slot }
+        let title = w.chatTitle ?? chat?.title ?? "A chat"
+        let from = chat?.project.map { "\(title), in \($0)" } ?? title
+        return Card(waiting: w, view: promptView(w.toolName, w.input), from: from, chat: chat)
+    }
+}
+
+/// What waits, in a line of counts by kind and project, as the Needs you card says it: "1 approval in lantern · 1 question in
+/// fuelfox". A plan and a question are named; everything else asks to be allowed, so it is an approval. The oldest's first.
+public func needsSummary(_ list: [Card]) -> String {
+    var order: [String] = []
+    var parts: [String: (kind: String, project: String, n: Int)] = [:]
+    for c in list {
+        let kind = c.view.tag == "A question" ? "question" : c.view.tag == "A plan" ? "plan" : "approval"
+        let project = [c.chat?.project, c.waiting.chatTitle].compactMap { $0 }.first { !$0.isEmpty } ?? "a chat"
+        let key = "\(kind)\n\(project)"
+        if parts[key] == nil { order.append(key) }
+        parts[key] = (kind, project, (parts[key]?.n ?? 0) + 1)
+    }
+    return order.compactMap { parts[$0] }.map { "\($0.n) \($0.kind)\($0.n == 1 ? "" : "s") in \($0.project)" }.joined(separator: " · ")
+}
+
+/// A colour the Mac sent for a project, if it is a plain "#rrggbb": what the phone shows is only ever that or nothing.
+public func projectColorOf(_ color: String?) -> String? {
+    guard let color, color.count == 7, color.hasPrefix("#"), color.dropFirst().allSatisfy(\.isHexDigit) else { return nil }
+    return color
+}
+
+/// A project's colour as a quiet fill behind its name, and the colour for its words.
+public struct Tint: Equatable, Sendable {
+    public var bg: String
+    public var fg: String
+    public init(bg: String, fg: String) {
+        self.bg = bg
+        self.fg = fg
+    }
+}
+
+/// A project's colour as a quiet fill behind its name (the colour at about 15%), and the colour itself for the words; the plain
+/// ones for a project the Mac gave no colour. A light colour's words are darkened on the light page, a very dark one's lightened
+/// on the night one (which page it is shows in the plain tint's words, light on the night).
+public func projectTint(_ color: String?, plain: Tint = Tint(bg: "#dce2e8", fg: "#566272")) -> Tint {
+    guard let color else { return plain }
+    let night = luminance(plain.fg) > 0.3
+    let l = luminance(color)
+    let fg = !night && l > 0.45 ? mix(color, "#000000", 0.45) : night && l < 0.08 ? mix(color, "#ffffff", 0.45) : color
+    return Tint(bg: "\(color)26", fg: fg)
+}
+
+private func channels(_ hex: String) -> [Double]? {
+    guard projectColorOf(hex) != nil else { return nil }
+    let digits = Array(hex.dropFirst())
+    return stride(from: 0, to: 6, by: 2).map { Double(Int(String(digits[$0 ..< $0 + 2]), radix: 16) ?? 0) }
+}
+
+/// How light a colour looks (0 black to 1 white), as WCAG reckons it; a colour that isn't "#rrggbb" counts as middling.
+public func luminance(_ hex: String) -> Double {
+    guard let ch = channels(hex) else { return 0.2 }
+    let lin = ch.map { v -> Double in
+        let c = v / 255
+        return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+}
+
+/// `hex` moved `by` (0 to 1) of the way to `to`.
+func mix(_ hex: String, _ to: String, _ by: Double) -> String {
+    guard let a = channels(hex), let b = channels(to) else { return hex }
+    return "#" + zip(a, b).map { String(format: "%02x", Int(($0 + ($1 - $0) * by).rounded())) }.joined()
+}
+
+/// A team's chat: one of its agents, or its Lead.
+public enum TeamKind: Sendable, Equatable {
+    case agent, lead
+}
+
+public func teamKindOf(_ chat: RemoteChat?) -> TeamKind? {
+    guard let chat else { return nil }
+    if chat.lead != nil { return .agent }
+    return chat.workflow == .team ? .lead : nil
+}
+
+public struct Row: Equatable, Identifiable, Sendable {
+    public var id: String { slot }
+    public var slot: String
+    public var title: String
+    public var provider: String
+    public var project: String
+    /// The colour the Mac's window gives the project ("#rrggbb"), when it said.
+    public var projectColor: String?
+    /// The tile's letter: the project's first (a team's agent: its role's), else the title's.
+    public var initial: String
+    public var status: ChatStatus
+    public var activeAt: Int
+    /// What is said at the right: "Asleep", "4 min", "Needs you", "Stopped"; nil while working (a moving bar shows).
+    public var note: String?
+    /// Claude has gone on in it since it was last shown on this phone, and it is waiting.
+    public var unread: Bool
+    /// Where the chat stands in the list: 0 needs you, 1 working, 2 the rest (idle, asleep, stopped).
+    public var rank: Int
+    /// What the chat is ordered by within its rank, newest first: when it started (working), else when it was last active.
+    public var sortAt: Int
+    /// Pinned to the top of the list on this phone.
+    public var pinned: Bool
+    /// One short line of what it is doing or last said, when the Mac sent one.
+    public var preview: String?
+    /// How long it has been working ("4 min"), once it has been for a while.
+    public var elapsed: String?
+    /// A team's agent: its role as the Mac names it ("Reviewer").
+    public var role: String?
+    /// A team's Lead: its agents, folded under it, and what they add up to.
+    public var team: Team?
+    public var teamKind: TeamKind?
+}
+
+/// A team's agents as its Lead's row holds them.
+public struct Team: Equatable, Sendable {
+    public var agents: [Row]
+    public var working: Int
+    public var needsYou: Int
+}
+
+/// What a team's folded agents add up to, in a few words: "6 agents · 2 working · 1 needs you".
+public func teamSummary(_ team: Team) -> String {
+    let n = team.agents.count
+    var parts = [n == 1 ? "1 agent" : "\(n) agents"]
+    if team.working > 0 { parts.append("\(team.working) working") }
+    if team.needsYou > 0 { parts.append(team.needsYou == 1 ? "1 needs you" : "\(team.needsYou) need you") }
+    return parts.joined(separator: " · ")
+}
+
+private func statusNote(_ c: RemoteChat, now: Int) -> String? {
+    switch c.status {
+    case .needsYou: "Needs you"
+    case .working: nil
+    case .idle: ago(c.activeAt, now: now)
+    case .asleep: "Asleep"
+    case .ended: "Stopped"
+    default: nil
+    }
+}
+
+private func rank(_ s: ChatStatus) -> Int {
+    switch s {
+    case .needsYou: 0
+    case .working: 1
+    default: 2
+    }
+}
+
+/// Whether a chat has something new: it is waiting, and has moved on since `seen` (where this phone last showed it; nil while
+/// that isn't known).
+public func isUnread(_ c: RemoteChat, seen: [String: Int]?) -> Bool {
+    guard let seen else { return false }
+    return c.status == .idle && c.activeAt > (seen[c.slot] ?? 0)
+}
+
+/// The list's order: pinned first, then what needs you, then what is working, then the rest, each the newest first. A working
+/// chat is ordered by when it started, which holds still while it works. Ties fall to the slot, so the order is always the same.
+public func byOrder(_ a: Row, _ b: Row) -> Bool {
+    if a.pinned != b.pinned { return a.pinned }
+    if a.rank != b.rank { return a.rank < b.rank }
+    if a.sortAt != b.sortAt { return a.sortAt > b.sortAt }
+    return a.slot < b.slot
+}
+
+/// An agent's name without its role at the front ("qa-tester-number-gate", a QA tester's, is "number-gate"). A name that is only
+/// its role stays as it is.
+public func withoutRole(_ name: String, _ role: String?) -> String {
+    guard let role else { return name }
+    let slug = role.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    guard !slug.isEmpty, name.lowercased().hasPrefix("\(slug)-") else { return name }
+    let rest = String(name.dropFirst(slug.count + 1)).replacingOccurrences(of: "^[-_\\s]+", with: "", options: .regularExpression)
+    return rest.isEmpty ? name : rest
+}
+
+private func trimmed(_ s: String?) -> String? {
+    guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+    return t
+}
+
+/// Every chat as a row, in the list's order. `workingSince` is when each working chat was first seen working. A team's agents
+/// are folded under their Lead's row, and the Lead stands where its most pressing one would. An agent whose Lead isn't listed is
+/// a row of its own.
+public func rows(_ chats: [RemoteChat], now: Int, seen: [String: Int]? = nil, workingSince: [String: Int] = [:], pins: [String] = []) -> [Row] {
+    let all = chats.map { c -> Row in
+        let role = trimmed(c.role)
+        let title = trimmed(withoutRole(c.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", role)) ?? role ?? (c.workflow == .team ? "New team" : "New chat")
+        let sortAt = c.status == .working ? workingSince[c.slot] ?? c.activeAt : c.activeAt
+        let spent = c.status == .working ? ago(sortAt, now: now) : "now"
+        let initial = (role ?? trimmed(c.project) ?? title).first.map { String($0).uppercased() } ?? "?"
+        return Row(
+            slot: c.slot, title: title, provider: trimmed(c.provider) ?? "Claude", project: c.project ?? "", projectColor: projectColorOf(c.projectColor),
+            initial: initial, status: c.status, activeAt: c.activeAt, note: statusNote(c, now: now), unread: isUnread(c, seen: seen), rank: rank(c.status),
+            sortAt: sortAt, pinned: pins.contains(c.slot), preview: trimmed(c.preview), elapsed: spent == "now" ? nil : spent, role: role, team: nil, teamKind: teamKindOf(c)
+        )
+    }
+    let bySlot = Dictionary(all.map { ($0.slot, $0) }, uniquingKeysWith: { a, _ in a })
+    var leadOf: [String: String] = [:]
+    var agentsOf: [String: [Row]] = [:]
+    for c in chats {
+        guard let lead = c.lead, lead != c.slot, bySlot[lead] != nil, let row = bySlot[c.slot] else { continue }
+        leadOf[c.slot] = lead
+        agentsOf[lead, default: []].append(row)
+    }
+    return all.filter { leadOf[$0.slot] == nil }.map { r -> Row in
+        guard let agents = agentsOf[r.slot] else { return r }
+        let sorted = agents.sorted(by: byOrder)
+        let members = [r] + sorted
+        let top = members.map(\.rank).min() ?? r.rank
+        var lead = r
+        lead.rank = top
+        lead.sortAt = members.filter { $0.rank == top }.map(\.sortAt).max() ?? r.sortAt
+        let team = Team(agents: sorted, working: sorted.filter { $0.status == .working }.count, needsYou: sorted.filter { $0.status == .needsYou }.count)
+        lead.team = team
+        lead.unread = r.unread || sorted.contains { $0.unread }
+        if team.needsYou > 0, r.status != .working { lead.note = "Needs you" }
+        return lead
+    }.sorted(by: byOrder)
+}
+
+/// The labelled stretches of the recent list.
+public enum SectionKey: String, Sendable, CaseIterable {
+    case pinned, working, earlier
+
+    public var label: String {
+        switch self {
+        case .pinned: "Pinned"
+        case .working: "Working"
+        case .earlier: "Earlier"
+        }
+    }
+}
+
+public struct Section: Equatable, Identifiable, Sendable {
+    public var id: SectionKey { key }
+    public var key: SectionKey
+    public var label: String { key.label }
+    public var rows: [Row]
+}
+
+/// The rows of the list (already in order) cut into the stretches Saffron & Ink's Chats board has: Pinned, then Working (a chat
+/// that waits on you is mid-turn too, and comes first in it), then Earlier, everything that has finished.
+public func sections(_ list: [Row]) -> [Section] {
+    var by: [SectionKey: [Row]] = [:]
+    for r in list {
+        let key: SectionKey = r.pinned ? .pinned : r.rank <= 1 ? .working : .earlier
+        by[key, default: []].append(r)
+    }
+    return SectionKey.allCases.compactMap { key in by[key].map { Section(key: key, rows: $0) } }
+}
+
+/// Whether a chat answers a search: every word typed is somewhere in its title, project, role or preview (case aside); nothing
+/// typed matches all. A team answers when its Lead or one of its agents does.
+public func matches(_ r: Row, _ query: String) -> Bool {
+    let words = query.lowercased().split(whereSeparator: \.isWhitespace)
+    if words.isEmpty { return true }
+    let text = "\(r.title) \(r.project) \(r.role ?? "") \(r.preview ?? "")".lowercased()
+    return words.allSatisfy { text.contains($0) } || (r.team?.agents.contains { matches($0, query) } ?? false)
+}
+
+/// How Home lists the chats: all of them, the most recent first, or under their project.
+public enum Grouping: String, Sendable, CaseIterable {
+    case recent, project
+}
+
+public struct Group: Equatable, Identifiable, Sendable {
+    public var id: String { project }
+    /// The project's name; "" for chats with none.
+    public var project: String
+    public var rows: [Row]
+    public var needsYou: Int
+    public var unread: Int
+}
+
+/// The rows under their projects, in the list's order inside each. The projects are by name (chats with no project last) and stay
+/// where they are however their chats move.
+public func groups(_ list: [Row]) -> [Group] {
+    var order: [String] = []
+    var byProject: [String: [Row]] = [:]
+    for r in list {
+        if byProject[r.project] == nil { order.append(r.project) }
+        byProject[r.project, default: []].append(r)
+    }
+    return order.map { project in
+        let rs = byProject[project] ?? []
+        return Group(project: project, rows: rs.sorted(by: byOrder), needsYou: rs.reduce(0) { $0 + ($1.status == .needsYou ? 1 : 0) + ($1.team?.needsYou ?? 0) }, unread: rs.filter(\.unread).count)
+    }.sorted { a, b in
+        if a.project.isEmpty != b.project.isEmpty { return b.project.isEmpty }
+        let c = a.project.compare(b.project, options: .caseInsensitive)
+        return c == .orderedSame ? a.project < b.project : c == .orderedAscending
+    }
+}

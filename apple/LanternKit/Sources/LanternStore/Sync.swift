@@ -744,24 +744,24 @@ public final class Sync {
             return RemotePreset(id: id, name: name, summary: p["summary"].string ?? "")
         }
         let providers = raw["providers"].list.compactMap { p -> RemoteProvider? in
-            guard let id = p["id"].text, let name = p["name"].text else { return nil }
+            guard let id = p["id"].nonEmpty, let name = p["name"].nonEmpty else { return nil }
             return RemoteProvider(auto: p["auto"] == .bool(true), id: id, name: name, presets: p["presets"] == .bool(true))
         }
         let models = raw["models"].list.compactMap { m -> RemoteModels? in
-            guard let provider = m["provider"].text, case let .array(list) = m["models"] else { return nil }
+            guard let provider = m["provider"].nonEmpty, case let .array(list) = m["models"] else { return nil }
             let kept = list.compactMap { x -> RemoteModel? in
-                guard let value = x["value"].text else { return nil }
-                return RemoteModel(effortLevels: x["effort_levels"].list.compactMap(\.text), name: x["name"].text ?? value, value: value)
+                guard let value = x["value"].nonEmpty else { return nil }
+                return RemoteModel(effortLevels: x["effort_levels"].list.compactMap(\.nonEmpty), name: x["name"].nonEmpty ?? value, value: value)
             }
             return RemoteModels(models: kept, provider: provider)
         }
         var accounts: [RemoteAccount] = []
         for a in raw["accounts"].list {
-            if let id = a["id"].text, let name = a["name"].text, !accounts.contains(where: { $0.id == id }) { accounts.append(.init(id: id, name: name)) }
+            if let id = a["id"].nonEmpty, let name = a["name"].nonEmpty, !accounts.contains(where: { $0.id == id }) { accounts.append(.init(id: id, name: name)) }
         }
         var runs: [RemoteProjectRun] = []
         for r in raw["runs"].list {
-            guard let provider = r["provider"].text else { continue }
+            guard let provider = r["provider"].nonEmpty else { continue }
             let folder: String?
             switch r["folder"] {
             case .null?: folder = nil
@@ -769,7 +769,7 @@ public final class Sync {
             default: continue
             }
             if runs.contains(where: { $0.folder == folder }) { continue }
-            runs.append(.init(effort: r["effort"].text, folder: folder, model: r["model"].text, provider: provider))
+            runs.append(.init(effort: r["effort"].nonEmpty, folder: folder, model: r["model"].nonEmpty, provider: provider))
         }
         return Controls(accounts: accounts.isEmpty ? nil : accounts, allowAuto: allowAuto, models: models, presets: presetList, providers: providers, runs: runs.isEmpty ? nil : runs)
     }
@@ -942,39 +942,5 @@ public final class Sync {
     public func liveActivity(card: RemoteLiveCard?, startToken: String? = nil) async throws {
         guard has("liveactivity") else { return }
         _ = try await ask(.liveActivity(.init(card: card, startToken: startToken)))
-    }
-}
-
-extension Optional where Wrapped == JSONValue {
-    subscript(key: String) -> JSONValue? {
-        if case let .object(o)? = self { o[key] } else { nil }
-    }
-
-    /// A list, or none.
-    var list: [JSONValue] {
-        if case let .array(a)? = self { a } else { [] }
-    }
-
-    var string: String? {
-        if case let .string(s)? = self { s } else { nil }
-    }
-
-    /// A string with something in it.
-    var text: String? {
-        if case let .string(s)? = self, !s.isEmpty { s } else { nil }
-    }
-}
-
-extension JSONValue {
-    subscript(key: String) -> JSONValue? {
-        if case let .object(o) = self { o[key] } else { nil }
-    }
-
-    var string: String? {
-        if case let .string(s) = self { s } else { nil }
-    }
-
-    var text: String? {
-        if case let .string(s) = self, !s.isEmpty { s } else { nil }
     }
 }

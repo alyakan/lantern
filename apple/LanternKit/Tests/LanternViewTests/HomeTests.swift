@@ -1,0 +1,228 @@
+import Foundation
+import LanternProtocol
+import LanternView
+import Testing
+
+private func j(_ text: String) -> JSONValue {
+    try! JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+}
+
+private func chat(_ slot: String = "a", title: String? = "Release", project: String? = "lantern", status: ChatStatus = .idle, activeAt: Int = 1000,
+                  color: String? = nil, preview: String? = nil, role: String? = nil, lead: String? = nil, workflow: RemoteWorkflow? = nil) -> RemoteChat
+{
+    RemoteChat(activeAt: activeAt, lastSeq: 1, lead: lead, preview: preview, project: project, projectColor: color, role: role, slot: slot, status: status, title: title, workflow: workflow)
+}
+
+private func wait(_ id: String = "p1", slot: String = "a", title: String? = nil, tool: String = "Bash", input: String = #"{"command":"ls"}"#, at: Int = 1) -> Waiting {
+    Waiting(at: at, chatTitle: title, input: j(input), requestId: id, slot: slot, toolName: tool)
+}
+
+@Suite("The Home screen")
+struct HomeTests {
+    @Test func saysWhatWaitsInCountsByKindAndProjectTheOldestsFirst() {
+        let list = cards([
+            wait("q", slot: "b", tool: "AskUserQuestion", input: #"{"questions":[{"question":"Which?","header":"W","options":[{"label":"A"}]}]}"#, at: 1),
+            wait("a1", at: 2), wait("a2", at: 3), wait("p", tool: "ExitPlanMode", input: #"{"plan":"x"}"#, at: 4),
+        ], chats: [chat(), chat("b", project: "fuelfox")])
+        #expect(needsSummary(list) == "1 question in fuelfox · 2 approvals in lantern · 1 plan in lantern")
+        #expect(needsSummary([]) == "")
+    }
+
+    @Test func saysTimesInAFewWords() {
+        let now = 10_000_000
+        #expect([ago(now - 5000, now: now), ago(now - 4 * 60000, now: now), ago(now - 2 * 3_600_000, now: now), ago(now - 86_400_000, now: now), ago(now - 3 * 86_400_000, now: now)] == ["now", "4 min", "2 h", "1 day", "3 days"])
+    }
+
+    @Test func stacksWhatWaitsOldestFirstEachWithItsChatAndWhereItIs() {
+        let list = cards([wait("late", slot: "b", title: "Other", at: 9), wait("early", at: 2)], chats: [chat(), chat("b", title: nil, project: nil)])
+        #expect(list.map(\.waiting.requestId) == ["early", "late"])
+        #expect(list[0].from == "Release, in lantern")
+        #expect(list[1].from == "Other")
+    }
+
+    @Test func listsWhatNeedsYouFirstThenWorkingThenTheRestWithWhatToSayAtTheRight() {
+        let now = 5 * 60000 + 1000
+        let r = rows([chat("old", title: "Network tab", status: .asleep, activeAt: 10), chat("now", title: "release", status: .working, activeAt: 1000), chat("idle", title: nil, activeAt: 999), chat("n", status: .needsYou, activeAt: 500)], now: now)
+        #expect(r.map(\.slot) == ["n", "now", "idle", "old"])
+        #expect(r.map(\.note) == ["Needs you", nil, "5 min", "Asleep"])
+        #expect(r[1].initial == "L" && r[1].project == "lantern")
+        #expect(r[2].title == "New chat")
+    }
+
+    @Test func putsTheNewestFirstWithinEach() {
+        let r = rows([
+            chat("n1", status: .needsYou, activeAt: 100), chat("n2", status: .needsYou, activeAt: 300),
+            chat("w1", status: .working, activeAt: 900), chat("w2", status: .working, activeAt: 500),
+            chat("s1", status: .asleep, activeAt: 50), chat("s2", status: .asleep, activeAt: 80), chat("i1", activeAt: 70),
+        ], now: 1000, workingSince: ["w1": 400, "w2": 450])
+        #expect(r.map(\.slot) == ["n2", "n1", "w2", "w1", "s2", "i1", "s1"])
+    }
+
+    @Test func keepsWorkingChatsWhereTheyAreAsTheyWork() {
+        let at = { (a1: Int, a2: Int) in rows([chat("w1", status: .working, activeAt: a1), chat("w2", status: .working, activeAt: a2)], now: 9000, workingSince: ["w1": 100, "w2": 200]).map(\.slot) }
+        #expect(at(300, 250) == ["w2", "w1"])
+        #expect(at(300, 900) == ["w2", "w1"])
+        #expect(at(950, 250) == ["w2", "w1"])
+    }
+
+    @Test func fallsBackToActivityThenToTheSlotSoTheOrderIsAlwaysTheSame() {
+        let a = rows([chat("b", activeAt: 5), chat("a", activeAt: 5)], now: 9000).map(\.slot)
+        let b = rows([chat("a", activeAt: 5), chat("b", activeAt: 5)], now: 9000).map(\.slot)
+        #expect(a == ["a", "b"])
+        #expect(b == a)
+        #expect(rows([chat("x", status: .working, activeAt: 10), chat("y", status: .working, activeAt: 20)], now: 9000).map(\.slot) == ["y", "x"])
+    }
+
+    @Test func listsChatsUnderTheirProjectsByNameThoseWithNoneLast() {
+        let list = rows([
+            chat("a1", project: "alpha", activeAt: 100), chat("b1", project: "beta", status: .needsYou, activeAt: 900), chat("n1", project: nil, activeAt: 1000),
+            chat("a2", project: "alpha", activeAt: 800), chat("b2", project: "beta", activeAt: 50),
+        ], now: 2000)
+        let g = groups(list)
+        #expect(g.map(\.project) == ["alpha", "beta", ""])
+        #expect(g.map { $0.rows.map(\.slot) } == [["a2", "a1"], ["b1", "b2"], ["n1"]])
+        #expect(g.map(\.needsYou) == [0, 1, 0])
+        #expect(groups([]).isEmpty)
+    }
+
+    @Test func keepsProjectsInNameOrderWhateverTheirChatsAreDoing() {
+        let list = rows([
+            chat("a", project: "alpha", status: .working, activeAt: 900), chat("b", project: "beta", activeAt: 990),
+            chat("c", project: "charlie", status: .needsYou, activeAt: 100), chat("d", project: "delta", status: .working, activeAt: 500),
+            chat("e", project: "echo", status: .needsYou, activeAt: 300), chat("n", project: nil, status: .asleep, activeAt: 10),
+        ], now: 2000, workingSince: ["a": 400, "d": 450])
+        #expect(groups(list).map(\.project) == ["alpha", "beta", "charlie", "delta", "echo", ""])
+        for status in [ChatStatus.idle, .working, .needsYou] {
+            let g = groups(rows([chat("a", project: "alpha", status: .working, activeAt: 900), chat("z", project: "zed", status: status, activeAt: 50)], now: 9000, workingSince: ["a": 100, "z": 200]))
+            #expect(g.map(\.project) == ["alpha", "zed"])
+        }
+    }
+
+    @Test func keepsProjectsWhereTheyAreWhateverTheCaseOfTheirNames() {
+        let at = { (a: Int, b: Int, c: Int) in groups(rows([chat("1", project: "lantern", activeAt: a), chat("2", project: "Zed", activeAt: b), chat("3", project: "api", activeAt: c)], now: 9000)).map(\.project) }
+        #expect(at(1, 2, 3) == ["api", "lantern", "Zed"])
+        #expect(at(3, 1, 2) == ["api", "lantern", "Zed"])
+        #expect(at(2, 3, 1) == ["api", "lantern", "Zed"])
+    }
+
+    @Test func showsAProjectInTheColourTheMacGaveItAndAPlainOneOtherwise() {
+        #expect(projectColorOf("#5b5bd6") == "#5b5bd6")
+        for bad in [nil, "", "red", "#12345", "#12345g", "5b5bd6", "#5b5bd6aa"] { #expect(projectColorOf(bad) == nil) }
+        #expect(projectTint("#5b5bd6") == Tint(bg: "#5b5bd626", fg: "#5b5bd6"))
+        #expect(projectTint(nil).fg == "#566272")
+        // A light colour's words are darkened on the light page, and a very dark one's lightened on the night one.
+        #expect(projectTint("#f5d90a").fg != "#f5d90a")
+        #expect(luminance(projectTint("#f5d90a").fg) < 0.3)
+        #expect(projectTint("#f5d90a", plain: Tint(bg: "#27313c", fg: "#a7b2bf")).fg == "#f5d90a")
+        #expect(luminance(projectTint("#101820", plain: Tint(bg: "#27313c", fg: "#a7b2bf")).fg) > luminance("#101820"))
+        let r = rows([chat("a", project: "lantern", color: "#0f8a7e"), chat("b", project: "site", color: "javascript:1")], now: 5000)
+        #expect(Dictionary(uniqueKeysWithValues: r.map { ($0.slot, $0.projectColor) }) == ["a": "#0f8a7e", "b": nil])
+    }
+}
+
+@Suite("A row's preview, time worked and tile")
+struct RowTests {
+    let now = 10_000_000
+
+    @Test func isTheLineTheMacSentTrimmedAndNoneFromAMacThatSentNothing() {
+        #expect(rows([chat(preview: "  The tests pass.  ")], now: now)[0].preview == "The tests pass.")
+        #expect(rows([chat()], now: now)[0].preview == nil)
+        #expect(rows([chat(preview: "   ")], now: now)[0].preview == nil)
+    }
+
+    @Test func saysHowLongAChatHasBeenWorkingOnceItHasBeenAWhile() {
+        #expect(rows([chat(status: .working, activeAt: now - 5 * 60000)], now: now)[0].elapsed == "5 min")
+        #expect(rows([chat(status: .working, activeAt: now - 10000)], now: now)[0].elapsed == nil)
+        #expect(rows([chat("w", status: .working, activeAt: now - 1000)], now: now, workingSince: ["w": now - 3 * 3_600_000])[0].elapsed == "3 h")
+        #expect(rows([chat(activeAt: now - 5 * 60000)], now: now)[0].elapsed == nil)
+    }
+
+    @Test func putsTheProjectsLetterOnATileAndAnAgentsRoles() {
+        #expect(rows([chat(title: "Phone reconnect", project: "lantern")], now: now)[0].initial == "L")
+        #expect(rows([chat(title: "Phone reconnect", project: nil)], now: now)[0].initial == "P")
+        #expect(rows([chat(title: "x", project: "lantern", role: "Reviewer")], now: now)[0].initial == "R")
+    }
+
+    @Test func areShortAtTheRightOfAWorkingChat() {
+        #expect(["4 min", "12 min", "3 h", "1 day", "6 days"].map(short) == ["4m", "12m", "3h", "1d", "6d"])
+    }
+
+    @Test func sayWhenAFinishedChatWasDone() {
+        let cal = Calendar.current
+        let at = { (m: Int, d: Int, h: Int, min: Int) in Int(cal.date(from: DateComponents(year: 2026, month: m, day: d, hour: h, minute: min))!.timeIntervalSince1970 * 1000) }
+        let now = at(12, 10, 18, 0)
+        #expect(doneWhen(at(12, 10, 15, 21), now: now) == "done 15:21")
+        #expect(doneWhen(at(12, 8, 9, 5), now: now) == "done Tue")
+        #expect(doneWhen(at(11, 3, 9, 5), now: now) == "done 3 Nov")
+    }
+
+    @Test func foldsATeamsAgentsUnderItsLead() {
+        let r = rows([
+            chat("lead", title: "Ship it", workflow: .team), chat("rev", title: "reviewer-docs", status: .needsYou, role: "Reviewer", lead: "lead"),
+            chat("qa", title: "qa", status: .working, role: "QA", lead: "lead"), chat("lone", title: "Lone agent", lead: "gone"),
+        ], now: now)
+        #expect(r.map(\.slot) == ["lead", "lone"])
+        #expect(r[0].team?.agents.map(\.slot) == ["rev", "qa"])
+        #expect(r[0].note == "Needs you" && r[0].rank == 0)
+        #expect(r[0].team?.agents.first?.title == "docs")
+        #expect(teamSummary(r[0].team!) == "2 agents · 1 working · 1 needs you")
+    }
+}
+
+@Suite("The labelled stretches of the recent list")
+struct SectionTests {
+    let now = 10_000_000
+
+    @Test func arePinnedFirstThenWorkingThenEarlier() {
+        let list = rows([chat("n", status: .needsYou), chat("w", status: .working), chat("i"), chat("p", status: .asleep, activeAt: 1), chat("z", activeAt: 5)], now: now, pins: ["p"])
+        #expect(sections(list).map(\.label) == ["Pinned", "Working", "Earlier"])
+        #expect(sections(list).map { $0.rows.map(\.slot) } == [["p"], ["n", "w"], ["i", "z"]])
+    }
+
+    @Test func keepsAsleepAndStoppedChatsInEarlierTheMostRecentFirst() {
+        let parts = sections(rows([chat("a", status: .asleep, activeAt: 10), chat("i", activeAt: 1), chat("b", status: .asleep, activeAt: 20), chat("e", status: .ended, activeAt: 2)], now: now))
+        #expect(parts.map(\.label) == ["Earlier"])
+        #expect(parts[0].rows.map(\.slot) == ["b", "a", "e", "i"])
+    }
+
+    @Test func isOneStretchWhenEveryChatIsAlike() {
+        #expect(sections(rows([chat("a"), chat("b")], now: now)).map(\.key) == [.earlier])
+        #expect(sections([]).isEmpty)
+    }
+}
+
+@Suite("Which chats answer a search")
+struct SearchTests {
+    private func row(_ c: RemoteChat) -> Row {
+        rows([c], now: 10_000_000)[0]
+    }
+
+    @Test func isEveryWordAnywhereInTheTitleProjectOrPreview() {
+        let r = row(chat(title: "Storage audit", project: "network-monitor", preview: "Bash npm test"))
+        #expect(matches(r, "storage"))
+        #expect(matches(r, "AUDIT monitor"))
+        #expect(matches(r, "npm"))
+        #expect(!matches(r, "storage zebra"))
+    }
+
+    @Test func isEveryChatWhenNothingIsTyped() {
+        #expect(matches(row(chat()), ""))
+        #expect(matches(row(chat()), "   "))
+    }
+
+    @Test func copesWithAChatThatHasNoProjectOrPreview() {
+        #expect(matches(row(chat(project: nil)), "release"))
+        #expect(!matches(row(chat(project: nil)), "nil"))
+    }
+}
+
+@Suite("Unread")
+struct UnreadTests {
+    @Test func isAWaitingChatThatMovedOnSinceItWasLastShown() {
+        #expect(!isUnread(chat(activeAt: 50), seen: nil))
+        #expect(isUnread(chat(activeAt: 50), seen: [:]))
+        #expect(!isUnread(chat(activeAt: 50), seen: ["a": 50]))
+        #expect(isUnread(chat(activeAt: 51), seen: ["a": 50]))
+        #expect(!isUnread(chat(status: .working, activeAt: 51), seen: ["a": 50]))
+    }
+}

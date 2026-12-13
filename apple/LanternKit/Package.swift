@@ -9,7 +9,7 @@ let package = Package(
     name: "LanternKit",
     platforms: [.iOS(.v26), .macOS(.v26)],
     products: [
-        .library(name: "LanternKit", targets: ["LanternProtocol", "LanternDesign", "LanternNoise", "LanternLink", "LanternSync", "LanternStore"]),
+        .library(name: "LanternKit", targets: ["LanternProtocol", "LanternDesign", "LanternNoise", "LanternLink", "LanternSync", "LanternStore", "LanternView"]),
     ],
     targets: [
         .target(name: "LanternProtocol"),
@@ -18,7 +18,9 @@ let package = Package(
         .target(name: "LanternLink", dependencies: ["LanternNoise", "LanternProtocol"], swiftSettings: mainActor),
         /// The phone's picture of its Mac: pure values, built from what the Mac sends (the React Native app's sync/reducer.ts).
         .target(name: "LanternSync", dependencies: ["LanternProtocol"]),
-        .target(name: "LanternStore", dependencies: ["LanternLink", "LanternSync", "LanternProtocol"], swiftSettings: mainActor),
+        /// What the screens say, worked out from the state as pure values (the React Native app's view/*.ts).
+        .target(name: "LanternView", dependencies: ["LanternProtocol", "LanternSync"]),
+        .target(name: "LanternStore", dependencies: ["LanternLink", "LanternSync", "LanternView", "LanternProtocol"], swiftSettings: mainActor),
         /// The fake Mac and the Mac's recorded handshakes (written by src-tauri's secure.rs tests), for the tests above.
         .target(
             name: "LanternTestSupport",
@@ -28,7 +30,8 @@ let package = Package(
         ),
         .testTarget(name: "LanternNoiseTests", dependencies: ["LanternNoise", "LanternTestSupport"], resources: [.copy("Fixtures")]),
         .testTarget(name: "LanternLinkTests", dependencies: ["LanternLink", "LanternTestSupport"], swiftSettings: mainActor),
-        .testTarget(name: "LanternStoreTests", dependencies: ["LanternStore", "LanternLink", "LanternSync", "LanternProtocol"], swiftSettings: mainActor),
+        .testTarget(name: "LanternStoreTests", dependencies: ["LanternStore", "LanternLink", "LanternSync", "LanternView", "LanternProtocol"], swiftSettings: mainActor),
+        .testTarget(name: "LanternViewTests", dependencies: ["LanternView", "LanternProtocol", "LanternSync"]),
         .testTarget(name: "LanternSyncTests", dependencies: ["LanternSync", "LanternProtocol"]),
         .testTarget(name: "LanternDesignTests", dependencies: ["LanternDesign"]),
         .testTarget(name: "LanternProtocolTests", dependencies: ["LanternProtocol"], resources: [.copy("Fixtures")]),
