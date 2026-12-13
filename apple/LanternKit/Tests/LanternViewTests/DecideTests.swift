@@ -120,3 +120,22 @@ struct ReviewQueueTests {
         #expect(moreWaitingWords(3) == "3 more waiting after this")
     }
 }
+
+@Suite("A question's answers")
+struct AnswersTests {
+    let qs = [Question(question: "Which?", header: "", options: [], multiSelect: false), Question(question: "Also?", header: "", options: [], multiSelect: true)]
+
+    @Test func everyQuestionNeedsAnAnswer() {
+        #expect(answersFrom(qs, picks: ["Which?": ["A"]], typed: [:]) == nil)
+    }
+
+    @Test func picksJoinAndTypedWordsWin() throws {
+        let a = try #require(answersFrom(qs, picks: ["Which?": ["A"], "Also?": ["X", "Y"]], typed: ["Which?": "  My own  "]))
+        #expect(a.map(\.0) == ["Which?", "Also?"])
+        #expect(a.map(\.1) == ["My own", "X, Y"])
+    }
+
+    @Test func blankTypedWordsFallBackToThePicks() {
+        #expect(answersFrom([qs[0]], picks: ["Which?": ["A"]], typed: ["Which?": "   "])?.first?.1 == "A")
+    }
+}

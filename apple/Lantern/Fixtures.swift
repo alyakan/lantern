@@ -9,10 +9,18 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff, settings
+        case home, empty, pair, offline, chat, diff, settings, review
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? { requested == .chat || requested == .diff || requested == .settings ? "b" : nil }
+
+        /// The decision Home's Review opens on in the review fixture: the oldest waiting.
+        /// `-at p2` opens on another one, for its screenshot.
+        static var firstDecision: DecideRequest {
+            let args = ProcessInfo.processInfo.arguments
+            let at = args.firstIndex(of: "-at").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "p1"
+            return DecideRequest(slot: ["p2": "c"][at] ?? "a", requestId: at, queue: true)
+        }
 
         /// What the made-up Mac lets a phone choose.
         static let controls = Controls(
@@ -71,7 +79,7 @@
             case .offline:
                 m.pretend(.offline(reason: "Your Mac didn't answer.", retryIn: .seconds(8)))
                 fill(m)
-            case .home:
+            case .home, .review:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
             case .chat, .diff, .settings:
@@ -104,7 +112,21 @@
             m.sync.apply(.welcome(epoch: 1))
             m.sync.apply(.pushed(.chats(.init(chats: chats))))
             let waiting = [
-                Waiting(at: now - 2 * min, chatTitle: "Phone reconnect after sleep", input: .object(["command": .string("npm test"), "description": .string("Run the phone's tests")]), requestId: "p1", slot: "a", toolName: "Bash"),
+                Waiting(at: now - 2 * min, chatTitle: "Phone reconnect after sleep", input: .object(["command": .string("npm test -- --runInBand mobile/src/net"), "description": .string("Run the phone's network tests")]), requestId: "p1", slot: "a", toolName: "Bash"),
+                Waiting(at: now - min, chatTitle: "Meal plan sync", input: .object([
+                    "file_path": .string("/Users/aly/dev/fuelfox/Sources/Plans/PlanSync.swift"),
+                    "old_string": .string("    let retries = 3\n    let delay: Duration = .seconds(2)"),
+                    "new_string": .string("    let retries = 5\n    let delay: Duration = .seconds(1)\n    let backoff = 2.0"),
+                ]), requestId: "p2", slot: "c", toolName: "Edit"),
+                Waiting(at: now - min / 2, chatTitle: "Phone reconnect after sleep", input: .object(["questions": .array([.object([
+                    "question": .string("Which way should the phone reconnect after sleep?"),
+                    "header": .string("Reconnect"),
+                    "multiSelect": .bool(false),
+                    "options": .array([
+                        .object(["label": .string("At once"), "description": .string("Dial the Mac as soon as the app wakes")]),
+                        .object(["label": .string("On first look"), "description": .string("Wait until a screen needs the Mac")]),
+                    ]),
+                ])])]), requestId: "p3", slot: "a", toolName: "AskUserQuestion"),
             ]
             m.sync.apply(.waiting(waiting, observed: [:]))
             m.pins.set("d", pinned: true)

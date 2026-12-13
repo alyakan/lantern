@@ -12,6 +12,11 @@ struct HomeView: View {
     @Environment(\.theme) private var theme
     @State private var query = ""
     @State private var settings = false
+    #if DEBUG
+        @State private var deciding: DecideRequest? = Fixture.requested == .review ? Fixture.firstDecision : nil
+    #else
+        @State private var deciding: DecideRequest?
+    #endif
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -24,6 +29,19 @@ struct HomeView: View {
         .sheet(isPresented: $settings) {
             SettingsView().themed().environment(model)
         }
+        // Review goes through what waits in one sheet: each answered decision gives its place to the next.
+        .sheet(isPresented: Binding(get: { deciding != nil }, set: { if !$0 { deciding = nil } })) {
+            if let current = deciding {
+                DecideSheet(request: $deciding, current: current)
+                    .id(current.requestId)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
+                    .animation(.smooth(duration: 0.35), value: current.requestId)
+                    .themed()
+                    .environment(model)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+        }
     }
 
     private func list(now: Int) -> some View {
@@ -33,7 +51,9 @@ struct HomeView: View {
         let waiting = cards(s.waiting, chats: s.chats)
         return List(selection: $open) {
             if query.isEmpty, !waiting.isEmpty {
-                NeedsYouCard(cards: waiting) { open = waiting.first?.waiting.slot }
+                NeedsYouCard(cards: waiting) {
+                    if let first = firstWaiting(s.waiting) { deciding = DecideRequest(slot: first.slot, requestId: first.requestId, queue: true) }
+                }
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
@@ -153,7 +173,7 @@ struct SectionHeader: View {
     }
 }
 
-/// What waits on you, above the chats: how many, and of what kind and where. Tapping it goes to the first.
+/// What waits on you, above the chats: how many, and of what kind and where. Review goes through them, the oldest first.
 struct NeedsYouCard: View {
     let cards: [Card]
     let go: () -> Void
@@ -177,16 +197,19 @@ struct NeedsYouCard: View {
                         .lineLimit(2)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(theme.accentInk)
+                Text("Review")
+                    .font(.lantern(.footnote).weight(.semibold))
+                    .foregroundStyle(theme.onAccent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(theme.accent, in: Capsule())
             }
             .padding(14)
             .background(theme.accentSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.accent.opacity(0.45), lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Opens the first")
+        .accessibilityHint("Goes through what waits, the oldest first")
     }
 }
 

@@ -70,14 +70,15 @@ struct FileDiffView: View {
                 } else {
                     ScrollView([.vertical, .horizontal]) {
                         // Each line as wide as the widest, and never narrower than the screen, so the tints run edge to edge.
-                        VStack(alignment: .leading, spacing: 0) {
+                        // A one-column grid: the column is as wide as its widest line, and each line fills it.
+                        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                                DiffLine(row: row)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                GridRow {
+                                    DiffLine(row: row)
+                                        .frame(minWidth: width, maxWidth: .infinity, alignment: .leading)
+                                }
                             }
                         }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(minWidth: width, alignment: .leading)
                         .padding(.vertical, 8)
                     }
                     .defaultScrollAnchor(.topLeading)

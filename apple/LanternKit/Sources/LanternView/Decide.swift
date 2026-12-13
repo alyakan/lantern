@@ -1,3 +1,4 @@
+import Foundation
 import LanternProtocol
 import LanternSync
 
@@ -97,4 +98,17 @@ public func nextWaiting(_ waiting: [Waiting], after requestId: String) -> Waitin
 /// "2 more waiting after this", or nil when nothing else waits.
 public func moreWaitingWords(_ count: Int) -> String? {
     count > 0 ? "\(count) more waiting after this" : nil
+}
+
+/// A question prompt's answers, in its questions' order: what was typed (trimmed) wins over what was picked, several picks are
+/// joined with ", ". Nil while any question has no answer.
+public func answersFrom(_ questions: [Question], picks: [String: [String]], typed: [String: String]) -> [(String, String)]? {
+    var out: [(String, String)] = []
+    for q in questions {
+        let text = typed[q.question]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let answer = text.isEmpty ? (picks[q.question] ?? []).joined(separator: ", ") : text
+        if answer.isEmpty { return nil }
+        out.append((q.question, answer))
+    }
+    return out
 }
