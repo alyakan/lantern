@@ -98,80 +98,112 @@ struct ChatSettingsView: View {
     private func form(_ chat: RemoteChat) -> some View {
         let sheet = chatSettingsSheet(chat: chat, controls: controls, configuration: configuration, features: features)
         let busy = chat.status == .working || chat.status == .needsYou
-        List {
-            Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
                 head(chat, sheet: sheet)
-            }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))
-
-            if let note = sheet.pendingNote {
-                Section { Text(note).font(.lantern(.callout)).foregroundStyle(theme.ink) }
-                    .listRowBackground(theme.surface)
-            }
-            if let why = problem ?? sheet.off {
-                Section {
-                    Label(why, systemImage: problem != nil ? "exclamationmark.triangle.fill" : "info.circle")
-                        .font(.lantern(.callout))
-                        .foregroundStyle(problem != nil ? theme.del : theme.muted)
-                }
-                .listRowBackground(theme.surface)
-            }
-            if !loaded {
-                Section { ProgressView().frame(maxWidth: .infinity).tint(theme.muted) }
-                    .listRowBackground(theme.surface)
-            } else {
-                Section("How it runs") {
-                    choiceRow("Permissions", .mode, sheet.modes, value: chat.permissions?.rawValue ?? "ask", chat: chat, quiet: sheet.off) { pick(.mode, $0, chat) }
-                    if !sheet.workflows.isEmpty {
-                        choiceRow("Workflow", .workflow, sheet.workflows, value: chat.workflow?.rawValue ?? "chat", chat: chat, quiet: sheet.off) { pick(.workflow, $0, chat) }
+                if let note = sheet.pendingNote { noteCard(note, alert: false) }
+                if let why = problem ?? sheet.off { noteCard(why, alert: problem != nil) }
+                if !loaded {
+                    ProgressView().tint(theme.muted).frame(maxWidth: .infinity).padding(.vertical, 16)
+                } else {
+                    SettingsGroup(label: "How it runs") {
+                        choiceRow("Permissions", .mode, sheet.modes, value: chat.permissions?.rawValue ?? "ask", chat: chat, quiet: sheet.off) { pick(.mode, $0, chat) }
+                        if !sheet.workflows.isEmpty {
+                            choiceRow("Workflow", .workflow, sheet.workflows, value: chat.workflow?.rawValue ?? "chat", chat: chat, quiet: sheet.off) { pick(.workflow, $0, chat) }
+                        }
                     }
+                    runsOn(chat, sheet: sheet)
+                    usage(chat)
                 }
-                .listRowBackground(theme.surface)
-                runsOn(chat, sheet: sheet)
-            }
-            if sheet.canRename {
-                Section {
-                    Button("Rename") {
-                        newTitle = chat.title ?? ""
-                        renaming = true
-                    }
-                    .foregroundStyle(theme.accentInk)
+                if sheet.canClose {
+                    let team = teamKindOf(chat)
+                    FootAction(title: team == .agent ? "Close this agent" : team == .lead ? "Close this team" : "Close this chat",
+                               note: busy && team == nil ? "The agent is busy in this chat. Stop it first, then close it."
+                                   : team == .agent ? "It stops, and its worktree and branch are removed. Its Lead is told."
+                                   : team == .lead ? "The team and its agents close on your Mac too."
+                                   : "It closes on your Mac too.",
+                               disabled: busy && team == nil) { closing = true }
                 }
-                .listRowBackground(theme.surface)
             }
-            if sheet.canClose {
-                let team = teamKindOf(chat)
-                Section {
-                    Button(team == .agent ? "Close this agent" : team == .lead ? "Close this team" : "Close this chat", role: .destructive) { closing = true }
-                        .disabled(busy && team == nil)
-                } footer: {
-                    Text(busy && team == nil ? "The agent is busy in this chat. Stop it first, then close it."
-                        : team == .agent ? "It stops, and its worktree and branch are removed. Its Lead is told."
-                        : team == .lead ? "The team and its agents close on your Mac too."
-                        : "It closes on your Mac too.")
-                }
-                .listRowBackground(theme.surface)
-            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 20)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
         }
         .animation(.smooth(duration: 0.25), value: loaded)
     }
 
-    /// The chat's name large, and what it runs on in pills under it.
+    /// A note over the settings (a change waiting, a refusal, why nothing can change now): a quiet card, red for a refusal.
+    private func noteCard(_ text: String, alert: Bool) -> some View {
+        Text(text)
+            .font(.lantern(.callout))
+            .foregroundStyle(alert ? theme.del : theme.ink2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .sheetCard()
+    }
+
+    /// The limits of what the chat runs on (its provider, or its Claude account), the tightest first.
+    private func usage(_ chat: RemoteChat) -> some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let now = Int(context.date.timeIntervalSince1970 * 1000)
+            let s = model.sync.state
+            let windows = currentUsageWindows(chatUsage(provider: chat.provider, account: chat.account, plan: s.plan, providers: s.providerUsage), now: now)
+            let first = tightestOf(windows, now: now)
+            VStack(alignment: .leading, spacing: 8) {
+                Eyebrow("Usage")
+                VStack(alignment: .leading, spacing: 12) {
+                    if windows.isEmpty {
+                        Text("\(chat.provider ?? "Claude") · Shows once a chat runs on it")
+                            .font(.lantern(.footnote))
+                            .foregroundStyle(theme.muted)
+                    } else {
+                        ForEach(windows.sorted { a, _ in a == first }, id: \.label) { w in LimitRow(view: windowOf(w, now: now)) }
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .sheetCard()
+            }
+        }
+    }
+
+    /// The chat's name large, what it runs on in pills under it, and a pencil to rename it.
     private func head(_ chat: RemoteChat, sheet: ChatSettingsSheet) -> some View {
         let account = chat.provider == nil ? accountName(controls, chat.account) : nil
         let model = configuration?.model ?? chat.preset.map { presetName(controls, $0) }
         let facts = [chat.provider ?? "Claude", account, model].compactMap { $0 }
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(chat.title?.trimmingCharacters(in: .whitespaces).isEmpty == false ? chat.title! : "This chat")
-                .font(.lantern(.title))
-                .foregroundStyle(theme.ink)
-                .lineLimit(2)
-            FlowPills(project: chat.project, color: chat.projectColor, facts: facts)
+        return HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(chat.title?.trimmingCharacters(in: .whitespaces).isEmpty == false ? chat.title! : "This chat")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(2)
+                FlowPills(project: chat.project, color: chat.projectColor, facts: facts)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if sheet.canRename {
+                Button {
+                    newTitle = chat.title ?? ""
+                    renaming = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(theme.ink2)
+                        .frame(width: 34, height: 34)
+                        .background(theme.raised, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Rename")
+            }
         }
-        .padding(.top, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        .padding(.top, 6)
+        .padding(.horizontal, 4)
     }
 
     @ViewBuilder
@@ -180,7 +212,7 @@ struct ChatSettingsView: View {
         let presetOn = !presetSelected.selected.isEmpty && presetSelected.selected != "default"
         let presetNow = sheet.presets.first { $0.value == presetSelected.selected }
         let accountRow = settingRow(.account, choices: sheet.accounts, value: chat.account ?? "", chat: chat, switching: switching)
-        Section("What it runs on") {
+        SettingsGroup(label: "What it runs on") {
             if configuring {
                 held("Provider")
                 held("Model")
@@ -216,7 +248,6 @@ struct ChatSettingsView: View {
                 }
             }
         }
-        .listRowBackground(theme.surface)
     }
 
     private func held(_ title: String) -> some View {
@@ -226,6 +257,7 @@ struct ChatSettingsView: View {
             ProgressView().controlSize(.small).tint(theme.muted)
         }
         .font(.lantern(.body))
+        .settingsRow()
     }
 
     private func choiceRow(_ title: String, _ kind: SettingKind, _ choices: [SettingChoice], value: String, chat: RemoteChat, quiet: String?, pick: @escaping (String) -> Void) -> some View {
@@ -423,7 +455,7 @@ private struct MenuRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 2)
+        .settingsRow()
     }
 
     @ViewBuilder

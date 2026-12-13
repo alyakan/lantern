@@ -15,10 +15,10 @@ struct ActivitySheet: View {
                     switch entry {
                     case let .step(step) where !step.files.isEmpty:
                         NavigationLink(value: step.files[0]) { line(step) }
-                            .listRowBackground(theme.surface)
+                            .listRowBackground(theme.sheetCard)
                     case let .step(step):
                         line(step)
-                            .listRowBackground(theme.surface)
+                            .listRowBackground(theme.sheetCard)
                     case let .note(_, text):
                         MarkdownView(text: text, font: .lantern(.callout))
                             .padding(.vertical, 4)

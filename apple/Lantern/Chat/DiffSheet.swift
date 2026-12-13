@@ -29,7 +29,7 @@ struct DiffSheet: View {
                                 Text(folder(file)).font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1).truncationMode(.head)
                             }
                         }
-                        .listRowBackground(theme.surface)
+                        .listRowBackground(theme.sheetCard)
                     }
                     .scrollContentBackground(.hidden)
                     .navigationTitle(request.files.count == 1 ? "1 file" : "\(request.files.count) files")

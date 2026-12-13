@@ -174,6 +174,16 @@ public func readingOf(_ id: String, plan: PlanUsage?, providers: [String: Provid
     id == "claude" ? claudeUsage(plan) : providers[id]
 }
 
+/// The limits a chat runs against: its provider's (named as the chat names it, "Codex"), or for Claude the account it is on.
+public func chatUsage(provider: String?, account: String?, plan: PlanUsage?, providers: [String: ProviderUsage]) -> ProviderUsage? {
+    guard let provider, provider != "Claude" else {
+        if let account, !account.isEmpty { return plan?.accounts.first { $0.id == account }.map(accountUsage) }
+        return claudeUsage(plan)
+    }
+    guard let id = usageProviders.first(where: { $0.name == provider })?.id, id != "claude" else { return nil }
+    return providers[id]
+}
+
 /// Which of one provider's limits is nearest its end: the worst off, then the fullest.
 public func tightestOf(_ windows: [UsageWindow], now: Int) -> UsageWindow? {
     var best: (w: UsageWindow, tone: UsageTone)?

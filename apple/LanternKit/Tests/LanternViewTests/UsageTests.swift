@@ -157,6 +157,17 @@ private let utc: Calendar = {
         #expect(accountUsage(a).windows.map(\.label) == ["Session"])
     }
 
+    @Test func aChatReadsTheLimitsOfWhatItRunsOn() {
+        let work = RemoteAccountPlan(id: "work", name: "Work", resetsAt: Self.at(2), used: 0.4, weekResetsAt: nil, weekUsed: nil)
+        let plan = PlanUsage(used: 0.1, resetsAt: Self.at(2), status: "allowed", accounts: [work])
+        let codex = ProviderUsage(provider: "codex", updatedAt: 1, windows: [UsageWindow(label: "5 hours", minutes: 300, resetsAt: Self.at(3), used: 0.5)])
+        #expect(chatUsage(provider: nil, account: nil, plan: plan, providers: ["codex": codex])?.windows.first?.used == 0.1)
+        // A chat on another Claude account counts that account's limits, not the default login's.
+        #expect(chatUsage(provider: nil, account: "work", plan: plan, providers: [:])?.windows.first?.used == 0.4)
+        #expect(chatUsage(provider: "Codex", account: nil, plan: plan, providers: ["codex": codex]) == codex)
+        #expect(chatUsage(provider: "Gemini", account: nil, plan: plan, providers: ["codex": codex]) == nil)
+    }
+
     @Test func aLimitsShortLineInTheBoardsWords() {
         #expect(paceWords("Out Thu 18:20") == "runs out Thu at this pace")
         #expect(paceWords("Out in 3 h") == "runs out in 3 h at this pace")

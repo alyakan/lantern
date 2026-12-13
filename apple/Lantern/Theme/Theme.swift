@@ -35,6 +35,8 @@ struct Theme: Equatable {
     var add: Color { Color(palette.add) }
     var del: Color { Color(palette.del) }
     var codeBackground: Color { Color(palette.codeBackground) }
+    /// A card on a sheet's glass: white in light, iOS's raised grey in dark (the surface grey would sink into the glass).
+    var sheetCard: Color { palette == .dark ? raised : ground }
 }
 
 private struct ThemeReader: ViewModifier {

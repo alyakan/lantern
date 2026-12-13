@@ -133,7 +133,7 @@ struct UsageSheet: View {
                             .accessibilityElement(children: .combine)
                         }
                     }
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .sheetCard()
                 }
             }
             .padding(16)
@@ -191,12 +191,12 @@ private struct ProviderCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .sheetCard()
     }
 }
 
 /// One limit: what it is and when it resets (coral once it is nearly out), its percent, and a bar.
-private struct LimitRow: View {
+struct LimitRow: View {
     let view: WindowView
     @Environment(\.theme) private var theme
 

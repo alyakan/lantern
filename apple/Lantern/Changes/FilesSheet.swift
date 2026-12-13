@@ -36,7 +36,7 @@ struct FilesSheet: View {
                                     Text(file).font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1).truncationMode(.head)
                                 }
                             }
-                            .listRowBackground(theme.surface)
+                            .listRowBackground(theme.sheetCard)
                         }
                     }
                 } else if let problem {

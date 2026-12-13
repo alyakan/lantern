@@ -52,7 +52,7 @@ struct ChangesSheet: View {
                         Section {
                             ForEach(files) { file in
                                 NavigationLink(value: file.path) { ChangedFileRow(file: file) }
-                                    .listRowBackground(theme.surface)
+                                    .listRowBackground(theme.sheetCard)
                             }
                         } header: {
                             header(files, base: mine?.base)
