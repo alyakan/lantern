@@ -362,7 +362,8 @@ private func pushed(_ state: SyncState, _ msg: ServerMessage) -> SyncState {
     case let .providerUsage(m):
         s.providerUsage = Dictionary(m.usage.map { ($0.provider, $0) }, uniquingKeysWith: { $1 })
     case let .plan(m):
-        s.plan = PlanUsage(updatedAt: m.updatedAt, used: m.used, resetsAt: m.resetsAt, status: m.status, week: m.weekUsed.map { .init(used: $0, resetsAt: m.weekResetsAt) }, accounts: m.accounts ?? [])
+        s.plan = PlanUsage(updatedAt: m.updatedAt, used: m.used, resetsAt: m.resetsAt, status: m.status, week: m.weekUsed.map { .init(used: $0, resetsAt: m.weekResetsAt) }, accounts: m.accounts ?? [],
+                           defaultUnseen: m.defaultUnseen ?? false)
     case let .event(m):
         let view = state.views[m.slot] ?? ChatView()
         s.waiting = settleWaiting(state.waiting, m.slot, m.event)

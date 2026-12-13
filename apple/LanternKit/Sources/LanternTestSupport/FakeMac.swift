@@ -23,6 +23,9 @@ public final class FakeMac: Transport {
         /// A whole message to answer a request with, as JSON, given the request's id (a newer Mac's answer in a shape this
         /// phone can't read); nil: answer as usual.
         public var rawAnswer: ((Request, Int) -> String?)?
+        /// What it pushes in the same breath as its Welcome, before the phone has asked anything (as the real Mac sends the chats,
+        /// the plan and the usage the moment it lets a phone in).
+        public var afterWelcome: [ServerMessage] = []
 
         public init(reachable: [String]? = nil, protocolVersion: Int = 1, hosts: [String] = [], features: [String] = [], dropAfterWelcome: Bool = false, answer: ((Request) throws -> JSONValue?)? = nil) {
             self.reachable = reachable
@@ -98,6 +101,7 @@ public final class FakeMac: Transport {
             case let .hello(hello):
                 hellos.append(hello)
                 send(.welcome(.init(appVersion: "test", epoch: o.epoch, features: o.features, hosts: o.hosts, macName: o.macName, protocol: o.protocolVersion)), on: conn)
+                for msg in o.afterWelcome { send(msg, on: conn) }
                 if o.dropAfterWelcome { Task { conn.link.end() } }
             case let .request(r):
                 requests.append(r.request)

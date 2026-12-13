@@ -125,7 +125,8 @@ struct UsageSheet: View {
                                     .font(.lantern(.body).weight(.semibold))
                                     .foregroundStyle(theme.ink2)
                                 Spacer()
-                                Text("Usage unavailable").font(.lantern(.footnote)).foregroundStyle(theme.muted)
+                                // The Mac learns a provider's limits from its chats: none has run on this one since it started.
+                                Text("Shows once a chat runs on it").font(.lantern(.footnote)).foregroundStyle(theme.muted)
                             }
                             .padding(.vertical, 12)
                             .padding(.horizontal, 14)

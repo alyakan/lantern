@@ -38,6 +38,19 @@ struct PairingConnectionTests {
         #expect(r.pushed == [.chats(.init(chats: []))])
     }
 
+    /// The Mac pushes the chats, the plan and the usage the moment it lets the phone in. They reach the app only after it has been
+    /// handed the connection (which starts it over for a new run of the Mac), or the plan, sent only when it changes, is wiped.
+    @Test func whatTheMacPushesAsItLetsThePhoneInComesAfterTheConnectionIsHandedOver() async throws {
+        var o = FakeMac.Options()
+        o.afterWelcome = [.chats(.init(chats: [])), .plan(.init(resetsAt: nil, status: "allowed", used: 0.4))]
+        let r = Rig(.pair, o)
+        var pushedBeforeSession: Int?
+        r.conn.onSession = { _ in pushedBeforeSession = r.pushed.count }
+        try await r.conn.pair(offer(r.k))
+        #expect(await until { r.pushed.count == 2 })
+        #expect(pushedBeforeSession == 0)
+    }
+
     /// A newer Mac may send something in a shape this phone can't read: that one message is skipped, not the whole link.
     @Test func aMessageThatDoesntDecodeIsSkippedAndTheLinkStaysOpen() async throws {
         let r = Rig()
@@ -150,6 +163,21 @@ struct StayingConnectedTests {
         #expect(await until { r.last?.kind == "connected" })
         r.mac.dropAll()
         #expect(await until { r.sessions.count == 2 && r.last?.kind == "connected" })
+        r.conn.stop()
+    }
+
+    /// Connecting again (every launch), the chats, plan and usage the Mac pushes as it lets the phone in reach the app only after
+    /// it has the connection: handed over later, it starts the Mac's run over and wipes the plan, which isn't sent again.
+    @Test func whatTheMacPushesAsItLetsThePhoneInComesAfterTheConnectionIsHandedOver() async {
+        var o = FakeMac.Options()
+        o.afterWelcome = [.chats(.init(chats: [])), .plan(.init(resetsAt: nil, status: "allowed", used: 0.4))]
+        let r = Rig(.connect, o)
+        r.store.mac = paired(r.k)
+        var pushedBeforeSession: Int?
+        r.conn.onSession = { _ in pushedBeforeSession = r.pushed.count }
+        await r.conn.start()
+        #expect(await until { r.pushed.count == 2 })
+        #expect(pushedBeforeSession == 0)
         r.conn.stop()
     }
 

@@ -1832,6 +1832,11 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(optional, as = "Option<Vec<RemoteAccountPlan>>")]
         accounts: Vec<RemoteAccountPlan>,
+        /// The default login hasn't said its limits yet (every chat so far ran on another account): `used`, `resets_at` and
+        /// `status` above stand for nothing, and only `accounts` is to be read. An older phone ignores it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        default_unseen: bool,
     },
     /// The Desk changed (see Request::Desk). Only sent to a phone that said "desk".
     Desk { desk: RemoteDesk },

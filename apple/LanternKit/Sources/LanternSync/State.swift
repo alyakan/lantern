@@ -31,14 +31,20 @@ public struct PlanUsage: Equatable, Hashable, Sendable, Codable {
     public var week: Week?
     /// The other Claude accounts' limits, each named.
     public var accounts: [RemoteAccountPlan]
+    /// The default login hasn't said its limits (every chat so far ran on another account): `used`, `resetsAt` and `status`
+    /// stand for nothing, and only `accounts` is read.
+    public var defaultUnseen: Bool
 
-    public init(updatedAt: Int? = nil, used: Double, resetsAt: Int?, status: String, week: Week? = nil, accounts: [RemoteAccountPlan] = []) {
+    public init(updatedAt: Int? = nil, used: Double, resetsAt: Int?, status: String, week: Week? = nil, accounts: [RemoteAccountPlan] = [],
+                defaultUnseen: Bool = false)
+    {
         self.updatedAt = updatedAt
         self.used = used
         self.resetsAt = resetsAt
         self.status = status
         self.week = week
         self.accounts = accounts
+        self.defaultUnseen = defaultUnseen
     }
 }
 

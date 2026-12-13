@@ -29,4 +29,9 @@ week_used?: number, week_resets_at?: number | null,
 /**
  * The other Claude accounts' limits, each its own (the fields above are the default login's). An older phone ignores it.
  */
-accounts?: Array<RemoteAccountPlan>, } | { "type": "desk", desk: RemoteDesk, } | { "type": "single", single: RemoteSingle | null, } | { "type": "work", work: RemoteWork, } | { "type": "web_cards", cards: Array<RemoteWebCard>, };
+accounts?: Array<RemoteAccountPlan>, 
+/**
+ * The default login hasn't said its limits yet (every chat so far ran on another account): `used`, `resets_at` and
+ * `status` above stand for nothing, and only `accounts` is to be read. An older phone ignores it.
+ */
+default_unseen?: boolean, } | { "type": "desk", desk: RemoteDesk, } | { "type": "single", single: RemoteSingle | null, } | { "type": "work", work: RemoteWork, } | { "type": "web_cards", cards: Array<RemoteWebCard>, };

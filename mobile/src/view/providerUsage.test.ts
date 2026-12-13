@@ -11,9 +11,20 @@ it("leaves missing usage unavailable and preserves a reported zero", () => {
   expect(currentUsageWindows(claudeUsage({ used: 0, resetsAt: null, status: "allowed" }))[0].used).toBe(0);
 });
 
+it("has no default-login reading while the Mac says the default login is unseen", () => {
+  expect(claudeUsage({ used: 0, resetsAt: null, status: "", defaultUnseen: true })).toBeUndefined();
+});
+
 describe("the tightest limit, for Home's ring", () => {
   const NOW = Date.UTC(2026, 10, 4, 12);
   const at = (hours: number) => NOW / 1000 + hours * 3600;
+
+  it("counts Claude's other accounts too, as when every chat runs on one of them", () => {
+    const work = { id: "work", name: "Work", used: 0.2, resets_at: at(2), week_used: 0.86, week_resets_at: at(30) };
+    const t = tightest({ used: 0, resetsAt: null, status: "", defaultUnseen: true, accounts: [work] }, {}, NOW)!;
+    expect(t.provider).toBe("Claude");
+    expect(t.view.percent).toBe(86);
+  });
 
   it("is nothing when no provider has said", () => {
     expect(tightest(null, {}, NOW)).toBeNull();

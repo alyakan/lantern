@@ -141,7 +141,8 @@ public func windowOf(_ w: UsageWindow, now: Int, calendar: Calendar = .current) 
 
 /// Claude's two windows as a reading like any provider's.
 public func claudeUsage(_ plan: PlanUsage?) -> ProviderUsage? {
-    guard let plan else { return nil }
+    // A default login that hasn't said its limits has none to show (not a made-up 0%).
+    guard let plan, !plan.defaultUnseen else { return nil }
     var windows = [UsageWindow(label: "Session", minutes: 300, resetsAt: plan.resetsAt, used: plan.used)]
     if let week = plan.week { windows.append(UsageWindow(label: "Week", minutes: 10080, resetsAt: week.resetsAt, used: week.used)) }
     return ProviderUsage(provider: "claude", updatedAt: plan.updatedAt ?? 0, windows: windows)
@@ -192,11 +193,14 @@ public struct Tightest: Equatable, Sendable {
 /// The one limit nearest its end across the providers: the worst off first, then the fullest. Nil when none has said.
 public func tightest(plan: PlanUsage?, providers: [String: ProviderUsage], now: Int) -> Tightest? {
     var best: Tightest?
-    for p in usageProviders {
-        guard let w = tightestOf(currentUsageWindows(readingOf(p.id, plan: plan, providers: providers), now: now), now: now) else { continue }
+    // Every provider, and each of Claude's other accounts beside its default login.
+    let readings = usageProviders.map { ($0.name, readingOf($0.id, plan: plan, providers: providers)) }
+        + (plan?.accounts ?? []).map { ("Claude", Optional(accountUsage($0))) }
+    for (name, reading) in readings {
+        guard let w = tightestOf(currentUsageWindows(reading, now: now), now: now) else { continue }
         let view = windowOf(w, now: now)
         if best == nil || view.tone > best!.view.tone || (view.tone == best!.view.tone && w.used > best!.window.used) {
-            best = Tightest(provider: p.name, window: w, view: view)
+            best = Tightest(provider: name, window: w, view: view)
         }
     }
     return best

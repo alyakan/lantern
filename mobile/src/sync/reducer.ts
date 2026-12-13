@@ -54,6 +54,8 @@ export interface PlanUsage {
   week?: { used: number; resetsAt: number | null };
   /** The other Claude accounts' limits, each named (a Mac that keeps them apart says them; the fields above are the default login's). */
   accounts?: RemoteAccountPlan[];
+  /** The default login hasn't said its limits (every chat so far ran on another account): only `accounts` is read. */
+  defaultUnseen?: boolean;
 }
 
 export interface ChatView {
@@ -449,7 +451,7 @@ export function reducer(state: State, action: Action): State {
         case "provider_usage":
           return { ...state, providerUsage: Object.fromEntries(msg.usage.map(p => [p.provider, p])) };
         case "plan":
-          return { ...state, plan: { ...(msg.updated_at ? { updatedAt: msg.updated_at } : {}), used: msg.used, resetsAt: msg.resets_at, status: msg.status, ...(typeof msg.week_used === "number" ? { week: { used: msg.week_used, resetsAt: msg.week_resets_at ?? null } } : {}), ...(msg.accounts?.length ? { accounts: msg.accounts } : {}) } };
+          return { ...state, plan: { ...(msg.updated_at ? { updatedAt: msg.updated_at } : {}), used: msg.used, resetsAt: msg.resets_at, status: msg.status, ...(typeof msg.week_used === "number" ? { week: { used: msg.week_used, resetsAt: msg.week_resets_at ?? null } } : {}), ...(msg.accounts?.length ? { accounts: msg.accounts } : {}), ...(msg.default_unseen ? { defaultUnseen: true } : {}) } };
         // A message of a kind this app doesn't know (a newer Mac's): left alone.
         default:
           return state;

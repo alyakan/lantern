@@ -1238,7 +1238,7 @@ impl Drop for Session<'_> {
 }
 
 /// The five-hour window and the weekly one, as a phone was last told them.
-type PlanSent = ((f64, Option<u64>, String), Option<(f64, Option<u64>)>, Option<u64>, Vec<protocol::RemoteAccountPlan>);
+type PlanSent = (Option<(f64, Option<u64>, String)>, Option<(f64, Option<u64>)>, Option<u64>, Vec<protocol::RemoteAccountPlan>);
 
 /// The answer to request `id`, sealed and queued for the phone.
 fn respond(link: &Link, channel: &mut Channel, id: u64, answer: Result<serde_json::Value, String>) -> Result<(), String> {
@@ -1392,12 +1392,17 @@ impl<'a> Session<'a> {
                 self.last_provider_usage = usage;
             }
         }
-        let sent: Option<PlanSent> = self.gw.hub.plan().map(|five| (five, self.gw.hub.week(), self.gw.hub.plan_updated_at(), self.gw.hub.account_plans()));
+        // Sent once any Claude account has said its limits: the default login's, or another's while the default login is unseen
+        // (every chat so far ran on another account).
+        let (five, week, accounts) = (self.gw.hub.plan(), self.gw.hub.week(), self.gw.hub.account_plans());
+        let sent: Option<PlanSent> = (five.is_some() || week.is_some() || !accounts.is_empty()).then(|| (five, week, self.gw.hub.plan_updated_at(), accounts));
         if !self.extras || sent.is_none() || sent == self.last_plan {
             return Ok(());
         }
-        if let Some(((used, resets_at, status), week, updated_at, accounts)) = sent.clone() {
-            send_message(link, channel, &ServerMessage::Plan { updated_at, used, resets_at, status, week_used: week.map(|w| w.0), week_resets_at: week.and_then(|w| w.1), accounts })?;
+        if let Some((five, week, updated_at, accounts)) = sent.clone() {
+            let default_unseen = five.is_none() && week.is_none();
+            let (used, resets_at, status) = five.unwrap_or((0.0, None, String::new()));
+            send_message(link, channel, &ServerMessage::Plan { updated_at, used, resets_at, status, week_used: week.map(|w| w.0), week_resets_at: week.and_then(|w| w.1), accounts, default_unseen })?;
         }
         self.last_plan = sent;
         Ok(())
@@ -2550,6 +2555,30 @@ pub(crate) mod tests {
         }
         assert!(matches!(next_event(&mut new).await, RemoteEvent::Todos { .. }));
         assert!(matches!(next_event(&mut old).await, RemoteEvent::AssistantText { .. }), "an older phone is sent the text and not the plan");
+    }
+
+    /// Every chat on a second Claude account and none on the default login: the phone is still sent the account's limits, with
+    /// the default login said to be unseen (not a made-up 0%).
+    #[tokio::test]
+    async fn a_second_accounts_limits_reach_the_phone_while_the_default_login_has_said_nothing() {
+        let r = rig();
+        r.hub.set_accounts(vec![account("work", "Work")]);
+        r.hub.opened("b", "/p");
+        r.hub.set_account_of("b", Some("work"));
+        r.bus.publish("b", UiEvent::PlanUsage { used: 0.6, resets_at: Some(7), status: "allowed".into() });
+        r.bus.publish("b", UiEvent::WeekUsage { used: 0.86, resets_at: Some(900) });
+        let key = generate_keypair().unwrap();
+        let mut p = phone_with(&r.gw, &key, Some(offer_secret(&r.store)), PROTOCOL_VERSION, &[protocol::PHONE_EXTRAS]).await.unwrap();
+        let (_, _, before) = p.ask(Request::Subscribe { slot: "b".into(), after: 0, epoch: EPOCH }).await;
+        let plan = |msgs: &[ServerMessage]| msgs.iter().find_map(|m| if let ServerMessage::Plan { default_unseen, accounts, .. } = m { Some((*default_unseen, accounts.clone())) } else { None });
+        let mut sent = plan(&before);
+        while sent.is_none() {
+            sent = plan(&[p.next().await.unwrap()]);
+        }
+        let (unseen, accounts) = sent.unwrap();
+        assert!(unseen, "the default login hasn't said its limits");
+        assert_eq!(accounts.len(), 1);
+        assert_eq!((accounts[0].name.as_str(), accounts[0].used, accounts[0].week_used), ("Work", Some(0.6), Some(0.86)));
     }
 
     #[tokio::test]

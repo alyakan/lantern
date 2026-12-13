@@ -6,7 +6,8 @@ import { windowOf, type WindowView } from "./plan";
 
 /** Older Macs send Claude's two windows separately from provider snapshots. */
 export function claudeUsage(plan: PlanUsage | null): ProviderUsage | undefined {
-  return plan ? { provider: "claude", updated_at: plan.updatedAt ?? 0, windows: [
+  // A default login that hasn't said its limits has none to show (not a made-up 0%).
+  return plan && !plan.defaultUnseen ? { provider: "claude", updated_at: plan.updatedAt ?? 0, windows: [
     { label: "Session", used: plan.used, resets_at: plan.resetsAt, minutes: 300 },
     ...(plan.week ? [{ label: "Week", used: plan.week.used, resets_at: plan.week.resetsAt, minutes: 10080 }] : []),
   ] } : undefined;
@@ -74,11 +75,13 @@ export function tightestOf(windows: UsageWindow[], now = Date.now()): UsageWindo
  */
 export function tightest(plan: PlanUsage | null, providers: Record<string, ProviderUsage> | null | undefined, now = Date.now()): Tightest | null {
   let best: Tightest | null = null;
-  for (const p of USAGE_PROVIDERS) {
-    const w = tightestOf(currentUsageWindows(readingOf(p.id, plan, providers), now), now);
+  // Every provider, and each of Claude's other accounts beside its default login.
+  const readings: [string, ProviderUsage | undefined][] = [...USAGE_PROVIDERS.map((p): [string, ProviderUsage | undefined] => [p.name, readingOf(p.id, plan, providers)]), ...(plan?.accounts ?? []).map((a): [string, ProviderUsage | undefined] => ["Claude", accountUsage(a)])];
+  for (const [name, reading] of readings) {
+    const w = tightestOf(currentUsageWindows(reading, now), now);
     if (!w) continue;
     const view = windowOf(w, now);
-    if (!best || RANK[view.tone] > RANK[best.view.tone] || (RANK[view.tone] === RANK[best.view.tone] && w.used > best.window.used)) best = { provider: p.name, window: w, view };
+    if (!best || RANK[view.tone] > RANK[best.view.tone] || (RANK[view.tone] === RANK[best.view.tone] && w.used > best.window.used)) best = { provider: name, window: w, view };
   }
   return best;
 }

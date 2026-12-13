@@ -139,6 +139,19 @@ private let utc: Calendar = {
         #expect(t.provider == "Codex" && t.view.tone == .ok && t.view.percent == 50)
     }
 
+    @Test func aDefaultLoginThatIsUnseenIsNoReading() {
+        let plan = PlanUsage(used: 0, resetsAt: nil, status: "", defaultUnseen: true)
+        #expect(claudeUsage(plan) == nil)
+    }
+
+    @Test func theHeadsLimitCountsTheOtherClaudeAccounts() throws {
+        let work = RemoteAccountPlan(id: "work", name: "Work", resetsAt: Self.at(2), used: 0.2, weekResetsAt: Self.at(30), weekUsed: 0.86)
+        let plan = PlanUsage(used: 0, resetsAt: nil, status: "", accounts: [work], defaultUnseen: true)
+        let t = try #require(tightest(plan: plan, providers: [:], now: Self.now))
+        #expect(t.provider == "Claude")
+        #expect(t.view.percent == 86)
+    }
+
     @Test func anotherAccountReadsLikeAnyProvider() {
         let a = RemoteAccountPlan(id: "work", name: "Work", resetsAt: Self.at(2), used: 0.4, weekResetsAt: nil, weekUsed: nil)
         #expect(accountUsage(a).windows.map(\.label) == ["Session"])

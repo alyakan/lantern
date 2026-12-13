@@ -535,6 +535,14 @@ struct ExtrasTests {
         #expect(reduce(before, .pushed(.unknown("from_a_newer_mac"))) == before)
     }
 
+    @Test func keepWhetherTheDefaultLoginIsUnseenWithTheOtherAccounts() {
+        let work = RemoteAccountPlan(id: "work", name: "Work", resetsAt: 7, used: 0.6, weekResetsAt: 900, weekUsed: 0.86)
+        let plan = run([.pushed(.plan(.init(accounts: [work], defaultUnseen: true, status: "", used: 0)))]).plan
+        #expect(plan?.defaultUnseen == true)
+        #expect(plan?.accounts == [work])
+        #expect(run([.pushed(.plan(.init(resetsAt: 99, status: "allowed", used: 0.4)))]).plan?.defaultUnseen == false)
+    }
+
     @Test func keepProviderSnapshotsApartFromClaudesAndClearThemForANewMacRun() {
         let usage = ProviderUsage(provider: "codex", updatedAt: 10, windows: [UsageWindow(label: "5 hours", minutes: 300, resetsAt: nil, used: 0.2)])
         let before = run([.pushed(.plan(.init(status: "rejected", used: 1))), .pushed(.providerUsage(.init(usage: [usage])))])

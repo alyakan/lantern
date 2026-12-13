@@ -244,6 +244,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     public struct Plan: Codable, Sendable, Hashable {
         /// The other Claude accounts' limits, each its own (the fields above are the default login's). An older phone ignores it.
         public var accounts: [RemoteAccountPlan]?
+        /// The default login hasn't said its limits yet (every chat so far ran on another account): `used`, `resets_at` and
+        /// `status` above stand for nothing, and only `accounts` is to be read. An older phone ignores it.
+        public var defaultUnseen: Bool?
         public var resetsAt: Int?
         public var status: String
         public var updatedAt: Int?
@@ -252,8 +255,9 @@ public enum ServerMessage: Codable, Sendable, Hashable {
         /// The weekly window, when the Mac knows it: how much of it (0 to 1) and when it resets. An older phone ignores both.
         public var weekUsed: Double?
 
-        public init(accounts: [RemoteAccountPlan]? = nil, resetsAt: Int? = nil, status: String, updatedAt: Int? = nil, used: Double, weekResetsAt: Int? = nil, weekUsed: Double? = nil) {
+        public init(accounts: [RemoteAccountPlan]? = nil, defaultUnseen: Bool? = nil, resetsAt: Int? = nil, status: String, updatedAt: Int? = nil, used: Double, weekResetsAt: Int? = nil, weekUsed: Double? = nil) {
             self.accounts = accounts
+            self.defaultUnseen = defaultUnseen
             self.resetsAt = resetsAt
             self.status = status
             self.updatedAt = updatedAt
@@ -264,6 +268,7 @@ public enum ServerMessage: Codable, Sendable, Hashable {
 
         enum CodingKeys: String, CodingKey {
             case accounts
+            case defaultUnseen = "default_unseen"
             case resetsAt = "resets_at"
             case status
             case updatedAt = "updated_at"
@@ -275,6 +280,7 @@ public enum ServerMessage: Codable, Sendable, Hashable {
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             accounts = try c.decodeIfPresent([RemoteAccountPlan].self, forKey: .accounts)
+            defaultUnseen = try c.decodeIfPresent(Bool.self, forKey: .defaultUnseen)
             resetsAt = try c.decodeIfPresent(Int.self, forKey: .resetsAt)
             status = try c.decode(String.self, forKey: .status)
             updatedAt = try c.decodeIfPresent(Int.self, forKey: .updatedAt)
@@ -286,6 +292,7 @@ public enum ServerMessage: Codable, Sendable, Hashable {
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encodeIfPresent(accounts, forKey: .accounts)
+            try c.encodeIfPresent(defaultUnseen, forKey: .defaultUnseen)
             try c.encodeIfPresent(resetsAt, forKey: .resetsAt)
             try c.encode(status, forKey: .status)
             try c.encodeIfPresent(updatedAt, forKey: .updatedAt)
