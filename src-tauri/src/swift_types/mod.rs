@@ -189,4 +189,36 @@ mod tests {
         }
         assert!(errors.is_empty(), "these types couldn't be written in Swift:\n{}", errors.join("\n"));
     }
+
+    /// Messages as the Mac writes them, for the Swift types' tests (apple/LanternKit/Tests/LanternProtocolTests/Fixtures):
+    /// each is read into the Rust type and written back by the same serde the gateway uses, so a fixture is what a phone
+    /// is really sent (nulls included), never a hand-written guess at it.
+    #[test]
+    fn export_swift_fixtures() {
+        use serde_json::json;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/LanternKit/Tests/LanternProtocolTests/Fixtures");
+        std::fs::create_dir_all(&dir).unwrap();
+        let chat = json!({"slot": "a", "title": "Release 0.1.53", "project": "lantern", "status": "needs_you", "last_seq": 41, "active_at": 1733000000000u64, "permissions": "auto", "preset": null, "project_color": "#f2b705", "workflow": "chat", "provider": null, "account": "work", "preview": "Running the tests", "pending": null, "lead": null, "role": null});
+        let fixtures = [
+            ("welcome", json!({"type": "welcome", "protocol": 1, "app_version": "0.1.169", "mac_name": "Aly's MacBook Pro", "epoch": 1733000000123u64, "hosts": ["192.168.1.20", "100.64.0.7"], "features": ["controls", "close", "workflow", "extras"]})),
+            ("chats", json!({"type": "chats", "chats": [chat]})),
+            ("event", json!({"type": "event", "slot": "a", "seq": 42, "event": {"kind": "permission_requested", "request_id": "p1", "tool_name": "Bash", "input": {"command": "git push origin release/0.1.53", "description": "Push the release branch"}}})),
+            ("reset", json!({"type": "reset", "slot": "a", "seq": 40, "page": 0, "done": true, "hidden": 2, "events": [
+                {"kind": "user_text", "text": "Release 0.1.53", "at": 1733000000000u64, "sent_by": "phone"},
+                {"kind": "thinking"},
+                {"kind": "text_delta", "block_id": "b1", "text": "On it."},
+                {"kind": "turn_done", "is_error": false, "duration_ms": 5200, "result": "Done.", "context_window": 200000},
+            ]})),
+            ("response", json!({"type": "response", "id": 3, "ok": [{"slot": "a", "chat_title": "Release 0.1.53", "request_id": "p1", "tool_name": "Bash", "input": {"command": "ls"}, "at": 1733000000000u64}], "error": null})),
+            ("plan", json!({"type": "plan", "used": 0.42, "resets_at": 1733010000, "status": "allowed", "week_used": 0.18, "week_resets_at": 1733500000, "updated_at": 1733000000})),
+        ];
+        for (name, value) in fixtures {
+            let message: ServerMessage = serde_json::from_value(value).unwrap_or_else(|e| panic!("fixture {name} isn't a ServerMessage: {e}"));
+            let text = serde_json::to_string_pretty(&message).unwrap() + "\n";
+            let path = dir.join(format!("{name}.json"));
+            if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+                std::fs::write(&path, text).unwrap();
+            }
+        }
+    }
 }

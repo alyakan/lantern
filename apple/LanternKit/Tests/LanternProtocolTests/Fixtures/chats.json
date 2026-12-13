@@ -1,0 +1,23 @@
+{
+  "type": "chats",
+  "chats": [
+    {
+      "slot": "a",
+      "title": "Release 0.1.53",
+      "project": "lantern",
+      "status": "needs_you",
+      "last_seq": 41,
+      "active_at": 1733000000000,
+      "permissions": "auto",
+      "preset": null,
+      "project_color": "#f2b705",
+      "workflow": "chat",
+      "provider": null,
+      "account": "work",
+      "preview": "Running the tests",
+      "pending": null,
+      "lead": null,
+      "role": null
+    }
+  ]
+}

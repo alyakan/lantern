@@ -1,0 +1,17 @@
+{
+  "type": "response",
+  "id": 3,
+  "ok": [
+    {
+      "at": 1733000000000,
+      "chat_title": "Release 0.1.53",
+      "input": {
+        "command": "ls"
+      },
+      "request_id": "p1",
+      "slot": "a",
+      "tool_name": "Bash"
+    }
+  ],
+  "error": null
+}

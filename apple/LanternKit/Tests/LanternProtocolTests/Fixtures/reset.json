@@ -1,0 +1,32 @@
+{
+  "type": "reset",
+  "slot": "a",
+  "seq": 40,
+  "page": 0,
+  "done": true,
+  "hidden": 2,
+  "events": [
+    {
+      "kind": "user_text",
+      "text": "Release 0.1.53",
+      "at": 1733000000000,
+      "sent_by": "phone",
+      "images": null
+    },
+    {
+      "kind": "thinking"
+    },
+    {
+      "kind": "text_delta",
+      "block_id": "b1",
+      "text": "On it."
+    },
+    {
+      "kind": "turn_done",
+      "is_error": false,
+      "result": "Done.",
+      "duration_ms": 5200,
+      "context_window": 200000
+    }
+  ]
+}

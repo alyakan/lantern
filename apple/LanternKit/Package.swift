@@ -11,6 +11,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "LanternProtocol"),
-        .testTarget(name: "LanternProtocolTests", dependencies: ["LanternProtocol"]),
+        .testTarget(name: "LanternProtocolTests", dependencies: ["LanternProtocol"], resources: [.copy("Fixtures")]),
     ]
 )
