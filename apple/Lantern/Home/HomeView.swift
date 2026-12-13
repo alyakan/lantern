@@ -20,6 +20,11 @@ struct HomeView: View {
         @State private var usage = false
     #endif
     #if DEBUG
+        @State private var closing: Closing? = Fixture.requested == .teamclose ? Fixture.closingTeam : nil
+    #else
+        @State private var closing: Closing?
+    #endif
+    #if DEBUG
         @State private var deciding: DecideRequest? = Fixture.requested == .review ? Fixture.firstDecision : nil
     #else
         @State private var deciding: DecideRequest?
@@ -38,6 +43,9 @@ struct HomeView: View {
         }
         .sheet(isPresented: $usage) {
             UsageSheet().themed().environment(model)
+        }
+        .sheet(item: $closing) { c in
+            CloseChatSheet(closing: c) { if open == c.slot { open = nil } }.themed().environment(model)
         }
         // Review goes through what waits in one sheet: each answered decision gives its place to the next.
         .sheet(isPresented: Binding(get: { deciding != nil }, set: { if !$0 { deciding = nil } })) {
@@ -153,13 +161,36 @@ struct HomeView: View {
                     }
                     .tint(theme.done)
                 }
+                if mayClose(row) {
+                    Button { closing = closingOf(row) } label: {
+                        Label("Close", systemImage: "xmark")
+                    }
+                    .tint(theme.del)
+                }
             }
             .contextMenu {
                 Button(row.pinned ? "Unpin" : "Pin", systemImage: row.pinned ? "pin.slash" : "pin") { model.pins.set(row.slot, pinned: !row.pinned) }
                 if row.status == .idle, !row.unread {
                     Button("Mark as unread", systemImage: "circlebadge") { model.seen.markUnread(row.slot) }
                 }
+                if mayClose(row) {
+                    Button(row.teamKind == .agent ? "Close agent…" : row.teamKind == .lead ? "Close team…" : "Close chat…", systemImage: "xmark", role: .destructive) {
+                        closing = closingOf(row)
+                    }
+                }
             }
+    }
+
+    /// Whether this Mac can close the chat from here: a team's only once it can say what that would throw away.
+    private func mayClose(_ row: Row) -> Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.has("close") && (row.teamKind == nil || model.sync.has("teamclose"))
+    }
+
+    private func closingOf(_ row: Row) -> Closing {
+        Closing(slot: row.slot, title: row.title, team: row.teamKind, busy: row.status == .working || row.status == .needsYou)
     }
 
     @ViewBuilder

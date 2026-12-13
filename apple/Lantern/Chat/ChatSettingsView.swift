@@ -77,10 +77,14 @@ struct ChatSettingsView: View {
             Button("Rename") { rename() }
             Button("Cancel", role: .cancel) {}
         }
-        .confirmationDialog("Close “\(chat?.title ?? "this chat")”?", isPresented: $closing, titleVisibility: .visible) {
-            Button("Close chat", role: .destructive) { close() }
-        } message: {
-            Text("It closes on your Mac too.")
+        .sheet(isPresented: $closing) {
+            if let chat {
+                CloseChatSheet(closing: Closing(slot: slot, title: chat.title ?? "this chat", team: teamKindOf(chat),
+                                                busy: chat.status == .working || chat.status == .needsYou)) {
+                    dismiss()
+                    onClosed()
+                }
+            }
         }
     }
 
@@ -135,12 +139,16 @@ struct ChatSettingsView: View {
                 .foregroundStyle(theme.accentInk)
             }
             .listRowBackground(theme.surface)
-            if sheet.canClose, teamKindOf(chat) == nil {
+            if sheet.canClose {
+                let team = teamKindOf(chat)
                 Section {
-                    Button("Close this chat", role: .destructive) { closing = true }
-                        .disabled(busy)
+                    Button(team == .agent ? "Close this agent" : team == .lead ? "Close this team" : "Close this chat", role: .destructive) { closing = true }
+                        .disabled(busy && team == nil)
                 } footer: {
-                    Text(busy ? "The agent is busy in this chat. Stop it first, then close it." : "It closes on your Mac too.")
+                    Text(busy && team == nil ? "The agent is busy in this chat. Stop it first, then close it."
+                        : team == .agent ? "It stops, and its worktree and branch are removed. Its Lead is told."
+                        : team == .lead ? "The team and its agents close on your Mac too."
+                        : "It closes on your Mac too.")
                 }
                 .listRowBackground(theme.surface)
             }
@@ -290,18 +298,6 @@ struct ChatSettingsView: View {
         guard !title.isEmpty else { return }
         Task {
             do { try await model.sync.rename(slot, title) } catch { problem = error.localizedDescription }
-        }
-    }
-
-    private func close() {
-        Task {
-            do {
-                try await model.sync.close(slot)
-                dismiss()
-                onClosed()
-            } catch {
-                problem = error.localizedDescription
-            }
         }
     }
 

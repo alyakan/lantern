@@ -9,7 +9,7 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage
+        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
@@ -160,6 +160,13 @@
                  }
         """
 
+        /// A team's Lead, closing with two agents that would lose work.
+        static let closingTeam = Closing(slot: "t", title: "Number gate", team: .lead, busy: false)
+        static let closeCheck = RemoteCloseCheck(agents: [
+            RemoteAgentLoss(slot: "t1", uncommitted: 3, unmergedCommits: 0, worktree: true),
+            RemoteAgentLoss(slot: "t2", uncommitted: 0, unmergedCommits: 2, worktree: true),
+        ])
+
         static var requested: Fixture? {
             let args = ProcessInfo.processInfo.arguments
             guard let i = args.firstIndex(of: "-fixture"), i + 1 < args.count else { return nil }
@@ -181,7 +188,7 @@
             case .offline:
                 m.pretend(.offline(reason: "Your Mac didn't answer.", retryIn: .seconds(8)))
                 fill(m)
-            case .home, .review, .newchat:
+            case .home, .review, .newchat, .teamclose:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
             case .starting:
