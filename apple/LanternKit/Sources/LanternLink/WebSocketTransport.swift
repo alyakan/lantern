@@ -15,26 +15,41 @@ public struct WebSocketTransport: Transport {
         ws.maximumMessageSize = 1 << 17
         params.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
         let socket = Socket(NWConnection(to: .url(url), using: params))
+        // The link is what the session holds, and it holds the socket: nothing else keeps it alive once it is open.
+        let link = socket.makeLink()
         do {
             try await socket.open(within: within)
         } catch {
             throw TransportError.unreachable(error is CancellationError ? "\(host) didn't answer." : "Couldn't reach \(host).")
         }
-        return socket.link
+        return link
     }
 }
 
-/// One WebSocket: Network's callbacks come on its own queue and are handed to the main actor in order.
+/// One WebSocket: Network's callbacks come on its own queue and are handed to the main actor in order. Its link owns it (and
+/// the socket points back weakly), so it lives as long as whoever holds the link, and a link let go of hangs up.
 private final class Socket {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "lantern.websocket")
-    private(set) var link: QueueLink!
+    private weak var link: QueueLink?
     private var opening: CheckedContinuation<Void, any Error>?
+    private var timer: Task<Void, Never>?
     private var ready = false
 
     init(_ connection: NWConnection) {
         self.connection = connection
-        link = QueueLink(send: { [weak self] in try self?.send($0) }, close: { [connection] in connection.cancel() })
+    }
+
+    deinit {
+        timer?.cancel()
+        connection.cancel()
+    }
+
+    /// The link to hand out; the caller keeps it, and with it this socket.
+    func makeLink() -> QueueLink {
+        let link = QueueLink(send: { [self] in try send($0) }, close: { [self] in connection.cancel() })
+        self.link = link
+        return link
     }
 
     func open(within: Duration) async throws {
@@ -44,9 +59,10 @@ private final class Socket {
                 Task { @MainActor in self?.changed(state) }
             }
             connection.start(queue: queue)
-            Task {
+            timer = Task { [weak self] in
                 try? await Task.sleep(for: within)
-                self.failOpening(CancellationError())
+                guard !Task.isCancelled else { return }
+                self?.failOpening(CancellationError())
             }
         }
     }
@@ -63,15 +79,17 @@ private final class Socket {
         case .ready:
             guard let c = opening else { return }
             opening = nil
+            timer?.cancel()
+            timer = nil
             ready = true
             receive()
             c.resume()
         case let .failed(error):
             failOpening(error)
-            link.end()
+            link?.end()
         case .cancelled:
             failOpening(CancellationError())
-            link.end()
+            link?.end()
         default:
             // .waiting (no route yet) and .preparing: the open's own time decides.
             break
@@ -82,7 +100,7 @@ private final class Socket {
         guard ready else { throw TransportError.closed("The connection to your Mac closed.") }
         let meta = NWProtocolWebSocket.Metadata(opcode: .binary)
         connection.send(content: Data(frame), contentContext: .init(identifier: "frame", metadata: [meta]), completion: .contentProcessed { [weak self] error in
-            if error != nil { Task { @MainActor in self?.link.close() } }
+            if error != nil { Task { @MainActor in self?.link?.close() } }
         })
     }
 
@@ -91,9 +109,9 @@ private final class Socket {
             let binary = (context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata)?.opcode == .binary
             let frame = data.map { [UInt8]($0) }
             Task { @MainActor in
-                guard let self else { return }
-                guard error == nil, let frame, binary else { return self.link.close() }
-                self.link.push(frame)
+                guard let self, let link = self.link else { return }
+                guard error == nil, let frame, binary else { return link.close() }
+                link.push(frame)
                 self.receive()
             }
         }

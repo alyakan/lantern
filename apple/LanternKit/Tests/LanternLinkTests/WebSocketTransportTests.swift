@@ -81,6 +81,22 @@ struct WebSocketTransportTests {
         #expect(link.isClosed)
     }
 
+    /// The review found the socket was only kept alive by the open's timer: once that ran out, sends went nowhere and frames
+    /// were dropped, so a real Mac went silent 1.5 s after connecting.
+    @Test func keepsCarryingFramesLongAfterItOpened() async throws {
+        let server = try EchoServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        let link = try await WebSocketTransport().open(host: "127.0.0.1", port: port, within: .milliseconds(300))
+        try link.send([1, 2, 3])
+        #expect(await link.next(within: .seconds(2)) == [3, 2, 1])
+        try await Task.sleep(for: .seconds(1))
+        try link.send([4, 5])
+        #expect(await link.next(within: .seconds(2)) == [5, 4])
+        #expect(!link.isClosed)
+        link.close()
+    }
+
     @Test func endsWhenTheMacHangsUp() async throws {
         let server = try EchoServer()
         let port = try await server.start()
