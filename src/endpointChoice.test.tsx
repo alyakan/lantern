@@ -76,12 +76,10 @@ describe("with an endpoint set up", () => {
     expect(screen.getByTitle("Runs on Ollama")).toBeInTheDocument();
     // Kept for the project under the endpoint's own name.
     expect(JSON.parse(localStorage.getItem("settings.providerByFolder") ?? "{}")).toEqual({ [FOLDER]: "gateway:ollama" });
-    // No Auto, and why; no Team, and why: a Lead is Claude Code's.
+    // No Auto, and why; no threads: starting them is Claude Code's own.
+    expect(started()[1].settings.orchestrator ?? false).toBe(false);
     openMode();
     expect(screen.getByRole("menuitemradio", { name: /Auto/ })).toHaveTextContent("Ollama has no Auto mode");
-    fireEvent.keyDown(document, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: /^Workflow: Chat/ }));
-    expect(screen.getByRole("menuitemradio", { name: /^Team/ })).toHaveTextContent("Ollama can't lead a team yet");
   });
 
   it("lists the endpoint's own models, never Claude's and never a Default that isn't there", async () => {

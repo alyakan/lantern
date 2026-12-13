@@ -68,8 +68,9 @@ describe("with one provider", () => {
     expect(screen.getByRole("textbox", { name: "Message to Claude" })).toBeInTheDocument();
     const [start] = started();
     expect(start.claudePath).toBe("/Users/you/.local/bin/claude");
-    // Nothing about providers goes with the start, as for a window that has never heard of them.
-    expect(Object.keys(start.settings).sort()).toEqual(["advisor", "auto_approve", "effort", "mode", "model", "plugins_off", "subagent_model"]);
+    // Nothing about providers goes with the start, as for a window that has never heard of them; it can start threads.
+    expect(Object.keys(start.settings).sort()).toEqual(["advisor", "auto_approve", "effort", "mode", "model", "orchestrator", "plugins_off", "subagent_model"]);
+    expect(start.settings.orchestrator).toBe(true);
     openMode();
     expect(pickable()).toEqual(["Ask", "Auto"]);
   });
@@ -200,36 +201,15 @@ describe("with two providers", () => {
     expect(started()[1].settings.provider).toBeUndefined();
   });
 
-  it("shows Team off for a Codex chat, with why: a team's Lead runs on Claude Code", async () => {
+  it("offers no New thread in a Codex chat, since threads are started by a Claude Code chat", async () => {
     localStorage.setItem("settings.providerByFolder", JSON.stringify({ [FOLDER]: "codex" }));
     await launch(true, "Ask Codex…");
-    fireEvent.click(screen.getByRole("button", { name: /^Workflow: Chat/ }));
-    const team = screen.getByRole("menuitemradio", { name: /^Team/ });
-    expect(team).toBeDisabled();
-    expect(team).toHaveTextContent("Codex can't lead a team yet");
-  });
-
-  it("starts a new team's Lead on Claude Code in a project whose chats are on Codex", async () => {
-    localStorage.setItem("settings.providerByFolder", JSON.stringify({ [FOLDER]: "codex" }));
-    await launch(true, "Ask Codex…");
+    expect(started()[0].settings.orchestrator ?? false).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "New" }));
-    // (The first of "Team" and "Team from a template…".)
-    fireEvent.click(screen.getAllByRole("menuitem", { name: /^Team/ })[0]);
-    await waitFor(() => expect(started()).toHaveLength(2));
-    expect(started()[1].claudePath).toBe("/Users/you/.local/bin/claude");
-    expect(started()[1].settings.provider).toBeUndefined();
-    expect(started()[1].settings.orchestrator).toBe(true);
-    // The project's chats stay on Codex: a team is the chat's own.
-    expect(JSON.parse(localStorage.getItem("settings.providerByFolder") ?? "{}")).toEqual({ [FOLDER]: "codex" });
-  });
-
-  it("starts a Claude Code team from a Codex chat's Start a team tile, not a notice", async () => {
-    localStorage.setItem("settings.providerByFolder", JSON.stringify({ [FOLDER]: "codex" }));
-    await launch(true, "Ask Codex…");
-    fireEvent.click(await screen.findByRole("button", { name: /Start a team/ }));
-    await waitFor(() => expect(started()).toHaveLength(2));
-    expect(started()[1].claudePath).toBe("/Users/you/.local/bin/claude");
-    expect(started()[1].settings.orchestrator).toBe(true);
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Chat⌘N", "Review a PR…"]);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: /^Workflow: Chat/ }));
+    expect(screen.queryByRole("menuitemradio", { name: /Team/ })).toBeNull();
   });
 
   it("keeps the provider chip disabled during a turn, and counts what a Codex turn used in tokens, never dollars", async () => {

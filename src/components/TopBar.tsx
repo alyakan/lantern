@@ -9,7 +9,7 @@ import { FolderMenu } from "./FolderPill";
 import { Inbox, type InboxProps } from "./Inbox";
 import { useMenuKeys } from "./useMenuKeys";
 import type { ActivityStatus } from "../lib/status";
-import { BackIcon, BranchIcon, CanvasIcon, ChartIcon, DiskIcon, FailIcon, FolderIcon, GearIcon, PaneIcon, PlayIcon, SidebarIcon } from "./icons";
+import { BackIcon, BranchIcon, ChartIcon, DiskIcon, FailIcon, FolderIcon, GearIcon, PaneIcon, PlayIcon, SidebarIcon } from "./icons";
 
 interface Props {
   folder: string | null;
@@ -42,7 +42,6 @@ interface Props {
   /** The folder menu's "Bring old chats here…" (the projects, their recents and moved notices are in the sidebar). */
   onBringOld?: () => void;
   /** Orchestras: a main agent and the workers it runs. `exists`: there is one, so the canvas can be shown. */
-  orchestra?: { view: "chat" | "canvas"; exists: boolean; attention: number; onView: (view: "chat" | "canvas") => void };
   /** What the plan meter's popover lists: every open chat and team with what it has used (computed when it opens), and opening one. */
   usage?: { rows: () => UsageRow[]; onOpen: (slot: string) => void; switchToCodex?: () => void; account?: string };
   /** The sidebar, while it is hidden: a button at the left to show it again, badged with how many chats and agents need you. */
@@ -89,7 +88,7 @@ function taskKind(type: string): string {
 // Xcode's activity viewer: the folder and branch on the left (it opens the folder menu, like Xcode's scheme), what
 // Claude is doing on the right, and a progress bar along its bottom edge while it works. The projects, new chats and
 // teams, and past chats are in the sidebar.
-export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFolder, onToggleReview, onOpenSettings, storage, insights, mcpIssues = [], branch = null, activity, issues, background = [], onStopTask, onShowFailure, onClearFailures, onBringOld, orchestra, usage, sidebar, inbox, run, phones, back, inset = 0 }: Props) {
+export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFolder, onToggleReview, onOpenSettings, storage, insights, mcpIssues = [], branch = null, activity, issues, background = [], onStopTask, onShowFailure, onClearFailures, onBringOld, usage, sidebar, inbox, run, phones, back, inset = 0 }: Props) {
   // A working chat keeps running in the background when you switch away, so only a starting one blocks switching.
   const busy = status === "starting";
   const toggleLabel = reviewCollapsed ? "Show side panel" : "Hide side panel";
@@ -248,20 +247,6 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
             <button className="topbar-run" aria-label="Run" title={run.running ? "It is running: see the panel below" : `Run: ${run.command}`} disabled={run.running || busy} onClick={run.onRun}>
               <PlayIcon />
               Run
-            </button>
-          </div>
-        )}
-        {orchestra?.exists && (
-          <div className="toolbar-group">
-            <button
-              className={`icon canvas-toggle${orchestra.view === "canvas" ? " pressed" : ""}`}
-              aria-label={orchestra.attention > 0 ? `Canvas, ${orchestra.attention === 1 ? "1 agent needs" : `${orchestra.attention} agents need`} you` : "Canvas"}
-              aria-pressed={orchestra.view === "canvas"}
-              title={orchestra.view === "canvas" ? "Back to the chat (⇧⌘C)" : "Show the canvas (⇧⌘C)"}
-              onClick={() => orchestra.onView(orchestra.view === "canvas" ? "chat" : "canvas")}
-            >
-              <CanvasIcon />
-              {orchestra.attention > 0 && orchestra.view !== "canvas" && <span className="dot" aria-hidden="true" />}
             </button>
           </div>
         )}

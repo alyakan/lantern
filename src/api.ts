@@ -257,8 +257,6 @@ export const api = {
   /** Step by step's flavours as the prompt Claude runs with has them: each one's instructions and its pages' headings. */
   stepsGuide: () => invoke<FlavourGuide[]>("steps_guide"),
   /** Where the main agent's helpers run from now on in this chat (null: ask each time again). */
-  /** The team's Subagents setting, on its Lead: where the Lead's built-in helpers run. */
-  setSubagents: (slot: string, subagents: "canvas" | "inline") => invoke<void>("set_subagents", { slot, subagents }),
   /** Makes an "Always allow" rule from a card (the request itself is answered by respondPermission). */
   addPermissionRule: (slot: string, rule: NewRule) => invoke<void>("add_permission_rule", { slot, rule }),
   /** The rules Settings lists: this chat's (when `slot` is open) and every folder's. */

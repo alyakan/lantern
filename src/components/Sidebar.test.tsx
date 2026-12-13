@@ -41,15 +41,12 @@ function Kept(props: Props) {
 function setup(over: Partial<Props> = {}) {
   const h = {
     onChat: vi.fn(),
-    onTeam: vi.fn(),
-    onAgent: vi.fn(),
     onCloseChats: vi.fn(),
     onRename: vi.fn(),
     closeCheck: vi.fn(async () => noLoss),
     closeWorker: vi.fn(async () => {}),
     onHistory: vi.fn(),
     onNewChatIn: vi.fn(),
-    onNewTeamIn: vi.fn(),
     onBringOld: vi.fn(),
     onProjectNotes: vi.fn(),
     onSetup: vi.fn(),
@@ -58,7 +55,7 @@ function setup(over: Partial<Props> = {}) {
     onRemove: vi.fn(),
     onOpenFolder: vi.fn(),
     onNewChat: vi.fn(),
-    onNewTeam: vi.fn(),
+    onNewThread: vi.fn(),
     onReviewPr: vi.fn(),
     onToggle: vi.fn(),
     onWidth: vi.fn(),
@@ -93,8 +90,8 @@ const rowOf = (name: RegExp | string) => {
   expect(rows).toHaveLength(1);
   return rows[0];
 };
-/** The line under a team that opens the list of its agents (they are folded until it is pressed). */
-const showAgents = (team = "audit sweep") => fireEvent.click(screen.getByRole("button", { name: new RegExp(`agents? in ${team}`) }));
+/** The line under a chat that opens the list of its threads (they are folded until it is pressed). */
+const showAgents = (team = "audit sweep") => fireEvent.click(screen.getByRole("button", { name: new RegExp(`threads? in ${team}`) }));
 /** The × at the end of an open chat's row. */
 const closeOf = (title: string) => screen.getByRole("button", { name: `Close ${title}` });
 
@@ -197,55 +194,54 @@ describe("the open sidebar's projects", () => {
     expect(row.querySelector(".spinner")).not.toBeNull();
   });
 
-  it("folds a team's agents under a line that says how many and what they do, and opens them on a press", () => {
+  it("folds a chat's threads under a line that says how many and what they do, and opens them on a press", () => {
     setup();
-    expect(screen.queryByRole("list", { name: "Agents in audit sweep" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Threads in audit sweep" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^ui pass/ })).toBeNull();
-    const line = screen.getByRole("button", { name: "2 agents in audit sweep, 1 working" });
+    const line = screen.getByRole("button", { name: "2 threads in audit sweep, 1 working" });
     expect(line).toHaveAttribute("aria-expanded", "false");
-    expect(line).toHaveTextContent("2 agents");
+    expect(line).toHaveTextContent("2 threads");
     expect(line).toHaveTextContent("1 working");
     fireEvent.click(line);
     expect(line).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("list", { name: "Agents in audit sweep" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Threads in audit sweep" })).toBeInTheDocument();
     fireEvent.click(line);
-    expect(screen.queryByRole("list", { name: "Agents in audit sweep" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Threads in audit sweep" })).toBeNull();
   });
 
-  it("names an agent's role in its row, and to VoiceOver", () => {
+  it("names a thread's role in its row, and to VoiceOver", () => {
     const team = { kind: "team" as const, ...chat("lead", "audit sweep", { state: "running" }), agents: [chat("a1", "Reviewer: login form", { state: "running", role: "Reviewer" }), chat("a2", "ui pass")] };
     setup({ open: { [LANTERN]: { ...lanternOpen, items: [team] } } });
     showAgents();
     const row = screen.getByRole("button", { name: "Reviewer: login form, Claude, Reviewer, lantern, Working" });
     expect(row).toHaveTextContent("Reviewer · Working");
-    // An agent with no role reads as before.
+    // A thread with no role reads as before.
     expect(screen.getByRole("button", { name: "ui pass, Claude, lantern, Done" }).querySelector(".sb-status")?.textContent).toBe("Done");
   });
 
-  it("says who needs you on the line that folds a team's agents", () => {
+  it("says who needs you on the line that folds a chat's threads", () => {
     const team = { kind: "team" as const, ...chat("lead", "audit sweep", { state: "waiting" }), agents: [chat("a1", "security pass", { state: "waiting" }), chat("a2", "ui pass", { state: "waiting" })] };
     setup({ open: { [LANTERN]: { ...lanternOpen, items: [team] } } });
-    const line = screen.getByRole("button", { name: "2 agents in audit sweep, 2 need you" });
+    const line = screen.getByRole("button", { name: "2 threads in audit sweep, 2 need you" });
     expect(line.querySelector(".sb-agents-sum")).toHaveClass("waiting");
   });
 
-  it("keeps a team's agents open while one of them is the chat on screen", () => {
+  it("keeps a chat's threads open while one of them is the chat on screen", () => {
     const team = { kind: "team" as const, ...chat("lead", "audit sweep", { state: "running" }), agents: [chat("a1", "security pass", { state: "running", active: true }), chat("a2", "ui pass")] };
     setup({ open: { [LANTERN]: { ...lanternOpen, items: [team] } } });
-    expect(screen.getByRole("list", { name: "Agents in audit sweep" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Threads in audit sweep" })).toBeInTheDocument();
   });
 
-  it("shows a team with its agents nested under it, and marks an unread agent", () => {
+  it("shows a chat with its threads nested under it, and marks an unread thread", () => {
     setup();
     showAgents();
-    const agents = screen.getByRole("list", { name: "Agents in audit sweep" });
+    const agents = screen.getByRole("list", { name: "Threads in audit sweep" });
     expect(within(agents).getAllByRole("button", { name: /, lantern,/ }).map((b) => b.getAttribute("title"))).toEqual(["security pass", "ui pass"]);
     expect(within(agents).getByRole("button", { name: "ui pass, Claude, lantern, Unread" })).toBeInTheDocument();
-    const team = rowOf(/^Team: audit sweep/);
-    expect(team.querySelector(".sb-chip")).toHaveClass("team");
-    // A team's row is its name after a people icon (VoiceOver hears "Team: audit sweep").
-    expect(team.querySelector(".sb-title-line .sb-team svg")).not.toBeNull();
-    expect(team.querySelector(".sb-title")).toHaveTextContent(/^audit sweep$/);
+    // The chat's own row is a chat's: its title, no badge.
+    const lead = rowOf(/^audit sweep/);
+    expect(lead.querySelector(".sb-title")).toHaveTextContent(/^audit sweep$/);
+    expect(lead.querySelector(".sb-team")).toBeNull();
   });
 
   it("marks what works, what needs you and what finished unread; a plain finished chat has no mark", () => {
@@ -305,15 +301,15 @@ describe("the open sidebar's projects", () => {
 });
 
 describe("clicking in the open sidebar", () => {
-  it("switches to an open chat, opens a team's canvas, and focuses an agent", () => {
+  it("switches to an open chat, to a chat with threads, and to a thread", () => {
     const { h } = setup();
     fireEvent.click(rowOf(/Fix restore mode/));
     expect(h.onChat).toHaveBeenCalledWith("s2");
-    fireEvent.click(rowOf(/Team: audit sweep/));
-    expect(h.onTeam).toHaveBeenCalledWith("lead");
+    fireEvent.click(rowOf(/^audit sweep/));
+    expect(h.onChat).toHaveBeenCalledWith("lead");
     showAgents();
     fireEvent.click(rowOf(/ui pass/));
-    expect(h.onAgent).toHaveBeenCalledWith("a2", "lead");
+    expect(h.onChat).toHaveBeenCalledWith("a2");
   });
 
   it("starts a chat in a project with its +", () => {
@@ -332,14 +328,12 @@ describe("clicking in the open sidebar", () => {
     expect(more).toHaveFocus();
   });
 
-  it("has a ⋯ menu per project: New team, Only this project, Close finished chats, Project notes…, Project setup…, Bring old chats here…, Reveal in Finder, Remove from recents", () => {
+  it("has a ⋯ menu per project: Only this project, Close finished chats, Project notes…, Project setup…, Bring old chats here…, Reveal in Finder, Remove from recents", () => {
     const { h } = setup({ open: { [LANTERN]: lanternOpen, [MONITOR]: monitorOpen } });
     fireEvent.click(screen.getByRole("button", { name: "More for network-monitor" }));
     const menu = screen.getByRole("menu", { name: "network-monitor actions" });
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["New team", "Only this project", "Close finished chats", "Project notes…", "Project setup…", "Bring old chats here…", "Pull request checks…", "Reveal in Finder", "Move up⌥⌘↑", "Move down⌥⌘↓", "Remove from recents"]);
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "New team" }));
-    expect(h.onNewTeamIn).toHaveBeenCalledWith(MONITOR);
-    expect(screen.queryByRole("menu", { name: "network-monitor actions" })).toBeNull();
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Only this project", "Close finished chats", "Project notes…", "Project setup…", "Bring old chats here…", "Pull request checks…", "Reveal in Finder", "Move up⌥⌘↑", "Move down⌥⌘↓", "Remove from recents"]);
+    fireEvent.keyDown(document, { key: "Escape" });
     for (const [label, handler] of [["Project notes…", h.onProjectNotes], ["Project setup…", h.onSetup], ["Bring old chats here…", h.onBringOld], ["Pull request checks…", h.onPrChecks], ["Reveal in Finder", h.onReveal], ["Remove from recents", h.onRemove]] as const) {
       fireEvent.click(screen.getByRole("button", { name: "More for network-monitor" }));
       fireEvent.click(screen.getByRole("menuitem", { name: label }));
@@ -352,8 +346,8 @@ describe("clicking in the open sidebar", () => {
     const header = project("network-monitor").querySelector(".sb-header")!;
     fireEvent.contextMenu(header);
     const menu = screen.getByRole("menu", { name: "network-monitor actions" });
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "New team" }));
-    expect(h.onNewTeamIn).toHaveBeenCalledWith(MONITOR);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Project notes…" }));
+    expect(h.onProjectNotes).toHaveBeenCalledWith(MONITOR);
   });
 
   it("marks a project that has notes on its header, and only that one", () => {
@@ -437,7 +431,7 @@ describe("closing from the sidebar", () => {
     expect(h.onCloseChats).not.toHaveBeenCalled();
   });
 
-  it("closes an agent with nothing to lose at once, through the canvas's own check", async () => {
+  it("closes a thread with nothing to lose at once, after checking it", async () => {
     const { h } = setup();
     showAgents();
     fireEvent.click(closeOf("ui pass"));
@@ -447,7 +441,7 @@ describe("closing from the sidebar", () => {
     expect(h.onCloseChats).not.toHaveBeenCalled();
   });
 
-  it("asks before closing an agent that has uncommitted or unmerged work, and agrees to exactly what it was told", async () => {
+  it("asks before closing a thread that has uncommitted or unmerged work, and agrees to exactly what it was told", async () => {
     const closeCheck = vi.fn(async () => ({ ...noLoss, uncommitted: 3, unmerged_commits: 2 }));
     const { h } = setup({ closeCheck });
     showAgents();
@@ -460,7 +454,7 @@ describe("closing from the sidebar", () => {
     await waitFor(() => expect(screen.queryByRole("group", { name: "Close security pass" })).toBeNull());
   });
 
-  it("says so when an agent can't be checked or closed, and offers another try", async () => {
+  it("says so when a thread can't be checked or closed, and offers another try", async () => {
     const closeCheck = vi.fn().mockRejectedValue("The worker is gone");
     setup({ closeCheck });
     showAgents();
@@ -468,19 +462,19 @@ describe("closing from the sidebar", () => {
     expect(await screen.findByRole("group", { name: "Close ui pass" })).toHaveTextContent("Couldn't close it: The worker is gone");
   });
 
-  it("asks \"Close the team and its 2 agents?\" before closing a team, then closes the agents and the Lead", async () => {
+  it("asks \"Close the chat and its 2 threads?\" before closing a chat with threads, then closes the threads and the chat", async () => {
     const { h } = setup();
     fireEvent.click(closeOf("audit sweep"));
     const ask = await screen.findByRole("group", { name: "Close audit sweep" });
-    expect(ask).toHaveTextContent("Close the team and its 2 agents?");
+    expect(ask).toHaveTextContent("Close the chat and its 2 threads?");
     expect(h.closeWorker).not.toHaveBeenCalled();
     expect(h.onCloseChats).not.toHaveBeenCalled();
-    fireEvent.click(within(ask).getByRole("button", { name: "Close team and agents" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Close chat and threads" }));
     await waitFor(() => expect(h.onCloseChats).toHaveBeenCalledWith(["lead"]));
     expect((h.closeWorker.mock.calls as unknown as string[][]).map((c) => c[0])).toEqual(["a1", "a2"]);
   });
 
-  it("says what the team's agents would lose, and a no leaves the team alone", async () => {
+  it("says what the threads would lose, and a no leaves them alone", async () => {
     const closeCheck = vi.fn(async (worker: string) => ({ ...noLoss, uncommitted: worker === "a1" ? 2 : 1 }));
     const { h } = setup({ closeCheck });
     fireEvent.click(closeOf("audit sweep"));
@@ -491,7 +485,7 @@ describe("closing from the sidebar", () => {
     expect(h.onCloseChats).not.toHaveBeenCalled();
   });
 
-  it("closes every finished chat of a project from its ⋯ menu, not the ones working, drafts or teams, and says how many", () => {
+  it("closes every finished chat of a project from its ⋯ menu, not the ones working, drafts or with threads, and says how many", () => {
     const { h } = setup();
     fireEvent.click(screen.getByRole("button", { name: "More for lantern" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Close finished chats" }));
@@ -552,14 +546,20 @@ describe("closing from the sidebar", () => {
       expect(h.onRename).not.toHaveBeenCalled();
     });
 
-    it("is not offered for a draft, which has no conversation to name, or for a team", () => {
+    it("is not offered for a draft, which has no conversation to name, or for a thread, which keeps its name", () => {
       setup();
       menuOf(/^Typing a draft/);
       expect(screen.getByRole("menuitem", { name: "Close chat" })).toBeInTheDocument();
       expect(screen.queryByRole("menuitem", { name: "Rename chat" })).toBeNull();
       fireEvent.keyDown(document, { key: "Escape" });
-      menuOf(/^Team: audit sweep/);
+      // A chat with threads is a chat: it can be named.
+      menuOf(/^audit sweep/);
+      expect(screen.getByRole("menuitem", { name: "Rename chat" })).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: "Escape" });
+      showAgents();
+      menuOf(/^ui pass/);
       expect(screen.queryByRole("menuitem", { name: "Rename chat" })).toBeNull();
+      expect(screen.getByRole("menuitem", { name: "Close thread" })).toBeInTheDocument();
     });
   });
 
@@ -586,10 +586,10 @@ describe("closing from the sidebar", () => {
       expect(h.onCloseChats).toHaveBeenCalledWith(["s1"]);
     });
 
-    it("names what it closes in the menu: a team, an agent", () => {
+    it("closes a chat with threads as a chat", () => {
       bar();
-      fireEvent.contextMenu(rowOf(/^Team: audit sweep/), { clientX: 30, clientY: 200 });
-      expect(screen.getByRole("menuitem", { name: "Close team" })).toBeInTheDocument();
+      fireEvent.contextMenu(rowOf(/^audit sweep/), { clientX: 30, clientY: 200 });
+      expect(screen.getByRole("menuitem", { name: "Close chat" })).toBeInTheDocument();
     });
 
     it("has a small × on a square's corner, for the pointer, which closes the same way", () => {
@@ -605,13 +605,13 @@ describe("closing from the sidebar", () => {
 });
 
 describe("New ▾", () => {
-  it("offers Chat, Team and Review a PR…, with their shortcuts", () => {
+  it("offers Chat, Thread (of the chat on screen) and Review a PR…, with their shortcuts", () => {
     const { h } = setup();
     fireEvent.click(screen.getByRole("button", { name: "New" }));
     const menu = screen.getByRole("menu", { name: "New" });
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Chat⌘N", "Team⇧⌘N", "Review a PR…"]);
-    fireEvent.click(within(menu).getByRole("menuitem", { name: /^Team/ }));
-    expect(h.onNewTeam).toHaveBeenCalledTimes(1);
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Chat⌘N", "Thread⇧⌘N", "Review a PR…"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /^Thread/ }));
+    expect(h.onNewThread).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("menu", { name: "New" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /^Chat/ }));
@@ -772,12 +772,12 @@ describe("the collapsed sidebar", () => {
   const bar = (over: Partial<React.ComponentProps<typeof Sidebar>> = {}) => setup({ mode: "collapsed", loadRecent: async () => [{ path: LANTERN, updated_ms: 3 }, { path: MONITOR, updated_ms: 2 }, { path: IOS, updated_ms: 1 }], open: { [LANTERN]: { ...lanternOpen, items: [...lanternOpen.items, { kind: "chat", ...chat("s4", "Release notes", { unread: true }) }] }, [MONITOR]: { items: [{ kind: "chat", ...chat("m1", "Retry the proxy") }], sessionIds: [], needs: 0, target: null } }, ...over });
   const square = (name: RegExp) => screen.getByRole("button", { name });
 
-  it("has a pill for each open chat and team, but none for an agent, with the chat's initials, and a hairline and short name above each project", async () => {
+  it("has a pill for each open chat, but none for a thread, with the chat's initials, and a hairline and short name above each project", async () => {
     bar();
     await waitFor(() => expect(screen.getAllByRole("list")).toHaveLength(2));
     const lantern = screen.getByRole("list", { name: "lantern" });
     expect(within(lantern).getAllByRole("button")).toHaveLength(6);
-    // The title's initials: filler words skipped, a team by its Lead's title.
+    // The title's initials: filler words skipped.
     expect(within(lantern).getAllByRole("button").map((b) => b.querySelector(".sb-initials")?.textContent)).toEqual(["FR", "AS", "NT", "DC", "TD", "RN"]);
     expect(within(screen.getByRole("list", { name: "network-monitor" })).getByText("RP")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /security pass/ })).toBeNull();
@@ -814,7 +814,6 @@ describe("the collapsed sidebar", () => {
     expect(marks(/Fix restore mode/)).toEqual(["sb-mark waiting"]);
     expect(marks(/Release notes/)).toEqual(["sb-mark unread"]);
     expect(marks(/^Done chat/)).toEqual([]);
-    expect(square(/^Team: audit sweep/).querySelector(".sb-chip")).toHaveClass("team");
   });
 
   it("lights the chat on screen", async () => {
@@ -885,14 +884,13 @@ describe("the collapsed sidebar", () => {
     expect(document.querySelector(".sb-project")).toHaveAttribute("title", "lantern");
   });
 
-  it("switches to a chat on a click, and opens a team's canvas", async () => {
+  it("switches to a chat on a click, a chat with threads too", async () => {
     const { h } = bar();
     await screen.findByRole("list", { name: "lantern" });
     fireEvent.click(square(/Fix restore mode/));
     expect(h.onChat).toHaveBeenCalledWith("s2");
-    fireEvent.click(square(/^Team: audit sweep/));
-    expect(h.onTeam).toHaveBeenCalledWith("lead");
-    expect(h.onChat).toHaveBeenCalledTimes(1);
+    fireEvent.click(square(/^audit sweep/));
+    expect(h.onChat).toHaveBeenCalledWith("lead");
   });
 
   it("has a + for a new chat (off when none can start)", () => {

@@ -75,7 +75,7 @@ export function deskInbox(chats: Chats, open: Record<string, ProjectOpen>): Inbo
           slot: item.slot,
           title: item.title,
           folder,
-          where: item.kind === "team" ? `${labels[i]} · team` : labels[i],
+          where: labels[i],
           workflow: WORKFLOW_LABEL[workflowOf(s)],
           state,
           unread: item.unread || item.kind === "team" && item.agents.some((a) => a.unread),

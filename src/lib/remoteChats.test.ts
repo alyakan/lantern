@@ -150,7 +150,8 @@ describe("the workflow", () => {
   it("is told to the hub for each chat", () => {
     const chats: Chats = { active: "a", agents: {}, slots: { a: chat({ status: "idle", mode: "steps" }), b: chat({ status: "idle", orchestrator: true }), c: chat({ status: "idle" }) } };
     const open = { "/work/lantern": project([{ slot: "a", title: "A" }, { slot: "b", title: "B" }, { slot: "c", title: "C" }, { slot: "d", title: "D" }]) };
-    expect(windowChats(chats, open).map((c) => [c.slot, c.workflow])).toEqual([["a", "steps"], ["b", "team"], ["c", "chat"], ["d", null]]);
+    // A chat that can start threads is a Chat like any other (the phone's "team" is for a Mac too old to have threads).
+    expect(windowChats(chats, open).map((c) => [c.slot, c.workflow])).toEqual([["a", "steps"], ["b", "chat"], ["c", "chat"], ["d", null]]);
   });
 
   it("is Chat or Step by step for a chat a phone starts, never a team, whatever else is right", () => {

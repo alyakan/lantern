@@ -5,8 +5,6 @@ import { initialState, reducer, type ChatItem, type State } from "./store";
 import type { ModelOption, UiEvent } from "./types";
 import { BUILT_IN } from "./lib/preset";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
-import { orchestraNodes } from "./lib/orchestraView";
-import { Canvas, newLayout } from "./components/Canvas";
 import { MessageInput } from "./components/MessageInput";
 import { ModeGuide } from "./components/ModeGuide";
 import { PermissionsMenu } from "./components/ModeMenu";
@@ -199,23 +197,6 @@ describe("what a team has used", () => {
     expect(c.slots.w2.items.find((it) => it.type === "turn")).toMatchObject({ cost: null, tokens: 12_000 });
   });
 
-  it("shows on the canvas each card's own figure and the team's total, never a price the other provider didn't give", () => {
-    const actions = { draft: () => "", setDraft: () => {}, spawn: vi.fn() } as unknown as NodeActions;
-    const chats = team([undefined, PLAIN]);
-    const store = createChatStore();
-    store.set(chats.slots);
-    const { container } = render(
-      <ChatStoreContext.Provider value={store}>
-        <NodeActionsContext.Provider value={actions}>
-          <Canvas nodes={orchestraNodes(chats, () => "Lead")} layout={newLayout()} activeSlot="s1" attention={[]} onFocus={() => {}} onOpen={() => {}} />
-        </NodeActionsContext.Provider>
-      </ChatStoreContext.Provider>,
-    );
-    const metas = [...container.querySelectorAll(".node-meta-text")].map((m) => m.textContent ?? "");
-    expect(metas.some((m) => m.includes("$0.10"))).toBe(true);
-    expect(metas.join(" ")).not.toContain("$0.90");
-    expect(screen.getByRole("button", { name: "Team" }).textContent).not.toContain("$1.00");
-  });
 });
 
 describe("the model picker, per provider", () => {
@@ -242,7 +223,7 @@ describe("the model picker, per provider", () => {
   });
 });
 
-describe("the + Agent form, per provider", () => {
+describe("the New thread form, per provider", () => {
   const mount = (list: typeof CLAUDE_LISTING[], mainProvider: typeof PLAIN | null = CLAUDE_INFO) => {
     const spawn = vi.fn(() => Promise.resolve());
     const store = createChatStore();
@@ -256,13 +237,13 @@ describe("the + Agent form, per provider", () => {
         </ChatStoreContext.Provider>
       </ProvidersContext.Provider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "+ Agent" }));
-    const form = screen.getByRole("dialog", { name: "New agent" });
+    fireEvent.click(screen.getByRole("button", { name: "+ New thread" }));
+    const form = screen.getByRole("dialog", { name: "New thread" });
     const select = (name: string) => within(form).getByLabelText(name) as HTMLSelectElement;
     const options = (name: string) => [...select(name).options].map((o) => o.textContent);
     const start = () => {
       fireEvent.change(within(form).getByLabelText("Task"), { target: { value: "Read the code" } });
-      fireEvent.click(within(form).getByRole("button", { name: "Start agent" }));
+      fireEvent.click(within(form).getByRole("button", { name: "Start thread" }));
     };
     return { spawn, form, select, options, start };
   };
@@ -280,13 +261,13 @@ describe("the + Agent form, per provider", () => {
     expect(within(form).queryByLabelText("Runs on")).toBeNull();
   });
 
-  it("puts the provider choice before the model, on the Lead's own to begin with, and lists that provider's models", () => {
+  it("puts the provider choice before the model, on this chat's own to begin with, and lists that provider's models", () => {
     const { form, select, options } = mount([CLAUDE_LISTING, PLAIN_LISTING]);
     const labels = [...form.querySelectorAll("label")].map((l) => l.firstChild?.textContent?.trim());
     expect(labels.indexOf("Runs on")).toBeGreaterThan(-1);
     expect(labels.indexOf("Runs on")).toBeLessThan(labels.indexOf("Model"));
     expect(select("Runs on").value).toBe("claude");
-    expect(options("Runs on")).toEqual(["Claude · the Lead's", "Codex"]);
+    expect(options("Runs on")).toEqual(["Claude · this chat's", "Codex"]);
     expect(options("Model")).toEqual(MODEL_CHOICES.map((m) => `${m.label} · ${m.hint}`));
   });
 
@@ -301,10 +282,10 @@ describe("the + Agent form, per provider", () => {
     expect(sent(spawn)).toMatchObject({ model: "o3", provider: "codex" });
   });
 
-  it("is the Lead's own provider by default, whichever that is, and names another only when it is chosen", () => {
+  it("is this chat's own provider by default, whichever that is, and names another only when it is chosen", () => {
     const codexLead = mount([CLAUDE_LISTING, PLAIN_LISTING], PLAIN);
     expect(codexLead.select("Runs on").value).toBe("codex");
-    expect(codexLead.options("Runs on")).toEqual(["Claude", "Codex · the Lead's"]);
+    expect(codexLead.options("Runs on")).toEqual(["Claude", "Codex · this chat's"]);
     codexLead.start();
     expect(sent(codexLead.spawn).provider).toBeUndefined();
     cleanup();
@@ -350,39 +331,6 @@ describe("the provider picker", () => {
     expect(document.querySelector(".provider-picker")).toBeNull();
     rerender(box({ options, chosen: "claude", onChoose: () => {} }));
     expect(document.querySelector(".provider-picker")).not.toBeNull();
-  });
-});
-
-describe("which provider, on the canvas", () => {
-  const spawned = (id: string, provider?: typeof PLAIN): UiEvent => ({ kind: "agent_spawned", worker: id, name: id.toUpperCase(), brief: "b", folder: `/wt/${id}`, branch: null, base: null, isolation: "shared", mode: "ask", ...(provider ? { provider } : {}) });
-  const canvas = (list: (typeof CLAUDE_LISTING)[]) => {
-    let c = initialChats({ ...initialState, status: "idle", folder: "/p", orchestrator: true, provider: CLAUDE_INFO });
-    c = chatsReducer(c, { type: "in", slot: "s1", action: { type: "ui_event", event: spawned("w1", PLAIN) } });
-    const store = createChatStore();
-    store.set(c.slots);
-    const actions = { draft: () => "", setDraft: () => {}, spawn: vi.fn() } as unknown as NodeActions;
-    return render(
-      <ProvidersContext.Provider value={choicesOf(list)}>
-        <ChatStoreContext.Provider value={store}>
-          <NodeActionsContext.Provider value={actions}>
-            <Canvas nodes={orchestraNodes(c, () => "Lead")} layout={newLayout()} activeSlot="s1" attention={[]} onFocus={() => {}} onOpen={() => {}} />
-          </NodeActionsContext.Provider>
-        </ChatStoreContext.Provider>
-      </ProvidersContext.Provider>,
-    );
-  };
-
-  it("puts the provider in each card and the team list when the app has more than one, and nowhere with one", () => {
-    const two = canvas([CLAUDE_LISTING, PLAIN_LISTING]);
-    const metas = [...two.container.querySelectorAll(".node-meta-text")].map((m) => m.textContent);
-    expect(metas).toEqual(["Runs the team · Claude", "Shared folder · Codex"]);
-    fireEvent.click(screen.getByRole("button", { name: /^Team/ }));
-    expect([...two.container.querySelectorAll(".team-provider")].map((p) => p.textContent)).toEqual(["Claude", "Codex"]);
-    cleanup();
-    const one = canvas([CLAUDE_LISTING]);
-    expect([...one.container.querySelectorAll(".node-meta-text")].map((m) => m.textContent)).toEqual(["Runs the team", "Shared folder"]);
-    fireEvent.click(screen.getByRole("button", { name: /^Team/ }));
-    expect(one.container.querySelector(".team-provider")).toBeNull();
   });
 });
 

@@ -1,22 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { BUILTIN_TEMPLATES } from "./roles";
-import { checkText, NO_REVIEW, readReview, reviewBusy, reviewFor, reviewHeadline, reviewStrip, type ReviewCheck, type ReviewInfo } from "./reviewChain";
+import { checkText, NO_REVIEW, readReview, reviewHeadline, type ReviewCheck, type ReviewInfo } from "./reviewChain";
 
 const check = (over: Partial<ReviewCheck> = {}): ReviewCheck => ({ role: "reviewer", label: "Reviewer", slot: "w2", state: "running", findings: null, passed: null, ...over });
 const info = (checks: ReviewCheck[], over: Partial<ReviewInfo> = {}): ReviewInfo => ({ builder: "w1", name: "Login", commit: "abc12345", checks, done: false, at: 10, ...over });
 
 describe("a team's review setting", () => {
-  it("is on for a team from a template that has a Reviewer or QA, with those as its checks", () => {
-    expect(reviewFor(BUILTIN_TEMPLATES[0])).toEqual({ on: true, tidy: true, checks: ["reviewer"] });
-    expect(reviewFor(BUILTIN_TEMPLATES[1])).toEqual({ on: true, tidy: true, checks: ["reviewer", "qa"] });
-  });
-
-  it("is off for a team that was not started from a template, or from one with nothing that checks", () => {
-    expect(reviewFor(null)).toEqual(NO_REVIEW);
+  it("is off until the user switches it on", () => {
     expect(NO_REVIEW.on).toBe(false);
-    expect(reviewFor({ id: "docs", label: "Docs", description: "", members: ["builder", "docs"] })).toEqual(NO_REVIEW);
-    // A Security auditor alone isn't a Reviewer or QA: the team doesn't review by itself.
-    expect(reviewFor({ id: "s", label: "S", description: "", members: ["builder", "security"] }).on).toBe(false);
   });
 
   it("tidies up reviewers after they report unless it was told not to", () => {
@@ -59,20 +49,6 @@ describe("what a builder's card says of its review and test", () => {
     expect(checkText(qa({ state: "failed" }))).toBe("Tested: didn't finish");
   });
 
-  it("joins the checks into one strip, and has none before there is anything to say", () => {
-    expect(reviewStrip(undefined)).toBeNull();
-    expect(reviewStrip(info([]))).toBeNull();
-    expect(reviewStrip(info([check({ state: "done", findings: 2 }), check({ role: "qa", state: "done", passed: false, findings: 1 })], { done: true }))).toBe("Review: 2 findings · Tested: failed");
-    expect(reviewStrip(info([check({ state: "running" }), check({ role: "qa", state: "waiting", slot: null })]))).toBe("In review · Test: waiting for a free slot");
-    // A check dropped when the setting went off isn't mentioned.
-    expect(reviewStrip(info([check({ state: "done", findings: 0 }), check({ role: "qa", state: "skipped", slot: null })], { done: true }))).toBe("Review: no findings");
-  });
-
-  it("is busy until every check has finished", () => {
-    expect(reviewBusy(undefined)).toBe(false);
-    expect(reviewBusy(info([check()]))).toBe(true);
-    expect(reviewBusy(info([check({ state: "done" })], { done: true }))).toBe(false);
-  });
 });
 
 describe("what the inbox says once the checks are in", () => {

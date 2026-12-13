@@ -21,8 +21,8 @@ function mount(spawn: NodeActions["spawn"] = vi.fn(() => Promise.resolve())) {
   return { spawn };
 }
 
-const open = () => fireEvent.click(screen.getByRole("button", { name: "+ Agent" }));
-const form = () => screen.getByRole("dialog", { name: "New agent" });
+const open = () => fireEvent.click(screen.getByRole("button", { name: "+ New thread" }));
+const form = () => screen.getByRole("dialog", { name: "New thread" });
 const task = () => within(form()).getByLabelText("Task") as HTMLTextAreaElement;
 const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
 
@@ -32,7 +32,7 @@ describe("the form to start an agent", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     open();
     expect(document.activeElement).toBe(task());
-    expect(screen.getByRole("button", { name: "+ Agent" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "+ New thread" }).getAttribute("aria-expanded")).toBe("true");
   });
 
   it("starts with its own worktree and Claude's default model, and says what shared is for", () => {
@@ -50,8 +50,8 @@ describe("the form to start an agent", () => {
     const { spawn } = mount();
     open();
     type(task(), "   ");
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
-    expect(within(form()).getByRole("alert").textContent).toBe("Say what the agent should do.");
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
+    expect(within(form()).getByRole("alert").textContent).toBe("Say what the thread should do.");
     expect(task().getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(task());
     expect(spawn).not.toHaveBeenCalled();
@@ -64,7 +64,7 @@ describe("the form to start an agent", () => {
     type(within(form()).getByLabelText(/^Name/), " Dark mode ");
     fireEvent.click(within(form()).getByLabelText("Shared folder"));
     type(within(form()).getByLabelText("Model"), "sonnet");
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
     expect(spawn).toHaveBeenCalledWith("s1", { task: "Add dark mode to settings", name: "Dark mode", isolation: "shared", model: "sonnet" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     open();
@@ -76,7 +76,7 @@ describe("the form to start an agent", () => {
     const { spawn } = mount();
     open();
     type(task(), "Read the code");
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
     expect(spawn).toHaveBeenCalledWith("s1", { task: "Read the code", name: null, isolation: "worktree", model: null });
   });
 
@@ -93,11 +93,11 @@ describe("the form to start an agent", () => {
     mount(spawn);
     open();
     type(task(), "One too many");
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
     expect((await within(form()).findByRole("alert")).textContent).toContain("the most is 6");
     expect(task().value).toBe("One too many");
-    expect((within(form()).getByRole("button", { name: "Start agent" }) as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
+    expect((within(form()).getByRole("button", { name: "Start thread" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(spawn).toHaveBeenCalledTimes(2);
   });
@@ -108,7 +108,7 @@ describe("the form to start an agent", () => {
     mount(spawn);
     open();
     type(task(), "Slow one");
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
     const busy = within(form()).getByRole("button", { name: "Starting…" }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
     fireEvent.keyDown(task(), { key: "Enter", metaKey: true });
@@ -179,7 +179,7 @@ describe("a role in the form to start an agent", () => {
     type(task(), "the login form");
     expect(brief().value).toContain("You are a Reviewer. Review this: the login form");
     expect((within(form()).getByLabelText(/^Name/) as HTMLInputElement).placeholder).toBe("Reviewer: the login form");
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
     expect(spawn).toHaveBeenCalledWith("s1", {
       task: expect.stringContaining("You are a Reviewer. Review this: the login form"),
       name: "Reviewer: the login form",
@@ -200,7 +200,7 @@ describe("a role in the form to start an agent", () => {
     type(within(form()).getByLabelText(/^Name/), "Dark mode");
     type(within(form()).getByLabelText("Model"), "opus");
     fireEvent.click(within(form()).getByLabelText("Read only"));
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
     expect(spawn).toHaveBeenCalledWith("s1", { task: "Add dark mode, nothing else.", name: "Dark mode", isolation: "worktree", model: "opus", role: { id: "builder", label: "Builder", read_only: true } });
   });
 
@@ -229,7 +229,7 @@ describe("a role in the form to start an agent", () => {
     expect((within(form()).getByLabelText("Can edit") as HTMLInputElement).checked).toBe(true);
     expect((within(form()).getByLabelText("Can edit") as HTMLInputElement).disabled).toBe(false);
     type(task(), "dark mode");
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
     expect(spawn).toHaveBeenCalledWith("s1", expect.objectContaining({ isolation: "worktree", role: { id: "builder", label: "Builder", read_only: false } }));
   });
 
@@ -245,8 +245,8 @@ describe("a role in the form to start an agent", () => {
     const { spawn } = mount();
     open();
     type(roleSelect(), "qa");
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
-    expect(within(form()).getByRole("alert").textContent).toBe("Say what the agent should do.");
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
+    expect(within(form()).getByRole("alert").textContent).toBe("Say what the thread should do.");
     expect(spawn).not.toHaveBeenCalled();
   });
 });
@@ -284,7 +284,7 @@ describe("the project's own roles", () => {
     expect(task().value).toBe("");
     type(task(), "the admin routes");
     expect(brief().value).toBe("Check every route for a missing auth check.\n\nthe admin routes");
-    fireEvent.click(within(form()).getByRole("button", { name: "Start agent" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
     expect(spawn).toHaveBeenCalledWith("s1", expect.objectContaining({ name: "Auth check: the admin routes", role: { id: "auth-check", label: "Auth check", read_only: false } }));
   });
 

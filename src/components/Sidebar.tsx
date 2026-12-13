@@ -5,7 +5,7 @@ import { ACTIONS, shortcutLabel } from "../lib/actions";
 import { PROJECT_COLORS, assignColors } from "../lib/projectColors";
 import { chipOf, compactGroups, markOf, projectFolders, rowStatus, type ChatDot, type CompactChip, type CompactGroup, type ProjectOpen, type SidebarChat, type SidebarItem } from "../lib/sidebar";
 import { lostText } from "../lib/orchestraView";
-import { ClockIcon, DisclosureIcon, FolderIcon, NoteIcon, PeopleIcon, PinIcon, PlusIcon, ProjectsIcon, SidebarIcon } from "./icons";
+import { ClockIcon, DisclosureIcon, FolderIcon, NoteIcon, PinIcon, PlusIcon, ProjectsIcon, SidebarIcon } from "./icons";
 import { CLAUDE, providerName } from "../lib/provider";
 import { MovedNotice } from "./MovedFolders";
 import { Timeline } from "./Timeline";
@@ -47,21 +47,18 @@ const shortcut = (id: string) => {
 };
 
 export interface SidebarHandlers {
-  /** An open chat, a team's canvas, and an agent of a team (focused on its canvas). */
+  /** Goes to an open chat: a chat, or one of its threads. */
   onChat: (slot: string) => void;
-  onTeam: (slot: string) => void;
-  onAgent: (slot: string, team: string) => void;
   /** Names a chat, as the History menu's Rename does (the app finds its conversation; a chat with none yet is left alone). Absent: the menu has no Rename. */
   onRename?: (slot: string, title: string) => void;
   /** Closes chats (any, the one on screen too: the app shows another, or the start screen). Asking first is the sidebar's job. */
   onCloseChats: (slots: string[]) => void;
-  /** What closing an agent would throw away, and closing it (the same checked flow as the canvas's "Clean up and close"). */
+  /** What closing a thread would throw away, and closing it (its worktree and branch go with it). */
   closeCheck: (worker: string) => Promise<CloseCheck>;
   closeWorker: (worker: string, agreed?: CloseAgreed) => Promise<void>;
   /** The History button: past chats of every project. */
   onHistory: () => void;
   onNewChatIn: (folder: string) => void;
-  onNewTeamIn: (folder: string) => void;
   onBringOld: (folder: string) => void;
   /** Opens the project's notes: the text every new chat in it starts with. */
   onProjectNotes: (folder: string) => void;
@@ -74,9 +71,8 @@ export interface SidebarHandlers {
   onOpenFolder: () => void;
   /** New ▾, for the project on screen. */
   onNewChat: () => void;
-  onNewTeam: () => void;
-  /** "Team from a template…"; absent: the menu has no such row. */
-  onNewTeamTemplate?: () => void;
+  /** "Thread": a thread of the chat on screen; absent when it can't start one (Step by step, another provider, a thread). */
+  onNewThread?: () => void;
   onReviewPr: () => void;
 }
 
@@ -168,8 +164,8 @@ function useDismiss(open: boolean, root: RefObject<HTMLElement | null>, close: (
 /** A menu's arrow keys, over the menuitems inside it. */
 const menuKeys = (e: ReactKeyboardEvent<HTMLElement>) => void moveFocus(e, [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')]);
 
-/** New ▾: a chat or a team in the project on screen, or a review of one of its pull requests. */
-function NewMenu({ canNew, onNewChat, onNewTeam, onNewTeamTemplate, onReviewPr, closing }: Pick<Props, "canNew" | "onNewChat" | "onNewTeam" | "onNewTeamTemplate" | "onReviewPr"> & { closing: boolean }) {
+/** New ▾: a chat in the project on screen, a thread of the chat on screen, or a review of one of its pull requests. */
+function NewMenu({ canNew, onNewChat, onNewThread, onReviewPr, closing }: Pick<Props, "canNew" | "onNewChat" | "onNewThread" | "onReviewPr"> & { closing: boolean }) {
   const [open, setOpen] = useState(false);
   // The pane closing takes the menu away at once: it would otherwise shrink with the pane, clipped as it goes.
   useLayoutEffect(() => {
@@ -201,8 +197,7 @@ function NewMenu({ canNew, onNewChat, onNewTeam, onNewTeamTemplate, onReviewPr, 
       {open && !closing && (
         <div className="menu sb-menu" role="menu" aria-label="New" ref={menuRef} style={menuStyle} onKeyDown={menuKeys}>
           {item("Chat", "new-session", onNewChat)}
-          {item("Team", "work-team", onNewTeam)}
-          {onNewTeamTemplate && item("Team from a template…", null, onNewTeamTemplate)}
+          {onNewThread && item("Thread", "new-thread", onNewThread)}
           {item("Review a PR…", null, onReviewPr)}
         </div>
       )}
@@ -408,7 +403,7 @@ function CloseConfirm({ closing, closer, floating }: { closing: Closing; closer:
 /** What a row says to VoiceOver (and shows, once the pane is open): the title, the project and the status. */
 const describe = (chip: CompactChip, project: string, full: boolean) => {
   const extra = full ? `${chip.pinned ? ", pinned" : ""}${chip.background > 0 ? `, ${chip.background} running in the background` : ""}` : "";
-  return `${chip.team ? "Team: " : ""}${chip.title}, ${chip.provider ?? "Claude"}, ${chip.role ? `${chip.role}, ` : ""}${project}, ${chip.status}${extra}`;
+  return `${chip.title}, ${chip.provider ?? "Claude"}, ${chip.role ? `${chip.role}, ` : ""}${project}, ${chip.status}${extra}`;
 };
 
 /** The clock the rows' times are read against: the sidebar moves it on while it shows, so "Working · 2m" keeps counting. */
@@ -434,18 +429,13 @@ function ChatRow({ chip, project, onClick, target, closer, full }: { chip: Compa
           e.preventDefault();
           closer.menu(target, { x: e.clientX, y: e.clientY });
         }}>
-          <span className={`sb-chip ${mark}${chip.active ? " current" : ""}${chip.team ? " team" : ""}`} aria-hidden>
+          <span className={`sb-chip ${mark}${chip.active ? " current" : ""}`} aria-hidden>
             <span className="sb-initials">{chip.initials}</span>
             {(mark === "running" || mark === "waiting" || mark === "unread") && <span className={`sb-mark ${mark}`} />}
           </span>
           <span className="sb-text" aria-hidden>
             {full ? (
               <span className="sb-title-line">
-                {chip.team && (
-                  <span className="sb-team">
-                    <PeopleIcon />
-                  </span>
-                )}
                 <span className="sb-title">{chip.title}</span>
                 {chip.provider && chip.provider !== CLAUDE_NAME && <span className="sb-provider">{chip.provider}</span>}
                 {chip.pinned && (
@@ -487,7 +477,7 @@ const CloseGlyph = () => (
   </svg>
 );
 
-/** What a team's agents are doing, in a few words for the line that folds them: who needs you, else who works. */
+/** What a chat's threads are doing, in a few words for the line that folds them: who needs you, else who works. */
 function agentsSummary(agents: SidebarChat[]): { text: string; waiting: boolean } {
   const waiting = agents.filter((a) => a.state === "waiting").length;
   if (waiting > 0) return { text: `${waiting} ${waiting === 1 ? "needs" : "need"} you`, waiting: true };
@@ -496,9 +486,9 @@ function agentsSummary(agents: SidebarChat[]): { text: string; waiting: boolean 
 }
 
 /**
- * A chat, or a team: its row, and under a team's row a line "3 agents" that opens the list of them. They are folded
- * unless you opened them, or the one on screen is one of them (so the row you are in is never hidden). The team's own row
- * already carries the team's combined state, and a line that says who needs you.
+ * A chat, and under a chat with threads a line "3 threads" that opens the list of them. They are folded unless you opened
+ * them, or the one on screen is one of them (so the row you are in is never hidden). The chat's own row already carries
+ * its threads' combined state, and the line says who needs you.
  */
 function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: SidebarItem; project: string; h: SidebarHandlers; closer: Closer; agentsOpen: Record<string, boolean>; onAgents: (slot: string, open: boolean) => void }) {
   const chip = chipOf(item);
@@ -507,16 +497,16 @@ function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: Sideba
   const sum = agentsSummary(item.agents);
   return (
     <>
-      <ChatRow full chip={chip} project={project} onClick={() => h.onTeam(item.slot)} target={itemTarget(item)} closer={closer} />
+      <ChatRow full chip={chip} project={project} onClick={() => h.onChat(item.slot)} target={itemTarget(item)} closer={closer} />
       {item.agents.length > 0 && (
         <li className="sb-agents-wrap">
           <div>
-            <button className="sb-agents-toggle" aria-expanded={open} aria-label={`${item.agents.length} ${item.agents.length === 1 ? "agent" : "agents"} in ${item.title}${sum.text ? `, ${sum.text}` : ""}`} onClick={() => onAgents(item.slot, !open)}>
+            <button className="sb-agents-toggle" aria-expanded={open} aria-label={`${item.agents.length} ${item.agents.length === 1 ? "thread" : "threads"} in ${item.title}${sum.text ? `, ${sum.text}` : ""}`} onClick={() => onAgents(item.slot, !open)}>
               <span className={`sb-fold${open ? " open" : ""}`} aria-hidden>
                 <DisclosureIcon />
               </span>
               <span aria-hidden>
-                {item.agents.length} {item.agents.length === 1 ? "agent" : "agents"}
+                {item.agents.length} {item.agents.length === 1 ? "thread" : "threads"}
                 {sum.text && " · "}
               </span>
               {sum.text && (
@@ -526,9 +516,9 @@ function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: Sideba
               )}
             </button>
             {open && (
-              <ul className="sb-agents" aria-label={`Agents in ${item.title}`}>
+              <ul className="sb-agents" aria-label={`Threads in ${item.title}`}>
                 {item.agents.map((a) => (
-                  <ChatRow key={a.slot} full chip={chipOf(a)} project={project} onClick={() => h.onAgent(a.slot, item.slot)} target={targetOf(a, "agent")} closer={closer} />
+                  <ChatRow key={a.slot} full chip={chipOf(a)} project={project} onClick={() => h.onChat(a.slot)} target={targetOf(a, "agent")} closer={closer} />
                 ))}
               </ul>
             )}
@@ -557,9 +547,6 @@ function ProjectMenu({ group, h, moves, finished, onOnly, onClose, onClosed }: {
   };
   return (
     <div className="menu sb-menu project-menu" role="menu" aria-label={`${group.label} actions`} ref={root} style={style} onKeyDown={menuKeys}>
-      <button role="menuitem" className="menu-row" onClick={pick(() => h.onNewTeamIn(group.folder))}>
-        <span className="menu-row-title">New team</span>
-      </button>
       {onOnly && (
         <button role="menuitem" className="menu-row" title="Hide the other projects from the sidebar until you show them again" onClick={pick(onOnly)}>
           <span className="menu-row-title">Only this project</span>
@@ -568,7 +555,7 @@ function ProjectMenu({ group, h, moves, finished, onOnly, onClose, onClosed }: {
       <button
         role="menuitem"
         className="menu-row"
-        title="Closes the chats here that are done: not the ones working, or teams"
+        title="Closes the chats here that are done: not the ones working, or with threads"
         onClick={pick(() => {
           if (finished.length > 0) h.onCloseChats(finished);
           onClosed(finished.length);
@@ -673,7 +660,7 @@ function BarGroup({ group, color, h, closer }: { group: CompactGroup; color: str
   return (
     <ul className="sb-group" aria-label={group.label} style={{ "--pc": color } as CSSProperties}>
       {group.items.map((item) => (
-        <ChatRow key={item.slot} chip={chipOf(item)} project={group.label} full={false} target={itemTarget(item)} closer={closer} onClick={() => (item.kind === "team" ? h.onTeam(item.slot) : h.onChat(item.slot))} />
+        <ChatRow key={item.slot} chip={chipOf(item)} project={group.label} full={false} target={itemTarget(item)} closer={closer} onClick={() => h.onChat(item.slot)} />
       ))}
     </ul>
   );
@@ -690,7 +677,7 @@ function Project({ group, color, noted, todos, expanded, phase, onToggle, curren
   useLayoutEffect(() => {
     if (shut) setMenu(false);
   }, [shut]);
-  // The chats that are done: not a working one, a draft, or a team.
+  // The chats that are done: not a working one, a draft, or one with threads.
   const finished = group.items.flatMap((item) => (item.kind === "chat" && item.state === "done" ? [item.slot] : []));
   return (
     <section className={`sb-section${current ? " current" : ""}${reorder.lifted ? " lifted" : ""}`} aria-label={group.label} data-reorder-id={group.folder} style={{ ...reorder.style, "--pc": color } as CSSProperties}>
@@ -946,7 +933,7 @@ export function Sidebar(props: Props) {
   };
   const toggle = (g: CompactGroup) => setBy({ ...by, [g.folder]: !isExpanded(g) });
 
-  // Closing a chat: asked about first when it works, or leads a team, or has work that would be lost; the question is
+  // Closing a chat: asked about first when it works, or has threads, or has work that would be lost; the question is
   // inline under its row (the bar has no room, so there it opens where the user pressed). A menu is "Close chat".
   const [closing, setClosing] = useState<Closing | null>(null);
   const [menu, setMenu] = useState<{ target: CloseTarget; at: At } | null>(null);
@@ -966,7 +953,7 @@ export function Sidebar(props: Props) {
       if (target.state === "running" || target.state === "waiting") question("Stop and close?", "Stop and close");
       else handlers.onCloseChats([target.slot]);
     } else if (target.kind === "agent") {
-      // The canvas's own flow: nothing to lose closes it, otherwise it says what would be thrown away and waits.
+      // Nothing to lose closes it; otherwise it says what would be thrown away and waits.
       handlers.closeCheck(target.slot).then(
         (check) => (lostText(check) ? question(`It has ${lostText(check)}. ${check.gone ? "Its worktree is already gone. Closing it deletes its branch" : "Closing it deletes its worktree"}, so that work is gone for good.`, "Discard work and close", { [target.slot]: agreeing(check) }) : handlers.closeWorker(target.slot).catch(failed)),
         failed,
@@ -975,8 +962,8 @@ export function Sidebar(props: Props) {
       const n = target.agents.length;
       Promise.all(target.agents.map((a) => handlers.closeCheck(a).then((c) => [a, c] as const))).then((checks) => {
         const lost = lostIn(checks.map(([, c]) => c));
-        const who = n === 0 ? "Close the team?" : `Close the team and its ${n} ${n === 1 ? "agent" : "agents"}?`;
-        question(lost ? `${who} ${lost[0].toUpperCase()}${lost.slice(1)} would be lost.` : who, n === 0 ? "Close team" : "Close team and agents", Object.fromEntries(checks.map(([a, c]) => [a, agreeing(c)])));
+        const who = n === 0 ? "Close the chat?" : `Close the chat and its ${n} ${n === 1 ? "thread" : "threads"}?`;
+        question(lost ? `${who} ${lost[0].toUpperCase()}${lost.slice(1)} would be lost.` : who, n === 0 ? "Close chat" : "Close chat and threads", Object.fromEntries(checks.map(([a, c]) => [a, agreeing(c)])));
       }, failed);
     }
   };
@@ -993,7 +980,7 @@ export function Sidebar(props: Props) {
     } else if (target.kind === "agent") {
       handlers.closeWorker(target.slot, c.agreed[target.slot]).then(done, failed);
     } else {
-      // The agents first, one at a time (each tells the Lead it is gone), then the Lead.
+      // The threads first, one at a time (each tells its chat it is gone), then the chat.
       target.agents
         .reduce((p, a) => p.then(() => handlers.closeWorker(a, c.agreed[a])), Promise.resolve())
         .then(() => {
@@ -1007,8 +994,8 @@ export function Sidebar(props: Props) {
   useDismiss(menu !== null, menuRoot, () => setMenu(null));
   // While a question or a menu is open the bar stays open under it, and shuts when it is done if the pointer went elsewhere.
   const hold = closing !== null || menu !== null || renaming !== null;
-  // A chat can be named once it has had a conversation (a draft has nothing to name yet); a team or an agent keeps its own name.
-  const canRename = !!handlers.onRename && menu?.target.kind === "chat" && menu.target.state !== "draft";
+  // A chat can be named once it has had a conversation (a draft has nothing to name yet); a thread keeps its own name.
+  const canRename = !!handlers.onRename && !!menu && menu.target.kind !== "agent" && menu.target.state !== "draft";
   const inside = useRef(false);
 
   useEffect(
@@ -1091,18 +1078,14 @@ export function Sidebar(props: Props) {
       : {
           ...handlers,
           onChat: then(handlers.onChat),
-          onTeam: then(handlers.onTeam),
-          onAgent: then(handlers.onAgent),
           onHistory: then(handlers.onHistory),
           onNewChatIn: then(handlers.onNewChatIn),
-          onNewTeamIn: then(handlers.onNewTeamIn),
           onBringOld: then(handlers.onBringOld),
           onProjectNotes: then(handlers.onProjectNotes),
           onSetup: then(handlers.onSetup),
           onOpenFolder: then(handlers.onOpenFolder),
           onNewChat: then(handlers.onNewChat),
-          onNewTeam: then(handlers.onNewTeam),
-          ...(handlers.onNewTeamTemplate ? { onNewTeamTemplate: then(handlers.onNewTeamTemplate) } : {}),
+          ...(handlers.onNewThread ? { onNewThread: then(handlers.onNewThread) } : {}),
           onReviewPr: then(handlers.onReviewPr),
         };
   const toggleBar = () => {
@@ -1139,7 +1122,7 @@ export function Sidebar(props: Props) {
     e.preventDefault();
   };
 
-  const newMenu = { canNew, onNewChat: h.onNewChat, onNewTeam: h.onNewTeam, onNewTeamTemplate: h.onNewTeamTemplate, onReviewPr: h.onReviewPr };
+  const newMenu = { canNew, onNewChat: h.onNewChat, onNewThread: h.onNewThread, onReviewPr: h.onReviewPr };
   const pin = mode === "pinned" ? "Collapse sidebar" : full ? "Keep sidebar open" : "Expand sidebar";
   const label = full ? "Projects" : "Open chats";
   const shownWidth = dragWidth ?? width;
@@ -1218,7 +1201,7 @@ export function Sidebar(props: Props) {
             <nav className="sb-list" aria-label={label} ref={list} onClickCapture={reorder.onClickCapture}>
               {single !== null && <SingleBanner choice={choiceOf(single)} full onNewChat={() => opening(h.onNewChatIn)(single)} onShowAll={() => setSingle(null)} />}
               {timeline && view === "timeline" ? (
-                <Timeline events={single === null ? timeline() : timeline().filter((e) => e.folder === single)} onOpen={(e) => (e.team ? h.onTeam(e.slot) : h.onChat(e.slot))} />
+                <Timeline events={single === null ? timeline() : timeline().filter((e) => e.folder === single)} onOpen={(e) => h.onChat(e.slot)} />
               ) : (
                 <>
                   {shown.map((g, i) => (
@@ -1236,7 +1219,7 @@ export function Sidebar(props: Props) {
                       moved={movedFor(g.folder)}
                       onRelocate={onRelocate}
                       onDismissMoved={onDismissMoved}
-                      h={{ ...h, onNewChatIn: opening(h.onNewChatIn), onNewTeamIn: opening(h.onNewTeamIn) }}
+                      h={{ ...h, onNewChatIn: opening(h.onNewChatIn) }}
                       closer={closer}
                       reorder={single === null ? { handle: onOrder ? reorder.handle(g.folder) : {}, style: reorder.styleFor(g.folder), lifted: reorder.lifted === g.folder, moves: movesOf(g.folder, i) } : { handle: {}, style: undefined, lifted: false, moves: { up: null, down: null } }}
                       notice={notice?.folder === g.folder ? notice.text : null}
@@ -1280,7 +1263,7 @@ export function Sidebar(props: Props) {
               </button>
             )}
             <button role="menuitem" className="menu-row" autoFocus={!canRename} onClick={() => ask(menu.target, menu.at)}>
-              <span className="menu-row-title">{menu.target.kind === "team" ? "Close team" : menu.target.kind === "agent" ? "Close agent" : "Close chat"}</span>
+              <span className="menu-row-title">{menu.target.kind === "agent" ? "Close thread" : "Close chat"}</span>
             </button>
           </div>
         )}

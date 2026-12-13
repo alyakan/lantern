@@ -169,14 +169,14 @@ describe("openProjects", () => {
     ]);
   });
 
-  it("calls an empty Lead a new team, lists no chat without a folder, and marks pinned chats", () => {
+  it("lists a chat that could start threads but has none as a chat, no chat without a folder, and marks pinned chats", () => {
     const open = openProjects(
       chats({ s1: idle({ items: [said("current")], sessionId: "c" }), lead: idle({ orchestrator: true }), blank: idle({ folder: null }), s4: idle({ items: [said("done one")], sessionId: "d" }), s5: idle({ items: [said("running")], status: "running" }) }),
       { ...opts, byActivity: true, pinned: { "/work/lantern": ["d"] }, drafts: { s5: "" } },
     );
     const items = open["/work/lantern"].items;
     // The chat working now comes first; the rest keep the order they were opened in, none of them having done anything.
-    expect(items.map((i) => i.title)).toEqual(["running", "current", "New team", "done one"]);
+    expect(items.map((i) => [i.kind, i.title])).toEqual([["chat", "running"], ["chat", "current"], ["chat", "New chat"], ["chat", "done one"]]);
     const byTitle = Object.fromEntries(items.map((i) => [i.title, i]));
     expect(byTitle["done one"]).toMatchObject({ pinned: true, active: false });
     expect(byTitle["current"]).toMatchObject({ active: true, pinned: false });

@@ -11,35 +11,33 @@ describe("Permissions and Workflow", () => {
     expect(permissionsOf({ mode: "ask", autoApprove: true })).toBe("ask");
   });
 
-  it("read Workflow from the mode and whether the chat leads a team", () => {
+  it("read Workflow from the mode alone: a chat that can start threads is a Chat", () => {
     expect(workflowOf({ mode: "ask", orchestrator: false })).toBe("chat");
     expect(workflowOf({ mode: "auto", orchestrator: false })).toBe("chat");
     expect(workflowOf({ mode: "steps", orchestrator: false })).toBe("steps");
-    expect(workflowOf({ mode: "ask", orchestrator: true })).toBe("team");
-    expect(workflowOf({ mode: "auto", orchestrator: true })).toBe("team");
+    expect(workflowOf({ mode: "ask", orchestrator: true })).toBe("chat");
+    expect(workflowOf({ mode: "auto", orchestrator: true })).toBe("chat");
   });
 
-  it("turn into a launch mode: Permissions are the mode in Chat and Team, and auto-approve in Step by step", () => {
-    expect(launchOf("ask", "chat")).toEqual({ mode: "ask", autoApprove: false, team: false });
-    expect(launchOf("auto", "chat")).toEqual({ mode: "auto", autoApprove: false, team: false });
-    expect(launchOf("ask", "steps")).toEqual({ mode: "steps", autoApprove: false, team: false });
-    expect(launchOf("auto", "steps")).toEqual({ mode: "steps", autoApprove: true, team: false });
-    expect(launchOf("ask", "team")).toEqual({ mode: "ask", autoApprove: false, team: true });
-    expect(launchOf("auto", "team")).toEqual({ mode: "auto", autoApprove: false, team: true });
+  it("turn into a launch mode: Permissions are the mode in Chat, which can start threads, and auto-approve in Step by step", () => {
+    expect(launchOf("ask", "chat")).toEqual({ mode: "ask", autoApprove: false, threads: true });
+    expect(launchOf("auto", "chat")).toEqual({ mode: "auto", autoApprove: false, threads: true });
+    expect(launchOf("ask", "steps")).toEqual({ mode: "steps", autoApprove: false, threads: false });
+    expect(launchOf("auto", "steps")).toEqual({ mode: "steps", autoApprove: true, threads: false });
   });
 
   it("round-trip: what launchOf makes reads back as the same two settings", () => {
     for (const permissions of ["ask", "auto"] as const) {
-      for (const workflow of ["chat", "steps", "team"] as const) {
-        const { mode, autoApprove, team } = launchOf(permissions, workflow);
-        expect([permissionsOf({ mode, autoApprove }), workflowOf({ mode, orchestrator: team })]).toEqual([permissions, workflow]);
+      for (const workflow of ["chat", "steps"] as const) {
+        const { mode, autoApprove, threads } = launchOf(permissions, workflow);
+        expect([permissionsOf({ mode, autoApprove }), workflowOf({ mode, orchestrator: threads })]).toEqual([permissions, workflow]);
       }
     }
   });
 
   it("say both settings in a line, and keep Step by step's Permissions with the session's mode", () => {
     expect(settingLine({ mode: "steps", autoApprove: true, orchestrator: false })).toBe("Auto · Step by step");
-    expect(settingLine({ mode: "ask", autoApprove: false, orchestrator: true })).toBe("Ask · Team");
+    expect(settingLine({ mode: "ask", autoApprove: false, orchestrator: true })).toBe("Ask · Chat");
     expect(savedModeOf({ mode: "steps", autoApprove: true })).toBe(STEPS_AUTO);
     expect(savedModeOf({ mode: "steps", autoApprove: false })).toBe("steps");
     expect(savedModeOf({ mode: "auto", autoApprove: false })).toBe("auto");
@@ -92,6 +90,12 @@ describe("migrateModeSettings", () => {
     const once = [localStorage.getItem(PERMISSIONS_KEY), localStorage.getItem(WORKFLOW_KEY)];
     migrateModeSettings(localStorage);
     expect([localStorage.getItem(PERMISSIONS_KEY), localStorage.getItem(WORKFLOW_KEY)]).toEqual(once);
+  });
+
+  it("reads a project saved on the Team workflow, which is gone, as Chat", () => {
+    put(WORKFLOW_KEY, { "/team": "team", "/steps": "steps", "/chat": "chat" });
+    migrateModeSettings(localStorage);
+    expect(get(WORKFLOW_KEY)).toEqual({ "/team": "chat", "/steps": "steps", "/chat": "chat" });
   });
 
   it("writes nothing when there is nothing old, and drops an old value that does not read", () => {

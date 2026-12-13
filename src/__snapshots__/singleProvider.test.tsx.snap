@@ -1,10 +1,10 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`single provider: a team's canvas > the + Agent form 1`] = `
+exports[`single provider: a thread > the New thread form 1`] = `
 <form
-  aria-label="New agent"
+  aria-label="New thread"
   class="new-agent canvas-overlay"
-  id="_r_a_"
+  id="_r_0_"
   role="dialog"
 >
   <label>
@@ -155,101 +155,10 @@ exports[`single provider: a team's canvas > the + Agent form 1`] = `
       class="primary"
       type="submit"
     >
-      Start agent
+      Start thread
     </button>
   </div>
 </form>
-`;
-
-exports[`single provider: a team's canvas > the cards' meta lines and the team list > meta 1`] = `
-[
-  "Runs the team · $0.42 · 9k tok",
-  "login-form · $0.10 · 9k tok",
-]
-`;
-
-exports[`single provider: a team's canvas > the cards' meta lines and the team list > team list 1`] = `
-<div
-  aria-label="Team"
-  class="canvas-team-list"
-  id="_r_3_"
-  role="dialog"
->
-  <ul>
-    <li>
-      <button>
-        <span
-          aria-hidden="true"
-          class="node-dot idle"
-        />
-        <span
-          class="team-text"
-        >
-          <span
-            class="team-name"
-          >
-            Lead
-             
-          </span>
-          <span
-            class="team-line"
-          >
-            Waiting to start
-          </span>
-        </span>
-        <span
-          class="team-state"
-        >
-          Ready
-          <span
-            class="team-cost"
-          >
-            $0.42 · 9k tok
-          </span>
-        </span>
-      </button>
-    </li>
-    <li>
-      <button>
-        <span
-          aria-hidden="true"
-          class="node-dot idle"
-        />
-        <span
-          class="team-text"
-        >
-          <span
-            class="team-name"
-          >
-            Login form
-             
-          </span>
-          <span
-            class="team-line"
-          >
-            Build it
-          </span>
-        </span>
-        <span
-          class="team-state"
-        >
-          Done
-          <span
-            class="team-cost"
-          >
-            $0.10 · 9k tok
-          </span>
-        </span>
-      </button>
-    </li>
-  </ul>
-  <button
-    class="team-ask"
-    title="The Lead writes up where everything stands, in plain language"
-  >
-    Ask the Lead for an update
-  </button>
-</div>
 `;
 
 exports[`single provider: the chat box > the footer and meta line 1`] = `
@@ -399,7 +308,7 @@ This chat so far: $0.90 · 400k tokens"
           aria-haspopup="menu"
           aria-label="Workflow: Chat"
           class="meta-item mode-chip"
-          title="Workflow: A plain conversation: Claude works as you ask"
+          title="Workflow: A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
         >
           <svg
             aria-hidden="true"
@@ -1115,7 +1024,7 @@ exports[`single provider: the menus > permissions and workflow > closed 1`] = `
       aria-haspopup="menu"
       aria-label="Workflow: Chat"
       class="meta-item mode-chip"
-      title="Workflow: A plain conversation: Claude works as you ask"
+      title="Workflow: A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
     >
       <svg
         aria-hidden="true"
@@ -1272,7 +1181,7 @@ exports[`single provider: the menus > permissions and workflow > permissions ope
       aria-haspopup="menu"
       aria-label="Workflow: Chat"
       class="meta-item mode-chip"
-      title="Workflow: A plain conversation: Claude works as you ask"
+      title="Workflow: A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
     >
       <svg
         aria-hidden="true"
@@ -1505,7 +1414,7 @@ exports[`single provider: the whole window > the empty chat's box, and what a tu
         aria-haspopup="menu"
         aria-label="Workflow: Chat"
         class="meta-item mode-chip"
-        title="Workflow: A plain conversation: Claude works as you ask"
+        title="Workflow: A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
       >
         <svg
           aria-hidden="true"

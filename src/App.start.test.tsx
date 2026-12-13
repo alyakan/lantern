@@ -47,10 +47,10 @@ beforeEach(() => {
 });
 
 describe("the start screen", () => {
-  it("is on an empty chat in every Workflow, with Build, Review a PR, Debug, Design and Start a team", async () => {
+  it("is on an empty chat in every Workflow, with Build, Review a PR, Debug and Design", async () => {
     await launch();
     const start = await screen.findByRole("region", { name: "Start" });
-    expect([...within(start).getAllByRole("button").map((b) => b.querySelector(".steps-intro-flavour-name")?.textContent)].filter(Boolean)).toEqual(["Build", "Review a PR", "Debug", "Design", "Start a team"]);
+    expect([...within(start).getAllByRole("button").map((b) => b.querySelector(".steps-intro-flavour-name")?.textContent)].filter(Boolean)).toEqual(["Build", "Review a PR", "Debug", "Design"]);
     // The box is there too, to say what you're after in your own words.
     expect(screen.getByRole("textbox", { name: "Message to Claude" })).toBeInTheDocument();
   });
@@ -63,11 +63,12 @@ describe("the start screen", () => {
     expect(screen.getByRole("button", { name: /^Design/ })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("Start a team makes the chat a team's Lead", async () => {
+  it("starts a chat able to start threads, with no line over its box until it has one", async () => {
     const calls = await launch();
-    fireEvent.click(within(await screen.findByRole("region", { name: "Start" })).getByRole("button", { name: /^Start a team/ }));
-    await waitFor(() => expect(last(calls, "restart_session")).toMatchObject({ team: true }));
-    expect(await screen.findByRole("button", { name: "Workflow: Team" })).toBeInTheDocument();
+    await screen.findByRole("region", { name: "Start" });
+    expect(last(calls, "start_session")).toMatchObject({ settings: expect.objectContaining({ orchestrator: true }) });
+    expect(screen.getByRole("button", { name: "Workflow: Chat" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Threads,/ })).toBeNull();
   });
 
   it("Build and Debug offer Explain as you go, and Claude is told when it's on", async () => {
@@ -157,12 +158,13 @@ describe("the Work menu in the command palette", () => {
     return screen.findByRole("dialog", { name: /Command palette/i });
   };
 
-  it("lists Build, Review a PR…, Debug, Design and Start a team (⇧⌘N), and runs them", async () => {
+  it("lists Build, Review a PR…, Debug, Design and New Thread (⇧⌘N), and runs them", async () => {
     const calls = await launch();
     const palette = await openPalette();
     const titles = within(palette).getAllByRole("option").map((o) => o.textContent ?? "");
-    for (const title of ["Build", "Review a PR…", "Debug", "Design", "Start a team"]) expect(titles.some((t) => t.startsWith(title)), title).toBe(true);
-    expect(titles.find((t) => t.startsWith("Start a team"))).toContain("⇧⌘N");
+    for (const title of ["Build", "Review a PR…", "Debug", "Design", "New thread"]) expect(titles.some((t) => t.startsWith(title)), title).toBe(true);
+    expect(titles.find((t) => t.startsWith("New thread"))).toContain("⇧⌘N");
+    expect(titles.some((t) => /team|canvas/i.test(t))).toBe(false);
     fireEvent.click(within(palette).getAllByRole("option").find((o) => o.textContent?.startsWith("Design"))!);
     await waitFor(() => expect(last(calls, "restart_session")).toMatchObject({ mode: "steps" }));
     expect(await screen.findByRole("button", { name: "Workflow: Step by step · Design" })).toBeInTheDocument();
@@ -182,10 +184,19 @@ describe("the Work menu in the command palette", () => {
     expect(within(list).getByText(/web-dashboard · /)).toBeInTheDocument();
   });
 
-  it("⇧⌘N starts a team in an empty chat", async () => {
+  it("⇧⌘N opens the New thread form over the box, and Start thread starts one that the line then lists", async () => {
     const calls = await launch();
     await screen.findByRole("region", { name: "Start" });
     fireEvent.keyDown(window, { key: "n", metaKey: true, shiftKey: true });
-    await waitFor(() => expect(last(calls, "restart_session")).toMatchObject({ team: true }));
+    const form = await screen.findByRole("dialog", { name: "New thread" });
+    fireEvent.change(within(form).getByLabelText("Task"), { target: { value: "Audit the API docs" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Start thread" }));
+    await waitFor(() => expect(last(calls, "orchestra_spawn")).toMatchObject({ task: "Audit the API docs" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New thread" })).toBeNull());
+    const line = await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+    fireEvent.click(line);
+    fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Audit the API docs/ }));
+    // The thread is a chat of its own, with the way back to the chat that started it.
+    expect(await screen.findByRole("button", { name: /^Back to (?!the previous chat)/ })).toHaveTextContent(/^from /);
   });
 });

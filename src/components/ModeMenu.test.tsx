@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { TemplateTeamContext } from "../lib/roleStore";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { PermissionsMenu, WorkflowMenu } from "./ModeMenu";
 import { PermissionCard } from "./PermissionCard";
 
@@ -36,13 +35,14 @@ describe("PermissionsMenu", () => {
 });
 
 describe("WorkflowMenu", () => {
-  it("offers Chat, Step by step and Team, and switches", () => {
+  it("offers Chat and Step by step, says a chat can start threads, and switches", () => {
     const onChange = vi.fn();
     render(<WorkflowMenu workflow="chat" onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: /Workflow: Chat/ }));
-    expect(screen.getAllByRole("menuitemradio").map((r) => r.querySelector(".menu-row-title")?.textContent)).toEqual(["Chat", "Step by step", "Team"]);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Team/ }));
-    expect(onChange).toHaveBeenCalledWith("team");
+    expect(screen.getAllByRole("menuitemradio").map((r) => r.querySelector(".menu-row-title")?.textContent)).toEqual(["Chat", "Step by step"]);
+    expect(screen.getByRole("menuitemradio", { name: /^Chat/ })).toHaveTextContent("can start threads");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Step by step/ }));
+    expect(onChange).toHaveBeenCalledWith("steps");
   });
 
   it("says nothing about teaching, and never the old mode names", () => {
@@ -58,32 +58,14 @@ describe("WorkflowMenu", () => {
     expect(screen.getByRole("button", { name: "Workflow: Step by step · Review" })).toBeInTheDocument();
   });
 
-  it("keeps a team's Lead in Team while it has agents, and offers an agent no Team at all", () => {
-    const { rerender } = render(<WorkflowMenu workflow="team" holdsAgents onChange={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: /Workflow: Team/ }));
-    expect(screen.getByRole("menuitemradio", { name: /^Chat/ })).toBeDisabled();
-    expect(screen.getByRole("menuitemradio", { name: /^Step by step/ })).toBeDisabled();
-    expect(screen.getByRole("menuitemradio", { name: /^Team/ })).toBeEnabled();
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    rerender(<WorkflowMenu workflow="chat" agent onChange={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: /Workflow: Chat/ }));
-    expect(screen.getAllByRole("menuitemradio").map((r) => r.querySelector(".menu-row-title")?.textContent)).toEqual(["Chat", "Step by step"]);
-  });
-
-  it("shows Team off, with why, for a provider that can't lead a team, and offers no team from a template", () => {
+  it("keeps a chat with threads off Step by step until they are closed, saying why", () => {
     const onChange = vi.fn();
-    render(
-      <TemplateTeamContext.Provider value={() => {}}>
-        <WorkflowMenu workflow="chat" team={false} agentName="Codex" onChange={onChange} />
-      </TemplateTeamContext.Provider>,
-    );
+    render(<WorkflowMenu workflow="chat" holdsAgents onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: /Workflow: Chat/ }));
-    const team = screen.getByRole("menuitemradio", { name: /^Team/ });
-    expect(team).toBeDisabled();
-    expect(team).toHaveTextContent("Codex can't lead a team yet");
-    expect(screen.getByRole("menuitemradio", { name: /^Step by step/ })).toBeEnabled();
-    expect(screen.queryByText("Team from a template…")).toBeNull();
-    fireEvent.click(team);
+    const steps = screen.getByRole("menuitemradio", { name: /^Step by step/ });
+    expect(steps).toBeDisabled();
+    expect(steps).toHaveTextContent("This chat still has threads. Close them first.");
+    fireEvent.click(steps);
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -91,13 +73,13 @@ describe("WorkflowMenu", () => {
     render(<WorkflowMenu workflow="chat" onChange={() => {}} />);
     const chip = screen.getByRole("button", { name: /Workflow: Chat/ });
     fireEvent.click(chip);
-    const [chat, steps, team] = screen.getAllByRole("menuitemradio");
+    const [chat, steps] = screen.getAllByRole("menuitemradio");
     expect(chat).toHaveFocus();
     fireEvent.keyDown(chat, { key: "ArrowDown" });
     expect(steps).toHaveFocus();
-    fireEvent.keyDown(steps, { key: "End" });
-    expect(team).toHaveFocus();
-    fireEvent.keyDown(team, { key: "Escape" });
+    fireEvent.keyDown(steps, { key: "Home" });
+    expect(chat).toHaveFocus();
+    fireEvent.keyDown(chat, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(chip).toHaveFocus();
   });
@@ -215,28 +197,5 @@ describe("approval card", () => {
   it("says a card claude stopped asking was not answered, not that you declined it", () => {
     const { container } = render(<PermissionCard item={{ ...item("denied"), withdrawn: true }} onDecide={() => {}} />);
     expect(container.textContent).toBe(`Not answered: ${input.action}`);
-  });
-});
-
-describe("WorkflowMenu: Team from a template", () => {
-  const open = (ui: React.ReactElement, run: (() => void) | null) => {
-    render(<TemplateTeamContext.Provider value={run}>{ui}</TemplateTeamContext.Provider>);
-    fireEvent.click(screen.getByRole("button", { name: /^Workflow/ }));
-  };
-
-  it("is a row under the workflows that starts a team from a template, and closes the menu", () => {
-    const run = vi.fn();
-    open(<WorkflowMenu workflow="chat" onChange={() => {}} />, run);
-    fireEvent.click(screen.getByRole("menuitem", { name: /Team from a template…/ }));
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("menu")).toBeNull();
-  });
-
-  it("isn't offered without somewhere to start one, on an agent, on a title bar, or on a team that has agents", () => {
-    for (const ui of [<WorkflowMenu workflow="chat" onChange={() => {}} />, <WorkflowMenu workflow="chat" agent onChange={() => {}} />, <WorkflowMenu workflow="chat" compact onChange={() => {}} />, <WorkflowMenu workflow="team" holdsAgents onChange={() => {}} />]) {
-      cleanup();
-      open(ui, ui.props.agent || ui.props.compact || ui.props.holdsAgents ? vi.fn() : null);
-      expect(screen.queryByRole("menuitem", { name: /Team from a template/ })).toBeNull();
-    }
   });
 });

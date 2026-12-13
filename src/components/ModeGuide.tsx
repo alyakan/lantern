@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FLAVOUR_LABEL, type Flavour } from "../lib/flavour";
 import { WORKFLOW_LABEL, type Permissions, type Workflow } from "../lib/workflow";
-import { ArchitectureIcon, BoltIcon, BugIcon, BuildIcon, LearnIcon, OrchestraIcon, ReviewIcon, ShieldIcon, SparkIcon, StepsIcon } from "./icons";
+import { ArchitectureIcon, BoltIcon, BugIcon, BuildIcon, LearnIcon, ReviewIcon, ShieldIcon, SparkIcon, StepsIcon } from "./icons";
 
 /** A page of the guide: a Permissions setting, a Workflow, one of Step by step's flavours, or its Explain as you go option. */
 export type GuideKey = Permissions | Workflow | Flavour | "explain";
@@ -26,7 +26,7 @@ export const GUIDE: Record<GuideKey, About> = {
     icon: <ShieldIcon />,
     summary: "Claude edits files on its own and asks before running anything. It means the same in every workflow.",
     claude: ["Reads, searches and edits files without asking", "Asks before commands, web requests and other actions"],
-    you: ["Allow or deny each action from the card in the chat", "Follow the edits in the side panel's Changes tab as they land", "In a Team, every agent asks too: you answer in that agent's own window"],
+    you: ["Allow or deny each action from the card in the chat", "Follow the edits in the side panel's Changes tab as they land", "A chat's threads ask too: you answer in the thread, or from the Threads line over the box"],
     goodFor: "Everyday work where you want a say before anything runs.",
   },
   auto: {
@@ -34,16 +34,25 @@ export const GUIDE: Record<GuideKey, About> = {
     icon: <BoltIcon />,
     summary: "Claude Code's auto mode: a classifier approves routine actions and stops risky ones, so you're rarely asked. It means the same in every workflow.",
     claude: ["Edits files and runs routine commands without stopping", "Still stops for an action the classifier flags as risky", "In Step by step it acts without asking, and you still review every page"],
-    you: ["Check the result when it's done, in the chat and the side panel's Changes tab", "In a Team, the Lead's Auto lets its agents run on Auto too; an agent never has more freedom than its Lead"],
+    you: ["Check the result when it's done, in the chat and the side panel's Changes tab", "A chat on Auto lets its threads run on Auto too; a thread never has more freedom than the chat that started it"],
     goodFor: "Tasks you trust Claude with from start to finish.",
   },
   chat: {
     label: "Chat",
     icon: <SparkIcon />,
-    summary: "A plain conversation. Claude works as you ask, as far as Permissions allow.",
-    claude: ["Reads, searches, edits files and runs commands as your message asks", "Answers in the chat and shows each tool call as a card"],
-    you: ["Send a message, and follow the edits in the side panel's Changes tab", "Switch the Workflow to Step by step or Team at any time"],
-    goodFor: "Everyday work.",
+    summary: "A conversation. Claude works as you ask, as far as Permissions allow, and can start threads for parts of the work that run in parallel.",
+    claude: [
+      "Reads, searches, edits files and runs commands as your message asks",
+      "Answers in the chat and shows each tool call as a card",
+      "Starts threads when the work splits into independent parts, or when you ask: each a chat of its own, in its own git worktree and branch",
+      "Asks you to merge a thread's branch; only you can approve it",
+    ],
+    you: [
+      "Send a message, and follow the edits in the side panel's Changes tab",
+      "Follow threads from the line over the box (it opens them grouped Waiting on you, Working and Idle), or start one with New Thread (⇧⌘N)",
+      "Switch the Workflow to Step by step at any time a chat has no threads",
+    ],
+    goodFor: "Everyday work, and work that splits into parts.",
   },
   steps: {
     label: "Step by step",
@@ -61,22 +70,6 @@ export const GUIDE: Record<GuideKey, About> = {
       "Permissions, under the box, apply here as everywhere: on Auto Claude acts without asking, and you still review every page",
     ],
     goodFor: "Work you want to read and steer while it's being done.",
-  },
-  team: {
-    label: "Team",
-    icon: <OrchestraIcon />,
-    summary: "This chat becomes the Lead of a team. It starts agents that each work in a chat of their own, on a canvas, and you can talk to any of them.",
-    claude: [
-      "Splits the work and starts agents, each in its own git worktree and branch (or in your folder, for work that only reads)",
-      "Hears when an agent finishes or needs you, and reads or messages any of them",
-      "Asks you to merge an agent's branch; only you can approve it",
-    ],
-    you: [
-      "Permissions apply to the whole team, and can be changed from any window's title bar: an agent never has more freedom than its Lead",
-      "Subagents, in the canvas controls, says whether the Lead's built-in subagents become agents on the canvas (the default) or run inline in its chat",
-      "Drag a title to move a window; ⇧⌘C switches between the canvas and the chat view",
-    ],
-    goodFor: "Work that splits into parts that can run in parallel.",
   },
   build: {
     label: "Build",
@@ -152,7 +145,7 @@ export const GUIDE: Record<GuideKey, About> = {
 
 const GROUPS: { title: string; keys: GuideKey[] }[] = [
   { title: "Permissions", keys: ["ask", "auto"] },
-  { title: "Workflow", keys: ["chat", "steps", "team"] },
+  { title: "Workflow", keys: ["chat", "steps"] },
   { title: "Step by step's flavours", keys: ["build", "review", "debug", "architecture", "explain"] },
 ];
 

@@ -1,5 +1,3 @@
-import type { TeamTemplate } from "./roles";
-
 /**
  * A team's "Review and test what an agent builds" setting. On: when a Builder finishes with work committed, Lantern starts a
  * Reviewer (and a QA tester, when the team has one) on that work by itself, and the Lead gets one note with their reports.
@@ -11,18 +9,11 @@ export interface ReviewSetting {
   checks: string[];
 }
 
-/** The roles that check a build (a template with one of these is a team that reviews). */
+/** The roles that check a build. */
 export const CHECK_ROLES = ["reviewer", "qa", "security"];
 
 /** What a team has when nothing was asked for: off, and a Reviewer when it is switched on. Reviewers are tidied up after they report. */
 export const NO_REVIEW: ReviewSetting = { on: false, tidy: true, checks: ["reviewer"] };
-
-/** On for a team started from a template that has a Reviewer or QA (those members are the checks), otherwise off. */
-export function reviewFor(template: TeamTemplate | null): ReviewSetting {
-  const checks = template ? template.members.filter((id) => CHECK_ROLES.includes(id)) : [];
-  const wanted = checks.some((id) => id === "reviewer" || id === "qa");
-  return wanted ? { on: true, tidy: true, checks } : NO_REVIEW;
-}
 
 /** A saved setting, checked: anything that isn't one is the default. */
 export function readReview(value: unknown): ReviewSetting {
@@ -77,15 +68,6 @@ export function checkText(c: ReviewCheck): string | null {
       return c.findings === null ? `${noun}: done` : c.findings === 0 ? `${noun}: no findings` : `${noun}: ${things(c.findings)}`;
   }
 }
-
-/** The small strip on a builder's card while its work is checked and after: each check's text, joined; null when there is nothing to say. */
-export function reviewStrip(info: ReviewInfo | undefined): string | null {
-  const parts = (info?.checks ?? []).flatMap((c) => checkText(c) ?? []);
-  return parts.length ? parts.join(" · ") : null;
-}
-
-/** Whether something in the strip is still going or waiting, for a quiet pulse. */
-export const reviewBusy = (info: ReviewInfo | undefined): boolean => !!info && !info.done;
 
 /**
  * What the inbox says once the checks are in: "Review of Login found 3 things". Only the checks whose last line gave a number are

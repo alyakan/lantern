@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Status } from "../store";
 import { AgentPlanSheet } from "./AgentPlanSheet";
 import type { Account, AgentTodo, FoundFile, ModelOption, ProviderInfo, RecentFolder, SessionSummary, SkillEntry, SlashCommand } from "../types";
@@ -95,6 +95,8 @@ interface Props {
   draft?: { initial: string; save: (text: string) => void; images?: Record<number, PastedImage>; saveImages?: (images: Record<number, PastedImage>) => void };
   /** A downloaded update of Lantern, shown under the box until it's taken or left for quitting. */
   update?: { version: string; busy: number; onRestart: () => void; onLater: () => void };
+  /** Lines that sit over the box with the checklist's: the chat's threads (see ThreadsBar). */
+  above?: ReactNode;
   /** The folder's sent prompts, oldest first, as encoded drafts: ↑ and ↓ recall them. `remember` adds one when sent. */
   history?: { entries: string[]; remember: (entry: string) => void };
   /**
@@ -108,7 +110,7 @@ interface Props {
   accounts?: { list: Account[]; chosen: string; onChoose: (id: string) => void; /** The chat has been going: moving it restarts it on the same conversation. */ started?: boolean };
 }
 
-export function MessageInput({ todos = [], status, waiting = false, idlePlaceholder, sendAndNext, onSend, onStop, onCancelStart, onRun, permissions, workflow, flavour = null, onPermissionsChange, onWorkflowChange, holdsAgents, model, branch, hero, folder, onOpenFolder, sessions, folders, models, usage, queue, commands: allCommands = [], skillIndex: allSkills, findFiles, mcpIssues: allIssues, onOpenSettings, draft, effort: allEffort, preset: allPreset, update, history, provider, providers, accounts, pendingSwitch }: Props) {
+export function MessageInput({ todos = [], status, waiting = false, idlePlaceholder, sendAndNext, onSend, onStop, onCancelStart, onRun, permissions, workflow, flavour = null, onPermissionsChange, onWorkflowChange, holdsAgents, model, branch, hero, folder, onOpenFolder, sessions, folders, models, usage, queue, commands: allCommands = [], skillIndex: allSkills, findFiles, mcpIssues: allIssues, onOpenSettings, draft, effort: allEffort, preset: allPreset, update, history, provider, providers, accounts, pendingSwitch, above }: Props) {
   const caps = capabilitiesOf(provider);
   const agent = agentName(provider);
   // What the provider hasn't got isn't offered: its box has no effort, preset or "/" menu to show.
@@ -500,6 +502,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
           <SideChat onClose={closeAside} />
         </div>
       )}
+      {above}
       {todos.some((t) => t.status !== "completed") && <AgentPlanSheet todos={todos} />}
       <div className={`composer-box${running && !waiting ? " working" : ""}${terminal ? " terminal" : ""}${dropping && canType ? " dropping" : ""}`} onClick={() => area.current?.focus()}>
         {menuShown && open && (
@@ -710,7 +713,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
       {(permissions || branch || update) && (
         <div className="composer-meta">
           {permissions && onPermissionsChange && <PermissionsMenu permissions={permissions} onChange={onPermissionsChange} disabled={status === "starting"} auto={caps.supports_auto_mode} agent={agent} />}
-          {workflow && onWorkflowChange && <WorkflowMenu workflow={workflow} flavour={flavour} onChange={onWorkflowChange} disabled={status === "starting"} holdsAgents={holdsAgents} team={caps.can_lead_team} agentName={agent} working={running || queued.length > 0} />}
+          {workflow && onWorkflowChange && <WorkflowMenu workflow={workflow} flavour={flavour} onChange={onWorkflowChange} disabled={status === "starting"} holdsAgents={holdsAgents} />}
           <div className="spacer" />
           {update && <UpdateButton {...update} />}
           {branch && (

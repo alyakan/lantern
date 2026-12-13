@@ -1,12 +1,12 @@
-import { createContext, useContext, useRef, useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import type { State } from "../store";
 import type { CloseAgreed, CloseCheck, NewWorker } from "../types";
-import type { Permissions, Subagents, Workflow } from "./workflow";
+import type { Permissions, Workflow } from "./workflow";
 import type { ReviewSetting } from "./reviewChain";
 
 /**
- * Every open chat's state, for the canvas: each agent on it subscribes to its own chat, so a streaming reply in one agent
- * redraws that agent and nothing else (and panning, zooming or dragging redraws none of them).
+ * Every open chat's state, for what draws one chat's part of it (a thread's merge card, the New thread form): each
+ * subscribes to its own chat, so a streaming reply in one chat redraws that part and nothing else.
  */
 export interface ChatStore {
   get(slot: string): State | undefined;
@@ -51,71 +51,6 @@ export function useChatState(slot: string): State | undefined {
   return useSyncExternalStore(store.subscribe, () => store.get(slot), () => store.get(slot));
 }
 
-/** Several chats' states at once, redrawing when any of them changes (for the team list and totals, not for each agent). */
-export function useChatStates(slots: string[]): (State | undefined)[] {
-  const store = useContext(ChatStoreContext);
-  const last = useRef<(State | undefined)[]>([]);
-  // The same array while nothing changed, which is what useSyncExternalStore needs to not redraw in a loop.
-  const snapshot = () => {
-    const next = slots.map((s) => store.get(s));
-    if (next.length === last.current.length && next.every((s, i) => s === last.current[i])) return last.current;
-    last.current = next;
-    return next;
-  };
-  return useSyncExternalStore(store.subscribe, snapshot, snapshot);
-}
-
-/**
- * Which agents' cards are off the screen. Their chats are kept as they last were (see `useChatStateWhile`): an agent
- * streaming where nobody can see it would otherwise be drawn, laid out and painted for every word.
- */
-export interface OffScreen {
-  has(slot: string): boolean;
-  /** Tells subscribers only when the set is different. */
-  set(slots: ReadonlySet<string>): void;
-  subscribe(listener: () => void): () => void;
-}
-
-export function createOffScreen(): OffScreen {
-  let off: ReadonlySet<string> = new Set();
-  const listeners = new Set<() => void>();
-  return {
-    has: (slot) => off.has(slot),
-    set(next) {
-      if (next.size === off.size && [...next].every((s) => off.has(s))) return;
-      off = next;
-      listeners.forEach((l) => l());
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-}
-
-/** Outside a canvas nothing is off the screen. */
-export const OffScreenContext = createContext<OffScreen>(createOffScreen());
-
-/** Whether this agent's card is on the screen (or near enough to come into view), redrawing when that changes. */
-export function useOnScreen(slot: string): boolean {
-  const off = useContext(OffScreenContext);
-  return useSyncExternalStore(off.subscribe, () => !off.has(slot), () => !off.has(slot));
-}
-
-/**
- * The state of one chat while `live`; while not, the state it had when it last was, and no redraws for its changes. It
- * catches up the moment `live` is true again.
- */
-export function useChatStateWhile(slot: string, live: boolean): State | undefined {
-  const store = useContext(ChatStoreContext);
-  const kept = useRef<{ slot: string; state: State | undefined } | null>(null);
-  const snapshot = () => {
-    if (live || kept.current?.slot !== slot) kept.current = { slot, state: store.get(slot) };
-    return kept.current.state;
-  };
-  return useSyncExternalStore(store.subscribe, snapshot, snapshot);
-}
-
 /** What an agent on the canvas can do, for whichever chat it is. Stable for the app's life, so agents needn't redraw for it. */
 export interface NodeActions {
   send(slot: string, text: string): void;
@@ -154,30 +89,15 @@ export interface NodeActions {
   closeWorker(worker: string, agreed?: CloseAgreed): Promise<void>;
   /** Starts a worker for the main agent `main` at the user's own request; rejects with why it didn't start (the limit, no git). */
   spawn(main: string, worker: NewWorker): Promise<void>;
-  /** Takes a worker's card off the canvas (it keeps working), or puts it back. */
-  hide(worker: string): void;
-  show(worker: string): void;
   /** A window's Permissions: Ask or Auto. An agent's is capped by its Lead's (it comes back lowered when it asks for more). */
   setPermissions(slot: string, permissions: Permissions): void;
-  /** A window's Workflow: Chat, Step by step or Team. Team makes the chat the Lead of a team. */
+  /** A window's Workflow: Chat (which can start threads) or Step by step. */
   setWorkflow(slot: string, workflow: Workflow): void;
-  /** The team's Subagents setting, on its Lead: where the Lead's built-in helpers run. */
-  setSubagents(main: string, subagents: Subagents): void;
   /** The team's "Review and test what an agent builds" setting, on its Lead. */
   setReview(main: string, review: ReviewSetting): void;
 }
 
 export const NodeActionsContext = createContext<NodeActions | null>(null);
-
-/** The context windows seen so far, by model (saved by the app): what an agent that hasn't finished a turn yet can use. */
-export const KnownWindowsContext = createContext<Record<string, number>>({});
-
-export function useKnownWindows(): Record<string, number> {
-  return useContext(KnownWindowsContext);
-}
-
-/** Asks to close an agent (the canvas asks what would be lost first), for a card that offers it. */
-export const CloseAgentContext = createContext<(slot: string) => void>(() => {});
 
 export function useNodeActions(): NodeActions {
   const actions = useContext(NodeActionsContext);

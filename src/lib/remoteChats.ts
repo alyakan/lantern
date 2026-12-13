@@ -25,8 +25,8 @@ export interface WindowChat {
   preset: string | null;
   /** The colour the sidebar gives its project, "#rrggbb", so a phone shows the same. */
   color: string | null;
-  /** "chat", "steps" (Step by step) or "team"; null for a chat the store doesn't have yet. */
-  workflow: "chat" | "steps" | "team" | null;
+  /** "chat" or "steps" (Step by step); null for a chat the store doesn't have yet. */
+  workflow: "chat" | "steps" | null;
   /**
    * What the chat runs, or ran, on when that isn't Claude Code (a local model on an endpoint, Codex): a name to show. A phone shows it,
    * and what is said in the chat and its title are never put to Claude for a phone's suggestions. Said only then, for a restored chat
@@ -184,7 +184,7 @@ export interface RemoteContext {
   accounts?: WindowAccount[];
 }
 
-/** Why a phone may not have this workflow, or null: a chat or Step by step; a team is started and left on the Mac. */
+/** Why a phone may not have this workflow, or null: a chat or Step by step (an older phone's "team" is no workflow any more). */
 function checkWorkflow(workflow: string): string | null {
   return workflow === "chat" || workflow === "steps" ? null : "A phone can only start a chat or Step by step.";
 }

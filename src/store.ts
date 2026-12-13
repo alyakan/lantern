@@ -10,7 +10,6 @@ import { KEEP_CHARS, readShellContext, takesShellContext } from "./lib/shell";
 import { localUrlIn } from "./lib/localUrl";
 import { readSkillNote } from "./lib/skillNote";
 import { NO_REVIEW, type ReviewInfo, type ReviewSetting } from "./lib/reviewChain";
-import type { Subagents } from "./lib/workflow";
 import type { SavedChat } from "./lib/restore";
 
 export interface EditInfo {
@@ -243,8 +242,6 @@ export interface State {
   mode: Mode;
   /** Permissions Auto on the Step by step workflow (the other workflows say it with `mode`): see `permissionsOf`. */
   autoApprove: boolean;
-  /** A Team's Subagents setting, as its Lead shows it: where the Lead's built-in helpers run. */
-  subagents: Subagents;
   /** Step by step: a flavour picked from the header and not yet sent (it goes with the next message). */
   flavourPick: Flavour | null;
   /** ...and whether Explain as you go is on with it (Build and Debug). */
@@ -271,7 +268,7 @@ export interface State {
   activityAt: number | null;
   banner: Banner | null;
   stopRequested: boolean;
-  /** A worker the main agent stopped (stop_agent), until it is restarted: it isn't brought back at launch. */
+  /** A worker the main agent stopped (stop_thread), until it is restarted: it isn't brought back at launch. */
   leadStopped: boolean;
   debug: string[];
   seq: number;
@@ -376,7 +373,6 @@ export const initialState: State = {
   contextWindow: null,
   mode: "ask",
   autoApprove: false,
-  subagents: "canvas",
   flavourPick: null,
   explainPick: false,
   flavourStart: null,
@@ -466,7 +462,6 @@ export type Action =
   | { type: "orchestrator_set"; on: boolean }
   /** `autoApprove`: Step by step's Permissions (kept as it is when absent; other modes say it with the mode). */
   | { type: "mode_changed"; mode: Mode; autoApprove?: boolean; flavourStart?: Flavour | null; explainStart?: boolean }
-  | { type: "subagents_set"; subagents: Subagents }
   | { type: "review_set"; review: ReviewSetting }
   | { type: "flavour_picked"; flavour: Flavour | null; explain?: boolean }
   | { type: "permission_decided"; id: string; allow: boolean; note?: string }
@@ -1012,8 +1007,6 @@ export function reducer(state: State, action: Action): State {
       return { ...state, orchestrator: action.on };
     case "mode_changed":
       return { ...state, mode: action.mode, autoApprove: action.mode === "steps" ? (action.autoApprove ?? state.autoApprove) : false, ...(action.flavourStart !== undefined ? { flavourStart: action.flavourStart } : {}), ...(action.explainStart !== undefined ? { explainStart: action.explainStart } : {}) };
-    case "subagents_set":
-      return { ...state, subagents: action.subagents };
     case "review_set":
       return { ...state, review: action.review };
     case "flavour_picked":

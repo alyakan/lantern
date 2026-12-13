@@ -717,9 +717,4 @@ describe("Permissions and Workflow", () => {
     const agent: State = { ...initialState, folder: "/wt", status: "idle", mode: "steps", autoApprove: true };
     expect(ev(agent, { kind: "agent_mode", mode: "ask" })).toMatchObject({ mode: "ask", autoApprove: false });
   });
-
-  it("holds a team's Subagents setting on its Lead, on the canvas until the user says otherwise", () => {
-    expect(initialState.subagents).toBe("canvas");
-    expect(reducer(initialState, { type: "subagents_set", subagents: "inline" }).subagents).toBe("inline");
-  });
 });

@@ -341,9 +341,6 @@ export interface GeneralSettingsProps {
   onTheme: (theme: ThemeId) => void;
   textSize: TextSize;
   onTextSize: (size: TextSize) => void;
-  /** Whether starting a team asks first while another is working. */
-  warnTeams?: boolean;
-  onWarnTeams?: (on: boolean) => void;
   /** Whether the sidebar moves a chat up its project when it does something. */
   sortByActivity?: boolean;
   onSortByActivity?: (on: boolean) => void;
@@ -358,7 +355,7 @@ const NOTIFY_EVENTS: { key: "finished" | "waiting" | "failed"; label: string }[]
 ];
 
 /** General: when Lantern tells you about Claude (notifications, a pause), the toasts' sound, and how it behaves while you're away. */
-function GeneralPage({ keepAwake, onKeepAwake, notify, onNotify, warnTeams, onWarnTeams, sortByActivity, onSortByActivity }: GeneralSettingsProps) {
+function GeneralPage({ keepAwake, onKeepAwake, notify, onNotify, sortByActivity, onSortByActivity }: GeneralSettingsProps) {
   const sound = useChimeOn();
   const restorePoints = useRestorePoints();
   const sleepAfter = useSleepMinutes();
@@ -450,12 +447,6 @@ function GeneralPage({ keepAwake, onKeepAwake, notify, onNotify, warnTeams, onWa
           control={<input type="checkbox" checked={restorePoints} onChange={(e) => setRestorePoints(e.target.checked)} />}
           hint="Before each message Lantern keeps a copy of your project's files inside its .git folder, so you can put them back. That includes files git doesn't track yet and doesn't ignore, such as a .env that isn't in .gitignore, and new files over 20 MB are skipped. Off, no copy is made and Restore files to here has nothing new to go back to."
         />
-        {onWarnTeams && (
-          <label className="general-option">
-            <input type="checkbox" checked={warnTeams ?? true} onChange={(e) => onWarnTeams(e.target.checked)} />
-            <span>Ask before starting a team while another is working</span>
-          </label>
-        )}
         {onSortByActivity && (
           <SettingsRow
             lead

@@ -653,7 +653,7 @@ async function playOrchestraTurn(slot: string) {
   await streamText(send, "o:0", "I'll split this three ways: the login form, signup validation, and an audit of the API docs. The first two get their own branches; the audit only reads.");
   for (const w of MOCK_WORKERS) {
     const id = `spawn-${w.id}`;
-    await send({ kind: "tool_started", parent: null, tool_use_id: id, name: "mcp__lantern__spawn_agent", summary: w.name });
+    await send({ kind: "tool_started", parent: null, tool_use_id: id, name: "mcp__lantern__start_thread", summary: w.name });
     await sleep(350);
     // With a second provider the read-only audit runs on it, so the team is mixed.
     slotProvider[w.id] = SECOND_PROVIDER && w.id === "w3" ? "codex" : "claude";
@@ -678,32 +678,6 @@ async function playOrchestraTurn(slot: string) {
   await send({ kind: "context_used", tokens: HOT ? 128_000 : 412_000 });
   await reportUsage(send, [["claude-sonnet-5-5", 0.41, 210_000], ["claude-haiku-5-5", 0.03, 40_000]]);
   await send({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.04, ...spent(0.44, 250_000), duration_ms: 4000, auth_hint: false, denied: 0, context_window: HOT ? 200_000 : 1_000_000 });
-}
-
-/**
- * A later message to the mock main agent that mentions a helper: it tries the built-in Agent tool, which asks where the
- * helper should run. On the canvas it starts a worker (as it would be told to with spawn_agent); inline it just reports.
- */
-async function playHelperTurn(slot: string) {
-  const send = sendTo(slot);
-  await send({ kind: "thinking", parent: null });
-  await sleep(400);
-  await streamText(send, "h:0", "I'll have a helper find every caller of `fetchJson` before I change its signature.");
-  await send({ kind: "tool_started", parent: null, tool_use_id: "h-agent", name: "Agent", summary: "Find the callers" });
-  await send({ kind: "permission_requested", request_id: `perm-helper-${slot}`, tool_name: "Agent", input: { description: "Find the callers", prompt: "List every caller of fetchJson in src/, with file and line, and say which ones pass a second argument. Change nothing.", subagent_type: "Explore" } });
-  const inline = await new Promise<boolean>((resolve) => (pendingPermission[slot] = resolve));
-  if (inline) {
-    await send({ kind: "tool_finished", parent: null, tool_use_id: "h-agent", is_error: false, output: "3 callers: src/client/index.ts:12, src/server/routes.ts:40, src/server/app.ts:7." });
-    await streamText(send, "h:1", "Three callers, none passing a second argument, so the new optional one is safe.");
-  } else {
-    await send({ kind: "tool_finished", parent: null, tool_use_id: "h-agent", is_error: true, output: "Not run inline: the user wants helpers on the canvas." });
-    await send({ kind: "tool_started", parent: null, tool_use_id: "h-spawn", name: "mcp__lantern__spawn_agent", summary: "Find the callers" });
-    await sleep(350);
-    await send({ kind: "agent_spawned", worker: "w4", name: "Find the callers", brief: "List every caller of fetchJson in src/, with file and line, and say which ones pass a second argument. Change nothing.", folder: FOLDER, branch: null, base: null, isolation: "shared", mode: slotMode[slot] === "auto" ? "auto" : "ask" });
-    await send({ kind: "tool_finished", parent: null, tool_use_id: "h-spawn", is_error: false, output: 'Started worker w4 ("Find the callers").' });
-    await streamText(send, "h:1", "That one's on the canvas now. I'll hear when it reports back.");
-  }
-  await send({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 3000, auth_hint: false, denied: 0, context_window: 1_000_000 });
 }
 
 /**
@@ -1388,7 +1362,9 @@ async function setMockUpdate(state: Record<string, unknown>) {
   return state;
 }
 
-/** The chat started as the main agent of an orchestra, once there is one. */
+/** The chats started able to start threads (every chat on Claude Code in the Chat workflow). */
+const mockLeads = new Set<string>();
+/** The chat whose scripted threads were started (by a message asking for threads), once there is one. */
 let mockMain: string | null = null;
 /** Workers started so far in the mock orchestra, the scripted ones included. */
 let mockSpawned = MOCK_WORKERS.length;
@@ -1875,7 +1851,8 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           slotMode[String(a.slot)] = String((a.settings as { mode?: string } | undefined)?.mode ?? "ask");
           slotFolder[String(a.slot)] = String(a.folder);
           slotProvider[String(a.slot)] = (a.settings as { provider?: string } | undefined)?.provider ?? "claude";
-          if ((a.settings as { orchestrator?: boolean } | undefined)?.orchestrator) mockMain = String(a.slot);
+          if ((a.settings as { orchestrator?: boolean } | undefined)?.orchestrator) mockLeads.add(String(a.slot));
+          else mockLeads.delete(String(a.slot));
           setTimeout(() => {
             // Codex has no skills or slash commands, and models of its own.
             const codex = slotProvider[String(a.slot)] === "codex";
@@ -1889,9 +1866,12 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "restart_session": {
           const slot = String(a.slot);
           slotMode[slot] = String(a.mode);
-          // Workflow Team makes the chat the Lead of a team; leaving it ends that (the real backend refuses while it has agents).
-          if (a.team === true) mockMain = slot;
-          else if (a.team === false && mockMain === slot) mockMain = null;
+          // Chat can start threads; Step by step can't (the real backend refuses while the chat has threads).
+          if (a.team === true) mockLeads.add(slot);
+          else if (a.team === false) {
+            mockLeads.delete(slot);
+            if (mockMain === slot) mockMain = null;
+          }
           // An agent never has more freedom than its Lead: asking for Auto under a Lead on Ask is lowered, and the window told.
           if (mockMain && slot !== mockMain && a.mode === "auto" && slotMode[mockMain] !== "auto") {
             slotMode[slot] = "ask";
@@ -2076,13 +2056,17 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "send_message": {
           const slot = String(a.slot);
           const mode = slotMode[slot];
-          if (slot === mockMain) {
-            // A note from a worker (sent by the app when the main agent is idle) or the user's first message.
-            if (String(a.text).startsWith("[Lantern:")) void playOrchestraWake(slot, String(a.text));
-            else if (!mockOrchestraStarted[slot]) {
+          // A note from a thread (sent by the app when its chat is idle), or a message asking for threads: the scripted threads
+          // start, once. Any other message to a chat that can start threads is an ordinary turn, as Claude is told to keep it.
+          const notes = slot === mockMain && String(a.text).startsWith("[Lantern:");
+          const asks = mockLeads.has(slot) && !mockOrchestraStarted[slot] && /\bthreads?\b/i.test(String(a.text));
+          if (notes || asks) {
+            if (notes) void playOrchestraWake(slot, String(a.text));
+            else {
+              mockMain = slot;
               mockOrchestraStarted[slot] = true;
               void playOrchestraTurn(slot);
-            } else void (/\bhelper\b/i.test(String(a.text)) ? playHelperTurn(slot) : playTurn(slot));
+            }
             turnCount[slot] = (turnCount[slot] ?? -1) + 1;
             return turnCount[slot];
           }

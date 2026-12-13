@@ -36,6 +36,12 @@ describe("the Desk's inbox", () => {
     expect(rows.s3).toMatchObject({ state: "done", unread: true, workflow: "Chat" });
   });
 
+  it("places a chat with threads by its project alone, like any chat", () => {
+    const base = chats({ s1: idle({ items: [said("Split it up")] }), w1: idle({ items: [said("Part one")] }) });
+    const c: Chats = { ...base, agents: { w1: { parent: "s1", name: "Part one", brief: "", folder: "/work/lantern", branch: null, base: null, isolation: "shared" } } as Chats["agents"] };
+    expect(deskInbox(c, open(c)).map((r) => [r.slot, r.where])).toEqual([["s1", "lantern"]]);
+  });
+
   it("lists only the chats on the Desk it is given", () => {
     const c = chats({ s1: idle(), s2: idle({ folder: "/work/site" }) });
     const desks = moveProject(addDesk(NO_DESKS, "Work", "w")!, "/work/site", "w");

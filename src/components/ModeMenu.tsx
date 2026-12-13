@@ -1,10 +1,9 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Flavour } from "../lib/flavour";
 import { useModeGuide } from "../lib/modeGuide";
-import { TemplateTeamContext } from "../lib/roleStore";
 import { useMenuInside } from "../lib/useMenuInside";
 import { PERMISSIONS_LABEL, type Permissions, type Workflow, WORKFLOW_LABEL } from "../lib/workflow";
-import { BoltIcon, InfoIcon, OrchestraIcon, ShieldIcon, SparkIcon, StepsIcon } from "./icons";
+import { BoltIcon, InfoIcon, ShieldIcon, SparkIcon, StepsIcon } from "./icons";
 import { workflowName, type GuideKey } from "./ModeGuide";
 import { useMenuKeys } from "./useMenuKeys";
 
@@ -14,9 +13,8 @@ const PERMISSION_ROWS: { value: Permissions; hint: string; icon: ReactNode }[] =
 ];
 
 const WORKFLOW_ROWS: { value: Workflow; hint: string; icon: ReactNode }[] = [
-  { value: "chat", hint: "A plain conversation: Claude works as you ask", icon: <SparkIcon /> },
+  { value: "chat", hint: "A conversation: Claude works as you ask, and can start threads for parts that run in parallel", icon: <SparkIcon /> },
   { value: "steps", hint: "One page at a time: Claude suggests whether to build, review, debug or design, and you start it", icon: <StepsIcon /> },
-  { value: "team", hint: "This chat becomes the Lead of a team: it starts agents that work in parallel, each in a chat of its own", icon: <OrchestraIcon /> },
 ];
 
 interface Row<T extends string> {
@@ -171,26 +169,13 @@ interface WorkflowProps {
   onChange: (workflow: Workflow) => void;
   disabled?: boolean;
   compact?: boolean;
-  /** An agent of a team: its workflow is Chat or Step by step, and the team is its Lead's. */
-  agent?: boolean;
-  /** A Lead that still has agents: it stays in Team until they are closed. */
+  /** A chat that still has threads: Step by step (which has none) waits until they are closed. */
   holdsAgents?: boolean;
-  /** The chat's provider can lead a team (it has Lantern's tools); one that can't shows Team off, with why. */
-  team?: boolean;
-  /** What the chat's agent is called, in that reason. */
-  agentName?: string;
-  /** The chat is working: Chat and Step by step can still be picked (it asks when to switch), but a team starts or ends only at an idle chat. */
-  working?: boolean;
 }
 
-/** Workflow: how the work is shaped (Chat, Step by step or Team). */
-export function WorkflowMenu({ workflow, flavour = null, onChange, disabled, compact, agent, holdsAgents, team = true, agentName = "Claude", working = false }: WorkflowProps) {
-  const busy = working ? `Wait until ${agentName} has finished: a team starts and ends at an idle chat.` : undefined;
-  const held = holdsAgents ? "This team still has agents. Close them first." : workflow === "team" ? busy : undefined;
-  const noTeam = team ? busy : `${agentName} can't lead a team yet: a team's Lead runs on Claude Code.`;
-  const rows: Row<Workflow>[] = WORKFLOW_ROWS.filter((r) => !(agent && r.value === "team")).map((r) => ({ ...r, label: WORKFLOW_LABEL[r.value], off: r.value !== "team" ? held : noTeam }));
-  // A new team from a template is offered where a team could be started: not on an agent, a title bar, or a team that has agents.
-  const startTemplate = useContext(TemplateTeamContext);
-  const extra = startTemplate && !agent && !compact && !holdsAgents && team ? { label: "Team from a template…", hint: "Start a team with its agents already chosen: a builder and a reviewer, say", icon: <OrchestraIcon />, run: startTemplate } : undefined;
-  return <SettingMenu name="Workflow" value={workflow} text={workflowName(workflow, flavour)} rows={rows} onChange={onChange} disabled={disabled} compact={compact} guideKey={workflow === "steps" && flavour ? flavour : workflow} extra={extra} />;
+/** Workflow: how the work is shaped (Chat or Step by step). */
+export function WorkflowMenu({ workflow, flavour = null, onChange, disabled, compact, holdsAgents }: WorkflowProps) {
+  const held = holdsAgents ? "This chat still has threads. Close them first." : undefined;
+  const rows: Row<Workflow>[] = WORKFLOW_ROWS.map((r) => ({ ...r, label: WORKFLOW_LABEL[r.value], off: r.value === "steps" ? held : undefined }));
+  return <SettingMenu name="Workflow" value={workflow} text={workflowName(workflow, flavour)} rows={rows} onChange={onChange} disabled={disabled} compact={compact} guideKey={workflow === "steps" && flavour ? flavour : workflow} />;
 }

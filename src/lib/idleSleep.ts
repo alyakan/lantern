@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { hasPendingPrompt, type ChatItem, type State, type ToolItem } from "../store";
 import type { Chats } from "../sessions";
+import { hasThreads } from "./threads";
 
 /**
  * How many minutes a chat you aren't looking at may sit idle before it goes to sleep (Settings > General): its claude
@@ -58,12 +59,12 @@ function runningTools(items: ChatItem[], now: number, live: boolean): ToolItem[]
 
 /**
  * Whether a chat may go to sleep now: it is resting (nothing running, queued, waiting on the user or running in the
- * background), has a conversation to come back to, and isn't one of the chats that stay awake: the one on screen, a team's
- * Lead or agent, a routine's.
+ * background), has a conversation to come back to, and isn't one of the chats that stay awake: the one on screen, a chat
+ * with threads or a thread, a routine's.
  */
-export function canSleep(s: State, own: { active: boolean; agent: boolean; routine: boolean; team?: boolean }, now = Date.now()): boolean {
-  // A team's Lead or agent sleeps only with its whole team (`team`: it is being asked as one of its members).
-  if (own.active || own.routine || (!own.team && (own.agent || s.orchestrator))) return false;
+export function canSleep(s: State, own: { active: boolean; agent: boolean; routine: boolean; threads?: boolean; team?: boolean }, now = Date.now()): boolean {
+  // A chat with threads (`threads`), or a thread (`agent`), sleeps only with the rest of them (`team`: it is being asked as one of them).
+  if (own.active || own.routine || (!own.team && (own.agent || own.threads))) return false;
   // A merge card still open would be gone when its Lead wakes: it is the user's to answer first.
   if (s.proposals.some((p) => p.status === "open")) return false;
   if (s.status !== "idle" || s.thinking || !s.folder || !s.sessionId || s.items.length === 0) return false;
@@ -127,7 +128,7 @@ export function agentsAtRest(chats: Chats, routine: (slot: string) => boolean): 
   return Object.entries(chats.agents).flatMap(([slot, meta]) => {
     const s = chats.slots[slot];
     const lead = chats.slots[meta.parent];
-    if (!s || !lead || !lead.orchestrator || lead.status === "asleep" || lead.review.on || s.agentAsleep) return [];
+    if (!s || !lead || lead.status === "asleep" || lead.review.on || s.agentAsleep) return [];
     if (lead.proposals.some((p) => p.worker === slot && p.status === "open")) return [];
     return canSleep(s, { active: slot === chats.active, agent: true, routine: routine(slot), team: true }) ? [slot] : [];
   });
@@ -141,8 +142,8 @@ export function membersToSleep(chats: Chats, lead: string): string[] {
 /**
  * The Leads whose whole team may go to sleep now: every member is resting, and none of them is the chat on screen. */
 export function teamsAtRest(chats: Chats, routine: (slot: string) => boolean): string[] {
-  return Object.entries(chats.slots).flatMap(([lead, state]) => {
-    if (!state.orchestrator || chats.agents[lead]) return [];
+  return Object.keys(chats.slots).flatMap((lead) => {
+    if (!hasThreads(chats, lead) || chats.agents[lead]) return [];
     const resting = membersToSleep(chats, lead).every((slot) => canSleep(chats.slots[slot], { active: slot === chats.active, agent: !!chats.agents[slot], routine: routine(slot), team: true }));
     return resting ? [lead] : [];
   });

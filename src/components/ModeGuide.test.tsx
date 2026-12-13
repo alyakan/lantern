@@ -24,16 +24,16 @@ describe("ModeGuide", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Auto/ }));
     fireEvent.click(screen.getByRole("button", { name: "Use Auto" }));
     expect(onUse).toHaveBeenLastCalledWith("auto");
-    fireEvent.click(screen.getByRole("button", { name: /^Team/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Use Team" }));
-    expect(onUse).toHaveBeenLastCalledWith("team");
+    fireEvent.click(screen.getByRole("button", { name: /^Chat/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Use Chat" }));
+    expect(onUse).toHaveBeenLastCalledWith("chat");
   });
 
   it("lists Permissions, Workflows, four flavours and Explain as you go, marks what the chat is on, and says what to ask for it", () => {
     render(<ModeGuide open="explain" permissions="ask" workflow="chat" flavour={null} onClose={() => {}} />);
     const nav = screen.getByRole("navigation", { name: "Modes" });
     expect([...nav.querySelectorAll(".mode-guide-group-title")].map((t) => t.textContent)).toEqual(["Permissions", "Workflow", "Step by step's flavours"]);
-    expect([...nav.querySelectorAll(".mode-guide-tab")].map((t) => t.textContent)).toEqual(["AskNow", "Auto", "ChatNow", "Step by step", "Team", "Build", "Review", "Debug", "Design", "Explain as you go"]);
+    expect([...nav.querySelectorAll(".mode-guide-tab")].map((t) => t.textContent)).toEqual(["AskNow", "Auto", "ChatNow", "Step by step", "Build", "Review", "Debug", "Design", "Explain as you go"]);
     expect(screen.getByText(/Try: .*interview/)).toBeInTheDocument();
     // No switch offered while the chat can't change.
     expect(screen.queryByRole("button", { name: /^(Use|Start) / })).toBeNull();
@@ -51,14 +51,15 @@ describe("ModeGuide", () => {
     expect(screen.getByRole("button", { name: "Start Design" })).toBeInTheDocument();
   });
 
-  it("describes Team and each Permissions setting in the new vocabulary", () => {
-    render(<ModeGuide open="team" permissions="auto" workflow="team" flavour={null} onClose={() => {}} />);
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Team");
+  it("describes Chat with its threads, and each Permissions setting in the new vocabulary", () => {
+    render(<ModeGuide open="chat" permissions="auto" workflow="steps" flavour={null} onClose={() => {}} />);
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Chat");
     expect(document.querySelector(".mode-guide-eyebrow")).toHaveTextContent("Workflow");
-    expect(screen.getByText(/Subagents, in the canvas controls/)).toBeInTheDocument();
+    expect(screen.getByText(/Starts threads when the work splits into independent parts, or when you ask/)).toBeInTheDocument();
+    expect(screen.getByText(/New Thread \(⇧⌘N\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Auto/ }));
     expect(document.querySelector(".mode-guide-eyebrow")).toHaveTextContent("Permissions");
-    expect(screen.getByText(/never has more freedom than its Lead/)).toBeInTheDocument();
+    expect(screen.getByText(/never has more freedom than the chat that started it/)).toBeInTheDocument();
   });
 
   it("is opened from the Permissions and Workflow menus and the start screen", () => {
@@ -67,7 +68,7 @@ describe("ModeGuide", () => {
       <ModeGuideContext.Provider value={open}>
         <PermissionsMenu permissions="auto" onChange={() => {}} />
         <WorkflowMenu workflow="steps" flavour="review" onChange={() => {}} />
-        <StartScreen picked={null} team={false} onFlavour={() => {}} onReview={() => {}} onTeam={() => {}} />
+        <StartScreen picked={null} onFlavour={() => {}} onReview={() => {}} />
       </ModeGuideContext.Provider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Permissions: Auto/ }));

@@ -1,13 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chatsReducer, initialChats } from "./sessions";
 import { initialState, type State } from "./store";
 import type { ModelOption } from "./types";
 import { BUILT_IN } from "./lib/preset";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
-import { orchestraNodes } from "./lib/orchestraView";
-import { Canvas, newLayout } from "./components/Canvas";
 import { MessageInput } from "./components/MessageInput";
 import { PermissionsMenu, WorkflowMenu } from "./components/ModeMenu";
 import { ModelsPicker } from "./components/ModelsPicker";
@@ -98,31 +95,11 @@ describe("single provider: the chat box", () => {
   });
 });
 
-describe("single provider: a team's canvas", () => {
+describe("single provider: a thread", () => {
   const actions = { spawn: vi.fn(() => Promise.resolve()), draft: () => "", setDraft: () => {} } as unknown as NodeActions;
   const lead: State = { ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/p", orchestrator: true, mode: "auto" };
 
-  it("the cards' meta lines and the team list", () => {
-    let c = initialChats(lead);
-    c = chatsReducer(c, { type: "in", slot: "s1", action: { type: "ui_event", event: { kind: "agent_spawned", worker: "w1", name: "Login form", brief: "Build it", folder: "/wt/w1", branch: "lantern/login-form", base: "main", isolation: "worktree", mode: "ask" } } });
-    const turn = { kind: "turn_done" as const, is_error: false, result: null, cost_usd: 0.42, tokens: 9_000, session_cost_usd: 0.42, session_tokens: 9_000, duration_ms: 1000, auth_hint: false, denied: 0, context_window: 200_000 };
-    c = chatsReducer(c, { type: "in", slot: "s1", action: { type: "ui_event", event: turn } });
-    c = chatsReducer(c, { type: "in", slot: "w1", action: { type: "ui_event", event: { ...turn, cost_usd: 0.1, session_cost_usd: 0.1 } } });
-    const store = createChatStore();
-    store.set(c.slots);
-    const { container } = render(
-      <ChatStoreContext.Provider value={store}>
-        <NodeActionsContext.Provider value={actions}>
-          <Canvas nodes={orchestraNodes(c, () => "Lead")} layout={newLayout()} activeSlot="s1" attention={[]} onFocus={() => {}} onOpen={() => {}} />
-        </NodeActionsContext.Provider>
-      </ChatStoreContext.Provider>,
-    );
-    expect([...container.querySelectorAll(".node-meta-text")].map((m) => m.textContent)).toMatchSnapshot("meta");
-    fireEvent.click(screen.getByRole("button", { name: /^Team/ }));
-    expect(container.querySelector(".canvas-team-list")).toMatchSnapshot("team list");
-  });
-
-  it("the + Agent form", () => {
+  it("the New thread form", () => {
     const store = createChatStore();
     store.set({ s1: lead });
     render(
@@ -132,8 +109,8 @@ describe("single provider: a team's canvas", () => {
         </NodeActionsContext.Provider>
       </ChatStoreContext.Provider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "+ Agent" }));
-    expect(screen.getByRole("dialog", { name: "New agent" })).toMatchSnapshot();
+    fireEvent.click(screen.getByRole("button", { name: "+ New thread" }));
+    expect(screen.getByRole("dialog", { name: "New thread" })).toMatchSnapshot();
   });
 });
 

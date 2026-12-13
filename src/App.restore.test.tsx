@@ -256,7 +256,7 @@ describe("restoring chats at launch", () => {
   });
 });
 
-describe("restoring a team at launch", () => {
+describe("restoring a chat with threads at launch", () => {
   const WORKTREE = "/Users/you/Library/Application Support/lantern/worktrees/acme-api/login-form-w1";
   // The worker is listed before its main agent, so putting the team back has to open the main agent first.
   const team: SavedChat[] = [
@@ -272,11 +272,11 @@ describe("restoring a team at launch", () => {
     localStorage.setItem("session.openChats", JSON.stringify(team));
   });
 
-  it("puts the main agent and its worker back together, and offers the canvas", async () => {
+  it("puts the chat and its thread back together, with the Threads line over its box", async () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    // The chats are an orchestra again: the canvas can be shown.
-    await screen.findByRole("button", { name: "Canvas" });
+    // The thread is the chat's again: its line says so.
+    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
     // Saved as they are now, with the worker still naming its main agent by session.
     await waitFor(() => {
       const saved: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
@@ -294,7 +294,7 @@ describe("restoring a team at launch", () => {
     localStorage.setItem("session.openChats", JSON.stringify(withModel));
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: "Canvas" });
+    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
     const models = (id: string) => calls.filter(([c, a]) => c === "open_session" && a?.sessionId === id).map(([, a]) => (a?.settings as { model?: string }).model);
     expect(models("aaaa11")).toEqual(["claude-haiku-5-5"]);
     // The Lead keeps its own.
@@ -305,19 +305,19 @@ describe("restoring a team at launch", () => {
     localStorage.setItem("settings.model", JSON.stringify("opus"));
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: "Canvas" });
+    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
     const open = calls.filter(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11");
     expect(open.map(([, a]) => (a?.settings as { model?: string }).model)).toEqual(["sonnet"]);
   });
 
-  it("brings the team back with the review setting it had, the builder's role told to the backend, and saves them again", async () => {
+  it("brings the chat back with the review setting it had, the builder's role told to the backend, and saves them again", async () => {
     const review = { on: true, tidy: false, checks: ["reviewer", "qa"] };
     const role = { id: "builder", label: "Builder", read_only: false };
     const saved = team.map((c) => (c.orchestra?.role === "main" ? { ...c, orchestra: { role: "main", review } } : { ...c, orchestra: { ...c.orchestra, agentRole: role } }));
     localStorage.setItem("session.openChats", JSON.stringify(saved));
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Canvas" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 1 thread/ }));
     expect(await screen.findByRole("button", { name: "Review: On" })).toBeInTheDocument();
     const told = calls.filter(([c]) => c === "orchestra_set_review").pop()?.[1];
     expect(told).toMatchObject({ setting: review });
@@ -327,47 +327,36 @@ describe("restoring a team at launch", () => {
     await waitFor(() => expect(JSON.parse(localStorage.getItem("session.openChats") ?? "[]").find((c: SavedChat) => c.sessionId === "bbbb22").orchestra).toEqual({ role: "main", review }));
   });
 
-  it("brings a team saved without the setting back with it off", async () => {
+  it("brings a chat saved without the setting back with it off", async () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Canvas" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 1 thread/ }));
     expect(await screen.findByRole("button", { name: "Review: Off" })).toBeInTheDocument();
   });
 
-  it("brings the workers back on the mode they had, not just the ones the user had looked at", async () => {
+  it("brings the threads back on the mode they had, not just the ones the user had looked at", async () => {
     localStorage.setItem("settings.modeBySession", JSON.stringify({ bbbb22: "auto", aaaa11: "auto" }));
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Canvas" }));
-    // Each window's title bar says its Permissions: the Lead's and the agent's.
-    expect(await within(await screen.findByLabelText(/^Lead,/)).findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
-    expect(await within(await screen.findByLabelText(/Agent Login form/)).findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
+    // The chat's chip says its Permissions, and so does the thread's once it is opened.
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 1 thread/ }));
+    expect(await screen.findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Login form/ }));
+    await screen.findByRole("button", { name: /^Back to (?!the previous chat)/ });
+    expect(await screen.findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
     // Still saved under both sessions for the next restart.
     expect(JSON.parse(localStorage.getItem("settings.modeBySession") ?? "{}")).toMatchObject({ bbbb22: "auto", aaaa11: "auto" });
   });
 
-  it("brings a worker with no saved mode back on Ask, as before modes were kept for it", async () => {
+  it("brings a thread with no saved mode back on Ask, as before modes were kept for it", async () => {
     localStorage.setItem("settings.modeBySession", JSON.stringify({ bbbb22: "auto" }));
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Canvas" }));
-    expect(await within(await screen.findByLabelText(/^Lead,/)).findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
-    expect(await within(await screen.findByLabelText(/Agent Login form/)).findByRole("button", { name: "Permissions: Ask" })).toBeInTheDocument();
-  });
-
-  it("keeps the side panel beside the canvas, shut until the user opens it, and remembers that", async () => {
-    await launch();
-    fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Canvas" }));
-    expect(await screen.findByLabelText(/Agent Login form/)).toBeInTheDocument();
-    // The panel is shut beside the canvas, at once: going to the canvas isn't the user closing it, so it doesn't slide away.
-    expect(screen.queryByRole("tab", { name: /^Changes/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show side panel" }));
-    expect(await screen.findByRole("button", { name: "Hide side panel" })).toBeInTheDocument();
-    expect(await screen.findByRole("tab", { name: /^Changes/ })).toBeInTheDocument();
-    // Still the canvas, now with the panel open beside it; and the choice is kept for the next time.
-    expect(screen.getByLabelText(/Agent Login form/)).toBeInTheDocument();
-    await waitFor(() => expect(JSON.parse(localStorage.getItem("review.canvasPanel") ?? "false")).toBe(true));
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 1 thread/ }));
+    expect(await screen.findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Login form/ }));
+    await screen.findByRole("button", { name: /^Back to (?!the previous chat)/ });
+    expect(await screen.findByRole("button", { name: "Permissions: Ask" })).toBeInTheDocument();
   });
 
   it("keeps a worker the user hid hidden across a restart", async () => {
@@ -375,7 +364,7 @@ describe("restoring a team at launch", () => {
     localStorage.setItem("session.openChats", JSON.stringify([hiddenWorker, team[1]]));
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: "Canvas" });
+    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
     await waitFor(() => {
       const saved: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
       expect(saved.find((c) => c.sessionId === "aaaa11")?.orchestra).toMatchObject({ role: "worker", hidden: true });
@@ -385,7 +374,7 @@ describe("restoring a team at launch", () => {
   it("restores what an older version saved, which has no such field, with the worker shown", async () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: "Canvas" });
+    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
     await waitFor(() => {
       const saved: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
       expect(saved.find((c) => c.sessionId === "aaaa11")?.orchestra).toMatchObject({ role: "worker", name: "Login form" });
@@ -428,10 +417,10 @@ describe("restoring a team at launch", () => {
       expect(saved.map((c) => c.sessionId).sort()).toEqual(["3f1c2a", "aaaa11", "bbbb22"]);
     });
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: "Canvas" });
-    // The team's own agent is nested under it in the sidebar (folded under "1 agent" until opened): no project of its own, no row among the chats.
+    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+    // The chat's own thread is nested under it in the sidebar (folded under "1 thread" until opened): no project of its own, no row among the chats.
     const acme = await screen.findByRole("region", { name: "acme-api" });
-    fireEvent.click(await within(acme).findByRole("button", { name: /^1 agent in / }));
+    fireEvent.click(await within(acme).findByRole("button", { name: /^1 thread in / }));
     expect(within(acme).getByTitle(/Login form/)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: /login-form|worktrees|old-w2/ })).toBeNull();
     await waitFor(() => {
@@ -443,7 +432,7 @@ describe("restoring a team at launch", () => {
   });
 });
 
-describe("restoring several teams at launch", () => {
+describe("restoring several chats with threads at launch", () => {
   const WORKTREE = "/Users/you/Library/Application Support/lantern/worktrees/acme-api/login-form-w1";
   const lead = (id: string, active = false): SavedChat => ({ sessionId: id, folder: FOLDER, title: `Lead ${id}`, draft: "", active, orchestra: { role: "main" } });
   const agent = (id: string, parent: string): SavedChat => ({ sessionId: id, folder: WORKTREE, title: `Agent ${id}`, draft: "", active: false, orchestra: { role: "worker", name: `Agent ${id}`, parentSession: parent, branch: "b", base: "main", isolation: "worktree" } });
@@ -502,7 +491,7 @@ describe("restoring several teams at launch", () => {
       const calls = await launch();
       fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
       await waitFor(() => expect(opened(calls)).toHaveLength(2));
-      await screen.findByRole("button", { name: "Canvas" });
+      await screen.findByRole("button", { name: /^Threads, 1 thread/ });
       const slept = () => calls.filter(([c]) => c === "orchestra_sleep_agent");
       expect(slept()).toEqual([]);
       vi.setSystemTime(Date.now() + 11 * 60_000);
@@ -510,9 +499,9 @@ describe("restoring several teams at launch", () => {
       // Its agent only: the Lead is the chat on screen, so the team stays, and nothing is closed or forgotten.
       await waitFor(() => expect(slept()).toHaveLength(1));
       expect(closed(calls)).toBe(0);
-      // The agent's card on the canvas says so, and it is still saved with its team.
-      fireEvent.click(screen.getByRole("button", { name: "Canvas" }));
-      expect((await screen.findAllByText("Asleep")).length).toBeGreaterThan(0);
+      // The thread's row in the Threads list says so, and it is still saved with its chat.
+      fireEvent.click(screen.getByRole("button", { name: /^Threads, 1 thread/ }));
+      expect(within(screen.getByRole("region", { name: "Threads" })).getAllByText("Asleep").length).toBeGreaterThan(0);
       const now: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
       expect(now.map((c) => [c.sessionId, c.orchestra?.role ?? null]).sort()).toEqual([["agent1", "worker"], ["lead1", "main"]]);
       // Asking again later doesn't ask the backend over and over.

@@ -20,11 +20,13 @@ describe("which chats may go to sleep", () => {
     expect(canSleep(resting, own)).toBe(true);
   });
 
-  it("keeps the chat on screen, a team's chats and a routine's awake", () => {
+  it("keeps the chat on screen, a chat with threads, a thread and a routine's awake", () => {
     expect(canSleep(resting, { ...own, active: true })).toBe(false);
     expect(canSleep(resting, { ...own, agent: true })).toBe(false);
     expect(canSleep(resting, { ...own, routine: true })).toBe(false);
-    expect(canSleep({ ...resting, orchestrator: true }, own)).toBe(false);
+    expect(canSleep(resting, { ...own, threads: true })).toBe(false);
+    // Every chat on Claude Code can start threads; one that hasn't sleeps like any other.
+    expect(canSleep({ ...resting, orchestrator: true }, own)).toBe(true);
   });
 
   it("keeps awake a chat that is working, starting or stopped", () => {

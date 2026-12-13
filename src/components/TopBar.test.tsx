@@ -48,10 +48,10 @@ describe("TopBar", () => {
   });
 
   it("is slimmer: no History clock, New chat or Start a team buttons (the sidebar has them)", () => {
-    render(<TopBar {...base} folder="/p" reviewCollapsed={false} onToggleReview={() => {}} onOpenSettings={() => {}} orchestra={{ view: "chat", exists: false, attention: 0, onView: () => {} }} />);
+    render(<TopBar {...base} folder="/p" reviewCollapsed={false} onToggleReview={() => {}} onOpenSettings={() => {}} />);
     expect(screen.queryByRole("button", { name: "Chat history" })).toBeNull();
     expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Start a team" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Canvas/ })).toBeNull();
     // What stays: the folder and branch, Settings and the side panel.
     expect(screen.getByRole("button", { name: /^p$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
@@ -167,21 +167,6 @@ describe("TopBar", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("has a canvas toggle that is always called Canvas, says whether it is on, and counts the agents that need you", () => {
-    const onView = vi.fn();
-    const orchestra = { view: "chat" as const, exists: true, attention: 0, onView };
-    const { rerender } = render(<TopBar {...base} reviewCollapsed={false} onToggleReview={() => {}} orchestra={orchestra} />);
-    const toggle = screen.getByRole("button", { name: "Canvas" });
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(toggle);
-    expect(onView).toHaveBeenCalledWith("canvas");
-    rerender(<TopBar {...base} reviewCollapsed={false} onToggleReview={() => {}} orchestra={{ ...orchestra, attention: 2 }} />);
-    expect(screen.getByRole("button", { name: "Canvas, 2 agents need you" })).toBeInTheDocument();
-    rerender(<TopBar {...base} reviewCollapsed={false} onToggleReview={() => {}} orchestra={{ ...orchestra, view: "canvas", attention: 1 }} />);
-    const on = screen.getByRole("button", { name: "Canvas, 1 agent needs you" });
-    expect(on).toHaveAttribute("aria-pressed", "true");
   });
 
   it("hides an open review panel", () => {

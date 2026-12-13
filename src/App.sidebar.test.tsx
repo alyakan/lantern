@@ -120,8 +120,8 @@ describe("the sidebar in the app", () => {
     expect(await within(await project("web-dashboard")).findByTitle("New chat")).toHaveAttribute("aria-current", "true");
   });
 
-  it("has New ▾ in place of the title bar's New chat and Start a team, and the title bar lost its History clock", async () => {
-    const calls = await launch();
+  it("has New ▾ in place of the title bar's New chat, and the title bar lost its History clock", async () => {
+    await launch();
     await project("acme-api");
     const bar = screen.getByRole("banner");
     expect(within(bar).queryByRole("button", { name: "New chat" })).toBeNull();
@@ -131,11 +131,10 @@ describe("the sidebar in the app", () => {
     expect(bar).toHaveTextContent("acme-api");
     expect(await within(bar).findByText("main")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "New" }));
-    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Chat⌘N", "Team⇧⌘N", "Team from a template…", "Review a PR…"]);
-    fireEvent.click(screen.getByRole("menuitem", { name: /^Team(?! from)/ }));
-    await waitFor(() => expect(calledWith(calls, "start_session").length).toBeGreaterThan(1));
-    expect(calledWith(calls, "start_session").pop()).toMatchObject({ settings: { orchestrator: true } });
-    expect(await screen.findByRole("button", { name: /Team: New team/ })).toBeInTheDocument();
+    // Thread starts one of the chat on screen.
+    await waitFor(() => expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Chat⌘N", "Thread⇧⌘N", "Review a PR…"]));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Thread/ }));
+    expect(await screen.findByRole("dialog", { name: "New thread" })).toBeInTheDocument();
   });
 
   it("opens History for every project on ⌘K, and closes it on ⌘K again, with or without a project open", async () => {
@@ -423,87 +422,36 @@ describe("the collapsed sidebar", () => {
   });
 });
 
-describe("a team in the sidebar", () => {
+describe("a chat with threads in the sidebar", () => {
   const WORKTREE = "/Users/you/Library/Application Support/lantern/worktrees/acme-api/login-form-w1";
-  const team = [
+  const pair = [
     { sessionId: "aaaa11", folder: WORKTREE, title: "Login form", draft: "", active: false, orchestra: { role: "worker", name: "Login form", parentSession: "bbbb22", branch: "lantern/login-form", base: "main", isolation: "worktree" } },
     { sessionId: "bbbb22", folder: FOLDER, title: "Build the login flow", draft: "", active: true, orchestra: { role: "main" } },
   ];
 
-  it("shows the team with its agent nested under it, and the agent nowhere else; clicks open the canvas and focus the agent", async () => {
-    localStorage.setItem("session.openChats", JSON.stringify(team));
+  it("folds the thread under its chat and nowhere else; a click opens either as a chat, and the thread links back", async () => {
+    localStorage.setItem("session.openChats", JSON.stringify(pair));
     await launch();
     fireEvent.click(await screen.findByRole("button", { name: /^Restore( all)?$/ }));
     const acme = await project("acme-api");
-    const row = await within(acme).findByRole("button", { name: /Team: / });
-    // Folded: only the team's line says it has an agent, until it is pressed.
-    expect(within(acme).queryByRole("list", { name: /^Agents in / })).toBeNull();
-    fireEvent.click(within(acme).getByRole("button", { name: /^1 agent in / }));
-    const agents = within(acme).getByRole("list", { name: /^Agents in / });
-    expect(within(agents).getAllByRole("button", { name: /, acme-api,/ }).map((b) => b.getAttribute("title"))).toEqual(["Login form"]);
-    // The agent is under its team only: one row in the whole sidebar, and the agent's worktree isn't a project.
+    const row = await within(acme).findByRole("button", { name: /^Retry transient fetch errors/ });
+    // Folded: only the chat's line says it has a thread, until it is pressed.
+    expect(within(acme).queryByRole("list", { name: /^Threads in / })).toBeNull();
+    fireEvent.click(within(acme).getByRole("button", { name: /^1 thread in / }));
+    const threads = within(acme).getByRole("list", { name: /^Threads in / });
+    expect(within(threads).getAllByRole("button", { name: /, acme-api,/ }).map((b) => b.getAttribute("title"))).toEqual(["Login form"]);
+    // The thread is under its chat only: one row in the whole sidebar, and its worktree isn't a project.
     expect(within(screen.getByRole("complementary", { name: "Projects" })).getAllByTitle("Login form")).toHaveLength(1);
     expect(screen.queryByRole("region", { name: /login-form/ })).toBeNull();
 
     fireEvent.click(row);
-    expect(await screen.findByLabelText(/Agent Login form/)).toBeInTheDocument();
-    fireEvent.click(within(agents).getByRole("button", { name: /^Login form, Claude, acme-api/ }));
-    await waitFor(() => expect(within(agents).getByRole("button", { name: /^Login form, Claude, acme-api/ })).toHaveAttribute("aria-current", "true"));
-    // The team is still on its canvas.
-    expect(screen.getByLabelText(/^Lead,/)).toBeInTheDocument();
-  });
-
-  describe("coming back to a team", () => {
-    /** Restores the team, opens its canvas, then goes to another chat: the team row is what is left to click. */
-    async function awayFrom(maximize: RegExp | null) {
-      localStorage.setItem("session.openChats", JSON.stringify(team));
-      await launch();
-      fireEvent.click(await screen.findByRole("button", { name: /^Restore( all)?$/ }));
-      const acme = await project("acme-api");
-      fireEvent.click(await within(acme).findByRole("button", { name: /Team: / }));
-      await screen.findByLabelText(/^Lead,/);
-      if (maximize) {
-        fireEvent.click(await screen.findByRole("button", { name: maximize }));
-        await waitFor(() => expect(screen.queryByLabelText(/^Lead,/)).toBeNull());
-      }
-      fireEvent.click(screen.getByRole("button", { name: "New" }));
-      fireEvent.click(screen.getByRole("menuitem", { name: /^Chat/ }));
-      await waitFor(() => expect(screen.queryByLabelText(/^Lead,/)).toBeNull());
-      fireEvent.click(within(acme).getByRole("button", { name: /^1 agent in / }));
-      return acme;
-    }
-    const teamRow = (acme: HTMLElement) => within(acme).getByRole("button", { name: /Team: / });
-
-    it("shows an agent that was open full size, still full size", async () => {
-      const acme = await awayFrom(/^Open Login form full size$/);
-      fireEvent.click(teamRow(acme));
-      await waitFor(() => expect(screen.getByRole("button", { name: "Canvas" })).toHaveAttribute("aria-pressed", "false"));
-      expect(screen.queryByLabelText(/^Lead,/)).toBeNull();
-      expect(within(screen.getByRole("complementary", { name: "Projects" })).getByRole("button", { name: /^Login form, Claude, acme-api/ })).toHaveAttribute("aria-current", "true");
-    });
-
-    it("shows the Lead when it was open full size", async () => {
-      const acme = await awayFrom(/^Open Lead full size$/);
-      fireEvent.click(teamRow(acme));
-      await waitFor(() => expect(screen.getByRole("button", { name: "Canvas" })).toHaveAttribute("aria-pressed", "false"));
-      expect(screen.queryByLabelText(/^Lead,/)).toBeNull();
-      expect(within(screen.getByRole("complementary", { name: "Projects" })).getByRole("button", { name: /^Login form, Claude, acme-api/ })).not.toHaveAttribute("aria-current", "true");
-    });
-
-    it("shows the canvas when the agent that was open full size has been closed", async () => {
-      const acme = await awayFrom(/^Open Login form full size$/);
-      fireEvent.click(within(within(acme).getByRole("list", { name: /^Agents in / })).getByRole("button", { name: /^Close Login form/ }));
-      fireEvent.click(within(await screen.findByRole("group", { name: /^Close / })).getByRole("button", { name: "Discard work and close" }));
-      await waitFor(() => expect(within(acme).queryByRole("button", { name: /^1 agent in / })).toBeNull());
-      fireEvent.click(teamRow(acme));
-      expect(await screen.findByLabelText(/^Lead,/)).toBeInTheDocument();
-    });
-
-    it("shows the canvas when it was on the canvas", async () => {
-      const acme = await awayFrom(null);
-      fireEvent.click(teamRow(acme));
-      expect(await screen.findByLabelText(/^Lead,/)).toBeInTheDocument();
-    });
+    expect(await screen.findByRole("button", { name: /^Threads, 1 thread/ })).toBeInTheDocument();
+    fireEvent.click(within(threads).getByRole("button", { name: /^Login form, Claude, acme-api/ }));
+    await waitFor(() => expect(within(threads).getByRole("button", { name: /^Login form, Claude, acme-api/ })).toHaveAttribute("aria-current", "true"));
+    const back = await screen.findByRole("button", { name: "Back to Retry transient fetch errors" });
+    expect(screen.queryByRole("button", { name: /^Threads,/ })).toBeNull();
+    fireEvent.click(back);
+    await waitFor(() => expect(row).toHaveAttribute("aria-current", "true"));
   });
 });
 
@@ -540,18 +488,18 @@ describe("closing chats from the sidebar", () => {
     expect(calledWith(calls, "close_session").length).toBeGreaterThan(before);
   });
 
-  it("asks \"Close the team and its 1 agent?\" with what would be lost, closes the agent the checked way, then the Lead", async () => {
+  it("asks \"Close the chat and its 1 thread?\" with what would be lost, closes the thread the checked way, then the chat", async () => {
     localStorage.setItem("session.openChats", JSON.stringify(team));
     const calls = await launch();
     fireEvent.click(await screen.findByRole("button", { name: /^Restore( all)?$/ }));
     const acme = await project("acme-api");
-    const lead = await within(acme).findByRole("button", { name: /^Team: / });
+    const lead = await within(acme).findByRole("button", { name: /^Retry transient fetch errors/ });
     fireEvent.click(lead.parentElement!.querySelector<HTMLElement>(".sb-close")!);
     const ask = await screen.findByRole("group", { name: /^Close / });
-    expect(ask).toHaveTextContent("Close the team and its 1 agent?");
+    expect(ask).toHaveTextContent("Close the chat and its 1 thread?");
     expect(ask).toHaveTextContent("2 uncommitted files and 1 commit that isn't merged would be lost.");
     expect(calledWith(calls, "orchestra_close_worker")).toEqual([]);
-    fireEvent.click(within(ask).getByRole("button", { name: "Close team and agents" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Close chat and threads" }));
     await waitFor(() => expect(calledWith(calls, "orchestra_close_worker")).toEqual([{ worker: expect.any(String), agreed: { uncommitted: 2, unmerged_commits: 1 } }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "acme-api" })).toBeNull());
   });

@@ -24,7 +24,6 @@ describe("migrateFolderState", () => {
     const store = memoryStore({
       "settings.permissionsByFolder": { [OLD]: "auto", "/other": "ask" },
       "settings.workflowByFolder": { [OLD]: "steps" },
-      "settings.subagentsByFolder": { [OLD]: "inline" },
       "settings.promptHistory": { [OLD]: ["fix the retry"] },
       "settings.harnessByFolder": { [OLD]: "max" },
       "settings.providerByFolder": { [OLD]: "codex" },
@@ -33,7 +32,6 @@ describe("migrateFolderState", () => {
       "settings.pinnedSessions": { [OLD]: ["s1"] },
       "sidebar.projectColors": { [OLD]: 3 },
       "settings.rolesByFolder": { [OLD]: [{ id: "api-reviewer" }] },
-      "settings.teamTemplatesByFolder": { [OLD]: [{ id: "build-audit" }] },
       "merge.testCommandByFolder": { [OLD]: "npm run test:unit" },
       "ship.ticksByFolder": { [OLD]: { commit: true, push: false } },
       "settings.projectNotes": { [OLD]: "always use pnpm" },
@@ -47,7 +45,6 @@ describe("migrateFolderState", () => {
     expect(read(store, "settings.chatHooksByFolder")[NEXT]).toEqual({ pre: { text: "check the brain", on: true } });
     expect(read(store, "settings.permissionsByFolder")).toEqual({ [OLD]: "auto", "/other": "ask", [NEXT]: "auto" });
     expect(read(store, "settings.workflowByFolder")).toEqual({ [OLD]: "steps", [NEXT]: "steps" });
-    expect(read(store, "settings.subagentsByFolder")).toEqual({ [OLD]: "inline", [NEXT]: "inline" });
     expect(read(store, "settings.promptHistory")).toEqual({ [OLD]: ["fix the retry"], [NEXT]: ["fix the retry"] });
     expect(read(store, "settings.harnessByFolder")).toEqual({ [OLD]: "max", [NEXT]: "max" });
     expect(read(store, "settings.providerByFolder")).toEqual({ [OLD]: "codex", [NEXT]: "codex" });
@@ -57,7 +54,6 @@ describe("migrateFolderState", () => {
     expect(read(store, "sidebar.projectColors")).toEqual({ [OLD]: 3, [NEXT]: 3 });
     // The project's own agent roles and team templates go with it.
     expect(read(store, "settings.rolesByFolder")).toEqual({ [OLD]: [{ id: "api-reviewer" }], [NEXT]: [{ id: "api-reviewer" }] });
-    expect(read(store, "settings.teamTemplatesByFolder")).toEqual({ [OLD]: [{ id: "build-audit" }], [NEXT]: [{ id: "build-audit" }] });
     expect(read(store, "merge.testCommandByFolder")).toEqual({ [OLD]: "npm run test:unit", [NEXT]: "npm run test:unit" });
     expect(read(store, "ship.ticksByFolder")).toEqual({ [OLD]: { commit: true, push: false }, [NEXT]: { commit: true, push: false } });
     expect(read(store, "settings.projectNotes")).toEqual({ [OLD]: "always use pnpm", [NEXT]: "always use pnpm" });

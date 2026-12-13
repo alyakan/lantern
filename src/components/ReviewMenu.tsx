@@ -6,7 +6,7 @@ import { usePopover } from "../lib/usePopover";
  * The team's review setting as two switches: Review and test what an agent builds, and Tidy up reviewers after they report.
  * Rows of a menu, so the canvas's overflow menu can show them too. The second only means something while the first is on.
  */
-export function ReviewRows({ main }: { main: string }) {
+function ReviewRows({ main }: { main: string }) {
   const lead = useChatState(main);
   const actions = useNodeActions();
   if (!lead) return null;

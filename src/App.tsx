@@ -24,8 +24,7 @@ import { StoragePanel } from "./components/StoragePanel";
 import { InsightsPanel } from "./components/InsightsPanel";
 import { StartScreen } from "./components/StartScreen";
 import { ReviewPrDialog } from "./components/ReviewPrDialog";
-import { TeamWarning } from "./components/TeamWarning";
-import { usageRows, workingTeams, type WorkingTeam } from "./lib/usage";
+import { usageRows } from "./lib/usage";
 import { windowFocused } from "./lib/windowFocus";
 import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type Action, type ChangedFile, type ChatItem, type State, type Status } from "./store";
 import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionActions } from "./lib/sessionActions";
@@ -89,8 +88,8 @@ import { architectureMap, coversOf } from "./lib/architecture";
 import { ArchitecturePane } from "./lib/architecturePane";
 import { summarize } from "./lib/stepsSummary";
 import { canExplain, FLAVOUR_LABEL, flavourState, savedMode, withFlavourNote, type Flavour } from "./lib/flavour";
-import { NO_REVIEW, readReview, reviewFor, type ReviewSetting } from "./lib/reviewChain";
-import { launchOf, migrateModeSettings, permissionsOf, PERMISSIONS_LABEL, WORKFLOW_LABEL, workflowOf, savedModeOf, type Permissions, type Subagents, type Workflow } from "./lib/workflow";
+import { NO_REVIEW, readReview, type ReviewSetting } from "./lib/reviewChain";
+import { launchOf, migrateModeSettings, permissionsOf, PERMISSIONS_LABEL, WORKFLOW_LABEL, workflowOf, savedModeOf, type Permissions, type Workflow } from "./lib/workflow";
 import { FileLinksProvider } from "./lib/fileLinks";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Hud, type HudEvent } from "./components/Hud";
@@ -131,10 +130,11 @@ import { RestoreCard } from "./components/RestoreCard";
 import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, loadSaved, markRestoreAfterUpdate, restoreAfterUpdatePending, restorable, save, savedChatOf, screenFirst, startsNow, sessionModesToSave, toCurrentFolders, withOffered, withoutGone, type SavedChat } from "./lib/restore";
 import { SplitPane } from "./components/SplitPane";
 import { TopBar } from "./components/TopBar";
-import { Canvas, newLayout } from "./components/Canvas";
-import { ChatStoreContext, createChatStore, KnownWindowsContext, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
+import { ThreadsBar } from "./components/ThreadsBar";
+import { hasThreads, parentOf, threadsOf } from "./lib/threads";
+import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
 import { windowOf } from "./lib/contextShare";
-import { lostText, needingYou, orchestraNodes, teamActivity, teamMain, teamNodes } from "./lib/orchestraView";
+import { lostText, teamMain } from "./lib/orchestraView";
 import { ProjectSetupContext, pushProjectSetups, runCommandOf, type ProjectSetup, type SetupByFolder } from "./lib/projectSetup";
 import { NO_HOOKS, readHooks, type HookTable, type ProjectHooks } from "./lib/chatHooks";
 import { ConfirmDialog } from "./components/ConfirmDialog";
@@ -143,9 +143,8 @@ import { RunPanel } from "./components/RunPanel";
 import { SetupNotice } from "./components/SetupNotice";
 import "./styles.css";
 import { AGENT_MODEL } from "./lib/models";
-import { templateMessage, type AgentRole, type TeamTemplate } from "./lib/roles";
-import { RoleStoreProvider, TemplateTeamContext, useRoleStoreState } from "./lib/roleStore";
-import { TeamTemplateDialog } from "./components/TeamTemplateDialog";
+import type { AgentRole } from "./lib/roles";
+import { RoleStoreProvider, useRoleStoreState } from "./lib/roleStore";
 
 /** How many `name` steps have finished, subagents' included. */
 /** Commands the user ran from the chat box that have ended. */
@@ -191,15 +190,14 @@ export default function App() {
   // new chat in the project starts with.
   const [permissionsBy, setPermissionsBy] = usePersistentState<Record<string, Permissions>>("settings.permissionsByFolder", {});
   const [workflowBy, setWorkflowBy] = usePersistentState<Record<string, Workflow>>("settings.workflowByFolder", {});
-  // A team's Subagents setting, per project too: the next team in it starts with the last choice.
-  const [subagentsBy, setSubagentsBy] = usePersistentState<Record<string, Subagents>>("settings.subagentsByFolder", {});
   // The text the user keeps for each project (Project notes): every chat started in it afterwards is told it. It is Lantern's
   // own, never written into the project's files.
   const [notesBy, setNotesBy] = usePersistentState<Record<string, string>>("settings.projectNotes", {});
   // The project whose notes are being edited.
   const [editingNotes, setEditingNotes] = useState<string | null>(null);
   const permissionsFor = (folder: string): Permissions => (permissionsBy[folder] === "auto" ? "auto" : "ask");
-  const launchFor = (folder: string, team = false) => launchOf(permissionsFor(folder), team ? "team" : workflowBy[folder] === "steps" ? "steps" : "chat");
+  // `lead`: a chat coming back with threads, which stays a Chat whatever the project's Workflow is now.
+  const launchFor = (folder: string, lead = false) => launchOf(permissionsFor(folder), !lead && workflowBy[folder] === "steps" ? "steps" : "chat");
   // Each session's own mode, so reopening one from History brings back the mode it was in, not the folder's latest.
   // Saved as strings: older ones can name modes that are gone (see savedMode).
   const [sessionModes, setSessionModes] = usePersistentState<Record<string, string>>("settings.modeBySession", {});
@@ -276,9 +274,6 @@ export default function App() {
   const theme = isThemeId(savedTheme) ? savedTheme : "system";
   const [textSize, setTextSize] = usePersistentState<TextSize>("settings.textSize", "default");
   useEffect(() => applyTheme(theme, textSize), [theme, textSize]);
-  // Asking before a team starts while another is working ("Don't ask again" turns it off; General brings it back).
-  const [warnTeams, setWarnTeams] = usePersistentState<boolean>("settings.warnSecondTeam", true);
-  const [teamAsk, setTeamAsk] = useState<{ teams: WorkingTeam[]; go: () => void; cancel?: () => void } | null>(null);
   // Each open chat's preset.
   const [presetBySlot, setPresetBySlot] = useState<Record<string, string>>({});
   // The Permissions a paired phone last put each chat on, so that they aren't taken for the project's own choice.
@@ -290,13 +285,9 @@ export default function App() {
   leadOfRef.current = Object.fromEntries(Object.entries(chats.agents).map(([slot, a]) => [slot, a.parent]));
   const active = chats.active;
   const state = chats.slots[active];
-  // An orchestra shows as a canvas of its agents or as one chat at a time. The canvas's layout is kept here, so going to a
-  // chat and back finds the agents where they were; its chats are handed to it through a store, so each agent redraws only
-  // for its own chat.
-  const [view, setView] = useState<"chat" | "canvas">("chat");
   // Every project's chats, as a paired phone's Desk feed and Your work see them (lib/desks.ts); the Mac has no Desk of its own.
   const desks = NO_DESKS;
-  const canvasLayout = useRef(newLayout());
+  // Every chat's state, for what reads one chat alone (a thread's merge card, the Threads line), so it redraws for that chat only.
   const [chatStore] = useState(createChatStore);
   chatStore.assign(chats.slots);
   useLayoutEffect(() => chatStore.notify(), [chats.slots, chatStore]);
@@ -330,15 +321,9 @@ export default function App() {
   // Whether the right pane is hidden, per project like the mode. The old app-wide setting is the default.
   const [collapsedDefault, setCollapsedDefault] = usePersistentState("review.collapsed", false);
   const [collapsedBy, setCollapsedBy] = usePersistentState<Record<string, boolean>>("review.collapsedByFolder", {});
-  // On the canvas the panel is one setting for the whole team: which agent's chat is on screen there changes as agents are
-  // clicked, and each has a folder of its own.
-  const canvasMain = view === "canvas" ? teamMain(chats, active) : null;
-  const showCanvas = canvasMain !== null;
-  const [canvasPanel, setCanvasPanel] = usePersistentState("review.canvasPanel", false);
-  const reviewCollapsed = showCanvas ? !canvasPanel : ((state.folder ? collapsedBy[state.folder] : undefined) ?? collapsedDefault);
+  const reviewCollapsed = (state.folder ? collapsedBy[state.folder] : undefined) ?? collapsedDefault;
   const setReviewCollapsed = (collapsed: boolean) => {
-    if (showCanvas) setCanvasPanel(!collapsed);
-    else if (state.folder) setCollapsedBy({ ...collapsedBy, [state.folder]: collapsed });
+    if (state.folder) setCollapsedBy({ ...collapsedBy, [state.folder]: collapsed });
     else setCollapsedDefault(collapsed);
   };
   const [splitRatio, setSplitRatio] = usePersistentState("review.ratio", 0.5);
@@ -621,6 +606,8 @@ export default function App() {
   const leave = (slot: string) => {
     const s = chats.slots[slot];
     if (!s || s.items.length > 0 || isBusy(s) || drafts.current[slot]?.trim() || s.status === "asleep" || waking.current.has(slot)) return;
+    // A thread, or a chat that started threads (an empty one can, from New Thread), stays: they report to each other.
+    if (chats.agents[slot] || Object.values(chats.agents).some((a) => a.parent === slot)) return;
     forget(slot);
   };
 
@@ -645,22 +632,11 @@ export default function App() {
     }
   };
 
-  // How each team was left: the chat that was full size, or "canvas". Going back to a team's Lead finds it that way, and
-  // falls back to the canvas for a chat that has been closed since.
-  const teamView = useRef<Record<string, string>>({});
-  const viewOf = (team: string) => {
-    const left = teamView.current[team];
-    if (left === undefined) return null;
-    return left !== "canvas" && chats.slots[left] && teamMain(chats, left) === team ? left : "canvas";
-  };
   const switchTo = (slot: string) => {
     if (slot === active || !chats.slots[slot]) return;
-    const left = chats.slots[slot].orchestrator ? viewOf(slot) : null;
-    const shown = left && left !== "canvas" ? left : slot;
-    dispatchChats({ type: "activate", slot: shown });
-    if (left) setView(left === "canvas" ? "canvas" : "chat");
+    dispatchChats({ type: "activate", slot });
     leave(active);
-    const folder = chats.slots[shown].folder;
+    const folder = chats.slots[slot].folder;
     if (folder) setLastFolder(folder);
   };
   // Back (the title bar's arrow, ⌘[): the chats shown before this one, newest first, those still open.
@@ -732,8 +708,10 @@ export default function App() {
   }, []);
 
   /**
-   * `team`: the chat is the Lead of a team, which can start agents, on the project's last Permissions (the agents never exceed them).
-   * `first`: a team from a template: the Lead's first instruction, which names its members and their roles.
+   * `team`: the chat comes back with threads (a restored one): it stays a Chat, on Claude Code, whatever the project's Workflow
+   * is now. Any chat in the Chat workflow on a provider that can start threads can (its threads never exceed its Permissions),
+   * but a routine's, which runs on its own.
+   * `first`: the chat's first message, sent once it has started.
    * `routine`: a routine's chat, on the routine's own Permissions (never the project's) and the standard preset; it doesn't become the project to reopen.
    * `remote`: a chat a paired phone started: on Ask, or on Auto when the Mac's Settings let phones use it (the caller has checked),
    * whatever the project's Permissions are, and on the preset the phone chose (else the project's own); it doesn't become the
@@ -749,14 +727,14 @@ export default function App() {
     setAccountBySlot((all) => ({ ...all, [slot]: accountId }));
     // A chat opened before the last project was reopened (that waits on the moves): it isn't reopened over it later.
     reopened.current = true;
-    // A team's Lead runs on the project's last Permissions, which its agents never exceed; Team is not remembered as the
-    // project's Workflow (see the effect below).
     const info = infoOf(providerId);
     const binary = binaryOf(providerId);
     const can = capabilitiesOf(info);
+    const launched = remote ? launchOf(remote.permissions, remote.workflow) : routine ? launchOf(routine.permissions, "chat") : launchFor(folder, team);
     // A provider with no Auto runs on Ask.
-    const { mode, autoApprove } = onProvider(remote ? launchOf(remote.permissions, remote.workflow) : routine ? launchOf(routine.permissions, "chat") : launchFor(folder, team), can);
-    const orchestrator = team;
+    const { mode, autoApprove } = onProvider(launched, can);
+    // A routine's chat runs on its own: threads would spend the plan with nobody watching.
+    const orchestrator = launched.threads && can.can_lead_team && !routine;
     // A phone that chose the model or effort chose them instead of a preset (never both): the chat is on Standard with them, whatever
     // the project's preset is (which stays the project's), and keeps them.
     const phoneModel = !!remote && (remote.model != null || remote.effort != null);
@@ -784,13 +762,11 @@ export default function App() {
         if (provider) to(slot)({ type: "provider_set", provider: { ...provider, id: providerId } });
         delete relaunch.current[slot];
         if (orchestrator) {
-          startSubagents(slot, folder);
           startRoles(slot, folder);
           startReview(slot, review);
         }
         if (!routine && !remote) setLastFolder(folder);
         to(slot)({ type: "session_ready" });
-        // A team from a template: the Lead's first instruction names its members and their roles.
         if (first) doingRef.current.send(slot, first);
       },
       (e) => {
@@ -827,8 +803,7 @@ export default function App() {
     }
     setProviderByFolder({ ...providerByFolder, [folder]: id });
     if (id !== CLAUDE) setAccountBySlot((m) => ({ ...m, [active]: "" }));
-    // A provider that can't lead a team starts it as a plain chat: its Workflow leaves Team.
-    startIn(active, folder, false, state.orchestrator && capabilitiesOf(infoOf(id)).can_lead_team, undefined, undefined, undefined, false, id);
+    startIn(active, folder, false, false, undefined, undefined, undefined, false, id);
   };
 
   useEffect(() => {
@@ -843,9 +818,8 @@ export default function App() {
     // the user's choice, so it doesn't replace what the project is set to.
     const capped = !caps.supports_auto_mode && permissions === "ask" && permissionsBy[state.folder] === "auto";
     if (!fromPhone && !capped && permissionsBy[state.folder] !== permissions) setPermissionsBy({ ...permissionsBy, [state.folder]: permissions });
-    // A Team is the chat's own: the project's next chat starts as a chat (or in Step by step, if that is where it was).
     const workflow = workflowOf(state);
-    if (workflow !== "team" && phoneFlow.current[active] !== workflow && workflowBy[state.folder] !== workflow) setWorkflowBy({ ...workflowBy, [state.folder]: workflow });
+    if (phoneFlow.current[active] !== workflow && workflowBy[state.folder] !== workflow) setWorkflowBy({ ...workflowBy, [state.folder]: workflow });
   }, [state.mode, state.autoApprove, state.orchestrator, state.folder]);
   // Every open chat's, not just the one on screen: a worker's mode is set in the background (and may be lowered there).
   const modesKey = Object.values(chats.slots).map((s) => `${s.sessionId}:${savedModeOf(s)}`).join(" ");
@@ -1028,7 +1002,6 @@ export default function App() {
         }
         delete relaunch.current[slot];
         if (as?.role === "main") {
-          startSubagents(slot, folder);
           startRoles(slot, folder);
           startReview(slot, as.review);
         }
@@ -1171,7 +1144,7 @@ export default function App() {
   const remoteSwitchRef = useRef<(slot: string, change: { permissions: string } | { preset: string } | { workflow: string }) => void>(() => {});
   remoteSwitchRef.current = (slot, change) => {
     const s = chats.slots[slot];
-    const team = !!s && (!!s.orchestrator || !!chats.agents[slot]);
+    const team = !!s && (hasThreads(chats, slot) || !!chats.agents[slot]);
     remoteContext().then((ctx) => {
       // (A chat on another provider than Claude's has no Auto and no Claude presets: the phone is told why, nothing restarts.)
       const onId = s?.provider ? providerIdOf(s.provider) : CLAUDE;
@@ -1204,7 +1177,7 @@ export default function App() {
   remoteAccountRef.current = (slot, account) => {
     const s = chats.slots[slot];
     remoteContext().then((ctx) => {
-      const target = { known: !!s, team: !!s && (!!s.orchestrator || !!chats.agents[slot]), onClaude: !s?.provider || providerIdOf(s.provider) === CLAUDE, idle: s?.status === "idle", asleep: s?.status === "asleep", background: s?.backgroundTasks.length ?? 0 };
+      const target = { known: !!s, team: !!s && (hasThreads(chats, slot) || !!chats.agents[slot]), onClaude: !s?.provider || providerIdOf(s.provider) === CLAUDE, idle: s?.status === "idle", asleep: s?.status === "asleep", background: s?.backgroundTasks.length ?? 0 };
       if (checkRemoteSetAccount(account, target, ctx)) return;
       if ((accountBySlotRef.current[slot] ?? "") === (account ?? "")) return;
       moveToAccount(slot, account ?? "");
@@ -1223,7 +1196,7 @@ export default function App() {
   const remoteCloseRef = useRef<(slot: string, agreed?: Record<string, CloseAgreed>) => void>(() => {});
   remoteCloseRef.current = (slot, agreed) => {
     const s = chats.slots[slot];
-    const team = !!s && (!!s.orchestrator || !!chats.agents[slot]);
+    const team = !!s && (hasThreads(chats, slot) || !!chats.agents[slot]);
     const why = checkRemoteClose({ known: !!s, team, agreed: !!agreed, busy: !!s && isBusy(s), background: s?.backgroundTasks.length ?? 0 });
     if (why) return;
     if (!team) return closeChats([slot]);
@@ -1607,12 +1580,6 @@ export default function App() {
     if (sure) void api.conversationAction(slot, "clear").catch((e) => to(slot)({ type: "failed", text: errText(e) }));
   };
 
-  /** A team's Subagents setting for a Lead that has just started: the project's last choice, told to the backend and shown. */
-  const startSubagents = (slot: string, folder: string) => {
-    const subagents = subagentsBy[folder] ?? "canvas";
-    to(slot)({ type: "subagents_set", subagents });
-    api.setSubagents(slot, subagents).catch(() => {});
-  };
   // The project's own roles and team templates. A Lead is told its project's roles so it can ask for one by id: when its team
   // starts or comes back, and again whenever they change.
   const roleStore = useRoleStoreState();
@@ -1633,71 +1600,33 @@ export default function App() {
     to(slot)({ type: "review_set", review });
     api.setReview(slot, review).catch((e) => to(slot)({ type: "notice", text: errText(e) }));
   };
-  const [templateDialog, setTemplateDialog] = useState(false);
-  const startFromTemplate = (template: TeamTemplate, task: string) => {
-    const folder = state.folder;
-    if (!folder) return;
-    setTemplateDialog(false);
-    const review = reviewFor(template);
-    const message = templateMessage(template, roleStore.roles(folder), task, review.on);
-    askTeam(null, () => {
-      startFresh(folder, false, true, message, review);
-      setView("canvas");
-    });
-  };
-  /** The team's Subagents setting: where its Lead's built-in helpers run. Remembered for the project's next team. */
-  const changeSubagents = (slot: string, subagents: Subagents) => {
-    const s = chats.slots[slot];
-    if (!s?.orchestrator) return;
-    to(slot)({ type: "subagents_set", subagents });
-    api.setSubagents(slot, subagents).catch((e) => to(slot)({ type: "notice", text: errText(e) }));
-    if (s.folder) setSubagentsBy({ ...subagentsBy, [s.folder]: subagents });
-  };
-
-  /**
-   * Runs `go` (something that starts a team or one of its agents), after asking when a team other than `except`'s is
-   * working: every agent spends the same plan. `cancel` runs if it is turned down.
-   */
-  const askTeam = (except: string | null, go: () => void, cancel?: () => void) => {
-    const teams = warnTeams ? workingTeams(chats, except) : [];
-    if (teams.length === 0) go();
-    else setTeamAsk({ teams, go, cancel });
-  };
-
-  /** A team's Lead still has agents on the canvas, which would be left with nobody to report to if it left Team. */
-  const holdsAgents = (slot: string) => !!chats.slots[slot]?.orchestrator && Object.values(chats.agents).some((a) => a.parent === slot);
+  /** A chat still has threads, which would be left with nobody to report to if it went to Step by step. */
+  const holdsAgents = (slot: string) => hasThreads(chats, slot);
+  const STILL_HAS_THREADS = "This chat still has threads. Close them first, then switch its Workflow.";
 
   /**
    * Sets a chat's Permissions and Workflow together (they are one restart of its claude): Permissions Ask or Auto, the
-   * same in every workflow; Workflow Chat, Step by step or Team, where Team makes the chat the Lead of a team (see
-   * restart_session) and leaving it needs the team's agents closed first. An agent of a team keeps its Workflow's team,
-   * and its Permissions are capped by its Lead's (the backend lowers them and says so).
+   * same in every workflow; Workflow Chat or Step by step. A Chat on a provider that can start threads gets the thread tools
+   * (see restart_session), and Step by step takes them away, which needs the chat's threads closed first. A thread keeps its
+   * Workflow, and its Permissions are capped by its lead's (the backend lowers them and says so).
    */
   const setSettings = (slot: string, permissions: Permissions, workflow: Workflow) =>
     unlessBackground(slot, () => {
       const s = chats.slots[slot];
       if (!s) return;
       const agent = !!chats.agents[slot];
-      const leaving = s.orchestrator && workflow !== "team";
-      if (leaving && holdsAgents(slot)) return to(slot)({ type: "notice", text: "This team still has agents. Close them first, then switch its Workflow." });
-      const { mode, autoApprove, team } = launchOf(permissions, agent ? workflowOf(s) : workflow);
-      if (team && !agent && !s.orchestrator && !capabilitiesOf(s.provider).can_lead_team) return to(slot)({ type: "notice", text: `${agentName(s.provider)} can't lead a team yet: a team's Lead runs on Claude Code.` });
-      const apply = () => {
-        if (mode !== "steps") to(slot)({ type: "flavour_picked", flavour: null });
-        to(slot)({ type: "mode_changed", mode, autoApprove });
-        if (!agent) to(slot)({ type: "orchestrator_set", on: team });
-        if (s.folder) restart(slot, mode, settingsFor(slot).effort, { autoApprove, ...(agent ? {} : team && !s.orchestrator ? { team: true } : leaving ? { team: false } : {}) });
-        // Becoming a Lead: its agents will appear on the canvas, so that is where it goes.
-        if (team && !s.orchestrator) {
-          startSubagents(slot, s.folder ?? "");
-          startRoles(slot, s.folder ?? "");
-          startReview(slot);
-          focusAgent(slot);
-          setView("canvas");
-        }
-      };
-      if (team && !s.orchestrator && !agent) askTeam(null, apply);
-      else apply();
+      const launched = launchOf(permissions, agent ? workflowOf(s) : workflow);
+      const { mode, autoApprove } = launched;
+      const threads = !agent && launched.threads && capabilitiesOf(s.provider).can_lead_team;
+      if (!agent && s.orchestrator && !threads && holdsAgents(slot)) return to(slot)({ type: "notice", text: STILL_HAS_THREADS });
+      if (mode !== "steps") to(slot)({ type: "flavour_picked", flavour: null });
+      to(slot)({ type: "mode_changed", mode, autoApprove });
+      if (!agent) to(slot)({ type: "orchestrator_set", on: threads });
+      if (s.folder) restart(slot, mode, settingsFor(slot).effort, { autoApprove, ...(agent || threads === s.orchestrator ? {} : { team: threads }) });
+      if (threads && !s.orchestrator) {
+        startRoles(slot, s.folder ?? "");
+        startReview(slot);
+      }
     });
   const changePermissions = (permissions: Permissions, slot = active) => {
     delete phoneMode.current[slot];
@@ -1711,10 +1640,9 @@ export default function App() {
     delete phoneFlow.current[slot];
     const s = chats.slots[slot];
     if (!s) return;
-    // A Team is started and left at an idle chat: its agents and canvas come with it.
-    if (workflow !== "team" && switches[slot] && workflowOf(s) === workflow) return queueSwitch(slot, { workflow }, switches[slot].when);
+    if (switches[slot] && workflowOf(s) === workflow) return queueSwitch(slot, { workflow }, switches[slot].when);
     if (workflowOf(s) === workflow) return;
-    if (workflow === "team" || workflowOf(s) === "team") return isBusy(s) ? to(slot)({ type: "notice", text: "Wait until this chat has finished before starting or leaving a team." }) : setSettings(slot, permissionsOf(s), workflow);
+    if (workflow === "steps" && holdsAgents(slot)) return to(slot)({ type: "notice", text: STILL_HAS_THREADS });
     changeOrAsk(slot, { workflow }, () => setSettings(slot, permissionsOf(s), workflow));
   };
 
@@ -1731,7 +1659,7 @@ export default function App() {
     const explainNext = next !== null && canExplain(next) && (wantExplain ?? explain);
     const pick = next === inChat.flavour && explainNext === inChat.explain ? null : next;
     if (state.mode !== "steps") {
-      if (holdsAgents(active)) return dispatch({ type: "notice", text: "This team still has agents. Close them first, then switch its Workflow." });
+      if (holdsAgents(active)) return dispatch({ type: "notice", text: STILL_HAS_THREADS });
       return unlessBackground(active, () => {
         const autoApprove = permissionsOf(state) === "auto";
         dispatch({ type: "flavour_picked", flavour: pick, explain: explainNext });
@@ -1796,8 +1724,8 @@ export default function App() {
   const changeOrAsk = (slot: string, change: Change, apply: () => void) => {
     const s = chats.slots[slot];
     if (!s || !isBusy(s)) return apply();
-    // A team's Lead and agents work together: one isn't stopped and restarted under the others.
-    if (s.orchestrator || chats.agents[slot]) return to(slot)({ type: "notice", text: "A team's Lead and agents change once they have finished their turn." });
+    // A chat and its threads work together: one isn't stopped and restarted under the others.
+    if (holdsAgents(slot) || chats.agents[slot]) return to(slot)({ type: "notice", text: "A chat with threads, and its threads, change once they have finished their turn." });
     setAskSwitch({ slot, change });
   };
   const applyConversation = (slot: string, change: ConversationChange) => {
@@ -1899,7 +1827,7 @@ export default function App() {
     const s = chats.slots[r.slot];
     const change = changeOf(r.change);
     const when = r.when === "now" || r.when === "finished" ? r.when : null;
-    if (!s || !change || !when || s.orchestrator || chats.agents[r.slot] || s.status === "asleep" || s.backgroundTasks.length > 0) return;
+    if (!s || !change || !when || hasThreads(chats, r.slot) || chats.agents[r.slot] || s.status === "asleep" || s.backgroundTasks.length > 0) return;
     // The provider's settings are checked by the backend when they are applied.
     if (change.conversation) return queueSwitch(r.slot, change, when, true);
     // The rest as a phone's change to an idle chat is (any window can emit this): a preset this window lists, Auto only where
@@ -2246,34 +2174,10 @@ export default function App() {
 
   useAction("toggle-changes", () => setReviewCollapsed(!reviewCollapsed), !!state.folder);
 
-  // The orchestra. Agents on the canvas are chats like any other, so what they can do is the app's own, for their slot.
-  // Another agent is the one the rest of the app (the title bar, shortcuts) is about now. Unlike switching chats, this
-  // never closes the one it leaves: an empty main agent that is only waiting for its first message is still the orchestra.
+  // Threads are chats like any other, so what a merge card or the Threads line does is the app's own, for their slot.
+  // Another chat is the one on screen now; unlike switching chats from the sidebar this never closes the one it leaves.
   const focusAgent = (slot: string) => {
     if (slot !== active && chats.slots[slot]) dispatchChats({ type: "activate", slot });
-  };
-  /** One agent full size: the chat view, on that agent. */
-  const showAgent = (slot: string) => {
-    focusAgent(slot);
-    setView("chat");
-  };
-  // The canvas gets these two fixed, calling through to this render's: a new function each render would make every agent on
-  // it redraw for every event of every chat, which is what its per-agent subscriptions are there to avoid.
-  const focusRef = useRef(focusAgent);
-  focusRef.current = focusAgent;
-  const showRef = useRef(showAgent);
-  showRef.current = showAgent;
-  const canvasFocus = useMemo(() => (slot: string) => focusRef.current(slot), []);
-  const canvasOpen = useMemo(() => (slot: string) => showRef.current(slot), []);
-  // A new team: a Lead chat on the project's last Permissions, which its agents never exceed (change them from any window's
-  // title bar, or under the box).
-  const newOrchestra = (inFolder: string | null = state.folder) => {
-    const folder = inFolder;
-    if (!folder) return;
-    askTeam(null, () => {
-      startFresh(folder, false, true);
-      setView("canvas");
-    });
   };
   const doing = {
     send: sendIn,
@@ -2285,12 +2189,12 @@ export default function App() {
     openFile: (slot: string, path: string) => {
       const s = chats.slots[slot];
       if (!s) return;
-      showAgent(slot);
+      focusAgent(slot);
       to(slot)({ type: "select_file", path });
       if (s.folder) setCollapsedBy({ ...collapsedBy, [s.folder]: false });
     },
     openTestRun: (slot: string, id: string) => {
-      showAgent(slot);
+      focusAgent(slot);
       setFocusRun({ id, key: Date.now() });
       if (chats.slots[slot]?.folder) setCollapsedBy({ ...collapsedBy, [chats.slots[slot].folder!]: false });
     },
@@ -2357,26 +2261,10 @@ export default function App() {
     closeCheck: (worker: string) => api.closeWorkerCheck(worker).catch((e) => Promise.reject(errText(e))),
     // The backend has stopped it and told the main agent by the time this resolves; the chat goes from the app now.
     closeWorker: (worker: string, agreed?: CloseAgreed) => api.closeWorker(worker, agreed).then(() => forget(worker, true), (e) => Promise.reject(errText(e))),
-    // The card comes from the backend's agent_spawned, like any worker's.
-    // "+ Agent" asks first when another team is working; turning that down leaves the form as it was.
-    spawn: (main: string, worker: NewWorker) =>
-      new Promise<void>((resolve, reject) =>
-        askTeam(
-          main,
-          () => api.spawnWorker(main, worker).then(() => resolve(), (e) => reject(errText(e))),
-          () => reject("Cancelled: nothing was started."),
-        ),
-      ),
-    // Hiding the agent whose chat is on screen moves the rest of the app to its main agent, so it isn't about a card nobody sees.
-    hide: (worker: string) => {
-      const parent = chats.agents[worker]?.parent;
-      dispatchChats({ type: "set_hidden", slot: worker, hidden: true });
-      if (worker === active && parent) focusAgent(parent);
-    },
-    show: (worker: string) => dispatchChats({ type: "set_hidden", slot: worker, hidden: false }),
+    // A thread the user starts from New Thread; its row comes from the backend's agent_spawned, like any thread's.
+    spawn: (main: string, worker: NewWorker) => api.spawnWorker(main, worker).then(() => setNewThreadFor(null), (e) => Promise.reject(errText(e))),
     setPermissions: (slot: string, permissions: Permissions) => changePermissions(permissions, slot),
     setWorkflow: (slot: string, workflow: Workflow) => changeWorkflow(workflow, slot),
-    setSubagents: changeSubagents,
     setReview: changeReview,
     draft: (slot: string) => drafts.current[slot] ?? "",
     setDraft: (slot: string, text: string) => {
@@ -2413,11 +2301,8 @@ export default function App() {
       spawn: (main, worker) => doingRef.current.spawn(main, worker),
       closeCheck: (worker) => doingRef.current.closeCheck(worker),
       closeWorker: (worker, agreed) => doingRef.current.closeWorker(worker, agreed),
-      hide: (worker) => doingRef.current.hide(worker),
-      show: (worker) => doingRef.current.show(worker),
       setPermissions: (slot, permissions) => doingRef.current.setPermissions(slot, permissions),
       setWorkflow: (slot, workflow) => doingRef.current.setWorkflow(slot, workflow),
-      setSubagents: (main, subagents) => doingRef.current.setSubagents(main, subagents),
       setReview: (main, review) => doingRef.current.setReview(main, review),
       draft: (slot) => doingRef.current.draft(slot),
       setDraft: (slot, text) => doingRef.current.setDraft(slot, text),
@@ -2439,7 +2324,7 @@ export default function App() {
   // The branch can change between turns (Claude may check out one), so re-read it whenever a turn ends.
   const idle = state.status === "idle";
   // The title bar names the project: on a team's canvas that's the Lead's folder, not the folder of whichever agent is on screen.
-  const titleFolder = canvasMain ? (chats.slots[canvasMain]?.folder ?? state.folder) : state.folder;
+  const titleFolder = state.folder;
   useEffect(() => {
     if (!titleFolder) return setBranch(null);
     let live = true;
@@ -2465,7 +2350,7 @@ export default function App() {
   // menu's Rename names one. A team's Lead or agent keeps its own name.
   const renameChat = (slot: string, title: string) => {
     const s = chats.slots[slot];
-    if (!s?.sessionId || s.orchestrator || chats.agents[slot] || !title.trim()) return;
+    if (!s?.sessionId || chats.agents[slot] || !title.trim()) return;
     renameSession(s.sessionId, title).catch(() => {});
   };
   const remoteRenameRef = useRef<(slot: string, title: string) => void>(() => {});
@@ -2523,7 +2408,7 @@ export default function App() {
     for (const slot of [...slots].reverse()) api.closeSession(slot).catch(() => {});
   };
   const sleepSweep = () => {
-    const alone = Object.entries(chats.slots).flatMap(([slot, s]) => (canSleep(s, { active: slot === active, agent: !!chats.agents[slot], routine: slot in routineSlots.current }) ? [slot] : []));
+    const alone = Object.entries(chats.slots).flatMap(([slot, s]) => (canSleep(s, { active: slot === active, agent: !!chats.agents[slot], threads: hasThreads(chats, slot), routine: slot in routineSlots.current }) ? [slot] : []));
     const routine = (slot: string) => slot in routineSlots.current;
     // An agent of a team that goes on stands for itself, with its own clock; a team that is all at rest stands for itself, by its Lead.
     const resting = teamsAtRest(chats, routine);
@@ -2540,7 +2425,7 @@ export default function App() {
         delete idleClock.current[slot];
         if (chats.slots[slot]) api.sleepLog(sleepNote(slot, chats.slots[slot], "idle-agent", idleMs)).catch(() => {});
         api.sleepAgent(slot).catch(() => {});
-      } else sleepSlots(chats.slots[slot]?.orchestrator && !chats.agents[slot] ? membersToSleep(chats, slot) : [slot], idleMs);
+      } else sleepSlots(hasThreads(chats, slot) && !chats.agents[slot] ? membersToSleep(chats, slot) : [slot], idleMs);
     }
   };
   const sweepNow = useRef(sleepSweep);
@@ -2579,11 +2464,6 @@ export default function App() {
       const key = a && `${s.sessionId}:${a.key}`;
       if (!a || !key || key === announced.current[slot]) continue;
       announced.current[slot] = key;
-      // An agent of the orchestra on the canvas in front of you is already on screen with what it is doing: no pop-up for it.
-      // Away from the window you still hear of it.
-      const shown = teamMain(chats, chats.active);
-      const onScreen = view === "canvas" && windowFocused() && shown !== null && (slot === shown || chats.agents[slot]?.parent === shown);
-      if (onScreen) continue;
       // Settings can have this kind of event off, or paused: then neither a notification nor a toast.
       const wanted = shouldNotify(notifyPrefs, a.kind);
       if (wanted && (!windowFocused() || slot !== chats.active)) notify(a.title, a.body, a.kind);
@@ -2625,17 +2505,13 @@ export default function App() {
   const failedKey = turnTools.filter((t) => t.status === "error").map((t) => t.id).join(",");
   const failed = clearedFailures[active] === failedKey ? 0 : failedCount(turnTools);
 
-  // The team of the chat on screen (its main agent and workers), the ones waiting for you, and whether the canvas is what's
-  // shown. Another chat, outside any team, has no canvas, and neither does the toggle for it.
-  const team = teamMain(chats, active);
-  const mains = Object.values(chats.slots).filter((s) => s.orchestrator).length;
-  const nodes = team ? teamNodes(orchestraNodes(chats, (_slot, s) => (mains > 1 && s.folder ? `Lead · ${basename(s.folder)}` : "Lead")), team) : [];
-  const inOrchestra = team !== null;
-  const attention = needingYou(nodes, chats.slots);
-  useEffect(() => {
-    if (team) teamView.current[team] = view === "chat" ? active : "canvas";
-  }, [team, view, active]);
-  useAction("toggle-canvas", () => setView((v) => (v === "canvas" ? "chat" : "canvas")), inOrchestra);
+  // The chat's threads, for the line over its box; a thread's way back to the chat that started it; and the New Thread form,
+  // open for one chat (it closes when another is on screen).
+  const threads = threadsOf(chats, active);
+  const threadParent = parentOf(chats, active, (slot) => chatTitle(chats.slots[slot], titles));
+  const canThread = !!state.orchestrator && !chats.agents[active] && !!state.folder;
+  const [newThreadFor, setNewThreadFor] = useState<string | null>(null);
+  useAction("new-thread", () => setNewThreadFor(active), canThread);
 
   const lastTurn = [...state.items].reverse().find((it) => it.type === "turn");
   const lastTurnMs = lastTurn?.type === "turn" ? lastTurn.durationMs : null;
@@ -2759,8 +2635,8 @@ export default function App() {
     const permissions = (["ask", "auto"] as const)
       .filter((p) => ready && p !== permissionsOf(state) && (p !== "auto" || caps.supports_auto_mode))
       .map((p): PaletteEntry => ({ id: `permissions:${p}`, title: `Permissions: ${PERMISSIONS_LABEL[p]}`, group: "Permissions", shortcut: null, run: () => changePermissions(p) }));
-    const workflows = (["chat", "steps", "team"] as const)
-      .filter((w) => ready && w !== workflowOf(state) && !(w === "team" && (chats.agents[active] || !caps.can_lead_team)))
+    const workflows = (["chat", "steps"] as const)
+      .filter((w) => ready && w !== workflowOf(state))
       .map((w): PaletteEntry => ({ id: `workflow:${w}`, title: `Workflow: ${WORKFLOW_LABEL[w]}${w === "steps" ? "…" : ""}`, group: "Workflow", shortcut: null, run: () => changeWorkflow(w) }));
     const presetes = presets
       .filter((h) => ready && caps.supports_advisor && h.id !== presetOf(active).id)
@@ -2778,7 +2654,7 @@ export default function App() {
     return [...availableActions(), searchChats, storageEntry, insightsEntry, ...project, ...permissions, ...workflows, ...presetes, routinesEntry, ...themes, ...tabs];
   };
   // The Work menu: Build, Debug and Design are Step by step in that flavour; Review a PR lists the open pull requests and
-  // starts a review on the one chosen; Start a team makes an empty chat a team's Lead, and otherwise starts a new one.
+  // starts a review on the one chosen; New Thread (its own action, beside the Threads line) starts a thread of this chat.
   const workReady = !!state.folder && !isBusy(state) && !chats.agents[active];
   const [prPicker, setPrPicker] = useState(false);
   const pendingPrompt = useRef<{ slot: string; text: string; at: number } | null>(null);
@@ -2798,13 +2674,10 @@ export default function App() {
       sendIn(pending.slot, pending.text);
     }
   }, [chats.slots]);
-  // (On a provider that can't lead a team, a new chat is the Lead instead: it is Claude Code's.)
-  const startTeam = () => (hero && caps.can_lead_team ? changeWorkflow("team") : newOrchestra());
   useAction("work-build", () => pickFlavour("build"), workReady);
   useAction("work-review-pr", () => setPrPicker(true), workReady);
   useAction("work-debug", () => pickFlavour("debug"), workReady);
   useAction("work-design", () => pickFlavour("architecture"), workReady);
-  useAction("work-team", startTeam, workReady);
   // Pressed again while open, it closes.
   useAction("command-palette", () => setPalette((open) => (open ? null : paletteEntries())));
   // ⌘/ and Help ▸ Keyboard Shortcuts: the sheet of shortcuts, toggled the same way.
@@ -2864,8 +2737,6 @@ export default function App() {
     if (permissions) setPermissionsBy(permissions);
     const workflows = take<Record<string, Workflow>>("settings.workflowByFolder");
     if (workflows) setWorkflowBy(workflows);
-    const subagents = take<Record<string, Subagents>>("settings.subagentsByFolder");
-    if (subagents) setSubagentsBy(subagents);
     const prompts = take<Record<string, string[]>>("settings.promptHistory");
     if (prompts) setPromptsBy(prompts);
     const preset = take<Record<string, string>>("settings.harnessByFolder");
@@ -2927,7 +2798,6 @@ export default function App() {
   // The same object until something in it changes: a new one each time the app drew made React look through every
   // component for readers of it, for each word an agent streamed.
   const sessionActions = useMemo(() => actionsFor(state.folder), [state.folder, pinnedBy, active]);
-  const startTemplate = useCallback(() => setTemplateDialog(true), []);
 
   // The sidebar: every project, and the chats open in each. It is pinned open, collapsed (a slim column of the open chats that
   // opens over the chat when the pointer rests on it) or hidden: whether it is hidden and whether it is collapsed ("compact")
@@ -3229,29 +3099,14 @@ export default function App() {
   useAction("session-history", toggleHistory, true);
   useAction("new-session", () => state.folder && startFresh(state.folder), canStart);
   const openChatIds = Object.values(chats.slots).flatMap((s) => (s.sessionId ? [s.sessionId] : []));
-  const inTeam = (team: string) => teamMain(chats, active) === team;
   const sidebarBase = {
     onRename: renameChat,
     onChat: switchTo,
-    // Its canvas, unless the team was left with a chat full size, which it comes back to (a click while in it is the way back to the canvas).
-    onTeam: (slot: string) => {
-      const here = inTeam(slot);
-      if (here) focusAgent(slot);
-      else switchTo(slot);
-      if (here || viewOf(slot) === null) setView("canvas");
-    },
-    // An agent is focused on its team's canvas, leaving the team's Lead where it is.
-    onAgent: (slot: string, team: string) => {
-      if (!inTeam(team)) switchTo(team);
-      focusAgent(slot);
-      setView("canvas");
-    },
     onCloseChats: closeChats,
     closeCheck: doing.closeCheck,
     closeWorker: doing.closeWorker,
     onHistory: toggleHistory,
     onNewChatIn: (folder: string) => startFresh(folder),
-    onNewTeamIn: (folder: string) => newOrchestra(folder),
     onBringOld: (folder: string) => setBringing({ destination: folder, from: null }),
     onProjectNotes: (folder: string) => setEditingNotes(folder),
     onSetup: (folder: string) => setSettingUp(folder),
@@ -3260,9 +3115,8 @@ export default function App() {
     onPrChecks: (folder: string) => setPrDialog(folder),
     onOpenFolder: openFolder,
     onNewChat: () => state.folder && startFresh(state.folder),
-    onNewTeam: () => newOrchestra(),
-    onNewTeamTemplate: () => state.folder && setTemplateDialog(true),
     onReviewPr: () => setPrPicker(true),
+    ...(canThread ? { onNewThread: () => setNewThreadFor(active) } : {}),
   };
   // The inbox's Allow and Deny answer the request the row named, and only while it is still waiting (one answered in the
   // chat, or withdrawn, meanwhile is left alone; a later request is a new row).
@@ -3271,7 +3125,7 @@ export default function App() {
     if (item.requestId && waiting) decideIn(item.slot, item.requestId, allow);
   };
   // The inbox's Go: the same place the sidebar's row for it goes to.
-  const goToInbox = (item: InboxItem) => (item.role === "agent" && item.team ? sidebarHandlers.onAgent(item.slot, item.team) : item.role === "lead" ? sidebarHandlers.onTeam(item.slot) : sidebarHandlers.onChat(item.slot));
+  const goToInbox = (item: InboxItem) => sidebarHandlers.onChat(item.slot);
   const sidebarHandlers = sidebarBase;
   // Picking something in the peeked sidebar takes you there and puts it away.
   const then = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
@@ -3281,18 +3135,13 @@ export default function App() {
   const peekHandlers = {
     ...sidebarHandlers,
     onChat: then(sidebarHandlers.onChat),
-    onTeam: then(sidebarHandlers.onTeam),
-    onAgent: then(sidebarHandlers.onAgent),
     onHistory: then(sidebarHandlers.onHistory),
     onNewChatIn: then(sidebarHandlers.onNewChatIn),
-    onNewTeamIn: then(sidebarHandlers.onNewTeamIn),
     onBringOld: then(sidebarHandlers.onBringOld),
     onProjectNotes: then(sidebarHandlers.onProjectNotes),
     onSetup: then(sidebarHandlers.onSetup),
     onOpenFolder: then(sidebarHandlers.onOpenFolder),
     onNewChat: then(sidebarHandlers.onNewChat),
-    onNewTeam: then(sidebarHandlers.onNewTeam),
-    onNewTeamTemplate: then(sidebarHandlers.onNewTeamTemplate),
     onReviewPr: then(sidebarHandlers.onReviewPr),
   };
   const sidebarProps = {
@@ -3343,6 +3192,7 @@ export default function App() {
     <MessageInput
       key={`input-${active}-${composerEpoch}`}
       todos={state.todos}
+      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} />}
       status={state.status}
       waiting={state.status === "running" && hasPendingPrompt(state.items)}
       provider={state.provider}
@@ -3387,7 +3237,7 @@ export default function App() {
       }}
       effort={{ chosen: settingsFor(active).effort, onChoose: changeEffort }}
       preset={state.folder ? { presets, chosen: presetOf(active).id, onChoose: (id) => switchPreset(findPreset(presets, id)), onEdit: () => setSettingsAt("preset") } : undefined}
-      usage={{ used: state.contextUsed, window: contextWindow, lastTurnMs, session: { cost: state.sessionCost, tokens: state.sessionTokens }, actions: state.folder && !stepsMode ? { onCompact: () => void api.conversationAction(active, "compact").catch((e) => dispatch({ type: "failed", text: errText(e) })), onClear: () => clearChat(active), ...(state.orchestrator ? {} : { onFresh: () => continueFresh(active) }) } : undefined }}
+      usage={{ used: state.contextUsed, window: contextWindow, lastTurnMs, session: { cost: state.sessionCost, tokens: state.sessionTokens }, actions: state.folder && !stepsMode ? { onCompact: () => void api.conversationAction(active, "compact").catch((e) => dispatch({ type: "failed", text: errText(e) })), onClear: () => clearChat(active), ...(holdsAgents(active) ? {} : { onFresh: () => continueFresh(active) }) } : undefined }}
       queue={{ items: state.queued, set: (items) => dispatch({ type: "queue_set", items }) }}
       pendingSwitch={
         switches[active] && switches[active].phase === "waiting"
@@ -3415,8 +3265,8 @@ export default function App() {
     />
   );
 
-  // The project's Run command in the title bar, for a chat that isn't on the canvas (the canvas cards have their own).
-  const topRun = !showCanvas && state.folder && !state.setup && state.status !== "starting" ? runCommandOf(setupBy, projectFolderOf(active)) : null;
+  // The project's Run command in the title bar.
+  const topRun = state.folder && !state.setup && state.status !== "starting" ? runCommandOf(setupBy, projectFolderOf(active)) : null;
   // A worker's setup, and the project's Run command, above the chat box.
   // The to-do this chat was started on, still open, once a turn has ended since the user last said "Not yet".
   const todoLink = todoChats[active];
@@ -3456,7 +3306,7 @@ export default function App() {
   if (state.status === "setup" && !agentReady && providerList !== null) return <SetupScreen error={state.setupError} onCheck={(path) => { locate(path); api.listProviders().then(setProviderList, () => {}); }} />;
 
   return (
-    <ProvidersContext.Provider value={providers}><ProjectSetupContext.Provider value={setupBy}><SlotContext.Provider value={active}><ModeGuideContext.Provider value={setGuideAt}><SessionActionsContext.Provider value={sessionActions}><KnownWindowsContext.Provider value={windows}><RoleStoreProvider store={roleStore}><TemplateTeamContext.Provider value={state.folder ? startTemplate : null}>
+    <ProvidersContext.Provider value={providers}><ProjectSetupContext.Provider value={setupBy}><SlotContext.Provider value={active}><ModeGuideContext.Provider value={setGuideAt}><SessionActionsContext.Provider value={sessionActions}><RoleStoreProvider store={roleStore}><ChatStoreContext.Provider value={chatStore}><NodeActionsContext.Provider value={nodeActions}>
       <div className="app">
         <TopBar
           folder={titleFolder}
@@ -3471,14 +3321,13 @@ export default function App() {
           mcpIssues={(mcpIssues[active] ?? []).map((i) => `${i.name} ${i.problem}`)}
           onBringOld={bringHere}
           branch={branch}
-          activity={showCanvas ? teamActivity(nodes, chats.slots) : activityStatus(state, finishedAt[active] ?? null)}
+          activity={activityStatus(state, finishedAt[active] ?? null)}
           issues={{ failed }}
           background={state.backgroundTasks}
           onStopTask={(id) => api.stopTask(active, id)}
           onClearFailures={() => setClearedFailures({ ...clearedFailures, [active]: failedKey })}
           onShowFailure={showFailure}
-          orchestra={{ view: showCanvas ? "canvas" : "chat", exists: inOrchestra, attention: attention.length, onView: setView }}
-          usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountBySlot[accountSlot(active)] ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !state.orchestrator && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
+          usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountBySlot[accountSlot(active)] ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !holdsAgents(active) && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
           back={goBack && { run: goBack, label: "Back to the previous chat" }}
           inset={sidebarHidden ? 0 : sidebarCompact ? SIDEBAR_BAR : sidebarWidth}
           sidebar={sidebarHidden ? { needs: needsYou(openByProject), onShow: () => setSidebarHidden(false) } : undefined}
@@ -3506,18 +3355,10 @@ export default function App() {
         <SplitPane
           ratio={splitRatio}
           collapsed={reviewCollapsed || !state.folder}
-          scope={showCanvas ? "canvas" : (state.folder ?? "")}
+          scope={state.folder ?? ""}
           onRatio={setSplitRatio}
           left={
-            showCanvas ? (
-              <ChatStoreContext.Provider value={chatStore}>
-                <NodeActionsContext.Provider value={nodeActions}>
-                  <ErrorBoundary name="canvas">
-                    <Canvas nodes={nodes} layout={canvasLayout.current} activeSlot={active} attention={attention} onFocus={canvasFocus} onOpen={canvasOpen} />
-                  </ErrorBoundary>
-                </NodeActionsContext.Provider>
-              </ChatStoreContext.Provider>
-            ) : (
+            (
             <section className="chat-pane">
               {state.folder && state.notesApplied && <NotesApplied text={state.notesApplied} />}
               {!state.folder ? (
@@ -3536,7 +3377,7 @@ export default function App() {
                       <RestoreCard chats={offeredTop} folder={state.folder} onRestoreAll={restoreAll} onRestore={restoreOne} onDismiss={() => setOffer([])} />
                     )}
                     {chatExtras}
-                    {state.folder && <StartScreen picked={stepsMode ? state.flavourPick : null} explain={explain} onExplain={(on) => state.flavourPick && pickFlavour(state.flavourPick, on)} team={workflowOf(state) === "team"} onFlavour={pickFlavour} onReview={() => setPrPicker(true)} onTeam={() => (workflowOf(state) === "team" ? changeWorkflow("chat") : startTeam())} />}
+                    {state.folder && <StartScreen picked={stepsMode ? state.flavourPick : null} explain={explain} onExplain={(on) => state.flavourPick && pickFlavour(state.flavourPick, on)} onFlavour={pickFlavour} onReview={() => setPrPicker(true)} />}
                     {composer}
                   </div>
                 </div>
@@ -3706,7 +3547,7 @@ export default function App() {
               if (removed) setAccountByFolder(Object.fromEntries(Object.entries(accountByFolder).filter(([, id]) => id !== removed)));
             },
           }}
-          general={{ keepAwake, onKeepAwake: setKeepAwake, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, textSize, onTextSize: setTextSize, warnTeams, onWarnTeams: setWarnTeams, sortByActivity, onSortByActivity: setSortByActivity }}
+          general={{ keepAwake, onKeepAwake: setKeepAwake, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, textSize, onTextSize: setTextSize, sortByActivity, onSortByActivity: setSortByActivity }}
           routines={{
             ...routines,
             loadProjects: () => api.recentFolders().then((recent) => sidebarProjects({ recent, hidden: hiddenFolders, open: openByProject, order: projectOrder }).map((p) => ({ folder: p.folder, label: p.label }))),
@@ -3822,21 +3663,6 @@ export default function App() {
           />
         )}
         {prPicker && state.folder && <ReviewPrDialog folder={state.folder} onPick={startReviewOf} onClose={() => setPrPicker(false)} />}
-        {templateDialog && state.folder && <TeamTemplateDialog folder={state.folder} onStart={startFromTemplate} onClose={() => setTemplateDialog(false)} />}
-        {teamAsk && (
-          <TeamWarning
-            teams={teamAsk.teams}
-            onStart={(dontAsk) => {
-              if (dontAsk) setWarnTeams(false);
-              setTeamAsk(null);
-              teamAsk.go();
-            }}
-            onCancel={() => {
-              setTeamAsk(null);
-              teamAsk.cancel?.();
-            }}
-          />
-        )}
         <ModeGuide
           open={guideAt}
           permissions={permissionsOf(state)}
@@ -3848,13 +3674,13 @@ export default function App() {
           onUse={state.folder && !isBusy(state) ? (key) => {
             setGuideAt(null);
             if (key === "ask" || key === "auto") changePermissions(key);
-            else if (key === "chat" || key === "steps" || key === "team") changeWorkflow(key);
+            else if (key === "chat" || key === "steps") changeWorkflow(key);
             else if (key === "explain") pickFlavour(canExplain(flavour) ? flavour : "build", true);
             else pickFlavour(key);
           } : undefined}
           onClose={() => setGuideAt(null)}
         />
       </div>
-    </TemplateTeamContext.Provider></RoleStoreProvider></KnownWindowsContext.Provider></SessionActionsContext.Provider></ModeGuideContext.Provider></SlotContext.Provider></ProjectSetupContext.Provider></ProvidersContext.Provider>
+    </NodeActionsContext.Provider></ChatStoreContext.Provider></RoleStoreProvider></SessionActionsContext.Provider></ModeGuideContext.Provider></SlotContext.Provider></ProjectSetupContext.Provider></ProvidersContext.Provider>
   );
 }

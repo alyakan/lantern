@@ -23,11 +23,7 @@ const CATALOGUE = [
   { id: "toggle-compact", title: "Collapse Sidebar", group: "View", menu: true },
   // The board of every open chat, a destination like a chat: the sidebar's Desk button, the palette and ⇧⌘D all go there.
   // Only while there is a team: switches between its canvas and the chat view.
-  { id: "toggle-canvas", title: "Switch Canvas and Chat View", group: "View", key: "c", shift: true },
   // Only while the canvas has focus (see Canvas.tsx).
-  { id: "canvas-zoom-in", title: "Zoom In on the Canvas", group: "View", key: "=" },
-  { id: "canvas-zoom-out", title: "Zoom Out on the Canvas", group: "View", key: "-" },
-  { id: "canvas-fit", title: "Fit the Canvas to Everyone", group: "View", key: "0" },
   { id: "canvas-next-agent", title: "Next Agent on the Canvas", group: "View", key: "]" },
   { id: "canvas-previous-agent", title: "Previous Agent on the Canvas", group: "View", key: "[" },
   // Back to the chat shown before this one (see chatHistory.ts); the canvas's ⌘[ comes first while it has focus.
@@ -50,14 +46,13 @@ const CATALOGUE = [
   { id: "command-palette", title: "Command Palette…", group: "View", key: "p", shift: true, menu: true, native: true },
   { id: "settings", title: "Settings…", group: "View", key: ",", menu: true, native: true },
   // Ways to start work (the Work menu): Build, Debug and Design are Step by step in that flavour, Review a PR lists the
-  // open pull requests, and Start a team makes a chat a team's Lead.
+  // open pull requests, and New Thread starts a thread of the chat on screen, by the user (see ThreadsBar.tsx).
   { id: "work-build", title: "Build", group: "Work", menu: true },
   { id: "work-review-pr", title: "Review a PR…", group: "Work", menu: true },
   { id: "work-debug", title: "Debug", group: "Work", menu: true },
   { id: "work-design", title: "Design", group: "Work", menu: true },
-  { id: "work-team", title: "Start a Team", group: "Work", key: "n", shift: true, menu: true, native: true },
-  // Only while a team's canvas is open (see Canvas.tsx): closes the team's stopped agents, asking about any with work that isn't merged.
-  { id: "close-stopped-agents", title: "Close Stopped Agents", group: "View" },
+  { id: "new-thread", title: "New Thread", group: "Work", key: "n", shift: true, menu: true, native: true },
+  // Only while the chat on screen has threads (see ThreadsBar.tsx): closes its stopped threads, asking about any with work that isn't merged.
   { id: "keyboard-shortcuts", title: "Keyboard Shortcuts", group: "Help", key: "/", menu: true, skipInEditor: true },
   { id: "report-bug", title: "Report a Bug…", group: "Help", menu: true },
   { id: "focus-input", title: "Focus the Message Box", group: "Chat", key: "l" },

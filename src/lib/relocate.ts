@@ -5,7 +5,6 @@
 export const FOLDER_RECORDS = [
   "settings.permissionsByFolder",
   "settings.workflowByFolder",
-  "settings.subagentsByFolder",
   "settings.promptHistory",
   "settings.harnessByFolder",
   "settings.providerByFolder",
@@ -18,7 +17,6 @@ export const FOLDER_RECORDS = [
   "sidebar.projectColors",
   // The project's own agent roles and team templates.
   "settings.rolesByFolder",
-  "settings.teamTemplatesByFolder",
   // Which of Ship it's steps (commit, push, pull request) were ticked last.
   "ship.ticksByFolder",
   // The text every new chat in the project starts with (Project notes in the project's ⋯ menu).
@@ -75,12 +73,9 @@ export const NOT_FOLDER_KEYED = [
   "settings.chatHooks",
   "settings.theme",
   "settings.textSize",
-  // Asking before a team starts while another is working.
-  "settings.warnSecondTeam",
   // Whether the sidebar orders a project's chats by recent activity.
   "settings.sortChatsByActivity",
   "review.collapsed",
-  "review.canvasPanel",
   "review.ratio",
   "review.scope",
   "review.tabs",

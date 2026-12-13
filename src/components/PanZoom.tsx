@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { clampZoom, panBy, zoomAt, type View } from "../lib/canvas";
+import { clampZoom, panBy, zoomAt, type View } from "../lib/panZoom";
 
 /** How far Fit zooms in on something small: enough to fill the room, not so far that a two-box map looks blown up. */
 const FIT_MAX = 1.3;

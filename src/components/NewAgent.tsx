@@ -83,7 +83,7 @@ export function NewAgent({ main, shown }: { main: string; shown?: { open: boolea
   const submit = () => {
     if (busy) return;
     if (!form.task.trim()) {
-      setProblem("Say what the agent should do.");
+      setProblem("Say what the thread should do.");
       task.current?.focus();
       return;
     }
@@ -142,8 +142,8 @@ export function NewAgent({ main, shown }: { main: string; shown?: { open: boolea
   return (
     <div className="canvas-team" ref={box}>
       {!shown && (
-        <button ref={button} className="canvas-fit" aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? id : undefined} title="Start an agent yourself" onClick={() => setOpen(!open)}>
-          + Agent
+        <button ref={button} className="canvas-fit" aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? id : undefined} title="Start a thread yourself" onClick={() => setOpen(!open)}>
+          + New thread
         </button>
       )}
       {open && (
@@ -151,7 +151,7 @@ export function NewAgent({ main, shown }: { main: string; shown?: { open: boolea
           id={id}
           className="new-agent canvas-overlay"
           role="dialog"
-          aria-label="New agent"
+          aria-label="New thread"
           onSubmit={(e) => {
             e.preventDefault();
             submit();
@@ -244,7 +244,7 @@ export function NewAgent({ main, shown }: { main: string; shown?: { open: boolea
                 {providers.list.map((p) => (
                   <option key={p.id} value={p.id}>
                     {providerName(p.id)}
-                    {p.id === own ? " · the Lead's" : ""}
+                    {p.id === own ? " · this chat's" : ""}
                   </option>
                 ))}
               </select>
@@ -303,7 +303,7 @@ export function NewAgent({ main, shown }: { main: string; shown?: { open: boolea
           )}
           {deleting && ownRole && (
             <div className="new-agent-save" role="group" aria-label="Delete this role">
-              <p className="new-agent-hint">Delete “{ownRole.label}”? Agents already started in it keep going; a team template that names it skips it.</p>
+              <p className="new-agent-hint">Delete “{ownRole.label}”? Threads already started in it keep going.</p>
               <button type="button" className="danger" onClick={deleteRole}>
                 Delete role
               </button>
@@ -322,7 +322,7 @@ export function NewAgent({ main, shown }: { main: string; shown?: { open: boolea
               Cancel
             </button>
             <button type="submit" className="primary" disabled={busy}>
-              {busy ? "Starting…" : "Start agent"}
+              {busy ? "Starting…" : "Start thread"}
             </button>
           </div>
         </form>

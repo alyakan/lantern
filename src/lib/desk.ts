@@ -67,7 +67,7 @@ export function plain(md: string): string {
 function deskChats(open: Record<string, ProjectOpen>): { slot: string; title: string; where: string }[] {
   const folders = Object.keys(open);
   const labels = projectLabels(folders);
-  return folders.flatMap((folder, i) => open[folder].items.map((item) => ({ slot: item.slot, title: item.title, where: item.kind === "team" ? `${labels[i]} · team` : labels[i] })));
+  return folders.flatMap((folder, i) => open[folder].items.map((item) => ({ slot: item.slot, title: item.title, where: labels[i] })));
 }
 
 /**

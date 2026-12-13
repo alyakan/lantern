@@ -13,7 +13,7 @@ export interface PlanUsage {
   resetsAt: number | null;
 }
 
-/** Past this the meter warns; past PLAN_STOP spawn_agent refuses new workers (orchestra.rs). */
+/** Past this the meter warns; past PLAN_STOP start_thread refuses new workers (orchestra.rs). */
 export const PLAN_WARN = 0.8;
 export const PLAN_STOP = 0.95;
 

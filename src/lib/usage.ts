@@ -1,8 +1,9 @@
 import { formatTokens } from "./cost";
-import { basename } from "./diff";
 import { modelName } from "./preset";
+import { basename } from "./diff";
 import { nodeStatus } from "./orchestraView";
 import { chatTitle, type Chats } from "../sessions";
+import { hasThreads } from "./threads";
 import { totalCost, totalTokens, type State } from "../store";
 
 /** What a chat or team is doing, as the usage list says it. */
@@ -110,16 +111,18 @@ export function usageRows(chats: Chats, titles: Record<string, string> = {}): Us
   const agentsOf = (lead: string) => Object.entries(chats.agents).filter(([slot, a]) => a.parent === lead && chats.slots[slot]);
   for (const [slot, s] of Object.entries(chats.slots)) {
     const agent = chats.agents[slot];
-    if (agent && chats.slots[agent.parent]?.orchestrator) continue;
-    if (!s.orchestrator) {
+    // A thread is counted with the chat that started it.
+    if (agent && chats.slots[agent.parent]) continue;
+    if (!hasThreads(chats, slot)) {
       const row = rowOf(slot, agent?.name ?? chatTitle(s, titles), s);
       if (used(row)) rows.push(row);
       continue;
     }
-    const members = [rowOf(slot, "Lead", s), ...agentsOf(slot).map(([id, a]) => rowOf(id, a.name, chats.slots[id]))];
+    const threads = agentsOf(slot);
+    const members = [rowOf(slot, "This chat", s), ...threads.map(([id, a]) => rowOf(id, a.name, chats.slots[id]))];
     const team: UsageRow = {
       slot,
-      name: s.folder ? `Team · ${basename(s.folder)}` : "Team",
+      name: `${chatTitle(s, titles)} · ${threads.length === 1 ? "1 thread" : `${threads.length} threads`}`,
       project: s.folder ? basename(s.folder) : "",
       state: teamState(members.map((m) => m.state)),
       cost: members.reduce((sum, m) => sum + m.cost, 0),
@@ -134,28 +137,3 @@ export function usageRows(chats: Chats, titles: Record<string, string> = {}): Us
   return rows.sort(biggest);
 }
 
-/** A team that is working right now, for the warning before a second one starts. */
-export interface WorkingTeam {
-  name: string;
-  /** How many of its agents are working (not counting the Lead). */
-  agents: number;
-}
-
-/** The teams, in any project, whose Lead or agents are working, except the team of `except` (its Lead's slot). */
-export function workingTeams(chats: Chats, except: string | null = null): WorkingTeam[] {
-  const teams: WorkingTeam[] = [];
-  for (const [slot, s] of Object.entries(chats.slots)) {
-    if (!s.orchestrator || slot === except) continue;
-    const working = (id: string) => !!chats.slots[id] && nodeStatus(chats.slots[id]) === "working";
-    const agents = Object.entries(chats.agents).filter(([id, a]) => a.parent === slot && working(id)).length;
-    if (agents > 0 || working(slot)) teams.push({ name: s.folder ? basename(s.folder) : "a team", agents });
-  }
-  return teams;
-}
-
-/** "Another team is working (acme-api, 3 agents). Every agent spends the same plan. Start anyway?" */
-export function teamWarning(teams: WorkingTeam[]): string {
-  const one = (t: WorkingTeam) => `${t.name}, ${t.agents === 0 ? "its Lead" : t.agents === 1 ? "1 agent" : `${t.agents} agents`}`;
-  const who = teams.map(one).join("; ");
-  return `${teams.length === 1 ? "Another team is" : "Other teams are"} working (${who}). Every agent spends the same plan. Start anyway?`;
-}

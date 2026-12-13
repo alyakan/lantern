@@ -66,7 +66,7 @@ describe("which teams may go to sleep", () => {
   it("never lets an agent or a Lead sleep on its own", () => {
     const chats = world();
     expect(canSleep(chats.slots.a1, { active: false, agent: true, routine: false })).toBe(false);
-    expect(canSleep(chats.slots.lead, { active: false, agent: false, routine: false })).toBe(false);
+    expect(canSleep(chats.slots.lead, { active: false, agent: false, routine: false, threads: true })).toBe(false);
     expect(canSleep(chats.slots.a1, { active: false, agent: true, routine: false, team: true })).toBe(true);
   });
 });

@@ -17,7 +17,7 @@ export function agentLimit(): number {
   }
 }
 
-/** Tells the backend the limit, which is where spawn_agent checks it. Done when the window starts and on every change. */
+/** Tells the backend the limit, which is where start_thread checks it. Done when the window starts and on every change. */
 export function pushAgentLimit(): Promise<void> {
   return api.setAgentLimit(agentLimit()).catch(() => {});
 }

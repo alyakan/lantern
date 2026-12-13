@@ -221,7 +221,8 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
     if (!s.folder || chats.agents[slot]) continue;
     const project = (out[s.folder] ??= { items: [], sessionIds: [], needs: 0, target: null });
     if (s.sessionId) project.sessionIds.push(s.sessionId);
-    if (!s.orchestrator) {
+    // A chat with threads is listed with them folded under it; any other chat is a row of its own.
+    if (!Object.values(chats.agents).some((a) => a.parent === slot)) {
       const chat = row(slot);
       recency.set(slot, recencyOf(s, chat.state));
       project.items.push({ kind: "chat", ...chat });
@@ -231,7 +232,7 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
       }
       continue;
     }
-    // A team: the Lead, and every agent that reports to it.
+    // A chat with threads: the chat, and every thread it started.
     const members = teamNodes(nodes, slot);
     const needing = new Set(needingYou(members, chats.slots));
     const agents = members.filter((n) => n.role === "worker").map((n) => row(n.slot, needing.has(n.slot)));
@@ -241,7 +242,7 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
     const team = teamRecency(all.map((c) => recencyOf(chats.slots[c.slot], c.state)));
     recency.set(slot, team);
     const state: ChatDot = needing.size > 0 ? "waiting" : all.some((c) => c.state === "running") ? "running" : "done";
-    project.items.push({ kind: "team", ...lead, title: lead.title === "New chat" ? "New team" : lead.title, state, unread: state !== "waiting" && all.some((c) => c.unread), background: all.reduce((n, c) => n + c.background, 0), active: lead.active, ...(team.at ? { at: team.at } : {}), agents });
+    project.items.push({ kind: "team", ...lead, state, unread: state !== "waiting" && all.some((c) => c.unread), background: all.reduce((n, c) => n + c.background, 0), active: lead.active, ...(team.at ? { at: team.at } : {}), agents });
     if (needing.size > 0) {
       project.needs += needing.size;
       const first = [...needing][0];

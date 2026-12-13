@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentName, allRoles, BUILTIN_ROLES, BUILTIN_TEMPLATES, briefFor, membersOf, roleId, roleTag, templateMessage, type Role } from "./roles";
+import { agentName, BUILTIN_ROLES, briefFor, roleId, roleTag, type Role } from "./roles";
 
 const custom: Role = { id: "api-reviewer", label: "API reviewer", description: "Checks the API.", brief: "Check the API: {task}", model: "haiku", isolation: "shared", readOnly: true };
 
@@ -72,57 +72,5 @@ describe("roleId", () => {
 describe("roleTag", () => {
   it("is what an agent keeps of its role", () => {
     expect(roleTag(custom)).toEqual({ id: "api-reviewer", label: "API reviewer", read_only: true });
-  });
-});
-
-describe("team templates", () => {
-  it("have the two built-in teams, as lists of the built-in roles", () => {
-    expect(BUILTIN_TEMPLATES.map((t) => [t.label, membersOf(t, []).map((r) => r.label)])).toEqual([
-      ["Build and review", ["Builder", "Reviewer"]],
-      ["Build, review and test", ["Builder", "Reviewer", "QA / tester"]],
-    ]);
-  });
-
-  it("find the project's own roles, and leave out one that has been deleted", () => {
-    const t = { id: "t", label: "Build and audit API", description: "", members: ["builder", "api-reviewer", "gone"] };
-    expect(membersOf(t, [custom]).map((r) => r.id)).toEqual(["builder", "api-reviewer"]);
-    expect(allRoles([custom])[BUILTIN_ROLES.length]).toBe(custom);
-  });
-
-  it("tell the Lead the job, each member with its role id and access, and to start them with spawn_agent", () => {
-    const text = templateMessage(BUILTIN_TEMPLATES[1], [], "  add a dark mode toggle ");
-    expect(text.startsWith("Start a team for this job: add a dark mode toggle\n\n")).toBe(true);
-    expect(text).toContain('The team is "Build, review and test": you, the Lead, and 3 agents:\n- Builder (role "builder", can edit): ');
-    expect(text).toContain('- Reviewer (role "reviewer", read only): ');
-    expect(text).toContain('- QA / tester (role "qa", can edit): ');
-    expect(text).toContain("spawn_agent");
-    expect(text).toContain("give its role in `role`");
-    expect(text).toContain("once there is a branch or change for them to look at");
-  });
-
-  it("name a project's own role by its id, so the Lead can ask for it", () => {
-    const text = templateMessage({ id: "t", label: "Build and audit API", description: "", members: ["builder", "api-reviewer"] }, [custom], "x");
-    expect(text).toContain('- API reviewer (role "api-reviewer", read only): Checks the API.');
-    expect(text).toContain("you, the Lead, and 2 agents");
-    expect(templateMessage({ id: "t", label: "Solo", description: "", members: ["builder"] }, [], "x")).toContain("and one agent:");
-  });
-});
-
-describe("templateMessage with Lantern's own review and test", () => {
-  const template = BUILTIN_TEMPLATES[1];
-
-  it("tells the Lead to start the builders and leave the checks to Lantern, and to wait for the one note", () => {
-    const message = templateMessage(template, [], "Add a login form", true);
-    expect(message).toContain("Lantern starts the members that check the work (review, test) by itself");
-    expect(message).toContain("don't start those yourself");
-    expect(message).toContain("wait for that note before you propose the merge");
-    expect(message).not.toContain("once there is a branch or change for them to look at");
-  });
-
-  it("is the usual message, with the Lead starting every member, when it is off", () => {
-    const message = templateMessage(template, [], "Add a login form");
-    expect(message).toContain("Start each member with spawn_agent");
-    expect(message).toContain("Start the ones that check the work (review, test, audit) once there is a branch");
-    expect(message).not.toContain("by itself");
   });
 });

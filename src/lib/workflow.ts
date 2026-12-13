@@ -2,20 +2,16 @@ import type { Mode } from "../types";
 
 /**
  * A chat has two settings. Permissions: Ask (edits apply, everything else asks you) or Auto (Claude Code's classifier
- * decides). Workflow: Chat (a plain conversation), Step by step (one page at a time, in a flavour) or Team (a Lead runs
- * agents). Permissions mean the same in every workflow.
+ * decides). Workflow: Chat (a plain conversation, which can start threads) or Step by step (one page at a time, in a
+ * flavour). Permissions mean the same in every workflow.
  */
 export type Permissions = "ask" | "auto";
-export type Workflow = "chat" | "steps" | "team";
+export type Workflow = "chat" | "steps";
 
 export const PERMISSIONS_LABEL: Record<Permissions, string> = { ask: "Ask", auto: "Auto" };
-export const WORKFLOW_LABEL: Record<Workflow, string> = { chat: "Chat", steps: "Step by step", team: "Team" };
+export const WORKFLOW_LABEL: Record<Workflow, string> = { chat: "Chat", steps: "Step by step" };
 
-/** Where a Team's subagents (the Lead's built-in helpers) run. A chat that isn't a Team's Lead always runs them inline. */
-export type Subagents = "canvas" | "inline";
-export const SUBAGENTS_LABEL: Record<Subagents, string> = { canvas: "On the canvas", inline: "Inline" };
-
-/** What a chat holds of both settings: Lantern's launch mode, Step by step's auto-approve, and whether it leads a team. */
+/** What a chat holds of both settings: Lantern's launch mode, Step by step's auto-approve, and whether it can start threads. */
 export interface Setting {
   mode: Mode;
   autoApprove: boolean;
@@ -25,12 +21,15 @@ export interface Setting {
 /** Auto on every workflow: the mode itself, or Step by step with auto-approve (Auto's permissions, with pages). */
 export const permissionsOf = (s: Pick<Setting, "mode" | "autoApprove">): Permissions => (s.mode === "auto" || (s.mode === "steps" && s.autoApprove) ? "auto" : "ask");
 
-/** A team's Lead is in Team; Step by step is its own workflow (a Lead can't be in both); everything else is a Chat. */
-export const workflowOf = (s: Pick<Setting, "mode" | "orchestrator">): Workflow => (s.mode === "steps" ? "steps" : s.orchestrator ? "team" : "chat");
+/** Step by step is its own workflow; everything else, a chat that can start threads too, is a Chat. */
+export const workflowOf = (s: Pick<Setting, "mode" | "orchestrator">): Workflow => (s.mode === "steps" ? "steps" : "chat");
 
-/** The launch mode for a pair of settings. Chat and Team take Permissions as their mode; Step by step keeps it as auto-approve. */
-export function launchOf(permissions: Permissions, workflow: Workflow): { mode: Mode; autoApprove: boolean; team: boolean } {
-  return workflow === "steps" ? { mode: "steps", autoApprove: permissions === "auto", team: false } : { mode: permissions, autoApprove: false, team: workflow === "team" };
+/**
+ * The launch mode for a pair of settings. Chat takes Permissions as its mode and can start threads (when its provider can:
+ * the caller checks); Step by step keeps Permissions as auto-approve, and has no threads.
+ */
+export function launchOf(permissions: Permissions, workflow: Workflow): { mode: Mode; autoApprove: boolean; threads: boolean } {
+  return workflow === "steps" ? { mode: "steps", autoApprove: permissions === "auto", threads: false } : { mode: permissions, autoApprove: false, threads: true };
 }
 
 /** "Ask · Chat": both settings as a line, for a title attribute or a header. */
@@ -61,6 +60,7 @@ const readRecord = <T>(storage: Storage, key: string): Record<string, T> => {
  * What the project already has under the new keys wins; the old keys are removed. Safe to run on every launch.
  */
 export function migrateModeSettings(storage: Storage): void {
+  migrateTeamWorkflow(storage);
   const modes = readRecord<string>(storage, MODE_KEY);
   const auto = readRecord<boolean>(storage, AUTO_KEY);
   const teams = readRecord<string>(storage, TEAM_KEY);
@@ -87,5 +87,17 @@ export function migrateModeSettings(storage: Storage): void {
     for (const key of [MODE_KEY, AUTO_KEY, TEAM_KEY]) storage.removeItem(key);
   } catch {
     // storage is full or unavailable: the old keys stay, and it is tried again next launch
+  }
+}
+
+/** The Team workflow is gone (any chat can start threads): a project saved on it starts its next chat as a Chat. */
+function migrateTeamWorkflow(storage: Storage): void {
+  const workflows = readRecord<string>(storage, WORKFLOW_KEY);
+  if (!Object.values(workflows).includes("team")) return;
+  const fixed = Object.fromEntries(Object.entries(workflows).map(([folder, w]) => [folder, w === "team" ? "chat" : w]));
+  try {
+    storage.setItem(WORKFLOW_KEY, JSON.stringify(fixed));
+  } catch {
+    // storage is full or unavailable: a "team" left there reads as Chat anyway, and it is tried again next launch
   }
 }

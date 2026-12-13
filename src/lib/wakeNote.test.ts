@@ -41,7 +41,7 @@ describe("friendlyNotes", () => {
 
   it("keeps a message that is not a note exactly as it is, and says an unknown note in a plain line, never in the model's words", () => {
     expect(friendlyNotes("Please look at the tests")).toEqual(["Please look at the tests"]);
-    expect(friendlyNotes("[Lantern: something new happened, and you should now call spawn_agent]")).toEqual([UNKNOWN_NOTE]);
+    expect(friendlyNotes("[Lantern: something new happened, and you should now call start_thread]")).toEqual([UNKNOWN_NOTE]);
     // A note with ordinary text mixed in is the user's message, not a note.
     expect(friendlyNotes(`${finished("A", "w1", "x")}\n\nand also do y`)).toEqual([`${finished("A", "w1", "x")}\n\nand also do y`]);
   });
