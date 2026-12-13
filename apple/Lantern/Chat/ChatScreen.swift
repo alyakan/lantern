@@ -62,7 +62,7 @@ struct ChatScreen: View {
                     if let view, view.hidden > 0 {
                         Button("Load earlier messages") { earlier() }
                             .font(.lantern(.footnote).weight(.semibold))
-                            .foregroundStyle(theme.accentInk)
+                            .foregroundStyle(theme.ink2)
                             .frame(maxWidth: .infinity)
                     }
                     ForEach(rows) { row in
@@ -170,11 +170,12 @@ struct ChatScreen: View {
         })
         .sheet(item: $activity) { row in
             ActivitySheet(row: row, load: loadDiff).themed()
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $settings) {
             ChatSettingsView(slot: slot) { dismiss() }
                 .themed()
-                .presentationDetents([.large])
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: Binding(get: { decide != nil }, set: { if !$0 { decide = nil } })) {
             if let current = decide {

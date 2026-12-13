@@ -4,8 +4,8 @@ import LanternStore
 import LanternView
 import SwiftUI
 
-/// Home: the chats on the Mac, what waits on you above them, and a search. How the list is grouped is chosen in the settings
-/// menu, not on the page.
+/// Home, as Saffron & Ink draws it: "Chats" with the tightest usage limit, Search and Settings beside it,
+/// what waits on you, Recent or Projects, and the chats. New chat is the tab bar's circle.
 struct HomeView: View {
     @Binding var open: String?
     /// Opens New chat.
@@ -13,6 +13,8 @@ struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @State private var query = ""
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
     @State private var settings = false
     #if DEBUG
         @State private var usage = Fixture.requested == .usage
@@ -36,13 +38,17 @@ struct HomeView: View {
         }
         .navigationTitle("Chats")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search chats")
         .toolbar { toolbar }
+        // The head's buttons are the ink: saffron is for what you act on.
+        .tint(theme.ink)
+
         .sheet(isPresented: $settings) {
             SettingsView().themed().environment(model)
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $usage) {
             UsageSheet().themed().environment(model)
+                .presentationDetents([.medium, .large])
         }
         .sheet(item: $closing) { c in
             CloseChatSheet(closing: c) { if open == c.slot { open = nil } }.themed().environment(model)
@@ -75,6 +81,19 @@ struct HomeView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
+            }
+            // How the chats are listed: neutral, iOS's own switch (saffron is for what you act on).
+            if query.isEmpty, !searching, all.count > 1 {
+                @Bindable var home = model.home
+                Picker("List the chats", selection: $home.grouping) {
+                    Text("Recent").tag(Grouping.recent)
+                    Text("Projects").tag(Grouping.project)
+                }
+                .pickerStyle(.segmented)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
+                .selectionDisabled()
             }
             // Work web Claude sent from claude.ai, waiting for a Run.
             if query.isEmpty, !s.webCards.isEmpty {
@@ -143,7 +162,13 @@ struct HomeView: View {
             _ = await (waiting, web)
         }
         .overlay { emptyState(all: all, shown: shown) }
-        .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                ConnectionBanner()
+                if searching { searchField }
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: searching)
         .animation(.smooth(duration: 0.3), value: shown.map(\.slot))
         .animation(.smooth(duration: 0.3), value: s.starts.map(\.id))
         .animation(.smooth(duration: 0.3), value: s.webCards.map(\.id))
@@ -228,39 +253,59 @@ struct HomeView: View {
         }
     }
 
+    /// The search, opened from the head's Search: a glass field over the list, put away by its ✕.
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(theme.muted)
+            TextField("Search chats", text: $query)
+                .font(.lantern(.body))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($searchFocused)
+            Button {
+                query = ""
+                searching = false
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(theme.faint)
+            }
+            .accessibilityLabel("Close the search")
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .glassEffect(.regular, in: Capsule())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .onAppear { searchFocused = true }
+    }
+
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        // The limit nearest its end, across the providers: a small ring, a tap from the rest of them.
+        // The limit nearest its end, across the providers: a ring and its share, a tap from the rest of them.
         if let t = tightest(plan: model.sync.state.plan, providers: model.sync.state.providerUsage, now: Int(Date().timeIntervalSince1970 * 1000)) {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { usage = true } label: { UsageRing(t: t) }
+                Button { usage = true } label: { UsagePill(t: t) }
             }
         }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItem(placement: .topBarTrailing) {
-            Button(action: startNew) {
-                Image(systemName: "square.and.pencil")
-            }
-            .keyboardShortcut("n", modifiers: .command)
-            .accessibilityLabel("New chat")
-        }
-        // On the trailing side: a leading item under the large inline title is folded into the bar's own "⋯" overflow, and this
-        // menu (itself a "⋯") then showed up as a second one inside it.
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                @Bindable var home = model.home
-                Picker(selection: $home.grouping) {
-                    Label("Recent", systemImage: "clock").tag(Grouping.recent)
-                    Label("By project", systemImage: "folder").tag(Grouping.project)
-                } label: {
-                    Label("Group chats", systemImage: "list.bullet.indent")
-                }
-                .pickerStyle(.inline)
-                Divider()
-                Button("Usage", systemImage: "gauge.with.dots.needle.50percent") { usage = true }
-                Button("Settings", systemImage: "gearshape") { settings = true }
+            Button {
+                searching.toggle()
+                if !searching { query = "" }
             } label: {
-                Image(systemName: "ellipsis")
-                    .accessibilityLabel("Home settings")
+                Image(systemName: "magnifyingglass")
             }
+            .keyboardShortcut("f", modifiers: .command)
+            .accessibilityLabel("Search chats")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button { settings = true } label: {
+                Image(systemName: "gearshape")
+            }
+            .keyboardShortcut(",", modifiers: .command)
+            .accessibilityLabel("Settings")
         }
     }
 }
@@ -304,7 +349,7 @@ struct ProjectHeader: View {
                 }
                 Spacer(minLength: 8)
                 if folded, group.needsYou == 0, group.unread > 0 {
-                    Dot(color: theme.done)
+                    Dot(color: theme.ink)
                 }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
@@ -334,7 +379,8 @@ struct ProjectHeader: View {
     }
 }
 
-/// What waits on you, above the chats: how many, and of what kind and where. Review goes through them, the oldest first.
+/// What waits on you, above the chats, in one row: a saffron dot, how many, what and where, and Review, which goes through
+/// them, the oldest first.
 struct NeedsYouCard: View {
     let cards: [Card]
     let go: () -> Void
@@ -343,31 +389,27 @@ struct NeedsYouCard: View {
     var body: some View {
         Button(action: go) {
             HStack(spacing: 12) {
-                Image(systemName: cards.count == 1 ? "hand.raised.fill" : "tray.full.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(theme.onAccent)
-                    .frame(width: 34, height: 34)
-                    .background(theme.accent, in: Circle())
+                Dot(color: theme.accent)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(cards.count == 1 ? "1 thing needs you" : "\(cards.count) things need you")
+                    Text(cards.count == 1 ? "1 chat needs you" : "\(cards.count) chats need you")
                         .font(.lantern(.body).weight(.semibold))
                         .foregroundStyle(theme.ink)
                     Text(needsSummary(cards))
                         .font(.lantern(.footnote))
-                        .foregroundStyle(theme.ink2)
-                        .lineLimit(2)
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Text("Review")
                     .font(.lantern(.footnote).weight(.semibold))
                     .foregroundStyle(theme.onAccent)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 14)
                     .padding(.vertical, 7)
                     .background(theme.accent, in: Capsule())
             }
-            .padding(14)
-            .background(theme.accentSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.accent.opacity(0.45), lineWidth: 1))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityHint("Goes through what waits, the oldest first")

@@ -56,7 +56,6 @@ struct NewChatSheet: View {
                     .accessibilityLabel("What to start with")
             }
             .scrollDismissesKeyboard(.never)
-            .background(theme.ground)
             .navigationTitle("New chat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -115,7 +114,6 @@ struct NewChatSheet: View {
         }
         .padding(.top, 10)
         .padding(.bottom, 10)
-        .background(theme.ground)
     }
 
     /// Under the words: why Auto can't be had (once asked), else what Ask or Auto means for this chat.

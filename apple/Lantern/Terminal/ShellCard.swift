@@ -27,7 +27,7 @@ struct ShellCard: View {
         let end = endLine(item.status, item.code)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("$").foregroundStyle(theme.accentInk)
+                Text("$").foregroundStyle(theme.muted)
                 Text(item.command).foregroundStyle(theme.ink).lineLimit(3)
                 Spacer(minLength: 4)
                 status(end)
@@ -79,7 +79,7 @@ struct ShellCard: View {
                 }
                 .labelStyle(.titleAndIcon)
                 .font(.lantern(.footnote).weight(.semibold))
-                .foregroundStyle(theme.accentInk)
+                .foregroundStyle(theme.ink2)
             }
         }
         .padding(14)
@@ -131,7 +131,6 @@ private struct OutputSheet: View {
                     .padding(16)
             }
             .defaultScrollAnchor(.bottomLeading)
-            .background(theme.ground)
             .navigationTitle(command)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -156,7 +155,7 @@ struct RunCommandSheet: View {
                 Text("RUN ON YOUR MAC")
                     .font(.lantern(.caption).weight(.bold))
                     .tracking(0.6)
-                    .foregroundStyle(theme.accentInk)
+                    .foregroundStyle(theme.muted)
                 Text("In this chat's folder, as you.")
                     .font(.lantern(.callout))
                     .foregroundStyle(theme.muted)
@@ -179,6 +178,5 @@ struct RunCommandSheet: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .presentationDetents([.height(340), .large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(theme.ground)
     }
 }

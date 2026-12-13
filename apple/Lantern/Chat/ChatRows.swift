@@ -253,7 +253,7 @@ private struct PageCard: View {
             Text(row.page.kicker.uppercased())
                 .font(.lantern(.caption).weight(.bold))
                 .tracking(0.6)
-                .foregroundStyle(theme.accentInk)
+                .foregroundStyle(theme.muted)
             Text(row.page.title)
                 .font(.lantern(.heading))
                 .foregroundStyle(theme.ink)

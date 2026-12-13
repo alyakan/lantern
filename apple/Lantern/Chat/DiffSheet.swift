@@ -35,7 +35,6 @@ struct DiffSheet: View {
                     .navigationTitle(request.files.count == 1 ? "1 file" : "\(request.files.count) files")
                 }
             }
-            .background(theme.ground)
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { FileDiffView(path: $0, load: load) }
             .toolbar {
@@ -97,7 +96,6 @@ struct FileDiffView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.ground)
         .navigationTitle(name(path))
         .navigationBarTitleDisplayMode(.inline)
         .task { await fetch() }

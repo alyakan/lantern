@@ -16,8 +16,9 @@ struct ChatRow: View {
             ProjectTile(initial: row.initial, color: row.projectColor, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    // Regular, and semibold only while it holds something new.
                     Text(row.title)
-                        .font(.lantern(.body).weight(.semibold))
+                        .font(.lantern(.body).weight(row.unread ? .semibold : .regular))
                         .foregroundStyle(theme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
@@ -58,7 +59,7 @@ struct ChatRow: View {
         case .working:
             Text(row.elapsed.map(short) ?? "now")
                 .font(.lantern(.footnote).monospacedDigit())
-                .foregroundStyle(theme.working)
+                .foregroundStyle(theme.muted)
         case .needsYou:
             Text("Needs you")
                 .font(.lantern(.footnote).weight(.semibold))
@@ -66,7 +67,7 @@ struct ChatRow: View {
         default:
             Text(row.status == .asleep ? "Asleep" : row.status == .ended ? "Stopped" : String(doneWhen(row.activeAt, now: now).dropFirst(5)))
                 .font(.lantern(.footnote))
-                .foregroundStyle(row.unread ? theme.ink2 : theme.faint)
+                .foregroundStyle(theme.muted)
         }
     }
 
@@ -97,7 +98,8 @@ struct ProjectTile: View {
     }
 }
 
-/// How a chat stands, as a dot: saffron for what waits on you, cyan breathing while Claude works, green for what is new.
+/// How a chat stands, as a dot: saffron for what waits on you, cyan breathing while Claude works, the ink for what is new
+/// (saffron is kept for what you act on).
 struct StatusMark: View {
     let row: Row
     @Environment(\.theme) private var theme
@@ -113,7 +115,7 @@ struct StatusMark: View {
         } else if row.status == .working {
             WorkingDot(color: theme.working)
         } else if row.unread {
-            Dot(color: theme.done)
+            Dot(color: theme.ink)
         }
     }
 }

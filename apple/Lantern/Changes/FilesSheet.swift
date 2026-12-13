@@ -53,7 +53,6 @@ struct FilesSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(theme.ground)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a file")
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -142,7 +141,6 @@ struct FileReadView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.ground)
         .navigationTitle(path.split(separator: "/").last.map(String.init) ?? path)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom, spacing: 0) { bar }

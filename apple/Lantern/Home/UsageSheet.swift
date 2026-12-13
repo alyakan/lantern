@@ -7,31 +7,59 @@ import SwiftUI
 /// The tightest limit across the providers as a small ring on Home: how full, amber or coral as it nears its end. A tap opens Usage.
 struct UsageRing: View {
     let t: Tightest
+    var size: CGFloat = 24
+    var stroke: CGFloat = 3
+    /// Its number inside the ring (left out when the number stands beside it).
+    var number = true
     @Environment(\.theme) private var theme
 
     var body: some View {
         ZStack {
-            Circle().stroke(theme.line, lineWidth: 3)
+            Circle().stroke(theme.line, lineWidth: stroke)
             Circle()
                 .trim(from: 0, to: max(0.02, Double(t.view.percent) / 100))
-                .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .stroke(usageColor(t.view.tone, theme), style: StrokeStyle(lineWidth: stroke, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Text("\(t.view.percent)")
-                .font(.system(size: 9, weight: .bold).monospacedDigit())
-                .foregroundStyle(theme.ink)
+            if number {
+                Text("\(t.view.percent)")
+                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                    .foregroundStyle(theme.ink)
+            }
         }
-        .frame(width: 24, height: 24)
+        .frame(width: size, height: size)
         .accessibilityElement()
         .accessibilityLabel("Usage")
         .accessibilityValue(tightestText(t))
     }
+}
 
-    private var color: Color {
-        switch t.view.tone {
-        case .stop: theme.del
-        case .warn: theme.attn
-        case .ok: theme.accent
+/// The limit nearest its end, in the Chats head: a ring and its share, grey while there is room, saffron from 80%, coral at
+/// the limit. A tap opens every provider's usage.
+struct UsagePill: View {
+    let t: Tightest
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 6) {
+            UsageRing(t: t, size: 20, stroke: 3.5, number: false)
+            Text("\(t.view.percent)%")
+                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                .foregroundStyle(t.view.tone == .ok ? theme.ink2 : usageColor(t.view.tone, theme))
         }
+        .padding(.horizontal, 4)
+        .accessibilityElement()
+        .accessibilityLabel("Usage")
+        .accessibilityValue(tightestText(t))
+        .accessibilityHint("Opens the usage of every account")
+    }
+}
+
+/// Grey while there is room, saffron near the limit, coral at it: saffron is for what needs you.
+func usageColor(_ tone: UsageTone, _ theme: Theme) -> Color {
+    switch tone {
+    case .stop: theme.del
+    case .warn: theme.accent
+    case .ok: theme.muted
     }
 }
 
@@ -54,7 +82,6 @@ struct UsageSheet: View {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 list(now: Int(context.date.timeIntervalSince1970 * 1000))
             }
-            .background(theme.ground)
             .navigationTitle("Usage")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -189,7 +216,7 @@ private struct LimitRow: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(theme.raised)
-                    Capsule().fill(tight ? theme.del : theme.accent)
+                    Capsule().fill(tight ? theme.del : theme.muted)
                         .frame(width: geo.size.width * max(0.02, Double(view.percent) / 100))
                 }
             }

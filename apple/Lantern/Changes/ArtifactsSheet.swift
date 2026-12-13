@@ -23,7 +23,6 @@ struct ArtifactsSheet: View {
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 grid(now: Int(context.date.timeIntervalSince1970 * 1000))
             }
-            .background(theme.ground)
             .navigationTitle("Artifacts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -173,7 +172,6 @@ private struct ArtifactView: View {
 
     var body: some View {
         content
-            .background(theme.ground)
             .navigationTitle(artifactHeading(artifact.name))
             .navigationBarTitleDisplayMode(.inline)
             .task(id: "\(artifact.modified):\(artifact.size):\(asks)") { await load() }

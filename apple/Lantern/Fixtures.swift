@@ -246,8 +246,6 @@
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 let secs = Int(Date().timeIntervalSince1970)
-                m.sync.apply(.pushed(.plan(.init(accounts: [RemoteAccountPlan(id: "work", name: "Work", resetsAt: secs + 3 * 3600, used: 0.22, weekResetsAt: secs + 5 * 86400, weekUsed: 0.31)],
-                                                 resetsAt: secs + 130 * 60, status: "allowed", updatedAt: secs, used: 0.42, weekResetsAt: secs + 2 * 86400, weekUsed: 0.74))))
                 m.sync.apply(.pushed(.providerUsage(ServerMessage.ProviderUsagePayload(usage: [
                     ProviderUsage(provider: "codex", updatedAt: secs, windows: [UsageWindow(label: "5 hours", minutes: 300, resetsAt: secs + 4 * 3600, used: 0.18)]),
                     ProviderUsage(provider: "antigravity", updatedAt: secs, windows: []),
@@ -292,6 +290,10 @@
                 chat("g", "Form field truncation", "ios-app", .idle, ago: 9 * 24 * 60 * min, preview: "The description wraps now."),
             ]
             m.sync.apply(.welcome(epoch: 1))
+            // The usage the head's pill shows: the week near its end, as the design draws it.
+            let secs = now / 1000
+            m.sync.apply(.pushed(.plan(.init(accounts: [RemoteAccountPlan(id: "work", name: "Work", resetsAt: secs + 3 * 3600, used: 0.22, weekResetsAt: secs + 5 * 86400, weekUsed: 0.31)],
+                                             resetsAt: secs + 130 * 60, status: "allowed", updatedAt: secs, used: 0.42, weekResetsAt: secs + 2 * 86400, weekUsed: 0.86))))
             m.sync.apply(.pushed(.chats(.init(chats: chats))))
             let waiting = [
                 Waiting(at: now - 2 * min, chatTitle: "Phone reconnect after sleep", input: .object(["command": .string("npm test -- --runInBand mobile/src/net"), "description": .string("Run the phone's network tests")]), requestId: "p1", slot: "a", toolName: "Bash"),

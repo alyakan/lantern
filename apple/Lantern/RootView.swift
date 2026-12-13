@@ -27,9 +27,15 @@ struct RootView: View {
             }
             #endif
         }
-        .tint(theme.accentInk)
+        .tint(theme.ink)
         .animation(.smooth(duration: 0.35), value: model.state == .unpaired)
     }
+}
+
+/// The app's tabs: Chats (Work and Insights join it), and beside them the tab bar's circle, New chat, which opens its sheet
+/// and leaves the tab you were on.
+enum AppTab: Hashable {
+    case chats, new
 }
 
 /// The chats list with the open chat: a stack on a phone, side by side on an iPad.
@@ -37,6 +43,8 @@ struct ChatsView: View {
     @Environment(AppModel.self) private var model
     @Environment(PushCenter.self) private var push
     @Environment(\.theme) private var theme
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var tab = AppTab.chats
     #if DEBUG
         @State private var open: String? = Fixture.openSlot
         @State private var newChat: NewChatDraft? = Fixture.requested == .newchat
@@ -47,6 +55,29 @@ struct ChatsView: View {
     #endif
 
     var body: some View {
+        TabView(selection: Binding(get: { tab }, set: { picked in
+            if picked == .new { newChat = NewChatDraft() } else { tab = picked }
+        })) {
+            Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: AppTab.chats) {
+                chats
+            }
+            Tab("New chat", systemImage: "plus", value: AppTab.new, role: .search) {
+                Color.clear
+            }
+        }
+        .tint(theme.ink)
+        .sheet(item: $newChat) { draft in
+            NewChatSheet(draft: draft) { id in
+                tab = .chats
+                open = startTag(id)
+            }
+            .themed()
+            .environment(model)
+            .presentationDetents([.large])
+        }
+    }
+
+    private var chats: some View {
         NavigationSplitView {
             HomeView(open: $open, startNew: { newChat = NewChatDraft() })
                 .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
@@ -54,20 +85,17 @@ struct ChatsView: View {
             if let id = startIdOf(open) {
                 StartingChatView(id: id) { newChat = $0 }
                     .id(open)
+                    .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
             } else if let open {
                 ChatScreen(slot: open)
                     .id(open)
+                    // On a phone a chat has the whole screen; its box sits where the tab bar was.
+                    .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
             } else {
                 NoChatView()
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .sheet(item: $newChat) { draft in
-            NewChatSheet(draft: draft) { id in open = startTag(id) }
-                .themed()
-                .environment(model)
-                .presentationDetents([.large])
-        }
         // A tapped notification opens its chat (once the chats are listed, so a chat the phone hasn't heard of yet still opens).
         .task(id: push.opening) {
             guard let slot = push.opening else { return }

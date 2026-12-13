@@ -88,7 +88,7 @@ struct AddCodeSheet: View {
                     Text((codeLangs.first { $0.id == lang }?.label ?? (lang.isEmpty ? "Plain text" : lang)) + (picked == nil && !lang.isEmpty ? " · guessed" : ""))
                         .font(.lantern(.caption).weight(.bold))
                         .textCase(.uppercase)
-                        .foregroundStyle(theme.accentInk)
+                        .foregroundStyle(theme.muted)
                     ZStack(alignment: .topLeading) {
                         if code.isEmpty {
                             Text("Paste or type code")
@@ -296,7 +296,7 @@ struct CodeCard: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(langTag(parts?.lang ?? "")).font(.lantern(.caption).weight(.bold)).foregroundStyle(theme.accentInk)
+                    Text(langTag(parts?.lang ?? "")).font(.lantern(.caption).weight(.bold)).foregroundStyle(theme.muted)
                     if let path = parts?.path, let start = parts?.start, let end = parts?.end {
                         Text("\(nameAndDir(path).name):\(start)–\(end)").font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1)
                     }

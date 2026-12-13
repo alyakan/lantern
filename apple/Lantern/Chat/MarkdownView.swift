@@ -129,12 +129,14 @@ private func piece(_ span: Span, _ theme: Theme) -> AttributedString {
     case let .link(t, url, spans):
         var a = spans.map { attributed($0, theme) } ?? AttributedString(t)
         a.link = URL(string: url)
-        a.foregroundColor = theme.accentInk
+        // A link is underlined in the text's own colour: saffron is for what you act on.
+        a.underlineStyle = .single
         return a
     case let .file(t, path, line, spans):
         var a = spans.map { attributed($0, theme) } ?? AttributedString(t)
         a.link = FileLink.url(path: path, line: line)
-        a.foregroundColor = theme.accentInk
+        // A file reads as code, in grey.
+        a.foregroundColor = theme.ink2
         return a
     }
 }

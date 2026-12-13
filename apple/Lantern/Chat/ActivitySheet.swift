@@ -28,7 +28,6 @@ struct ActivitySheet: View {
             }
             .navigationDestination(for: String.self) { FileDiffView(path: $0, load: load) }
             .scrollContentBackground(.hidden)
-            .background(theme.ground)
             .navigationTitle(activityLine(row.chips).text)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

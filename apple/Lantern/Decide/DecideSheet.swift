@@ -51,7 +51,6 @@ struct DecideSheet: View {
                 .animation(.smooth(duration: 0.3), value: outcome)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .background(theme.ground)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { heading(asked) }

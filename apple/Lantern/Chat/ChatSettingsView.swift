@@ -45,7 +45,6 @@ struct ChatSettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(theme.ground)
             .navigationTitle("Chat settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

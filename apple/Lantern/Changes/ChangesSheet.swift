@@ -74,7 +74,6 @@ struct ChangesSheet: View {
             }
             .scrollContentBackground(.hidden)
             .contentMargins(.top, 4, for: .scrollContent)
-            .background(theme.ground)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if canScopes {
                     Picker("Show", selection: $scope) {
