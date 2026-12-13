@@ -164,15 +164,30 @@ public final class Pins {
 @Observable
 public final class HomePrefs {
     static let groupingKey = "lantern.home-grouping"
+    static let foldedKey = "lantern.home-folded"
+    /// How many folded projects are remembered (the newest folded): the stored value stays small.
+    public static let foldedKept = 40
     @ObservationIgnored private let store: any SecretStore
 
     public var grouping: Grouping {
         didSet { try? store.set(grouping.rawValue, for: Self.groupingKey) }
     }
 
+    /// The projects whose chats are folded away under their name, by name, oldest folded first.
+    public private(set) var folded: [String]
+
     public init(store: any SecretStore = ExpoKeychain.app) {
         self.store = store
         grouping = (try? store.get(Self.groupingKey)) == "project" ? .project : .recent
+        folded = Array((((readJSON(store, Self.foldedKey) as? [Any]) ?? []).compactMap { $0 as? String }).suffix(Self.foldedKept))
+    }
+
+    public func isFolded(_ project: String) -> Bool { folded.contains(project) }
+
+    /// Folds a project's chats away under its name, or opens them again; remembered on this phone.
+    public func toggleFolded(_ project: String) {
+        folded = isFolded(project) ? folded.filter { $0 != project } : Array((folded + [project]).suffix(Self.foldedKept))
+        writeJSON(store, Self.foldedKey, folded)
     }
 }
 

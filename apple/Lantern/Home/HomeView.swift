@@ -114,10 +114,16 @@ struct HomeView: View {
                 }
             case .project:
                 ForEach(groups(shown)) { group in
+                    // A search shows what it found in every project, folded or not.
+                    let folded = query.isEmpty && model.home.isFolded(group.project)
                     Section {
-                        ForEach(group.rows) { rowView($0, now: now) }
+                        if !folded {
+                            ForEach(group.rows) { rowView($0, now: now) }
+                        }
                     } header: {
-                        SectionHeader(text: group.project.isEmpty ? "No project" : group.project)
+                        ProjectHeader(group: group, folded: folded) {
+                            withAnimation(.smooth(duration: 0.3)) { model.home.toggleFolded(group.project) }
+                        }
                     }
                 }
             }
@@ -219,7 +225,22 @@ struct HomeView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
+        // The limit nearest its end, across the providers: a small ring, a tap from the rest of them.
+        if let t = tightest(plan: model.sync.state.plan, providers: model.sync.state.providerUsage, now: Int(Date().timeIntervalSince1970 * 1000)) {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { usage = true } label: { UsageRing(t: t) }
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: startNew) {
+                Image(systemName: "square.and.pencil")
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .accessibilityLabel("New chat")
+        }
+        // On the trailing side: a leading item under the large inline title is folded into the bar's own "⋯" overflow, and this
+        // menu (itself a "⋯") then showed up as a second one inside it.
+        ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 @Bindable var home = model.home
                 Picker(selection: $home.grouping) {
@@ -237,19 +258,6 @@ struct HomeView: View {
                     .accessibilityLabel("Home settings")
             }
         }
-        // The limit nearest its end, across the providers: a small ring, a tap from the rest of them.
-        if let t = tightest(plan: model.sync.state.plan, providers: model.sync.state.providerUsage, now: Int(Date().timeIntervalSince1970 * 1000)) {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { usage = true } label: { UsageRing(t: t) }
-            }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button(action: startNew) {
-                Image(systemName: "square.and.pencil")
-            }
-            .keyboardShortcut("n", modifiers: .command)
-            .accessibilityLabel("New chat")
-        }
     }
 }
 
@@ -263,6 +271,47 @@ struct SectionHeader: View {
             .foregroundStyle(theme.muted)
             .textCase(nil)
             .padding(.top, 2)
+    }
+}
+
+/// A project's name over its chats, which folds them away when tapped (remembered on this phone): how many chats it has, a
+/// saffron dot when one needs you, and, folded, a dot when one has something new.
+struct ProjectHeader: View {
+    let group: LanternView.Group
+    let folded: Bool
+    let toggle: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Text(group.project.isEmpty ? "No project" : group.project)
+                    .font(.lantern(.footnote).weight(.semibold))
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(1)
+                Text("\(group.rows.count)")
+                    .font(.lantern(.footnote).weight(.semibold).monospacedDigit())
+                    .foregroundStyle(theme.muted.opacity(0.7))
+                if group.needsYou > 0 {
+                    Circle().fill(theme.accent).frame(width: 7, height: 7)
+                } else if folded, group.unread > 0 {
+                    Circle().fill(theme.ink2).frame(width: 7, height: 7)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.muted)
+                    .rotationEffect(.degrees(folded ? -90 : 0))
+            }
+            .textCase(nil)
+            .padding(.top, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: folded)
+        .accessibilityLabel("\(group.project.isEmpty ? "No project" : group.project), \(group.rows.count == 1 ? "1 chat" : "\(group.rows.count) chats")\(group.needsYou > 0 ? ", \(group.needsYou) need you" : "")")
+        .accessibilityValue(folded ? "Folded" : "Open")
+        .accessibilityHint(folded ? "Shows its chats" : "Folds its chats away")
     }
 }
 

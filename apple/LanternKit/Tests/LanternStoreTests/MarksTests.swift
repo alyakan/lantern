@@ -96,6 +96,33 @@ struct GroupingTests {
         try? secrets.set("nonsense", for: "lantern.home-grouping")
         #expect(HomePrefs(store: secrets).grouping == .recent)
     }
+
+    @Test func foldedProjectsAreKeptWhereTheReactNativeAppKeptThem() {
+        let secrets = MemorySecrets()
+        try? secrets.set(#"["lantern","fuelfox"]"#, for: "lantern.home-folded")
+        let prefs = HomePrefs(store: secrets)
+        #expect(prefs.isFolded("lantern"))
+        #expect(!prefs.isFolded("dawn"))
+        prefs.toggleFolded("lantern")
+        prefs.toggleFolded("dawn")
+        #expect(!prefs.isFolded("lantern"))
+        #expect(prefs.isFolded("dawn"))
+        #expect(secrets.values["lantern.home-folded"] == #"["fuelfox","dawn"]"#)
+        #expect(HomePrefs(store: secrets).folded == ["fuelfox", "dawn"])
+    }
+
+    @Test func foldedProjectsKeepTheNewest40AndIgnoreWhatCantBeRead() {
+        let secrets = MemorySecrets()
+        try? secrets.set(#"["a",3,"b"]"#, for: "lantern.home-folded")
+        #expect(HomePrefs(store: secrets).folded == ["a", "b"])
+        try? secrets.set("nonsense", for: "lantern.home-folded")
+        #expect(HomePrefs(store: secrets).folded == [])
+        let prefs = HomePrefs(store: secrets)
+        for i in 0 ..< 45 { prefs.toggleFolded("p\(i)") }
+        #expect(prefs.folded.count == 40)
+        #expect(prefs.folded.first == "p5")
+        #expect(prefs.folded.last == "p44")
+    }
 }
 
 @MainActor
