@@ -71,8 +71,8 @@ struct Composer: View {
             }
             field
         }
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 27, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 27, style: .continuous).strokeBorder(terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
         .animation(.snappy(duration: 0.22), value: ready)
         .animation(.snappy(duration: 0.22), value: working)
         .animation(.smooth(duration: 0.25), value: terminal)
@@ -167,7 +167,7 @@ struct Composer: View {
             Image(systemName: "plus")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(theme.ink)
-                .frame(width: 34, height: 34)
+                .frame(width: 36, height: 36)
                 .background(theme.raised, in: Circle())
         }
         .accessibilityLabel("Add photos or code")
@@ -219,7 +219,7 @@ struct Composer: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(dictation.listening ? theme.onAccent : theme.ink)
                 .symbolEffect(.variableColor.iterative, isActive: dictation.listening)
-                .frame(width: 34, height: 34)
+                .frame(width: 36, height: 36)
                 .background(dictation.listening ? theme.del : theme.raised, in: Circle())
         }
         .accessibilityLabel(dictation.listening ? "Stop dictation" : "Dictate")
@@ -234,8 +234,8 @@ struct Composer: View {
         HStack(alignment: .bottom, spacing: 8) {
             if !terminal {
                 plus
-                    .padding(.leading, 6)
-                    .padding(.bottom, 5)
+                    .padding(.leading, 9)
+                    .padding(.bottom, 9)
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
             TextField(dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude"), text: $text, axis: .vertical)
@@ -245,11 +245,11 @@ struct Composer: View {
                 .lineLimit(1 ... 8)
                 .focused($focused)
                 .padding(.leading, terminal ? 16 : 2)
-                .padding(.vertical, 11)
+                .padding(.vertical, 16)
                 .submitLabel(.return)
             if showsMic {
                 mic
-                    .padding(.bottom, 5)
+                    .padding(.bottom, 9)
             }
             Group {
                 if ready || !working || terminal {
@@ -257,7 +257,7 @@ struct Composer: View {
                         Image(systemName: terminal ? "return" : "arrow.up")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(ready ? theme.onAccent : theme.faint)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 36, height: 36)
                             .background(ready ? theme.accent : theme.raised, in: Circle())
                     }
                     .disabled(!ready)
@@ -271,7 +271,7 @@ struct Composer: View {
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                             .fill(theme.onAccent)
                             .frame(width: 12, height: 12)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 36, height: 36)
                             .background(theme.accent, in: Circle())
                             .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
                     }
@@ -280,8 +280,8 @@ struct Composer: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
-            .padding(.trailing, 6)
-            .padding(.bottom, 5)
+            .padding(.trailing, 9)
+            .padding(.bottom, 9)
             .sensoryFeedback(.impact(weight: .light), trigger: ready)
         }
     }
