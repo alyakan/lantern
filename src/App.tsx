@@ -936,11 +936,12 @@ export default function App() {
   };
 
   /**
-   * `team`: the chat was part of an orchestra: a main agent (reopened as one), or a worker of an open main agent, which
+   * `savedRole`: the chat's saved part in an orchestra: a main agent (reopened as one), or a worker of an open main agent, which
    * is reopened as its worker once that main agent has finished opening (`parentReady`; the backend adopts a worker only
-   * into a main agent it already knows). Resolves to whether the chat opened.
+   * into a main agent it already knows). Without one, a chat in Chat that can start threads is reopened as a main agent too.
+   * Resolves to whether the chat opened.
    */
-  const resumeIn = async (slot: string, folder: string, sessionId: string, reuse = false, team?: TeamRole, title?: string): Promise<boolean> => {
+  const resumeIn = async (slot: string, folder: string, sessionId: string, reuse = false, savedRole?: TeamRole, title?: string): Promise<boolean> => {
     if (!agentReady) return Promise.resolve(false);
     reopened.current = true;
     // The provider it ran on: Claude's unless it was saved as another's (a session from before there was a choice is Claude's).
@@ -969,6 +970,9 @@ export default function App() {
       to(slot)({ type: "failed", text: isGateway(providerId) ? `${providerName(providerId)} isn't set up any more, so this chat can't be reopened. Add it back in Settings → Endpoints.` : `${providerName(providerId)} isn't installed, so this chat can't be reopened.` });
       return Promise.resolve(false);
     }
+    // Any chat in Chat on a provider that can start threads comes back able to, like a new one: also one saved as an ordinary
+    // chat, which every chat from before threads was.
+    const team: TeamRole | undefined = savedRole ?? (mode !== "steps" && can.can_lead_team ? { role: "main" } : undefined);
     to(slot)({ type: "orchestrator_set", on: team?.role === "main" });
     // A worker is part of its team from the start, not only once it has opened: until then it would be an ordinary chat in the sidebar.
     if (team?.role === "worker") dispatchChats({ type: "adopt", slot, meta: { parent: team.parent, name: team.name, brief: "", folder, branch: team.branch, base: team.base, isolation: team.isolation, ...(team.agentRole ? { role: team.agentRole } : {}), ...(team.tools ? { tools: team.tools } : {}), ...(team.hidden ? { hidden: true } : {}) } });

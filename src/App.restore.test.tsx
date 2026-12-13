@@ -223,6 +223,26 @@ describe("restoring chats at launch", () => {
     await waitFor(() => expect(opened()).toHaveLength(2));
     expect(opened()[1]).toMatchObject({ sessionId: "9b7e01", claudePath: "/Users/you/.local/bin/claude" });
     expect(opened()[1].settings.provider).toBeUndefined();
+    // Codex can't start threads, so its chat comes back without them.
+    expect((opened()[0].settings as { orchestrator?: boolean }).orchestrator).toBeUndefined();
+  });
+
+  it("brings a Claude chat saved before threads back able to start them, and one in Step by step without", async () => {
+    localStorage.setItem("session.restoreAfterUpdate", String(Date.now()));
+    localStorage.setItem("settings.modeBySession", JSON.stringify({ "9b7e01": "steps" }));
+    const calls = await launch(false);
+    await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
+    const opened = () => calls.filter(([c]) => c === "open_session").map(([, a]) => a as { sessionId: string; settings: { orchestrator?: boolean } });
+    // Saved as an ordinary chat (no Lead role, as every chat before threads was), it comes back as a chat that can start them.
+    expect(opened().map((a) => [a.sessionId, a.settings.orchestrator])).toEqual([["3f1c2a", true]]);
+    // The user can start one too: New offers a Thread of the chat on screen.
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    await waitFor(() => expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toContain("Thread⇧⌘N"));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(await screen.findByTitle("Retry transient fetch errors"));
+    await waitFor(() => expect(opened()).toHaveLength(2));
+    expect(opened()[1].sessionId).toBe("9b7e01");
+    expect(opened()[1].settings.orchestrator).toBeUndefined();
   });
 
   it("brings every chat back by itself after a restart that left a marker file instead of marking storage", async () => {
