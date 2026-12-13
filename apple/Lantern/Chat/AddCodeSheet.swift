@@ -46,12 +46,9 @@ struct AddCodeSheet: View {
         NavigationStack {
             VStack(spacing: 14) {
                 if files != nil {
-                    Picker("Where the code comes from", selection: $source) {
-                        Text("Paste").tag(Source.paste)
-                        Text("From a file").tag(Source.file)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
+                    Segmented(title: "Where the code comes from", options: [(Source.paste, "Paste"), (Source.file, "From a file")],
+                              selection: $source)
+                        .padding(.horizontal, 16)
                 }
                 if source == .paste { paste } else { fromFile }
                 Button {

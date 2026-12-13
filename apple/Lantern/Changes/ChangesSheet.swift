@@ -76,11 +76,8 @@ struct ChangesSheet: View {
             .contentMargins(.top, 4, for: .scrollContent)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if canScopes {
-                    Picker("Show", selection: $scope) {
-                        ForEach(changeScopes, id: \.label) { Text($0.label).tag($0.scope) }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
+                    Segmented(title: "Show", options: changeScopes.map { ($0.scope, $0.label) }, selection: $scope)
+                        .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 }
             }
