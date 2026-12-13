@@ -7,10 +7,12 @@ let package = Package(
     name: "LanternKit",
     platforms: [.iOS(.v26), .macOS(.v26)],
     products: [
-        .library(name: "LanternKit", targets: ["LanternProtocol"]),
+        .library(name: "LanternKit", targets: ["LanternProtocol", "LanternDesign"]),
     ],
     targets: [
         .target(name: "LanternProtocol"),
+        .target(name: "LanternDesign"),
+        .testTarget(name: "LanternDesignTests", dependencies: ["LanternDesign"]),
         .testTarget(name: "LanternProtocolTests", dependencies: ["LanternProtocol"], resources: [.copy("Fixtures")]),
     ]
 )
