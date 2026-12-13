@@ -17,6 +17,12 @@ struct ChatScreen: View {
     #else
         @State private var diff: DiffRequest?
     #endif
+    #if DEBUG
+        @State private var settings = Fixture.requested == .settings
+    #else
+        @State private var settings = false
+    #endif
+    @Environment(\.dismiss) private var dismiss
     /// Where the chat is scrolled: at its foot until the reader scrolls up.
     @State private var position = ScrollPosition(edge: .bottom)
 
@@ -70,12 +76,24 @@ struct ChatScreen: View {
         .navigationTitle(chat?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let chat, let project = chat.project, !project.isEmpty {
+            if let chat {
                 ToolbarItem(placement: .principal) {
-                    VStack(spacing: 0) {
-                        Text(chat.title ?? "Chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
-                        Text(project).font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1)
+                    // The title opens the chat's settings; under it, the project, and what it runs on when that isn't the default.
+                    let under = [chat.project, settingsLine(chat: chat, controls: nil, switching: nil)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                    Button { settings = true } label: {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 4) {
+                                Text(chat.title ?? "Chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
+                                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.faint)
+                            }
+                            if !under.isEmpty {
+                                Text(under).font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1)
+                            }
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(chat.title ?? "Chat"), chat settings")
+                    .accessibilityHint("Opens this chat's permissions and models")
                 }
             }
         }
@@ -88,6 +106,11 @@ struct ChatScreen: View {
         })
         .sheet(item: $activity) { row in
             ActivitySheet(row: row, load: loadDiff).themed()
+        }
+        .sheet(isPresented: $settings) {
+            ChatSettingsView(slot: slot) { dismiss() }
+                .themed()
+                .presentationDetents([.large])
         }
         .sheet(item: $diff) { request in
             DiffSheet(request: request, load: loadDiff).themed()

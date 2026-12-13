@@ -9,10 +9,25 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff
+        case home, empty, pair, offline, chat, diff, settings
 
         /// The chat a fixture opens on, when it opens on one.
-        static var openSlot: String? { requested == .chat || requested == .diff ? "b" : nil }
+        static var openSlot: String? { requested == .chat || requested == .diff || requested == .settings ? "b" : nil }
+
+        /// What the made-up Mac lets a phone choose.
+        static let controls = Controls(
+            accounts: [RemoteAccount(id: "work", name: "Work")], allowAuto: true,
+            presets: [RemotePreset(id: "default", name: "Standard", summary: "One model for everything"), RemotePreset(id: "max", name: "Max", summary: "Opus 5.5 · Fable advisor · Sonnet subagents")],
+            providers: [RemoteProvider(auto: true, id: "claude", name: "Claude", presets: true), RemoteProvider(auto: false, id: "codex", name: "Codex", presets: false)]
+        )
+
+        /// What the made-up chat's provider can do.
+        static let configuration = ConversationConfiguration(
+            capabilities: Capabilities(canLeadTeam: true, modelSwitchable: true, phoneApprovals: true, reportsCostUsd: true, supportsAdvisor: true, supportsAutoMode: true,
+                                       supportsClear: true, supportsCompact: true, supportsEffort: true, supportsImages: true, supportsLanternTools: true, supportsSkills: true),
+            effort: "high", effortLevels: ["low", "medium", "high", "xhigh", "max"], model: "claude-opus-5-5",
+            models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"], provider: "claude"
+        )
 
         /// A file's change for the made-up chat's diff sheet.
         static let sampleDiff = """
@@ -44,7 +59,7 @@
         @MainActor
         func model(appVersion: String) -> AppModel {
             let m = AppModel(transport: Nowhere(), store: Kept(), secrets: Memory(), deviceName: "Preview", appVersion: appVersion)
-            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart"], macName: "Aly's MacBook Pro", protocol: 1)
+            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "conversation", "close", "workflow", "switchbusy", "accounts"], macName: "Aly's MacBook Pro", protocol: 1)
             switch self {
             case .pair:
                 m.pretend(.unpaired)
@@ -59,7 +74,7 @@
             case .home:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
-            case .chat, .diff:
+            case .chat, .diff, .settings:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()
@@ -74,7 +89,8 @@
             let now = Int(Date().timeIntervalSince1970 * 1000)
             let min = 60000
             func chat(_ slot: String, _ title: String, _ project: String, _ status: ChatStatus, ago: Int, color: String? = nil, preview: String? = nil) -> RemoteChat {
-                RemoteChat(activeAt: now - ago, lastSeq: 10, preview: preview, project: project, projectColor: color, slot: slot, status: status, title: title)
+                RemoteChat(activeAt: now - ago, lastSeq: 10, permissions: .auto, preset: "max", preview: preview, project: project, projectColor: color, slot: slot, status: status,
+                           title: title, workflow: .chat)
             }
             let chats = [
                 chat("a", "Phone reconnect after sleep", "lantern", .needsYou, ago: 2 * min, color: "#e0a100", preview: "Run npm test in mobile/?"),
