@@ -32,7 +32,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Lantern reads the pairing code your Mac shows, and takes the photos you choose to send to Claude.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Lantern asks for Face ID to unlock itself, only if you turn the lock on.</string>
+	<string>Lantern asks for Face ID before it runs a command on your Mac, and to unlock itself if you turn the lock on.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Lantern finds your Mac on this Wi-Fi and connects to it.</string>
 	<key>NSMicrophoneUsageDescription</key>

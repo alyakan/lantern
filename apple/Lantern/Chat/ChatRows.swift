@@ -15,6 +15,8 @@ struct ChatActions {
     var retryTurn: (() -> Void)?
     /// Opens a prompt whole, to read all of it before deciding.
     var decide: (String) -> Void = { _ in }
+    /// A command run from the terminal: stop it, answer what it asks, or put what it printed in the box for Claude.
+    var shell = ShellActions()
 }
 
 /// One row of the chat.
@@ -43,7 +45,7 @@ struct TimelineRowView: View {
         case let .turn(item):
             TurnRowView(item: item, retry: actions.retryTurn)
         case let .shell(item):
-            ShellCard(item: item)
+            ShellCard(item: item, actions: actions.shell)
         case let .compact(item):
             CompactRow(item: item)
         case let .day(_, label):
@@ -430,34 +432,6 @@ private struct TurnRowView: View {
             .font(.lantern(.footnote))
             .foregroundStyle(line.bad ? theme.del : theme.faint)
         }
-    }
-}
-
-private struct ShellCard: View {
-    let item: ShellItem
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text("$").foregroundStyle(theme.faint)
-                Text(item.command).foregroundStyle(theme.ink)
-                Spacer(minLength: 4)
-                if item.status == .running { ProgressView().controlSize(.mini) }
-                if let code = item.code, code != 0 { Text("exit \(code)").foregroundStyle(theme.del) }
-            }
-            .font(.lantern(.mono).weight(.semibold))
-            if !item.output.isEmpty {
-                Text(item.output.suffix(4000))
-                    .font(.lantern(.mono))
-                    .foregroundStyle(theme.ink2)
-                    .lineLimit(14)
-                    .textSelection(.enabled)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

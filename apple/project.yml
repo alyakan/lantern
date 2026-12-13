@@ -63,7 +63,7 @@ targets:
         NSPhotoLibraryUsageDescription: Lantern sends the photos you pick to Claude, in the chat you pick them in.
         NSMicrophoneUsageDescription: Lantern listens only while dictation is on, to turn your voice into text for the message box.
         NSSpeechRecognitionUsageDescription: "Lantern turns your voice into text for the message box. Your phone does this itself where it can; for other languages Apple's speech service does."
-        NSFaceIDUsageDescription: Lantern asks for Face ID to unlock itself, only if you turn the lock on.
+        NSFaceIDUsageDescription: Lantern asks for Face ID before it runs a command on your Mac, and to unlock itself if you turn the lock on.
   LanternTests:
     type: bundle.unit-test
     platform: iOS

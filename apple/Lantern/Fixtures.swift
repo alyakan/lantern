@@ -9,12 +9,12 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files
+        case home, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
             if requested == .starting { return startTag("s1") }
-            return [.chat, .diff, .settings, .approval, .changes, .files].contains(requested) ? "b" : nil
+            return [.chat, .diff, .settings, .approval, .changes, .files, .terminal].contains(requested) ? "b" : nil
         }
 
         /// What `-at` names, if anything.
@@ -150,7 +150,7 @@
                                                    text: "In fuelfox, make the weekly chart start on Monday and keep the week's total under it.", at: now)))
                 m.sync.apply(.startQueued(id: "s1", text: "And keep the old week view behind a setting."))
                 if Fixture.at == "failed" { m.sync.apply(.startFailed(id: "s1", problem: "Your Mac didn't answer in time.")) }
-            case .chat, .diff, .settings, .approval, .changes, .files:
+            case .chat, .diff, .settings, .approval, .changes, .files, .terminal:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()
@@ -222,6 +222,16 @@
         }
         var v = ChatView()
         v.loaded = true
+        if Fixture.requested == .terminal {
+            v.items = [
+                you("u1", "Why does the phone drop its link after sleep?", at: now - 20 * min),
+                said("a1", "The socket is closed by iOS while suspended. I'll reconnect on wake; try the tests yourself first."),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 48_000)),
+                .shell(ShellItem(id: "ph-1", command: "npm test -- mobile/src/net", output: "\u{1b}[32m PASS \u{1b}[0m src/net/link.test.ts\n\u{1b}[31m FAIL \u{1b}[0m src/net/wake.test.ts\n  ● reconnects after sleep\n\n    expected 1 dial, got 0\n\nTests: 1 failed, 41 passed, 42 total\n", status: .failed, code: 1, secret: false)),
+                .shell(ShellItem(id: "ph-2", command: "git push origin feat/wake", output: "Enter passphrase for key '/Users/aly/.ssh/id_ed25519': ", status: .running, code: nil, secret: true)),
+            ]
+            return v
+        }
         v.items = [
             you("u1", "Build the chats list for the native app. Grouping goes in Home's settings menu, not on the page.", at: now - 40 * min),
             said("a0", "I'll start with the list logic in `LanternView`, then the SwiftUI screen."),

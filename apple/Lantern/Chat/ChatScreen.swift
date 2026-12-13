@@ -9,7 +9,13 @@ struct ChatScreen: View {
     let slot: String
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
-    @State private var draft = ""
+    #if DEBUG
+        @State private var draft = Fixture.requested == .terminal ? "!git status --short" : ""
+        @State private var running: RunRequest? = Fixture.requested == .terminal && Fixture.at == "run" ? RunRequest(command: "npm test -- mobile/src/net") : nil
+    #else
+        @State private var draft = ""
+        @State private var running: RunRequest?
+    #endif
     @State private var activity: StepsRow?
     @State private var problem: String?
     #if DEBUG
@@ -166,6 +172,9 @@ struct ChatScreen: View {
                     .presentationDragIndicator(.visible)
             }
         }
+        .sheet(item: $running) { request in
+            RunCommandSheet(command: request.command) { run(request) }.themed()
+        }
         .sheet(item: $changes) { request in
             ChangesSheet(slot: slot, focus: request.focus).themed()
         }
@@ -248,6 +257,10 @@ struct ChatScreen: View {
         a.decide = { decide = DecideRequest(slot: slot, requestId: $0) }
         a.files = { diff = DiffRequest(files: $0) }
         a.retry = { id in Task { await model.sync.retry(slot, itemId: id) } }
+        a.shell.stop = { id in Task { do { try await model.sync.shellStop(slot, id: id) } catch { problem = error.localizedDescription } } }
+        a.shell.input = { id, text in Task { do { try await model.sync.shellInput(slot, id: id, text) } catch { problem = error.localizedDescription } } }
+        // Read and sent by the person, never for them: the output is whatever the command printed, secrets included.
+        a.shell.tell = { text in draft = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : draft + "\n\n" + text }
         // Only the last turn's failure can be tried again: it sends that turn's message once more.
         if case let .turn(t) = rows.last, t.isError, !t.stopped,
            case let .user(u, _)? = rows.last(where: { $0.kind == .user }) {
@@ -277,11 +290,50 @@ struct ChatScreen: View {
     }
 
     private func send() {
+        if isTerminal(draft) {
+            Task { await runCommand(commandTyped(commandOf(draft)).trimmingCharacters(in: .whitespaces)) }
+            return
+        }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draft = ""
         withAnimation(.smooth) { position.scrollTo(edge: .bottom) }
         Task { await model.sync.send(slot, text) }
+    }
+
+    /// A command typed in the terminal: refused if it holds a character that can't be seen (it can't be read back to be
+    /// approved), then Face ID, then shown back to be run by a swipe. The box keeps what was typed until it ran.
+    private func runCommand(_ command: String) async {
+        guard !command.isEmpty else { return }
+        if hasHiddenChars(command) {
+            problem = "That command has a character that can't be seen (pasted text sometimes brings one), so it wasn't run. Type it in yourself."
+            return
+        }
+        #if DEBUG
+            if Fixture.requested != nil {
+                running = RunRequest(command: command)
+                return
+            }
+        #endif
+        let check = await checkOwner("Run a command on your Mac")
+        if let why = ownerCheckProblem(check) { problem = why }
+        guard check == .ok else { return }
+        running = RunRequest(command: command)
+    }
+
+    private func run(_ request: RunRequest) {
+        let typed = draft
+        Task {
+            #if DEBUG
+                if Fixture.requested != nil { return }
+            #endif
+            do {
+                _ = try await model.sync.shellRun(slot, request.command)
+                if draft == typed { draft = "" }
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
     }
 
     private func stop() {
@@ -295,6 +347,12 @@ struct ChatScreen: View {
             do { try await model.sync.loadEarlier(slot) } catch { problem = error.localizedDescription }
         }
     }
+}
+
+/// A command waiting for its swipe.
+struct RunRequest: Identifiable {
+    let command: String
+    let id = UUID()
 }
 
 /// The Changes sheet, and a file a link named to open first.
