@@ -23,6 +23,7 @@ struct Composer: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var preparing = false
     @State private var photoProblem: String?
+    @State private var dictation = Dictation()
 
     private var terminal: Bool { isTerminal(text, canRun: canRun) }
     private var attached: [PickedImage] { photos?.wrappedValue ?? [] }
@@ -46,8 +47,8 @@ struct Composer: View {
                 thumbnails
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            if let photoProblem {
-                Text(photoProblem)
+            if let problem = photoProblem ?? dictation.problem {
+                Text(problem)
                     .font(.lantern(.caption))
                     .foregroundStyle(theme.del)
                     .padding(.horizontal, 16)
@@ -61,6 +62,12 @@ struct Composer: View {
         .animation(.snappy(duration: 0.22), value: working)
         .animation(.smooth(duration: 0.25), value: terminal)
         .animation(.smooth(duration: 0.25), value: attached.map(\.id))
+        .animation(.snappy(duration: 0.22), value: dictation.listening)
+        // Typing by hand ends dictation; so does a "!" (a terminal is never dictated).
+        .onChange(of: text) { _, now in
+            if dictation.listening, now != dictation.lastWritten || terminal { dictation.cancel() }
+        }
+        .onDisappear { dictation.cancel() }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .photosPicker(isPresented: $library, selection: $picked, maxSelectionCount: photoRoom(attached: attached.count), selectionBehavior: .ordered, matching: .images)
@@ -156,6 +163,31 @@ struct Composer: View {
         if lost { photoProblem = "A picture couldn't be used. Try another." }
     }
 
+    /// The microphone: says the message instead of typing it. Red while it listens; a tap then stops it.
+    private var mic: some View {
+        Button {
+            if dictation.listening {
+                dictation.stop()
+            } else {
+                photoProblem = nil
+                Task { await dictation.start(from: text) { text = $0 } }
+            }
+        } label: {
+            Image(systemName: dictation.listening ? "waveform" : "mic")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(dictation.listening ? theme.onAccent : theme.ink)
+                .symbolEffect(.variableColor.iterative, isActive: dictation.listening)
+                .frame(width: 34, height: 34)
+                .background(dictation.listening ? theme.del : theme.raised, in: Circle())
+        }
+        .accessibilityLabel(dictation.listening ? "Stop dictation" : "Dictate")
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
+    }
+
+    private var showsMic: Bool {
+        !terminal && (dictation.listening || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
     private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if photos != nil, !terminal {
@@ -164,7 +196,7 @@ struct Composer: View {
                     .padding(.bottom, 5)
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
-            TextField(placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude"), text: $text, axis: .vertical)
+            TextField(dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude"), text: $text, axis: .vertical)
                 .font(terminal ? .lantern(.mono) : .lantern(.body))
                 .textInputAutocapitalization(terminal ? .never : .sentences)
                 .autocorrectionDisabled(terminal)
@@ -173,6 +205,10 @@ struct Composer: View {
                 .padding(.leading, photos != nil && !terminal ? 2 : 16)
                 .padding(.vertical, 11)
                 .submitLabel(.return)
+            if showsMic {
+                mic
+                    .padding(.bottom, 5)
+            }
             Group {
                 if ready || !working || terminal {
                     Button(action: send) {

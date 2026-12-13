@@ -19,6 +19,8 @@
             if requested == .chat, at == "asleep" { return "f" }
             // `-at photos`: a quiet chat with two photos attached in its box.
             if requested == .chat, at == "photos" { return "a" }
+            // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
+            if requested == .chat, at == "quiet" { return "a" }
             return [.chat, .diff, .settings, .approval, .changes, .files, .terminal, .artifacts].contains(requested) ? "b" : nil
         }
 
