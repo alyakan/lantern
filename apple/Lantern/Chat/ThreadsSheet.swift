@@ -50,15 +50,13 @@ struct ThreadsLine: View {
         }
     }
 
-    /// The slim line: a mark, how they stand, and a chevron up.
+    /// The slim line: a dot, how they stand ("needs you" lit), and a chevron up.
     private func line(text: String, needsYou: Bool) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "square.stack")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(needsYou ? theme.accentInk : theme.ink2)
-            Text(text)
-                .font(.lantern(.callout).weight(.semibold))
-                .foregroundStyle(theme.ink)
+            Circle().fill(needsYou ? theme.accent : theme.working).frame(width: 8, height: 8)
+            standing(text)
+                .font(.lantern(.footnote))
+                .foregroundStyle(theme.ink2)
                 .lineLimit(1)
             Spacer(minLength: 6)
             Image(systemName: "chevron.up")
@@ -66,15 +64,25 @@ struct ThreadsLine: View {
                 .foregroundStyle(theme.faint)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .contentShape(Rectangle())
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(theme.line, lineWidth: 0.5))
+        .frame(height: 40)
+        .contentShape(Capsule())
+        .background(theme.surface, in: Capsule())
+        .overlay(Capsule().stroke(theme.line, lineWidth: 0.5))
+    }
+
+    /// "3 threads · 1 needs you · 1 working", with the part that needs you in saffron.
+    private func standing(_ text: String) -> Text {
+        text.components(separatedBy: " · ").enumerated().reduce(Text("")) { all, part in
+            let (n, words) = part
+            let piece = words.contains("need") ? Text(words).foregroundColor(theme.accentInk).fontWeight(.semibold) : Text(words)
+            return n == 0 ? piece : all + Text(" · ") + piece
+        }
     }
 }
 
-/// A chat's threads in a half sheet, grouped as the Mac's list is: Waiting on you, Working, Idle. A tap opens one on top of this
-/// chat.
+/// A chat's threads in a half sheet, as Claude's projects show them: Threads and Suggested, the threads grouped by what they need
+/// (Waiting on you, Ready to merge, Working, Idle), a card each with the one thing to do, and Resolved folded at the foot. A tap
+/// opens one on top of this chat.
 struct ThreadsSheet: View {
     let slot: String
     /// On an iPad, a coordinator's project is a column of its threads beside its chat: no sheet's frame, the project's name for a
@@ -87,116 +95,172 @@ struct ThreadsSheet: View {
     /// The Resolved group is folded away until it is asked for.
     #if DEBUG
         @State private var showResolved = Fixture.at == "coordinator-resolved"
+        @State private var tab: Tab = Fixture.at == "coordinator-suggested" ? .suggested : .threads
     #else
         @State private var showResolved = false
+        @State private var tab: Tab = .threads
     #endif
     @State private var problem: String?
+
+    enum Tab { case threads, suggested }
 
     var body: some View {
         if let column {
             TimelineView(.periodic(from: .now, by: 30)) { context in
-                list(now: Int(context.date.timeIntervalSince1970 * 1000))
+                content(now: Int(context.date.timeIntervalSince1970 * 1000))
             }
             .background(theme.ground)
             .navigationTitle(column)
             .toolbarTitleDisplayMode(.large)
         } else {
-            sheet
-        }
-    }
-
-    private var sheet: some View {
-        NavigationStack {
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                list(now: Int(context.date.timeIntervalSince1970 * 1000))
-            }
-            .navigationTitle("Threads")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+            VStack(spacing: 14) {
+                HStack(spacing: 10) {
+                    Text("Threads")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 6)
+                    Button("Close") { dismiss() }
+                        .font(.lantern(.callout).weight(.medium))
+                        .foregroundStyle(theme.ink)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(theme.raised, in: Capsule())
+                        .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 18)
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    content(now: Int(context.date.timeIntervalSince1970 * 1000))
                 }
             }
-            .tint(theme.ink)
+            .background(theme.surface)
+            .presentationDragIndicator(.visible)
         }
     }
 
     @ViewBuilder
-    private func list(now: Int) -> some View {
+    private func content(now: Int) -> some View {
         let s = model.sync.state
-        let threads = threadsOf(s.chats, lead: slot, now: now, workingSince: s.workingSince)
+        let threads = threadsOf(s.chats, lead: slot, now: now, workingSince: s.workingSince, waiting: s.waiting)
         let others = otherChatsOf(s.chats, coordinator: slot, now: now, workingSince: s.workingSince)
-        if threads != nil || !others.isEmpty {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let threads {
-                        ForEach(threads.groups) { group($0) }
-                        if !threads.resolved.isEmpty { resolvedFold(threads.resolved) }
-                    }
-                    if !others.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Eyebrow("Other chats · \(others.count)")
-                            card(others, threads: false)
+        let suggested = suggestionsOf(s.chats, lead: slot)
+        VStack(spacing: 14) {
+            if !suggested.isEmpty { tabs(suggested: suggested.count).padding(.horizontal, 16) }
+            if tab == .suggested, !suggested.isEmpty {
+                ScrollView {
+                    SuggestedCard(slot: slot, inSheet: true)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 24)
+                }
+            } else if threads != nil || !others.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let threads {
+                            ForEach(threads.groups) { group($0) }
+                            if !threads.resolved.isEmpty { resolvedFold(threads.resolved) }
+                        }
+                        if !others.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                groupTitle("Other chats", dot: theme.faint.opacity(0.6))
+                                ForEach(others) { card($0, resolvable: false) }
+                            }
+                        }
+                        if let problem {
+                            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                                .font(.lantern(.footnote))
+                                .foregroundStyle(theme.del)
                         }
                     }
-                    if let problem {
-                        Label(problem, systemImage: "exclamationmark.triangle.fill")
-                            .font(.lantern(.footnote))
-                            .foregroundStyle(theme.del)
-                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 24)
+                .animation(.smooth(duration: 0.3), value: threads)
+                .animation(.smooth(duration: 0.3), value: others)
+                .animation(.smooth(duration: 0.3), value: showResolved)
+            } else {
+                ContentUnavailableView("No threads yet", systemImage: "square.stack",
+                                       description: Text("Ask for work in the chat. The coordinator hands each area of it to a thread of its own."))
             }
-            .animation(.smooth(duration: 0.3), value: threads)
-            .animation(.smooth(duration: 0.3), value: others)
-            .animation(.smooth(duration: 0.3), value: showResolved)
-        } else {
-            ContentUnavailableView("No threads", systemImage: "square.stack",
-                                   description: Text("Threads this chat starts show here."))
+        }
+    }
+
+    /// Threads | Suggested, as a saffron segmented control.
+    private func tabs(suggested: Int) -> some View {
+        HStack(spacing: 2) {
+            segment("Threads", count: nil, on: tab == .threads) { tab = .threads }
+            segment("Suggested", count: suggested, on: tab == .suggested) { tab = .suggested }
+        }
+        .padding(2)
+        .background(theme.raised.opacity(0.7), in: Capsule())
+        .accessibilityElement(children: .contain)
+    }
+
+    private func segment(_ title: String, count: Int?, on: Bool, pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            HStack(spacing: 5) {
+                Text(title).fontWeight(on ? .semibold : .regular)
+                if let count { Text("\(count)").monospacedDigit().foregroundStyle(theme.accentInk) }
+            }
+            .font(.lantern(.footnote))
+            .foregroundStyle(on ? theme.ink : theme.ink2)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(on ? theme.accentSoft : .clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(on ? theme.accent : .clear, lineWidth: 1.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
+    }
+
+    private func groupTitle(_ title: String, dot: Color) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(dot).frame(width: 8, height: 8)
+            Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.ink2)
+        }
+        .padding(.horizontal, 4)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func dotColor(_ title: String) -> Color {
+        switch title {
+        case "Waiting on you": theme.accent
+        case "Working": theme.working
+        case "Ready to merge": theme.done
+        default: theme.faint.opacity(0.6)
         }
     }
 
     private func group(_ g: ThreadGroup) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Eyebrow("\(g.title) · \(g.rows.count)")
-            card(g.rows)
+        VStack(alignment: .leading, spacing: 6) {
+            groupTitle(g.title, dot: dotColor(g.title))
+            ForEach(g.rows) { card($0, resolvable: true) }
         }
-    }
-
-    private func card(_ rows: [ThreadEntry], threads: Bool = true) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.element.id) { n, e in
-                if n > 0 { Rectangle().fill(theme.line).frame(height: 0.5).padding(.leading, 34) }
-                row(e, resolvable: threads)
-            }
-        }
-        .sheetCard()
     }
 
     /// The threads marked done: one line saying how many, which opens them.
     private func resolvedFold(_ rows: [ThreadEntry]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Button { showResolved.toggle() } label: {
                 HStack(spacing: 8) {
                     Text("Resolved · \(rows.count)")
-                        .font(.lantern(.callout).weight(.semibold))
+                        .font(.lantern(.footnote))
                         .foregroundStyle(theme.ink2)
                     Spacer(minLength: 6)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(theme.faint)
                         .rotationEffect(.degrees(showResolved ? 90 : 0))
                 }
                 .padding(.horizontal, 14)
-                .frame(minHeight: 44)
+                .frame(height: 40)
                 .contentShape(Rectangle())
-                .sheetCard()
+                .background(theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityHint(showResolved ? "Folds the resolved threads away" : "Shows the resolved threads")
-            if showResolved { card(rows) }
+            if showResolved { ForEach(rows) { card($0, resolvable: true) } }
         }
     }
 
@@ -222,37 +286,62 @@ struct ThreadsSheet: View {
         return model.sync.hasCoordinator
     }
 
+    /// What a card says under the thread's name: what it asks, what it is doing and for how long, or what it last said.
+    private func sub(_ e: ThreadEntry) -> String? {
+        if e.resolved { return e.line }
+        if e.status == .needsYou { return e.asks.map { "Asks: \($0)" } ?? e.line ?? "Waiting on you" }
+        if e.status == .working { return [e.line ?? "Working", e.when].compactMap(\.self).joined(separator: " · ") }
+        return e.line ?? e.label
+    }
+
+    /// One thread: its name and what it needs, and its one button (Answer when it waits on you). The card opens it.
     /// `resolvable`: a thread of this chat (a chat beside it can't be marked resolved).
-    private func row(_ e: ThreadEntry, resolvable: Bool) -> some View {
-        Button { pick(e.slot) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                dot(e)
+    private func card(_ e: ThreadEntry, resolvable: Bool) -> some View {
+        let waits = e.status == .needsYou && !e.resolved
+        let ready = e.readyToMerge && !e.resolved && !waits
+        return Button { pick(e.slot) } label: {
+            HStack(spacing: 10) {
+                if e.resolved {
+                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.faint)
+                }
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(e.title)
-                            .font(.lantern(.body).weight(.semibold))
-                            .foregroundStyle(theme.ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(e.readyToMerge && !e.resolved ? "Ready to merge" : e.when.map { "\(e.label) · \($0)" } ?? e.label)
-                            .font(.lantern(.caption).monospacedDigit())
-                            .foregroundStyle(e.readyToMerge && !e.resolved ? theme.done : e.status == .needsYou && !e.resolved ? theme.accentInk : theme.faint)
-                    }
-                    if let line = e.line {
+                    Text(e.title)
+                        .font(.lantern(.body).weight(.semibold))
+                        .foregroundStyle(e.resolved ? theme.ink2 : theme.ink)
+                        .lineLimit(1)
+                    if let line = sub(e) {
                         Text(line)
-                            .font(.lantern(.callout))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(theme.ink2)
-                            .lineLimit(2)
+                            .lineLimit(1)
                     }
                 }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(theme.faint)
+                Spacer(minLength: 6)
+                if waits {
+                    Text("Answer")
+                        .font(.lantern(.footnote).weight(.semibold))
+                        .foregroundStyle(theme.onAccent)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(theme.accent, in: Capsule())
+                } else if ready {
+                    // The merge itself is approved on the Mac.
+                    Text("Merge on the Mac")
+                        .font(.lantern(.caption).weight(.medium))
+                        .foregroundStyle(theme.done)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.faint)
+                }
             }
-            .padding(.horizontal, 14)
+            .padding(.leading, 14)
+            .padding(.trailing, 12)
             .padding(.vertical, 11)
-            .frame(minHeight: 52)
+            .frame(minHeight: 56)
             .contentShape(Rectangle())
+            .background(theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(waits ? theme.accent.opacity(0.55) : .clear, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -265,30 +354,7 @@ struct ThreadsSheet: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens this thread")
+        .accessibilityHint(waits ? "Opens this thread to answer it" : "Opens this thread")
         .accessibilityAction(named: e.resolved ? "Reopen" : "Resolve") { if mayResolve, resolvable { resolve(e, !e.resolved) } }
-    }
-
-    @ViewBuilder
-    private func dot(_ e: ThreadEntry) -> some View {
-        if e.resolved {
-            Image(systemName: "checkmark")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(theme.faint)
-                .frame(width: 9, height: 9)
-        } else if e.readyToMerge, e.status != .working {
-            Circle().fill(theme.done).frame(width: 8, height: 8)
-        } else {
-            dot(e.status)
-        }
-    }
-
-    @ViewBuilder
-    private func dot(_ status: ChatStatus) -> some View {
-        switch status {
-        case .needsYou: Circle().fill(theme.accent).frame(width: 8, height: 8)
-        case .working: WorkingDot(color: theme.working)
-        default: Circle().fill(theme.faint.opacity(0.6)).frame(width: 8, height: 8)
-        }
     }
 }

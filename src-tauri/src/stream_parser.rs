@@ -530,6 +530,8 @@ pub fn summarize(name: &str, input: &Value) -> String {
         "mcp__lantern__checklist_set" => todos_of(input).map(|items| format!("{}/{} done", items.iter().filter(|t| t.status == "completed").count(), items.len())),
         // The worktree it put the chat in (empty: it left it), which a reopened chat goes back to (see worktree.ts worktreeOf).
         "mcp__lantern__enter_worktree" => s("path"),
+        // The thread's name: the phone draws a Started card with it (the window reads the tool's answer).
+        "mcp__lantern__start_thread" => s("name"),
         // A workflow's name, from its script's meta (or the saved one it runs).
         "Workflow" => s("name").or_else(|| {
             let script = s("script")?;
@@ -1156,6 +1158,7 @@ mod tests {
         assert_eq!(summarize("mcp__lantern__steps_guide", &serde_json::json!({"flavour": "Review"})), "Review");
         assert_eq!(summarize("mcp__lantern__enter_worktree", &serde_json::json!({"path": "/wt/review-units"})), "/wt/review-units");
         assert_eq!(summarize("mcp__lantern__enter_worktree", &serde_json::json!({"path": null})), "");
+        assert_eq!(summarize("mcp__lantern__start_thread", &serde_json::json!({"name": "Login form", "brief": "Build it"})), "Login form");
     }
 
     #[test]

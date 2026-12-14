@@ -280,10 +280,14 @@ struct ChatScreen: View {
         }
         ToolbarItem(placement: .principal) {
             // The title opens the chat's settings; under it, the project, and what it runs on when that isn't the default.
-            let under = [chat.project, settingsLine(chat: chat, controls: nil, switching: nil)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            // A coordinator says how many threads it has open, as Claude's projects do: "lantern · 3 threads".
+            let open = chat.coordinator == true ? model.sync.state.chats.filter { $0.lead == slot && $0.slot != slot && $0.resolved != true }.count : 0
+            let threads = open > 0 ? "\(open) \(open == 1 ? "thread" : "threads")" : nil
+            let under = [chat.project, threads, settingsLine(chat: chat, controls: nil, switching: nil)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             Button { settings = true } label: {
                 VStack(spacing: 0) {
                     HStack(spacing: 4) {
+                        if chat.coordinator == true { HubMark(size: 14).padding(.trailing, 2) }
                         Text(chat.title ?? "Chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.faint)
                     }
@@ -350,6 +354,10 @@ struct ChatScreen: View {
             }
         }
         a.activity = { activity = $0 }
+        // A Started or report card opens its thread, found by its name among this chat's threads.
+        a.thread = { name in
+            if let t = model.sync.state.chats.first(where: { $0.lead == slot && $0.slot != slot && $0.title == name }) { openThread(t.slot) }
+        }
         a.deck = { deck = DeckRequest(id: $0.id) }
         a.decide = { decide = DecideRequest(slot: slot, requestId: $0) }
         a.files = { diff = DiffRequest(files: $0) }

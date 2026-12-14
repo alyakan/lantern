@@ -23,6 +23,8 @@ public struct ThreadEntry: Equatable, Identifiable, Sendable {
     public let resolved: Bool
     /// A merge proposal for it waits for the user (approved on the Mac).
     public let readyToMerge: Bool
+    /// Waiting on you: what it asks ("Remember the email?"), or the tool it wants to use; nil otherwise.
+    public var asks: String? = nil
 }
 
 public struct ThreadGroup: Equatable, Identifiable, Sendable {
@@ -44,7 +46,14 @@ public struct ChatThreads: Equatable, Sendable {
     public let ready: Int
 }
 
-private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int]) -> ThreadEntry {
+/// What a thread waiting on you asks: its question's words, or what it wants to do. Nil when nothing of it waits.
+func asksOf(_ slot: String, waiting: [Waiting]) -> String? {
+    guard let w = waiting.filter({ $0.slot == slot }).min(by: { $0.at < $1.at }) else { return nil }
+    // "Remember the email?", "Run the login form's tests", "Change Store.swift?"
+    return promptView(w.toolName, w.input).title
+}
+
+private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int], waiting: [Waiting] = []) -> ThreadEntry {
     let label = switch c.status {
     case .needsYou: "Needs you"
     case .working: "Working"
@@ -54,17 +63,18 @@ private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int])
     }
     let spent = c.status == .working ? ago(workingSince[c.slot] ?? c.activeAt, now: now) : "now"
     return ThreadEntry(slot: c.slot, title: clean(c.title) ?? "A thread", status: c.status, label: label,
-                       line: clean(c.preview), when: spent == "now" ? nil : spent, resolved: c.resolved == true, readyToMerge: c.readyToMerge == true)
+                       line: clean(c.preview), when: spent == "now" ? nil : spent, resolved: c.resolved == true, readyToMerge: c.readyToMerge == true,
+                       asks: c.status == .needsYou ? asksOf(c.slot, waiting: waiting) : nil)
 }
 
 /// The threads of chat `lead`, grouped; nil when it has none (or is a thread itself, which has none). A thread the user marked
 /// resolved leaves the groups (and the line's count) for `resolved`. A thread whose merge proposal is open is Ready to merge,
 /// whether or not the Mac also marks it as needing you, unless it is still working.
-public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSince: [String: Int] = [:]) -> ChatThreads? {
+public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSince: [String: Int] = [:], waiting: [Waiting] = []) -> ChatThreads? {
     guard let owner = chats.first(where: { $0.slot == lead }), owner.lead == nil else { return nil }
     let mine = chats.filter { $0.lead == lead && $0.slot != lead }
     guard !mine.isEmpty else { return nil }
-    func entry(_ c: RemoteChat) -> ThreadEntry { threadEntry(c, now: now, workingSince: workingSince) }
+    func entry(_ c: RemoteChat) -> ThreadEntry { threadEntry(c, now: now, workingSince: workingSince, waiting: waiting) }
     // As the Mac groups them: needing you beats everything (a resolved thread that needs you isn't folded away), then a merge
     // to approve, then working, then idle.
     let waitingChats = mine.filter { $0.status == .needsYou }

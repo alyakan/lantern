@@ -519,7 +519,7 @@ public struct HookRow: Equatable, Sendable {
 }
 
 public enum RowKind: String, Sendable {
-    case user, assistant, page, deck, summary, steps, prompt, desktop, turn, shell, compact, day, hook
+    case user, assistant, page, deck, summary, steps, prompt, desktop, turn, shell, compact, day, hook, report, started, note
 }
 
 /// One row of a chat as the phone draws it.
@@ -542,6 +542,12 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
     case day(key: String, label: String)
     /// What the user's post-hook made Claude say and do, folded.
     case hook(HookRow)
+    /// A thread finished its turn: its report, as a card.
+    case report(ReportRow)
+    /// A thread this chat started, as a card that opens it.
+    case started(StartedRow)
+    /// Something else Lantern told the chat about its threads, as a quiet line.
+    case note(key: String, text: String)
 
     public var id: String {
         switch self {
@@ -558,6 +564,9 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
         case let .compact(c): "c-\(c.id)"
         case let .day(key, _): key
         case let .hook(h): h.key
+        case let .report(r): r.key
+        case let .started(s): s.key
+        case let .note(key, _): key
         }
     }
 
@@ -576,6 +585,9 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
         case .compact: .compact
         case .day: .day
         case .hook: .hook
+        case .report: .report
+        case .started: .started
+        case .note: .note
         }
     }
 }
@@ -612,6 +624,12 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
 
     for (i, item) in items.enumerated() {
         hookAt(i)
+        // A thread it started is a card of its own, once the start has worked.
+        if case let .step(s) = item, s.name == startThreadTool, s.done, !s.isError, !s.summary.isEmpty {
+            endRun()
+            rows.append(.started(StartedRow(key: "st-\(s.id)", name: s.summary)))
+            continue
+        }
         if case let .step(s) = item {
             entries.append(.step(stepEntry(s)))
             run.append(s)
@@ -638,7 +656,22 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
                 lastDay = day
                 lastAt = at
             }
-            rows.append(.user(u, showTime: showTime))
+            // Lantern's notes about threads: a report card for each one that finished, a line for the rest, then what the user wrote.
+            if let split = threadNotes(u.text) {
+                for (n, note) in split.notes.enumerated() {
+                    switch note {
+                    case let .report(name, message, error): rows.append(.report(ReportRow(key: "r-\(u.id)-\(n)", name: name, message: message, error: error, at: u.at)))
+                    case let .line(text): rows.append(.note(key: "nt-\(u.id)-\(n)", text: text))
+                    }
+                }
+                if let rest = split.rest {
+                    var mine = u
+                    mine.text = rest
+                    rows.append(.user(mine, showTime: showTime))
+                }
+            } else {
+                rows.append(.user(u, showTime: showTime))
+            }
             turnStart = rows.count
         case let .assistant(a):
             // A deck shows as it streams: its cards arrive one by one.

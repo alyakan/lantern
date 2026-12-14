@@ -6,6 +6,8 @@ import SwiftUI
 /// starts until the user says so. Nothing is drawn when none waits (or on a Mac that can't start them).
 struct SuggestedCard: View {
     let slot: String
+    /// In the Threads sheet's Suggested tab: every suggestion, with no frame of its own around the list.
+    var inSheet = false
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     /// The suggestion being started or dismissed: its buttons wait for the Mac.
@@ -17,7 +19,30 @@ struct SuggestedCard: View {
 
     var body: some View {
         let all = suggestionsOf(model.sync.state.chats, lead: slot)
-        if !all.isEmpty, allowed {
+        if !all.isEmpty, allowed, inSheet {
+            // In the sheet: a quiet lede, then a card for each, as the threads are.
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Start the ones you want; nothing runs until you do.")
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.ink2)
+                    .padding(.horizontal, 4)
+                ForEach(all) { s in
+                    row(s)
+                        .padding(.leading, 14)
+                        .padding(.trailing, 8)
+                        .padding(.vertical, 4)
+                        .background(theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                if let problem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.lantern(.footnote))
+                        .foregroundStyle(theme.del)
+                }
+            }
+            .animation(.smooth(duration: 0.3), value: all.map(\.id))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Suggested threads")
+        } else if !all.isEmpty, allowed {
             let list = Array(all.prefix(Self.shown))
             VStack(alignment: .leading, spacing: 10) {
                 Text("Suggested · start when you want")
@@ -84,10 +109,10 @@ struct SuggestedCard: View {
             Button { act(s.id) { try await model.sync.startSuggested(slot, s.id) } } label: {
                 Text("Start")
                     .font(.lantern(.footnote).weight(.bold))
-                    .foregroundStyle(theme.ink)
+                    .foregroundStyle(inSheet ? theme.onAccent : theme.ink)
                     .padding(.horizontal, 14)
                     .frame(minHeight: 34)
-                    .background(theme.raised, in: Capsule())
+                    .background(inSheet ? theme.accent : theme.raised, in: Capsule())
                     .frame(minHeight: 44)
             }
             .buttonStyle(.plain)

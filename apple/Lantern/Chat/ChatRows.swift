@@ -9,6 +9,8 @@ struct ChatActions {
     var send: (String) -> Void = { _ in }
     var answer: (_ requestId: String, _ allow: Bool, _ answers: [(String, String)]?) async -> Bool = { _, _, _ in false }
     var activity: (StepsRow) -> Void = { _ in }
+    /// Opens one of this chat's threads, by its name (nil: the chat has none by that name).
+    var thread: ((String) -> Void)?
     /// Opens the changes of these files.
     var files: ([String]) -> Void = { _ in }
     var retry: (String) -> Void = { _ in }
@@ -26,6 +28,7 @@ struct TimelineRowView: View {
     let row: TimelineRow
     let actions: ChatActions
     let now: Int
+    @Environment(\.theme) private var theme
 
     var body: some View {
         switch row {
@@ -56,6 +59,15 @@ struct TimelineRowView: View {
             DayRow(label: label)
         case let .hook(hook):
             HookLine(row: hook)
+        case let .report(report):
+            ReportCard(row: report, now: now, open: actions.thread.map { open in { open(report.name) } })
+        case let .started(started):
+            StartedCard(row: started, open: actions.thread.map { open in { open(started.name) } })
+        case let .note(_, text):
+            Text(text)
+                .font(.lantern(.footnote))
+                .foregroundStyle(theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -523,5 +535,80 @@ private struct HookLine: View {
         }
         .font(.lantern(.footnote))
         .padding(.vertical, 4)
+    }
+}
+
+/// A thread the chat started: its name, a line saying so, and a tap to open it (the design's Started card).
+struct StartedCard: View {
+    let row: StartedRow
+    let open: (() -> Void)?
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button { open?() } label: {
+            HStack(spacing: 10) {
+                Circle().fill(theme.working).frame(width: 9, height: 9)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.name).font(.lantern(.callout).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
+                    Text("Thread started").font(.lantern(.caption)).foregroundStyle(theme.ink2)
+                }
+                Spacer(minLength: 6)
+                if open != nil {
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.faint)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(theme.line, lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .disabled(open == nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Started thread \(row.name)")
+        .accessibilityHint(open == nil ? "" : "Opens this thread")
+    }
+}
+
+/// A thread finished its turn: who, when, its report, and Open thread (the Mac's report card).
+struct ReportCard: View {
+    let row: ReportRow
+    let now: Int
+    let open: (() -> Void)?
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(row.error ? "THREAD HIT AN ERROR" : "THREAD FINISHED")
+                    .font(.lantern(.caption).weight(.semibold))
+                    .kerning(0.6)
+                    .foregroundStyle(row.error ? theme.del : theme.done)
+                if let at = row.at {
+                    Text(Date(timeIntervalSince1970: Double(at) / 1000), format: .dateTime.hour().minute())
+                        .font(.lantern(.caption))
+                        .foregroundStyle(theme.faint)
+                }
+            }
+            Text(row.name).font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink)
+            if !row.message.isEmpty {
+                Text(row.message).font(.lantern(.callout)).foregroundStyle(theme.ink2).lineLimit(6)
+            }
+            if let open {
+                Button("Open thread", action: open)
+                    .font(.lantern(.callout).weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .padding(.horizontal, 14)
+                    .frame(height: 32)
+                    .background(theme.raised, in: Capsule())
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(theme.line, lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
     }
 }

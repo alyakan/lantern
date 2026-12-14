@@ -14,6 +14,16 @@ private func chat(_ slot: String, title: String? = "A chat", status: ChatStatus 
 struct ThreadsTests {
     let now = 100 * 60000
 
+    @Test func aThreadWaitingOnYouSaysWhatItAsks() {
+        let list = [chat("main"), chat("w1", title: "Login", status: .needsYou, lead: "main"), chat("w2", title: "Sync", status: .needsYou, lead: "main"), chat("w3", status: .working, lead: "main")]
+        let waiting = [
+            Waiting(at: 1, input: .object(["questions": .array([.object(["question": .string("Remember the email?"), "options": .array([])])])]), requestId: "q", slot: "w1", toolName: "AskUserQuestion"),
+            Waiting(at: 2, input: .object(["command": .string("npm test"), "description": .string("Run the tests")]), requestId: "b", slot: "w2", toolName: "Bash"),
+        ]
+        let rows = threadsOf(list, lead: "main", now: now, waiting: waiting)!.groups.flatMap(\.rows)
+        #expect(rows.map(\.asks) == ["Remember the email?", "Run the tests", nil])
+    }
+
     @Test func hasNoneForAChatWithoutThreadsNorForAThreadItself() {
         let list = [chat("main"), chat("w1", lead: "main"), chat("plain")]
         #expect(threadsOf(list, lead: "plain", now: now) == nil)
