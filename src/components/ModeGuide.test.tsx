@@ -32,8 +32,8 @@ describe("ModeGuide", () => {
   it("lists Permissions, Workflows, four flavours and Explain as you go, marks what the chat is on, and says what to ask for it", () => {
     render(<ModeGuide open="explain" permissions="ask" workflow="chat" flavour={null} onClose={() => {}} />);
     const nav = screen.getByRole("navigation", { name: "Modes" });
-    expect([...nav.querySelectorAll(".mode-guide-group-title")].map((t) => t.textContent)).toEqual(["Permissions", "Workflow", "Step by step's flavours"]);
-    expect([...nav.querySelectorAll(".mode-guide-tab")].map((t) => t.textContent)).toEqual(["AskNow", "Auto", "ChatNow", "Step by step", "Build", "Review", "Debug", "Design", "Explain as you go"]);
+    expect([...nav.querySelectorAll(".mode-guide-group-title")].map((t) => t.textContent)).toEqual(["Permissions", "Workflow", "Cards' flavours"]);
+    expect([...nav.querySelectorAll(".mode-guide-tab")].map((t) => t.textContent)).toEqual(["AskNow", "Auto", "ChatNow", "Cards", "Build", "Review", "Debug", "Design", "Explain as you go"]);
     expect(screen.getByText(/Try: .*interview/)).toBeInTheDocument();
     // No switch offered while the chat can't change.
     expect(screen.queryByRole("button", { name: /^(Use|Start) / })).toBeNull();
@@ -43,7 +43,7 @@ describe("ModeGuide", () => {
     const onUse = vi.fn();
     render(<ModeGuide open="explain" permissions="ask" workflow="steps" flavour="debug" onUse={onUse} onClose={() => {}} />);
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Explain as you go");
-    expect(document.querySelector(".mode-guide-eyebrow")).toHaveTextContent("Step by step");
+    expect(document.querySelector(".mode-guide-eyebrow")).toHaveTextContent("Cards");
     fireEvent.click(screen.getByRole("button", { name: "Turn it on" }));
     expect(onUse).toHaveBeenLastCalledWith("explain");
     fireEvent.click(screen.getByRole("button", { name: /^Design/ }));
@@ -74,7 +74,7 @@ describe("ModeGuide", () => {
     fireEvent.click(screen.getByRole("button", { name: /Permissions: Auto/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: /How the modes work/ }));
     // The Workflow chip names Step by step's flavour too.
-    fireEvent.click(screen.getByRole("button", { name: /Step by step · Review/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Cards · Review/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: /How the modes work/ }));
     fireEvent.click(screen.getByRole("button", { name: "How they work" }));
     expect(open.mock.calls).toEqual([["auto"], ["review"], ["steps"]]);

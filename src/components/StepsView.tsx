@@ -23,7 +23,9 @@ import { unreadReply } from "../lib/pageNote";
 import { ReviewFileHeader, ReviewFileView, ReviewGroupHeader, ReviewSummaryTable, type ReviewedFinding, type SummaryNotes } from "./ReviewPages";
 import { ArchitecturePartView } from "./ArchitecturePages";
 import { parseArchitecturePart, type ArchitecturePart } from "../lib/architecture";
-import { PHASES, phasesOf } from "../lib/phases";
+import { phasesFor, phasesOf } from "../lib/phases";
+import { DeckView, type CardAsk } from "./DeckView";
+import { allMarked, askedAbout, askText, changesOf, deckAnswers, isDeckAnswers, isFinding, marksFromAnswers, parseDeck, recallMarks, rememberMarks, type BuildPace, type Deck, type DeckCard, type Mark, type Marks } from "../lib/deck";
 import { DoneHandoff, type Handoff } from "./DoneHandoff";
 
 /** What "Update the step with this" sends. */
@@ -46,6 +48,39 @@ function frameOf(page: StepPage): ReviewFrame | null {
   const main = page.turns[page.main];
   const msg = main.items.find((it) => it.id === main.messageId);
   return msg?.type === "assistant" ? parseReviewFrame(msg.text) : null;
+}
+
+/** A Cards deck page's deck, from the message its shown turn wrote (the heading line put back in front). */
+export function deckOf(page: StepPage): Deck | null {
+  if (page.heading?.kind !== "deck") return null;
+  const main = page.turns[page.main];
+  const msg = main.items.find((it) => it.id === main.messageId);
+  return msg?.type === "assistant" ? parseDeck(`# ${page.heading.deck} deck — ${page.heading.title}\n${msg.text}`) : null;
+}
+
+/** The answers that sent a deck back: a later turn on its page (asking for changes), or the next page's opening prompt. */
+function deckSent(pages: StepPage[], i: number): string | null {
+  const p = pages[i];
+  const after = p.turns.slice(p.main + 1).find((t) => isDeckAnswers(t.prompt.text));
+  if (after) return after.prompt.text;
+  const next = pages[i + 1]?.turns[0].prompt.text;
+  return next && isDeckAnswers(next) ? next : null;
+}
+
+/** A rewritten deck keeps the marks of the cards that didn't change; the changed ones are to mark again. */
+function carriedMarks(page: StepPage, deck: Deck): Marks {
+  const prompt = page.turns[page.main].prompt.text;
+  if (page.main === 0 || !isDeckAnswers(prompt)) return {};
+  return Object.fromEntries(Object.entries(marksFromAnswers(prompt)).filter(([key, m]) => m.kind !== "change" && deck.cards.some((c) => c.key === key && !c.changed)));
+}
+
+/** Where you are in a deck: the card on the stage, its back, the change you are writing, how to build, your note. */
+interface DeckUi {
+  at: number;
+  flipped: string | null;
+  editing: string | null;
+  pace: BuildPace;
+  note: string;
 }
 
 /** An Architecture part page's parts, if its message has the sections. */
@@ -104,6 +139,38 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
   const at = Math.min(index, last);
   const running = state.status === "running";
   const waiting = state.items.some((it) => it.type === "permission" && it.decision === null);
+  const slot = useSlot();
+
+  // Cards: each deck's marks not sent yet, kept outside the view like review verdicts (switching chats draws it again);
+  // a sent deck's are read back from the answers that sent it. A deck is keyed by its page and version, so a rewritten
+  // deck starts again from the marks its unchanged cards had.
+  const decks = pages.map(deckOf);
+  const deckKeyOf = (i: number) => `${pages[i].key}:${pages[i].main}`;
+  const sentOf = pages.map((_, i) => (decks[i] ? deckSent(pages, i) : null));
+  const [draftMarks, setDraftMarks] = useState<Record<string, Marks>>(() => recallMarks(slot));
+  useEffect(() => {
+    rememberMarks(slot, draftMarks);
+  }, [slot, draftMarks]);
+  const marksAt = (i: number): Marks => {
+    const d = decks[i];
+    if (!d) return {};
+    const sent = sentOf[i];
+    return sent ? marksFromAnswers(sent) : (draftMarks[deckKeyOf(i)] ?? carriedMarks(pages[i], d));
+  };
+  const [deckUis, setDeckUis] = useState<Record<string, DeckUi>>({});
+  const freshUi = (i: number): DeckUi => ({ at: Math.max(0, decks[i]?.cards.findIndex((c) => c.changed) ?? 0), flipped: null, editing: null, pace: "through", note: "" });
+  const uiAt = (i: number): DeckUi => deckUis[deckKeyOf(i)] ?? freshUi(i);
+  const setUi = (i: number, change: Partial<DeckUi>) => setDeckUis((all) => ({ ...all, [deckKeyOf(i)]: { ...(all[deckKeyOf(i)] ?? freshUi(i)), ...change } }));
+  // Marks can be given on the newest deck, unsent, while Claude isn't working.
+  const deckOpen = (i: number) => i === last && !running && !waiting && sentOf[i] === null;
+  const markCard = (i: number, key: string, mark: Mark | null) =>
+    setDraftMarks((all) => {
+      const k = deckKeyOf(i);
+      const marks = { ...(all[k] ?? marksAt(i)) };
+      if (mark) marks[key] = mark;
+      else delete marks[key];
+      return { ...all, [k]: marks };
+    });
 
   // A new page comes into view if you were on the newest one.
   const seen = useRef(pages.length);
@@ -144,7 +211,10 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
     if (restingPage) onShown?.(restingPage.key);
   }, [restingPage?.key]);
   const restingHeading = restingPage?.heading;
-  const restingFiles = restingHeading?.kind === "file" ? (restingHeading.files ?? [splitFileTitle(restingHeading.title).path]) : [];
+  // A Findings deck shows the files of the card on its stage.
+  const restingDeckAt = Math.min(settled, last);
+  const restingCard = decks[restingDeckAt]?.cards[uiAt(restingDeckAt).at];
+  const restingFiles = restingHeading?.kind === "file" ? (restingHeading.files ?? [splitFileTitle(restingHeading.title).path]) : flavour === "review" && restingCard ? [...new Set(restingCard.files.map((f) => f.replace(/:\d+(?:-\d+)?$/, "")))] : [];
   const restingFilesKey = restingFiles.join("\n");
   // Files are reported as pages come to rest, and none only after some were (to show every file again on the Summary):
   // a view that starts on a page with no file says nothing, so it can't clear the file a merge card's Review diff chose.
@@ -187,7 +257,6 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
   }, [at, pages.length]);
   // Moving to a page (Next, Previous, arrows, a new step coming in) starts at its top. Not when the view is drawn
   // (switching back to this chat): then each page is where you left it.
-  const slot = useSlot();
   // On the page on screen: scrolled into it and away from its end (a long step, a long discussion).
   const [pageAway, setPageAway] = useState(false);
   useEffect(() => setPageAway(false), [at]);
@@ -209,21 +278,28 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
       if (top !== undefined) el.scrollTop = top;
     });
   }, []);
+  // A deck that has just been dealt takes the keys (Y, C, Space…): an empty message box still focused from sending gives
+  // them up. One with words in it keeps them.
+  const dealt = !running && !!decks[last] && sentOf[last] === null;
+  useEffect(() => {
+    const el = document.activeElement;
+    if (dealt && el instanceof HTMLTextAreaElement && !el.value.trim() && !el.closest(".deck")) el.blur();
+  }, [dealt, last]);
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTyping(document.activeElement) || document.activeElement?.closest(".monaco-editor")) return;
       // A dialog or menu that's open takes the arrows for itself.
       if (document.querySelector("dialog[open], .menu, [role='dialog'], [role='menu']")) return;
-      if (e.key === "ArrowLeft") go(at - 1);
-      if (e.key === "ArrowRight") go(at + 1);
+      keys.current(e);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [at, last]);
+  }, []);
 
   const heading = page?.heading;
   // The flavour's stages, and the one each page is in; a chat with no flavour yet follows Build's.
-  const phases = PHASES[flavour ?? "build"];
+  const phases = phasesFor(flavour ?? "build", pages);
   const phaseOf = phasesOf(flavour ?? "build", pages);
   const phaseAt = phaseOf[at] ?? 0;
   const review = flavour === "review";
@@ -334,6 +410,59 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
       })
     : [];
 
+  // The deck on screen: the card on its stage (null at the end of the deck), its marks, and whether they can be given.
+  const deck = page ? decks[at] : null;
+  const ui = deck ? uiAt(at) : null;
+  const card = deck && ui && ui.at < deck.cards.length ? deck.cards[ui.at] : null;
+  const marks = deck ? marksAt(at) : {};
+  const open = deck ? deckOpen(at) : false;
+  // Previous and Next go card by card through a deck, and on to the page before or after it past its ends.
+  const goCard = (delta: number) => {
+    if (!deck || !ui) return go(at + delta);
+    const to = ui.at + delta;
+    if (to < 0) return go(at - 1);
+    if (to > deck.cards.length) return at < last ? go(at + 1) : undefined;
+    setUi(at, { at: to, flipped: null, editing: null });
+  };
+  // A mark moves on to the next card that has none, or to the end of the deck.
+  const mark = (c: DeckCard, m: Mark) => {
+    if (!deck || !ui) return;
+    markCard(at, c.key, m);
+    const after = { ...marks, [c.key]: m };
+    const ahead = deck.cards.findIndex((x, n) => n > ui.at && !after[x.key]);
+    const anywhere = deck.cards.findIndex((x) => !after[x.key]);
+    setUi(at, { at: ahead >= 0 ? ahead : anywhere >= 0 ? anywhere : deck.cards.length, flipped: null, editing: null });
+  };
+  const changeCount = deck ? changesOf(deck, marks).length : 0;
+  const sendDeck = () => deck && ui && onNext(deckAnswers(deck, marks, { pace: ui.pace, note: ui.note }));
+  const sendLabel = !deck ? "" : changeCount ? `Send ${changeCount} change${changeCount === 1 ? "" : "s"} →` : deck.name.toLowerCase() === "plan" ? "Lock plan & build →" : "Send the deck →";
+  keys.current = (e) => {
+    if (e.key === "ArrowLeft") return deck ? goCard(-1) : go(at - 1);
+    if (e.key === "ArrowRight") return deck ? goCard(1) : go(at + 1);
+    if (!deck || !ui || !card) return;
+    const k = e.key.toLowerCase();
+    if (e.key === " ") {
+      e.preventDefault();
+      if (card.kind === "card") setUi(at, { flipped: ui.flipped === card.key ? null : card.key });
+      return;
+    }
+    if (!open) return;
+    if (card.kind === "check") {
+      const answer = card.answers.find((a) => a.letter.toLowerCase() === k);
+      if (answer) markCard(at, card.key, { kind: "pick", letter: answer.letter });
+      return;
+    }
+    if (isFinding(card)) {
+      if (k === "a") mark(card, { kind: "agree" });
+      if (k === "r") mark(card, { kind: "reject" });
+      return;
+    }
+    if (k === "y") mark(card, { kind: "got" });
+    if (k === "c") {
+      e.preventDefault();
+      setUi(at, { editing: card.key, flipped: null });
+    }
+  };
 
   return (
     <div className="steps-view">
@@ -403,7 +532,29 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
               }}
             >
               {/* Only the pages near the one on screen are drawn; the rest keep their place. */}
-              {(Math.abs(i - at) <= 1 || Math.abs(i - settled) <= 1) && <Page
+              {(Math.abs(i - at) <= 1 || Math.abs(i - settled) <= 1) && decks[i] ? (
+                <DeckPage
+                  page={p}
+                  deck={decks[i]!}
+                  first={i === 0}
+                  live={i === last && running}
+                  ui={uiAt(i)}
+                  onUi={(change) => setUi(i, change)}
+                  marks={marksAt(i)}
+                  sent={sentOf[i] !== null}
+                  canMark={deckOpen(i)}
+                  onMark={(key, m) => {
+                    // A change kept on the card moves on, like Got it; a check's pick stays to show whether it was right.
+                    const c = decks[i]!.cards.find((x) => x.key === key);
+                    if (m?.kind === "change" && c && i === at) mark(c, m);
+                    else markCard(i, key, m);
+                  }}
+                  onAsk={deckOpen(i) && onSend ? (c, q) => onSend(askText(c, q)) : undefined}
+                  folder={state.folder}
+                  runs={state.backgroundRuns}
+                  {...handlers}
+                />
+              ) : (Math.abs(i - at) <= 1 || Math.abs(i - settled) <= 1) && <Page
                   page={p}
                   first={i === 0}
                   live={i === last && running}
@@ -433,7 +584,7 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
       </div>
 
       <div className="steps-nav">
-        <button className="ghost" disabled={at === 0} onClick={() => go(at - 1)}>
+        <button className="ghost" disabled={at === 0 && (!ui || ui.at === 0)} onClick={() => goCard(-1)}>
           ← Previous
         </button>
         <span className="sr-only" role="status">
@@ -447,6 +598,12 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
                 <span className="activity-text">{workingVerb(page?.key ?? "start")}</span>
               </span>
             </span>
+          ) : deck && ui ? (
+            open ? (
+              <DeckButtons deck={deck} card={card} marks={marks} onMark={mark} onChange={(c) => setUi(at, { editing: c.key, flipped: null })} onNextCard={() => goCard(1)} onSend={sendDeck} sendLabel={sendLabel} />
+            ) : (
+              <span className="steps-hint">{sentOf[at] ? "Sent back to Claude" : "Answer in the chat"}</span>
+            )
           ) : heading?.kind === "switch" ? (
             // The suggestion's card has the answers.
             <span className="steps-hint">Start it, or pick another</span>
@@ -473,12 +630,141 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
             </>
           )
         ) : (
-          <button className="ghost" onClick={() => go(at + 1)}>
+          <button className="ghost" onClick={() => goCard(1)}>
             Next →
           </button>
         )}
       </div>
     </div>
+  );
+}
+
+interface DeckPageProps extends StreamHandlers {
+  page: StepPage;
+  deck: Deck;
+  first: boolean;
+  live: boolean;
+  ui: DeckUi;
+  onUi: (change: Partial<DeckUi>) => void;
+  marks: Marks;
+  sent: boolean;
+  canMark: boolean;
+  onMark: (key: string, mark: Mark | null) => void;
+  onAsk?: (card: DeckCard, question: string) => void;
+  folder: string | null;
+  runs: Record<string, BackgroundRun>;
+}
+
+/**
+ * A Cards deck's page: the deck itself, a question about a card shown on that card's back with its answer, and below it
+ * anything else said on the page (a message you typed in the chat box). A rewrite of the deck is the deck, so it isn't
+ * shown again.
+ */
+function DeckPage({ page, deck, first, live, ui, onUi, marks, sent, canMark, onMark, onAsk, folder, runs, ...handlers }: DeckPageProps) {
+  const opening = page.turns[0];
+  const task = first && !opening.prompt.auto ? { text: promptText(opening.prompt.text) } : null;
+  const asks: Record<string, CardAsk[]> = {};
+  const discussion: StepTurn[] = [];
+  page.turns.forEach((t, i) => {
+    if (i === 0) return;
+    const about = askedAbout(t.prompt.text);
+    if (about) {
+      (asks[about.key] ??= []).push({ id: t.prompt.id, question: about.question, items: t.items, live: live && i === page.turns.length - 1 });
+      return;
+    }
+    if ((t.heading && !t.answer) || isDeckAnswers(t.prompt.text)) return;
+    discussion.push(t);
+  });
+  return (
+    <div className="step-page-body deck-page">
+      <DeckView
+        deck={deck}
+        at={ui.at}
+        onAt={(n) => onUi({ at: n, flipped: null, editing: null })}
+        marks={marks}
+        sent={sent}
+        canMark={canMark}
+        onMark={onMark}
+        flipped={ui.flipped}
+        onFlip={(k) => onUi({ flipped: k })}
+        editing={ui.editing}
+        onEditing={(k) => onUi({ editing: k })}
+        asks={asks}
+        onAsk={onAsk}
+        pace={ui.pace}
+        onPace={(pace) => onUi({ pace })}
+        note={ui.note}
+        onNote={(note) => onUi({ note })}
+        task={task}
+        live={live && page.main === page.turns.length - 1}
+        folder={folder}
+        {...handlers}
+      />
+      <StepCommands page={page} runs={runs} />
+      {discussion.length > 0 && (
+        <div className="step-thread" aria-label="Discussion">
+          <div className="step-discussion-divider" role="separator">
+            <span>Discussion</span>
+          </div>
+          {discussion.map((t) => (
+            <div key={t.prompt.id} className="step-thread-entry">
+              {!t.prompt.auto && !justMovesOn(t.prompt.text) && <UserMessage className="step-thread-question" text={promptText(t.prompt.text)} at={t.prompt.at} />}
+              <ChatStream items={t.items} folder={folder} live={live && t === page.turns[page.turns.length - 1]} {...handlers} />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The steps bar's buttons on a deck you can mark: the card's marks, or at the end of the deck, sending it. */
+function DeckButtons({ deck, card, marks, onMark, onChange, onNextCard, onSend, sendLabel }: { deck: Deck; card: DeckCard | null; marks: Marks; onMark: (card: DeckCard, mark: Mark) => void; onChange: (card: DeckCard) => void; onNextCard: () => void; onSend: () => void; sendLabel: string }) {
+  if (!card) {
+    const left = deck.cards.filter((c) => !marks[c.key]).length;
+    return (
+      <>
+        {left > 0 && (
+          <span className="steps-answered" aria-live="polite">
+            {left} card{left === 1 ? "" : "s"} still to mark
+          </span>
+        )}
+        <button className="primary" disabled={!allMarked(deck, marks) || deck.cards.length === 0} title="Send your marks back to Claude in one message" onClick={onSend}>
+          {sendLabel}
+        </button>
+      </>
+    );
+  }
+  const m = marks[card.key];
+  if (card.kind === "check")
+    return (
+      <>
+        {!m && <span className="steps-hint">Pick an answer</span>}
+        <button className={m ? "primary" : "ghost"} onClick={onNextCard}>
+          Next card →
+        </button>
+      </>
+    );
+  if (isFinding(card))
+    return (
+      <>
+        <button className={`ghost${m?.kind === "reject" ? " chosen" : ""}`} title="Drop this finding (R)" onClick={() => onMark(card, { kind: "reject" })}>
+          Reject
+        </button>
+        <button className="primary" title="Agree: Claude fixes it (A)" onClick={() => onMark(card, { kind: "agree" })}>
+          Agree →
+        </button>
+      </>
+    );
+  return (
+    <>
+      <button className={`ghost${m?.kind === "change" ? " chosen" : ""}`} title="Say what should change (C)" onClick={() => onChange(card)}>
+        Change…
+      </button>
+      <button className="primary" title="This card is right (Y)" onClick={() => onMark(card, { kind: "got" })}>
+        Got it →
+      </button>
+    </>
   );
 }
 

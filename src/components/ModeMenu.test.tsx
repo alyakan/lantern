@@ -39,9 +39,9 @@ describe("WorkflowMenu", () => {
     const onChange = vi.fn();
     render(<WorkflowMenu workflow="chat" onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: /Workflow: Chat/ }));
-    expect(screen.getAllByRole("menuitemradio").map((r) => r.querySelector(".menu-row-title")?.textContent)).toEqual(["Chat", "Step by step"]);
+    expect(screen.getAllByRole("menuitemradio").map((r) => r.querySelector(".menu-row-title")?.textContent)).toEqual(["Chat", "Cards"]);
     expect(screen.getByRole("menuitemradio", { name: /^Chat/ })).toHaveTextContent("can start threads");
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Step by step/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Cards/ }));
     expect(onChange).toHaveBeenCalledWith("steps");
   });
 
@@ -55,14 +55,14 @@ describe("WorkflowMenu", () => {
 
   it("names Step by step's flavour on its chip", () => {
     render(<WorkflowMenu workflow="steps" flavour="review" onChange={() => {}} />);
-    expect(screen.getByRole("button", { name: "Workflow: Step by step · Review" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Workflow: Cards · Review" })).toBeInTheDocument();
   });
 
   it("keeps a chat with threads off Step by step until they are closed, saying why", () => {
     const onChange = vi.fn();
     render(<WorkflowMenu workflow="chat" holdsAgents onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: /Workflow: Chat/ }));
-    const steps = screen.getByRole("menuitemradio", { name: /^Step by step/ });
+    const steps = screen.getByRole("menuitemradio", { name: /^Cards/ });
     expect(steps).toBeDisabled();
     expect(steps).toHaveTextContent("This chat still has threads. Close them first.");
     fireEvent.click(steps);

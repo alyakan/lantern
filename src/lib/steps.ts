@@ -3,10 +3,11 @@ import type { Flavour } from "./flavour";
 import { EXPLAINING, flavourWord, FLAVOUR_WORDS } from "./flavourWord";
 import { isVerdictNext } from "./review";
 import { parsePlanStep } from "./markdown";
+import { deckHeading, isDeckAnswers } from "./deck";
 
-/** What a Step-by-step message says it is, from the heading it starts with (see STEPS_PROMPT in args.rs). */
+/** What a Cards (once Step-by-step) message says it is, from the heading it starts with (see STEPS_PROMPT in args.rs). */
 export interface Heading {
-  kind: "frame" | "plan" | "plan-complete" | "plan-update" | "step" | "done" | "file" | "summary" | "evidence" | "fix" | "switch" | "overview" | "part";
+  kind: "deck" | "frame" | "plan" | "plan-complete" | "plan-update" | "step" | "done" | "file" | "summary" | "evidence" | "fix" | "switch" | "overview" | "part";
   /** The step's number, and for implementation steps (and Architecture's parts) the plan's length. */
   n: number | null;
   total: number | null;
@@ -18,6 +19,8 @@ export interface Heading {
   sub?: string;
   /** A Review page that covers a group of files: the paths of its `Files:` line (the title is then the group's, not a path). */
   files?: string[];
+  /** A deck: its name as Claude wrote it ("Plan", "Built", "Findings", …). */
+  deck?: string;
 }
 
 type UserItem = Extract<ChatItem, { type: "user" }>;
@@ -67,6 +70,8 @@ const filesOf = (text: string) => {
 
 /** The heading a message's first line is, if it is one. */
 function parseHeadingLine(text: string): Heading | null {
+  const deck = deckHeading(text);
+  if (deck) return { kind: "deck", n: null, total: null, title: deck.title, deck: deck.name };
   const first = (text.split("\n").find((l) => l.trim()) ?? "").trim();
   const file = FILE_LINE.exec(first);
   if (file) return { kind: "file", n: null, total: null, title: fileTitle(file) };
@@ -186,7 +191,9 @@ const withoutHeading = (text: string) => {
 };
 
 // Files the skill's way (and Evidence pages without a number) are told apart by title; suggestions by flavour.
-const headingKey = (h: Heading | null) => (h ? `${h.kind}:${h.n ?? (h.kind === "file" || h.kind === "evidence" || h.kind === "plan-update" ? h.title : (h.flavour ?? ""))}${h.sub ?? ""}` : null);
+// A deck is told apart by its name, and a Built deck of one step (a card after each step) by its step too.
+const deckKey = (h: Heading) => `deck:${(h.deck ?? "").toLowerCase()}${/^step\s+\d+/i.exec(h.title)?.[0].toLowerCase() ?? ""}`;
+const headingKey = (h: Heading | null) => (h?.kind === "deck" ? deckKey(h) : h ? `${h.kind}:${h.n ?? (h.kind === "file" || h.kind === "evidence" || h.kind === "plan-update" ? h.title : (h.flavour ?? ""))}${h.sub ?? ""}` : null);
 
 /** Added to a message sent with ⌘Enter on a Step-by-step page: do this, and count the step as approved. */
 export const NEXT_SUFFIX = "Once that's done, this step is approved: go on to the next step.";
@@ -201,7 +208,7 @@ export const isCommitAnswer = (text: string) => text.trim() === COMMIT_NEXT || t
 /** Asks for the map again from any flavour: one new Overview, then back to the flavour the chat is in (see STEPS_PROMPT). */
 export const UPDATE_MAP = "Update the architecture map.";
 /** A prompt that moves on to the next step: an approval, a flavour started, or a message sent with ⌘Enter. */
-export const movesOn = (text: string) => isApproval(text) || isCommitAnswer(text) || isVerdictNext(text) || startedFlavour(text) !== null || stayedIn(text) || continuedIn(text) || text.trimEnd().endsWith(NEXT_SUFFIX);
+export const movesOn = (text: string) => isDeckAnswers(text) || isApproval(text) || isCommitAnswer(text) || isVerdictNext(text) || startedFlavour(text) !== null || stayedIn(text) || continuedIn(text) || text.trimEnd().endsWith(NEXT_SUFFIX);
 
 /** The answers to a switch page: start a flavour, or stay in the one you're in. */
 export const startText = (label: string, explain = false) => `Start ${label}${explain ? ", explaining as you go" : ""}.`;
@@ -256,7 +263,10 @@ export function pagesOf(items: ChatItem[]): StepPage[] {
     const lastKey = last ? headingKey(last.heading) : null;
     // The same step only when both have the same heading: two replies without one (Claude didn't write them) aren't
     // the same step, so a prompt that moves on still gets a new page.
-    const stays = last && ((key !== null && key === lastKey) || (key === null && !movesOn(t.prompt.text)));
+    // A deck sent back with nothing to change moves on, even to a deck of the same name (another round of Evidence); one
+    // sent back with changes comes back as the same deck, rewritten.
+    const nextDeck = t.heading?.kind === "deck" && isDeckAnswers(t.prompt.text) && !/^Card\s+\d+:\s*Change:/im.test(t.prompt.text);
+    const stays = last && !nextDeck && ((key !== null && key === lastKey) || (key === null && !movesOn(t.prompt.text)));
     if (stays) {
       // A reply under the step's heading replaces the step only if it is the step, rewritten: not an answer to a
       // question, and not a reply that drops the step's plan (File / Change / Verify) for a discussion of it.
@@ -298,6 +308,8 @@ export function pageTitle(page: StepPage): string | null {
 export function pageLabel(h: Heading | null): string {
   if (!h) return "Step";
   switch (h.kind) {
+    case "deck":
+      return `${h.deck ?? ""} deck`.trim();
     case "frame":
       return "Frame";
     case "plan":

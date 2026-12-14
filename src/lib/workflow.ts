@@ -9,7 +9,7 @@ export type Permissions = "ask" | "auto";
 export type Workflow = "chat" | "steps";
 
 export const PERMISSIONS_LABEL: Record<Permissions, string> = { ask: "Ask", auto: "Auto" };
-export const WORKFLOW_LABEL: Record<Workflow, string> = { chat: "Chat", steps: "Step by step" };
+export const WORKFLOW_LABEL: Record<Workflow, string> = { chat: "Chat", steps: "Cards" };
 
 /** What a chat holds of both settings: Lantern's launch mode, Step by step's auto-approve, and whether it can start threads. */
 export interface Setting {

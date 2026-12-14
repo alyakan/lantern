@@ -118,6 +118,12 @@ export function flavourState(items: ChatItem[], start: Flavour | null = null, st
       // A reply without a heading answers a question: whatever was suggested still is.
       if (h) suggested = h.kind === "switch" && h.flavour ? { flavour: h.flavour, explain: !!h.explain } : null;
       const kind = h?.kind;
+      const deck = kind === "deck" ? (h?.deck ?? "").toLowerCase() : "";
+      if (deck) {
+        const of: Record<string, Flavour> = { plan: "build", built: "build", findings: "review", hypotheses: "debug", evidence: "debug", fix: "debug", design: "architecture" };
+        if (of[deck]) pages = of[deck];
+        continue;
+      }
       // A Summary closes a Review and a Design map alike: it belongs to whichever the pages before it were.
       if (kind === "file" || (kind === "summary" && pages !== "architecture")) pages = "review";
       else if ((kind === "overview" && !mapUpdate) || kind === "part") pages = "architecture";

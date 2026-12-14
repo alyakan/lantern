@@ -159,7 +159,7 @@ describe("the workflow", () => {
     expect(checkRemoteNewChat({ ...base, workflow: "steps" }, true, true)).toBeNull();
     expect(checkRemoteNewChat({ ...base, workflow: "chat" }, true, true)).toBeNull();
     expect(checkRemoteNewChat(base, true, true)).toBeNull();
-    for (const workflow of ["team", "Steps", "", "orchestra"]) expect(checkRemoteNewChat({ ...base, workflow }, true, true)).toContain("only start a chat or Step by step");
+    for (const workflow of ["team", "Steps", "", "orchestra"]) expect(checkRemoteNewChat({ ...base, workflow }, true, true)).toContain("only start a chat or Cards");
   });
 
   it("is switched to Chat or Step by step, and never onto Team", () => {
@@ -167,7 +167,7 @@ describe("the workflow", () => {
     const target = { known: true, idle: true, asleep: false, background: 0 };
     expect(checkRemoteSwitch({ workflow: "steps" }, target, ctx)).toBeNull();
     expect(checkRemoteSwitch({ workflow: "chat" }, target, ctx)).toBeNull();
-    expect(checkRemoteSwitch({ workflow: "team" }, target, ctx)).toContain("only start a chat or Step by step");
+    expect(checkRemoteSwitch({ workflow: "team" }, target, ctx)).toContain("only start a chat or Cards");
     expect(checkRemoteSwitch({ workflow: "steps" }, { ...target, idle: false }, ctx)).toContain("busy");
     expect(checkRemoteSwitch({ workflow: "steps" }, { ...target, known: false }, ctx)).toContain("isn't open");
   });

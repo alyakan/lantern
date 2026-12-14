@@ -19,7 +19,7 @@ describe("Permissions and Workflow", () => {
     expect(workflowOf({ mode: "auto", orchestrator: true })).toBe("chat");
   });
 
-  it("turn into a launch mode: Permissions are the mode in Chat, which can start threads, and auto-approve in Step by step", () => {
+  it("turn into a launch mode: Permissions are the mode in Chat, which can start threads, and auto-approve in Cards", () => {
     expect(launchOf("ask", "chat")).toEqual({ mode: "ask", autoApprove: false, threads: true });
     expect(launchOf("auto", "chat")).toEqual({ mode: "auto", autoApprove: false, threads: true });
     expect(launchOf("ask", "steps")).toEqual({ mode: "steps", autoApprove: false, threads: false });
@@ -36,7 +36,7 @@ describe("Permissions and Workflow", () => {
   });
 
   it("say both settings in a line, and keep Step by step's Permissions with the session's mode", () => {
-    expect(settingLine({ mode: "steps", autoApprove: true, orchestrator: false })).toBe("Auto · Step by step");
+    expect(settingLine({ mode: "steps", autoApprove: true, orchestrator: false })).toBe("Auto · Cards");
     expect(settingLine({ mode: "ask", autoApprove: false, orchestrator: true })).toBe("Ask · Chat");
     expect(savedModeOf({ mode: "steps", autoApprove: true })).toBe(STEPS_AUTO);
     expect(savedModeOf({ mode: "steps", autoApprove: false })).toBe("steps");
@@ -74,7 +74,7 @@ describe("migrateModeSettings", () => {
     expect(get(WORKFLOW_KEY)).toEqual({ "/chat": "chat" });
   });
 
-  it("reads the modes that are gone as what they became: Debug, Teach and Review were Step by step", () => {
+  it("reads the modes that are gone as what they became: Debug, Teach and Review were Cards", () => {
     put("settings.modeByFolder", { "/debug": "debug", "/teach": "teach", "/plan": "plan" });
     put("settings.autoApproveByFolder", { "/debug": true });
     migrateModeSettings(localStorage);

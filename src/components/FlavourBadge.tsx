@@ -41,7 +41,7 @@ export function FlavourBadge({ flavour, explain = false, onPick, disabled }: { f
       {/* Keyed by flavour so a change replays the highlight. */}
       <button key={`${flavour ?? "none"}${explain ? "+" : ""}`} className={`flavour-badge${flavour ? "" : " none"}`} aria-haspopup="menu" aria-expanded={open} disabled={disabled} title={flavour ? `${HINT[flavour]}${explain ? ", explaining the why" : ""}` : "Claude suggests how to work once you say what you're after"} onClick={() => setOpen(!open)}>
         {flavour ? FLAVOUR_ICON[flavour] : <StepsIcon />}
-        {flavour ? FLAVOUR_LABEL[flavour] : "Step by step"}
+        {flavour ? FLAVOUR_LABEL[flavour] : "Cards"}
         {flavour && explain && canExplain(flavour) && <span className="flavour-explain">explaining</span>}
         <span className="chev down" aria-hidden />
       </button>

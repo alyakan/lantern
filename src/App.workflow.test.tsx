@@ -67,10 +67,10 @@ describe("Permissions and Workflow, under the box", () => {
   it("keep Permissions when the Workflow changes: Step by step on Auto is auto-approve, Chat on Auto is the Auto mode", async () => {
     const calls = await launch();
     await choose(/Permissions: Ask/, /^Auto/);
-    await choose(/Workflow: Chat/, /^Step by step/);
+    await choose(/Workflow: Chat/, /^Cards/);
     await waitFor(() => expect(last(calls, "restart_session")).toMatchObject({ mode: "steps", autoApprove: true }));
     expect(screen.getByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
-    await choose(/Workflow: Step by step/, /^Chat/);
+    await choose(/Workflow: Cards/, /^Chat/);
     await waitFor(() => expect(last(calls, "restart_session")).toMatchObject({ mode: "auto", autoApprove: false }));
     expect(screen.getByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem("settings.workflowByFolder") ?? "{}")).toEqual({ [FOLDER]: "chat" });
@@ -78,8 +78,8 @@ describe("Permissions and Workflow, under the box", () => {
 
   it("show Step by step with no Auto-approve switch of its own", async () => {
     await launch();
-    await choose(/Workflow: Chat/, /^Step by step/);
-    await screen.findByRole("button", { name: "Workflow: Step by step" });
+    await choose(/Workflow: Chat/, /^Cards/);
+    await screen.findByRole("button", { name: "Workflow: Cards" });
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByText(/Auto-approve/)).toBeNull();
   });
@@ -89,7 +89,7 @@ describe("Permissions and Workflow, under the box", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Workflow: Chat" }));
     expect(screen.getAllByRole("menuitemradio")).toHaveLength(2);
     expect(screen.getByRole("menuitemradio", { name: /^Chat/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitemradio", { name: /^Step by step/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: /^Cards/ })).toBeInTheDocument();
     expect(screen.queryByRole("menuitemradio", { name: /Team/ })).toBeNull();
   });
 });
@@ -100,7 +100,7 @@ describe("what older versions saved", () => {
     localStorage.setItem("settings.autoApproveByFolder", JSON.stringify({ [FOLDER]: true }));
     const calls = await launch();
     expect(await screen.findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Workflow: Step by step" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Workflow: Cards" })).toBeInTheDocument();
     const started = calls.filter(([c]) => c === "start_session").pop()![1] as { settings: Record<string, unknown> };
     expect(started.settings).toMatchObject({ mode: "steps", auto_approve: true });
     // The old keys are gone.

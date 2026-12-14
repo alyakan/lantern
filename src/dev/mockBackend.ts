@@ -304,7 +304,7 @@ async function playStepByStep(slot: string, raw: string) {
   } else {
     const fresh = flavourOfSlot[slot] === undefined;
     const s = suggestionFor(text);
-    const changes = !fresh && !/^(next|ok|yes)/i.test(text.trim()) && s.flavour === "debug" && flavourOfSlot[slot] !== "debug";
+    const changes = !fresh && !/^(next|ok|yes|deck answers|about (card|check))/i.test(text.trim()) && s.flavour === "debug" && flavourOfSlot[slot] !== "debug";
     if (fresh || changes) {
       suggestedFor[slot] = { flavour: s.flavour, task: text };
       await sleep(300);
@@ -316,7 +316,77 @@ async function playStepByStep(slot: string, raw: string) {
   if (flavour === "debug") return playDebug(slot, task);
   if (flavour === "review") return playReview(slot, task);
   if (flavour === "architecture") return playArchitecture(slot, task);
+  if (flavour === "build" && new URLSearchParams(location.search).has("cards")) return playCards(slot, task);
   return playSteps(slot, task, flavour === "learn");
+}
+
+/** ?cards: Build in decks. The Plan deck, rewritten when a card asks for a change; then a Built deck; then Done. */
+const cardsRound: Record<string, number> = {};
+const MOCK_PLAN = (changed: boolean) => `# Plan deck — Retries with backoff for fetchJson
+Four steps, smallest first. Each card says what changes and how it's checked.
+## Card 1 — A retry helper with a ceiling
+\`withRetry(fn, { tries: 4 })\` runs \`fn\` and tries again on a network error, up to four times.
+Files: \`src/net/retry.ts\`
+### Why
+A helper keeps the loop out of fetchJson, so it can be tested with a fake \`fn\` and no network.
+## Card 2 — Back off and add jitter${changed ? " (changed)" : ""}
+${changed ? "Wait 200 ms, then double each time, capped at 3 s, with up to 30% jitter, so clients that failed together don't retry together." : "Wait 200 ms, then double each time, capped at 3 s."}
+Files: \`src/net/retry.ts:18\`
+\`\`\`ts
+const delay = Math.min(200 * 2 ** attempt, 3000);
+\`\`\`
+### Why
+Doubling gives a flaky upstream room to recover; the cap keeps a user from waiting more than a few seconds.
+## Card 3 — Only retry what can succeed
+Retry on network errors, 429 and 5xx. Never on other 4xx: asking again won't change the answer.
+Files: \`src/net/fetchJson.ts:40\`
+## Check 1 — A request gets a 404. What does fetchJson do?
+A. Retries it four times
+B. Fails at once with the 404 (right)
+C. Retries once, then fails
+### Why
+A 404 is an answer, not a failure: retrying only delays the error.
+## Card 4 — Tests with a fake clock
+Vitest fake timers drive the delays, so the tests run in milliseconds.
+Files: \`src/net/retry.test.ts\``;
+async function playCards(slot: string, text: string) {
+  const send = sendTo(slot);
+  const done = () => send({ kind: "turn_done", is_error: false, result: "ok", cost_usd: null, tokens: null, session_cost_usd: null, session_tokens: 0, duration_ms: 1400, auth_hint: false, denied: 0, context_window: 200_000 });
+  const id = `cards-${Date.now()}:0`;
+  await sleep(300);
+  const about = /^About (card|check) (\d+)/i.exec(text.trim());
+  if (about) {
+    await streamText(send, id, `Good question. For ${about[1]} ${about[2]}: the retry happens inside the helper, so the caller sees one call that either succeeds or fails with the last error. Nothing upstream has to change.`);
+    return done();
+  }
+  const round = cardsRound[slot] ?? 0;
+  if (round === 0 || /Change:/.test(text)) {
+    cardsRound[slot] = round === 0 ? 1 : 2;
+    await streamText(send, id, MOCK_PLAN(round > 0));
+    return done();
+  }
+  if (round < 3) {
+    cardsRound[slot] = 3;
+    await streamText(send, id, `# Built deck — Retries with backoff for fetchJson
+All four steps are in; 12 new tests pass.
+## Card 1 — The helper
+\`withRetry\` is in, with its ceiling of four tries.
+Files: \`src/net/retry.ts\`
+## Card 2 — Backoff with jitter
+Delays double from 200 ms up to 3 s, with up to 30% jitter.
+Files: \`src/net/retry.ts:18\`
+### Why
+The jitter is drawn per client, so a crowd that failed together spreads out.
+## Card 3 — What is retried
+Network errors, 429 and 5xx; other 4xx fail at once.
+Files: \`src/net/fetchJson.ts:40\`
+## Card 4 — Tests
+12 tests on a fake clock, 40 ms in all.
+Files: \`src/net/retry.test.ts\``);
+    return done();
+  }
+  await streamText(send, id, "# Done — Retries with backoff for fetchJson\n\nfetchJson retries network errors, 429 and 5xx with jittered backoff, and fails at once on other 4xx.");
+  return done();
 }
 
 /** Step-by-step mode: each message sent gets the next page of a scripted incremental-dev session. */

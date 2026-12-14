@@ -101,9 +101,9 @@ describe("changing a working chat at the Mac", () => {
   it("on When it finishes stops nothing, shows what waits, and switches once the turn is done, with no carry-on", async () => {
     const calls = await launch();
     await say(calls, "add retries, quick");
-    await pick(/^Workflow: /, /^Step by step/);
+    await pick(/^Workflow: /, /^Cards/);
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "When it finishes" }));
-    expect(await screen.findByText("Step by step once Claude finishes")).toBeInTheDocument();
+    expect(await screen.findByText("Cards once Claude finishes")).toBeInTheDocument();
     // What waits is told to a phone too.
     await waitFor(() => expect(of(calls, "remote_window_chats").some(([, a]) => JSON.stringify(a).includes('"when":"finished"'))).toBe(true));
     await waitFor(() => expect(of(calls, "restart_session")).toHaveLength(1));

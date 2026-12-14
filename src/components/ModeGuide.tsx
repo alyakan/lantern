@@ -33,7 +33,7 @@ export const GUIDE: Record<GuideKey, About> = {
     label: "Auto",
     icon: <BoltIcon />,
     summary: "Claude Code's auto mode: a classifier approves routine actions and stops risky ones, so you're rarely asked. It means the same in every workflow.",
-    claude: ["Edits files and runs routine commands without stopping", "Still stops for an action the classifier flags as risky", "In Step by step it acts without asking, and you still review every page"],
+    claude: ["Edits files and runs routine commands without stopping", "Still stops for an action the classifier flags as risky", "In Cards it acts without asking, and you still mark every deck"],
     you: ["Check the result when it's done, in the chat and the side panel's Changes tab", "A chat on Auto lets its threads run on Auto too; a thread never has more freedom than the chat that started it"],
     goodFor: "Tasks you trust Claude with from start to finish.",
   },
@@ -50,38 +50,39 @@ export const GUIDE: Record<GuideKey, About> = {
     you: [
       "Send a message, and follow the edits in the side panel's Changes tab",
       "Follow threads from the line over the box (it opens them grouped Waiting on you, Working and Idle), or start one with New Thread (⇧⌘N)",
-      "Switch the Workflow to Step by step at any time a chat has no threads",
+      "Switch the Workflow to Cards at any time a chat has no threads",
     ],
     goodFor: "Everyday work, and work that splits into parts.",
   },
   steps: {
-    label: "Step by step",
+    label: "Cards",
     icon: <StepsIcon />,
-    summary: "Claude works one page at a time and stops after each one. It suggests how to work from your task: Build, Review, Debug or Design.",
+    summary: "Claude works in decks of short flash cards, one deck per stage, and stops after each deck for your marks. It suggests how to work from your task: Build, Review, Debug or Design.",
     claude: [
       "Reads your task and suggests a flavour, with why, then waits for you to start it",
-      "Suggests another one when the work changes (a crash during a build is a debug)",
-      "Writes one page per message: a step, a file, a round of evidence",
+      "Deals one deck per stage: the plan, what it built, the findings, the hypotheses, a round of evidence",
+      "Puts the gist on a card's front and the why on its back, with a quick check now and then",
+      "Rewrites only the cards you asked to change, and deals the deck again",
     ],
     you: [
-      "Start the flavour Claude suggests, or pick another",
+      "Mark each card Got it or Change (findings: Agree or Reject), and send the deck once at its end",
+      "Flip a card for the why (Space), and ask about one card from its back",
       "Pick a flavour yourself from the badge in the header at any time, and turn Explain as you go on or off there; Claude is told with your next message",
-      "Next approves a page; ask about a page or change it in the box",
-      "Permissions, under the box, apply here as everywhere: on Auto Claude acts without asking, and you still review every page",
+      "Permissions, under the box, apply here as everywhere: on Auto Claude acts without asking, and you still mark every deck",
     ],
     goodFor: "Work you want to read and steer while it's being done.",
   },
   build: {
     label: "Build",
     icon: <BuildIcon />,
-    summary: "Claude plans and builds one small step at a time. Every step is a page you review.",
+    summary: "Claude deals the plan as a deck, a card per step, then builds it and deals what it built as another deck.",
     claude: [
-      "Frames the task: what it understood and what's unclear",
-      "Plans one step per page (the files, the change, how to check it), then sums up the plan",
-      "Builds one step per page, saying what changed and how it checked it",
-      "Follows your incremental-dev skill if you have one",
+      "Writes the plan as a Plan deck: a card per step (the files, the change, how to check it), with a quick check on the riskiest choice",
+      "Rewrites the cards you marked Change, and deals the deck again",
+      "Builds the locked plan straight through, or stops on a card after each step if you asked",
+      "Deals a Built deck: a card per step, saying what changed and how it checked it",
     ],
-    you: ["Next approves the page, and Claude goes on to the next step; on a built step, Commit & next commits it first", "Send & next (⌘Enter) sends a change and approves the step in one go, committing a built step once the change is in"],
+    you: ["Mark each card, then lock the plan at the end of the deck and choose how to build", "Ask about a card from its back: the answer stays on the card"],
     goodFor: "Adding or changing something you want to steer.",
     example: "Add retries with backoff to fetchJson",
   },
@@ -97,14 +98,13 @@ export const GUIDE: Record<GuideKey, About> = {
   review: {
     label: "Review",
     icon: <ReviewIcon />,
-    summary: "Claude reviews a pull request or your branch one file at a time. Nothing is posted to GitHub.",
+    summary: "Claude reviews a pull request or your branch and deals its findings as a deck, a card per finding. Nothing is posted to GitHub.",
     claude: [
-      "Frames the change: what it claims to do, and the order it will read the files in",
-      "One file per page: what changed, findings with their line and severity, and notes",
+      "Reads the whole change, then deals a Findings deck: each card a finding, with its file, line and severity",
+      "Puts what's wrong on the front and why it matters on the back",
       "Ends with a summary of every finding and your verdict on it",
-      "Follows your incremental-pr-review skill if you have one",
     ],
-    you: ["Agree with or reject each finding; Next file sends your verdicts with it", "A rejected finding is dropped for good", "At the summary, have the findings written up, or fixed step by step"],
+    you: ["Agree with or reject each finding, then send the deck", "A rejected finding is dropped for good", "At the summary, have the findings written up, or fixed"],
     goodFor: "Someone else's pull request, or your own branch before you open one.",
     example: "Review PR 128",
   },
@@ -113,8 +113,8 @@ export const GUIDE: Record<GuideKey, About> = {
     icon: <BugIcon />,
     summary: "Claude finds the cause of a bug from evidence before changing anything.",
     claude: [
-      "Frames the bug, with the likely causes, most likely first",
-      "Adds temporary logs that tell them apart (marked lantern-debug), one page per round of evidence",
+      "Deals the likely causes as a Hypotheses deck, most likely first",
+      "Adds temporary logs that tell them apart (marked lantern-debug), and deals each round of evidence as a deck",
       "Reproduces the bug itself, or gives you a card with the steps when only you can",
       "Fixes the cause it confirmed, then removes every temporary log",
     ],
@@ -127,15 +127,14 @@ export const GUIDE: Record<GuideKey, About> = {
     icon: <ArchitectureIcon />,
     summary: "Claude maps how a feature, a fix or a pull request fits together, and you review the design before (or without) any code.",
     claude: [
-      "Frames what is being mapped and where its edges are",
       "Draws the whole picture as one diagram, with new, changed and removed parts coloured",
-      "One part per page: its role, what it connects to, what changes in it, and concerns about it",
+      "Deals a Design deck: a card per part, its role, what it connects to, and concerns about it",
       "Ends with a summary of the concerns and your verdicts, and offers to Start Build",
       "For a PR or a fix it reads the code or the diff; for a feature that isn't built yet it proposes the design and says so",
     ],
     you: [
-      "The map is in the side panel's Plan tab: the part you're on is lit, hovering a box says what it does, and clicking one opens its page",
-      "Agree with or reject each concern; Next sends your verdicts with it",
+      "The map is in the side panel's Plan tab: hovering a box says what it does, and clicking one opens its deck",
+      "Agree with or reject each concern, then send the deck",
       "Drag the map to move it, pinch or ⌘-scroll to zoom, and Fit to see all of it again",
     ],
     goodFor: "Agreeing on a design before building it, or understanding how a change fits into the system.",
@@ -146,7 +145,7 @@ export const GUIDE: Record<GuideKey, About> = {
 const GROUPS: { title: string; keys: GuideKey[] }[] = [
   { title: "Permissions", keys: ["ask", "auto"] },
   { title: "Workflow", keys: ["chat", "steps"] },
-  { title: "Step by step's flavours", keys: ["build", "review", "debug", "architecture", "explain"] },
+  { title: "Cards' flavours", keys: ["build", "review", "debug", "architecture", "explain"] },
 ];
 
 const isFlavour = (k: GuideKey): k is Flavour => k in FLAVOUR_LABEL;
@@ -228,7 +227,7 @@ export function ModeGuide({ open, permissions, workflow, flavour, explain = fals
             ))}
           </nav>
           <article className="mode-guide-page">
-            <div className="mode-guide-eyebrow">{isStepsKey(shown) ? "Step by step" : isPermissions(shown) ? "Permissions" : "Workflow"}</div>
+            <div className="mode-guide-eyebrow">{isStepsKey(shown) ? "Cards" : isPermissions(shown) ? "Permissions" : "Workflow"}</div>
             <h2 className="mode-guide-title">{about.label}</h2>
             <p className="mode-guide-summary">{about.summary}</p>
             <Section title={`What ${codex ? "Codex" : "Claude"} does`} items={about.claude} />

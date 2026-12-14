@@ -74,7 +74,7 @@ it("says what a chat works on busy", () => {
 });
 
 it("says a change in words", () => {
-  expect(describe({ permissions: "auto", workflow: "steps", preset: "max" }, (id) => id.toUpperCase())).toBe("Auto, Step by step, MAX");
+  expect(describe({ permissions: "auto", workflow: "steps", preset: "max" }, (id) => id.toUpperCase())).toBe("Auto, Cards, MAX");
   expect(describe({ conversation: { model: null, effort: "low" } })).toBe("the default model, low effort");
 });
 

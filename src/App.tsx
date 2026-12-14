@@ -83,7 +83,7 @@ import { isInstalling, useUpdateState } from "./lib/updates";
 import { BannerView } from "./components/BannerView";
 import { ChatView } from "./components/ChatView";
 import { StepsView } from "./components/StepsView";
-import { andNext, continueText, pageLabel, pagesOf, pageTitle, UPDATE_MAP } from "./lib/steps";
+import { andNext, continueText, pageLabel, pagesOf, pageTitle, parseHeading, UPDATE_MAP } from "./lib/steps";
 import { architectureMap, coversOf } from "./lib/architecture";
 import { ArchitecturePane } from "./lib/architecturePane";
 import { summarize } from "./lib/stepsSummary";
@@ -1930,6 +1930,15 @@ export default function App() {
 
   const stepsMode = state.mode === "steps";
   const stepsView = stepsMode && state.items.length > 0;
+  // Cards: the latest page is a deck. Its own buttons mark and send it, so the box only asks about it (no Send & next).
+  const onDeck = stepsView && (() => {
+    for (let i = state.items.length - 1; i >= 0; i--) {
+      const it = state.items[i];
+      const h = it.type === "assistant" ? parseHeading(it.text) : null;
+      if (h) return h.kind === "deck";
+    }
+    return false;
+  })();
   // "Last turn" (on a Step-by-step page: that page's turn) asks the backend, which compares with how files stood when
   // the turn began. Re-asked as edits land, when a turn starts or ends, and when the session-wide list is re-synced;
   // always, so the filter can show both counts.
@@ -3222,8 +3231,8 @@ export default function App() {
       onWorkflowChange={(w) => changeWorkflow(w)}
       holdsAgents={holdsAgents(active)}
       model={state.model}
-      idlePlaceholder={stepsView ? (flavour === "review" ? "Ask about this file…" : "Ask about this page or change it…") : stepsMode && hero ? explain && flavour === "build" ? "What do you want to learn, and what for?" : heroPlaceholder(agentName(state.provider))[flavour ?? "none"] : undefined}
-      sendAndNext={stepsView ? (text) => sendIn(active, andNext(text)) : undefined}
+      idlePlaceholder={onDeck ? "Ask about this deck…" : stepsView ? (flavour === "review" ? "Ask about this file…" : "Ask about this page or change it…") : stepsMode && hero ? explain && flavour === "build" ? "What do you want to learn, and what for?" : heroPlaceholder(agentName(state.provider))[flavour ?? "none"] : undefined}
+      sendAndNext={stepsView && !onDeck ? (text) => sendIn(active, andNext(text)) : undefined}
       hero={hero}
       folder={state.folder}
       onOpenFolder={openFolder}

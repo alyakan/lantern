@@ -432,7 +432,7 @@ function useArtifactEdits(edit: Props["lastEdit"], folder: string | null, show: 
  * step chat, and a note about Step by step in a chat with neither.
  */
 function PlanTab({ summary, architecture, view, onView, revert }: Props & { view: "map" | "plan"; onView: (v: "map" | "plan") => void }) {
-  if (!summary && !architecture) return <TabEmpty title="Plan">Step by step chats show their plan here: the pages Claude has planned and where it is in them. Start one from the Workflow menu under the message box.</TabEmpty>;
+  if (!summary && !architecture) return <TabEmpty title="Plan">Cards chats show their plan here: the decks Claude has dealt and where it is in them. Start one from the Workflow menu under the message box.</TabEmpty>;
   const showMap = !!architecture && (view === "map" || !summary);
   return (
     <>

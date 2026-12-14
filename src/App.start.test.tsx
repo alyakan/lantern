@@ -59,7 +59,7 @@ describe("the start screen", () => {
     const calls = await launch();
     fireEvent.click(await screen.findByRole("button", { name: /^Design/ }));
     await waitFor(() => expect(last(calls, "restart_session")).toMatchObject({ mode: "steps" }));
-    expect(await screen.findByRole("button", { name: "Workflow: Step by step · Design" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Workflow: Cards · Design" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Design/ })).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -78,7 +78,7 @@ describe("the start screen", () => {
     const option = await screen.findByRole("checkbox", { name: /Explain as you go/ });
     fireEvent.click(option);
     expect(option).toBeChecked();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Workflow: Step by step · Debug" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Workflow: Cards · Debug" })).toBeEnabled());
     const box = screen.getByRole("textbox", { name: "Message to Claude" });
     fireEvent.change(box, { target: { value: "saving crashes" } });
     fireEvent.keyDown(box, { key: "Enter" });
@@ -91,7 +91,7 @@ describe("switching flavour partway through", () => {
   it("sends the switch at once from the badge when Claude is idle, with the note", async () => {
     const calls = await launch();
     fireEvent.click(await screen.findByRole("button", { name: /^Design/ }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Workflow: Step by step · Design" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Workflow: Cards · Design" })).toBeEnabled());
     const box = screen.getByRole("textbox", { name: "Message to Claude" });
     fireEvent.change(box, { target: { value: "map the auth flow" } });
     fireEvent.keyDown(box, { key: "Enter" });
@@ -109,7 +109,7 @@ describe("switching flavour partway through", () => {
   it("leaves turning Explain as you go on or off for your next message, so the flavour doesn't start over", async () => {
     const calls = await launch();
     fireEvent.click(await screen.findByRole("button", { name: /^Build/ }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Workflow: Step by step · Build" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Workflow: Cards · Build" })).toBeEnabled());
     const box = screen.getByRole("textbox", { name: "Message to Claude" });
     fireEvent.change(box, { target: { value: "add slugify" } });
     fireEvent.keyDown(box, { key: "Enter" });
@@ -167,7 +167,7 @@ describe("the Work menu in the command palette", () => {
     expect(titles.some((t) => /team|canvas/i.test(t))).toBe(false);
     fireEvent.click(within(palette).getAllByRole("option").find((o) => o.textContent?.startsWith("Design"))!);
     await waitFor(() => expect(last(calls, "restart_session")).toMatchObject({ mode: "steps" }));
-    expect(await screen.findByRole("button", { name: "Workflow: Step by step · Design" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Workflow: Cards · Design" })).toBeInTheDocument();
   });
 
   it("Search all chats… opens History on its search box, which looks for text in every chat", async () => {

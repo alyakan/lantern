@@ -397,11 +397,11 @@ describe("ReviewPanel's tabs", () => {
     localStorage.clear();
   });
 
-  it("Plan in a chat with no plan says that Step by step chats show theirs here", () => {
+  it("Plan in a chat with no plan says that Cards chats show theirs here", () => {
     localStorage.clear();
     render(<ReviewPanel {...base} selected={null} follow />);
     fireEvent.click(screen.getByRole("tab", { name: "Plan" }));
-    expect(screen.getByText(/Step by step chats show their plan here/)).toBeInTheDocument();
+    expect(screen.getByText(/Cards chats show their plan here/)).toBeInTheDocument();
     localStorage.clear();
   });
 

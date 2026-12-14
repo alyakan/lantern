@@ -126,7 +126,7 @@ export function wasStopped(s: State): boolean {
 export function describe(change: Change, presetName: (id: string) => string = (id) => id): string {
   const words: string[] = [];
   if (change.permissions) words.push(change.permissions === "auto" ? "Auto" : "Ask");
-  if (change.workflow) words.push(change.workflow === "steps" ? "Step by step" : "Chat");
+  if (change.workflow) words.push(change.workflow === "steps" ? "Cards" : "Chat");
   if (change.preset) words.push(presetName(change.preset));
   const c = change.conversation;
   if (c?.provider) words.push(c.provider);

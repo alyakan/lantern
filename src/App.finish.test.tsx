@@ -84,7 +84,7 @@ describe("the end of a Build", { timeout: 180_000 }, () => {
     localStorage.setItem("review.collapsedByFolder", JSON.stringify({ [FOLDER]: true }));
     const calls = await launch(/^Permissions: /);
     fireEvent.click(await screen.findByRole("button", { name: /^Build/ }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Workflow: Step by step · Build" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Workflow: Cards · Build" })).toBeEnabled());
     const box = screen.getByRole("textbox", { name: "Message to Claude" });
     fireEvent.change(box, { target: { value: "Add retries" } });
     fireEvent.keyDown(box, { key: "Enter" });

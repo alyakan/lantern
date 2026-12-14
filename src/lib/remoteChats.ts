@@ -186,7 +186,7 @@ export interface RemoteContext {
 
 /** Why a phone may not have this workflow, or null: a chat or Step by step (an older phone's "team" is no workflow any more). */
 function checkWorkflow(workflow: string): string | null {
-  return workflow === "chat" || workflow === "steps" ? null : "A phone can only start a chat or Step by step.";
+  return workflow === "chat" || workflow === "steps" ? null : "A phone can only start a chat or Cards.";
 }
 
 /** Why a phone may not have this mode or preset, or null: Auto only when the Mac lets phones use it, a preset only if it is one of the Mac's. */

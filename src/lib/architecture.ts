@@ -2,6 +2,7 @@ import { findingsOf, withoutCue, type Finding } from "./review";
 import { mermaidBlock } from "./mermaid";
 import { architectureBlock, parseArchitecture, type ArchSpec } from "./archGraph";
 import type { StepPage } from "./steps";
+import { parseDeck } from "./deck";
 
 /**
  * Reads an Architecture part page into parts the app can lay out:
@@ -75,6 +76,8 @@ function textOf(page: StepPage): string {
 
 /** The Covers line of a part page, whether or not its sections are there. */
 export function coversOf(page: StepPage): string[] {
+  // A Design deck: every card's Covers line.
+  if (page.heading?.kind === "deck") return parseDeck(`# ${page.heading.deck} deck — ${page.heading.title}\n${textOf(page)}`)?.cards.flatMap((c) => c.covers) ?? [];
   if (page.heading?.kind !== "part") return [];
   const m = COVERS.exec(textOf(page));
   return m ? coveredIds(m[1]) : [];
@@ -93,7 +96,8 @@ export type ArchitectureMap = { page: string; title: string; nodes: Record<strin
 
 /** The map the pages so far have drawn: null until an Overview with a diagram comes. */
 export function architectureMap(pages: StepPage[]): ArchitectureMap | null {
-  const overview = [...pages].reverse().find((p) => p.heading?.kind === "overview" && (architectureBlock(textOf(p)) !== null || mermaidBlock(textOf(p)) !== null));
+  // An Overview page, or (Cards) a Design deck whose first card holds the map.
+  const overview = [...pages].reverse().find((p) => (p.heading?.kind === "overview" && (architectureBlock(textOf(p)) !== null || mermaidBlock(textOf(p)) !== null)) || (p.heading?.kind === "deck" && architectureBlock(textOf(p)) !== null));
   if (!overview) return null;
   const nodes: Record<string, string> = {};
   for (const p of pages) for (const id of coversOf(p)) nodes[id] ??= p.key;

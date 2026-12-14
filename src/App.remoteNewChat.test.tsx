@@ -491,7 +491,7 @@ describe("a chat a paired phone names", () => {
   });
 });
 
-describe("a chat a paired phone starts or switches to Step by step", () => {
+describe("a chat a paired phone starts or switches to Cards", () => {
   const firstSlot = (calls: Call[]) => String(sessions(calls)[0]?.[1]?.slot);
 
   it("starts in Step by step when asked", async () => {
@@ -508,7 +508,7 @@ describe("a chat a paired phone starts or switches to Step by step", () => {
     await fromPhone(ask({ workflow: "team" }));
     await waitFor(() => expect(answers(calls)).toHaveLength(1));
     expect(sessions(calls).length).toBe(before);
-    expect(answers(calls)[0]).toMatchObject({ slot: null, error: expect.stringContaining("only start a chat or Step by step") });
+    expect(answers(calls)[0]).toMatchObject({ slot: null, error: expect.stringContaining("only start a chat or Cards") });
   });
 
   it("puts a chat on Step by step without making it the project's Workflow", async () => {
