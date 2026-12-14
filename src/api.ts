@@ -532,6 +532,10 @@ export const api = {
   onRemoteRename: (cb: (r: RemoteRename) => void): Promise<UnlistenFn> => listen<RemoteRename>("remote-rename-chat", (e) => cb(e.payload)),
   /** A phone picked the One project, or showed every project again. */
   onRemoteSingle: (cb: (r: RemoteSingle) => void): Promise<UnlistenFn> => listen<RemoteSingle>("remote-single", (e) => cb(e.payload)),
+  /** A phone asked to make a chat of the project in `folder` its coordinator (the backend checked the folder is one of the Mac's projects). */
+  onRemoteStartCoordinator: (cb: (folder: string) => void): Promise<UnlistenFn> => listen<string>("remote-start-coordinator", (e) => cb(e.payload)),
+  /** A phone marked a thread (a chat that has a Lead) done, or open again. */
+  onRemoteResolveThread: (cb: (r: { slot: string; resolved: boolean }) => void): Promise<UnlistenFn> => listen<{ slot: string; resolved: boolean }>("remote-resolve-thread", (e) => cb(e.payload)),
   /** A paired phone asked to put a chat on Chat or Step by step. */
   onRemoteSetWorkflow: (cb: (r: RemoteSetWorkflow) => void): Promise<UnlistenFn> => listen<RemoteSetWorkflow>("remote-set-workflow", (e) => cb(e.payload)),
   /** A paired phone asked to put a chat on one of the presets. */

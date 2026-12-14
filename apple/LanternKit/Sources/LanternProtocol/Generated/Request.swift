@@ -37,6 +37,17 @@ public enum Request: Codable, Sendable, Hashable {
     /// too). Refused for a chat that has no conversation yet, and for a name with nothing in it.
     /// Only sent to a Mac whose Welcome lists "rename" in `features`: an older Mac ends the connection at a request it doesn't know.
     case rename(Rename)
+    /// Makes a chat of the project in `folder` (one of Request::Projects' ids) its coordinator: the Mac's window picks (or starts) the
+    /// Lead and takes the project's open chats under it as threads. Only sent to a Mac whose Welcome lists "coordinator" in `features`.
+    case startCoordinator(StartCoordinator)
+    /// The user starts the thread suggestion `id` of the coordinator `slot` (RemoteChat's `suggestions`): it runs in a worktree with
+    /// the coordinator's brief. Answered with the new thread's slot. Only sent to a Mac whose Welcome lists "coordinator".
+    case startSuggestedThread(StartSuggestedThread)
+    /// The user dismisses the thread suggestion `id` of the coordinator `slot`. Only sent to a Mac whose Welcome lists "coordinator".
+    case dismissSuggestedThread(DismissSuggestedThread)
+    /// Marks the thread `slot` (a chat that has a Lead) done, or open again: a resolved thread folds away. The Mac's window keeps it.
+    /// Only sent to a Mac whose Welcome lists "coordinator".
+    case resolveThread(ResolveThread)
     /// The projects a chat may be started in from the phone.
     case projects
     /// Starts a chat in `project` (one of Projects' ids) with `text` as its first message, without switching what the Mac's
@@ -466,6 +477,109 @@ public enum Request: Codable, Sendable, Hashable {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(slot, forKey: .slot)
             try c.encode(title, forKey: .title)
+        }
+    }
+
+    public struct StartCoordinator: Codable, Sendable, Hashable {
+        public var folder: String
+
+        public init(folder: String) {
+            self.folder = folder
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case folder
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            folder = try c.decode(String.self, forKey: .folder)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(folder, forKey: .folder)
+        }
+    }
+
+    public struct StartSuggestedThread: Codable, Sendable, Hashable {
+        public var id: String
+        public var slot: String
+
+        public init(id: String, slot: String) {
+            self.id = id
+            self.slot = slot
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case slot
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            slot = try c.decode(String.self, forKey: .slot)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(slot, forKey: .slot)
+        }
+    }
+
+    public struct DismissSuggestedThread: Codable, Sendable, Hashable {
+        public var id: String
+        public var slot: String
+
+        public init(id: String, slot: String) {
+            self.id = id
+            self.slot = slot
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case slot
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            slot = try c.decode(String.self, forKey: .slot)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(slot, forKey: .slot)
+        }
+    }
+
+    public struct ResolveThread: Codable, Sendable, Hashable {
+        public var resolved: Bool
+        public var slot: String
+
+        public init(resolved: Bool, slot: String) {
+            self.resolved = resolved
+            self.slot = slot
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case resolved
+            case slot
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            resolved = try c.decode(Bool.self, forKey: .resolved)
+            slot = try c.decode(String.self, forKey: .slot)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(resolved, forKey: .resolved)
+            try c.encode(slot, forKey: .slot)
         }
     }
 
@@ -1560,6 +1674,10 @@ public enum Request: Codable, Sendable, Hashable {
         case "close": self = .close(try Close(from: decoder))
         case "close_check": self = .closeCheck(try CloseCheck(from: decoder))
         case "rename": self = .rename(try Rename(from: decoder))
+        case "start_coordinator": self = .startCoordinator(try StartCoordinator(from: decoder))
+        case "start_suggested_thread": self = .startSuggestedThread(try StartSuggestedThread(from: decoder))
+        case "dismiss_suggested_thread": self = .dismissSuggestedThread(try DismissSuggestedThread(from: decoder))
+        case "resolve_thread": self = .resolveThread(try ResolveThread(from: decoder))
         case "projects": self = .projects
         case "new_chat": self = .newChat(try NewChat(from: decoder))
         case "controls": self = .controls
@@ -1646,6 +1764,18 @@ public enum Request: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .rename(payload):
             try c.encode("rename", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .startCoordinator(payload):
+            try c.encode("start_coordinator", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .startSuggestedThread(payload):
+            try c.encode("start_suggested_thread", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .dismissSuggestedThread(payload):
+            try c.encode("dismiss_suggested_thread", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .resolveThread(payload):
+            try c.encode("resolve_thread", forKey: .tag)
             try payload.encode(to: encoder)
         case .projects:
             try c.encode("projects", forKey: .tag)

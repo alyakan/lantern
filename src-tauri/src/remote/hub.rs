@@ -57,6 +57,10 @@ pub struct ChatInfo {
     pub pending: Option<super::protocol::RemotePending>,
     /// For a team's agent, as the window says: the Lead's slot, its role, and the project folder the Lead is in (None otherwise).
     pub team: Option<TeamOf>,
+    /// The chat is its project's coordinator, a thread the user marked done, and on a Lead the threads it suggested that wait.
+    pub coordinator: bool,
+    pub resolved: bool,
+    pub suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
 }
 
 /// Whose team an agent is in, as the window says.
@@ -84,6 +88,9 @@ pub struct Told {
     pub lead: Option<String>,
     pub role: Option<String>,
     pub project: Option<String>,
+    pub coordinator: bool,
+    pub resolved: bool,
+    pub suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
 }
 
 /// What came after a number a client had.
@@ -153,6 +160,10 @@ struct Log {
     switch_pending: Option<super::protocol::RemotePending>,
     /// The team it is an agent in, as the window last said.
     team: Option<TeamOf>,
+    /// Whether it is its project's coordinator, whether the user marked it done, and the threads it suggested that wait.
+    coordinator: bool,
+    resolved: bool,
+    suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
 }
 
 impl Log {
@@ -183,6 +194,19 @@ impl Log {
         self.team = lead.filter(|l| !l.is_empty() && *l != slot).map(|lead| TeamOf { lead: lead.to_string(), role: role.map(|r| short(r, 40)).filter(|r| !r.is_empty()), project: project.map(str::to_string) });
     }
 
+    /// A suggestion's words come from a model: control characters are stripped and the lengths capped, and a suggestion with no id
+    /// or no name is dropped.
+    fn set_coordination(&mut self, coordinator: bool, resolved: bool, suggestions: &[super::protocol::RemoteThreadSuggestion]) {
+        let short = |s: &str, n: usize| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>();
+        self.coordinator = coordinator;
+        self.resolved = resolved;
+        self.suggestions = suggestions
+            .iter()
+            .map(|s| super::protocol::RemoteThreadSuggestion { id: short(&s.id, 80), name: short(&s.name, 60), why: short(&s.why, 300) })
+            .filter(|s| !s.id.is_empty() && !s.name.is_empty())
+            .collect();
+    }
+
     fn set_account(&mut self, account: Option<&str>) {
         self.account = account.map(|a| a.chars().take(40).collect());
     }
@@ -206,6 +230,7 @@ impl Log {
         }
         self.set_color(t.color.as_deref());
         self.set_team(slot, t.lead.as_deref(), t.role.as_deref(), t.project.as_deref());
+        self.set_coordination(t.coordinator, t.resolved, &t.suggestions);
         self.switch_pending = t.pending.clone();
         if let Some(w) = t.workflow.as_deref() {
             self.set_flow(w);
@@ -249,6 +274,9 @@ impl Log {
             preview: self.doing.clone().or_else(|| self.said.clone()),
             pending: self.switch_pending.clone(),
             team: self.team.clone(),
+            coordinator: self.coordinator,
+            resolved: self.resolved,
+            suggestions: self.suggestions.clone(),
         }
     }
 

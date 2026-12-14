@@ -860,6 +860,23 @@ impl remote::gateway::Host for RemoteHost {
         self.app.emit("remote-rename-chat", remote::RenameRequest { slot: slot.to_string(), title }).map_err(|e| e.to_string())
     }
 
+    fn start_coordinator(&self, folder: String) -> Result<(), String> {
+        self.app.emit("remote-start-coordinator", folder).map_err(|e| e.to_string())
+    }
+
+    fn start_suggested(&self, slot: String, id: String) -> remote::gateway::BoxFut<Result<String, String>> {
+        let app = self.app.clone();
+        Box::pin(async move { app.state::<AppState>().orchestra.clone().start_suggested(&slot, &id).await })
+    }
+
+    fn dismiss_suggested(&self, slot: &str, id: &str) -> Result<(), String> {
+        self.app.state::<AppState>().orchestra.dismiss_suggested(slot, id)
+    }
+
+    fn resolve_thread(&self, slot: &str, resolved: bool) -> Result<(), String> {
+        self.app.emit("remote-resolve-thread", remote::ResolveRequest { slot: slot.to_string(), resolved }).map_err(|e| e.to_string())
+    }
+
     fn set_single(&self, folder: Option<String>) -> Result<(), String> {
         self.app.emit("remote-single", remote::SingleRequest { folder }).map_err(|e| e.to_string())
     }
