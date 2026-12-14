@@ -320,8 +320,8 @@ describe("restoring a chat with threads at launch", () => {
     });
   });
 
-  it("brings an agent back on the model it had, or Sonnet when none was saved, never on the project's own model", async () => {
-    // The project's preset runs its chats on Opus; the agents didn't.
+  it("brings a thread back on the model it was started on, when one was asked for", async () => {
+    // The project's preset runs its chats on Opus; this thread was started on Haiku.
     localStorage.setItem("settings.model", JSON.stringify("opus"));
     const withModel = team.map((c) => (c.orchestra?.role === "worker" ? { ...c, orchestra: { ...c.orchestra, model: "claude-haiku-5-5" } } : c));
     localStorage.setItem("session.openChats", JSON.stringify(withModel));
@@ -335,13 +335,13 @@ describe("restoring a chat with threads at launch", () => {
     expect(models("bbbb22")).toEqual(["opus"]);
   });
 
-  it("brings an agent saved before models were kept back on Sonnet", async () => {
+  it("brings a thread with no model of its own back on the project's preset, as any chat there", async () => {
     localStorage.setItem("settings.model", JSON.stringify("opus"));
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     await openThread();
     const open = () => calls.filter(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11");
-    await waitFor(() => expect(open().map(([, a]) => (a?.settings as { model?: string }).model)).toEqual(["sonnet"]));
+    await waitFor(() => expect(open().map(([, a]) => (a?.settings as { model?: string }).model)).toEqual(["opus"]));
   });
 
   it("brings the chat back with the review setting it had, the builder's role told to the backend, and saves them again", async () => {

@@ -43,18 +43,13 @@ describe("chatsToSave, for a team", () => {
     expect("agentRole" in (chatsToSave(team(), "s1", {}, {}, { s2: agent })[1].orchestra ?? {})).toBe(false);
   });
 
-  it("saves the tools its Lead gave an agent, so it comes back with them", () => {
-    const tools = { granted: ["mcp__claude_ai_Figma__get_screenshot", "WebFetch"], hidden: ["mcp__claude_ai_Linear"] };
-    const saved = chatsToSave(team(), "s1", {}, {}, { s2: { ...agent, tools } });
-    expect(saved[1].orchestra).toMatchObject({ role: "worker", tools });
-    expect("tools" in (chatsToSave(team(), "s1", {}, {}, { s2: agent })[1].orchestra ?? {})).toBe(false);
-  });
-
-  it("saves the model an agent runs on, so it comes back on that and not on the project's own", () => {
-    const saved = chatsToSave(team({ model: "claude-sonnet-5-5" }), "s1", {}, {}, { s2: agent });
-    expect(saved.find((c) => c.sessionId === "w1")?.orchestra).toMatchObject({ role: "worker", model: "claude-sonnet-5-5" });
-    // The Lead's own model isn't saved here: it follows the project.
-    expect(saved.find((c) => c.sessionId === "lead")?.orchestra).toEqual({ role: "main" });
+  it("saves the model a thread was started on only when one was asked for: otherwise it comes back on the project's preset", () => {
+    const asked = chatsToSave(team({ model: "claude-sonnet-5-5" }), "s1", {}, {}, { s2: { ...agent, model: "opus" } });
+    expect(asked.find((c) => c.sessionId === "w1")?.orchestra).toMatchObject({ role: "worker", model: "opus" });
+    // What it happened to run on is not pinned: it follows the project, as any chat there.
+    const plain = chatsToSave(team({ model: "claude-sonnet-5-5" }), "s1", {}, {}, { s2: agent });
+    expect("model" in (plain.find((c) => c.sessionId === "w1")?.orchestra ?? {})).toBe(false);
+    expect(plain.find((c) => c.sessionId === "lead")?.orchestra).toEqual({ role: "main" });
   });
 
   it("leaves out an agent its Lead stopped: it isn't brought back at launch", () => {

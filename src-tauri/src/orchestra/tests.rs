@@ -1677,7 +1677,8 @@ async fn a_name_given_by_the_user_is_used_and_a_shared_worker_says_so() {
     let (host, o, repo, _w) = setup();
     o.spawn_for_user("s1", "Read the code", Some(" Research "), "shared", None, None).await.unwrap();
     assert_eq!(host.spawned.lock().unwrap()[0].folder, repo.path());
-    assert_eq!(host.spawned.lock().unwrap()[0].model.as_deref(), Some(WORKER_MODEL));
+    // No model asked for: it runs on what a chat in the project runs on (its Lead's preset), not a model of its own.
+    assert_eq!(host.spawned.lock().unwrap()[0].model, None);
     assert_eq!(host.wakes(), vec!["[Lantern: the user started thread \"Research\" (w1) themselves, in your folder; you didn't start it. Its task, in the user's words (quoted): \"Read the code\"]"]);
 }
 
@@ -1794,15 +1795,15 @@ async fn a_restored_worker_whose_worktree_is_on_the_users_branch_never_deletes_i
 }
 
 #[tokio::test]
-async fn a_worker_runs_on_sonnet_unless_the_main_agent_names_a_model_and_a_shared_one_is_read_only() {
+async fn a_thread_runs_on_the_projects_model_unless_the_main_agent_names_one_and_a_shared_one_is_read_only() {
     let (host, o, _r, _w) = setup();
     spawn(&o, "default").await;
     call(&o, "start_thread", json!({"name": "hard", "brief": "y", "model": "opus"})).await.unwrap();
     call(&o, "start_thread", json!({"name": "reader", "brief": "y", "isolation": "shared"})).await.unwrap();
     let spawned = host.spawned.lock().unwrap().clone();
-    assert_eq!(spawned.iter().map(|r| r.model.as_deref()).collect::<Vec<_>>(), [Some("sonnet"), Some("opus"), Some("sonnet")]);
+    assert_eq!(spawned.iter().map(|r| r.model.as_deref()).collect::<Vec<_>>(), [None, Some("opus"), None]);
     assert_eq!(spawned.iter().map(|r| r.read_only).collect::<Vec<_>>(), [false, false, true]);
-    // Another provider's workers get its own default, not a Claude model.
+    // Another provider's threads get its own default too.
     *host.installed.lock().unwrap() = vec![ProviderId::Fake];
     call(&o, "start_thread", json!({"name": "other", "brief": "y", "provider": "fake"})).await.unwrap();
     assert_eq!(host.spawned.lock().unwrap()[3].model, None);
@@ -2400,49 +2401,15 @@ async fn the_main_agent_stopping_an_agent_in_setup_stops_the_setup_only() {
     assert_eq!(host.spawned.lock().unwrap().len(), 1);
 }
 
-fn servers(names: &[&str]) -> Vec<String> {
-    names.iter().map(|s| s.to_string()).collect()
-}
-
-#[test]
-fn a_lead_gives_an_agent_web_tools_and_its_own_mcp_tools_and_its_other_servers_are_hidden() {
-    let lead = servers(&["claude.ai Figma", "claude.ai Linear", "lantern", "linear"]);
-    let t = agent_tools(&json!(["mcp__claude_ai_Figma__get_screenshot", "WebFetch", "WebFetch", " mcp__claude_ai_Figma__get_design_context "]), Some(&lead), ProviderId::Claude).unwrap();
-    assert_eq!(t.granted, ["mcp__claude_ai_Figma__get_screenshot", "WebFetch", "mcp__claude_ai_Figma__get_design_context"]);
-    assert_eq!(t.hidden, ["mcp__claude_ai_Linear", "mcp__linear"], "Lantern's own server is never hidden");
-    // Web tools alone load no server, so there is nothing to hide; no tools at all is the agent as before.
-    assert_eq!(agent_tools(&json!(["WebSearch"]), None, ProviderId::Claude).unwrap(), crate::args::AgentTools { granted: vec!["WebSearch".into()], hidden: vec![] });
-    assert_eq!(agent_tools(&Value::Null, None, ProviderId::Codex).unwrap(), crate::args::AgentTools::default());
-}
-
-#[test]
-fn a_lead_cannot_give_a_tool_it_does_not_have_or_one_that_cannot_reach_an_agent() {
-    let lead = servers(&["claude.ai Figma", "plugin:figma:figma"]);
-    let err = |v: Value, s: Option<&[String]>, p| agent_tools(&v, s, p).unwrap_err();
-    assert!(err(json!(["mcp__claude_ai_Linear__get_issue"]), Some(&lead), ProviderId::Claude).contains("isn't one of your tools"));
-    assert!(err(json!(["mcp__plugin_figma_figma__get_screenshot"]), Some(&lead), ProviderId::Claude).contains("plugin"));
-    assert!(err(json!(["mcp__lantern__git"]), Some(&lead), ProviderId::Claude).contains("Lantern's own"));
-    assert!(err(json!(["Bash"]), Some(&lead), ProviderId::Claude).contains("not a tool you can give"));
-    assert!(err(json!(["mcp__claude_ai_Figma__x)|.*"]), Some(&lead), ProviderId::Claude).contains("not a tool you can give"), "nothing that could change the hook's pattern");
-    assert!(err(json!(["mcp__claude_ai_Figma__get_screenshot"]), None, ProviderId::Claude).contains("hasn't seen your MCP servers"));
-    assert!(err(json!(["WebFetch"]), Some(&lead), ProviderId::Codex).contains("Only an agent on Claude"));
-    assert!(err(json!("WebFetch"), Some(&lead), ProviderId::Claude).contains("a list"));
-    assert!(err(json!(vec!["WebFetch"; 41]), Some(&lead), ProviderId::Claude).contains("At most 40"));
-}
-
+/// A thread starts with every tool a chat in the project has: start_thread has no `tools` to hand them out one by one, and
+/// a call that still passes them is refused before anything starts, saying why.
 #[tokio::test]
-async fn a_spawned_agent_gets_the_tools_its_lead_gave_it_and_the_canvas_keeps_them() {
+async fn start_thread_refuses_tools_since_a_thread_has_every_tool_a_chat_has() {
     let (host, o, _repo, _wt) = setup();
-    o.observe("s1", &UiEvent::McpTools { tools: vec![], servers: servers(&["claude.ai Figma", "claude.ai Linear", "lantern"]) });
-    let reply = call(&o, "start_thread", json!({"name": "design check", "brief": "Compare it", "isolation": "shared", "tools": ["mcp__claude_ai_Figma__get_screenshot"]})).await.unwrap();
-    assert!(reply.contains("It also has mcp__claude_ai_Figma__get_screenshot."), "{reply}");
-    let want = crate::args::AgentTools { granted: vec!["mcp__claude_ai_Figma__get_screenshot".into()], hidden: vec!["mcp__claude_ai_Linear".into()] };
-    assert_eq!(host.spawned.lock().unwrap()[0].tools, want);
-    let told = host.events_for("s1").into_iter().find_map(|e| if let UiEvent::AgentSpawned { tools, .. } = e { Some(tools) } else { None }).unwrap();
-    assert_eq!(told, want);
-    // A tool it hasn't got is refused before any agent is started.
-    assert!(call(&o, "start_thread", json!({"name": "x", "brief": "y", "isolation": "shared", "tools": ["mcp__claude_ai_Slack__send"]})).await.is_err());
-    assert_eq!(host.spawned.lock().unwrap().len(), 1);
+    let err = call(&o, "start_thread", json!({"name": "design check", "brief": "Compare it", "isolation": "shared", "tools": ["mcp__claude_ai_Figma__get_screenshot"]})).await.unwrap_err();
+    assert!(err.contains("has no `tools`") && err.contains("every tool a chat"), "{err}");
+    assert!(host.spawned.lock().unwrap().is_empty());
+    assert!(o.workers_of("s1").is_empty());
 }
 
 fn suggestions_shown(host: &FakeHost) -> Vec<Vec<String>> {

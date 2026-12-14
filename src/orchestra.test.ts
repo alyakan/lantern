@@ -34,11 +34,10 @@ describe("a worker the main agent starts", () => {
     expect("role" in withWorker().agents.w1).toBe(false);
   });
 
-  it("keeps the tools its Lead gave it, and has none when it was given none", () => {
-    const tools = { granted: ["mcp__claude_ai_Figma__get_screenshot"], hidden: ["mcp__claude_ai_Linear"] };
-    const c = chatsReducer(initialChats(main), on("s1", { ...spawned, tools }));
-    expect(c.agents.w1.tools).toEqual(tools);
-    expect("tools" in withWorker().agents.w1).toBe(false);
+  it("keeps the model it was started on when one was asked for, and none otherwise (it runs on the project's preset)", () => {
+    const c = chatsReducer(initialChats(main), on("s1", { ...spawned, model: "opus" }));
+    expect(c.agents.w1.model).toBe("opus");
+    expect("model" in withWorker().agents.w1).toBe(false);
   });
 
   it("starts in the mode the backend gave it, never assumed", () => {

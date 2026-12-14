@@ -1,6 +1,6 @@
 //! A running `claude` process: stream-json lines in and out, and the control requests on the same pipes.
 
-use crate::args::{add_settings, enabled_plugins, launch_args, Role, ADVISOR_REVIEW_ENV};
+use crate::args::{add_settings, enabled_plugins, launch_args, ADVISOR_REVIEW_ENV};
 use crate::endpoints::gateway_env;
 use crate::session::{EditHook, SessionConfig};
 use crate::stream_parser::StreamParser;
@@ -47,9 +47,9 @@ fn deliver(replies: &Replies, line: &str) -> bool {
 /// The claude command for `cfg`: program, arguments, environment and folder, before it is started.
 fn command(cfg: &SessionConfig) -> Command {
     let mut cmd = Command::new(&cfg.binary);
-    let worker = matches!(cfg.helper.role, Role::Worker { .. });
-    // A worker, and a chat whose preset turns plugins off, start with none of the user's plugins: which those are is read from
-    // their settings (see launch_args).
+    // A read-only thread, and a chat whose preset turns plugins off, start with none of the user's plugins: which those are is
+    // read from their settings (see launch_args). Any other thread starts as a chat in its folder would.
+    let worker = cfg.helper.role.reads_only();
     let plugins = if worker || cfg.plugins_off { std::env::var_os("HOME").map(|home| enabled_plugins(std::path::Path::new(&home), &cfg.folder)).unwrap_or_default() } else { vec![] };
     let mut args = launch_args(cfg.mode, cfg.auto_approve, cfg.resume.as_deref(), cfg.model.as_deref(), cfg.effort.as_deref(), cfg.advisor.as_deref(), &cfg.helper, &plugins);
     if !worker && cfg.plugins_off {
@@ -448,7 +448,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default(), coordinator: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -518,12 +518,18 @@ mod tests {
         assert_eq!(env, vec![set("CLAUDE_CODE_SUBAGENT_MODEL", "haiku"), set("ENABLE_COMMIT_REVIEW", "0"), set("ENABLE_STOP_REVIEW", "0"), set("PATH", "/custom/bin:/usr/bin")]);
         assert_eq!(cmd.get_current_dir(), Some(dir.path()));
 
-        // A worker: no advisor whatever the preset says, so the plugin (which it doesn't load) isn't told anything.
-        let mut worker = cfg.clone();
-        worker.helper.role = crate::args::Role::Worker { name: "w".into(), read_only: false };
-        let args: Vec<String> = command(&worker).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        // A thread starts as the chat would: the same advisor, environment and servers.
+        let mut thread = cfg.clone();
+        thread.helper.role = crate::args::Role::Worker { name: "w".into(), read_only: false };
+        let args: Vec<String> = command(&thread).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().any(|a| a == "--advisor") && !args.iter().any(|a| a == "--strict-mcp-config" || a == "--tools"), "{args:?}");
+        assert!(command(&thread).as_std().get_envs().any(|(k, _)| k == "ENABLE_STOP_REVIEW"));
+        // A read-only thread: no advisor whatever the preset says, so the plugin (which it doesn't load) isn't told anything.
+        let mut reader = cfg.clone();
+        reader.helper.role = crate::args::Role::Worker { name: "r".into(), read_only: true };
+        let args: Vec<String> = command(&reader).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(!args.iter().any(|a| a == "--advisor") && args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
-        assert!(!command(&worker).as_std().get_envs().any(|(k, _)| k == "ENABLE_STOP_REVIEW"));
+        assert!(!command(&reader).as_std().get_envs().any(|(k, _)| k == "ENABLE_STOP_REVIEW"));
 
         // Nothing chosen: no environment of its own, no advisor.
         let bare = command(&config("/bin/claude".into(), dir.path(), None));

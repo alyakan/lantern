@@ -994,7 +994,7 @@ done
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default(), coordinator: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false },
             path_env: None,
             endpoint: None,
             config_dir: None,

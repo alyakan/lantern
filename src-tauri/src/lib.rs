@@ -1490,7 +1490,6 @@ impl orchestra::Host for AppHost {
             // The worker's folder is a worktree, but it belongs to its Lead's project: it gets the notes the Lead started with.
             let notes = cfg.helper.project_notes.clone();
             cfg.helper = helper_config(&s, cfg.provider, Role::Worker { name: req.name, read_only: req.read_only }, notes)?;
-            cfg.helper.agent_tools = req.tools;
             cfg.path_env = login_path(&state).await;
             launch(&self.app, &req.slot, &s, cfg, true).await?;
             // The main agent's mode may have been lowered while this one started (the mode it was given was read before):
@@ -2008,16 +2007,13 @@ async fn storage_delete(state: State<'_, AppState>, ids: Vec<String>) -> Result<
 fn helper_config(slot: &Slot, provider: ProviderId, role: Role, project_notes: Option<String>) -> Result<HelperConfig, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let publish_artifacts = capabilities_of(provider).publishes_artifacts;
-    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts, agent_tools: Default::default(), coordinator: false })
+    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts, coordinator: false })
 }
 
 /// A running chat's helper config made again for a restart in `role`: what was given it at its start that the role still
 /// has (a thread's granted tools, a coordinator's job) comes with it.
 fn helper_again(slot: &Slot, cfg: &SessionConfig, role: Role) -> Result<HelperConfig, String> {
     let mut helper = helper_config(slot, cfg.provider, role, cfg.helper.project_notes.clone())?;
-    if helper.role == cfg.helper.role {
-        helper.agent_tools = cfg.helper.agent_tools.clone();
-    }
     helper.coordinator = cfg.helper.coordinator && matches!(helper.role, Role::Main);
     Ok(helper)
 }
@@ -2167,9 +2163,6 @@ struct WorkerSettings {
     /// The role it was started in, which decides whether a finished turn of its starts a review (see orchestra/review.rs).
     #[serde(default)]
     role: Option<roles::RoleTag>,
-    /// The tools its Lead gave it (see args::AgentTools), as the app saved them from its agent_spawned event.
-    #[serde(default)]
-    tools: args::AgentTools,
     /// The user moved a chat of their own under the Lead (see Orchestra::adopt_chat): it reports to the Lead, but runs as
     /// the ordinary chat it was started as.
     #[serde(default)]
@@ -2270,7 +2263,6 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         Some(w) => state.slots.get(&w.parent).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(|c| c.helper.project_notes.clone())),
         None => settings.project_notes.as_deref().and_then(args::clean_project_notes),
     };
-    let agent_tools = settings.worker.as_ref().map(|w| w.tools.clone()).unwrap_or_default();
     let mut cfg = SessionConfig {
         provider: settings.provider,
         binary: claude_path.into(),
@@ -2286,10 +2278,12 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         helper: helper_config(
             slot,
             settings.provider,
+            // A thread is never a lead, whatever the window asks: threads don't start threads. One the user moved under a
+            // coordinator runs as the ordinary chat it was, which has no thread tools either.
             match (settings.orchestrator, settings.worker) {
-                (true, _) => Role::Main,
-                (false, Some(w)) if w.adopted => Role::Normal,
-                (false, Some(w)) => Role::Worker { name: w.name, read_only: w.shared || w.read_only },
+                (_, Some(w)) if w.adopted => Role::Normal,
+                (_, Some(w)) => Role::Worker { name: w.name, read_only: w.shared || w.read_only },
+                (true, None) => Role::Main,
                 (false, None) => Role::Normal,
             },
             notes,
@@ -2298,8 +2292,7 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         endpoint,
         config_dir,
     };
-    cfg.helper.agent_tools = agent_tools;
-    cfg.helper.coordinator = settings.orchestrator && settings.coordinator;
+    cfg.helper.coordinator = cfg.helper.role == Role::Main && settings.coordinator;
     cap_mode(&mut cfg, ceiling);
     Ok(cfg)
 }
@@ -2893,9 +2886,11 @@ fn lead_provider(provider: ProviderId) -> Result<(), String> {
     }
 }
 
-fn role_after(role: &Role, team: Option<bool>, agents: usize) -> Result<Role, String> {
+/// `thread`: the chat is a thread (one the user moved under a coordinator runs as Role::Normal): it never becomes a lead.
+fn role_after(role: &Role, team: Option<bool>, agents: usize, thread: bool) -> Result<Role, String> {
     match (role, team) {
         (Role::Worker { .. }, _) | (_, None) => Ok(role.clone()),
+        (_, Some(true)) if thread => Ok(role.clone()),
         (_, Some(true)) => Ok(Role::Main),
         (Role::Main, Some(false)) if agents > 0 => Err("This chat still has threads. Close them first, then switch its Workflow.".into()),
         (_, Some(false)) => Ok(Role::Normal),
@@ -2911,7 +2906,7 @@ async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: Strin
     let s = state.slots.get(&slot)?;
     let running_id = s.session.lock().await.as_ref().and_then(|x| x.session_id());
     let mut cfg = s.config.lock().unwrap().clone().ok_or("No folder is open")?;
-    let role = role_after(&cfg.helper.role, team, state.orchestra.workers_of(&slot).len())?;
+    let role = role_after(&cfg.helper.role, team, state.orchestra.workers_of(&slot).len(), state.orchestra.is_worker(&slot))?;
     if matches!(role, Role::Main) {
         lead_provider(cfg.provider)?;
     }
@@ -5443,7 +5438,7 @@ mod hooks_flow_tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default(), coordinator: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -5696,7 +5691,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default(), coordinator: false },
+            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -5811,15 +5806,15 @@ mod tests {
     /// only once its agents are gone. A worker's role is its Lead's, whatever is asked.
     #[test]
     fn choosing_team_in_a_chat_makes_it_the_lead_and_leaving_needs_no_agents() {
-        assert_eq!(role_after(&Role::Normal, Some(true), 0), Ok(Role::Main));
-        assert_eq!(role_after(&Role::Normal, None, 0), Ok(Role::Normal));
-        assert_eq!(role_after(&Role::Main, Some(true), 3), Ok(Role::Main));
-        assert_eq!(role_after(&Role::Main, None, 3), Ok(Role::Main));
-        assert_eq!(role_after(&Role::Main, Some(false), 0), Ok(Role::Normal));
-        assert!(role_after(&Role::Main, Some(false), 2).unwrap_err().contains("still has threads"));
+        assert_eq!(role_after(&Role::Normal, Some(true), 0, false), Ok(Role::Main));
+        assert_eq!(role_after(&Role::Normal, None, 0, false), Ok(Role::Normal));
+        assert_eq!(role_after(&Role::Main, Some(true), 3, false), Ok(Role::Main));
+        assert_eq!(role_after(&Role::Main, None, 3, false), Ok(Role::Main));
+        assert_eq!(role_after(&Role::Main, Some(false), 0, false), Ok(Role::Normal));
+        assert!(role_after(&Role::Main, Some(false), 2, false).unwrap_err().contains("still has threads"));
         let worker = Role::Worker { name: "w".into(), read_only: false };
         for team in [Some(true), Some(false), None] {
-            assert_eq!(role_after(&worker, team, 0), Ok(worker.clone()), "{team:?}");
+            assert_eq!(role_after(&worker, team, 0, false), Ok(worker.clone()), "{team:?}");
         }
     }
 

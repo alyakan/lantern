@@ -2,7 +2,7 @@ import { chatTitle, type AgentMeta } from "../sessions";
 import type { AgentRole } from "./roles";
 import type { ReviewSetting } from "./reviewChain";
 import type { State } from "../store";
-import type { AgentTools, RelocationEntry } from "../types";
+import type { RelocationEntry } from "../types";
 import { savedModeOf } from "./workflow";
 
 /**
@@ -11,7 +11,7 @@ import { savedModeOf } from "./workflow";
  */
 export type SavedTeamRole =
   | { role: "main"; review?: ReviewSetting; coordinator?: boolean }
-  | { role: "worker"; name: string; parentSession: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; agentRole?: AgentRole; tools?: AgentTools; hidden?: boolean; model?: string; adopted?: boolean; resolved?: number };
+  | { role: "worker"; name: string; parentSession: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; agentRole?: AgentRole; hidden?: boolean; model?: string; adopted?: boolean; resolved?: number };
 
 /** An open chat as saved for the next launch: its conversation (if it has one), where, and what was typed in its box. */
 export interface SavedChat {
@@ -28,8 +28,9 @@ export interface SavedChat {
 const KEY = "session.openChats";
 
 /** A thread's place in its Lead's team, as saved: the Lead is named by its session, which a restart keeps (slots it doesn't). */
-function workerRole(meta: AgentMeta, parentSession: string, model?: string): SavedTeamRole {
-  return { role: "worker", name: meta.name, parentSession, branch: meta.branch, base: meta.base, isolation: meta.isolation, ...(meta.role ? { agentRole: meta.role } : {}), ...(meta.tools ? { tools: meta.tools } : {}), ...(meta.hidden ? { hidden: true } : {}), ...(model ? { model } : {}), ...(meta.adopted ? { adopted: true } : {}), ...(meta.resolved ? { resolved: meta.resolved } : {}) };
+/** `model` only when one was asked for: otherwise it comes back on its project's preset, as any chat there. */
+function workerRole(meta: AgentMeta, parentSession: string): SavedTeamRole {
+  return { role: "worker", name: meta.name, parentSession, branch: meta.branch, base: meta.base, isolation: meta.isolation, ...(meta.role ? { agentRole: meta.role } : {}), ...(meta.hidden ? { hidden: true } : {}), ...(meta.model ? { model: meta.model } : {}), ...(meta.adopted ? { adopted: true } : {}), ...(meta.resolved ? { resolved: meta.resolved } : {}) };
 }
 
 function withoutTeam(saved: SavedChat): SavedChat {
@@ -54,7 +55,7 @@ export function savedChatOf(slot: string, slots: Record<string, State>, active: 
     const meta = agents[slot];
     const parentSession = meta ? (slots[meta.parent]?.sessionId ?? null) : null;
     if (!meta || !parentSession) return meta?.adopted ? withoutTeam(saved) : saved;
-    return { ...saved, orchestra: workerRole(meta, parentSession, s.asleepSaved.orchestra?.role === "worker" ? s.asleepSaved.orchestra.model : undefined) };
+    return { ...saved, orchestra: workerRole(meta, parentSession) };
   }
   // An asleep chat has no messages in memory, but it has its conversation.
   const sessionId = s.items.length > 0 || s.status === "asleep" ? s.sessionId : null;
@@ -68,7 +69,7 @@ export function savedChatOf(slot: string, slots: Record<string, State>, active: 
   const orchestra: SavedTeamRole | undefined = s.orchestrator
     ? { role: "main", ...(s.review.on ? { review: s.review } : {}), ...(s.coordinator ? { coordinator: true } : {}) }
     : meta && parentSession
-      ? workerRole(meta, parentSession, s.model ?? undefined)
+      ? workerRole(meta, parentSession)
       : undefined;
   return { sessionId, folder: s.folder, title: meta?.name ?? chatTitle(s, titles), draft, active: slot === active, ...(orchestra ? { orchestra } : {}) };
 }
