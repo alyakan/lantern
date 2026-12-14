@@ -103,8 +103,20 @@ struct ChatsView: View {
                 .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 400)
         } content: {
             if let project {
-                ProjectInboxView(project: project, open: $open, sideBySide: width == .regular)
-                    .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
+                if let coordinator = coordinatorOf(model.sync.state.chats, project: project) {
+                    if width == .compact {
+                        // A project with a coordinator is that chat: on a phone the project's page is the chat itself (its
+                        // threads are in the chat), so Back goes to Home.
+                        projectChat(project, coordinator: coordinator)
+                    } else {
+                        // On an iPad the chat opens beside its threads, and the chats beside it.
+                        ThreadsSheet(slot: coordinator, column: project) { open = $0 }
+                            .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
+                    }
+                } else {
+                    ProjectInboxView(project: project, open: $open, sideBySide: width == .regular)
+                        .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
+                }
             } else {
                 NoProjectView()
             }
@@ -128,6 +140,10 @@ struct ChatsView: View {
         // A chat opened from anywhere (a notification, a new chat, a search) opens in its project.
         .onAppear { followOpen() }
         .onChange(of: open) { _, _ in followOpen() }
+        // Back from a project's chat to Home lets the chat go, as a list does by itself: the same project opens its coordinator again.
+        .onChange(of: project) { _, now in
+            if now == nil, width == .compact, let open, coordinatorOf(model.sync.state.chats, project: model.sync.state.chats.first { $0.slot == open }?.project ?? "") != nil { self.open = nil }
+        }
         // A tapped notification opens its chat (once the chats are listed, so a chat the phone hasn't heard of yet still opens).
         .task(id: push.opening) {
             guard let slot = push.opening else { return }
@@ -150,6 +166,16 @@ struct ChatsView: View {
 }
 
 extension ChatsView {
+    /// A phone's page for a project with a coordinator: the chat that was opened in it (a thread, say), else the coordinator.
+    func projectChat(_ project: String, coordinator: String) -> some View {
+        let chats = model.sync.state.chats
+        let target = open.flatMap { slot in chats.contains { $0.slot == slot && ($0.project ?? "") == project } ? slot : nil } ?? coordinator
+        let stack = threadStack(open: target, chats: chats)
+        return ChatStack(root: stack.root ?? target, threads: stack.threads) { self.open = $0 }
+            .id(target)
+            .toolbar(.hidden, for: .tabBar)
+    }
+
     /// The project of the open chat (or of the chat being started), so the chat sits in its project's inbox.
     func followOpen() {
         guard let open else { return }

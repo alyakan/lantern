@@ -46,6 +46,20 @@ public struct ChatThreads: Equatable, Sendable {
     public let ready: Int
 }
 
+private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int]) -> ThreadEntry {
+    let role = clean(c.role)
+    let label = switch c.status {
+    case .needsYou: "Needs you"
+    case .working: "Working"
+    case .asleep: "Asleep"
+    case .ended: "Stopped"
+    default: "Done"
+    }
+    let spent = c.status == .working ? ago(workingSince[c.slot] ?? c.activeAt, now: now) : "now"
+    return ThreadEntry(slot: c.slot, title: clean(withoutRole(c.title ?? "", role)) ?? role ?? "A thread", role: role, status: c.status, label: label,
+                       line: clean(c.preview), when: spent == "now" ? nil : spent, resolved: c.resolved == true, readyToMerge: c.readyToMerge == true)
+}
+
 /// The threads of chat `lead`, grouped; nil when it has none (or is a thread itself, which has none). A thread the user marked
 /// resolved leaves the groups (and the line's count) for `resolved`. A thread whose merge proposal is open is Ready to merge,
 /// whether or not the Mac also marks it as needing you, unless it is still working.
@@ -53,19 +67,7 @@ public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSinc
     guard let owner = chats.first(where: { $0.slot == lead }), owner.lead == nil else { return nil }
     let mine = chats.filter { $0.lead == lead && $0.slot != lead }
     guard !mine.isEmpty else { return nil }
-    func entry(_ c: RemoteChat) -> ThreadEntry {
-        let role = clean(c.role)
-        let label = switch c.status {
-        case .needsYou: "Needs you"
-        case .working: "Working"
-        case .asleep: "Asleep"
-        case .ended: "Stopped"
-        default: "Done"
-        }
-        let spent = c.status == .working ? ago(workingSince[c.slot] ?? c.activeAt, now: now) : "now"
-        return ThreadEntry(slot: c.slot, title: clean(withoutRole(c.title ?? "", role)) ?? role ?? "A thread", role: role, status: c.status, label: label,
-                           line: clean(c.preview), when: spent == "now" ? nil : spent, resolved: c.resolved == true, readyToMerge: c.readyToMerge == true)
-    }
+    func entry(_ c: RemoteChat) -> ThreadEntry { threadEntry(c, now: now, workingSince: workingSince) }
     // As the Mac groups them: needing you beats everything (a resolved thread that needs you isn't folded away), then a merge
     // to approve, then working, then idle.
     let waitingChats = mine.filter { $0.status == .needsYou }
@@ -103,9 +105,33 @@ public func suggestionsOf(_ chats: [RemoteChat], lead: String) -> [SuggestedThre
     }
 }
 
+/// The chat that is `project`'s coordinator, nil for a project without one. A project is its coordinator's conversation: opening
+/// the project opens this chat.
+public func coordinatorOf(_ chats: [RemoteChat], project: String) -> String? {
+    chats.first { $0.coordinator == true && $0.lead == nil && ($0.project ?? "") == project }?.slot
+}
+
 /// Whether a chat of `project` is its coordinator already.
 public func hasCoordinator(_ chats: [RemoteChat], project: String) -> Bool {
-    chats.contains { $0.coordinator == true && $0.lead == nil && ($0.project ?? "") == project }
+    coordinatorOf(chats, project: project) != nil
+}
+
+/// The chats that sit beside a coordinator in its project without being its threads (a routine's chat, say): the project's page
+/// is gone, so the coordinator's Threads sheet lists them. Empty for a chat that isn't a coordinator. Needing you first, then
+/// working, then the rest by when they last did something.
+public func otherChatsOf(_ chats: [RemoteChat], coordinator: String, now: Int, workingSince: [String: Int] = [:]) -> [ThreadEntry] {
+    guard let owner = chats.first(where: { $0.slot == coordinator }), owner.coordinator == true, owner.lead == nil else { return [] }
+    let project = owner.project ?? ""
+    func rank(_ c: RemoteChat) -> Int { c.status == .needsYou ? 0 : c.status == .working ? 1 : 2 }
+    return chats
+        .filter { $0.slot != coordinator && $0.lead == nil && ($0.project ?? "") == project }
+        .sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.activeAt > $1.activeAt }
+        .map { threadEntry($0, now: now, workingSince: workingSince) }
+}
+
+/// "2 other chats", for the line over a coordinator's box when it has no threads yet.
+public func otherChatsLine(_ count: Int) -> String {
+    "\(count) other \(count == 1 ? "chat" : "chats")"
 }
 
 /// A project's rows with its coordinator first (the rest keep their order).

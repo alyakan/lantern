@@ -54,6 +54,15 @@ struct HomeView: View {
         .decideSheet($deciding)
     }
 
+    /// Picking a project opens it. A project with a coordinator is that chat: a phone's page for it is the coordinator's chat
+    /// itself (see ChatsView), and an iPad opens the chat beside the project's threads.
+    private var picking: Binding<String?> {
+        Binding(get: { project }, set: { picked in
+            project = picked
+            if sideBySide, let picked, let coordinator = coordinatorOf(model.sync.state.chats, project: picked) { open = coordinator }
+        })
+    }
+
     private func list(now: Int) -> some View {
         let s = model.sync.state
         let all = rows(s.chats.filter { s.single == nil || $0.project == s.single?.name }, now: now, seen: model.seen.marks, workingSince: s.workingSince, pins: model.pins.slots)
@@ -67,7 +76,7 @@ struct HomeView: View {
         }
         let hero = heroOf(waits, skipping: skip)
         let elsewhere = waits.contains { skip.contains($0.waiting.requestId) }
-        return List(selection: $project) {
+        return List(selection: picking) {
             if query.isEmpty, let hero {
                 NeedsYouHero(hero: hero) { queue in
                     deciding = DecideRequest(slot: hero.slot, requestId: hero.requestId, queue: queue)

@@ -21,11 +21,16 @@ struct ThreadsLine: View {
 
     var body: some View {
         let s = model.sync.state
-        if let threads = threadsOf(s.chats, lead: slot, now: Int(Date().timeIntervalSince1970 * 1000), workingSince: s.workingSince) {
-            Button { open = true } label: { line(threads) }
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let threads = threadsOf(s.chats, lead: slot, now: now, workingSince: s.workingSince)
+        // A coordinator stands for its project, so the chats beside it (a routine's) are listed here too.
+        let others = otherChatsOf(s.chats, coordinator: slot, now: now, workingSince: s.workingSince)
+        if threads != nil || !others.isEmpty {
+            let text = threads?.line ?? otherChatsLine(others.count)
+            Button { open = true } label: { line(text: text, needsYou: (threads?.needsYou ?? 0) > 0) }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Threads, \(threads.line)")
-                .accessibilityHint("Lists this chat's threads")
+                .accessibilityLabel("Threads, \(text)")
+                .accessibilityHint(others.isEmpty ? "Lists this chat's threads" : "Lists this chat's threads and the other chats in this project")
                 .sheet(isPresented: $open, onDismiss: {
                     guard let thread = picked else { return }
                     picked = nil
@@ -46,12 +51,12 @@ struct ThreadsLine: View {
     }
 
     /// The slim line: a mark, how they stand, and a chevron up.
-    private func line(_ t: ChatThreads) -> some View {
+    private func line(text: String, needsYou: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "square.stack")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(t.needsYou > 0 ? theme.accentInk : theme.ink2)
-            Text(t.line)
+                .foregroundStyle(needsYou ? theme.accentInk : theme.ink2)
+            Text(text)
                 .font(.lantern(.callout).weight(.semibold))
                 .foregroundStyle(theme.ink)
                 .lineLimit(1)
@@ -72,6 +77,9 @@ struct ThreadsLine: View {
 /// chat.
 struct ThreadsSheet: View {
     let slot: String
+    /// On an iPad, a coordinator's project is a column of its threads beside its chat: no sheet's frame, the project's name for a
+    /// title.
+    var column: String?
     let pick: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
@@ -85,6 +93,19 @@ struct ThreadsSheet: View {
     @State private var problem: String?
 
     var body: some View {
+        if let column {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                list(now: Int(context.date.timeIntervalSince1970 * 1000))
+            }
+            .background(theme.ground)
+            .navigationTitle(column)
+            .toolbarTitleDisplayMode(.large)
+        } else {
+            sheet
+        }
+    }
+
+    private var sheet: some View {
         NavigationStack {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 list(now: Int(context.date.timeIntervalSince1970 * 1000))
@@ -103,11 +124,21 @@ struct ThreadsSheet: View {
     @ViewBuilder
     private func list(now: Int) -> some View {
         let s = model.sync.state
-        if let threads = threadsOf(s.chats, lead: slot, now: now, workingSince: s.workingSince) {
+        let threads = threadsOf(s.chats, lead: slot, now: now, workingSince: s.workingSince)
+        let others = otherChatsOf(s.chats, coordinator: slot, now: now, workingSince: s.workingSince)
+        if threads != nil || !others.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    ForEach(threads.groups) { group($0) }
-                    if !threads.resolved.isEmpty { resolvedFold(threads.resolved) }
+                    if let threads {
+                        ForEach(threads.groups) { group($0) }
+                        if !threads.resolved.isEmpty { resolvedFold(threads.resolved) }
+                    }
+                    if !others.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Eyebrow("Other chats · \(others.count)")
+                            card(others, threads: false)
+                        }
+                    }
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.triangle.fill")
                             .font(.lantern(.footnote))
@@ -119,6 +150,7 @@ struct ThreadsSheet: View {
                 .padding(.bottom, 24)
             }
             .animation(.smooth(duration: 0.3), value: threads)
+            .animation(.smooth(duration: 0.3), value: others)
             .animation(.smooth(duration: 0.3), value: showResolved)
         } else {
             ContentUnavailableView("No threads", systemImage: "square.stack",
@@ -133,11 +165,11 @@ struct ThreadsSheet: View {
         }
     }
 
-    private func card(_ rows: [ThreadEntry]) -> some View {
+    private func card(_ rows: [ThreadEntry], threads: Bool = true) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { n, e in
                 if n > 0 { Rectangle().fill(theme.line).frame(height: 0.5).padding(.leading, 34) }
-                row(e)
+                row(e, resolvable: threads)
             }
         }
         .sheetCard()
@@ -190,7 +222,8 @@ struct ThreadsSheet: View {
         return model.sync.hasCoordinator
     }
 
-    private func row(_ e: ThreadEntry) -> some View {
+    /// `resolvable`: a thread of this chat (a chat beside it can't be marked resolved).
+    private func row(_ e: ThreadEntry, resolvable: Bool) -> some View {
         Button { pick(e.slot) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 dot(e)
@@ -226,7 +259,7 @@ struct ThreadsSheet: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            if mayResolve {
+            if mayResolve, resolvable {
                 if e.resolved {
                     Button("Reopen", systemImage: "arrow.uturn.backward") { resolve(e, false) }
                 } else {
@@ -236,7 +269,7 @@ struct ThreadsSheet: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens this thread")
-        .accessibilityAction(named: e.resolved ? "Reopen" : "Resolve") { if mayResolve { resolve(e, !e.resolved) } }
+        .accessibilityAction(named: e.resolved ? "Reopen" : "Resolve") { if mayResolve, resolvable { resolve(e, !e.resolved) } }
     }
 
     @ViewBuilder

@@ -152,3 +152,50 @@ struct ThreadsTests {
         #expect(threadQuestionOf(list, waiting: waiting, lead: "gone") == nil)
     }
 }
+
+@Suite("A project that has a coordinator opens into it")
+struct CoordinatorProjectTests {
+    let now = 100 * 60000
+
+    private func project(_ slot: String, _ project: String, title: String = "A chat", status: ChatStatus = .idle, lead: String? = nil,
+                         coordinator: Bool? = nil, activeAt: Int = 1000) -> RemoteChat {
+        RemoteChat(activeAt: activeAt, coordinator: coordinator, lastSeq: 1, lead: lead, project: project, slot: slot, status: status, title: title)
+    }
+
+    @Test func findsTheCoordinatorOfAProjectAndNoneForAProjectWithout() {
+        let list = [project("a", "lantern"), project("c", "lantern", coordinator: true), project("t", "lantern", lead: "c"), project("x", "fuelfox")]
+        #expect(coordinatorOf(list, project: "lantern") == "c")
+        #expect(coordinatorOf(list, project: "fuelfox") == nil)
+        #expect(coordinatorOf(list, project: "nowhere") == nil)
+        #expect(hasCoordinator(list, project: "lantern"))
+        // A thread is never a project's coordinator, whatever it is marked.
+        #expect(coordinatorOf([project("t", "lantern", lead: "c", coordinator: true)], project: "lantern") == nil)
+    }
+
+    @Test func listsTheChatsBesideTheCoordinatorButNotItsThreadsNorOtherProjects() {
+        let list = [
+            project("c", "lantern", title: "Coordinator", coordinator: true),
+            project("t1", "lantern", title: "Login form", lead: "c"),
+            project("r1", "lantern", title: "Routine: nightly", activeAt: 3000),
+            project("r2", "lantern", title: "Routine: weekly", status: .needsYou, activeAt: 2000),
+            project("x", "fuelfox", title: "Elsewhere"),
+        ]
+        let others = otherChatsOf(list, coordinator: "c", now: now)
+        // Needing you first, then the rest by when they last did something.
+        #expect(others.map(\.slot) == ["r2", "r1"])
+        #expect(others.map(\.label) == ["Needs you", "Done"])
+    }
+
+    @Test func hasNoOthersForAChatThatIsNotACoordinator() {
+        let list = [project("c", "lantern", coordinator: true), project("a", "lantern"), project("t", "lantern", lead: "c")]
+        #expect(otherChatsOf(list, coordinator: "a", now: now).isEmpty)
+        #expect(otherChatsOf(list, coordinator: "t", now: now).isEmpty)
+        #expect(otherChatsOf(list, coordinator: "gone", now: now).isEmpty)
+        #expect(otherChatsOf([project("c", "lantern", coordinator: true)], coordinator: "c", now: now).isEmpty)
+    }
+
+    @Test func saysHowManyOtherChatsThereAre() {
+        #expect(otherChatsLine(1) == "1 other chat")
+        #expect(otherChatsLine(3) == "3 other chats")
+    }
+}
