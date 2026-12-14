@@ -60,8 +60,13 @@ fn label_for(id: &str, hidden: bool, compact: bool) -> &'static str {
 
 /// "~/Documents/x" for a path in the home folder, so the menu doesn't show the user name.
 fn tilde(path: &str) -> String {
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() => match path.strip_prefix(&home) {
+    tilde_in(path, std::env::var("HOME").ok().as_deref())
+}
+
+/// `tilde` with the home folder given, so a test needn't change HOME for the whole process.
+fn tilde_in(path: &str, home: Option<&str>) -> String {
+    match home {
+        Some(home) if !home.is_empty() => match path.strip_prefix(home) {
             Some(rest) => format!("~{rest}"),
             None => path.to_string(),
         },
@@ -336,8 +341,10 @@ mod tests {
 
     #[test]
     fn a_path_in_the_home_folder_shows_with_a_tilde() {
-        std::env::set_var("HOME", "/Users/someone");
-        assert_eq!(tilde("/Users/someone/Documents/app"), "~/Documents/app");
-        assert_eq!(tilde("/elsewhere/app"), "/elsewhere/app");
+        let home = Some("/Users/someone");
+        assert_eq!(tilde_in("/Users/someone/Documents/app", home), "~/Documents/app");
+        assert_eq!(tilde_in("/elsewhere/app", home), "/elsewhere/app");
+        assert_eq!(tilde_in("/Users/someone/Documents/app", None), "/Users/someone/Documents/app");
+        assert_eq!(tilde_in("/Users/someone/Documents/app", Some("")), "/Users/someone/Documents/app");
     }
 }
