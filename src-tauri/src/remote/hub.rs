@@ -57,6 +57,12 @@ pub struct ChatInfo {
     pub pending: Option<super::protocol::RemotePending>,
     /// For a team's agent, as the window says: the Lead's slot, its role, and the project folder the Lead is in (None otherwise).
     pub team: Option<TeamOf>,
+    /// The chat is its project's coordinator, a thread the user marked done, and on a Lead the threads it suggested that wait.
+    pub coordinator: bool,
+    pub resolved: bool,
+    pub suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
+    /// A merge proposal for this thread waits for the user (said by its Lead's MergeProposed, not by the window).
+    pub ready_to_merge: bool,
 }
 
 /// Whose team an agent is in, as the window says.
@@ -84,6 +90,9 @@ pub struct Told {
     pub lead: Option<String>,
     pub role: Option<String>,
     pub project: Option<String>,
+    pub coordinator: bool,
+    pub resolved: bool,
+    pub suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
 }
 
 /// What came after a number a client had.
@@ -153,6 +162,12 @@ struct Log {
     switch_pending: Option<super::protocol::RemotePending>,
     /// The team it is an agent in, as the window last said.
     team: Option<TeamOf>,
+    /// Whether it is its project's coordinator, whether the user marked it done, and the threads it suggested that wait.
+    coordinator: bool,
+    resolved: bool,
+    suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
+    /// A merge proposal for it is open: its Lead said so (MergeProposed) and nothing has ended it (MergeResolved).
+    merge_open: bool,
 }
 
 impl Log {
@@ -183,6 +198,19 @@ impl Log {
         self.team = lead.filter(|l| !l.is_empty() && *l != slot).map(|lead| TeamOf { lead: lead.to_string(), role: role.map(|r| short(r, 40)).filter(|r| !r.is_empty()), project: project.map(str::to_string) });
     }
 
+    /// A suggestion's words come from a model: control characters are stripped and the lengths capped, and a suggestion with no id
+    /// or no name is dropped.
+    fn set_coordination(&mut self, coordinator: bool, resolved: bool, suggestions: &[super::protocol::RemoteThreadSuggestion]) {
+        let short = |s: &str, n: usize| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>();
+        self.coordinator = coordinator;
+        self.resolved = resolved;
+        self.suggestions = suggestions
+            .iter()
+            .map(|s| super::protocol::RemoteThreadSuggestion { id: short(&s.id, 80), name: short(&s.name, 60), why: short(&s.why, 300) })
+            .filter(|s| !s.id.is_empty() && !s.name.is_empty())
+            .collect();
+    }
+
     fn set_account(&mut self, account: Option<&str>) {
         self.account = account.map(|a| a.chars().take(40).collect());
     }
@@ -206,6 +234,7 @@ impl Log {
         }
         self.set_color(t.color.as_deref());
         self.set_team(slot, t.lead.as_deref(), t.role.as_deref(), t.project.as_deref());
+        self.set_coordination(t.coordinator, t.resolved, &t.suggestions);
         self.switch_pending = t.pending.clone();
         if let Some(w) = t.workflow.as_deref() {
             self.set_flow(w);
@@ -249,6 +278,10 @@ impl Log {
             preview: self.doing.clone().or_else(|| self.said.clone()),
             pending: self.switch_pending.clone(),
             team: self.team.clone(),
+            coordinator: self.coordinator,
+            resolved: self.resolved,
+            suggestions: self.suggestions.clone(),
+            ready_to_merge: self.merge_open,
         }
     }
 
@@ -547,6 +580,12 @@ impl SessionHub {
         log.keep(ev, self.cap);
         log.last_seq = ev.seq;
         log.active_at = (self.now)();
+        // A Lead says which of its threads waits on a merge, and when that ends. Only a thread the hub lists: this must never make one appear.
+        match &ev.event {
+            UiEvent::MergeProposed { worker, .. } => chats.get_mut(worker).iter_mut().for_each(|w| w.merge_open = true),
+            UiEvent::MergeResolved { worker, .. } => chats.get_mut(worker).iter_mut().for_each(|w| w.merge_open = false),
+            _ => {}
+        }
     }
 
     /// A chat's claude starts in `folder` (it is listed from now on, before its first event).
@@ -930,6 +969,22 @@ mod tests {
             Since::Events(e) => e.into_iter().map(|e| e.event).collect(),
             Since::TooOld { .. } => panic!("expected events"),
         }
+    }
+
+    #[test]
+    fn a_thread_is_ready_to_merge_from_its_leads_proposal_until_the_lead_says_it_ended() {
+        let hub = hub();
+        hub.opened("lead", "/p");
+        hub.opened("w1", "/p-wt/w1");
+        let proposed = |worker: &str| UiEvent::MergeProposed { worker: worker.into(), name: "Login".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![] };
+        feed(&hub, "lead", vec![proposed("w1")]);
+        assert!(hub.chat("w1").unwrap().ready_to_merge);
+        assert!(!hub.chat("lead").unwrap().ready_to_merge, "the Lead itself waits on nothing");
+        feed(&hub, "lead", vec![UiEvent::MergeResolved { worker: "w1".into(), outcome: "merged".into(), detail: "main".into() }]);
+        assert!(!hub.chat("w1").unwrap().ready_to_merge);
+        // A thread the hub doesn't list is not made to appear by it.
+        feed(&hub, "lead", vec![proposed("gone")]);
+        assert!(hub.chat("gone").is_none());
     }
 
     #[test]

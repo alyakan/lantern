@@ -284,7 +284,7 @@
         @MainActor
         func model(appVersion: String) -> AppModel {
             let m = AppModel(transport: Nowhere(), store: Kept(), secrets: Memory(), deviceName: "Preview", appVersion: appVersion)
-            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "newchatmodel", "conversation", "close", "workflow", "switchbusy", "accounts", "work"], macName: "Aly's MacBook Pro", protocol: 1)
+            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "newchatmodel", "conversation", "close", "workflow", "switchbusy", "accounts", "work", "coordinator"], macName: "Aly's MacBook Pro", protocol: 1)
             switch self {
             case .pair:
                 m.pretend(.unpaired)
@@ -368,14 +368,29 @@
                 c.role = role
                 return c
             }
-            let threads = Fixture.at?.hasPrefix("thread") == true ? [
+            // `-at coordinator`: chat "b" is the project's coordinator, with three threads (one working, one ready to merge, one
+            // resolved) and two suggestions (`coordinator-threads` opens its Threads sheet, `coordinator-resolved` with Resolved unfolded).
+            let coordinating = Fixture.at?.hasPrefix("coordinator") == true
+            let threads = coordinating ? [
+                thread("t1", "Drafts offline", .working, ago: 6 * min, preview: "Writing the draft store"),
+                { var c = thread("t2", "API docs audit", .idle, ago: 12 * min, preview: "3 commits · tests pass"); c.readyToMerge = true; return c }(),
+                { var c = thread("t3", "Login form", .idle, ago: 3 * 60 * min, preview: "Remembers the email now."); c.resolved = true; return c }(),
+            ] : Fixture.at?.hasPrefix("thread") == true ? [
                 thread("t1", "Sync layer", .needsYou, ago: min, preview: "Push the branch for review?"),
                 thread("t2", "Chat rows", .working, ago: 6 * min, preview: "Writing ChatRow.swift"),
                 thread("t3", "reviewer-home", .idle, ago: 20 * min, role: "Reviewer", preview: "Two findings, both small."),
             ] : []
+            var coordinator = chat("b", coordinating ? "Coordinator" : "Native app: chats list", "lantern", coordinating ? .idle : .working, ago: 14 * min, color: "#e0a100", preview: coordinating ? "Drafts offline is going; the docs audit is ready." : "Writing HomeView.swift")
+            if coordinating {
+                coordinator.coordinator = true
+                coordinator.suggestions = [
+                    RemoteThreadSuggestion(id: "s1", name: "Fix the flaky test", why: "Longer wait, or run it serially"),
+                    RemoteThreadSuggestion(id: "s2", name: "Fixture for offline drafts", why: "Once Drafts offline lands"),
+                ]
+            }
             let chats = threads + [
                 chat("a", "Phone reconnect after sleep", "lantern", calm ? .idle : .needsYou, ago: 2 * min, color: "#e0a100", preview: "Run npm test in mobile/?"),
-                chat("b", "Native app: chats list", "lantern", .working, ago: 14 * min, color: "#e0a100", preview: "Writing HomeView.swift"),
+                coordinator,
                 chat("c", "Meal plan sync", "fuelfox", .working, ago: 3 * min, color: "#2f9e6e", preview: "Running the migration tests"),
                 chat("d", "Release 0.1.170", "lantern", .idle, ago: 35 * min, color: "#e0a100", preview: "Published the draft. Ready to install."),
                 chat("e", "Weight chart polish", "fuelfox", .idle, ago: 26 * 60 * min, color: "#2f9e6e", preview: "The chart now eases between weeks."),
@@ -468,6 +483,15 @@
                 .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 48_000)),
                 .shell(ShellItem(id: "ph-1", command: "npm test -- mobile/src/net", output: "\u{1b}[32m PASS \u{1b}[0m src/net/link.test.ts\n\u{1b}[31m FAIL \u{1b}[0m src/net/wake.test.ts\n  ● reconnects after sleep\n\n    expected 1 dial, got 0\n\nTests: 1 failed, 41 passed, 42 total\n", status: .failed, code: 1, secret: false)),
                 .shell(ShellItem(id: "ph-2", command: "git push origin feat/wake", output: "Enter passphrase for key '/Users/aly/.ssh/id_ed25519': ", status: .running, code: nil, secret: true)),
+            ]
+            return v
+        }
+        // `-at coordinator`: what the coordinator said when it handed work out.
+        if Fixture.requested == .chat, Fixture.at?.hasPrefix("coordinator") == true {
+            v.items = [
+                you("u1", "Three things: keep drafts while the phone is offline, remember the email on the login form, and why did CI fail last night?", at: now - 40 * min),
+                said("a1", "The first two are real work, so each gets a thread. CI was a flaky Swift test, not last night's change."),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 21_000)),
             ]
             return v
         }

@@ -181,6 +181,8 @@ public struct Row: Equatable, Identifiable, Sendable {
     /// A chat with threads: its threads, folded under it, and what they add up to.
     public var team: Team?
     public var teamKind: TeamKind?
+    /// The chat is its project's coordinator.
+    public var coordinator = false
 }
 
 /// A chat's threads as its row holds them.
@@ -201,11 +203,12 @@ public func teamSummary(_ team: Team) -> String {
     threadsLine(total: team.agents.count, working: team.working, needsYou: team.needsYou)
 }
 
-func threadsLine(total n: Int, working: Int, needsYou: Int) -> String {
+func threadsLine(total n: Int, working: Int, needsYou: Int, ready: Int = 0) -> String {
     var parts = [n == 1 ? "1 thread" : "\(n) threads"]
     if needsYou > 0 { parts.append(needsYou == 1 ? "1 needs you" : "\(needsYou) need you") }
-    if working > 0 { parts.append(n == 1 && needsYou == 0 ? "working" : "\(working) working") }
-    if needsYou == 0, working == 0 { parts.append("all idle") }
+    if ready > 0 { parts.append(n == 1 && needsYou == 0 && working == 0 ? "ready to merge" : "\(ready) ready to merge") }
+    if working > 0 { parts.append(n == 1 && needsYou == 0 && ready == 0 ? "working" : "\(working) working") }
+    if needsYou == 0, working == 0, ready == 0 { parts.append("all idle") }
     return parts.joined(separator: " · ")
 }
 
@@ -272,7 +275,7 @@ public func rows(_ chats: [RemoteChat], now: Int, seen: [String: Int]? = nil, wo
         return Row(
             slot: c.slot, title: title, provider: trimmed(c.provider) ?? "Claude", project: c.project ?? "", projectColor: projectColorOf(c.projectColor),
             initial: initial, status: c.status, activeAt: c.activeAt, note: statusNote(c, now: now), unread: isUnread(c, seen: seen), rank: rank(c.status),
-            sortAt: sortAt, pinned: pins.contains(c.slot), preview: trimmed(c.preview), elapsed: spent == "now" ? nil : spent, role: role, team: nil, teamKind: teamKindOf(c, in: chats)
+            sortAt: sortAt, pinned: pins.contains(c.slot), preview: trimmed(c.preview), elapsed: spent == "now" ? nil : spent, role: role, team: nil, teamKind: teamKindOf(c, in: chats), coordinator: c.coordinator == true
         )
     }
     let bySlot = Dictionary(all.map { ($0.slot, $0) }, uniquingKeysWith: { a, _ in a })

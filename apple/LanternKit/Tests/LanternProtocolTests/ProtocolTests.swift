@@ -81,6 +81,35 @@ struct ProtocolTests {
         #expect(list.chats.first?.lastSeq == 9_007_199_254_740_991)
     }
 
+    @Test func aChatSaysItIsACoordinatorAResolvedThreadAndItsSuggestionsAndAnOlderMacSaysNone() throws {
+        let json = #"{"type":"chats","chats":[{"slot":"lead","title":"Coordinator","project":"app","status":"idle","last_seq":1,"active_at":2,"coordinator":true,"suggestions":[{"id":"s1","name":"Fix the flaky test","why":"Run it serially"}]},{"slot":"w1","status":"idle","last_seq":1,"active_at":2,"lead":"lead","resolved":true,"ready_to_merge":true},{"slot":"old","status":"idle","last_seq":1,"active_at":2}]}"#
+        guard case let .chats(list) = try server(json) else {
+            Issue.record("not a chats message")
+            return
+        }
+        #expect(list.chats[0].coordinator == true)
+        #expect(list.chats[0].suggestions == [RemoteThreadSuggestion(id: "s1", name: "Fix the flaky test", why: "Run it serially")])
+        #expect(list.chats[1].resolved == true)
+        #expect(list.chats[1].readyToMerge == true)
+        #expect(list.chats[2].coordinator == nil && list.chats[2].resolved == nil && list.chats[2].suggestions == nil && list.chats[2].readyToMerge == nil)
+    }
+
+    @Test func theCoordinatorRequestsAreNamedAsTheMacReadsThem() throws {
+        func fields(_ request: Request) throws -> [String: JSONValue] {
+            let object = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(request))
+            guard case let .object(fields) = object else { throw CocoaError(.coderInvalidValue) }
+            return fields
+        }
+        let coordinator = try fields(.startCoordinator(.init(folder: "/p")))
+        #expect(coordinator["op"] == .string("start_coordinator") && coordinator["folder"] == .string("/p"))
+        let start = try fields(.startSuggestedThread(.init(id: "s1", slot: "lead")))
+        #expect(start["op"] == .string("start_suggested_thread") && start["slot"] == .string("lead") && start["id"] == .string("s1"))
+        let dismiss = try fields(.dismissSuggestedThread(.init(id: "s1", slot: "lead")))
+        #expect(dismiss["op"] == .string("dismiss_suggested_thread"))
+        let resolve = try fields(.resolveThread(.init(resolved: true, slot: "w1")))
+        #expect(resolve["op"] == .string("resolve_thread") && resolve["resolved"] == .bool(true))
+    }
+
     @Test func requestOmitsNils() throws {
         let message = ClientMessage.request(.init(id: 7, request: .send(.init(clientId: "c1", slot: "a", text: "hi"))))
         let object = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(message))

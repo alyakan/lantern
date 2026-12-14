@@ -172,6 +172,23 @@ pub trait Host: Send + Sync + 'static {
     /// Asks the window to name a chat for a phone, as the History menu's Rename does (the gateway has checked the chat has a
     /// conversation and that `title` is a name; the window checks again).
     fn rename(&self, slot: &str, title: String) -> Result<(), String>;
+    /// Asks the window to make a chat of `folder` the project's coordinator and take its open chats under it (the gateway has checked
+    /// `folder` is one of `projects`).
+    fn start_coordinator(&self, _folder: String) -> Result<(), String> {
+        Err("Start a coordinator on your Mac.".into())
+    }
+    /// Starts the thread the coordinator `slot` suggested (its id `id`), or drops the suggestion: the orchestra checks `slot` leads
+    /// and the suggestion is still there. The started thread's slot.
+    fn start_suggested(&self, _slot: String, _id: String) -> BoxFut<Result<String, String>> {
+        Box::pin(async { Err("Start suggested threads on your Mac.".to_string()) })
+    }
+    fn dismiss_suggested(&self, _slot: &str, _id: &str) -> Result<(), String> {
+        Err("Dismiss suggested threads on your Mac.".into())
+    }
+    /// Asks the window to mark a thread done or open again (the gateway has checked the chat has a Lead).
+    fn resolve_thread(&self, _slot: &str, _resolved: bool) -> Result<(), String> {
+        Err("Resolve threads on your Mac.".into())
+    }
     /// Runs a command a phone typed after "!" in the chat's folder, in a terminal of its own, as the window's own "!" mode does
     /// (the gateway has checked the chat is open and awake, and that the id and the command are well formed). Its output comes
     /// back as the chat's events.
@@ -1520,6 +1537,16 @@ impl<'a> Session<'a> {
         self.gw.hub.chat(slot).map(|_| ()).ok_or_else(|| "That chat isn't open on your Mac.".to_string())
     }
 
+    /// A chat that is open on the Mac and is a Lead, not a thread under one: the only kind whose suggested threads a phone starts or
+    /// dismisses (the orchestra checks it leads and the suggestion is still there).
+    fn suggester(&self, slot: &str) -> Result<(), String> {
+        let chat = self.gw.hub.chat(slot).ok_or("That chat isn't open on your Mac.")?;
+        if chat.team.is_some() {
+            return Err("Only a coordinator has suggested threads.".into());
+        }
+        Ok(())
+    }
+
     /// A project whose to-dos a phone may read and change: one it may start a chat in, or one that has a list, named by its folder
     /// or by the token a reminder's push carried (todos::push_token). The folder it stands for.
     async fn todo_project(&self, project: &str) -> Result<String, String> {
@@ -1632,6 +1659,29 @@ impl<'a> Session<'a> {
                 }
                 let name = crate::titles::name(&title).ok_or("A chat needs a name.")?;
                 host.rename(&slot, name).map(|()| serde_json::Value::Null)
+            }
+            Request::StartCoordinator { folder } => {
+                // Only a project of the Mac's: the window makes a coordinator in whatever it is told.
+                if !super::single::folder_ok(&folder) || !host.projects().await.iter().any(|(f, _)| *f == folder) {
+                    return Err("That project isn't on your Mac any more.".into());
+                }
+                host.start_coordinator(folder).map(|()| serde_json::Value::Null)
+            }
+            Request::StartSuggestedThread { slot, id } => {
+                self.suggester(&slot)?;
+                let thread = host.start_suggested(slot, id).await?;
+                Ok(json(&thread))
+            }
+            Request::DismissSuggestedThread { slot, id } => {
+                self.suggester(&slot)?;
+                host.dismiss_suggested(&slot, &id).map(|()| serde_json::Value::Null)
+            }
+            Request::ResolveThread { slot, resolved } => {
+                let chat = self.gw.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+                if chat.team.is_none() {
+                    return Err("Only a thread can be resolved.".into());
+                }
+                host.resolve_thread(&slot, resolved).map(|()| serde_json::Value::Null)
             }
             Request::SetSingle { project } => {
                 let Some(folder) = project else { return host.set_single(None).map(|()| serde_json::Value::Null) };
@@ -2084,6 +2134,22 @@ pub(crate) mod tests {
         }
         fn set_single(&self, folder: Option<String>) -> Result<(), String> {
             self.singled.lock().unwrap().push(folder);
+            Ok(())
+        }
+        fn start_coordinator(&self, folder: String) -> Result<(), String> {
+            self.switched.lock().unwrap().push(format!("coordinator:{folder}"));
+            Ok(())
+        }
+        fn start_suggested(&self, slot: String, id: String) -> BoxFut<Result<String, String>> {
+            self.switched.lock().unwrap().push(format!("{slot}:start-suggested:{id}"));
+            Box::pin(async { Ok("t9".to_string()) })
+        }
+        fn dismiss_suggested(&self, slot: &str, id: &str) -> Result<(), String> {
+            self.switched.lock().unwrap().push(format!("{slot}:dismiss-suggested:{id}"));
+            Ok(())
+        }
+        fn resolve_thread(&self, slot: &str, resolved: bool) -> Result<(), String> {
+            self.switched.lock().unwrap().push(format!("{slot}:resolve:{resolved}"));
             Ok(())
         }
         fn storage(&self) -> Result<protocol::RemoteStorage, String> {
@@ -4441,6 +4507,58 @@ pub(crate) mod tests {
         *r.host.work_answer.lock().unwrap() = Some(Ok(("rm -rf".into(), "x".into())));
         let (_, err, _) = p.ask(step("/p/app:pr:7", "a")).await;
         assert!(err.is_some_and(|e| e.contains("doesn't know")));
+    }
+
+    #[tokio::test]
+    async fn a_phone_starts_a_coordinator_only_in_a_project_of_the_macs() {
+        let r = rig();
+        *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
+        let (_, mut p) = paired(&r).await;
+        let start = |folder: &str| Request::StartCoordinator { folder: folder.into() };
+        assert!(p.ask(start("/Users/me/app")).await.1.is_none());
+        assert_eq!(*r.host.switched.lock().unwrap(), vec!["coordinator:/Users/me/app".to_string()]);
+        for folder in ["/Users/me/other", "relative", ""] {
+            let (_, err, _) = p.ask(start(folder)).await;
+            assert!(err.is_some_and(|e| e.contains("isn't on your Mac")), "{folder}");
+        }
+        assert_eq!(r.host.switched.lock().unwrap().len(), 1, "only the project of the Mac's reached the window");
+    }
+
+    #[tokio::test]
+    async fn a_phone_starts_or_dismisses_a_suggested_thread_of_an_open_lead_only() {
+        let r = rig();
+        r.hub.opened("lead", "/p");
+        r.hub.opened("w1", "/p-wt/w1");
+        r.hub.teamed("w1", Some("lead"), Some("Builder"), Some("/p"));
+        let (_, mut p) = paired(&r).await;
+        let (started, err, _) = p.ask(Request::StartSuggestedThread { slot: "lead".into(), id: "s1".into() }).await;
+        assert!(err.is_none(), "{err:?}");
+        assert_eq!(started, Some(json!("t9")), "the new thread's slot");
+        assert!(p.ask(Request::DismissSuggestedThread { slot: "lead".into(), id: "s2".into() }).await.1.is_none());
+        assert_eq!(*r.host.switched.lock().unwrap(), vec!["lead:start-suggested:s1".to_string(), "lead:dismiss-suggested:s2".to_string()]);
+        // A thread (it has a Lead) and a chat that isn't open are refused, and the Mac isn't asked.
+        for slot in ["w1", "nope"] {
+            assert!(p.ask(Request::StartSuggestedThread { slot: slot.into(), id: "s1".into() }).await.1.is_some(), "{slot}");
+            assert!(p.ask(Request::DismissSuggestedThread { slot: slot.into(), id: "s1".into() }).await.1.is_some(), "{slot}");
+        }
+        assert_eq!(r.host.switched.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_phone_resolves_and_reopens_a_thread_and_not_a_chat_that_has_no_lead() {
+        let r = rig();
+        r.hub.opened("lead", "/p");
+        r.hub.opened("w1", "/p-wt/w1");
+        r.hub.teamed("w1", Some("lead"), Some("Builder"), Some("/p"));
+        let (_, mut p) = paired(&r).await;
+        let resolve = |slot: &str, resolved: bool| Request::ResolveThread { slot: slot.into(), resolved };
+        assert!(p.ask(resolve("w1", true)).await.1.is_none());
+        assert!(p.ask(resolve("w1", false)).await.1.is_none());
+        assert_eq!(*r.host.switched.lock().unwrap(), vec!["w1:resolve:true".to_string(), "w1:resolve:false".to_string()]);
+        for slot in ["lead", "nope"] {
+            assert!(p.ask(resolve(slot, true)).await.1.is_some(), "{slot}");
+        }
+        assert_eq!(r.host.switched.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]

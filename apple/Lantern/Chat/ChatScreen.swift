@@ -120,7 +120,8 @@ struct ChatScreen: View {
             .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    // A chat's threads stay over whatever holds the box: a docked question, Wake.
+                    // What a coordinator suggests, then its threads: both stay over whatever holds the box.
+                    SuggestedCard(slot: slot)
                     ThreadsLine(slot: slot, openThread: openThread)
                     Group {
                         if let docked {

@@ -7,6 +7,8 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// provider, and from a Mac that doesn't say.
     public var account: String?
     public var activeAt: Int
+    /// This chat is its project's coordinator. Left out when it isn't, and from a Mac that doesn't say.
+    public var coordinator: Bool?
     public var lastSeq: Int
     /// For a team's agent: the slot of the Lead it reports to, which the phone lists it under. None for any other chat, and from a
     /// Mac that doesn't say.
@@ -27,17 +29,24 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// What the chat runs on when that isn't Claude Code ("Codex", an endpoint's name), as the Mac's window says. None for a Claude chat,
     /// and from a Mac that doesn't say.
     public var provider: String?
+    /// A thread whose merge proposal waits for the user (the merge itself is approved on the Mac). Left out when it doesn't.
+    public var readyToMerge: Bool?
+    /// A thread the user marked done on the Mac. Left out when it isn't.
+    public var resolved: Bool?
     /// For a team's agent: its role as the Mac names it ("Reviewer"). None when it has none.
     public var role: String?
     public var slot: String
     public var status: ChatStatus
+    /// On a coordinator (a Lead): the threads it suggested that wait for the user to start or dismiss. Left out when there are none.
+    public var suggestions: [RemoteThreadSuggestion]?
     public var title: String?
     /// Chat, Step by step or Team, as the Mac's window says (None until it has, or from a Mac that doesn't).
     public var workflow: RemoteWorkflow?
 
-    public init(account: String? = nil, activeAt: Int, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, role: String? = nil, slot: String, status: ChatStatus, title: String? = nil, workflow: RemoteWorkflow? = nil) {
+    public init(account: String? = nil, activeAt: Int, coordinator: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, readyToMerge: Bool? = nil, resolved: Bool? = nil, role: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
         self.account = account
         self.activeAt = activeAt
+        self.coordinator = coordinator
         self.lastSeq = lastSeq
         self.lead = lead
         self.pending = pending
@@ -47,9 +56,12 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         self.project = project
         self.projectColor = projectColor
         self.provider = provider
+        self.readyToMerge = readyToMerge
+        self.resolved = resolved
         self.role = role
         self.slot = slot
         self.status = status
+        self.suggestions = suggestions
         self.title = title
         self.workflow = workflow
     }
@@ -57,6 +69,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     enum CodingKeys: String, CodingKey {
         case account
         case activeAt = "active_at"
+        case coordinator
         case lastSeq = "last_seq"
         case lead
         case pending
@@ -66,9 +79,12 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         case project
         case projectColor = "project_color"
         case provider
+        case readyToMerge = "ready_to_merge"
+        case resolved
         case role
         case slot
         case status
+        case suggestions
         case title
         case workflow
     }
@@ -77,6 +93,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         account = try c.decodeIfPresent(String.self, forKey: .account)
         activeAt = try c.decode(Int.self, forKey: .activeAt)
+        coordinator = try c.decodeIfPresent(Bool.self, forKey: .coordinator)
         lastSeq = try c.decode(Int.self, forKey: .lastSeq)
         lead = try c.decodeIfPresent(String.self, forKey: .lead)
         pending = try c.decodeIfPresent(RemotePending.self, forKey: .pending)
@@ -86,9 +103,12 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         project = try c.decodeIfPresent(String.self, forKey: .project)
         projectColor = try c.decodeIfPresent(String.self, forKey: .projectColor)
         provider = try c.decodeIfPresent(String.self, forKey: .provider)
+        readyToMerge = try c.decodeIfPresent(Bool.self, forKey: .readyToMerge)
+        resolved = try c.decodeIfPresent(Bool.self, forKey: .resolved)
         role = try c.decodeIfPresent(String.self, forKey: .role)
         slot = try c.decode(String.self, forKey: .slot)
         status = try c.decode(ChatStatus.self, forKey: .status)
+        suggestions = try c.decodeIfPresent([RemoteThreadSuggestion].self, forKey: .suggestions)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         workflow = try c.decodeIfPresent(RemoteWorkflow.self, forKey: .workflow)
     }
@@ -97,6 +117,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(account, forKey: .account)
         try c.encode(activeAt, forKey: .activeAt)
+        try c.encodeIfPresent(coordinator, forKey: .coordinator)
         try c.encode(lastSeq, forKey: .lastSeq)
         try c.encodeIfPresent(lead, forKey: .lead)
         try c.encodeIfPresent(pending, forKey: .pending)
@@ -106,9 +127,12 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         try c.encodeIfPresent(project, forKey: .project)
         try c.encodeIfPresent(projectColor, forKey: .projectColor)
         try c.encodeIfPresent(provider, forKey: .provider)
+        try c.encodeIfPresent(readyToMerge, forKey: .readyToMerge)
+        try c.encodeIfPresent(resolved, forKey: .resolved)
         try c.encodeIfPresent(role, forKey: .role)
         try c.encode(slot, forKey: .slot)
         try c.encode(status, forKey: .status)
+        try c.encodeIfPresent(suggestions, forKey: .suggestions)
         try c.encodeIfPresent(title, forKey: .title)
         try c.encodeIfPresent(workflow, forKey: .workflow)
     }

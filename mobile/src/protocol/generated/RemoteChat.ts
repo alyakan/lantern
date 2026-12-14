@@ -2,6 +2,7 @@
 import type { ChatStatus } from "./ChatStatus";
 import type { RemotePending } from "./RemotePending";
 import type { RemotePermissions } from "./RemotePermissions";
+import type { RemoteThreadSuggestion } from "./RemoteThreadSuggestion";
 import type { RemoteWorkflow } from "./RemoteWorkflow";
 
 /**
@@ -55,4 +56,20 @@ lead?: string | null,
 /**
  * For a team's agent: its role as the Mac names it ("Reviewer"). None when it has none.
  */
-role?: string | null, };
+role?: string | null, 
+/**
+ * This chat is its project's coordinator. Left out when it isn't, and from a Mac that doesn't say.
+ */
+coordinator?: boolean, 
+/**
+ * A thread the user marked done on the Mac. Left out when it isn't.
+ */
+resolved?: boolean, 
+/**
+ * On a coordinator (a Lead): the threads it suggested that wait for the user to start or dismiss. Left out when there are none.
+ */
+suggestions?: Array<RemoteThreadSuggestion>, 
+/**
+ * A thread whose merge proposal waits for the user (the merge itself is approved on the Mac). Left out when it doesn't.
+ */
+ready_to_merge?: boolean, };
