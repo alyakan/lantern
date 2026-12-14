@@ -1,7 +1,7 @@
 import Foundation
 import LanternSync
 
-/// Step by step's pages, as a phone reads them. A page is a message of Claude's whose first line is a heading in one of
+/// Step by step's pages, as a phone reads them (Cards' decks are in Deck.swift; a chat from before Cards keeps its pages). A page is a message of Claude's whose first line is a heading in one of
 /// Lantern's shapes ("# Step 2 of 4 — Bump the version"); the phone shows it as a card with its buttons, and each button
 /// sends what the Mac's own buttons send, so Claude can't tell them apart.
 public enum PageKind: String, Equatable, Hashable, Sendable {
@@ -116,7 +116,7 @@ public func livePage(_ items: [Item], _ index: Int) -> Bool {
     for item in items[(index + 1)...].reversed() {
         switch item {
         case .user: return false
-        case let .assistant(a) where readPage(a.text) != nil: return false
+        case let .assistant(a) where readPage(a.text) != nil || readDeck(a.text) != nil: return false
         default: continue
         }
     }

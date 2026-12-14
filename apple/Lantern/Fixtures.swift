@@ -51,6 +51,37 @@
             return preparePhoto(image)
         }
 
+        /// A Plan deck as Claude deals one in Cards.
+        static let samplePlanDeck = """
+        # Plan deck — Retries with backoff for fetchJson
+        Four steps, smallest first. Each card says what changes and how it's checked.
+        ## Card 1 — A retry helper with a ceiling
+        `withRetry(fn, { tries: 4 })` runs `fn` and tries again on a network error, up to four times.
+        Files: `src/net/retry.ts`
+        ### Why
+        A helper keeps the loop out of fetchJson, so it can be tested with a fake `fn` and no network.
+        ## Card 2 — Back off and add jitter
+        Wait 200 ms, then double each time, capped at 3 s.
+        Files: `src/net/retry.ts:18`
+        ```ts
+        const delay = Math.min(200 * 2 ** attempt, 3000);
+        ```
+        ### Why
+        Doubling gives a flaky upstream room to recover; the cap keeps a user from waiting more than a few seconds.
+        ## Card 3 — Only retry what can succeed
+        Retry on network errors, 429 and 5xx. Never on other 4xx: asking again won't change the answer.
+        Files: `src/net/fetchJson.ts:40`
+        ## Check 1 — A request gets a 404. What does fetchJson do?
+        A. Retries it four times
+        B. Fails at once with the 404 (right)
+        C. Retries once, then fails
+        ### Why
+        A 404 is an answer, not a failure: retrying only delays the error.
+        ## Card 4 — Tests with a fake clock
+        Vitest fake timers drive the delays, so the tests run in milliseconds.
+        Files: `src/net/retry.test.ts`
+        """
+
         /// The projects the made-up Mac lets a chat start in.
         static let projects = [RemoteProject(id: "/Users/aly/dev/lantern", name: "lantern"), RemoteProject(id: "/Users/aly/dev/fuelfox", name: "fuelfox"),
                                RemoteProject(id: "/Users/aly/dev/network-monitor", name: "network-monitor"), RemoteProject(id: "/Users/aly/dev/ios-app", name: "ios-app")]
@@ -405,6 +436,20 @@
         }
         var v = ChatView()
         v.loaded = true
+        // `-at cards`: a chat in Cards with a Plan deck to mark (`-at deck` opens it, `-at deckend` on its recap).
+        if Fixture.requested == .chat, ["cards", "deck", "deckend"].contains(Fixture.at ?? "") {
+            v.items = [
+                you("u1", "Add retries with backoff to fetchJson", at: now - 8 * min),
+                said("d1", Fixture.samplePlanDeck),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 41_000)),
+            ]
+            if Fixture.at == "deckend" {
+                DeckDrafts.shared.set("d1", carried: [:]) {
+                    $0.marks = ["card-1": .got, "card-2": .change("Add jitter so clients that failed together don't retry together"), "card-3": .got, "check-1": .pick("A"), "card-4": .got]
+                }
+            }
+            return v
+        }
         if Fixture.requested == .terminal {
             v.items = [
                 you("u1", "Why does the phone drop its link after sleep?", at: now - 20 * min),

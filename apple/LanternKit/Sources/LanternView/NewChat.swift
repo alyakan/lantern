@@ -171,7 +171,7 @@ public func newChatStart(_ picks: NewChatPicks, controls: Controls?, project: St
     let summary = [
         chosen?.name,
         account?.name,
-        flows ? (picks.workflow == .steps ? "Step by step" : "Chat") : nil,
+        flows ? (picks.workflow == .steps ? "Cards" : "Chat") : nil,
         permissionModes.first { $0.value == mode.rawValue }?.label,
         picked != nil || presetsHere ? modelWords : nil,
     ].compactMap { $0 }.joined(separator: " · ")

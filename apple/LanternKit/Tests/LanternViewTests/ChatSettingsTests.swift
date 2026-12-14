@@ -87,7 +87,7 @@ struct ChatSettingsSheetTests {
         #expect(!s.asksWhen)
         #expect(s.modes.map(\.value) == ["ask", "auto"])
         #expect(s.modes.allSatisfy { $0.off == nil })
-        #expect(s.workflows.map(\.label) == ["Chat", "Step by step"])
+        #expect(s.workflows.map(\.label) == ["Chat", "Cards"])
         #expect(s.presets.map(\.value) == ["default", "max"])
         #expect(s.models.map(\.value) == ["", "opus", "sonnet"])
         #expect(s.models.first?.label == "Provider default")

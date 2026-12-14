@@ -21,6 +21,12 @@ struct ChatScreen: View {
         @State private var running: RunRequest?
     #endif
     @State private var activity: StepsRow?
+    /// The Cards deck open full screen, by its message's id.
+    #if DEBUG
+        @State private var deck: DeckRequest? = Fixture.requested == .chat && ["deck", "deckend"].contains(Fixture.at ?? "") ? DeckRequest(id: "d1") : nil
+    #else
+        @State private var deck: DeckRequest?
+    #endif
     @State private var problem: String?
     /// Photos attached to the next message.
     @State private var photos: [PickedImage] = []
@@ -167,6 +173,12 @@ struct ChatScreen: View {
             }
             return .systemAction
         })
+        .sheet(item: $deck) { request in
+            DeckScreen(id: request.id, row: { deckRow(request.id) }, send: { text in Task { await model.sync.send(slot, text) } })
+                .themed()
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
         .sheet(item: $activity) { row in
             ActivitySheet(row: row, load: loadDiff).themed()
                 .presentationDetents([.medium, .large])
@@ -327,6 +339,7 @@ struct ChatScreen: View {
             }
         }
         a.activity = { activity = $0 }
+        a.deck = { deck = DeckRequest(id: $0.id) }
         a.decide = { decide = DecideRequest(slot: slot, requestId: $0) }
         a.files = { diff = DiffRequest(files: $0) }
         a.retry = { id in Task { await model.sync.retry(slot, itemId: id) } }
@@ -340,6 +353,15 @@ struct ChatScreen: View {
             a.retryTurn = { Task { await model.sync.send(slot, u.text) } }
         }
         return a
+    }
+
+    /// The deck with this id as the chat has it now: its marks once sent, and answers to questions about its cards.
+    private func deckRow(_ id: String) -> DeckRow? {
+        let items = model.sync.state.views[slot]?.items ?? []
+        for row in timeline(items) {
+            if case let .deck(d) = row, d.id == id { return d }
+        }
+        return nil
     }
 
     private func answerDocked(_ requestId: String, allow: Bool, answers: [(String, String)]?, message: String?) async -> Bool {
@@ -595,4 +617,9 @@ private final class Drawn {
         }
         return before > 0 && count > before && count - before <= 2
     }
+}
+
+/// A Cards deck to open, by its message's id.
+struct DeckRequest: Identifiable {
+    let id: String
 }

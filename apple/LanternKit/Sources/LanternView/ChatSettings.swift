@@ -1,6 +1,6 @@
 import LanternProtocol
 
-// What a phone may choose for a chat (Ask or Auto, Chat or Step by step, the account, the model and its effort, a preset), in words,
+// What a phone may choose for a chat (Ask or Auto, Chat or Cards, the account, the model and its effort, a preset), in words,
 // and which of those this chat and this Mac allow now (controls.ts, and the choices ChatSettings.tsx makes before it draws).
 
 /// One choice in a setting's menu: what is sent, its name, what it does, and why it can't be picked now (nil: it can).
@@ -23,10 +23,10 @@ public let permissionModes = [
     SettingChoice(value: "auto", label: "Auto", hint: "A classifier approves most actions; you're rarely asked"),
 ]
 
-/// What a phone may put a chat on: Chat or Step by step (a chat in threads keeps its Workflow until its threads are closed).
+/// What a phone may put a chat on: Chat or Cards (a chat in threads keeps its Workflow until its threads are closed).
 public let workflowChoices = [
     SettingChoice(value: "chat", label: "Chat", hint: "A plain conversation: Claude works as you ask"),
-    SettingChoice(value: "steps", label: "Step by step", hint: "One page at a time: Claude suggests whether to build, review, debug or design, and you start it"),
+    SettingChoice(value: "steps", label: "Cards", hint: "A deck of flash cards per stage: you mark each card and send the deck back. Claude suggests whether to build, review, debug or design"),
 ]
 
 /// Why Auto can't be chosen: the Mac's setting (Settings › Remote control) is the Mac's to turn on.

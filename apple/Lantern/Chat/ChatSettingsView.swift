@@ -3,7 +3,7 @@ import LanternStore
 import LanternView
 import SwiftUI
 
-/// A chat's settings: the chat at the top, how it runs (Ask or Auto, Chat or Step by step), what it runs on (the account, provider,
+/// A chat's settings: the chat at the top, how it runs (Ask or Auto, Chat or Cards), what it runs on (the account, provider,
 /// model and its presets, effort), its name, and closing it. A choice changes in place and the sheet stays up: what is switching
 /// says so until the chat does, and a refusal is said here.
 struct ChatSettingsView: View {

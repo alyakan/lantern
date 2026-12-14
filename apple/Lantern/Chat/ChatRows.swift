@@ -15,6 +15,8 @@ struct ChatActions {
     var retryTurn: (() -> Void)?
     /// Opens a prompt whole, to read all of it before deciding.
     var decide: (String) -> Void = { _ in }
+    /// Opens a Cards deck full screen.
+    var deck: (DeckRow) -> Void = { _ in }
     /// A command run from the terminal: stop it, answer what it asks, or put what it printed in the box for Claude.
     var shell = ShellActions()
 }
@@ -34,6 +36,8 @@ struct TimelineRowView: View {
                 .messageMenu(item.text)
         case let .page(page):
             PageCard(row: page, send: actions.send)
+        case let .deck(deck):
+            DeckCardRow(row: deck) { actions.deck(deck) }
         case let .summary(summary):
             SummaryCard(row: summary, files: actions.files)
         case let .steps(steps):
@@ -245,7 +249,7 @@ struct ResultPills: View {
     }
 }
 
-/// A Step by step page: its kicker, its title, what it says, and its buttons while it is the live one.
+/// A page from a chat before Cards (Step by step): its kicker, its title, what it says, and its buttons while it is the live one.
 private struct PageCard: View {
     let row: PageRow
     let send: (String) -> Void

@@ -237,11 +237,11 @@ struct NewChatSheet: View {
         Button {
             withAnimation(.smooth(duration: 0.2)) { picks.workflow = picks.workflow == .chat ? .steps : .chat }
         } label: {
-            Chip(icon: picks.workflow == .steps ? "list.number" : "bubble.left", dot: nil, label: picks.workflow == .steps ? "Step by step" : "Chat", menu: false, on: picks.workflow == .steps)
+            Chip(icon: picks.workflow == .steps ? "rectangle.stack" : "bubble.left", dot: nil, label: picks.workflow == .steps ? "Cards" : "Chat", menu: false, on: picks.workflow == .steps)
         }
         .buttonStyle(.plain)
         .sensoryFeedback(.selection, trigger: picks.workflow)
-        .accessibilityLabel("How it works: \(picks.workflow == .steps ? "Step by step" : "Chat")")
+        .accessibilityLabel("How it works: \(picks.workflow == .steps ? "Cards" : "Chat")")
     }
 
     private var send: some View {
@@ -320,7 +320,7 @@ struct NewChatSheet: View {
     }
 }
 
-/// A chip over the keyboard: what it is, and a chevron when it opens a menu. Saffron when it is switched on (Auto, Step by step).
+/// A chip over the keyboard: what it is, and a chevron when it opens a menu. Saffron when it is switched on (Auto, Cards).
 private struct Chip: View {
     let icon: String?
     let dot: Color?

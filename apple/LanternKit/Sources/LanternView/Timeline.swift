@@ -344,7 +344,7 @@ public func foldedNotes(_ items: [Item]) -> Set<Int> {
             let reply = said.contains { $0 > last } ? -1 : (said.last ?? -1)
             for i in said {
                 guard case let .assistant(a) = items[i] else { continue }
-                if i > first, i < last, i != reply, !a.streaming, !important(a.text), readPage(a.text) == nil { out.insert(i) }
+                if i > first, i < last, i != reply, !a.streaming, !important(a.text), readPage(a.text) == nil, readDeck(a.text) == nil { out.insert(i) }
             }
         }
         from = to
@@ -479,6 +479,15 @@ public struct PageRow: Equatable, Sendable {
     public var files: [String]
 }
 
+/// A Cards deck in the chat: the deck, and what the chat says of it since (its marks once sent, questions about its cards).
+public struct DeckRow: Equatable, Sendable, Identifiable {
+    public var item: AssistantItem
+    public var state: DeckState
+    public var files: [String]
+
+    public var id: String { item.id }
+}
+
 public struct SummaryRow: Equatable, Sendable {
     public var item: AssistantItem
     public var chips: [StepChip]
@@ -510,7 +519,7 @@ public struct HookRow: Equatable, Sendable {
 }
 
 public enum RowKind: String, Sendable {
-    case user, assistant, page, summary, steps, prompt, desktop, turn, shell, compact, day, hook
+    case user, assistant, page, deck, summary, steps, prompt, desktop, turn, shell, compact, day, hook
 }
 
 /// One row of a chat as the phone draws it.
@@ -520,6 +529,7 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
     /// The files its turn edited: a path in the words that names one opens its diff.
     case assistant(AssistantItem, files: [String])
     case page(PageRow)
+    case deck(DeckRow)
     case summary(SummaryRow)
     case steps(StepsRow)
     case prompt(PromptItem)
@@ -538,6 +548,7 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
         case let .user(u, _): "u-\(u.id)"
         case let .assistant(a, _): "a-\(a.id)"
         case let .page(p): "a-\(p.item.id)"
+        case let .deck(d): "a-\(d.item.id)"
         case let .summary(s): "a-\(s.item.id)"
         case let .steps(s): s.key
         case let .prompt(p): "p-\(p.id)"
@@ -555,6 +566,7 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
         case .user: .user
         case .assistant: .assistant
         case .page: .page
+        case .deck: .deck
         case .summary: .summary
         case .steps: .steps
         case .prompt: .prompt
@@ -629,7 +641,10 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
             rows.append(.user(u, showTime: showTime))
             turnStart = rows.count
         case let .assistant(a):
-            if !a.streaming, let page = readPage(a.text) {
+            // A deck shows as it streams: its cards arrive one by one.
+            if let deck = readDeck(a.text) {
+                rows.append(.deck(DeckRow(item: a, state: deckState(items, i, deck), files: files[i])))
+            } else if !a.streaming, let page = readPage(a.text) {
                 rows.append(.page(PageRow(item: a, page: page, live: livePage(items, i), files: files[i])))
             } else if let s = summaryOf(items, i) {
                 rows.append(.summary(SummaryRow(item: a, chips: s.chips, durationMs: s.durationMs, files: files[i], result: s.result)))
