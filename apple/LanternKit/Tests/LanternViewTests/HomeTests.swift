@@ -356,6 +356,31 @@ struct HeroTests {
         #expect(h.more == "1 more needs you")
         #expect(heroOf(list, in: "rayak") == nil)
     }
+
+    /// On the iPad, the open chat docks its own ask in its box: the card beside it shows the next one, and doesn't count it.
+    @Test func skipsWhatTheOpenChatAlreadyAsksInItsBox() throws {
+        let waiting = [wait("a1", at: 1), wait("b1", slot: "b", at: 2), wait("b2", slot: "b", at: 3)]
+        let chats = [chat(title: "Reconnect"), chat("b", title: "Plant badges")]
+        let shown = askedIn("a", waiting: waiting, chats: chats)
+        #expect(shown == ["a1"])
+        let h = try #require(heroOf(cards(waiting, chats: chats), skipping: shown))
+        #expect(h.requestId == "b1")
+        #expect(h.more == "1 more needs you")
+        // When all that waits is the open chat's, there is no card.
+        #expect(heroOf(cards([wait("a1")], chats: chats), skipping: askedIn("a", waiting: [wait("a1")], chats: chats)) == nil)
+        #expect(askedIn(nil, waiting: waiting, chats: chats).isEmpty)
+    }
+
+    /// A thread's question docks in its lead's chat when the lead has nothing of its own docked there.
+    @Test func skipsTheThreadQuestionDockedInTheOpenLead() {
+        let ask = #"{"questions":[{"question":"Which way?","header":"W","options":[{"label":"A"}]}]}"#
+        let chats = [chat("main", title: "Split the login work"), chat("w1", title: "Sync layer", lead: "main")]
+        let question = wait("t", slot: "w1", tool: "AskUserQuestion", input: ask, at: 1)
+        #expect(askedIn("main", waiting: [question], chats: chats) == ["t"])
+        // The lead's own question docks instead, so the thread's stays on the card.
+        let own = wait("m", slot: "main", tool: "AskUserQuestion", input: ask, at: 2)
+        #expect(askedIn("main", waiting: [question, own], chats: chats) == ["m"])
+    }
 }
 
 @Suite("The calm card, when nothing needs you")
@@ -397,6 +422,14 @@ struct CalmTests {
         #expect(c.kicker == "All clear")
         #expect(c.running.isEmpty)
         #expect(c.more == 0)
+    }
+
+    @Test func whatNeedsYouBesideTheCardMakesItNothingElse() {
+        let c = calmOf(rows(list, now: 9000), elsewhere: true)
+        #expect(c.kicker == "All else clear · 2 working")
+        #expect(c.title == "Nothing else needs you")
+        #expect(calmOf(rows(list, now: 9000), in: "rayak", elsewhere: true).title == "Nothing else needs you here")
+        #expect(calmOf(rows([chat("d")], now: 9000), elsewhere: true).kicker == "All else clear")
     }
 
     @Test func showsThreeAtWorkAndCountsTheRest() {

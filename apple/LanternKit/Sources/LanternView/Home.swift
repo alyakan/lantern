@@ -1,5 +1,6 @@
 import Foundation
 import LanternProtocol
+import LanternSync
 
 // What the Home screen says: what waits on you, and each chat's row.
 
@@ -452,10 +453,24 @@ public struct Hero: Equatable, Sendable {
     public var thread: String? = nil
 }
 
+/// What the chat `open` already asks in its own box, by request id: everything waiting in it (docked in place of the box, or in
+/// its conversation), and, when none of its own docks, the thread question docked there instead (as the chat screen picks it).
+/// A Needs you card beside that chat skips these, so one ask isn't shown twice on the same screen.
+public func askedIn(_ open: String?, waiting: [Waiting], chats: [RemoteChat]) -> Set<String> {
+    guard let open else { return [] }
+    let own = waiting.filter { $0.slot == open }
+    var ids = Set(own.map(\.requestId))
+    let docks = own.contains { docksInPlaceOfBox(PromptItem(id: $0.requestId, toolName: $0.toolName, input: $0.input, state: .open, by: nil)) }
+    if !docks, let thread = threadQuestionOf(chats, waiting: waiting, lead: open) { ids.insert(thread.prompt.id) }
+    return ids
+}
+
 /// The card for what waits (`list` oldest first, as `cards` gives it), or nil when nothing does. In a project (`in`), only what
-/// waits in it, and the card doesn't name the project (it is the page's title).
-public func heroOf(_ all: [Card], in only: String? = nil) -> Hero? {
-    let list = only.map { p in all.filter { ($0.chat?.project?.trimmingCharacters(in: .whitespaces) ?? "") == p } } ?? all
+/// waits in it, and the card doesn't name the project (it is the page's title). `skipping`: request ids shown elsewhere on the
+/// same screen (the open chat's box, the project card beside Home), which the card neither shows nor counts.
+public func heroOf(_ all: [Card], in only: String? = nil, skipping: Set<String> = []) -> Hero? {
+    let inProject = only.map { p in all.filter { ($0.chat?.project?.trimmingCharacters(in: .whitespaces) ?? "") == p } } ?? all
+    let list = inProject.filter { !skipping.contains($0.waiting.requestId) }
     guard let c = list.first else { return nil }
     let project = only == nil ? c.chat?.project?.trimmingCharacters(in: .whitespaces) ?? "" : ""
     let approval = approvalOf(c.waiting.toolName, c.waiting.input)
@@ -496,8 +511,9 @@ public struct Calm: Equatable, Sendable {
     }
 }
 
-/// The calm card for `list` (the rows, in their order), or for one project's (`in`).
-public func calmOf(_ list: [Row], in only: String? = nil) -> Calm {
+/// The calm card for `list` (the rows, in their order), or for one project's (`in`). `elsewhere`: something does need you, but
+/// it is shown beside this card (in the open chat, or the project's own card), so the card says nothing *else* does.
+public func calmOf(_ list: [Row], in only: String? = nil, elsewhere: Bool = false) -> Calm {
     let mine = only.map { p in list.filter { $0.project == p } } ?? list
     let working = mine.filter { $0.status == .working }
     let running = working.prefix(3).map { r in
@@ -507,8 +523,8 @@ public func calmOf(_ list: [Row], in only: String? = nil) -> Calm {
     }
     let last = mine.filter { ($0.status == .idle || $0.status == .asleep) && $0.activeAt > 0 }.max { $0.activeAt < $1.activeAt }
     return Calm(
-        kicker: working.isEmpty ? "All clear" : "All clear · \(working.count) working",
-        title: only == nil ? "Nothing needs you" : "Nothing needs you here",
+        kicker: (elsewhere ? "All else clear" : "All clear") + (working.isEmpty ? "" : " · \(working.count) working"),
+        title: "Nothing \(elsewhere ? "else " : "")needs you\(only == nil ? "" : " here")",
         running: Array(running), more: max(0, working.count - 3),
         last: last.map { ($0.slot, $0.title, $0.activeAt) }
     )

@@ -98,11 +98,12 @@ struct ChatsView: View {
 
     private var chats: some View {
         NavigationSplitView {
-            HomeView(project: $project, open: $open, startNew: { newChat = NewChatDraft() })
+            // Inside the split view every column reads as compact, so whether they stand side by side is told from here.
+            HomeView(project: $project, open: $open, sideBySide: width == .regular, startNew: { newChat = NewChatDraft() })
                 .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 400)
         } content: {
             if let project {
-                ProjectInboxView(project: project, open: $open)
+                ProjectInboxView(project: project, open: $open, sideBySide: width == .regular)
                     .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
             } else {
                 NoProjectView()

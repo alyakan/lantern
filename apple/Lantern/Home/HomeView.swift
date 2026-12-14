@@ -11,6 +11,8 @@ struct HomeView: View {
     /// The project whose chats are open.
     @Binding var project: String?
     @Binding var open: String?
+    /// The columns stand side by side (an iPad), so the open project's page and the open chat are on screen beside Home.
+    var sideBySide = false
     /// Opens New chat.
     var startNew: () -> Void = {}
     @Environment(AppModel.self) private var model
@@ -56,7 +58,15 @@ struct HomeView: View {
         let s = model.sync.state
         let all = rows(s.chats.filter { s.single == nil || $0.project == s.single?.name }, now: now, seen: model.seen.marks, workingSince: s.workingSince, pins: model.pins.slots)
         let found = query.isEmpty ? all : all.filter { matches($0, query) }
-        let hero = heroOf(cards(s.waiting, chats: s.chats))
+        // On the iPad, Home stands beside the open project's page (which has its own card) and the open chat (which docks its
+        // asks in its box): the card skips what those show, so one ask is on the screen once. On the iPhone they cover Home.
+        let waits = cards(s.waiting, chats: s.chats)
+        var skip = sideBySide ? askedIn(open, waiting: s.waiting, chats: s.chats) : []
+        if sideBySide, let project {
+            skip.formUnion(waits.filter { ($0.chat?.project?.trimmingCharacters(in: .whitespaces) ?? "") == project }.map(\.waiting.requestId))
+        }
+        let hero = heroOf(waits, skipping: skip)
+        let elsewhere = waits.contains { skip.contains($0.waiting.requestId) }
         return List(selection: $project) {
             if query.isEmpty, let hero {
                 NeedsYouHero(hero: hero) { queue in
@@ -70,7 +80,7 @@ struct HomeView: View {
                 .selectionDisabled()
             } else if query.isEmpty, s.chatsLoaded, !all.isEmpty {
                 // Nothing needs you: the card's place holds what works and what finished last, so the page keeps its shape.
-                CalmCard(calm: calmOf(all), now: now) { slot in
+                CalmCard(calm: calmOf(all, elsewhere: elsewhere), now: now) { slot in
                     project = all.first { $0.slot == slot }?.project ?? project
                     open = slot
                 }

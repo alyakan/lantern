@@ -7,6 +7,8 @@ import SwiftUI
 struct ProjectInboxView: View {
     let project: String
     @Binding var open: String?
+    /// The columns stand side by side (an iPad), so the open chat is on screen beside this page.
+    var sideBySide = false
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     #if DEBUG
@@ -46,7 +48,11 @@ struct ProjectInboxView: View {
         let mine = coordinatorFirst(rows(s.chats.filter { ($0.project ?? "") == project }, now: now, seen: model.seen.marks, workingSince: s.workingSince, pins: model.pins.slots))
         let offerCoordinator = mayStartCoordinator && !project.isEmpty && !mine.isEmpty && !hasCoordinator(s.chats, project: project)
         let starts = s.starts.filter { $0.projectName == project }
-        let hero = heroOf(cards(s.waiting, chats: s.chats), in: project)
+        // On the iPad the open chat stands beside this page and docks its asks in its box: the card skips those.
+        let waits = cards(s.waiting, chats: s.chats)
+        let skip = sideBySide ? askedIn(open, waiting: s.waiting, chats: s.chats) : []
+        let hero = heroOf(waits, in: project, skipping: skip)
+        let elsewhere = waits.contains { skip.contains($0.waiting.requestId) }
         return List(selection: $open) {
             // The project's own card: the oldest thing waiting in it, or, when nothing does, what works in it and what finished last.
             if let hero {
@@ -60,7 +66,7 @@ struct ProjectInboxView: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
                 .selectionDisabled()
             } else if !mine.isEmpty {
-                CalmCard(calm: calmOf(mine, in: project), now: now) { slot in open = slot }
+                CalmCard(calm: calmOf(mine, in: project, elsewhere: elsewhere), now: now) { slot in open = slot }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)

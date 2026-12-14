@@ -94,6 +94,8 @@ struct QuestionForm: View {
     var sending = false
     /// The options' fill: the sheet's card colour (it stands off a sheet that has gone solid), or what the dock gives.
     var fill: Color?
+    /// Whether each question shows its short header over it (the dock puts a lone question's in its own top line).
+    var headers = true
     let onSend: ([(String, String)]) -> Void
     @Environment(\.theme) private var theme
     @State private var picks: [String: [String]] = [:]
@@ -111,7 +113,7 @@ struct QuestionForm: View {
         VStack(alignment: .leading, spacing: 18) {
             ForEach(questions, id: \.question) { q in
                 VStack(alignment: .leading, spacing: 8) {
-                    if !q.header.isEmpty {
+                    if headers, !q.header.isEmpty {
                         Text(q.header.uppercased()).font(.lantern(.caption).weight(.bold)).tracking(0.6).foregroundStyle(theme.accentInk)
                     }
                     Text(q.question).font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink)

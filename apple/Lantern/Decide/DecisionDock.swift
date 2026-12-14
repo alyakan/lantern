@@ -28,7 +28,7 @@ struct DecisionDock: View {
             if !small {
                 if view.kind == .question {
                     ScrollView {
-                        QuestionForm(questions: view.questions, sending: sent != nil, fill: theme.surface) { answers in
+                        QuestionForm(questions: view.questions, sending: sent != nil, fill: theme.surface, headers: !single(view)) { answers in
                             go(true, answers: answers, message: nil)
                         }
                     }
@@ -74,16 +74,19 @@ struct DecisionDock: View {
     private func header(_ view: PromptView) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(view.kind == .question ? (from.map { "THREAD “\($0.title.uppercased())” ASKS" } ?? "CLAUDE ASKS") : view.tag == "Run a command" ? "CLAUDE WANTS TO RUN" : "NEEDS YOUR OK")
+                Text(kicker(view))
                     .lineLimit(1)
                     .font(.lantern(.caption).weight(.bold))
                     .tracking(0.6)
                     .foregroundStyle(theme.accentInk)
-                Text(view.kind == .question ? (view.questions.count > 1 ? "Claude has questions" : view.questions.first?.question ?? view.title) : view.title)
-                    .font(.lantern(.body).weight(.semibold))
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(small ? 1 : 3)
-                    .accessibilityAddTraits(.isHeader)
+                // One question is asked once: by the form under the header, and here only while the dock is small.
+                if !(single(view) && !small) {
+                    Text(view.kind == .question ? (view.questions.count > 1 ? "Claude has questions" : view.questions.first?.question ?? view.title) : view.title)
+                        .font(.lantern(.body).weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(small ? 1 : 3)
+                        .accessibilityAddTraits(.isHeader)
+                }
             }
             Spacer(minLength: 4)
             if let from {
@@ -107,6 +110,20 @@ struct DecisionDock: View {
             .buttonStyle(.plain)
             .accessibilityLabel(small ? "Show the decision again" : "Make the decision small")
         }
+    }
+
+    /// A question asked on its own (not one of several).
+    private func single(_ view: PromptView) -> Bool {
+        view.kind == .question && view.questions.count == 1
+    }
+
+    /// "CLAUDE ASKS", with a lone question's short header after it ("CLAUDE ASKS · DOT FIX"), so the form under it needn't
+    /// repeat it; "CLAUDE WANTS TO RUN"; "NEEDS YOUR OK".
+    private func kicker(_ view: PromptView) -> String {
+        guard view.kind == .question else { return view.tag == "Run a command" ? "CLAUDE WANTS TO RUN" : "NEEDS YOUR OK" }
+        let who = from.map { "THREAD “\($0.title.uppercased())” ASKS" } ?? "CLAUDE ASKS"
+        let header = single(view) ? view.questions[0].header.trimmingCharacters(in: .whitespaces) : ""
+        return header.isEmpty ? who : "\(who) · \(header.uppercased())"
     }
 
     private var replyBox: some View {
