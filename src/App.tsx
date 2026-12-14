@@ -132,6 +132,7 @@ import { SplitPane } from "./components/SplitPane";
 import { TopBar } from "./components/TopBar";
 import { ThreadsBar } from "./components/ThreadsBar";
 import { hasThreads, parentOf, threadQuestion, threadsOf } from "./lib/threads";
+import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
 import { windowOf } from "./lib/contextShare";
 import { lostText, teamMain } from "./lib/orchestraView";
@@ -282,6 +283,9 @@ export default function App() {
   const phoneFlow = useRef<Record<string, Workflow>>({});
   // Every open chat. The one on screen is `active`; the others keep running in the background.
   const [chats, dispatchChats] = useReducer(chatsReducer, undefined, () => initialChats({ ...initialState, ...(lastFolder ? { mode: launchFor(lastFolder).mode, autoApprove: launchFor(lastFolder).autoApprove } : {}) }));
+  // The chats as they are now, for what runs later than the render that started it (a coordinator's first moments).
+  const latestChats = useRef(chats);
+  latestChats.current = chats;
   leadOfRef.current = Object.fromEntries(Object.entries(chats.agents).map(([slot, a]) => [slot, a.parent]));
   const active = chats.active;
   const state = chats.slots[active];
@@ -805,27 +809,44 @@ export default function App() {
   const afterStart = useRef<Record<string, () => void>>({});
   /**
    * The project menu's "Start a coordinator": a new chat in `folder` that is its project's coordinator (it hands the work to
-   * threads), with the project's open chats moved under it as threads once it runs. A project has one: asking again opens it.
-   * A chat that is asleep, has threads of its own, or has no conversation yet stays as it is. `show`: it comes on screen (not
-   * when a phone asked: the Mac's screen stays where it is).
+   * threads), with every chat of the project moved under it as a thread once it runs (see `coordinatorMoves`): asleep ones too,
+   * without waking them, and a chat's own threads come along. Only a routine's chat stays out. A project has one: asking again
+   * opens it. `show`: it comes on screen (not when a phone asked: the Mac's screen stays where it is).
    */
   const startCoordinator = (folder: string, show = true) => {
     if (!agentReady) return;
     const existing = Object.entries(chats.slots).find(([slot, s]) => s.coordinator && s.folder === folder && !chats.agents[slot]);
     if (existing) return void (show && dispatchChats({ type: "activate", slot: existing[0] }));
-    const moving = Object.entries(chats.slots)
-      .filter(([slot, s]) => s.folder === folder && !chats.agents[slot] && !hasThreads(chats, slot) && !!s.sessionId && s.status !== "asleep" && !routineSlots.current[slot])
-      .map(([slot, s]) => ({ slot, name: chatTitle(s, titles) }));
+    const moving = coordinatorMoves(chats, folder, {
+      routine: (slot) => !!routineSlots.current[slot],
+      draft: (slot) => !!drafts.current[slot]?.trim(),
+      title: (slot) => chatTitle(chats.slots[slot], titles),
+    });
     const slot = `s${++slotSeq.current}`;
     dispatchChats({ type: "add", slot });
     if (show) dispatchChats({ type: "activate", slot });
+    // A blank chat has nothing to keep: closed, not left beside the coordinator (the one on screen when a phone asked stays: it is
+    // the Mac's screen).
+    for (const empty of moving.empty) if (show || empty !== active) forget(empty);
     coordinatorStarts.current.add(slot);
+    /** A chat that is under the coordinator now, with its own threads (if it had any) beside it. */
+    const adopted = (m: { slot: string; name: string }) => {
+      dispatchChats({ type: "adopt", slot: m.slot, meta: { parent: slot, name: m.name, brief: "", folder, branch: null, base: null, isolation: "shared", adopted: true } });
+      dispatchChats({ type: "reparent", from: m.slot, to: slot });
+    };
     afterStart.current[slot] = () => {
-      for (const m of moving) {
+      const adoptNow = (m: CoordinatorMove) =>
         api.adoptChat(slot, m.slot, m.name).then(
-          () => dispatchChats({ type: "adopt", slot: m.slot, meta: { parent: slot, name: m.name, brief: "", folder, branch: null, base: null, isolation: "shared", adopted: true } }),
+          () => adopted(m),
           (e) => to(slot)({ type: "notice", text: `“${m.name}” stayed a chat of its own: ${errText(e)}` }),
         );
+      for (const m of moving.awake) adoptNow(m);
+      for (const m of moving.asleep) {
+        // Asleep: nothing runs to tell the backend about. It joins as an adopted thread when it wakes (`wakeChat`), where the
+        // backend checks it like any chat moved (its folder or a worktree of the repository, no more freedom than the coordinator).
+        // One that was woken meanwhile (it was on screen) is running now: moved as an awake chat is.
+        if (latestChats.current.slots[m.slot]?.status === "asleep" && !waking.current.has(m.slot)) adopted(m);
+        else if (latestChats.current.slots[m.slot]) adoptNow(m);
       }
     };
     startIn(slot, folder, false, true);
@@ -1091,7 +1112,8 @@ export default function App() {
     const asleep = teamSlots(chats, lead).filter((slot) => chats.slots[slot].status === "asleep" && chats.slots[slot].asleepSaved && !waking.current.has(slot));
     const opened: Record<string, { slot: string; ready: Promise<boolean> }> = {};
     for (const slot of [lead, ...asleep.filter((m) => m !== lead)]) {
-      const saved = asleep.includes(slot) ? chats.slots[slot].asleepSaved : null;
+      // Where each one is in the team now (a chat moved under a coordinator while asleep has the place it was given since).
+      const saved = asleep.includes(slot) ? savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents) : null;
       if (!saved) continue;
       waking.current.add(slot);
       const ready = restoreInto(slot, saved, opened);
@@ -1104,6 +1126,17 @@ export default function App() {
   const wakeChat = (slot: string) => {
     const s = chats.slots[slot];
     if (s?.status !== "asleep" || !s.folder || !s.sessionId || waking.current.has(slot)) return;
+    // A thread whose Lead is up wakes by itself, as a thread of it (a chat moved under a coordinator while asleep joins here:
+    // the backend adopts it as it opens, with the Lead's Permissions as the most it gets). Its team's other sleepers stay asleep.
+    const meta = chats.agents[slot];
+    const owner = meta ? chats.slots[meta.parent] : undefined;
+    if (meta && owner && owner.status !== "asleep" && owner.status !== "starting") {
+      const model = s.asleepSaved?.orchestra?.role === "worker" ? s.asleepSaved.orchestra.model : undefined;
+      const team: TeamRole = { role: "worker", parent: meta.parent, name: meta.name, branch: meta.branch, base: meta.base, isolation: meta.isolation, agentRole: meta.role, tools: meta.tools, hidden: meta.hidden, model, adopted: meta.adopted, resolved: meta.resolved };
+      waking.current.add(slot);
+      void resumeIn(slot, s.folder, s.sessionId, false, team, s.asleepSaved?.title ?? s.asleepTitle ?? undefined).finally(() => waking.current.delete(slot));
+      return;
+    }
     const lead = teamMain(chats, slot);
     if (lead && s.asleepSaved?.orchestra) return wakeTeam(lead);
     waking.current.add(slot);

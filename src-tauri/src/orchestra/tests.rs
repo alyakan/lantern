@@ -2391,10 +2391,68 @@ async fn the_users_own_chat_moves_under_a_lead_and_reports_to_it_like_a_thread()
     let elsewhere = tempfile::tempdir().unwrap();
     assert!(o.adopt_chat("s1", "s9", "Other", elsewhere.path()).await.unwrap_err().contains("isn't in this project"));
     assert!(!o.is_worker("s9"));
-    // A Lead with threads of its own stays where it is.
+}
+
+#[tokio::test]
+async fn a_chat_with_threads_of_its_own_moves_under_a_lead_with_its_threads_flattened_onto_the_lead() {
+    let (_host, o, repo, _w) = setup();
     o.register_main("s8");
     spawn_for(&o, "s8").await;
-    assert!(o.adopt_chat("s1", "s8", "lead", repo.path()).await.unwrap_err().contains("threads of its own"));
+    let kid = o.workers_of("s8")[0].clone();
+    let (root, branch) = {
+        let inner = o.inner.lock().unwrap();
+        let wt = inner.workers[&kid].worktree.clone().expect("a worktree of its own");
+        (wt.root, wt.branch)
+    };
+    o.adopt_chat("s1", "s8", "Old lead", repo.path()).await.unwrap();
+    // One level deep: the chat and its thread both report to the Lead, and the thread keeps its worktree and branch.
+    assert!(o.workers_of("s8").is_empty());
+    assert_eq!(o.workers_of("s1"), vec![kid.clone(), "s8".to_string()]);
+    assert_eq!(o.parent_of(&kid).as_deref(), Some("s1"));
+    {
+        let inner = o.inner.lock().unwrap();
+        let wt = inner.workers[&kid].worktree.as_ref().unwrap();
+        assert_eq!((&wt.root, &wt.branch), (&root, &branch));
+        assert!(!inner.workers[&kid].adopted, "a thread the chat started is not the user's own chat");
+        let notes = &inner.mains["s1"];
+        assert!(notes.last().unwrap().contains(&format!("Its own threads ({kid}) report to you now too")), "{notes:?}");
+    }
+    let list = call(&o, "list_threads", json!({})).await.unwrap();
+    assert!(list.contains(&kid) && list.contains("s8"), "{list}");
+    // The Lead can act on it from now on (a merge of its branch is its to propose).
+    assert!(o.owned("s1", &json!({"id": kid})).is_ok());
+}
+
+#[tokio::test]
+async fn a_chat_whose_thread_has_a_merge_waiting_stays_where_it_is() {
+    let (_host, o, repo, _w) = setup();
+    o.register_main("s8");
+    spawn_for(&o, "s8").await;
+    let kid = o.workers_of("s8")[0].clone();
+    o.inner.lock().unwrap().workers.get_mut(&kid).unwrap().merge = Merge::Proposed;
+    let err = o.adopt_chat("s1", "s8", "Old lead", repo.path()).await.unwrap_err();
+    assert!(err.contains("merge waiting"), "{err}");
+    assert!(!o.is_worker("s8"));
+    assert_eq!(o.parent_of(&kid).as_deref(), Some("s8"));
+}
+
+#[tokio::test]
+async fn a_chats_threads_in_another_repository_are_not_carried_along() {
+    let (_host, o, repo, _w) = setup();
+    o.register_main("s8");
+    spawn_for(&o, "s8").await;
+    let kid = o.workers_of("s8")[0].clone();
+    // Its thread's worktree is not one of the Lead's repository: the whole move is refused, as for any chat.
+    let elsewhere = tempfile::tempdir().unwrap();
+    {
+        let mut inner = o.inner.lock().unwrap();
+        let wt = inner.workers.get_mut(&kid).unwrap().worktree.as_mut().unwrap();
+        wt.root = elsewhere.path().to_path_buf();
+    }
+    let err = o.adopt_chat("s1", "s8", "Old lead", repo.path()).await.unwrap_err();
+    assert!(err.contains(&format!("Its thread {kid} can't move")), "{err}");
+    assert!(!o.is_worker("s8"));
+    assert_eq!(o.parent_of(&kid).as_deref(), Some("s8"));
 }
 
 async fn spawn_for(o: &Arc<Orchestra>, main: &str) {

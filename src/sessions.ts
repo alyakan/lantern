@@ -47,6 +47,8 @@ export type ChatsAction =
   | { type: "remove"; slot: string }
   /** A restored chat is a worker of an open main agent again (the backend adopted it): its tether and notes come back. */
   | { type: "adopt"; slot: string; meta: AgentMeta }
+  /** A chat with threads was moved under a coordinator: threads are one level deep, so its threads report to the coordinator now. */
+  | { type: "reparent"; from: string; to: string }
   /** A worker is taken off the canvas, or put back on it. */
   | { type: "set_hidden"; slot: string; hidden: boolean }
   /** Chats the user had moved under a coordinator that is closing: they are chats of their own again. */
@@ -107,6 +109,12 @@ export function chatsReducer(chats: Chats, action: ChatsAction): Chats {
       return chats.slots[action.slot] ? { ...chats, active: action.slot } : chats;
     case "adopt":
       return chats.slots[action.slot] && chats.slots[action.meta.parent] ? { ...chats, agents: { ...chats.agents, [action.slot]: action.meta } } : chats;
+    case "reparent": {
+      if (!chats.slots[action.to] || action.from === action.to) return chats;
+      const moving = Object.entries(chats.agents).filter(([, meta]) => meta.parent === action.from);
+      if (moving.length === 0) return chats;
+      return { ...chats, agents: { ...chats.agents, ...Object.fromEntries(moving.map(([slot, meta]) => [slot, { ...meta, parent: action.to }])) } };
+    }
     case "set_hidden": {
       const meta = chats.agents[action.slot];
       if (!meta || !!meta.hidden === action.hidden) return chats;

@@ -506,8 +506,11 @@ impl Orchestra {
 
     /// The user moved chat `slot`, open on its own in `folder`, under main agent `main` as a thread (starting a project's
     /// coordinator moves the project's chats under it). Its claude goes on as it is; from now on the main agent sees it in
-    /// list_threads, can message it and propose its merge, and hears when it finishes a turn. A chat with threads of its
-    /// own, or one that is a thread already, stays where it is.
+    /// list_threads, can message it and propose its merge, and hears when it finishes a turn. One that is a thread already
+    /// stays where it is. Threads are one level deep, so a chat that has threads of its own is flattened: its threads report
+    /// to `main` from now on (worktrees, branches and state kept), each checked like the chat itself. A thread with a merge
+    /// waiting, a setup or a check going, or a review chain on the chat, would be cut off from what is waiting on it: that
+    /// chat stays where it is, and the error says why.
     pub async fn adopt_chat(self: &Arc<Self>, main: &str, slot: &str, name: &str, folder: &Path) -> Result<(), String> {
         if slot == main {
             return Err("A chat can't be its own thread.".into());
@@ -515,8 +518,29 @@ impl Orchestra {
         if self.is_worker(slot) {
             return Err("That chat is a thread already.".into());
         }
-        if self.is_main(slot) && !self.workers_of(slot).is_empty() {
-            return Err("That chat has threads of its own.".into());
+        // Its threads, as they are now: what each needs to be re-checked against the Lead's project.
+        let own = self.threads_to_flatten(slot)?;
+        if !own.is_empty() {
+            let (main_folder, env) = (self.host.main_folder(main).ok(), self.host.path_env().await);
+            let (own, chat_folder) = (own.clone(), folder.to_path_buf());
+            tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let main_folder = main_folder.ok_or("The Lead's folder isn't known.")?;
+                let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok().is_some_and(|a| std::fs::canonicalize(b).ok() == Some(a));
+                for (id, folder, root) in own {
+                    match root {
+                        // A worktree of the Lead's own repository, as for any thread (see `git::verify_worktree`).
+                        Some(root) => {
+                            git::verify_worktree(&main_folder, &root, env.as_deref()).map_err(|e| format!("Its thread {id} can't move: {e}"))?;
+                        }
+                        // Sharing the chat's folder: checked with the chat itself, below.
+                        None if same(&main_folder, &folder) || same(&chat_folder, &folder) => {}
+                        None => return Err(format!("Its thread {id} isn't in this project.")),
+                    }
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|e| e.to_string())??;
         }
         self.adopt(slot, main, name, folder, None, None).await?;
         // Only a chat of the Lead's own project: its folder, or a worktree of its repository (which `adopt` verified).
@@ -529,14 +553,59 @@ impl Orchestra {
             inner.order.retain(|s| s != slot);
             return Err("That chat isn't in this project.".into());
         }
+        // Its threads, once more under the same lock the move is made in (one may have started a merge since they were checked).
+        let kids = match Self::flatten_check(&inner, slot) {
+            Ok(kids) => kids,
+            Err(e) => {
+                inner.workers.remove(slot);
+                inner.order.retain(|s| s != slot);
+                return Err(e);
+            }
+        };
+        let w = inner.workers.get_mut(slot).ok_or(GONE)?;
         w.adopted = true;
         let (name, place) = (w.name.clone(), w.worktree.as_ref().map_or("in your folder".to_string(), |wt| format!("in its own worktree on branch {}", untrusted(&wt.branch, 120))));
+        for id in &kids {
+            if let Some(k) = inner.workers.get_mut(id) {
+                k.parent = main.to_string();
+            }
+        }
+        let carried = if kids.is_empty() { String::new() } else { format!(" Its own threads ({}) report to you now too, with their worktrees and branches as they were.", kids.join(", ")) };
         if let Some(notes) = inner.mains.get_mut(main) {
-            notes.push(format!("[Lantern: the user moved their chat \"{name}\" ({slot}), {place}, under you as a thread. You didn't start it and it was not told it is a thread: read_thread shows what it has been doing.]"));
+            notes.push(format!("[Lantern: the user moved their chat \"{name}\" ({slot}), {place}, under you as a thread. You didn't start it and it was not told it is a thread: read_thread shows what it has been doing.{carried}]"));
             let extra = notes.len().saturating_sub(MAX_NOTES);
             notes.drain(..extra);
         }
         Ok(())
+    }
+
+    /// The threads of chat `slot` that move with it when it goes under a Lead (see `adopt_chat`): each with its folder and
+    /// worktree root (None: it shares the chat's folder). Not while one of them, or a review of its work, is mid-way through
+    /// something that reports to `slot`.
+    fn threads_to_flatten(&self, slot: &str) -> Result<Vec<(String, PathBuf, Option<PathBuf>)>, String> {
+        let inner = self.inner.lock().unwrap();
+        let kids = Self::flatten_check(&inner, slot)?;
+        Ok(kids.into_iter().filter_map(|id| inner.workers.get(&id).map(|k| (id, k.folder.clone(), k.worktree.as_ref().map(|wt| wt.root.clone())))).collect())
+    }
+
+    fn flatten_check(inner: &Inner, slot: &str) -> Result<Vec<String>, String> {
+        let kids: Vec<String> = inner.order.iter().filter(|id| inner.workers.get(*id).is_some_and(|k| k.parent == slot)).cloned().collect();
+        if kids.is_empty() {
+            return Ok(kids);
+        }
+        if inner.chains.iter().any(|c| c.main == slot) {
+            return Err("A review of its threads' work is going: it can move when that is done.".into());
+        }
+        for id in &kids {
+            let k = &inner.workers[id];
+            if k.merge != Merge::None {
+                return Err(format!("Its thread \"{}\" has a merge waiting: answer it first, then it can move.", k.name));
+            }
+            if k.pending.is_some() || k.check.is_some() || k.tests.running.is_some() {
+                return Err(format!("Its thread \"{}\" is being set up or checked: it can move when that is done.", k.name));
+            }
+        }
+        Ok(kids)
     }
 
     /// A restored worker is one of the user's own chats moved under its main agent (see `adopt_chat`).

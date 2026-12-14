@@ -27,6 +27,16 @@ export interface SavedChat {
 
 const KEY = "session.openChats";
 
+/** A thread's place in its Lead's team, as saved: the Lead is named by its session, which a restart keeps (slots it doesn't). */
+function workerRole(meta: AgentMeta, parentSession: string, model?: string): SavedTeamRole {
+  return { role: "worker", name: meta.name, parentSession, branch: meta.branch, base: meta.base, isolation: meta.isolation, ...(meta.role ? { agentRole: meta.role } : {}), ...(meta.tools ? { tools: meta.tools } : {}), ...(meta.hidden ? { hidden: true } : {}), ...(model ? { model } : {}), ...(meta.adopted ? { adopted: true } : {}), ...(meta.resolved ? { resolved: meta.resolved } : {}) };
+}
+
+function withoutTeam(saved: SavedChat): SavedChat {
+  const { orchestra: _, ...own } = saved;
+  return own;
+}
+
 /**
  * One open chat as it is saved for the next launch, or null when it isn't worth bringing back: it has no conversation and
  * nothing typed, or it is an agent that can't come back inside its team.
@@ -37,7 +47,15 @@ export function savedChatOf(slot: string, slots: Record<string, State>, active: 
   const draft = drafts[slot]?.trim() ? drafts[slot] : "";
   // A chat with no messages in memory that went to sleep is saved as it was then (a team member keeps its part in the team):
   // asleep, waking (its history is on its way), or one that failed to wake.
-  if (s.asleepSaved && s.items.length === 0 && s.sessionId) return { ...s.asleepSaved, draft, active: slot === active };
+  if (s.asleepSaved && s.items.length === 0 && s.sessionId) {
+    const saved: SavedChat = { ...s.asleepSaved, draft, active: slot === active };
+    // Its place in a team is where it is now, not where it was when it went to sleep: a chat moved under a coordinator while it
+    // slept (or a thread that came along with its chat) comes back under that coordinator.
+    const meta = agents[slot];
+    const parentSession = meta ? (slots[meta.parent]?.sessionId ?? null) : null;
+    if (!meta || !parentSession) return meta?.adopted ? withoutTeam(saved) : saved;
+    return { ...saved, orchestra: workerRole(meta, parentSession, s.asleepSaved.orchestra?.role === "worker" ? s.asleepSaved.orchestra.model : undefined) };
+  }
   // An asleep chat has no messages in memory, but it has its conversation.
   const sessionId = s.items.length > 0 || s.status === "asleep" ? s.sessionId : null;
   if (!s.folder || (!sessionId && !draft)) return null;
@@ -50,7 +68,7 @@ export function savedChatOf(slot: string, slots: Record<string, State>, active: 
   const orchestra: SavedTeamRole | undefined = s.orchestrator
     ? { role: "main", ...(s.review.on ? { review: s.review } : {}), ...(s.coordinator ? { coordinator: true } : {}) }
     : meta && parentSession
-      ? { role: "worker", name: meta.name, parentSession, branch: meta.branch, base: meta.base, isolation: meta.isolation, ...(meta.role ? { agentRole: meta.role } : {}), ...(meta.tools ? { tools: meta.tools } : {}), ...(meta.hidden ? { hidden: true } : {}), ...(s.model ? { model: s.model } : {}), ...(meta.adopted ? { adopted: true } : {}), ...(meta.resolved ? { resolved: meta.resolved } : {}) }
+      ? workerRole(meta, parentSession, s.model ?? undefined)
       : undefined;
   return { sessionId, folder: s.folder, title: meta?.name ?? chatTitle(s, titles), draft, active: slot === active, ...(orchestra ? { orchestra } : {}) };
 }

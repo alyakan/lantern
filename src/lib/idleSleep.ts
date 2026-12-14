@@ -134,9 +134,13 @@ export function agentsAtRest(chats: Chats, routine: (slot: string) => boolean): 
   });
 }
 
-/** The members a team goes to sleep with: an agent its Lead stopped has no process to free and isn't brought back, so it stays as it is. */
+/**
+ * The members a team goes to sleep with: an agent its Lead stopped has no process to free and isn't brought back, so it stays as it
+ * is. Nor one that is asleep already (a chat moved under a coordinator while it slept): there is nothing to put to sleep, and it
+ * must not keep the rest from resting.
+ */
 export function membersToSleep(chats: Chats, lead: string): string[] {
-  return teamSlots(chats, lead).filter((slot) => !(slot !== lead && chats.slots[slot].status === "ended" && chats.slots[slot].leadStopped));
+  return teamSlots(chats, lead).filter((slot) => slot === lead || !(chats.slots[slot].status === "asleep" || (chats.slots[slot].status === "ended" && chats.slots[slot].leadStopped)));
 }
 
 /**
