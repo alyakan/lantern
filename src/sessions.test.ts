@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reducer, type State } from "./store";
-import { chatsReducer, chatTitle, initialChats, isBusy, queuesToSend, type Chats } from "./sessions";
+import { chatsReducer, chatTitle, displayTitles, initialChats, isBusy, queuesToSend, type Chats } from "./sessions";
 
 const ready: State = { ...initialState, status: "idle", claudePath: "/bin/claude", mode: "auto", folder: "/p", contextWindow: 200_000 };
 
@@ -113,5 +113,35 @@ describe("isBusy / chatTitle", () => {
     const titled = { ...ready, sessionId: "abc", items: [{ type: "user" as const, id: "u1", text: "Fix the login redirect after the OAuth callback fails" }] };
     expect(chatTitle(titled, { abc: "Fix OAuth login redirect" })).toBe("Fix OAuth login redirect");
     expect(chatTitle(titled, { other: "Something else" })).toBe("Fix the login redirect after the OAuth callback fails");
+  });
+});
+
+describe("displayTitles (a coordinator keeps its name)", () => {
+  const coordinator = { ...ready, sessionId: "coord", coordinator: true, items: [{ type: "user" as const, id: "u1", text: "Review the org selector" }] };
+  const plain = { ...ready, sessionId: "plain", items: [{ type: "user" as const, id: "u1", text: "Fix the login redirect" }] };
+  const slots = { s1: coordinator, s2: plain };
+
+  it("calls a coordinator \"Coordinator\" once a summary title exists for its session", () => {
+    const titles = displayTitles(slots, { coord: "Org selector review status", plain: "Fix login redirect" }, {});
+    expect(chatTitle(coordinator, titles)).toBe("Coordinator");
+    // Any other chat is called by its summary, as before.
+    expect(chatTitle(plain, titles)).toBe("Fix login redirect");
+  });
+
+  it("lets a name the user picked with Rename win, over the summary and over \"Coordinator\"", () => {
+    const titles = displayTitles(slots, { coord: "Org selector review status" }, { coord: "Release captain", plain: "Mine" });
+    expect(chatTitle(coordinator, titles)).toBe("Release captain");
+    expect(chatTitle(plain, titles)).toBe("Mine");
+  });
+
+  it("keeps the name for a coordinator that is asleep, by what it was saved as", () => {
+    const saved = { sessionId: "coord", folder: "/repo", title: "Coordinator", draft: "", active: false, orchestra: { role: "main" as const, coordinator: true } };
+    const asleep = { ...ready, sessionId: "coord", status: "asleep" as const, asleepTitle: "Coordinator", asleepSaved: saved };
+    const titles = displayTitles({ s1: asleep }, { coord: "Org selector review status" }, {});
+    expect(chatTitle(asleep, titles)).toBe("Coordinator");
+  });
+
+  it("changes nothing for a project with no coordinator", () => {
+    expect(displayTitles({ s2: plain }, { plain: "A" }, { x: "B" })).toEqual({ plain: "A", x: "B" });
   });
 });

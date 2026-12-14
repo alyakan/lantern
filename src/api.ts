@@ -287,6 +287,8 @@ export const api = {
   /** A past session's events, read from its transcript without starting claude (for Export as Markdown). */
   sessionEvents: (folder: string, sessionId: string) => invoke<UiEvent[]>("session_events", { folder, sessionId }),
   /** A short title for the session (Claude Code's, one made before, or a new one from its first prompt); null if none. */
+  /** What the user named sessions (Rename), by session id: kept apart from the titles made for them. */
+  renamedSessions: () => invoke<Record<string, string>>("renamed_sessions"),
   titleSession: (claudePath: string, folder: string, sessionId: string, prompt: string) => invoke<string | null>("title_session", { claudePath, folder, sessionId, prompt }),
   /** What happened in a session and what's next, from Claude Code's /recap; null when none could be made. */
   recapSession: (claudePath: string, folder: string, sessionId: string) => invoke<string | null>("recap_session", { claudePath, folder, sessionId }),

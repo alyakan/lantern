@@ -191,7 +191,21 @@ export function firstPrompt(s: State): string | null {
   return first?.type === "user" ? first.text : null;
 }
 
-/** What a chat is called in menus: its title once one is made (`titles`, by session id), until then its first prompt. */
+/**
+ * The names chats go by, from the two kinds the app keeps apart: `generated` (a summary made from a chat's first prompt, or a
+ * routine's name) and `renamed` (what the user typed in Rename, which beats every other name). A project's coordinator is
+ * called "Coordinator" however its first turn was summed up, so it takes a generated title from neither; only a name the user
+ * gave it. Pass the result as `titles` to `chatTitle` and everything that takes it.
+ */
+export function displayTitles(slots: Record<string, State>, generated: Record<string, string>, renamed: Record<string, string>): Record<string, string> {
+  // (One that is asleep has lost the flag, but its saved place says what it was.)
+  const isCoordinator = (s: State) => s.coordinator || (s.asleepSaved?.orchestra?.role === "main" && !!s.asleepSaved.orchestra.coordinator);
+  const coordinators = new Set(Object.values(slots).flatMap((s) => (isCoordinator(s) && s.sessionId ? [s.sessionId] : [])));
+  const kept = Object.fromEntries(Object.entries(generated).filter(([id]) => !coordinators.has(id)));
+  return { ...kept, ...renamed };
+}
+
+/** What a chat is called in menus: its title once one is made (`titles`, by session id: see `displayTitles`), until then its first prompt. */
 export function chatTitle(s: State, titles: Record<string, string> = {}): string {
   // The first message in memory is the chat's own first only once no earlier turns are left unloaded: until then, the name it had.
   const remembered = s.earlierTurns > 0 ? s.asleepTitle : null;

@@ -4589,6 +4589,13 @@ fn rename_session(state: State<'_, AppState>, session_id: String, title: String)
     Ok(())
 }
 
+/// The names the user gave sessions (Rename), by session id: apart from the titles Lantern made, so a chat that is called
+/// something else unless it is renamed (a project's coordinator) can tell the two apart.
+#[tauri::command]
+fn renamed_sessions(state: State<'_, AppState>) -> std::collections::HashMap<String, String> {
+    state.renames.all()
+}
+
 /// A past session's events, read from its transcript without starting claude (for Export as Markdown).
 #[tauri::command]
 async fn session_events(state: State<'_, AppState>, folder: String, session_id: String) -> Result<Vec<ui_event::UiEvent>, String> {
@@ -5324,6 +5331,7 @@ pub fn run() {
             list_sessions,
             search_history,
             rename_session,
+            renamed_sessions,
             session_events,
             title_session,
             recap_session,

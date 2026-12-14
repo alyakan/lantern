@@ -28,7 +28,7 @@ import { usageRows } from "./lib/usage";
 import { windowFocused } from "./lib/windowFocus";
 import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type Action, type ChangedFile, type ChatItem, type State, type Status } from "./store";
 import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionActions } from "./lib/sessionActions";
-import { chatsReducer, chatState, chatTitle, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type Chats } from "./sessions";
+import { chatsReducer, chatState, chatTitle, displayTitles, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type Chats } from "./sessions";
 import type { Account, AgentTools, Capabilities, Mode, ProjectPulls, ProviderInfo, ProviderListing, UiEvent } from "./types";
 import { choiceName, modelLabel, modelOptionsFor } from "./lib/models";
 import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesOf, choicesOf, isGateway, modeOn, providerIdOf, providerName, wireProvider } from "./lib/provider";
@@ -2406,14 +2406,22 @@ export default function App() {
   // Tell the user when a turn ends or Claude needs a permission answer, if they're in another app or another chat.
   // Item ids restart in every session, so the session id is part of what counts as "already announced".
   // Short titles for the open chats, by session id, made once each session has its first prompt.
-  const [titles, setTitles] = useState<Record<string, string>>({});
+  // What Lantern made (`generated`) is kept apart from what the user typed (`renamed`): a coordinator is "Coordinator" under
+  // the first, and goes by the second (see displayTitles). `titles` is what chats are called.
+  const [generated, setTitles] = useState<Record<string, string>>({});
+  const [renamed, setRenamed] = useState<Record<string, string>>({});
+  const titles = useMemo(() => displayTitles(chats.slots, generated, renamed), [chats.slots, generated, renamed]);
   const titling = useRef(new Set<string>());
+  // The names given in earlier launches.
+  useEffect(() => {
+    api.renamedSessions().then((all) => setRenamed((now) => ({ ...all, ...now })), () => {});
+  }, []);
   // Naming a session: the name beats every other title it has, and the open chat of that session takes it too.
   const renameSession = async (id: string, typed: string) => {
     // Trimmed as the backend keeps it, so the chat shows what was saved.
     const title = typed.trim();
     await api.renameSession(id, title);
-    setTitles((all) => ({ ...all, [id]: title }));
+    setRenamed((all) => ({ ...all, [id]: title }));
   };
   // A paired phone asked to name a chat (the backend checked it has a conversation and the name is one): named as the History
   // menu's Rename names one. A team's Lead or agent keeps its own name.
@@ -2446,7 +2454,7 @@ export default function App() {
       const prompt = firstPrompt(s);
       const id = s.sessionId;
       // (Titles are made with Claude Code from a session's first prompt: another provider's chat is called by that prompt.)
-      if (!id || !prompt || !s.folder || !s.claudePath || providerIdOf(s.provider) !== CLAUDE || titles[id] || titling.current.has(id)) continue;
+      if (!id || !prompt || !s.folder || !s.claudePath || providerIdOf(s.provider) !== CLAUDE || generated[id] || renamed[id] || titling.current.has(id)) continue;
       titling.current.add(id);
       // A routine's chat is called after the routine, not after what its prompt says (also when it is reopened later).
       const own = routineSlots.current[slot];

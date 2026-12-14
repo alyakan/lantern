@@ -1127,6 +1127,8 @@ async function playTurn(slot: string) {
 }
 
 const HOUR = 3_600_000;
+/** What the mock's user named sessions (Rename), by session id. */
+const mockRenames: Record<string, string> = {};
 const SESSIONS = [
   { id: "3f1c2a", title: "Fix the login redirect after OAuth callback", updated_ms: Date.now() - 2 * HOUR, prompts: 6 },
   { id: "9b7e01", title: "Add retries with backoff to fetchJson", updated_ms: Date.now() - 26 * HOUR, prompts: 3 },
@@ -2272,8 +2274,11 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "rename_session": {
           const session = SESSIONS.find((s) => s.id === a.sessionId);
           if (session) session.title = String(a.title);
+          mockRenames[String(a.sessionId)] = String(a.title);
           return undefined;
         }
+        case "renamed_sessions":
+          return { ...mockRenames };
         // A browser can't serve the artifact scheme, so the mock has a Markdown and a Mermaid artifact to show.
         case "artifacts_list":
           return {
