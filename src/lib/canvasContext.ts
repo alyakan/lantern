@@ -93,7 +93,7 @@ export interface NodeActions {
   setPermissions(slot: string, permissions: Permissions): void;
   /** A window's Workflow: Chat (which can start threads) or Step by step. */
   setWorkflow(slot: string, workflow: Workflow): void;
-  /** The team's "Review and test what an agent builds" setting, on its Lead. */
+  /** The chat's "Review a thread's work before merging" setting, on the chat that starts the threads. */
   setReview(main: string, review: ReviewSetting): void;
 }
 

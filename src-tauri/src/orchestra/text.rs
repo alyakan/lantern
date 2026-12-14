@@ -95,15 +95,6 @@ pub(super) fn show_entry(entry: &str, max: usize, index: Option<usize>) -> Strin
     format!("{prefix}{}… (clipped, {} more characters: {how})", kept.trim_end(), n - max)
 }
 
-pub(super) fn clip_keep_lines(s: &str, max: usize) -> String {
-    let s = s.trim();
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(max).collect::<String>().trim_end())
-    }
-}
-
 /// A question card's questions (AskUserQuestion's input), as the main agent reads them: each one's words, in one line.
 pub(super) fn question_summary(input: &Value) -> String {
     let asked: Vec<&str> = input["questions"].as_array().into_iter().flatten().filter_map(|q| q["question"].as_str()).collect();

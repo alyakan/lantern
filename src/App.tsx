@@ -768,7 +768,7 @@ export default function App() {
     const notes = notesOf(notesBy, folder);
     to(slot)({ type: "notes_applied", text: notes || null });
     const gen = (startGen.current[slot] = (startGen.current[slot] ?? 0) + 1);
-    api.startSession(slot, binary, folder, { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), auto_approve: autoApprove, ...(orchestrator ? { orchestrator } : {}), ...(coordinator ? { coordinator } : {}), ...(notes ? { project_notes: notes } : {}) }).then(
+    api.startSession(slot, binary, folder, { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), auto_approve: autoApprove, ...(orchestrator ? { orchestrator } : {}), ...(coordinator ? { coordinator } : {}), ...(orchestrator && review?.on ? { review_threads: true } : {}), ...(notes ? { project_notes: notes } : {}) }).then(
       (provider) => {
         if (startGen.current[slot] !== gen) return;
         // (The backend calls every endpoint "gateway": the chat is known by which one.)
@@ -1075,7 +1075,7 @@ export default function App() {
         binary,
         folder,
         // A thread comes back on its project's preset, as any chat there, or on the model it was started on when one was asked for.
-        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" && !as.adopted && as.model ? { model: as.model } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true, ...(as.coordinator ? { coordinator: true } : {}) } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.agentRole?.read_only, ...(as.agentRole ? { role: as.agentRole } : {}), ...(as.adopted ? { adopted: true } : {}) } } : {}) },
+        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" && !as.adopted && as.model ? { model: as.model } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true, ...(as.coordinator ? { coordinator: true } : {}), ...(as.review?.on ? { review_threads: true } : {}) } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.agentRole?.read_only, ...(as.agentRole ? { role: as.agentRole } : {}), ...(as.adopted ? { adopted: true } : {}) } } : {}) },
         sessionId,
       );
     // A worker waits for its main agent: if that one didn't open, this one stays closed too, under it, where Retry can try again.
@@ -1742,16 +1742,15 @@ export default function App() {
   useEffect(() => {
     for (const [slot, s] of Object.entries(chats.slots)) if (s.orchestrator && s.folder) startRoles(slot, s.folder);
   }, [roleStore]);
-  /** A team's review setting for a Lead that has just started or come back (a team from a template is on, any other off, until the user says): told to the backend and shown. */
+  /** The review setting of a chat that has just started or come back able to start threads (it started with it, see `review_threads`): shown. */
   const startReview = (slot: string, review: ReviewSetting = NO_REVIEW) => {
     to(slot)({ type: "review_set", review });
-    api.setReview(slot, review).catch(() => {});
   };
-  /** The team's "Review and test what an agent builds" setting: kept with the team, and told to the backend. */
+  /** The chat's "Review a thread's work before merging" setting: kept with the chat, and told to its claude with its next message. */
   const changeReview = (slot: string, review: ReviewSetting) => {
     if (!chats.slots[slot]?.orchestrator) return;
     to(slot)({ type: "review_set", review });
-    api.setReview(slot, review).catch((e) => to(slot)({ type: "notice", text: errText(e) }));
+    api.setReview(slot, review.on).catch((e) => to(slot)({ type: "notice", text: errText(e) }));
   };
   /** A chat still has threads, which would be left with nobody to report to if it went to Step by step. */
   const holdsAgents = (slot: string) => hasThreads(chats, slot);
@@ -2654,19 +2653,6 @@ export default function App() {
       if (slot !== chats.active) {
         const project = s.folder && s.folder !== state.folder ? basename(s.folder) : null;
         if (wanted) setHud({ key: Date.now(), kind: a.kind, body: a.body, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project } });
-      }
-    }
-  }, [chats.slots]);
-
-  // The review and test of a builder's work came in, and the builder isn't the chat on screen: the inbox says so until it is looked at.
-  const reviewSeen = useRef(new Set<string>());
-  useEffect(() => {
-    for (const lead of Object.values(chats.slots)) {
-      for (const r of lead.reviews) {
-        const key = `${r.builder}:${r.commit}`;
-        if (!r.done || reviewSeen.current.has(key)) continue;
-        reviewSeen.current.add(key);
-        if (r.builder !== active && chats.slots[r.builder]) setUnreadBy((u) => markUnread(u, r.builder, chats.slots[r.builder], r.at));
       }
     }
   }, [chats.slots]);

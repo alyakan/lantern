@@ -9,7 +9,6 @@ import type { Role } from "./lib/roles";
 import type { RemoteClose, RemoteNewChat, RemoteRename, RemoteSetAccount, RemoteSetPermissions, RemoteSetPreset, RemoteSetWorkflow, RemoteSingle, WindowAccount, WindowChat, WindowModels, WindowPreset, WindowProvider, WindowRun, WindowSingle } from "./lib/remoteChats";
 import type { PairView, RemoteView } from "./lib/remoteControl";
 import type { WebCard, WebClaudeView } from "./lib/webClaude";
-import type { ReviewSetting } from "./lib/reviewChain";
 import type { ArtifactListing } from "./lib/artifacts";
 import type { PastedImage } from "./lib/images";
 import type { TodoCount, TodoEdit, TodoListing, TodoReminder } from "./lib/todos";
@@ -207,10 +206,10 @@ export const api = {
   spawnWorker: (main: string, w: NewWorker) => invoke<string>("orchestra_spawn", { main, task: w.task, name: w.name, isolation: w.isolation, model: w.model, role: w.role ?? null, ...(w.provider ? { provider: w.provider } : {}) }),
   /** Tells a Lead's team the project's own roles (the built-in ones need no telling), so the Lead may ask for one by id. */
   setRoles: (main: string, roles: Role[]) => invoke<void>("orchestra_set_roles", { main, roles }),
-  /** A team's "Review and test what an agent builds" setting, on its Lead (see src-tauri/src/orchestra/review.rs). */
   /** Puts an idle agent to sleep to save memory (its claude stops; a message wakes it). Refused while it is in the middle of something. */
   sleepAgent: (slot: string) => invoke<void>("orchestra_sleep_agent", { slot }),
-  setReview: (main: string, setting: ReviewSetting) => invoke<void>("orchestra_set_review", { main, setting }),
+  /** A chat's "Review a thread's work before merging" switched: a line in its prompt, told with its next message. */
+  setReview: (main: string, on: boolean) => invoke<void>("orchestra_set_review", { main, on }),
   /** Runs a command the user typed after "!" in the chat's folder; its output comes as shell_output, then shell_done. */
   runShell: (slot: string, id: string, command: string) => invoke<void>("run_shell", { slot, id, command }),
   /** Asks the chat's claude something for Settings (MCP status and actions, reloading skills); resolves to its reply. */

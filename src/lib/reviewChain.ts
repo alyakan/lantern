@@ -1,86 +1,17 @@
 /**
- * A team's "Review and test what an agent builds" setting. On: when a Builder finishes with work committed, Lantern starts a
- * Reviewer (and a QA tester, when the team has one) on that work by itself, and the Lead gets one note with their reports.
- * `checks` are the roles that do the checking, by id; `tidy` closes them once they have reported. Kept with the team.
+ * A chat's "Review a thread's work before merging" setting. On: before the chat proposes merging a thread's branch, it has a
+ * short-lived subagent (Claude Code's Agent tool, never a thread) review that branch's diff, and passes the findings to the
+ * thread or proposes the merge. It is a line in the chat's prompt (see REVIEW_PROMPT in args.rs): Lantern starts nothing.
  */
 export interface ReviewSetting {
   on: boolean;
-  tidy: boolean;
-  checks: string[];
 }
 
-/** The roles that check a build. */
-export const CHECK_ROLES = ["reviewer", "qa", "security"];
+/** Off until the user turns it on. */
+export const NO_REVIEW: ReviewSetting = { on: false };
 
-/** What a team has when nothing was asked for: off, and a Reviewer when it is switched on. Reviewers are tidied up after they report. */
-export const NO_REVIEW: ReviewSetting = { on: false, tidy: true, checks: ["reviewer"] };
-
-/** A saved setting, checked: anything that isn't one is the default. */
+/** A saved setting, checked: anything that isn't one is off. An older save's extra fields (which checks, tidying) are dropped. */
 export function readReview(value: unknown): ReviewSetting {
   const v = value as Partial<ReviewSetting> | null;
-  if (!v || typeof v !== "object" || typeof v.on !== "boolean") return NO_REVIEW;
-  const checks = Array.isArray(v.checks) ? v.checks.filter((c): c is string => typeof c === "string" && c.length > 0).slice(0, 4) : [];
-  return { on: v.on, tidy: typeof v.tidy === "boolean" ? v.tidy : true, checks: checks.length ? checks : NO_REVIEW.checks };
-}
-
-/** One check of a builder's work, as the backend reports it (see `review_update`). */
-export interface ReviewCheck {
-  role: string;
-  label: string;
-  slot: string | null;
-  /** Waiting for a free slot, going, reported, stopped before it reported, or dropped when the setting went off. */
-  state: "waiting" | "running" | "done" | "failed" | "skipped";
-  /** From the report's last line (RESULT: pass, RESULT: issues 3); null when it had none. */
-  findings: number | null;
-  passed: boolean | null;
-}
-
-/** The review and test of one commit of a builder's work, for the builder's card and the inbox. */
-export interface ReviewInfo {
-  builder: string;
-  name: string;
-  commit: string;
-  checks: ReviewCheck[];
-  /** Every check has finished and the Lead has its one note. */
-  done: boolean;
-  /** When it last changed (ms). */
-  at: number;
-}
-
-const isTest = (c: ReviewCheck) => c.role === "qa";
-const things = (n: number) => (n === 1 ? "1 finding" : `${n} findings`);
-
-/** What one check says on the builder's card: "In review", "Review: 2 findings", "Tested: failed", "Review: waiting for a free slot". */
-export function checkText(c: ReviewCheck): string | null {
-  const audit = c.role === "security";
-  const noun = isTest(c) ? "Test" : audit ? "Audit" : "Review";
-  switch (c.state) {
-    case "skipped":
-      return null;
-    case "waiting":
-      return `${noun}: waiting for a free slot`;
-    case "running":
-      return isTest(c) ? "Testing" : audit ? "Being audited" : "In review";
-    case "failed":
-      return `${isTest(c) ? "Tested" : noun}: didn't finish`;
-    case "done":
-      if (isTest(c)) return c.passed === null ? "Tested: done" : c.passed ? "Tested: passed" : "Tested: failed";
-      return c.findings === null ? `${noun}: done` : c.findings === 0 ? `${noun}: no findings` : `${noun}: ${things(c.findings)}`;
-  }
-}
-
-/**
- * What the inbox says once the checks are in: "Review of Login found 3 things". Only the checks whose last line gave a number are
- * counted; with none that did, it says there is no summary rather than guess. Null while the checks are still going.
- */
-export function reviewHeadline(info: ReviewInfo): string | null {
-  if (!info.done) return null;
-  const ran = info.checks.filter((c) => c.state === "done" || c.state === "failed");
-  if (ran.length === 0) return null;
-  if (ran.every((c) => c.state === "failed")) return `Review of ${info.name} didn't finish`;
-  const known = ran.filter((c) => c.findings !== null);
-  if (known.length === 0) return `Review of ${info.name} is in (no summary)`;
-  const total = known.reduce((n, c) => n + (c.findings ?? 0), 0);
-  const base = total === 0 ? `Review of ${info.name} found nothing to fix` : `Review of ${info.name} found ${total} ${total === 1 ? "thing" : "things"}`;
-  return known.length < ran.length ? `${base} (one report had no summary)` : base;
+  return v && typeof v === "object" && v.on === true ? { on: true } : NO_REVIEW;
 }

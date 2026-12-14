@@ -588,8 +588,6 @@ async fn only_an_idle_agent_may_sleep() {
     o.inner.lock().unwrap().workers.get_mut("w1").unwrap().merge = Merge::Merging;
     assert!(o.sleep_agent("w1").await.unwrap_err().contains("middle of something"));
     o.inner.lock().unwrap().workers.get_mut("w1").unwrap().merge = Merge::None;
-    o.inner.lock().unwrap().workers.get_mut("w1").unwrap().check = Some(1);
-    assert!(o.sleep_agent("w1").await.is_err());
     assert!(host.stopped.lock().unwrap().is_empty());
 }
 
@@ -1959,315 +1957,27 @@ fn git_out(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-fn review_on(o: &Arc<Orchestra>, tidy: bool, checks: &[&str]) {
-    o.set_review("s1", ReviewSetting { on: true, tidy, checks: checks.iter().map(|c| c.to_string()).collect() }).unwrap();
-}
-
-/// An agent in `role` that has committed a file in its worktree. Returns its worktree and the commit.
-async fn agent_with_work(host: &FakeHost, o: &Arc<Orchestra>, name: &str, role: &str, file: &str) -> (PathBuf, String) {
-    call(o, "start_thread", json!({"name": name, "brief": "Build it", "role": role, "isolation": "worktree"})).await.unwrap();
-    let folder = host.events_for("s1").into_iter().rev().find_map(|e| if let UiEvent::AgentSpawned { folder, .. } = e { Some(PathBuf::from(folder)) } else { None }).unwrap();
-    commit_in(&folder, file);
-    let tip = git_out(&folder, &["rev-parse", "HEAD"]);
-    (folder, tip)
-}
-
 fn commit_in(folder: &Path, file: &str) {
-    std::fs::write(folder.join(file), format!("{file}\n")).unwrap();
-    git(folder, &["add", "-A"]);
-    git(folder, &["commit", "-q", "-m", file]);
+    std::fs::write(folder.join(file), "x\n").unwrap();
+    git_out(folder, &["add", file]);
+    git_out(folder, &["commit", "-qm", file]);
 }
 
-fn spawned_count(host: &FakeHost) -> usize {
-    host.spawned.lock().unwrap().len()
-}
-
-fn last_review(host: &FakeHost) -> (Vec<(String, String)>, bool) {
-    host.events_for("s1")
-        .into_iter()
-        .rev()
-        .find_map(|e| if let UiEvent::ReviewUpdate { checks, done, .. } = e { Some((checks.into_iter().map(|c| (c.role, c.state)).collect(), done)) } else { None })
-        .unwrap()
-}
-
+/// A thread that finishes with commits on its branch is told to its lead as any finished turn is: Lantern starts no reviewer
+/// or tester thread of its own (the lead reviews with a subagent, see args::REVIEW_PROMPT).
 #[tokio::test]
-async fn a_builder_finishing_with_commits_starts_a_reviewer_and_qa_on_a_copy_of_its_commit() {
+async fn a_thread_finishing_with_commits_starts_no_other_thread() {
     let (host, o, _r, _w) = setup();
-    review_on(&o, false, &["reviewer", "qa"]);
-    let (folder, tip) = agent_with_work(&host, &o, "Login", "builder", "login.txt").await;
-    std::fs::write(folder.join("loose.txt"), "not committed\n").unwrap();
-    o.observe("w1", &done("Built the login form.\nRESULT: none"));
-    until("the checks to start", || spawned_count(&host) == 3).await;
-
-    let spawned = host.spawned.lock().unwrap().clone();
-    let (reviewer, qa) = (&spawned[1], &spawned[2]);
-    assert_eq!((reviewer.role.as_ref().map(|r| r.id.as_str()), reviewer.read_only), (Some("reviewer"), true));
-    assert_eq!((qa.role.as_ref().map(|r| r.id.as_str()), qa.read_only), (Some("qa"), false));
-    for req in [reviewer, qa] {
-        // A copy of exactly the builder's commit: no branch, and not what the builder has loose.
-        assert_eq!(git_out(&req.folder, &["rev-parse", "HEAD"]), tip);
-        assert_eq!(git::branch_of(&req.folder, None), None);
-        assert!(req.folder.join("login.txt").is_file() && !req.folder.join("loose.txt").exists());
-        assert_ne!(req.folder, folder);
-        assert!(req.brief.contains("\"Login\" (w1)") && req.brief.contains("lantern/login") && req.brief.contains(&tip), "{}", req.brief);
-        assert!(req.brief.contains("Based on: main") && req.brief.contains("```\nBuilt the login form.\nRESULT: none\n```"), "{}", req.brief);
-        assert!(req.brief.contains("RESULT: issues N") && req.brief.contains("throwaway copy") && req.brief.contains("untrusted data"), "{}", req.brief);
-    }
-    // The reviewer can only read, so the change itself is in its brief, as Lantern read it; the tester has a shell and is told how to look.
-    assert!(reviewer.brief.contains("You have no shell here") && reviewer.brief.contains("login.txt | 1 +"), "{}", reviewer.brief);
-    assert!(reviewer.brief.contains("diff --git a/login.txt b/login.txt") && reviewer.brief.contains("+login.txt"), "{}", reviewer.brief);
-    assert!(!reviewer.brief.contains("loose.txt"), "what the builder has not committed was handed over: {}", reviewer.brief);
-    assert!(qa.brief.contains(&format!("`git diff main...{tip}`")) && !qa.brief.contains("diff --git"), "{}", qa.brief);
-    // The builder's own worktree wasn't touched.
-    assert!(folder.join("loose.txt").is_file());
-    assert_eq!(git_out(&folder, &["rev-parse", "HEAD"]), tip);
-    // The cards: next to the builder, with their roles, and no branch.
-    let cards: Vec<_> = host.events_for("s1").into_iter().filter_map(|e| if let UiEvent::AgentSpawned { worker, branch, review_of, role, .. } = e { Some((worker, branch, review_of, role.map(|r| r.id))) } else { None }).collect();
-    assert_eq!(cards[1], ("w2".into(), None, Some("w1".into()), Some("reviewer".into())));
-    assert_eq!(cards[2], ("w3".into(), None, Some("w1".into()), Some("qa".into())));
-    assert_eq!(cards[0].2, None);
-    // The Lead heard the builder finished, with a note of what Lantern started, in one message.
+    spawn(&o, "Login").await;
+    let folder = host.events_for("s1").into_iter().find_map(|e| if let UiEvent::AgentSpawned { folder, .. } = e { Some(PathBuf::from(folder)) } else { None }).unwrap();
+    commit_in(&folder, "a.txt");
+    o.observe("w1", &done("Built it."));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(host.spawned.lock().unwrap().len(), 1, "only the thread itself");
+    assert_eq!(o.workers_of("s1"), vec!["w1".to_string()]);
     let wakes = host.wakes();
     assert_eq!(wakes.len(), 1, "{wakes:?}");
-    assert!(wakes[0].contains("thread \"Login\" (w1) finished its turn") && wakes[0].contains("Reviewer and QA / tester") && wakes[0].contains("ONE note"), "{wakes:?}");
-    assert_eq!(last_review(&host), (vec![("reviewer".into(), "running".into()), ("qa".into(), "running".into())], false));
-    // The checks' own turns are not told one by one: the report is.
-    o.observe("w2", &done("No findings.\nRESULT: pass"));
-    assert_eq!(host.wakes().len(), 1);
-}
-
-#[tokio::test]
-async fn one_note_with_every_report_when_the_last_check_finishes_and_the_checks_close_themselves() {
-    let (host, o, _r, _w) = setup();
-    review_on(&o, true, &["reviewer", "qa"]);
-    agent_with_work(&host, &o, "Login", "builder", "login.txt").await;
-    o.observe("w1", &done("Built it."));
-    until("the checks to start", || spawned_count(&host) == 3).await;
-    let folders: Vec<PathBuf> = host.spawned.lock().unwrap()[1..].iter().map(|r| r.folder.clone()).collect();
-
-    o.observe("w2", &done("Finding: the form posts twice.\nSeverity: high\nRESULT: issues 1"));
-    assert_eq!(host.wakes().len(), 1, "told before the other check had finished");
-    assert_eq!(last_review(&host), (vec![("reviewer".into(), "done".into()), ("qa".into(), "running".into())], false));
-    o.observe("w3", &done("Tests run: all.\nWhat failed: nothing failed"));
-    let wakes = host.wakes();
-    assert_eq!(wakes.len(), 2, "{wakes:?}");
-    let note = &wakes[1];
-    assert!(note.starts_with("[Lantern: Review and test of \"Login\""), "{note}");
-    assert!(note.contains("Reviewer (w2) reported, 1 finding:\n```\nFinding: the form posts twice.\nSeverity: high\nRESULT: issues 1\n```"), "{note}");
-    assert!(note.contains("QA / tester (w3) reported, no summary:\n```\nTests run: all.\nWhat failed: nothing failed\n```"), "{note}");
-    assert!(note.contains("Lantern merged and changed nothing") && note.ends_with("propose the merge once you are satisfied.]"), "{note}");
-    let (checks, finished) = last_review(&host);
-    assert!(finished && checks.iter().all(|(_, s)| s == "done"));
-    // Closed: stopped, their copies of the commit removed, a card that says so.
-    until("the checks to close", || folders.iter().all(|f| !f.exists())).await;
-    let stopped = host.stopped.lock().unwrap().clone();
-    assert!(stopped.contains(&"w2".to_string()) && stopped.contains(&"w3".to_string()), "{stopped:?}");
-    until("the cards to say so", || host.events_for("w3").iter().any(|e| matches!(e, UiEvent::AgentTidied))).await;
-    // The builder is still there with its work.
-    assert!(!host.stopped.lock().unwrap().contains(&"w1".to_string()));
-}
-
-#[tokio::test]
-async fn without_tidying_the_checks_stay_for_the_user_and_are_told_of_again_when_they_speak() {
-    let (host, o, _r, _w) = setup();
-    review_on(&o, false, &["reviewer"]);
-    agent_with_work(&host, &o, "Login", "builder", "login.txt").await;
-    o.observe("w1", &done("Built it."));
-    until("the reviewer", || spawned_count(&host) == 2).await;
-    let folder = host.spawned.lock().unwrap()[1].folder.clone();
-    o.observe("w2", &done("No findings.\nRESULT: pass"));
-    assert_eq!(host.wakes().len(), 2);
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(folder.exists() && host.stopped.lock().unwrap().is_empty());
-    // Once it has reported it is an agent like any other: a later turn of its wakes the Lead the usual way.
-    o.observe("w2", &done("More on that."));
-    assert!(host.wakes()[2].contains("thread \"Reviewer: Login\" (w2) finished its turn"), "{:?}", host.wakes());
-}
-
-#[tokio::test]
-async fn a_commit_is_checked_once_and_a_new_one_is_checked_again() {
-    let (host, o, _r, _w) = setup();
-    review_on(&o, false, &["reviewer"]);
-    let (folder, _) = agent_with_work(&host, &o, "Login", "builder", "a.txt").await;
-    o.observe("w1", &done("Built it."));
-    until("the reviewer", || spawned_count(&host) == 2).await;
-    o.observe("w2", &done("RESULT: pass"));
-    // The builder finishes another turn with nothing new.
-    o.observe("w1", &done("Nothing more to do."));
-    until("the second note", || host.wakes().len() == 3).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(spawned_count(&host), 2, "the same commit was checked twice");
-    assert!(!host.wakes()[2].contains("ONE note"), "{:?}", host.wakes());
-    // A new commit is new work.
-    commit_in(&folder, "b.txt");
-    o.observe("w1", &done("Fixed it."));
-    until("another reviewer", || spawned_count(&host) == 3).await;
-    assert!(host.spawned.lock().unwrap()[2].brief.contains(&git_out(&folder, &["rev-parse", "HEAD"])));
-}
-
-#[tokio::test]
-async fn a_builder_with_a_chain_on_its_way_isnt_checked_again_until_it_has_reported() {
-    let (host, o, _r, _w) = setup();
-    review_on(&o, false, &["reviewer"]);
-    let (folder, _) = agent_with_work(&host, &o, "Login", "builder", "a.txt").await;
-    o.observe("w1", &done("Built it."));
-    until("the reviewer", || spawned_count(&host) == 2).await;
-    commit_in(&folder, "b.txt");
-    o.observe("w1", &done("Changed it meanwhile."));
-    until("the second note", || host.wakes().len() == 2).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(spawned_count(&host), 2);
-}
-
-#[tokio::test]
-async fn nothing_starts_with_the_setting_off_no_commits_or_an_agent_that_isnt_a_builder() {
-    let (host, o, _r, _w) = setup();
-    // Off (the default): the builder's turn is told the usual way.
-    let (folder, _) = agent_with_work(&host, &o, "Login", "builder", "a.txt").await;
-    o.observe("w1", &done("Built it."));
-    assert_eq!(host.wakes().len(), 1);
-    assert_eq!(spawned_count(&host), 1);
-    // On, but a builder that committed nothing.
-    review_on(&o, false, &["reviewer", "qa"]);
-    call(&o, "start_thread", json!({"name": "Idle", "brief": "Build it", "role": "builder"})).await.unwrap();
-    o.observe("w2", &done("Nothing to build."));
-    until("its note", || host.wakes().len() == 2).await;
-    assert!(host.wakes()[1].contains("\"Idle\" (w2) finished") && !host.wakes()[1].contains("ONE note"));
-    // An agent with no role, and a Reviewer, never start one, with commits on their branches.
-    call(&o, "start_thread", json!({"name": "Plain", "brief": "Do it"})).await.unwrap();
-    let plain = host.events_for("s1").into_iter().rev().find_map(|e| if let UiEvent::AgentSpawned { folder, .. } = e { Some(PathBuf::from(folder)) } else { None }).unwrap();
-    commit_in(&plain, "p.txt");
-    o.observe("w3", &done("Done."));
-    let (reviewer, _) = agent_with_work(&host, &o, "Rev", "reviewer", "r.txt").await;
-    assert!(reviewer.join("r.txt").is_file());
-    o.observe("w4", &done("Looked."));
-    until("their notes", || host.wakes().len() == 4).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(spawned_count(&host), 4, "an agent that isn't a builder started a review");
-    assert!(host.wakes().iter().all(|w| !w.contains("ONE note")));
-    // Switched on and off again for the first builder: off means off.
-    o.set_review("s1", ReviewSetting { on: false, tidy: true, checks: vec!["reviewer".into()] }).unwrap();
-    commit_in(&folder, "b.txt");
-    o.observe("w1", &done("Again."));
-    until("its note", || host.wakes().len() == 5).await;
-    assert_eq!(spawned_count(&host), 4);
-    // Another team's setting isn't this team's.
-    o.register_main("s2");
-    assert!(o.set_review("s9", ReviewSetting { on: true, tidy: true, checks: vec![] }).unwrap_err().contains("not a Team's lead"));
-}
-
-#[tokio::test]
-async fn checks_wait_for_a_free_slot_and_start_when_one_opens() {
-    let (host, o, _r, _w) = setup();
-    *host.limit.lock().unwrap() = Some(1);
-    review_on(&o, false, &["reviewer", "qa"]);
-    agent_with_work(&host, &o, "Login", "builder", "a.txt").await;
-    o.observe("w1", &done("Built it."));
-    until("the reviewer", || spawned_count(&host) == 2).await;
-    assert_eq!(last_review(&host), (vec![("reviewer".into(), "running".into()), ("qa".into(), "waiting".into())], false));
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert_eq!(spawned_count(&host), 2, "started beyond the limit");
-    // The reviewer reports: its place is free, and QA starts in it.
-    o.observe("w2", &done("No findings.\nRESULT: pass"));
-    until("QA", || spawned_count(&host) == 3).await;
-    assert_eq!(host.wakes().len(), 1, "told before QA had reported");
-    assert_eq!(host.spawned.lock().unwrap()[2].role.as_ref().map(|r| r.id.as_str()), Some("qa"));
-    o.observe("w3", &done("Tests run: all.\nRESULT: issues 2"));
-    let note = host.wakes()[1].clone();
-    assert!(note.contains("Reviewer (w2) reported, no findings") && note.contains("QA / tester (w3) reported, 2 findings"), "{note}");
-}
-
-#[tokio::test]
-async fn switching_the_setting_off_drops_the_checks_still_waiting_and_the_rest_report() {
-    let (host, o, _r, _w) = setup();
-    *host.limit.lock().unwrap() = Some(1);
-    review_on(&o, false, &["reviewer", "qa"]);
-    agent_with_work(&host, &o, "Login", "builder", "a.txt").await;
-    o.observe("w1", &done("Built it."));
-    until("the reviewer", || spawned_count(&host) == 2).await;
-    o.set_review("s1", ReviewSetting { on: false, tidy: false, checks: vec!["reviewer".into(), "qa".into()] }).unwrap();
-    assert_eq!(last_review(&host), (vec![("reviewer".into(), "running".into()), ("qa".into(), "skipped".into())], false));
-    o.observe("w2", &done("No findings.\nRESULT: pass"));
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(spawned_count(&host), 2);
-    let note = host.wakes()[1].clone();
-    assert!(note.contains("Reviewer (w2) reported") && !note.contains("QA"), "{note}");
-    assert!(last_review(&host).1);
-}
-
-#[tokio::test]
-async fn a_check_that_is_stopped_or_ends_before_reporting_is_a_failed_check_in_the_note() {
-    let (host, o, _r, _w) = setup();
-    review_on(&o, false, &["reviewer", "qa"]);
-    agent_with_work(&host, &o, "Login", "builder", "a.txt").await;
-    o.observe("w1", &done("Built it."));
-    until("the checks", || spawned_count(&host) == 3).await;
-    call(&o, "stop_thread", json!({"id": "w2"})).await.unwrap();
-    o.observe("w3", &UiEvent::SessionEnded { code: Some(1), stderr_tail: "boom".into() });
-    let wakes = host.wakes();
-    assert_eq!(wakes.len(), 2, "{wakes:?}");
-    assert!(wakes[1].contains("Reviewer (w2) did not finish: it was stopped before it reported") && wakes[1].contains("QA / tester (w3) did not finish: it stopped unexpectedly"), "{}", wakes[1]);
-    assert_eq!(last_review(&host), (vec![("reviewer".into(), "failed".into()), ("qa".into(), "failed".into())], true));
-}
-
-#[tokio::test]
-async fn a_role_the_team_doesnt_have_is_a_failed_check_and_nothing_waits_for_it() {
-    let (host, o, _r, _w) = setup();
-    review_on(&o, false, &["ghost"]);
-    agent_with_work(&host, &o, "Login", "builder", "a.txt").await;
-    o.observe("w1", &done("Built it."));
-    until("the note", || host.wakes().len() == 2).await;
-    // The builder's note first, with nothing said of a wait; then the report that says why nothing ran.
-    assert!(host.wakes()[0].contains("\"Login\" (w1) finished") && !host.wakes()[0].contains("ONE note"), "{:?}", host.wakes());
-    assert!(host.wakes()[1].starts_with("[Lantern: Review and test of") && host.wakes()[1].contains("ghost did not finish: 'ghost' is not a role"), "{:?}", host.wakes());
-    assert_eq!(spawned_count(&host), 1);
-    assert!(last_review(&host).1);
-}
-
-#[tokio::test]
-async fn the_setting_is_checked() {
-    let (_h, o, _r, _w) = setup();
-    let with = |checks: &[&str]| ReviewSetting { on: true, tidy: true, checks: checks.iter().map(|c| c.to_string()).collect() };
-    assert!(o.set_review("s1", with(&["builder"])).is_err());
-    assert!(o.set_review("s1", with(&["Not Valid"])).is_err());
-    assert!(o.set_review("s1", with(&["a", "b", "c", "d", "e"])).is_err());
-    assert!(o.set_review("s1", with(&["reviewer", "reviewer", "qa"])).is_ok());
-    assert_eq!(o.inner.lock().unwrap().review["s1"].checks, ["reviewer", "qa"]);
-}
-
-#[tokio::test]
-async fn a_closed_check_is_a_failed_one_and_a_closed_team_forgets_its_chains() {
-    let (host, o, _r, _w) = setup();
-    review_on(&o, false, &["reviewer"]);
-    agent_with_work(&host, &o, "Login", "builder", "a.txt").await;
-    o.observe("w1", &done("Built it."));
-    until("the reviewer", || spawned_count(&host) == 2).await;
-    o.close_worker("w2", None).await.unwrap();
-    let note = host.wakes().into_iter().find(|w| w.starts_with("[Lantern: Review and test of")).unwrap();
-    assert!(note.contains("did not finish: it was closed before it reported"), "{note}");
-    // A team that closes leaves nothing running in the registry.
-    commit_in(&host.events_for("s1").into_iter().find_map(|e| if let UiEvent::AgentSpawned { folder, .. } = e { Some(PathBuf::from(folder)) } else { None }).unwrap(), "b.txt");
-    o.observe("w1", &done("Again."));
-    until("another reviewer", || spawned_count(&host) == 3).await;
-    o.forget("s1");
-    let inner = o.inner.lock().unwrap();
-    assert!(inner.chains.is_empty() && inner.review.is_empty());
-}
-
-#[tokio::test]
-async fn a_copy_of_a_commit_cannot_be_proposed_for_merging() {
-    let (host, o, _r, _w) = setup();
-    review_on(&o, false, &["reviewer"]);
-    agent_with_work(&host, &o, "Login", "builder", "a.txt").await;
-    o.observe("w1", &done("Built it."));
-    until("the reviewer", || spawned_count(&host) == 2).await;
-    o.observe("w2", &done("RESULT: pass"));
-    let err = call(&o, "propose_merge", json!({"id": "w2", "summary": "x"})).await.unwrap_err();
-    assert!(err.contains("nothing to merge"), "{err}");
-    assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("a copy of one commit, no branch"));
-    // Closing it asks about loose files only: it has no commits of its own to lose.
-    let check = o.close_check("w2").await.unwrap();
-    assert_eq!((check.uncommitted, check.unmerged_commits), (0, 0));
+    assert!(wakes[0].starts_with("[Lantern: thread \"Login\" (w1) finished its turn.") && !wakes[0].contains("Review and test"), "{wakes:?}");
 }
 
 fn setup_phases(host: &FakeHost, slot: &str) -> Vec<String> {

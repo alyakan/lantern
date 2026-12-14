@@ -344,7 +344,8 @@ describe("restoring a chat with threads at launch", () => {
     await waitFor(() => expect(open().map(([, a]) => (a?.settings as { model?: string }).model)).toEqual(["opus"]));
   });
 
-  it("brings the chat back with the review setting it had, the builder's role told to the backend, and saves them again", async () => {
+  it("brings the chat back with the review setting it had, started with it in its prompt, and saves it again", async () => {
+    // An older save, with the checks and tidying the setting used to have.
     const review = { on: true, tidy: false, checks: ["reviewer", "qa"] };
     const role = { id: "builder", label: "Builder", read_only: false };
     const saved = team.map((c) => (c.orchestra?.role === "main" ? { ...c, orchestra: { role: "main", review } } : { ...c, orchestra: { ...c.orchestra, agentRole: role } }));
@@ -353,14 +354,26 @@ describe("restoring a chat with threads at launch", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     fireEvent.click(await threadsLine());
     expect(await screen.findByRole("button", { name: "Review: On" })).toBeInTheDocument();
-    const told = calls.filter(([c]) => c === "orchestra_set_review").pop()?.[1];
-    expect(told).toMatchObject({ setting: review });
-    // The builder comes back as a builder (when it is opened), so what it builds is checked again.
+    // It starts with the setting (a line in its prompt): nothing is told afterwards, and no thread starts for it.
+    const lead = calls.find(([c, a]) => c === "open_session" && a?.sessionId === "bbbb22")?.[1] as { settings: { review_threads?: boolean } };
+    expect(lead.settings.review_threads).toBe(true);
+    expect(calls.some(([c]) => c === "orchestra_set_review")).toBe(false);
+    // The thread (opened, since it comes back asleep) doesn't get the setting.
     fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Login form/ }));
     await waitFor(() => expect(calls.some(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11")).toBe(true));
-    const worker = calls.find(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11")?.[1] as { settings: { worker: { role?: unknown } } };
-    expect(worker.settings.worker.role).toEqual(role);
-    await waitFor(() => expect(JSON.parse(localStorage.getItem("session.openChats") ?? "[]").find((c: SavedChat) => c.sessionId === "bbbb22").orchestra).toEqual({ role: "main", review }));
+    const thread = calls.find(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11")?.[1] as { settings: { review_threads?: boolean } };
+    expect(thread.settings.review_threads).toBeUndefined();
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("session.openChats") ?? "[]").find((c: SavedChat) => c.sessionId === "bbbb22").orchestra).toEqual({ role: "main", review: { on: true } }));
+  });
+
+  it("tells a running chat when the user switches the review setting", async () => {
+    const calls = await launch();
+    fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
+    fireEvent.click(await threadsLine());
+    fireEvent.click(await screen.findByRole("button", { name: "Review: Off" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Review a thread's work before merging/ }));
+    await waitFor(() => expect(calls.filter(([c]) => c === "orchestra_set_review").pop()?.[1]).toMatchObject({ on: true }));
+    expect(await screen.findByRole("button", { name: "Review: On" })).toBeInTheDocument();
   });
 
   it("brings a chat saved without the setting back with it off", async () => {

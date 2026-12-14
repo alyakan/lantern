@@ -9,7 +9,7 @@ import { restoreNoteId, revertSummary, undoOf, undoSummary, type RevertNote, typ
 import { KEEP_CHARS, readShellContext, takesShellContext } from "./lib/shell";
 import { localUrlIn } from "./lib/localUrl";
 import { readSkillNote } from "./lib/skillNote";
-import { NO_REVIEW, type ReviewInfo, type ReviewSetting } from "./lib/reviewChain";
+import { NO_REVIEW, type ReviewSetting } from "./lib/reviewChain";
 import type { SavedChat } from "./lib/restore";
 
 export interface EditInfo {
@@ -198,10 +198,9 @@ export interface State {
   autoStreak: number;
   /** The merges the main agent asked for, oldest first. */
   proposals: MergeProposal[];
-  /** A Team's "Review and test what an agent builds" setting, as its Lead shows it (kept with the team). */
+  /** The chat's "Review a thread's work before merging" setting (kept with the chat, see lib/reviewChain.ts). */
   review: ReviewSetting;
   /** Where the review and test of each builder's latest work stands, by builder (the Lead's). */
-  reviews: ReviewInfo[];
   /** What Claude last set the Changes pane to compare with review_target, as Lantern was told live (a reopened chat has none until it calls it again; see reviewTargetOf). */
   reviewTarget: { pr: number | null; base: string | null } | null;
   /**
@@ -355,7 +354,6 @@ export const initialState: State = {
   autoStreak: 0,
   proposals: [],
   review: NO_REVIEW,
-  reviews: [],
   reviewTarget: null,
   costBase: 0,
   costSeen: 0,
@@ -587,7 +585,7 @@ function withoutTimes(items: ChatItem[]): ChatItem[] {
 
 // An empty conversation for `folder`, as after opening it.
 function freshSession(state: State, folder: string | null): State {
-  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoStreak: 0, proposals: [], reviews: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, earlierTurns: 0 };
+  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoStreak: 0, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, earlierTurns: 0 };
 }
 
 // Claude replying with no prompt from here (a background task ended and it reports back) is a turn like any other,
@@ -872,21 +870,6 @@ function applyEvent(state: State, ev: UiEvent): State {
         items: denyPending(failRunning(state.items, true)),
         banner: ev.reason ? { kind: "error", text: ev.reason, action: null } : { kind: "info", text: "The Lead stopped this agent. Restart it to carry on.", action: "restart" },
       };
-    // Lantern closed it after it reported on a builder's work: nothing to restart, and it isn't brought back with the team.
-    case "agent_tidied":
-      return {
-        ...state,
-        status: "ended",
-        thinking: false,
-        stopRequested: false,
-        leadStopped: true,
-        items: denyPending(failRunning(state.items, true)),
-        banner: { kind: "info", text: "Lantern closed this agent after it reported, and removed its copy of the code. What it said is above.", action: null },
-      };
-    case "review_update": {
-      const info: ReviewInfo = { builder: ev.builder, name: ev.name, commit: ev.commit, checks: ev.checks, done: ev.done, at: Date.now() };
-      return { ...state, reviews: [...state.reviews.filter((r) => r.builder !== ev.builder), info] };
-    }
     // The main agent's mode was lowered, so this worker's was too (its claude restarted on the same conversation).
     case "agent_mode":
       return { ...state, mode: ev.mode, autoApprove: ev.mode === "steps" ? state.autoApprove : false };

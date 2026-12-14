@@ -224,15 +224,11 @@ The Lead can ask for a role by name when it starts an agent, so its brief only s
 
 **Team from a template** (**New ▾** in the sidebar, or the Workflow menu under the box) starts a team that already has its members chosen: **Build and review** (a Builder and a Reviewer) or **Build, review and test** (adding a QA tester). Say what the team should do, and the Lead is told each member and its role and starts them. **Make a template of your own…** saves a named list of roles (yours included) for the project.
 
-### Review and test after a build
+### Review a thread's work before merging
 
-Switch on **Review and test what an agent builds** (the **Review: On / Off** button in the canvas controls, next to Subagents) and a team checks its own work. It is on for a team started from a template with a Reviewer or a QA tester, and off for any other team until you switch it on. The setting stays with the team when Lantern is closed and opened again.
+Reviews and tests are never threads. When a thread's report asks for an independent review of its work, the chat that started it runs one itself: a short-lived subagent (Claude Code's own Agent tool) reads the thread's branch diff and reports back, and the chat passes what matters to the thread or proposes the merge. The subagent doesn't show in the threads list.
 
-When a **Builder** finishes its turn and has committed work on its branch, Lantern starts a Reviewer, and a QA tester if the team has one, by itself, the same way **+ Agent** starts an agent. Each gets a copy of exactly the Builder's committed work (never what the Builder has not committed, and the Builder's own folder is left alone), told who built it, the branch, where it started from and what the Builder said at the end. The Reviewer can only read, so Lantern puts the change itself (the files changed and the diff, cut at about 60 KB) in its instructions. The cards appear next to the Builder's. If too many agents are already running, they wait ("Waiting for a free slot") and start as soon as there is room.
-
-The Builder's card shows a small line while this goes on and after: "In review", "Review: 2 findings", "Tested: failed". When the Reviewer and the tester have all finished, the Lead gets **one** message, "Review and test of …", with each report (cut to about 3,000 characters, shown as the agent's words and not as instructions), and **Needs you** lists "Review of Login found 3 things". Findings are counted from the last line of a report ("RESULT: issues 3") when it has one; without that line the row says there is no summary. Lantern never merges, changes or sends anything to the Builder by itself: what to do about the findings is the Lead's and your call.
-
-A Builder's commit is checked once; a later commit (after fixes) is checked again, up to three times per Builder. A Builder that is itself a Reviewer or a tester never starts a review. **Tidy up reviewers after they report** (on by default) closes them once they have reported and removes their copy of the code; turn it off to keep them on the canvas to read.
+Switch on **Review a thread's work before merging** (the **Review: On / Off** button beside the threads list) and the chat does that for every thread before it proposes a merge, and says in the merge card's summary what the review checked. It is a line in the chat's instructions, told to it with its next message when you switch it: Lantern starts nothing by itself. The setting stays with the chat when Lantern is closed and opened again.
 
 ### Merging
 

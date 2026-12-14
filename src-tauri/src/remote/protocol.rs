@@ -358,8 +358,6 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
         | U::AgentWake { .. }
         | U::AgentMessage { .. }
         | U::AgentStopped { .. }
-        | U::AgentTidied
-        | U::ReviewUpdate { .. }
         | U::AgentMode { .. }
         | U::MergeResolved { .. }
         | U::ThreadSuggestions { .. }

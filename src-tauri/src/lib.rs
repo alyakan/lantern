@@ -2007,7 +2007,7 @@ async fn storage_delete(state: State<'_, AppState>, ids: Vec<String>) -> Result<
 fn helper_config(slot: &Slot, provider: ProviderId, role: Role, project_notes: Option<String>) -> Result<HelperConfig, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let publish_artifacts = capabilities_of(provider).publishes_artifacts;
-    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts, coordinator: false })
+    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts, coordinator: false, review_threads: false })
 }
 
 /// A running chat's helper config made again for a restart in `role`: what was given it at its start that the role still
@@ -2015,6 +2015,7 @@ fn helper_config(slot: &Slot, provider: ProviderId, role: Role, project_notes: O
 fn helper_again(slot: &Slot, cfg: &SessionConfig, role: Role) -> Result<HelperConfig, String> {
     let mut helper = helper_config(slot, cfg.provider, role, cfg.helper.project_notes.clone())?;
     helper.coordinator = cfg.helper.coordinator && matches!(helper.role, Role::Main);
+    helper.review_threads = cfg.helper.review_threads && matches!(helper.role, Role::Main);
     Ok(helper)
 }
 
@@ -2136,6 +2137,9 @@ struct Settings {
     /// With `orchestrator`: the chat is its project's coordinator, which hands the work to threads (see args::COORDINATOR_PROMPT).
     #[serde(default)]
     coordinator: bool,
+    /// With `orchestrator`: the user's "Review a thread's work before merging" is on (see args::REVIEW_PROMPT).
+    #[serde(default)]
+    review_threads: bool,
     /// Reopen the chat as a worker of an open main agent (a team restored after Lantern was closed).
     #[serde(default)]
     worker: Option<WorkerSettings>,
@@ -2293,6 +2297,7 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         config_dir,
     };
     cfg.helper.coordinator = cfg.helper.role == Role::Main && settings.coordinator;
+    cfg.helper.review_threads = cfg.helper.role == Role::Main && settings.review_threads;
     cap_mode(&mut cfg, ceiling);
     Ok(cfg)
 }
@@ -3371,13 +3376,36 @@ fn orchestra_dismiss_suggested(state: State<'_, AppState>, main: String, id: Str
     state.orchestra.dismiss_suggested(&main, &id)
 }
 
-/// Tells a Lead's team the project's own roles (the built-in ones need no telling), so the Lead may ask for one by id.
-/// A team's "Review and test what an agent builds" setting (see orchestra/review.rs).
+/// A lead's "Review a thread's work before merging" setting (see args::REVIEW_PROMPT): kept on its config, so the prompt of
+/// any restart says it, and told to its claude with its next message, as a Workflow switch is (no restart, no turn of its
+/// own). Lantern starts nothing itself: the lead reviews a thread's work with a subagent before it proposes the merge.
 #[tauri::command]
-fn orchestra_set_review(state: State<'_, AppState>, main: String, setting: orchestra::ReviewSetting) -> Result<(), String> {
-    state.orchestra.set_review(&main, setting)
+fn orchestra_set_review(state: State<'_, AppState>, main: String, on: bool) -> Result<(), String> {
+    let s = state.slots.get(&main)?;
+    let note = {
+        let mut guard = s.config.lock().unwrap();
+        let cfg = guard.as_mut().ok_or("No chat is open")?;
+        review_changed(cfg, on)?
+    };
+    if let Some(note) = note {
+        *s.settings_note.lock().unwrap() = Some(note);
+    }
+    Ok(())
 }
 
+/// The review setting set on a lead's config: the settings note its claude is to hear, or None when nothing changed.
+fn review_changed(cfg: &mut SessionConfig, on: bool) -> Result<Option<String>, String> {
+    if cfg.helper.role != Role::Main {
+        return Err("Only a chat that can start threads has this setting.".into());
+    }
+    if cfg.helper.review_threads == on {
+        return Ok(None);
+    }
+    cfg.helper.review_threads = on;
+    Ok(Some(args::settings_note(cfg.mode, cfg.auto_approve, &cfg.helper)))
+}
+
+/// Tells a Lead's team the project's own roles (the built-in ones need no telling), so the Lead may ask for one by id.
 #[tauri::command]
 fn orchestra_set_roles(state: State<'_, AppState>, main: String, roles: Vec<roles::RoleDef>) -> Result<(), String> {
     state.orchestra.set_roles(&main, roles)
@@ -5438,7 +5466,7 @@ mod hooks_flow_tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -5691,7 +5719,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false },
+            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -5816,6 +5844,21 @@ mod tests {
         for team in [Some(true), Some(false), None] {
             assert_eq!(role_after(&worker, team, 0, false), Ok(worker.clone()), "{team:?}");
         }
+    }
+
+    /// The review setting changes the lead's prompt and gives it a settings note, once per change; any other chat has none.
+    #[test]
+    fn the_review_setting_is_a_line_in_the_leads_prompt_told_with_its_next_message_and_starts_nothing() {
+        let lead = |on| SessionConfig { helper: HelperConfig { role: Role::Main, review_threads: on, ..config(Mode::Ask, false).helper }, ..config(Mode::Ask, false) };
+        let mut cfg = lead(false);
+        let note = review_changed(&mut cfg, true).unwrap().unwrap();
+        assert!(cfg.helper.review_threads && note.starts_with(args::SETTINGS_NOTE_START) && note.contains(args::REVIEW_PROMPT));
+        assert_eq!(review_changed(&mut cfg, true), Ok(None), "nothing changed, nothing to tell");
+        assert!(!review_changed(&mut cfg, false).unwrap().unwrap().contains(args::REVIEW_PROMPT));
+        // A restart keeps it, on a lead only.
+        let mut thread = lead(true);
+        thread.helper.role = Role::Worker { name: "w".into(), read_only: false };
+        assert!(review_changed(&mut thread, true).is_err());
     }
 
     /// A team's Lead starts agents with Lantern's tools, which only Claude Code has: Codex is refused as one.

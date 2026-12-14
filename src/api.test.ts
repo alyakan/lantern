@@ -81,7 +81,7 @@ const wrappers: [string, () => unknown, unknown[]][] = [
     () => api.restartSession("s1", "auto", null, false, true),
     ["restart_session", { slot: "s1", mode: "auto", effort: null, autoApprove: false, team: true }],
   ],
-  ["setReview", () => api.setReview("s1", { on: true, tidy: false, checks: ["reviewer", "qa"] }), ["orchestra_set_review", { main: "s1", setting: { on: true, tidy: false, checks: ["reviewer", "qa"] } }]],
+  ["setReview", () => api.setReview("s1", true), ["orchestra_set_review", { main: "s1", on: true }]],
   [
     "getFileDiff",
     () => api.getFileDiff("s1", "a.ts"),
