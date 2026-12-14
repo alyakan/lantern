@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { useDismiss } from "../lib/useDismiss";
 import { Md } from "./Md";
 import type { ChatItem } from "../store";
-import { DockedPrompt, QuestionCard } from "./QuestionCard";
+import { DockedPrompt, QuestionCard, type AskedBy } from "./QuestionCard";
 import { QUESTION_TOOL } from "../lib/questions";
 import { BASH_KEYS, describeRule, newRule, RULE_SCOPES, ruleChoices } from "../lib/permissionRules";
 import { providerName } from "../lib/provider";
@@ -51,10 +51,11 @@ export function docksInPlaceOfBox(item: PermissionItem): boolean {
   return ![PLAN_TOOL, REPRODUCE_TOOL, APPROVAL_TOOL].includes(item.toolName);
 }
 
-export function PermissionCard({ item, onDecide, docked = false }: { item: PermissionItem; onDecide: Decide; docked?: boolean }) {
+/** `from`: the thread asking, for its question shown in its lead's chat. */
+export function PermissionCard({ item, onDecide, docked = false, from }: { item: PermissionItem; onDecide: Decide; docked?: boolean; from?: AskedBy }) {
   // A question is the same card whichever agent asks it (Antigravity's come as a form, which Lantern turns into this). It
   // allows nothing: its answers go back as words.
-  if (item.toolName === QUESTION_TOOL) return <QuestionCard item={item} onDecide={onDecide} docked={docked} />;
+  if (item.toolName === QUESTION_TOOL) return <QuestionCard item={item} onDecide={onDecide} docked={docked} from={from} />;
   // Its own kind of card for a chat on another agent than Claude Code, chosen by which agent the chat runs, not by the request.
   if (item.provider && item.provider !== "claude") return <ProviderCard item={item} onDecide={onDecide} />;
   if (item.toolName === PLAN_TOOL) return <PlanCard item={item} onDecide={onDecide} />;

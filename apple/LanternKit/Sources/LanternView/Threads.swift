@@ -1,5 +1,6 @@
 import Foundation
 import LanternProtocol
+import LanternSync
 
 // A chat's threads, as the Mac's line over its message box shows them: the chats it started to work on parts of its job in
 // parallel, grouped as the Claude app's Threads are (Waiting on you, Working, Idle). A thread links back to the chat that
@@ -99,4 +100,23 @@ public func threadStack(open: String?, chats: [RemoteChat]) -> ThreadStack {
 private func clean(_ s: String?) -> String? {
     guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
     return t
+}
+
+/// A thread's question, waiting on you: which thread, its name, and the prompt to dock.
+public struct ThreadQuestion: Equatable, Sendable {
+    public let slot: String
+    public let title: String
+    public let prompt: PromptItem
+}
+
+/// The oldest question one of chat `lead`'s threads waits on you to answer (from what waits in every chat, as Needs you gets
+/// it), to dock in the lead's chat where its box is, as the Mac does: you are looking there, not at the thread. Only questions:
+/// a thread's ask to run something stays in the thread. Nil when none waits, or `lead` is a thread itself.
+public func threadQuestionOf(_ chats: [RemoteChat], waiting: [Waiting], lead: String) -> ThreadQuestion? {
+    guard let owner = chats.first(where: { $0.slot == lead }), owner.lead == nil else { return nil }
+    let mine = Dictionary(chats.filter { $0.lead == lead && $0.slot != lead }.map { ($0.slot, $0) }, uniquingKeysWith: { a, _ in a })
+    guard let w = waiting.filter({ $0.toolName == "AskUserQuestion" && mine[$0.slot] != nil }).min(by: { $0.at < $1.at }), let thread = mine[w.slot] else { return nil }
+    let role = clean(thread.role)
+    let title = clean(withoutRole(thread.title ?? "", role)) ?? role ?? "A thread"
+    return ThreadQuestion(slot: w.slot, title: title, prompt: PromptItem(id: w.requestId, toolName: w.toolName, input: w.input, state: .open, by: nil))
 }

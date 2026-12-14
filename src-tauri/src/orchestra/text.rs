@@ -104,6 +104,20 @@ pub(super) fn clip_keep_lines(s: &str, max: usize) -> String {
     }
 }
 
+/// A question card's questions (AskUserQuestion's input), as the main agent reads them: each one's words, in one line.
+pub(super) fn question_summary(input: &Value) -> String {
+    let asked: Vec<&str> = input["questions"].as_array().into_iter().flatten().filter_map(|q| q["question"].as_str()).collect();
+    untrusted(&asked.join(" / "), 240)
+}
+
+/// What the user picked on a question card (AskUserQuestion's input with `answers`, keyed by the question): "question →
+/// answer" for each, in one line. None when it carries no answers.
+pub(super) fn answers_summary(input: &Value) -> Option<String> {
+    let answers = input["answers"].as_object().filter(|a| !a.is_empty())?;
+    let line: Vec<String> = answers.iter().map(|(q, a)| format!("{} → {}", q, a.as_str().unwrap_or_default())).collect();
+    Some(untrusted(&line.join(" / "), 400))
+}
+
 /// What a permission prompt is about, in a few words.
 pub(super) fn permission_summary(tool: &str, input: &Value) -> String {
     let detail = ["command", "file_path", "path", "url"].iter().find_map(|k| input[*k].as_str());

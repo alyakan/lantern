@@ -31,6 +31,14 @@ describe("QuestionCard", () => {
   /** Past the beat a pick shows for, and the fade of the question it leaves. */
   const moveOn = () => act(() => void vi.advanceTimersByTime(PICK_BEAT_MS + LEAVE_MS + 1));
 
+  it("names the thread asking when its question is docked in the lead's chat, with a link that opens the thread", () => {
+    const onOpen = vi.fn();
+    render(<PermissionCard docked item={item()} onDecide={vi.fn()} from={{ name: "Sync layer", onOpen }} />);
+    expect(screen.getByText("Thread “Sync layer” has 2 questions")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open thread" }));
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
   it("asks one question at a time: a pick moves on to the next, and after the last comes a recap that sends them all", () => {
     const onDecide = vi.fn();
     render(<QuestionCard item={item()} onDecide={onDecide} />);

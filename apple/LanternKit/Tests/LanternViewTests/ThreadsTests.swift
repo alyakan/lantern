@@ -1,4 +1,5 @@
 import LanternProtocol
+import LanternSync
 import LanternView
 import Testing
 
@@ -67,5 +68,27 @@ struct ThreadsTests {
         // Its chat isn't open any more: the thread opens on its own.
         #expect(threadStack(open: "w2", chats: list) == ThreadStack(root: "w2", threads: []))
         #expect(threadStack(open: nil, chats: list) == ThreadStack(root: nil, threads: []))
+    }
+
+    @Test func docksAThreadsOldestQuestionInItsChatButNotItsAsksToRunSomething() {
+        let list = [
+            chat("main", title: "Split it"),
+            chat("w1", title: "reviewer-check-branch", status: .needsYou, lead: "main", role: "Reviewer"),
+            chat("w2", title: "Sync layer", status: .needsYou, lead: "main"),
+            chat("other", status: .needsYou),
+        ]
+        let ask = JSONValue.object(["questions": .array([.object(["question": .string("Which route?")])])])
+        let waiting = [
+            Waiting(at: 5, input: .object(["command": .string("npm test")]), requestId: "p1", slot: "w2", toolName: "Bash"),
+            Waiting(at: 3, input: ask, requestId: "q9", slot: "other", toolName: "AskUserQuestion"),
+            Waiting(at: 9, input: ask, requestId: "q2", slot: "w2", toolName: "AskUserQuestion"),
+            Waiting(at: 7, input: ask, requestId: "q1", slot: "w1", toolName: "AskUserQuestion"),
+        ]
+        let q = threadQuestionOf(list, waiting: waiting, lead: "main")!
+        #expect(q.slot == "w1" && q.title == "check-branch" && q.prompt.id == "q1" && q.prompt.state == .open)
+        // Only a Bash ask from a thread: nothing docks. Nor in a thread itself, nor in a chat that's gone.
+        #expect(threadQuestionOf(list, waiting: [waiting[0]], lead: "main") == nil)
+        #expect(threadQuestionOf(list, waiting: waiting, lead: "w1") == nil)
+        #expect(threadQuestionOf(list, waiting: waiting, lead: "gone") == nil)
     }
 }

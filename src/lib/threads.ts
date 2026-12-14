@@ -1,5 +1,6 @@
 import type { Chats } from "../sessions";
-import type { MergeProposal } from "../store";
+import type { ChatItem, MergeProposal } from "../store";
+import { QUESTION_TOOL } from "./questions";
 import { nodeStatus, statusLabel, summaryLine, type NodeStatus } from "./orchestraView";
 
 /**
@@ -76,6 +77,30 @@ export function threadsLine({ total, waiting, working }: ThreadCounts): string {
   if (working) parts.push(total === 1 && !waiting ? "working" : `${working} working`);
   if (!waiting && !working) parts.push("all idle");
   return parts.join(" · ");
+}
+
+type PermissionItem = Extract<ChatItem, { type: "permission" }>;
+
+/** A thread's question, waiting on the user: which thread, its name, and the card. */
+export interface ThreadQuestion {
+  slot: string;
+  name: string;
+  item: PermissionItem;
+}
+
+/**
+ * The first question one of chat `lead`'s threads is waiting on the user to answer, to dock in the lead's chat where its
+ * message box is (the user is looking there, not at the thread). Only questions: a thread's ask to use a tool stays in its
+ * own chat. Null when none waits, or `lead` is a thread itself.
+ */
+export function threadQuestion(chats: Chats, lead: string): ThreadQuestion | null {
+  if (!chats.slots[lead] || chats.agents[lead]) return null;
+  for (const [slot, meta] of Object.entries(chats.agents)) {
+    if (meta.parent !== lead) continue;
+    const item = chats.slots[slot]?.items.find((it): it is PermissionItem => it.type === "permission" && it.toolName === QUESTION_TOOL && it.decision === null);
+    if (item) return { slot, name: meta.name, item };
+  }
+  return null;
 }
 
 /** The chat thread `slot` was started from, to go back to; null for a chat that isn't a thread, or one whose chat is closed. */

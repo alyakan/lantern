@@ -11,6 +11,8 @@ struct DecisionDock: View {
     /// Sends the answer; false when it didn't go.
     let answer: (_ allow: Bool, _ answers: [(String, String)]?, _ message: String?) async -> Bool
     let details: () -> Void
+    /// A thread's question docked in its lead's chat: the thread's name, and opening it.
+    var from: (title: String, open: () -> Void)?
     @Environment(\.theme) private var theme
     @State private var small = false
     @State private var replying = false
@@ -72,7 +74,8 @@ struct DecisionDock: View {
     private func header(_ view: PromptView) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(view.kind == .question ? "CLAUDE ASKS" : view.tag == "Run a command" ? "CLAUDE WANTS TO RUN" : "NEEDS YOUR OK")
+                Text(view.kind == .question ? (from.map { "THREAD “\($0.title.uppercased())” ASKS" } ?? "CLAUDE ASKS") : view.tag == "Run a command" ? "CLAUDE WANTS TO RUN" : "NEEDS YOUR OK")
+                    .lineLimit(1)
                     .font(.lantern(.caption).weight(.bold))
                     .tracking(0.6)
                     .foregroundStyle(theme.accentInk)
@@ -83,9 +86,15 @@ struct DecisionDock: View {
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 4)
-            Button("Details", action: details)
-                .font(.lantern(.footnote).weight(.semibold))
-                .foregroundStyle(theme.ink2)
+            if let from {
+                Button("Open thread", action: from.open)
+                    .font(.lantern(.footnote).weight(.semibold))
+                    .foregroundStyle(theme.ink2)
+            } else {
+                Button("Details", action: details)
+                    .font(.lantern(.footnote).weight(.semibold))
+                    .foregroundStyle(theme.ink2)
+            }
             Button {
                 small.toggle()
             } label: {

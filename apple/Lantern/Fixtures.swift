@@ -406,8 +406,19 @@
                 ])])]), requestId: "p3", slot: "a", toolName: "AskUserQuestion"),
             ]
             // `-fixture home -at thread-hero`: the oldest thing waiting is a thread's, so Needs you names its chat.
+            // `-fixture chat -at thread-ask`: thread "Sync layer" asks a question, docked in chat "b" where its box is.
             let threadWaits = Fixture.at == "thread-hero" ? [
                 Waiting(at: now - 3 * min, chatTitle: "Sync layer", input: .object(["action": .string("push the branch for review"), "details": .string("It goes to origin as feat/sync-layer.")]), requestId: "t1p", slot: "t1", toolName: "Approval"),
+            ] : Fixture.at == "thread-ask" ? [
+                Waiting(at: now - 3 * min, chatTitle: "Sync layer", input: .object(["questions": .array([.object([
+                    "question": .string("Should the sync layer keep a chat's drafts on the phone, or ask the Mac each time?"),
+                    "header": .string("Drafts"),
+                    "multiSelect": .bool(false),
+                    "options": .array([
+                        .object(["label": .string("Keep them on the phone (Recommended)"), "description": .string("Open at once, sync behind")]),
+                        .object(["label": .string("Ask the Mac"), "description": .string("Always fresh, slower to open")]),
+                    ]),
+                ])])]), requestId: "t1q", slot: "t1", toolName: "AskUserQuestion"),
             ] : []
             m.sync.apply(.waiting(calm ? [] : threadWaits + waiting, observed: [:]))
             m.pins.set("d", pinned: true)
@@ -492,6 +503,10 @@
                 ? .prompt(PromptItem(id: "q1", toolName: approvalTool, input: .object(["action": .string("Push feat/native-ios and open a pull request"), "details": .string("12 commits: the native app's shell, chat and deciding.")]), state: .open, by: nil))
                 : .prompt(PromptItem(id: "q1", toolName: "Bash", input: .object(["command": .string("npm test -- mobile"), "description": .string("Run the phone's tests")]), state: .open, by: nil)),
         ]
+        // `-at thread-ask`: nothing of its own open, so its thread's question docks where the box is.
+        if Fixture.at == "thread-ask" {
+            v.items.removeLast()
+        }
         // `-at plan` (or `plan-open`): no question open, and the plan card over the message box.
         if Fixture.at?.hasPrefix("plan") == true {
             v.items.removeLast()

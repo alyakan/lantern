@@ -371,6 +371,30 @@ async fn a_prompt_nobody_answers_wakes_the_main_agent_after_a_while_but_a_quick_
 }
 
 #[tokio::test]
+async fn a_threads_question_never_wakes_the_main_agent_and_its_answer_rides_with_the_next_wake_up() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    let questions = json!({"questions": [{"question": "Which route?", "header": "Route", "options": [{"label": "A"}, {"label": "B"}]}]});
+    o.observe("w1", &UiEvent::PermissionRequested { request_id: "q1".into(), tool_name: "AskUserQuestion".into(), input: questions.clone() });
+    let list = call(&o, "list_threads", json!({})).await.unwrap();
+    assert!(list.contains("waiting on the user") && list.contains("to answer its question") && list.contains("Which route?"), "{list}");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(host.wakes().is_empty(), "a question woke the main agent: {:?}", host.wakes());
+    // Answered: no turn of its own, but the next wake-up carries what was asked and answered.
+    let mut answered = questions.clone();
+    answered["answers"] = json!({"Which route?": "B"});
+    o.note_question_answered("w1", &answered);
+    o.note_question_answered("s5", &answered);
+    o.note_question_answered("w1", &questions);
+    assert!(host.wakes().is_empty());
+    o.observe("w1", &done("Took route B."));
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].starts_with("[Lantern: thread \"a\" (w1) asked the user") && wakes[0].contains("Which route? → B"), "{wakes:?}");
+    assert_eq!(wakes[0].matches("asked the user").count(), 1, "{wakes:?}");
+}
+
+#[tokio::test]
 async fn the_users_direct_messages_to_workers_ride_with_the_next_wake_up_instead_of_causing_one() {
     let (host, o, _r, _w) = setup();
     spawn(&o, "login").await;

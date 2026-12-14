@@ -67,6 +67,8 @@ struct ChatScreen: View {
             let now = Int(context.date.timeIntervalSince1970 * 1000)
             // A prompt that docks is asked where the message box is, so it isn't drawn in the chat as well.
             let docked = view?.openPrompts.last(where: docksInPlaceOfBox)
+            // Else one of its threads' questions docks here too, answered for the thread (as the Mac does).
+            let threadAsk = docked == nil ? threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot) : nil
             let _ = stallTick
             let items = view.map { drawn.hold.items($0, now: Int(Date().timeIntervalSince1970 * 1000)) } ?? []
             let rows = timeline(items, now: now, working: working).filter { row in
@@ -129,6 +131,14 @@ struct ChatScreen: View {
                             })
                             .id(docked.id)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else if let threadAsk {
+                            DecisionDock(item: threadAsk.prompt, answer: { allow, answers, message in
+                                await answerThread(threadAsk.slot, threadAsk.prompt.id, allow: allow, answers: answers, message: message)
+                            }, details: {
+                                decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
+                            }, from: (title: threadAsk.title, open: { openThread(threadAsk.slot) }))
+                            .id("\(threadAsk.slot):\(threadAsk.prompt.id)")
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         } else if chat?.status == .asleep {
                             WakeBar(slot: slot)
                                 .transition(.opacity)
@@ -142,7 +152,7 @@ struct ChatScreen: View {
                             .transition(.opacity)
                         }
                     }
-                    .animation(.smooth(duration: 0.35), value: docked?.id)
+                    .animation(.smooth(duration: 0.35), value: docked?.id ?? threadAsk?.prompt.id)
                 }
                 .frame(maxWidth: 760)
             }
@@ -365,11 +375,16 @@ struct ChatScreen: View {
     }
 
     private func answerDocked(_ requestId: String, allow: Bool, answers: [(String, String)]?, message: String?) async -> Bool {
+        await answerThread(slot, requestId, allow: allow, answers: answers, message: message)
+    }
+
+    /// Answers a docked prompt of chat `of`: this chat's own, or one of its threads' questions docked here.
+    private func answerThread(_ of: String, _ requestId: String, allow: Bool, answers: [(String, String)]?, message: String?) async -> Bool {
         #if DEBUG
             if Fixture.requested != nil { return true }
         #endif
         do {
-            try await model.sync.answer(slot, requestId: requestId, allow: allow, answers: answers, message: message)
+            try await model.sync.answer(of, requestId: requestId, allow: allow, answers: answers, message: message)
             return true
         } catch {
             problem = error.localizedDescription

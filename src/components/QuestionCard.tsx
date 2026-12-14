@@ -59,7 +59,13 @@ function useGlideHeight() {
   return { inner, height };
 }
 
-export function QuestionCard({ item, onDecide, docked = false }: { item: PermissionItem; onDecide: Decide; docked?: boolean }) {
+/** A thread's question shown in its lead's chat: the thread by name, and a way to open it. */
+export interface AskedBy {
+  name: string;
+  onOpen: () => void;
+}
+
+export function QuestionCard({ item, onDecide, docked = false, from }: { item: PermissionItem; onDecide: Decide; docked?: boolean; from?: AskedBy }) {
   const questions = readQuestions(item.input);
   const dockedHere = useContext(DockedPrompt);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
@@ -117,8 +123,9 @@ export function QuestionCard({ item, onDecide, docked = false }: { item: Permiss
       </div>
     );
   }
-  // The agent the chat runs on, by name: Claude, or another one that asked (Antigravity).
-  const who = providerName(item.provider ?? CLAUDE);
+  // The agent the chat runs on, by name: Claude, or another one that asked (Antigravity); a thread asking in its lead's chat, by
+  // the thread's name.
+  const who = from ? `Thread “${from.name}”` : providerName(item.provider ?? CLAUDE);
   // In the stream while the same question waits where the message box is: a line pointing to it.
   if (!docked && dockedHere === item.id) {
     return (
@@ -196,6 +203,11 @@ export function QuestionCard({ item, onDecide, docked = false }: { item: Permiss
   const top = (
     <div className="question-top">
       <span className="question-kicker">{many ? `${who} has ${questions.length} questions` : `${who} is asking`}</span>
+      {from && (
+        <button className="question-from" onClick={from.onOpen} title={`Open ${from.name}`}>
+          Open thread
+        </button>
+      )}
       {many && (
         <div className="question-pager" role="group" aria-label="Questions">
           <button className="question-arrow" aria-label="Previous question" title="Previous question" disabled={at === 0} onClick={() => go(at - 1)}>

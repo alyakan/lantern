@@ -4153,6 +4153,10 @@ async fn answer_prompt(state: &AppState, slot: &str, request_id: &str, allow: bo
         if updated_input.is_none() {
             insights::note_approval(now_ms().unwrap_or(0), by != remote::SENT_BY_DESKTOP && by != webclaude::store::SENT_BY);
         }
+        // A thread's question answered (from its chat, its lead's or a phone): its lead hears what was asked and answered.
+        if let (true, Some(answered)) = (allow, updated_input.as_ref()) {
+            state.orchestra.note_question_answered(slot, answered);
+        }
         publish_state(state, slot, ui_event::UiEvent::PermissionResolved { request_id: request_id.to_string(), allow, by: by.to_string() });
         Ok(())
     } else {

@@ -755,6 +755,7 @@ async function playOrchestraTurn(slot: string) {
  * can say it is quiet. An interrupt ends its turn, as the real one does.
  */
 const QUIET = typeof location !== "undefined" && new URLSearchParams(location.search).has("quiet");
+const THREAD_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("threadask");
 const pendingInterrupt: Record<string, () => void> = {};
 
 async function playWorker(main: string, w: (typeof MOCK_WORKERS)[number]) {
@@ -784,6 +785,12 @@ async function playWorker(main: string, w: (typeof MOCK_WORKERS)[number]) {
   }
   if (w.ask) {
     await send({ kind: "permission_requested", request_id: `perm-${w.id}`, tool_name: "Bash", input: { command: "npm test -- signup" } });
+    await new Promise<boolean>((resolve) => (pendingPermission[w.id] = resolve));
+  }
+  // ?threadask: the first thread asks the user a question, which docks in its lead's chat too.
+  if (THREAD_ASK && w.id === "w1") {
+    const questions = [{ question: "Should the login form remember the email address between visits?", header: "Remember", multiSelect: false, options: [{ label: "Remember it (Recommended)", description: "Kept in local storage, cleared on sign-out" }, { label: "Never", description: "Typed fresh every time" }] }];
+    await send({ kind: "permission_requested", request_id: `ask-${w.id}`, tool_name: "AskUserQuestion", input: { questions } });
     await new Promise<boolean>((resolve) => (pendingPermission[w.id] = resolve));
   }
   await streamText(send, `${w.id}:1`, w.final);

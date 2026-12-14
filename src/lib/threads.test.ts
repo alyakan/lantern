@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, type MergeProposal, type State } from "../store";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
-import { parentOf, threadsLine, threadsOf } from "./threads";
+import { parentOf, threadQuestion, threadsLine, threadsOf } from "./threads";
 
 const base: State = { ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/p" };
 const lead: State = { ...base, orchestrator: true };
@@ -86,5 +86,30 @@ describe("parentOf", () => {
     // A thread whose chat was closed has nowhere to go back to.
     const orphan = { ...c, slots: Object.fromEntries(Object.entries(c.slots).filter(([slot]) => slot !== "s1")) };
     expect(parentOf(orphan, "w2", () => "x")).toBeNull();
+  });
+});
+
+describe("threadQuestion", () => {
+  const question = (decision: "allowed" | "denied" | null = null): Partial<State> => ({
+    status: "running",
+    items: [{ type: "permission", id: "q", toolName: "AskUserQuestion", input: { questions: [{ question: "Which route?", header: "Route", options: [] }] }, decision }] as State["items"],
+  });
+
+  it("finds a thread's unanswered question for its lead's chat, with the thread's name", () => {
+    const c = set(three(), "w3", question());
+    const q = threadQuestion(c, "s1")!;
+    expect([q.slot, q.name, q.item.id]).toEqual(["w3", "Insights tab", "q"]);
+  });
+
+  it("leaves a thread's ask to use a tool, and an answered question, in the thread", () => {
+    // w2 waits on a Bash permission: not a question.
+    expect(threadQuestion(three(), "s1")).toBeNull();
+    expect(threadQuestion(set(three(), "w3", question("allowed")), "s1")).toBeNull();
+  });
+
+  it("has nothing for a thread itself, nor for a chat that isn't open", () => {
+    const c = set(three(), "w3", question());
+    expect(threadQuestion(c, "w3")).toBeNull();
+    expect(threadQuestion(c, "nope")).toBeNull();
   });
 });

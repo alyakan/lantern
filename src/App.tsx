@@ -131,7 +131,7 @@ import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, l
 import { SplitPane } from "./components/SplitPane";
 import { TopBar } from "./components/TopBar";
 import { ThreadsBar } from "./components/ThreadsBar";
-import { hasThreads, parentOf, threadsOf } from "./lib/threads";
+import { hasThreads, parentOf, threadQuestion, threadsOf } from "./lib/threads";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
 import { windowOf } from "./lib/contextShare";
 import { lostText, teamMain } from "./lib/orchestraView";
@@ -3200,6 +3200,8 @@ export default function App() {
   // Claude's question or ask to use a tool, still unanswered, in the chat shown: it waits where the message box is (the first,
   // when there are several).
   const docked = state.items.find((it): it is Extract<ChatItem, { type: "permission" }> => it.type === "permission" && docksInPlaceOfBox(it)) ?? null;
+  // Else one of its threads' questions, docked there too and answered for the thread (the same card waits in the thread).
+  const threadAsk = docked ? null : threadQuestion(chats, active);
   const todoChatList: Record<string, TodoChat> = Object.fromEntries(Object.entries(chats.slots).map(([slot, s]) => [slot, { title: chats.agents[slot]?.name ?? chatTitle(s, titles), working: isBusy(s) }]));
   const composer = (
     <MessageInput
@@ -3419,6 +3421,16 @@ export default function App() {
                     // once it is answered.
                     <div className="composer question-dock-wrap">
                       <PermissionCard key={docked.id} docked item={docked} onDecide={decide} />
+                    </div>
+                  ) : threadAsk ? (
+                    <div className="composer question-dock-wrap">
+                      <PermissionCard
+                        key={`${threadAsk.slot}:${threadAsk.item.id}`}
+                        docked
+                        item={threadAsk.item}
+                        from={{ name: threadAsk.name, onOpen: () => switchTo(threadAsk.slot) }}
+                        onDecide={(id, allow, note, answered, remember) => decideIn(threadAsk.slot, id, allow, note, answered, remember)}
+                      />
                     </div>
                   ) : (
                     composer

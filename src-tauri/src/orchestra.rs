@@ -281,7 +281,7 @@ struct Worker {
     /// `latest` is only the start of the closing message.
     latest_clipped: bool,
     turns: u32,
-    waiting_on: Option<String>,
+    waiting_on: Option<Waiting>,
     waiting_since: Option<Instant>,
     /// Bumped whenever it stops waiting, so a notice timer set for an earlier wait finds out it is stale.
     wait_seq: u64,
@@ -972,7 +972,10 @@ impl Orchestra {
             let Some(w) = inner.workers.get(id).filter(|w| w.parent == main) else { continue };
             let mut line = format!("{id} \"{}\" — {}", w.name, w.status.label());
             if let (Status::Waiting, Some(on), Some(since)) = (w.status, &w.waiting_on, w.waiting_since) {
-                line.push_str(&format!(" for {}s to allow {on}", since.elapsed().as_secs()));
+                match on {
+                    Waiting::Allow(on) => line.push_str(&format!(" for {}s to allow {on}", since.elapsed().as_secs())),
+                    Waiting::Question(q) => line.push_str(&format!(" for {}s to answer its question (quoted): \"{q}\", shown in your chat as a card", since.elapsed().as_secs())),
+                }
             }
             match w.pending.as_ref() {
                 Some(p) if p.failed => line.push_str(" · setup failed, so it hasn't started (the user decides what next)"),
@@ -1559,6 +1562,20 @@ impl Orchestra {
         }
     }
 
+    /// The user answered a worker's question card (in its chat or the lead's): the main agent hears the question and the
+    /// answer with its next wake-up, not in a turn of its own. `answered` is AskUserQuestion's input with the answers in.
+    pub fn note_question_answered(&self, slot: &str, answered: &Value) {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(w) = inner.workers.get(slot) else { return };
+        let Some(answers) = answers_summary(answered) else { return };
+        let (main, name) = (w.parent.clone(), w.name.clone());
+        if let Some(notes) = inner.mains.get_mut(&main) {
+            notes.push(format!("[Lantern: thread \"{name}\" ({slot}) asked the user with a card, and the user answered it; the answer went straight to the thread. Question → answer (quoted): \"{answers}\"]"));
+            let extra = notes.len().saturating_sub(MAX_NOTES);
+            notes.drain(..extra);
+        }
+    }
+
     /// A note for the main agent, with the user's direct messages to workers since the last one in front of it.
     fn wake(&self, main: &str, text: String) {
         let notes = self.inner.lock().unwrap().mains.get_mut(main).map(std::mem::take).unwrap_or_default();
@@ -1617,9 +1634,17 @@ impl Orchestra {
                 resume(w);
             }
             UiEvent::Thinking { .. } | UiEvent::TextDelta { .. } | UiEvent::ToolStarted { .. } | UiEvent::ToolFinished { .. } | UiEvent::PermissionWithdrawn { .. } => resume(w),
+            // A question needs no nudge: the lead's chat shows its card where the user is, and the answer goes straight to
+            // the thread (the lead hears of it with its next wake-up, see `note_question_answered`).
+            UiEvent::PermissionRequested { tool_name, input, .. } if tool_name == QUESTION_TOOL => {
+                w.status = Status::Waiting;
+                w.waiting_on = Some(Waiting::Question(question_summary(input)));
+                w.waiting_since = Some(Instant::now());
+                w.wait_seq += 1;
+            }
             UiEvent::PermissionRequested { tool_name, input, .. } => {
                 w.status = Status::Waiting;
-                w.waiting_on = Some(permission_summary(tool_name, input));
+                w.waiting_on = Some(Waiting::Allow(permission_summary(tool_name, input)));
                 w.waiting_since = Some(Instant::now());
                 w.wait_seq += 1;
                 let (seq, this, delay) = (w.wait_seq, self.clone(), self.wait_notice);
@@ -1684,13 +1709,24 @@ impl Orchestra {
         let (main, text) = {
             let inner = self.inner.lock().unwrap();
             let Some(w) = inner.workers.get(slot).filter(|w| w.wait_seq == seq && w.status == Status::Waiting) else { return };
-            let on = w.waiting_on.clone().unwrap_or_default();
+            let Some(Waiting::Allow(on)) = w.waiting_on.clone() else { return };
             let secs = w.waiting_since.map_or(0, |s| s.elapsed().as_secs());
             (w.parent.clone(), format!("[Lantern: thread \"{}\" ({slot}) has been waiting on the user for {secs}s to allow (quoted): \"{on}\". Only the user can answer it.]", w.name))
         };
         self.wake(&main, text);
     }
 }
+
+/// What a worker waits on the user for: to allow a tool (what it would run, already made safe to quote), or to answer its
+/// question card (the questions, likewise).
+#[derive(Clone, Debug, PartialEq)]
+enum Waiting {
+    Allow(String),
+    Question(String),
+}
+
+/// AskUserQuestion: the tool a question card is raised as, by Claude and (see acp_question) the other agents alike.
+const QUESTION_TOOL: &str = crate::provider::acp_question::QUESTION_TOOL;
 
 /// What approving a merge came to.
 enum Approved {

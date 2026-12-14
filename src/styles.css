@@ -2396,6 +2396,9 @@ button.preset-restore:hover:not(:disabled) { background: none; color: var(--text
 .question-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 22px; }
 .question-kicker { font-size: calc(11.5px * var(--font-scale)); font-weight: 500; color: var(--muted); }
 .question-pager { display: flex; align-items: center; gap: 2px; }
+/* A thread's question docked in its lead's chat: a quiet link to the thread, beside the kicker (the pager keeps the right). */
+button.question-from { margin-right: auto; min-height: 0; padding: 2px 8px; border: none; border-radius: var(--radius-pill); background: none; font-size: calc(11.5px * var(--font-scale)); color: var(--accent); }
+button.question-from:hover { background: var(--bg-hover); }
 .question-count { padding: 0 4px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted); font-variant-numeric: tabular-nums; }
 button.question-arrow { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: none; border-radius: var(--radius-pill); background: none; color: var(--text-2); }
 /* Drawn, not a glyph (the UI font's ‹ › are thin and small): as tall as the count's figures beside it. */
