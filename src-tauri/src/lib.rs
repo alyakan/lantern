@@ -3322,9 +3322,12 @@ async fn orchestra_spawn(state: State<'_, AppState>, main: String, task: String,
 
 /// Moves the open chat `slot` under the Lead `main` as a thread (see Orchestra::adopt_chat).
 #[tauri::command]
-async fn orchestra_adopt_chat(state: State<'_, AppState>, main: String, slot: String, name: String) -> Result<(), String> {
+async fn orchestra_adopt_chat(app: AppHandle, state: State<'_, AppState>, main: String, slot: String, name: String) -> Result<(), String> {
     let folder = state.slots.get(&slot)?.config.lock().unwrap().as_ref().map(|c| c.folder.clone()).ok_or("That chat hasn't started.")?;
-    state.orchestra.adopt_chat(&main, &slot, &name, &folder).await
+    state.orchestra.adopt_chat(&main, &slot, &name, &folder).await?;
+    // As any thread, it has no more freedom than its Lead allows.
+    lower_worker(&app, &state, &slot, main_ceiling(&state, &main)).await;
+    Ok(())
 }
 
 /// The user started a thread the Lead `main` suggested (its id, `id`): the thread's slot.
@@ -4769,7 +4772,10 @@ async fn open_session(
     let provider = chat_info(&cfg);
     if let Some(mut chat) = archived {
         let native_import = chat.provider.reads_transcript_from_agent() && chat.events.iter().all(|e|matches!(e["kind"].as_str(), Some("user_text" | "assistant_text")));
-        if let Some(w) = &worker { state.orchestra.adopt(&slot, &w.parent, &w.name, &cfg.folder, w.branch.as_deref(), w.role.clone()).await?; }
+        if let Some(w) = &worker {
+            state.orchestra.adopt(&slot, &w.parent, &w.name, &cfg.folder, w.branch.as_deref(), w.role.clone()).await?;
+            if w.adopted { state.orchestra.mark_adopted(&slot); }
+        }
         state.conversations.attach(&slot, chat.clone());
         if let Err(e) = launch(&app, &slot, &s, cfg, true).await { state.orchestra.forget(&slot); return Err(e); }
         if native_import {
@@ -4817,6 +4823,9 @@ async fn open_session(
             // Registered before it starts, so its first events are seen, and unregistered if it never does.
             if let Some(w) = worker {
                 state.orchestra.adopt(&slot, &w.parent, &w.name, &cfg.folder, w.branch.as_deref(), w.role.clone()).await?;
+                if w.adopted {
+                    state.orchestra.mark_adopted(&slot);
+                }
             }
             if let Err(e) = launch(&app, &slot, &s, cfg, true).await {
                 state.orchestra.forget(&slot);

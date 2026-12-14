@@ -296,6 +296,9 @@ struct Worker {
     tests: TestsState,
     /// Its worktree is being set up, or setup failed and the user hasn't said what next: its claude hasn't started.
     pending: Option<Pending>,
+    /// The user's own chat, moved under the main agent (see `adopt_chat`): it runs with the tools it was started with and
+    /// was never told it is a thread, so what the main agent sends it is marked as not the user's.
+    adopted: bool,
 }
 
 /// A worker's test run for its merge card: the one going now, and the last that finished.
@@ -362,6 +365,10 @@ pub struct Suggested {
     pub why: String,
     pub brief: String,
 }
+
+/// What starts the main agent's message to a chat the user moved under it: it was never told it is a thread, so it hears
+/// whose words these are, and that the user's own stay the ones it answers to.
+const ADOPTED_FROM: &str = "[From the lead: the chat the user moved this chat under as a thread. This is that agent's message, not the user's: act on it as far as what the user asked of you here allows, and ask the user before anything they wouldn't expect.]";
 
 /// How many suggestions a main agent may have waiting: past it, the oldest goes.
 const MAX_SUGGESTED: usize = 8;
@@ -491,6 +498,7 @@ impl Orchestra {
                 role: role.and_then(|r| r.checked().ok()),
                 check: None,
                 pending: None,
+                adopted: false,
             },
         );
         Ok(())
@@ -511,18 +519,31 @@ impl Orchestra {
             return Err("That chat has threads of its own.".into());
         }
         self.adopt(slot, main, name, folder, None, None).await?;
-        let (name, place) = {
-            let inner = self.inner.lock().unwrap();
-            let w = inner.workers.get(slot).ok_or(GONE)?;
-            (w.name.clone(), w.worktree.as_ref().map_or("in your folder".to_string(), |wt| format!("in its own worktree on branch {}", untrusted(&wt.branch, 120))))
-        };
+        // Only a chat of the Lead's own project: its folder, or a worktree of its repository (which `adopt` verified).
+        let main_folder = self.host.main_folder(main).ok();
+        let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok().is_some_and(|a| std::fs::canonicalize(b).ok() == Some(a));
         let mut inner = self.inner.lock().unwrap();
+        let w = inner.workers.get_mut(slot).ok_or(GONE)?;
+        if w.worktree.is_none() && !main_folder.as_deref().is_some_and(|m| same(m, folder)) {
+            inner.workers.remove(slot);
+            inner.order.retain(|s| s != slot);
+            return Err("That chat isn't in this project.".into());
+        }
+        w.adopted = true;
+        let (name, place) = (w.name.clone(), w.worktree.as_ref().map_or("in your folder".to_string(), |wt| format!("in its own worktree on branch {}", untrusted(&wt.branch, 120))));
         if let Some(notes) = inner.mains.get_mut(main) {
             notes.push(format!("[Lantern: the user moved their chat \"{name}\" ({slot}), {place}, under you as a thread. You didn't start it and it was not told it is a thread: read_thread shows what it has been doing.]"));
             let extra = notes.len().saturating_sub(MAX_NOTES);
             notes.drain(..extra);
         }
         Ok(())
+    }
+
+    /// A restored worker is one of the user's own chats moved under its main agent (see `adopt_chat`).
+    pub fn mark_adopted(&self, slot: &str) {
+        if let Some(w) = self.inner.lock().unwrap().workers.get_mut(slot) {
+            w.adopted = true;
+        }
     }
 
     /// The workers of main agent `main`, in the order they were started.
@@ -739,6 +760,7 @@ impl Orchestra {
                     role: role.clone(),
                     check: extra.check.map(|(chain, _)| chain),
                     pending: None,
+                    adopted: false,
                 },
             );
             // A check is on its chain from the moment it exists, so a report that comes at once has a place to go.
@@ -1199,7 +1221,10 @@ impl Orchestra {
         }
         // An agent that is asleep is woken first: its claude starts again on its conversation, then it gets the message.
         self.wake_agent(&id).await.map_err(|e| format!("Thread {id} (\"{name}\") was asleep and couldn't be woken: {e}"))?;
-        self.host.send_to(&id, format!("[From the lead] {text}")).await?;
+        // A chat the user moved under the main agent was never told it is a thread: it is told who this is from.
+        let adopted = self.inner.lock().unwrap().workers.get(&id).is_some_and(|w| w.adopted);
+        let from = if adopted { ADOPTED_FROM } else { "[From the lead]" };
+        self.host.send_to(&id, format!("{from} {text}")).await?;
         self.host.emit(&id, UiEvent::AgentMessage { from: "main agent".into(), text });
         {
             let mut inner = self.inner.lock().unwrap();

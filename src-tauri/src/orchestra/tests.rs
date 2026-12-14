@@ -2383,6 +2383,14 @@ async fn the_users_own_chat_moves_under_a_lead_and_reports_to_it_like_a_thread()
     assert_eq!(wakes.len(), 1, "{wakes:?}");
     assert!(wakes[0].starts_with("[Lantern: the user moved their chat \"Fix login\" (s7), in your folder, under you as a thread."), "{wakes:?}");
     assert!(wakes[0].contains("[Lantern: thread \"Fix login\" (s7) finished its turn."), "{wakes:?}");
+    // What the Lead sends it says whose words they are: it was never told it is a thread.
+    call(&o, "message_thread", json!({"id": "s7", "text": "Also fix signup."})).await.unwrap();
+    let sent = host.sent.lock().unwrap().clone();
+    assert!(sent.iter().any(|(slot, text)| slot == "s7" && text.starts_with(ADOPTED_FROM) && text.ends_with("Also fix signup.")), "{sent:?}");
+    // Only a chat of the Lead's project: another repository's is refused and not kept.
+    let elsewhere = tempfile::tempdir().unwrap();
+    assert!(o.adopt_chat("s1", "s9", "Other", elsewhere.path()).await.unwrap_err().contains("isn't in this project"));
+    assert!(!o.is_worker("s9"));
     // A Lead with threads of its own stays where it is.
     o.register_main("s8");
     spawn_for(&o, "s8").await;
