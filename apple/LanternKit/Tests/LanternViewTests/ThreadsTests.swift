@@ -104,10 +104,9 @@ struct ThreadsTests {
         #expect(t.line == "1 thread · working")
     }
 
-    @Test func namesAThreadByItsRoleWhenItHasOne() {
-        let t = threadsOf([chat("main"), chat("w1", title: "reviewer-login", lead: "main", role: "Reviewer")], lead: "main", now: now)!
-        #expect(t.groups[0].rows[0].title == "login")
-        #expect(t.groups[0].rows[0].role == "Reviewer")
+    @Test func namesAThreadByItsNameAndNeverARoleEvenWhenAnOlderMacSendsOne() {
+        let t = threadsOf([chat("main"), chat("w1", title: "Login form", lead: "main", role: "Reviewer"), chat("w2", title: " ", lead: "main")], lead: "main", now: now)!
+        #expect(t.groups[0].rows.map(\.title) == ["Login form", "A thread"])
     }
 
     @Test func aThreadLinksBackToTheChatThatStartedItWhileThatChatIsOpen() {
@@ -133,7 +132,7 @@ struct ThreadsTests {
     @Test func docksAThreadsOldestQuestionInItsChatButNotItsAsksToRunSomething() {
         let list = [
             chat("main", title: "Split it"),
-            chat("w1", title: "reviewer-check-branch", status: .needsYou, lead: "main", role: "Reviewer"),
+            chat("w1", title: "Check branch", status: .needsYou, lead: "main", role: "Reviewer"),
             chat("w2", title: "Sync layer", status: .needsYou, lead: "main"),
             chat("other", status: .needsYou),
         ]
@@ -145,7 +144,7 @@ struct ThreadsTests {
             Waiting(at: 7, input: ask, requestId: "q1", slot: "w1", toolName: "AskUserQuestion"),
         ]
         let q = threadQuestionOf(list, waiting: waiting, lead: "main")!
-        #expect(q.slot == "w1" && q.title == "check-branch" && q.prompt.id == "q1" && q.prompt.state == .open)
+        #expect(q.slot == "w1" && q.title == "Check branch" && q.prompt.id == "q1" && q.prompt.state == .open)
         // Only a Bash ask from a thread: nothing docks. Nor in a thread itself, nor in a chat that's gone.
         #expect(threadQuestionOf(list, waiting: [waiting[0]], lead: "main") == nil)
         #expect(threadQuestionOf(list, waiting: waiting, lead: "w1") == nil)

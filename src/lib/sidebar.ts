@@ -22,8 +22,6 @@ export interface SidebarChat {
   /** The chat on screen (an agent, when it's the one focused on the canvas). */
   active: boolean;
   pinned: boolean;
-  /** An agent started in a role: the role's name ("Reviewer"). */
-  role?: string;
   /** When it last did something (working: when its turn began), for the time its row shows; absent when it never has. */
   at?: number;
   /** Its project's coordinator: listed first in the project, with the coordinator's mark. */
@@ -84,8 +82,6 @@ export interface CompactChip {
   pinned: boolean;
   /** How many tasks it still runs in the background. */
   background: number;
-  /** An agent started in a role: the role's name ("Reviewer"). */
-  role?: string;
   /** When it last did something (working: when its turn began). */
   at?: number;
   /** Its project's coordinator. */
@@ -137,7 +133,6 @@ export function chipOf(item: SidebarChat | SidebarItem): CompactChip {
     initials: chatInitials(item.title),
     pinned: item.pinned,
     background: item.background,
-    ...(item.role ? { role: item.role } : {}),
     ...(item.at ? { at: item.at } : {}),
     ...(item.coordinator ? { coordinator: true } : {}),
   };
@@ -228,7 +223,6 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
       sessionId: s.sessionId,
       active: slot === chats.active,
       pinned: pinnedIn(s.folder, s.sessionId),
-      ...(agent?.role ? { role: agent.role.label } : {}),
       ...(at ? { at } : {}),
       ...(s.coordinator && !agent ? { coordinator: true } : {}),
       ...(agent?.resolved ? { resolved: true } : {}),

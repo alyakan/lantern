@@ -36,18 +36,19 @@ describe("windowChats", () => {
     expect(PROJECT_COLORS[0]).toMatch(/^#[0-9a-f]{6}$/);
   });
 
-  it("tells the hub a team's agents after their Lead, each with its Lead, its role and the Lead's project", () => {
+  it("tells the hub a team's agents after their Lead, each with its Lead and the Lead's project, and never a role", () => {
     const chats: Chats = { active: "lead", agents: {}, slots: { lead: chat({ status: "idle", orchestrator: true }), w1: chat({ status: "running", folder: "/work/lantern-wt/reviewer-w1" }), w2: chat({ status: "idle", folder: "/work/lantern-wt/builder-w2" }), c: chat({ status: "idle" }) } };
-    const agent = (slot: string, title: string, role?: string) => ({ slot, title, state: "done", unread: false, background: 0, sessionId: null, active: false, pinned: false, ...(role ? { role } : {}) });
-    const open = { "/work/lantern": { items: [{ kind: "team", ...agent("lead", "Gate"), agents: [agent("w1", "reviewer-gate", "Reviewer"), agent("w2", "builder-gate")] }, { kind: "chat", ...agent("c", "Other") }], sessionIds: [], needs: 0, target: null } as unknown as ProjectOpen };
+    const agent = (slot: string, title: string) => ({ slot, title, state: "done", unread: false, background: 0, sessionId: null, active: false, pinned: false });
+    const open = { "/work/lantern": { items: [{ kind: "team", ...agent("lead", "Gate"), agents: [agent("w1", "Login form"), agent("w2", "Settings page")] }, { kind: "chat", ...agent("c", "Other") }], sessionIds: [], needs: 0, target: null } as unknown as ProjectOpen };
     const told = windowChats(chats, open);
-    expect(told.map((c) => [c.slot, c.title, c.folder, c.lead, c.role, c.project])).toEqual([
-      ["lead", "Gate", "/work/lantern", undefined, undefined, undefined],
-      ["w1", "reviewer-gate", "/work/lantern-wt/reviewer-w1", "lead", "Reviewer", "/work/lantern"],
-      ["w2", "builder-gate", "/work/lantern-wt/builder-w2", "lead", undefined, "/work/lantern"],
-      ["c", "Other", "/work/lantern", undefined, undefined, undefined],
+    expect(told.map((c) => [c.slot, c.title, c.folder, c.lead, c.project])).toEqual([
+      ["lead", "Gate", "/work/lantern", undefined, undefined],
+      ["w1", "Login form", "/work/lantern-wt/reviewer-w1", "lead", "/work/lantern"],
+      ["w2", "Settings page", "/work/lantern-wt/builder-w2", "lead", "/work/lantern"],
+      ["c", "Other", "/work/lantern", undefined, undefined],
     ]);
     expect(told[0]).not.toHaveProperty("lead");
+    expect(told.some((c) => "role" in c)).toBe(false);
   });
 
   it("uses the project's folder for a chat the store doesn't have yet", () => {

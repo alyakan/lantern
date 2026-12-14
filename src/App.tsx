@@ -127,7 +127,7 @@ import { usePrChecks } from "./lib/usePrChecks";
 import { SetupScreen } from "./components/SetupScreen";
 import { Welcome } from "./components/Welcome";
 import { RestoreCard } from "./components/RestoreCard";
-import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, loadSaved, markRestoreAfterUpdate, restoreAfterUpdatePending, restorable, save, savedChatOf, screenFirst, startsNow, sessionModesToSave, toCurrentFolders, withOffered, withoutGone, type SavedChat } from "./lib/restore";
+import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, loadSaved, markRestoreAfterUpdate, restoreAfterUpdatePending, restorable, save, savedChatOf, savedReadOnly, screenFirst, startsNow, sessionModesToSave, toCurrentFolders, withOffered, withoutGone, type SavedChat } from "./lib/restore";
 import { SplitPane } from "./components/SplitPane";
 import { TopBar } from "./components/TopBar";
 import { ThreadsBar } from "./components/ThreadsBar";
@@ -143,8 +143,6 @@ import { ProjectSetupDialog } from "./components/ProjectSetupDialog";
 import { RunPanel } from "./components/RunPanel";
 import { SetupNotice } from "./components/SetupNotice";
 import "./styles.css";
-import type { AgentRole } from "./lib/roles";
-import { RoleStoreProvider, useRoleStoreState } from "./lib/roleStore";
 
 /** How many `name` steps have finished, subagents' included. */
 /** Commands the user ran from the chat box that have ended. */
@@ -174,7 +172,7 @@ function mergeOwner(chats: { slots: Record<string, { proposals: { worker: string
  */
 type TeamRole =
   | { role: "main"; review?: ReviewSetting; coordinator?: boolean }
-  | { role: "worker"; parent: string; name: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; agentRole?: AgentRole; hidden?: boolean; model?: string; parentReady?: Promise<boolean>; adopted?: boolean; resolved?: number };
+  | { role: "worker"; parent: string; name: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; readOnly?: boolean; hidden?: boolean; model?: string; parentReady?: Promise<boolean>; adopted?: boolean; resolved?: number };
 
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e));
 
@@ -774,10 +772,7 @@ export default function App() {
         // (The backend calls every endpoint "gateway": the chat is known by which one.)
         if (provider) to(slot)({ type: "provider_set", provider: { ...provider, id: providerId } });
         delete relaunch.current[slot];
-        if (orchestrator) {
-          startRoles(slot, folder);
-          startReview(slot, review);
-        }
+        if (orchestrator) startReview(slot, review);
         afterStart.current[slot]?.();
         delete afterStart.current[slot];
         if (!routine && !remote) setLastFolder(folder);
@@ -1062,7 +1057,7 @@ export default function App() {
     to(slot)({ type: "orchestrator_set", on: team?.role === "main" });
     to(slot)({ type: "coordinator_set", on: team?.role === "main" && !!team.coordinator });
     // A worker is part of its team from the start, not only once it has opened: until then it would be an ordinary chat in the sidebar.
-    if (team?.role === "worker") dispatchChats({ type: "adopt", slot, meta: { parent: team.parent, name: team.name, brief: "", folder, branch: team.branch, base: team.base, isolation: team.isolation, ...(team.agentRole ? { role: team.agentRole } : {}), ...(team.model ? { model: team.model } : {}), ...(team.hidden ? { hidden: true } : {}), ...(team.adopted ? { adopted: true } : {}), ...(team.resolved ? { resolved: team.resolved } : {}) } });
+    if (team?.role === "worker") dispatchChats({ type: "adopt", slot, meta: { parent: team.parent, name: team.name, brief: "", folder, branch: team.branch, base: team.base, isolation: team.isolation, ...(team.readOnly ? { readOnly: true } : {}), ...(team.model ? { model: team.model } : {}), ...(team.hidden ? { hidden: true } : {}), ...(team.adopted ? { adopted: true } : {}), ...(team.resolved ? { resolved: team.resolved } : {}) } });
     // Trying again later doesn't wait on a main agent that has long since opened (or not).
     const again: TeamRole | undefined = team?.role === "worker" ? { ...team, parentReady: undefined } : team;
     relaunch.current[slot] = () => void resumeIn(slot, folder, sessionId, reuse, again, title);
@@ -1075,7 +1070,7 @@ export default function App() {
         binary,
         folder,
         // A thread comes back on its project's preset, as any chat there, or on the model it was started on when one was asked for.
-        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" && !as.adopted && as.model ? { model: as.model } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true, ...(as.coordinator ? { coordinator: true } : {}), ...(as.review?.on ? { review_threads: true } : {}) } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.agentRole?.read_only, ...(as.agentRole ? { role: as.agentRole } : {}), ...(as.adopted ? { adopted: true } : {}) } } : {}) },
+        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" && !as.adopted && as.model ? { model: as.model } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true, ...(as.coordinator ? { coordinator: true } : {}), ...(as.review?.on ? { review_threads: true } : {}) } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.readOnly, ...(as.adopted ? { adopted: true } : {}) } } : {}) },
         sessionId,
       );
     // A worker waits for its main agent: if that one didn't open, this one stays closed too, under it, where Retry can try again.
@@ -1092,10 +1087,7 @@ export default function App() {
           return false;
         }
         delete relaunch.current[slot];
-        if (as?.role === "main") {
-          startRoles(slot, folder);
-          startReview(slot, as.review);
-        }
+        if (as?.role === "main") startReview(slot, as.review);
         to(slot)({ type: "history_loaded", sessionId, events: opened.events, movedFrom: opened.moved_from, earlier: opened.earlier });
         if (notes) to(slot)({ type: "notes_applied", text: notes });
         to(slot)({ type: "session_ready" });
@@ -1175,7 +1167,7 @@ export default function App() {
     }
     if (meta && owner && owner.status !== "asleep") {
       // Its model only when one was asked for (see AgentMeta.model): otherwise it wakes on its project's preset.
-      const team: TeamRole = { role: "worker", parent: meta.parent, name: meta.name, branch: meta.branch, base: meta.base, isolation: meta.isolation, agentRole: meta.role, hidden: meta.hidden, model: meta.model, adopted: meta.adopted, resolved: meta.resolved };
+      const team: TeamRole = { role: "worker", parent: meta.parent, name: meta.name, branch: meta.branch, base: meta.base, isolation: meta.isolation, readOnly: meta.readOnly, hidden: meta.hidden, model: meta.model, adopted: meta.adopted, resolved: meta.resolved };
       waking.current.add(slot);
       void resumeIn(slot, s.folder, s.sessionId, false, team, s.asleepSaved?.title ?? s.asleepTitle ?? undefined).finally(() => waking.current.delete(slot));
       return;
@@ -1420,7 +1412,7 @@ export default function App() {
       const parent = opened[o.parentSession] ?? openMainOf(o.parentSession);
       // An agent only comes back inside its team: without its main agent it stays closed, never an ordinary chat. A chat the
       // user moved under a coordinator is theirs, and comes back as a chat of its own.
-      if (parent) team = { role: "worker", parent: parent.slot, name: o.name, branch: o.branch, base: o.base, isolation: o.isolation, agentRole: o.agentRole, hidden: o.hidden, model: o.model, parentReady: parent.ready, adopted: o.adopted, resolved: o.resolved };
+      if (parent) team = { role: "worker", parent: parent.slot, name: o.name, branch: o.branch, base: o.base, isolation: o.isolation, readOnly: savedReadOnly(o), hidden: o.hidden, model: o.model, parentReady: parent.ready, adopted: o.adopted, resolved: o.resolved };
       else if (!o.adopted) return Promise.resolve(false);
     }
     if (c.sessionId) return resumeIn(slot, c.folder, c.sessionId, false, team, c.title);
@@ -1505,7 +1497,7 @@ export default function App() {
           const awakeLead = o?.role === "worker" ? (opened[o.parentSession] ?? openMainOf(o.parentSession)) : undefined;
           const lead = o?.role === "worker" ? (asleepLeads[o.parentSession] ?? awakeLead?.slot) : undefined;
           if (o?.role === "worker" && lead) {
-            dispatchChats({ type: "adopt", slot, meta: { parent: lead, name: o.name, brief: "", folder: c.folder, branch: o.branch, base: o.base, isolation: o.isolation, ...(o.agentRole ? { role: o.agentRole } : {}), ...(o.model ? { model: o.model } : {}), ...(o.hidden ? { hidden: true } : {}), ...(o.adopted ? { adopted: true } : {}), ...(o.resolved ? { resolved: o.resolved } : {}) } });
+            dispatchChats({ type: "adopt", slot, meta: { parent: lead, name: o.name, brief: "", folder: c.folder, branch: o.branch, base: o.base, isolation: o.isolation, ...(savedReadOnly(o) ? { readOnly: true } : {}), ...(o.model ? { model: o.model } : {}), ...(o.hidden ? { hidden: true } : {}), ...(o.adopted ? { adopted: true } : {}), ...(o.resolved ? { resolved: o.resolved } : {}) } });
             if (awakeLead && !(o.parentSession in asleepLeads)) {
               const info = { name: o.name, branch: o.branch, adopted: !!o.adopted, folder: c.folder, sessionId: c.sessionId };
               void awakeLead.ready.then((ok) => {
@@ -1733,15 +1725,6 @@ export default function App() {
     if (sure) void api.conversationAction(slot, "clear").catch((e) => to(slot)({ type: "failed", text: errText(e) }));
   };
 
-  // The project's own roles and team templates. A Lead is told its project's roles so it can ask for one by id: when its team
-  // starts or comes back, and again whenever they change.
-  const roleStore = useRoleStoreState();
-  const startRoles = (slot: string, folder: string) => {
-    api.setRoles(slot, roleStore.roles(folder)).catch(() => {});
-  };
-  useEffect(() => {
-    for (const [slot, s] of Object.entries(chats.slots)) if (s.orchestrator && s.folder) startRoles(slot, s.folder);
-  }, [roleStore]);
   /** The review setting of a chat that has just started or come back able to start threads (it started with it, see `review_threads`): shown. */
   const startReview = (slot: string, review: ReviewSetting = NO_REVIEW) => {
     to(slot)({ type: "review_set", review });
@@ -1775,10 +1758,7 @@ export default function App() {
       to(slot)({ type: "mode_changed", mode, autoApprove });
       if (!agent) to(slot)({ type: "orchestrator_set", on: threads });
       if (s.folder) restart(slot, mode, settingsFor(slot).effort, { autoApprove, ...(agent || threads === s.orchestrator ? {} : { team: threads }) });
-      if (threads && !s.orchestrator) {
-        startRoles(slot, s.folder ?? "");
-        startReview(slot);
-      }
+      if (threads && !s.orchestrator) startReview(slot);
     });
   const changePermissions = (permissions: Permissions, slot = active) => {
     delete phoneMode.current[slot];
@@ -2914,7 +2894,6 @@ export default function App() {
     if (collapsed) setCollapsedBy(collapsed);
     const pinned = take<Record<string, string[]>>("settings.pinnedSessions");
     if (pinned) setPinnedBy(pinned);
-    roleStore.carry(changed);
     const notes = take<Record<string, string>>("settings.projectNotes");
     if (notes) setNotesBy(notes);
     const colors = take<Record<string, number>>("sidebar.projectColors");
@@ -3477,7 +3456,7 @@ export default function App() {
   if (state.status === "setup" && !agentReady && providerList !== null) return <SetupScreen error={state.setupError} onCheck={(path) => { locate(path); api.listProviders().then(setProviderList, () => {}); }} />;
 
   return (
-    <ProvidersContext.Provider value={providers}><ProjectSetupContext.Provider value={setupBy}><SlotContext.Provider value={active}><ModeGuideContext.Provider value={setGuideAt}><SessionActionsContext.Provider value={sessionActions}><RoleStoreProvider store={roleStore}><ChatStoreContext.Provider value={chatStore}><NodeActionsContext.Provider value={nodeActions}>
+    <ProvidersContext.Provider value={providers}><ProjectSetupContext.Provider value={setupBy}><SlotContext.Provider value={active}><ModeGuideContext.Provider value={setGuideAt}><SessionActionsContext.Provider value={sessionActions}><ChatStoreContext.Provider value={chatStore}><NodeActionsContext.Provider value={nodeActions}>
       <div className="app">
         <TopBar
           folder={titleFolder}
@@ -3862,6 +3841,6 @@ export default function App() {
           onClose={() => setGuideAt(null)}
         />
       </div>
-    </NodeActionsContext.Provider></ChatStoreContext.Provider></RoleStoreProvider></SessionActionsContext.Provider></ModeGuideContext.Provider></SlotContext.Provider></ProjectSetupContext.Provider></ProvidersContext.Provider>
+    </NodeActionsContext.Provider></ChatStoreContext.Provider></SessionActionsContext.Provider></ModeGuideContext.Provider></SlotContext.Provider></ProjectSetupContext.Provider></ProvidersContext.Provider>
   );
 }

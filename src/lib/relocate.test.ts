@@ -31,7 +31,6 @@ describe("migrateFolderState", () => {
       "review.collapsedByFolder": { [OLD]: true },
       "settings.pinnedSessions": { [OLD]: ["s1"] },
       "sidebar.projectColors": { [OLD]: 3 },
-      "settings.rolesByFolder": { [OLD]: [{ id: "api-reviewer" }] },
       "merge.testCommandByFolder": { [OLD]: "npm run test:unit" },
       "ship.ticksByFolder": { [OLD]: { commit: true, push: false } },
       "settings.projectNotes": { [OLD]: "always use pnpm" },
@@ -52,8 +51,6 @@ describe("migrateFolderState", () => {
     expect(read(store, "review.collapsedByFolder")).toEqual({ [OLD]: true, [NEXT]: true });
     expect(read(store, "settings.pinnedSessions")).toEqual({ [OLD]: ["s1"], [NEXT]: ["s1"] });
     expect(read(store, "sidebar.projectColors")).toEqual({ [OLD]: 3, [NEXT]: 3 });
-    // The project's own agent roles and team templates go with it.
-    expect(read(store, "settings.rolesByFolder")).toEqual({ [OLD]: [{ id: "api-reviewer" }], [NEXT]: [{ id: "api-reviewer" }] });
     expect(read(store, "merge.testCommandByFolder")).toEqual({ [OLD]: "npm run test:unit", [NEXT]: "npm run test:unit" });
     expect(read(store, "ship.ticksByFolder")).toEqual({ [OLD]: { commit: true, push: false }, [NEXT]: { commit: true, push: false } });
     expect(read(store, "settings.projectNotes")).toEqual({ [OLD]: "always use pnpm", [NEXT]: "always use pnpm" });

@@ -233,9 +233,6 @@ struct ThreadsSheet: View {
                             .font(.lantern(.body).weight(.semibold))
                             .foregroundStyle(theme.ink)
                             .lineLimit(1)
-                        if let role = e.role {
-                            Text(role).font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1)
-                        }
                         Spacer(minLength: 4)
                         Text(e.readyToMerge && !e.resolved ? "Ready to merge" : e.when.map { "\(e.label) · \($0)" } ?? e.label)
                             .font(.lantern(.caption).monospacedDigit())

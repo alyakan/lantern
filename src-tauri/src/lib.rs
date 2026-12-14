@@ -45,7 +45,6 @@ pub mod offstream;
 pub mod outside;
 pub mod relocate;
 pub mod remote;
-pub mod roles;
 pub mod storage;
 pub mod stream_parser;
 pub mod test_runs;
@@ -2161,12 +2160,10 @@ struct WorkerSettings {
     /// It works in its main agent's folder, so it reads and doesn't edit (see Role::Worker).
     #[serde(default)]
     shared: bool,
-    /// Its role is a read-only one (see roles.rs): the same as `shared` for what it may do, but it has a folder of its own.
+    /// Saved by an older Lantern for a thread started in a read-only role (a Reviewer) in a worktree of its own: it still
+    /// comes back read-only. Roles are gone; a role a save names is ignored.
     #[serde(default)]
     read_only: bool,
-    /// The role it was started in, which decides whether a finished turn of its starts a review (see orchestra/review.rs).
-    #[serde(default)]
-    role: Option<roles::RoleTag>,
     /// The user moved a chat of their own under the Lead (see Orchestra::adopt_chat): it reports to the Lead, but runs as
     /// the ordinary chat it was started as.
     #[serde(default)]
@@ -3336,9 +3333,8 @@ async fn orchestra_setup_answer(state: State<'_, AppState>, worker: String, answ
 
 /// Starts a thread the user asked for with New thread (the chat `main` that owns it is told). Returns the worker's id.
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
-async fn orchestra_spawn(state: State<'_, AppState>, main: String, task: String, name: Option<String>, isolation: String, model: Option<String>, role: Option<roles::RoleTag>, provider: Option<String>) -> Result<String, String> {
-    state.orchestra.spawn_for_user_on(&main, &task, name.as_deref(), &isolation, model.as_deref(), role, provider.as_deref()).await
+async fn orchestra_spawn(state: State<'_, AppState>, main: String, task: String, name: Option<String>, isolation: String, model: Option<String>, provider: Option<String>) -> Result<String, String> {
+    state.orchestra.spawn_for_user_on(&main, &task, name.as_deref(), &isolation, model.as_deref(), provider.as_deref()).await
 }
 
 /// Moves the open chat `slot` under the Lead `main` as a thread (see Orchestra::adopt_chat).
@@ -3403,12 +3399,6 @@ fn review_changed(cfg: &mut SessionConfig, on: bool) -> Result<Option<String>, S
     }
     cfg.helper.review_threads = on;
     Ok(Some(args::settings_note(cfg.mode, cfg.auto_approve, &cfg.helper)))
-}
-
-/// Tells a Lead's team the project's own roles (the built-in ones need no telling), so the Lead may ask for one by id.
-#[tauri::command]
-fn orchestra_set_roles(state: State<'_, AppState>, main: String, roles: Vec<roles::RoleDef>) -> Result<(), String> {
-    state.orchestra.set_roles(&main, roles)
 }
 
 /// The control requests Settings may send to a chat's claude: MCP servers' status and actions, and reloading plugins
@@ -4838,7 +4828,7 @@ async fn open_session(
     if let Some(mut chat) = archived {
         let native_import = chat.provider.reads_transcript_from_agent() && chat.events.iter().all(|e|matches!(e["kind"].as_str(), Some("user_text" | "assistant_text")));
         if let Some(w) = &worker {
-            state.orchestra.adopt(&slot, &w.parent, &w.name, &cfg.folder, w.branch.as_deref(), w.role.clone()).await?;
+            state.orchestra.adopt(&slot, &w.parent, &w.name, &cfg.folder, w.branch.as_deref()).await?;
             if w.adopted { state.orchestra.mark_adopted(&slot); }
         }
         state.conversations.attach(&slot, chat.clone());
@@ -4887,7 +4877,7 @@ async fn open_session(
             let page = history::page(std::mem::take(&mut replayed.events), None, history::PAGE_TURNS);
             // Registered before it starts, so its first events are seen, and unregistered if it never does.
             if let Some(w) = worker {
-                state.orchestra.adopt(&slot, &w.parent, &w.name, &cfg.folder, w.branch.as_deref(), w.role.clone()).await?;
+                state.orchestra.adopt(&slot, &w.parent, &w.name, &cfg.folder, w.branch.as_deref()).await?;
                 if w.adopted {
                     state.orchestra.mark_adopted(&slot);
                 }
@@ -5398,7 +5388,6 @@ pub fn run() {
             orchestra_adopt_asleep,
             orchestra_start_suggested,
             orchestra_dismiss_suggested,
-            orchestra_set_roles,
             orchestra_set_review,
             set_agent_limit,
             set_project_setup,

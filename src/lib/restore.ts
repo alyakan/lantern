@@ -1,5 +1,4 @@
 import { chatTitle, type AgentMeta } from "../sessions";
-import type { AgentRole } from "./roles";
 import type { ReviewSetting } from "./reviewChain";
 import type { State } from "../store";
 import type { RelocationEntry } from "../types";
@@ -11,7 +10,15 @@ import { savedModeOf } from "./workflow";
  */
 export type SavedTeamRole =
   | { role: "main"; review?: ReviewSetting; coordinator?: boolean }
-  | { role: "worker"; name: string; parentSession: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; agentRole?: AgentRole; hidden?: boolean; model?: string; adopted?: boolean; resolved?: number };
+  | { role: "worker"; name: string; parentSession: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; readOnly?: boolean; agentRole?: LegacyRole; hidden?: boolean; model?: string; adopted?: boolean; resolved?: number };
+
+/** What is read of the role a thread was saved with before roles were gone: only whether it read only. */
+export interface LegacyRole {
+  read_only?: boolean;
+}
+
+/** Whether a saved thread comes back read-only in a worktree of its own: saved that way, or saved in a read-only role. */
+export const savedReadOnly = (o: { readOnly?: boolean; agentRole?: LegacyRole }): boolean => !!o.readOnly || !!o.agentRole?.read_only;
 
 /** An open chat as saved for the next launch: its conversation (if it has one), where, and what was typed in its box. */
 export interface SavedChat {
@@ -30,7 +37,7 @@ const KEY = "session.openChats";
 /** A thread's place in its Lead's team, as saved: the Lead is named by its session, which a restart keeps (slots it doesn't). */
 /** `model` only when one was asked for: otherwise it comes back on its project's preset, as any chat there. */
 function workerRole(meta: AgentMeta, parentSession: string): SavedTeamRole {
-  return { role: "worker", name: meta.name, parentSession, branch: meta.branch, base: meta.base, isolation: meta.isolation, ...(meta.role ? { agentRole: meta.role } : {}), ...(meta.hidden ? { hidden: true } : {}), ...(meta.model ? { model: meta.model } : {}), ...(meta.adopted ? { adopted: true } : {}), ...(meta.resolved ? { resolved: meta.resolved } : {}) };
+  return { role: "worker", name: meta.name, parentSession, branch: meta.branch, base: meta.base, isolation: meta.isolation, ...(meta.readOnly ? { readOnly: true } : {}), ...(meta.hidden ? { hidden: true } : {}), ...(meta.model ? { model: meta.model } : {}), ...(meta.adopted ? { adopted: true } : {}), ...(meta.resolved ? { resolved: meta.resolved } : {}) };
 }
 
 function withoutTeam(saved: SavedChat): SavedChat {

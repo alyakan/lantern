@@ -39,8 +39,6 @@ export interface WindowChat {
   pending?: WindowPending;
   /** For a team's agent: the slot of the Lead it reports to, so a phone lists it under the Lead. Left out for any other chat. */
   lead?: string;
-  /** For a team's agent: its role as the sidebar names it ("Reviewer"). Left out when it has none, and for any other chat. */
-  role?: string;
   /** For a team's agent: the project folder its Lead is listed under (its own folder is its worktree). */
   project?: string;
   /** Its project's coordinator. Left out for any other chat. */
@@ -66,18 +64,18 @@ export interface WindowPending {
  */
 export function windowChats(chats: Chats, open: Record<string, ProjectOpen>, presetOf: Record<string, string> = {}, projectColors: Record<string, number> = {}, providerOf: (slot: string) => string | null = () => null, pendingOf: (slot: string) => WindowPending | null = () => null, accountOf: (slot: string) => string | null = () => null): WindowChat[] {
   return Object.entries(open).flatMap(([folder, project]) => {
-    const told = (item: { slot: string; title: string }, team?: { lead: string; role?: string }): WindowChat => {
+    const told = (item: { slot: string; title: string }, team?: { lead: string }): WindowChat => {
       const s = chats.slots[item.slot];
       const provider = providerOf(item.slot);
       const pending = pendingOf(item.slot);
       const account = accountOf(item.slot);
-      const agent = team ? { lead: team.lead, project: folder, ...(team.role ? { role: team.role } : {}), ...(chats.agents[item.slot]?.resolved ? { resolved: true } : {}) } : {};
+      const agent = team ? { lead: team.lead, project: folder, ...(chats.agents[item.slot]?.resolved ? { resolved: true } : {}) } : {};
       const coordinator = !team && s?.coordinator ? { coordinator: true } : {};
       const suggestions = !team && s?.suggestions.length ? { suggestions: s.suggestions.map(({ id, name, why }) => ({ id, name, why })) } : {};
       return { ...(pending ? { pending } : {}), ...(account ? { account } : {}), slot: item.slot, folder: s?.folder ?? folder, title: item.title, asleep: s?.status === "asleep", session_id: s?.sessionId ?? null, permissions: s ? permissionsOf(s) : null, preset: presetOf[item.slot] ?? null, color: PROJECT_COLORS[projectColors[folder]] ?? null, workflow: s ? workflowOf(s) : null, ...(provider ? { provider } : {}), ...agent, ...coordinator, ...suggestions };
     };
     // A team's agents follow their Lead, each saying whose it is: a phone lists them under it, not as chats of their own.
-    return project.items.flatMap((item) => [told(item), ...(item.kind === "team" ? item.agents.map((a) => told(a, { lead: item.slot, role: a.role })) : [])]);
+    return project.items.flatMap((item) => [told(item), ...(item.kind === "team" ? item.agents.map((a) => told(a, { lead: item.slot })) : [])]);
   });
 }
 

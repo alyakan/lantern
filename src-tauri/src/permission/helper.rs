@@ -1050,20 +1050,14 @@ mod tests {
     }
 
     #[test]
-    fn spawn_agent_takes_an_optional_role_and_lists_the_built_in_ones() {
+    fn start_thread_takes_a_name_and_a_brief_and_no_role_or_tools() {
         let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
         let tools = handle_message_as(&list, &allow_all, LEAD).unwrap();
         let spawn = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "start_thread").unwrap().clone();
         assert_eq!(spawn["inputSchema"]["required"], json!(["name", "brief"]));
-        let role = &spawn["inputSchema"]["properties"]["role"];
-        assert_eq!(role["type"], "string");
-        // Which roles exist is up to the app (the project's own are added to it), which answers an unknown one with the list.
-        assert!(role.get("enum").is_none());
-        let text = role["description"].as_str().unwrap();
-        for r in crate::roles::builtin() {
-            assert!(text.contains(&r.id), "{}", r.id);
-        }
-        assert!(text.contains("read only") && text.contains("can edit"));
+        let props = spawn["inputSchema"]["properties"].as_object().unwrap();
+        assert!(!props.contains_key("role") && !props.contains_key("tools"), "{props:?}");
+        assert_eq!(spawn["inputSchema"]["additionalProperties"], json!(false));
     }
 
     #[test]

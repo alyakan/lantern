@@ -5,7 +5,6 @@ import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ChangedFile } from "./store";
 import type { FlavourGuide } from "./lib/pageNote";
 import type { HookTable } from "./lib/chatHooks";
-import type { Role } from "./lib/roles";
 import type { RemoteClose, RemoteNewChat, RemoteRename, RemoteSetAccount, RemoteSetPermissions, RemoteSetPreset, RemoteSetWorkflow, RemoteSingle, WindowAccount, WindowChat, WindowModels, WindowPreset, WindowProvider, WindowRun, WindowSingle } from "./lib/remoteChats";
 import type { PairView, RemoteView } from "./lib/remoteControl";
 import type { WebCard, WebClaudeView } from "./lib/webClaude";
@@ -203,9 +202,8 @@ export const api = {
   /** Starts a thread the Lead suggested, with its brief: the thread's slot. */
   startSuggested: (main: string, id: string) => invoke<string>("orchestra_start_suggested", { main, id }),
   dismissSuggested: (main: string, id: string) => invoke<void>("orchestra_dismiss_suggested", { main, id }),
-  spawnWorker: (main: string, w: NewWorker) => invoke<string>("orchestra_spawn", { main, task: w.task, name: w.name, isolation: w.isolation, model: w.model, role: w.role ?? null, ...(w.provider ? { provider: w.provider } : {}) }),
+  spawnWorker: (main: string, w: NewWorker) => invoke<string>("orchestra_spawn", { main, task: w.task, name: w.name, isolation: w.isolation, model: w.model, ...(w.provider ? { provider: w.provider } : {}) }),
   /** Tells a Lead's team the project's own roles (the built-in ones need no telling), so the Lead may ask for one by id. */
-  setRoles: (main: string, roles: Role[]) => invoke<void>("orchestra_set_roles", { main, roles }),
   /** Puts an idle agent to sleep to save memory (its claude stops; a message wakes it). Refused while it is in the middle of something. */
   sleepAgent: (slot: string) => invoke<void>("orchestra_sleep_agent", { slot }),
   /** A chat's "Review a thread's work before merging" switched: a line in its prompt, told with its next message. */

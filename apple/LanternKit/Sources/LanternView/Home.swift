@@ -159,7 +159,7 @@ public struct Row: Equatable, Identifiable, Sendable {
     public var project: String
     /// The colour the Mac's window gives the project ("#rrggbb"), when it said.
     public var projectColor: String?
-    /// The tile's letter: the project's first (a team's agent: its role's), else the title's.
+    /// The tile's letter: the project's first, else the title's.
     public var initial: String
     public var status: ChatStatus
     public var activeAt: Int
@@ -177,8 +177,6 @@ public struct Row: Equatable, Identifiable, Sendable {
     public var preview: String?
     /// How long it has been working ("4 min"), once it has been for a while.
     public var elapsed: String?
-    /// A thread: its role as the Mac names it ("Reviewer").
-    public var role: String?
     /// A chat with threads: its threads, folded under it, and what they add up to.
     public var team: Team?
     public var teamKind: TeamKind?
@@ -248,16 +246,6 @@ public func byOrder(_ a: Row, _ b: Row) -> Bool {
     return a.slot < b.slot
 }
 
-/// An agent's name without its role at the front ("qa-tester-number-gate", a QA tester's, is "number-gate"). A name that is only
-/// its role stays as it is.
-public func withoutRole(_ name: String, _ role: String?) -> String {
-    guard let role else { return name }
-    let slug = role.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-    guard !slug.isEmpty, name.lowercased().hasPrefix("\(slug)-") else { return name }
-    let rest = String(name.dropFirst(slug.count + 1)).replacingOccurrences(of: "^[-_\\s]+", with: "", options: .regularExpression)
-    return rest.isEmpty ? name : rest
-}
-
 private func trimmed(_ s: String?) -> String? {
     guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
     return t
@@ -268,15 +256,14 @@ private func trimmed(_ s: String?) -> String? {
 /// own.
 public func rows(_ chats: [RemoteChat], now: Int, seen: [String: Int]? = nil, workingSince: [String: Int] = [:], pins: [String] = []) -> [Row] {
     let all = chats.map { c -> Row in
-        let role = trimmed(c.role)
-        let title = trimmed(withoutRole(c.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", role)) ?? role ?? "New chat"
+        let title = trimmed(c.title) ?? "New chat"
         let sortAt = c.status == .working ? workingSince[c.slot] ?? c.activeAt : c.activeAt
         let spent = c.status == .working ? ago(sortAt, now: now) : "now"
-        let initial = (role ?? trimmed(c.project) ?? title).first.map { String($0).uppercased() } ?? "?"
+        let initial = (trimmed(c.project) ?? title).first.map { String($0).uppercased() } ?? "?"
         return Row(
             slot: c.slot, title: title, provider: trimmed(c.provider) ?? "Claude", project: c.project ?? "", projectColor: projectColorOf(c.projectColor),
             initial: initial, status: c.status, activeAt: c.activeAt, note: statusNote(c, now: now), unread: isUnread(c, seen: seen), rank: rank(c.status),
-            sortAt: sortAt, pinned: pins.contains(c.slot), preview: trimmed(c.preview), elapsed: spent == "now" ? nil : spent, role: role, team: nil, teamKind: teamKindOf(c, in: chats), coordinator: c.coordinator == true
+            sortAt: sortAt, pinned: pins.contains(c.slot), preview: trimmed(c.preview), elapsed: spent == "now" ? nil : spent, team: nil, teamKind: teamKindOf(c, in: chats), coordinator: c.coordinator == true
         )
     }
     let bySlot = Dictionary(all.map { ($0.slot, $0) }, uniquingKeysWith: { a, _ in a })
@@ -334,12 +321,12 @@ public func sections(_ list: [Row]) -> [Section] {
     return SectionKey.allCases.compactMap { key in by[key].map { Section(key: key, rows: $0) } }
 }
 
-/// Whether a chat answers a search: every word typed is somewhere in its title, project, role or preview (case aside); nothing
+/// Whether a chat answers a search: every word typed is somewhere in its title, project or preview (case aside); nothing
 /// typed matches all. A team answers when its Lead or one of its agents does.
 public func matches(_ r: Row, _ query: String) -> Bool {
     let words = query.lowercased().split(whereSeparator: \.isWhitespace)
     if words.isEmpty { return true }
-    let text = "\(r.title) \(r.project) \(r.role ?? "") \(r.preview ?? "")".lowercased()
+    let text = "\(r.title) \(r.project) \(r.preview ?? "")".lowercased()
     return words.allSatisfy { text.contains($0) } || (r.team?.agents.contains { matches($0, query) } ?? false)
 }
 

@@ -405,7 +405,7 @@ function CloseConfirm({ closing, closer, floating }: { closing: Closing; closer:
 /** What a row says to VoiceOver (and shows, once the pane is open): the title, the project and the status. */
 const describe = (chip: CompactChip, project: string, full: boolean) => {
   const extra = full ? `${chip.pinned ? ", pinned" : ""}${chip.background > 0 ? `, ${chip.background} running in the background` : ""}` : "";
-  return `${chip.title}, ${chip.provider ?? "Claude"}, ${chip.role ? `${chip.role}, ` : ""}${project}, ${chip.status}${extra}`;
+  return `${chip.title}, ${chip.provider ?? "Claude"}, ${project}, ${chip.status}${extra}`;
 };
 
 /** The clock the rows' times are read against: the sidebar moves it on while it shows, so "Working · 2m" keeps counting. */
@@ -455,7 +455,7 @@ function ChatRow({ chip, project, onClick, target, closer, full }: { chip: Compa
             ) : (
               <span className="sb-title">{chip.title}</span>
             )}
-            <span className={`sb-status ${mark}`}>{chip.role ? `${chip.role} · ${status}` : status}</span>
+            <span className={`sb-status ${mark}`}>{status}</span>
           </span>
         </button>
         {full ? (

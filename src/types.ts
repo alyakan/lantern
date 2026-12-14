@@ -1,5 +1,4 @@
 import type { ProviderUsage } from "../mobile/src/protocol/generated/ProviderUsage";
-import type { AgentRole } from "./lib/roles";
 
 /**
  * How a chat launches: Permissions Ask, Permissions Auto, or the Step by step workflow (a page per message, in a flavour:
@@ -183,7 +182,7 @@ export type UiEvent =
   | { kind: "shell_done"; id: string; code: number | null; stopped: boolean }
   | { kind: "shell_secret"; id: string; secret: boolean }
   /** On the main agent's chat: it started a worker, whose chat is the slot `worker` (open before its first event). */
-  | { kind: "agent_spawned"; worker: string; name: string; brief: string; folder: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; mode: Mode; provider?: ProviderInfo; role?: AgentRole; model?: string }
+  | { kind: "agent_spawned"; worker: string; name: string; brief: string; folder: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; mode: Mode; provider?: ProviderInfo; model?: string }
   /** On the main agent's chat: a note from Lantern for it (a worker finished, crashed or waits on the user). */
   | { kind: "agent_wake"; text: string }
   /** On a worker: Lantern reviewed or tested a builder's work with it and closed it: its copy of the code is gone, its report stays. */
@@ -324,10 +323,8 @@ export interface NewWorker {
   /** Null: named from the task. */
   name: string | null;
   isolation: "worktree" | "shared";
-  /** Null: Claude Code's default. */
+  /** Null: the project's own model, as any chat there. */
   model: string | null;
-  /** The role it is started in, which is also what is kept of it on its card; absent: none. A read-only one has only the tools that read files: no editing and no commands. */
-  role?: AgentRole;
   /** The provider it runs on, when not its main agent's own (absent: the main agent's, as the backend defaults). `model` is that provider's. */
   provider?: string;
 }
@@ -451,9 +448,9 @@ export interface Settings {
   coordinator?: boolean;
   /** With `orchestrator`: "Review a thread's work before merging" is on (a line in its prompt). */
   review_threads?: boolean;
-  /** Reopen the chat as a worker of an open main agent (a team restored after Lantern was closed). */
+  /** Reopen the chat as a thread of an open main agent (a team restored after Lantern was closed). `read_only`: a shared thread, or one saved read-only before roles were gone. */
   /** `branch`: the one Lantern made for it (null when it shares the folder); its worktree's HEAD is the worker's to switch. */
-  worker?: { name: string; parent: string; branch: string | null; shared: boolean; read_only: boolean; role?: AgentRole };
+  worker?: { name: string; parent: string; branch: string | null; shared: boolean; read_only: boolean };
   /** The user's notes for the project (the app cuts them to its limit): every new chat starts knowing them. A worker gets its Lead's. */
   project_notes?: string;
 }

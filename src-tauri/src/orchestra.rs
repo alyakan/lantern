@@ -10,7 +10,6 @@ use crate::merge_tests::{self, Capped, Detected, Report};
 use crate::permission::bridge::OrchestraHandler;
 use crate::permission::protocol::BridgeResponse;
 use crate::provider::ProviderId;
-use crate::roles::{RoleDef, RoleTag};
 use crate::setup;
 use crate::ui_event::UiEvent;
 use serde_json::Value;
@@ -64,6 +63,9 @@ pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// start_thread's answer to `tools`, which is gone: a thread starts with every tool a chat in its folder has.
 const TOOLS_GONE: &str = "start_thread has no `tools`: a thread starts with every tool a chat in this project has (its MCP servers, web, skills and subagents), so call it again without them.";
 
+/// start_thread's answer to `role`, which is gone: a thread is named after the area it owns, not given a role.
+const ROLE_GONE: &str = "start_thread has no `role`: a thread is a chat that owns one area of the work, named after it, so call it again without one. A review or a test is not a thread: run it yourself with a short-lived subagent.";
+
 /// What a call finds when its worker was closed after the call began (a chat can close at any moment).
 const GONE: &str = "That agent is no longer part of the Team.";
 
@@ -81,10 +83,8 @@ pub struct SpawnRequest {
     pub model: Option<String>,
     /// The mode it starts in (see args::worker_mode): never more autonomous than the main agent.
     pub mode: crate::args::Mode,
-    /// It may read but not edit: it works in the main agent's folder, or its role is a read-only one.
+    /// It may read but not edit: it works in the main agent's folder.
     pub read_only: bool,
-    /// The role it was started in, if any (see roles.rs).
-    pub role: Option<RoleTag>,
 }
 
 /// What the user agreed to lose when they confirmed closing a worker (see `Orchestra::close_worker`).
@@ -234,8 +234,6 @@ struct Worker {
     merge: Merge,
     /// The merge as it was last proposed: approving merges that and nothing else.
     proposed: Option<Proposed>,
-    /// The role it was started in, if any (see roles.rs).
-    role: Option<RoleTag>,
     /// The merge card's test run (see `run_merge_tests`).
     tests: TestsState,
     /// Its worktree is being set up, or setup failed and the user hasn't said what next: its claude hasn't started.
@@ -354,8 +352,6 @@ struct Inner {
     plan: Option<(f64, Option<u64>)>,
     week: Option<(f64, Option<u64>)>,
     provider_usage: HashMap<String, crate::ui_event::ProviderUsage>,
-    /// Each main agent's project's own roles, as the window last told us (the built-in ones need no telling).
-    custom_roles: HashMap<String, Vec<RoleDef>>,
     /// Each main agent's suggested threads, oldest first, until the user starts or dismisses them.
     suggested: HashMap<String, Vec<Suggested>>,
     next_suggested: u64,
@@ -389,7 +385,7 @@ impl Orchestra {
     /// A worker from an earlier run, brought back with its chat: it reports to `parent` again (an open main agent), and
     /// its worktree is found where it was left, on `branch` (the one Lantern saved for it; None from an older save). Idle
     /// until it does something, and the main agent hears of it from then.
-    pub async fn adopt(self: &Arc<Self>, slot: &str, parent: &str, name: &str, folder: &Path, branch: Option<&str>, role: Option<RoleTag>) -> Result<(), String> {
+    pub async fn adopt(self: &Arc<Self>, slot: &str, parent: &str, name: &str, folder: &Path, branch: Option<&str>) -> Result<(), String> {
         if !self.is_main(parent) {
             return Err("The Lead this agent belonged to isn't open.".into());
         }
@@ -443,7 +439,6 @@ impl Orchestra {
                 merge: Merge::None,
                 tests: TestsState::default(),
                 proposed: None,
-                role: role.and_then(|r| r.checked().ok()),
                 pending: None,
                 adopted: false,
                 dormant: false,
@@ -490,7 +485,7 @@ impl Orchestra {
             .await
             .map_err(|e| e.to_string())??;
         }
-        self.adopt(slot, main, name, folder, None, None).await?;
+        self.adopt(slot, main, name, folder, None).await?;
         // Only a chat of the Lead's own project: its folder, or a worktree of its repository (which `adopt` verified).
         let main_folder = self.host.main_folder(main).ok();
         let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok().is_some_and(|a| std::fs::canonicalize(b).ok() == Some(a));
@@ -666,7 +661,7 @@ impl Orchestra {
             return Err("This chat is not a Team's lead.".into());
         }
         match tool {
-            "start_thread" => self.spawn(main, args, None).await,
+            "start_thread" => self.spawn(main, args).await,
             "list_threads" => Ok(self.list(main)),
             "read_thread" => self.read(main, args).await,
             "message_thread" => self.message(main, args).await,
@@ -708,53 +703,25 @@ impl Orchestra {
         }
     }
 
-    /// The role `asked` names: a built-in one, or one of the project's own that the window told us of. None when no role was asked for.
-    fn role_for(&self, main: &str, asked: &Value) -> Result<Option<RoleDef>, String> {
-        let id = match asked {
-            Value::Null => return Ok(None),
-            Value::String(s) if s.trim().is_empty() => return Ok(None),
-            Value::String(s) => s.trim().to_lowercase(),
-            _ => return Err("`role` is a role's id.".into()),
-        };
-        let custom = self.inner.lock().unwrap().custom_roles.get(main).cloned().unwrap_or_default();
-        let all: Vec<RoleDef> = crate::roles::builtin().into_iter().chain(custom).collect();
-        match all.iter().find(|r| r.id == id) {
-            Some(r) => Ok(Some(r.clone())),
-            None => Err(format!("{id:?} is not a role. Roles: {}.", all.iter().map(|r| r.id.as_str()).collect::<Vec<_>>().join(", "))),
-        }
-    }
-
-    /// Tells the orchestra the project's own roles, so a Lead may ask for one by id. Replaces the earlier list.
-    pub fn set_roles(&self, main: &str, roles: Vec<RoleDef>) -> Result<(), String> {
-        let roles = crate::roles::checked_custom(roles)?;
-        let mut inner = self.inner.lock().unwrap();
-        if !inner.mains.contains_key(main) {
-            return Err("This chat is not a Team's lead.".into());
-        }
-        inner.custom_roles.insert(main.to_string(), roles);
-        Ok(())
-    }
-
-    /// `user_role`: set when the user started the agent from the form, whose brief is already written out with their role's
-    /// template (so the role is only noted on the agent, not applied again). Otherwise a `role` in `args` is the Lead's ask.
-    async fn spawn(self: &Arc<Self>, main: &str, args: &Value, user_role: Option<RoleTag>) -> Result<String, String> {
-        self.spawn_inner(main, args, user_role).await.map(|(_, reply)| reply)
+    /// start_thread (and New thread, the user's): a thread named after the area it owns, with its brief.
+    async fn spawn(self: &Arc<Self>, main: &str, args: &Value) -> Result<String, String> {
+        self.spawn_inner(main, args).await.map(|(_, reply)| reply)
     }
 
     /// `spawn`, returning the worker's id with the reply.
-    async fn spawn_inner(self: &Arc<Self>, main: &str, args: &Value, user_role: Option<RoleTag>) -> Result<(String, String), String> {
+    async fn spawn_inner(self: &Arc<Self>, main: &str, args: &Value) -> Result<(String, String), String> {
         if !args["tools"].is_null() {
             return Err(TOOLS_GONE.into());
+        }
+        if !args["role"].is_null() {
+            return Err(ROLE_GONE.into());
         }
         let name = untrusted(Self::text_arg(args, "name")?, 60);
         let brief = Self::text_arg(args, "brief")?.to_string();
         if brief.len() > 50_000 {
             return Err("The brief is too long: put the detail in a file in the repository and point the agent at it.".into());
         }
-        let asked = if user_role.is_some() { None } else { self.role_for(main, &args["role"])? };
-        let brief = asked.as_ref().map_or(brief.clone(), |r| r.brief_for(&brief));
-        let role = user_role.or_else(|| asked.as_ref().map(RoleDef::tag));
-        let isolation = args["isolation"].as_str().or(asked.as_ref().map(|r| r.isolation.as_str())).unwrap_or("worktree");
+        let isolation = args["isolation"].as_str().unwrap_or("worktree");
         if !["worktree", "shared"].contains(&isolation) {
             return Err("`isolation` is \"worktree\" or \"shared\".".into());
         }
@@ -764,8 +731,6 @@ impl Orchestra {
             None => None,
         };
         let provider = self.worker_provider(main, &args["provider"]).await?;
-        // A role's model is a Claude alias: another provider's agent runs on that provider's own default.
-        let model = model.or_else(|| (provider == ProviderId::Claude).then(|| asked.as_ref().map(|r| r.model.clone())).flatten());
         let folder = self.host.main_folder(main)?;
         let limit = self.host.agent_limit();
         // The place is taken under the same lock that counts the others, so two calls can't both find room for the last one.
@@ -797,7 +762,6 @@ impl Orchestra {
                     merge: Merge::None,
                     tests: TestsState::default(),
                     proposed: None,
-                    role: role.clone(),
                     pending: None,
                     adopted: false,
                     dormant: false,
@@ -854,12 +818,11 @@ impl Orchestra {
                 isolation: isolation.to_string(),
                 mode: if mode == crate::args::Mode::Auto { "auto".into() } else { "ask".into() },
                 provider: Some(provider.info()),
-                role: role.clone(),
                 model: model.clone(),
             },
         );
-        let read_only = worktree.is_none() || role.as_ref().is_some_and(|r| r.read_only);
-        let req = SpawnRequest { parent: main.to_string(), slot: id.clone(), name: name.clone(), brief, folder: run_folder.clone(), provider, model, mode, read_only, role };
+        let read_only = worktree.is_none();
+        let req = SpawnRequest { parent: main.to_string(), slot: id.clone(), name: name.clone(), brief, folder: run_folder.clone(), provider, model, mode, read_only };
         // The user's setup for the project runs in a new worktree first (npm ci…), which can take minutes: it goes on by itself,
         // the agent starts when it is done, and the main agent is told if it fails.
         // One in a copy of a single commit that only reads (an older save's) has no use for installed dependencies.
@@ -1620,13 +1583,12 @@ impl Orchestra {
 
     /// The user started a worker from the canvas: started exactly as the main agent's `start_thread` would (the limit, the
     /// worktree, the checks), and the main agent is told it was the user's doing. Returns the worker's id.
-    pub async fn spawn_for_user(self: &Arc<Self>, main: &str, task: &str, name: Option<&str>, isolation: &str, model: Option<&str>, role: Option<RoleTag>) -> Result<String, String> {
-        self.spawn_for_user_on(main, task, name, isolation, model, role, None).await
+    pub async fn spawn_for_user(self: &Arc<Self>, main: &str, task: &str, name: Option<&str>, isolation: &str, model: Option<&str>) -> Result<String, String> {
+        self.spawn_for_user_on(main, task, name, isolation, model, None).await
     }
 
     /// As `spawn_for_user`, on the provider `provider` names (None: the main agent's own, as start_thread defaults).
-    #[allow(clippy::too_many_arguments)]
-    pub async fn spawn_for_user_on(self: &Arc<Self>, main: &str, task: &str, name: Option<&str>, isolation: &str, model: Option<&str>, role: Option<RoleTag>, provider: Option<&str>) -> Result<String, String> {
+    pub async fn spawn_for_user_on(self: &Arc<Self>, main: &str, task: &str, name: Option<&str>, isolation: &str, model: Option<&str>, provider: Option<&str>) -> Result<String, String> {
         if !self.is_main(main) {
             return Err("This chat is not a Team's lead.".into());
         }
@@ -1635,10 +1597,9 @@ impl Orchestra {
             return Err("Say what the agent should do.".into());
         }
         let name = name.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| clip(&task.split_whitespace().take(5).collect::<Vec<_>>().join(" "), 40), String::from);
-        let role = role.map(|r| r.checked()).transpose()?;
         let args = serde_json::json!({ "name": name, "brief": task, "isolation": isolation, "model": model, "provider": provider });
         // The limit's message tells the main agent what to do about it; the user closes a worker instead.
-        let reply = self.spawn(main, &args, role).await.map_err(|e| e.replace("or stop_thread one.", "or close one."))?;
+        let reply = self.spawn(main, &args).await.map_err(|e| e.replace("or stop_thread one.", "or close one."))?;
         let id = reply.strip_prefix("Started thread ").and_then(|r| r.split_whitespace().next()).ok_or("The thread started, but its id couldn't be read.")?.to_string();
         let (name, place) = {
             let inner = self.inner.lock().unwrap();
@@ -1705,7 +1666,7 @@ impl Orchestra {
         }
         let s = self.take_suggested(main, id)?;
         let args = serde_json::json!({ "name": s.name, "brief": s.brief, "isolation": "worktree" });
-        let started = self.spawn(main, &args, None).await;
+        let started = self.spawn(main, &args).await;
         let reply = match started {
             Ok(reply) => reply,
             Err(e) => {

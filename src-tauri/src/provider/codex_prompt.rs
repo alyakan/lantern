@@ -82,7 +82,7 @@ mod tests {
         let steps = instructions(Mode::Steps, false, &Role::Normal);
         assert!(steps.contains("its Workflow is Cards.") && steps.contains("# Plan deck"));
         let worker = instructions(Mode::Ask, false, &Role::Worker { name: "scout".into(), read_only: false });
-        assert!(worker.contains("named \"scout\"") && worker.contains("git worktree"));
+        assert!(worker.contains("responsible for \"scout\"") && worker.contains("git worktree") && worker.contains("can't start threads"));
         assert!(!instructions(Mode::Ask, false, &Role::Normal).contains("worker agent"));
         let reader = instructions(Mode::Ask, false, &Role::Worker { name: "r".into(), read_only: true });
         assert!(reader.contains("You are read-only") && !reader.contains("Grep and Glob"));

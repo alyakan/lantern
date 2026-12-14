@@ -10,10 +10,8 @@ import LanternSync
 public struct ThreadEntry: Equatable, Identifiable, Sendable {
     public var id: String { slot }
     public let slot: String
-    /// Its name, without its role at the front.
+    /// Its name: the area it owns. (An older Mac also sends a role; a thread has none, so it isn't shown.)
     public let title: String
-    /// The role it was started in ("Reviewer"), when it has one.
-    public let role: String?
     public let status: ChatStatus
     /// What it is doing, in a word or two: "Needs you", "Working", "Done", "Asleep", "Stopped".
     public let label: String
@@ -47,7 +45,6 @@ public struct ChatThreads: Equatable, Sendable {
 }
 
 private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int]) -> ThreadEntry {
-    let role = clean(c.role)
     let label = switch c.status {
     case .needsYou: "Needs you"
     case .working: "Working"
@@ -56,7 +53,7 @@ private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int])
     default: "Done"
     }
     let spent = c.status == .working ? ago(workingSince[c.slot] ?? c.activeAt, now: now) : "now"
-    return ThreadEntry(slot: c.slot, title: clean(withoutRole(c.title ?? "", role)) ?? role ?? "A thread", role: role, status: c.status, label: label,
+    return ThreadEntry(slot: c.slot, title: clean(c.title) ?? "A thread", status: c.status, label: label,
                        line: clean(c.preview), when: spent == "now" ? nil : spent, resolved: c.resolved == true, readyToMerge: c.readyToMerge == true)
 }
 
@@ -193,7 +190,6 @@ public func threadQuestionOf(_ chats: [RemoteChat], waiting: [Waiting], lead: St
     guard let owner = chats.first(where: { $0.slot == lead }), owner.lead == nil else { return nil }
     let mine = Dictionary(chats.filter { $0.lead == lead && $0.slot != lead }.map { ($0.slot, $0) }, uniquingKeysWith: { a, _ in a })
     guard let w = waiting.filter({ $0.toolName == "AskUserQuestion" && mine[$0.slot] != nil }).min(by: { $0.at < $1.at }), let thread = mine[w.slot] else { return nil }
-    let role = clean(thread.role)
-    let title = clean(withoutRole(thread.title ?? "", role)) ?? role ?? "A thread"
+    let title = clean(thread.title) ?? "A thread"
     return ThreadQuestion(slot: w.slot, title: title, prompt: PromptItem(id: w.requestId, toolName: w.toolName, input: w.input, state: .open, by: nil))
 }

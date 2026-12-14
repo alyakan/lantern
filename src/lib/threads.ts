@@ -14,8 +14,6 @@ export type ThreadGroupKey = "waiting" | "ready" | "working" | "idle" | "resolve
 export interface ThreadRow {
   slot: string;
   name: string;
-  /** The role it was started in ("Reviewer"), when it has one. */
-  role: string | null;
   status: NodeStatus;
   /** What it is doing, in a word or two: "Working", "Needs you", "Ready to merge", "Done", "Asleep"… */
   label: string;
@@ -76,7 +74,7 @@ export function threadsOf(chats: Chats, lead: string): ThreadsView | null {
     // A merge to approve is the user's to answer before anything else the thread says.
     const label = ready && status !== "waiting" ? "Ready to merge" : statusLabel(status, "worker", ready, s.agentAsleep);
     const resolved = !!meta.resolved;
-    rows.get(groupOf(status, ready, resolved))!.push({ slot, name: meta.name, role: meta.role?.label ?? null, status, label, line: summaryLine(s), branch: meta.branch, resolved });
+    rows.get(groupOf(status, ready, resolved))!.push({ slot, name: meta.name, status, label, line: summaryLine(s), branch: meta.branch, resolved });
   }
   const groups = [...rows].filter(([, list]) => list.length > 0).map(([key, list]) => ({ key, title: TITLES[key], rows: list }));
   if (!groups.length) return null;

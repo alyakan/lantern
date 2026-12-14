@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { chatsReducer, initialChats } from "../sessions";
 import { initialState, type State } from "../store";
 import type { UiEvent } from "../types";
-import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, isAgentFolder, loadSaved, markRestoreAfterUpdate, restoreAfterUpdatePending, restorable, save, screenFirst, sessionModesToSave, toCurrentFolders, withOffered, withoutGone, type SavedChat } from "./restore";
+import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, isAgentFolder, loadSaved, markRestoreAfterUpdate, restoreAfterUpdatePending, restorable, save, savedReadOnly, screenFirst, sessionModesToSave, toCurrentFolders, withOffered, withoutGone, type SavedChat } from "./restore";
 
 const chat = (over: Partial<State>): State => ({ ...initialState, status: "idle", ...over });
 const talked = (sessionId: string, folder = "/p"): State => chat({ folder, sessionId, items: [{ type: "user", id: "u1", text: `Fix ${sessionId}` }] });
@@ -36,11 +36,16 @@ describe("chatsToSave, for a team", () => {
     expect(saved.map((c) => [c.sessionId, c.orchestra])).toEqual([["lead", { role: "main" }], ["w1", { role: "worker", name: "Login form", parentSession: "lead", branch: "lantern/login", base: "main", isolation: "worktree" }]]);
   });
 
-  it("saves an agent's role, so it comes back with the access it had", () => {
-    const role = { id: "reviewer", label: "Reviewer", read_only: true };
-    const saved = chatsToSave(team(), "s1", {}, {}, { s2: { ...agent, role } });
-    expect(saved[1].orchestra).toMatchObject({ role: "worker", agentRole: role });
-    expect("agentRole" in (chatsToSave(team(), "s1", {}, {}, { s2: agent })[1].orchestra ?? {})).toBe(false);
+  it("saves no role, only that a thread reads only, and a thread saved in a read-only role still comes back read-only", () => {
+    const saved = chatsToSave(team(), "s1", {}, {}, { s2: { ...agent, readOnly: true } });
+    expect(saved[1].orchestra).toMatchObject({ role: "worker", readOnly: true });
+    expect("agentRole" in (saved[1].orchestra ?? {})).toBe(false);
+    expect("readOnly" in (chatsToSave(team(), "s1", {}, {}, { s2: agent })[1].orchestra ?? {})).toBe(false);
+    // Saves from before roles were gone still load: only the role's access is read.
+    expect(savedReadOnly({ agentRole: { id: "reviewer", label: "Reviewer", read_only: true } as never })).toBe(true);
+    expect(savedReadOnly({ agentRole: { id: "builder", label: "Builder", read_only: false } as never })).toBe(false);
+    expect(savedReadOnly({ readOnly: true })).toBe(true);
+    expect(savedReadOnly({})).toBe(false);
   });
 
   it("saves the model a thread was started on only when one was asked for: otherwise it comes back on the project's preset", () => {

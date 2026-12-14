@@ -1161,9 +1161,9 @@ async fn a_worker_from_an_earlier_run_is_adopted_with_its_worktree_and_can_be_me
     o.forget("w1");
     assert_eq!(call(&o, "list_threads", json!({})).await.unwrap(), "No agents yet.");
     // Its main agent is not open yet.
-    assert!(o.adopt("w1", "s9", "Login", &wt.folder, None, None).await.unwrap_err().contains("isn't open"));
-    o.adopt("w1", "s1", "Login", &wt.folder, None, None).await.unwrap();
-    o.adopt("w1", "s1", "Login", &wt.folder, None, None).await.unwrap(); // idempotent
+    assert!(o.adopt("w1", "s9", "Login", &wt.folder, None).await.unwrap_err().contains("isn't open"));
+    o.adopt("w1", "s1", "Login", &wt.folder, None).await.unwrap();
+    o.adopt("w1", "s1", "Login", &wt.folder, None).await.unwrap(); // idempotent
     let list = call(&o, "list_threads", json!({})).await.unwrap();
     assert_eq!(list.lines().count(), 1, "{list}");
     assert!(list.contains("w1 \"Login\" — idle") && list.contains("branch lantern/login"), "{list}");
@@ -1313,7 +1313,7 @@ async fn a_worker_that_shared_a_main_folder_which_is_a_linked_worktree_gets_no_w
     let main_wt = wts.path().join("main-checkout");
     git(repo.path(), &["worktree", "add", "-q", "-b", "user-branch", main_wt.to_str().unwrap()]);
     *host.folder.lock().unwrap() = main_wt.clone();
-    o.adopt("w4", "s1", "Research", &main_wt, None, None).await.unwrap();
+    o.adopt("w4", "s1", "Research", &main_wt, None).await.unwrap();
     let err = call(&o, "propose_merge", json!({"id": "w4", "summary": "x"})).await.unwrap_err();
     assert!(err.contains("shares your folder"), "{err}");
     assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("shared folder"));
@@ -1342,7 +1342,7 @@ fn read_agent_output_keeps_code_but_cannot_hold_a_forged_note() {
 #[tokio::test]
 async fn a_restored_worker_that_shared_the_main_folder_has_no_branch_to_merge() {
     let (_h, o, repo, _wt) = setup();
-    o.adopt("w4", "s1", "Research", repo.path(), None, None).await.unwrap();
+    o.adopt("w4", "s1", "Research", repo.path(), None).await.unwrap();
     assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("shared folder"));
     assert!(call(&o, "propose_merge", json!({"id": "w4", "summary": "x"})).await.unwrap_err().contains("shares your folder"));
 }
@@ -1632,7 +1632,7 @@ async fn closing_a_worker_withdraws_its_merge_proposal_frees_its_place_and_tells
 #[tokio::test]
 async fn a_worker_the_user_starts_is_started_like_any_other_and_the_main_agent_is_told_it_was_theirs() {
     let (host, o, _r, _w) = setup();
-    let id = o.spawn_for_user("s1", "  Add dark mode to the settings page, please\nwith a toggle ", None, "worktree", Some("opus"), None).await.unwrap();
+    let id = o.spawn_for_user("s1", "  Add dark mode to the settings page, please\nwith a toggle ", None, "worktree", Some("opus")).await.unwrap();
     assert_eq!(id, "w1");
     let events = host.events_for("s1");
     let UiEvent::AgentSpawned { worker, name, brief, branch, isolation, .. } = &events[0] else { panic!("{events:?}") };
@@ -1652,11 +1652,11 @@ async fn a_worker_the_user_starts_is_started_like_any_other_and_the_main_agent_i
 async fn a_worker_the_user_starts_can_be_put_on_another_provider_with_a_model_of_its_own() {
     let (host, o, _r, _w) = setup();
     *host.installed.lock().unwrap() = vec![ProviderId::Fake];
-    o.spawn_for_user_on("s1", "Read the code", None, "shared", Some("fake-large"), None, Some("fake")).await.unwrap();
+    o.spawn_for_user_on("s1", "Read the code", None, "shared", Some("fake-large"), Some("fake")).await.unwrap();
     let spawned = host.spawned.lock().unwrap().clone();
     assert_eq!((spawned[0].provider, spawned[0].model.as_deref()), (ProviderId::Fake, Some("fake-large")));
     // One that isn't there is said so in the form, like for the main agent.
-    let err = o.spawn_for_user_on("s1", "x", None, "shared", None, None, Some("codex")).await.unwrap_err();
+    let err = o.spawn_for_user_on("s1", "x", None, "shared", None, Some("codex")).await.unwrap_err();
     assert!(err.contains("is not an available provider"), "{err}");
 }
 
@@ -1664,7 +1664,7 @@ async fn a_worker_the_user_starts_can_be_put_on_another_provider_with_a_model_of
 async fn a_worker_the_user_starts_runs_on_the_main_agents_own_provider_and_mode_cap() {
     let (host, o, _r, _w) = setup();
     *host.main_provider.lock().unwrap() = ProviderId::Fake;
-    o.spawn_for_user("s1", "Read the code", None, "shared", None, None).await.unwrap();
+    o.spawn_for_user("s1", "Read the code", None, "shared", None).await.unwrap();
     let spawned = host.spawned.lock().unwrap().clone();
     // The fake provider has no Auto mode, so as for start_thread the worker starts on Ask.
     assert_eq!((spawned[0].provider, spawned[0].mode), (ProviderId::Fake, crate::args::Mode::Ask));
@@ -1673,7 +1673,7 @@ async fn a_worker_the_user_starts_runs_on_the_main_agents_own_provider_and_mode_
 #[tokio::test]
 async fn a_name_given_by_the_user_is_used_and_a_shared_worker_says_so() {
     let (host, o, repo, _w) = setup();
-    o.spawn_for_user("s1", "Read the code", Some(" Research "), "shared", None, None).await.unwrap();
+    o.spawn_for_user("s1", "Read the code", Some(" Research "), "shared", None).await.unwrap();
     assert_eq!(host.spawned.lock().unwrap()[0].folder, repo.path());
     // No model asked for: it runs on what a chat in the project runs on (its Lead's preset), not a model of its own.
     assert_eq!(host.spawned.lock().unwrap()[0].model, None);
@@ -1683,22 +1683,22 @@ async fn a_name_given_by_the_user_is_used_and_a_shared_worker_says_so() {
 #[tokio::test]
 async fn a_worker_the_user_starts_meets_the_same_limits_and_checks_and_says_what_to_do_about_them() {
     let (host, o, _r, _w) = setup();
-    assert!(o.spawn_for_user("s1", "   ", None, "worktree", None, None).await.unwrap_err().contains("what the agent should do"));
-    assert!(o.spawn_for_user("s1", "x", None, "moon", None, None).await.unwrap_err().contains("isolation"));
-    assert!(o.spawn_for_user("s1", "x", None, "worktree", Some("--bare"), None).await.unwrap_err().contains("not a model name"));
-    assert!(o.spawn_for_user("s9", "x", None, "worktree", None, None).await.unwrap_err().contains("not a Team's lead"));
+    assert!(o.spawn_for_user("s1", "   ", None, "worktree", None).await.unwrap_err().contains("what the agent should do"));
+    assert!(o.spawn_for_user("s1", "x", None, "moon", None).await.unwrap_err().contains("isolation"));
+    assert!(o.spawn_for_user("s1", "x", None, "worktree", Some("--bare")).await.unwrap_err().contains("not a model name"));
+    assert!(o.spawn_for_user("s9", "x", None, "worktree", None).await.unwrap_err().contains("not a Team's lead"));
     for i in 0..MAX_WORKERS {
         spawn(&o, &format!("w{i}")).await;
     }
     let wakes = host.wakes().len();
-    let err = o.spawn_for_user("s1", "one too many", None, "worktree", None, None).await.unwrap_err();
+    let err = o.spawn_for_user("s1", "one too many", None, "worktree", None).await.unwrap_err();
     assert!(err.contains("the most is 6") && err.contains("or close one") && !err.contains("stop_thread"), "{err}");
     assert_eq!(host.wakes().len(), wakes, "the main agent was told of a worker that never started");
     // Where a worktree can't be made, the user is told so, as the main agent is.
     o.close_worker("w1", None).await.unwrap();
     let plain = tempfile::tempdir().unwrap();
     *host.folder.lock().unwrap() = plain.path().to_path_buf();
-    assert!(o.spawn_for_user("s1", "y", None, "worktree", None, None).await.unwrap_err().contains("isolation \"shared\""));
+    assert!(o.spawn_for_user("s1", "y", None, "worktree", None).await.unwrap_err().contains("isolation \"shared\""));
 }
 
 fn proposals(host: &FakeHost) -> Vec<(u32, Vec<String>)> {
@@ -1781,11 +1781,11 @@ async fn a_restored_worker_whose_worktree_is_on_the_users_branch_never_deletes_i
     git(&wt.folder, &["checkout", "-q", "-b", "users-work"]);
     o.forget("w1");
     // Saved with its branch: that is the one it has, whatever its worktree has checked out.
-    o.adopt("w1", "s1", "Login", &wt.folder, Some("lantern/login"), None).await.unwrap();
+    o.adopt("w1", "s1", "Login", &wt.folder, Some("lantern/login")).await.unwrap();
     assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("branch lantern/login"));
     o.forget("w1");
     // An older save, without it: read from the worktree, and kept when the worker is closed.
-    o.adopt("w1", "s1", "Login", &wt.folder, None, None).await.unwrap();
+    o.adopt("w1", "s1", "Login", &wt.folder, None).await.unwrap();
     o.close_worker("w1", None).await.unwrap();
     assert!(!wt.root.exists());
     assert_eq!(branches_like(repo.path(), "users-work"), "users-work");
@@ -1820,7 +1820,7 @@ async fn the_users_limit_on_agents_running_across_lantern_holds_for_every_team()
     o.observe("w1", &done("Done."));
     assert!(call(&o, "start_thread", json!({"name": "c", "brief": "y"})).await.is_ok());
     // The user starting one is told to close one instead.
-    let err = o.spawn_for_user("s1", "x", None, "shared", None, None).await.unwrap_err();
+    let err = o.spawn_for_user("s1", "x", None, "shared", None).await.unwrap_err();
     assert!(err.contains("your limit in Settings") && err.contains("or close one"), "{err}");
 }
 
@@ -1854,90 +1854,30 @@ async fn provider_limits_do_not_block_other_providers() {
     assert!(call(&o, "start_thread", json!({"name": "reset", "brief": "y", "provider": "fake", "isolation": "shared"})).await.is_ok());
 }
 
-fn spawned_role(host: &FakeHost, i: usize) -> Option<RoleTag> {
-    host.spawned.lock().unwrap()[i].role.clone()
+#[tokio::test]
+async fn start_thread_refuses_a_role_since_a_thread_owns_an_area_and_reviews_are_subagents() {
+    let (host, o, _r, _w) = setup();
+    for role in [json!("reviewer"), json!("builder"), json!("wizard"), json!(7)] {
+        let err = call(&o, "start_thread", json!({"name": "x", "brief": "y", "role": role})).await.unwrap_err();
+        assert!(err.contains("no `role`") && err.contains("subagent"), "{err}");
+    }
+    assert!(host.spawned.lock().unwrap().is_empty());
+    // Without one it starts, and its card shows only its name: no role is sent.
+    call(&o, "start_thread", json!({"name": "Login form", "brief": "the login form"})).await.unwrap();
+    let req = host.spawned.lock().unwrap()[0].clone();
+    assert_eq!((req.name.as_str(), req.read_only), ("Login form", false));
+    assert!(host.events_for("s1").into_iter().any(|e| matches!(e, UiEvent::AgentSpawned { name, .. } if name == "Login form")));
 }
 
 #[tokio::test]
-async fn a_role_gives_the_agent_its_brief_model_place_and_access() {
+async fn a_thread_the_user_starts_keeps_its_brief_as_written() {
     let (host, o, _r, _w) = setup();
-    let reply = call(&o, "start_thread", json!({"name": "Check login", "brief": "branch lantern/login", "role": "Reviewer"})).await.unwrap();
-    assert!(!reply.contains("worktree"), "a reviewer reads the folder as it is: {reply}");
-    call(&o, "start_thread", json!({"name": "Build login", "brief": "the login form", "role": "builder"})).await.unwrap();
+    o.spawn_for_user("s1", "the login form", Some("Login form"), "worktree", Some("opus")).await.unwrap();
+    o.spawn_for_user("s1", "read the docs", Some("Docs"), "shared", None).await.unwrap();
     let spawned = host.spawned.lock().unwrap().clone();
-    assert!(spawned[0].brief.starts_with("You are a Reviewer. Review this: branch lantern/login\n") && spawned[0].brief.contains("Severity:"), "{}", spawned[0].brief);
-    assert_eq!((spawned[0].read_only, spawned[0].model.as_deref()), (true, Some("sonnet")));
-    assert!(spawned[1].brief.starts_with("You are a Builder. Build this: the login form"));
-    assert!(!spawned[1].read_only);
-    assert_eq!(spawned_role(&host, 0).map(|r| (r.id, r.label, r.read_only)), Some(("reviewer".into(), "Reviewer".into(), true)));
-    assert_eq!(spawned_role(&host, 1).map(|r| r.read_only), Some(false));
-    // The card is told which role it is.
-    let tags: Vec<_> = host.events_for("s1").into_iter().filter_map(|e| if let UiEvent::AgentSpawned { role, isolation, .. } = e { Some((role.map(|r| r.id), isolation)) } else { None }).collect();
-    assert_eq!(tags, [(Some("reviewer".to_string()), "shared".to_string()), (Some("builder".to_string()), "worktree".to_string())]);
-}
-
-#[tokio::test]
-async fn a_read_only_role_cannot_be_given_edit_tools_by_asking_for_a_worktree_or_a_model() {
-    let (host, o, _r, _w) = setup();
-    call(&o, "start_thread", json!({"name": "Audit", "brief": "the auth code", "role": "security", "isolation": "worktree", "model": "opus"})).await.unwrap();
-    let req = host.spawned.lock().unwrap()[0].clone();
-    assert!(req.read_only, "a security auditor stays read-only in a worktree of its own");
-    assert_eq!(req.model.as_deref(), Some("opus"));
-    assert!(host.events_for("s1").into_iter().any(|e| matches!(e, UiEvent::AgentSpawned { isolation, .. } if isolation == "worktree")));
-}
-
-#[tokio::test]
-async fn an_unknown_role_is_refused_and_the_roles_there_are_listed() {
-    let (host, o, _r, _w) = setup();
-    let err = call(&o, "start_thread", json!({"name": "x", "brief": "y", "role": "wizard"})).await.unwrap_err();
-    assert_eq!(err, "\"wizard\" is not a role. Roles: builder, reviewer, qa, docs, security.");
-    assert!(call(&o, "start_thread", json!({"name": "x", "brief": "y", "role": 7})).await.unwrap_err().contains("`role`"));
-    // An empty one is no role at all.
-    assert!(call(&o, "start_thread", json!({"name": "x", "brief": "y", "role": " "})).await.is_ok());
-    assert_eq!(host.spawned.lock().unwrap().len(), 1);
-    assert_eq!(spawned_role(&host, 0), None);
-}
-
-fn api_reviewer() -> RoleDef {
-    RoleDef { id: "api-reviewer".into(), label: "API reviewer".into(), description: String::new(), brief: "Check the API: {task}".into(), model: "haiku".into(), isolation: "shared".into(), read_only: true }
-}
-
-#[tokio::test]
-async fn the_projects_own_roles_can_be_asked_for_once_the_team_has_been_told_of_them() {
-    let (host, o, _r, _w) = setup();
-    let ask = json!({"name": "x", "brief": "the routes", "role": "api-reviewer"});
-    assert!(call(&o, "start_thread", ask.clone()).await.unwrap_err().contains("is not a role"));
-    o.set_roles("s1", vec![api_reviewer()]).unwrap();
-    call(&o, "start_thread", ask.clone()).await.unwrap();
-    let req = host.spawned.lock().unwrap()[0].clone();
-    assert_eq!((req.brief.as_str(), req.model.as_deref(), req.read_only), ("Check the API: the routes", Some("haiku"), true));
-    // Another team doesn't have them; telling a team again replaces its list.
-    o.register_main("s2");
-    assert!(o.call("s2", "start_thread", &ask).await.unwrap_err().contains("is not a role"));
-    o.set_roles("s1", vec![]).unwrap();
-    assert!(call(&o, "start_thread", ask).await.unwrap_err().contains("is not a role"));
-}
-
-#[tokio::test]
-async fn roles_are_checked_before_a_team_keeps_them() {
-    let (_h, o, _r, _w) = setup();
-    assert!(o.set_roles("s1", vec![RoleDef { id: "reviewer".into(), ..api_reviewer() }]).is_err(), "a built-in id is taken");
-    assert!(o.set_roles("s1", vec![RoleDef { model: "--bare".into(), ..api_reviewer() }]).is_err());
-    assert!(o.set_roles("s9", vec![api_reviewer()]).unwrap_err().contains("not a Team's lead"));
-}
-
-#[tokio::test]
-async fn an_agent_the_user_starts_with_a_role_keeps_the_role_and_its_access_and_its_brief_as_written() {
-    let (host, o, _r, _w) = setup();
-    let tag = RoleTag { id: "reviewer".into(), label: " Reviewer ".into(), read_only: true };
-    o.spawn_for_user("s1", "You are a Reviewer. Review this: the login form", Some("Reviewer: login form"), "worktree", Some("opus"), Some(tag)).await.unwrap();
-    let req = host.spawned.lock().unwrap()[0].clone();
-    assert_eq!(req.brief, "You are a Reviewer. Review this: the login form", "the form wrote the brief: it isn't wrapped in the role again");
-    assert_eq!((req.name.as_str(), req.read_only, req.model.as_deref()), ("Reviewer: login form", true, Some("opus")));
-    assert_eq!(spawned_role(&host, 0).map(|r| r.label), Some("Reviewer".into()));
-    let bad = RoleTag { id: "Not Valid".into(), label: "x".into(), read_only: false };
-    assert!(o.spawn_for_user("s1", "y", None, "worktree", None, Some(bad)).await.unwrap_err().contains("isn't usable"));
-    assert_eq!(host.spawned.lock().unwrap().len(), 1);
+    assert_eq!(spawned[0].brief, "the login form");
+    assert_eq!((spawned[0].name.as_str(), spawned[0].read_only, spawned[0].model.as_deref()), ("Login form", false, Some("opus")));
+    assert_eq!((spawned[1].read_only, spawned[1].model.as_deref()), (true, None), "a shared thread reads the folder as it is");
 }
 
 /// Waits (up to ten seconds) until `cond` holds.

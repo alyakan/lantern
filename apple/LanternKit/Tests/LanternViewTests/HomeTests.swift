@@ -148,10 +148,10 @@ struct RowTests {
         #expect(rows([chat(activeAt: now - 5 * 60000)], now: now)[0].elapsed == nil)
     }
 
-    @Test func putsTheProjectsLetterOnATileAndAnAgentsRoles() {
+    @Test func putsTheProjectsLetterOnATileAndNeverARoles() {
         #expect(rows([chat(title: "Phone reconnect", project: "lantern")], now: now)[0].initial == "L")
         #expect(rows([chat(title: "Phone reconnect", project: nil)], now: now)[0].initial == "P")
-        #expect(rows([chat(title: "x", project: "lantern", role: "Reviewer")], now: now)[0].initial == "R")
+        #expect(rows([chat(title: "x", project: "lantern", role: "Reviewer")], now: now)[0].initial == "L")
     }
 
     @Test func areShortAtTheRightOfAWorkingChat() {
@@ -169,13 +169,13 @@ struct RowTests {
 
     @Test func foldsATeamsAgentsUnderItsLead() {
         let r = rows([
-            chat("lead", title: "Ship it", workflow: .team), chat("rev", title: "reviewer-docs", status: .needsYou, role: "Reviewer", lead: "lead"),
+            chat("lead", title: "Ship it", workflow: .team), chat("rev", title: "Docs", status: .needsYou, role: "Reviewer", lead: "lead"),
             chat("qa", title: "qa", status: .working, role: "QA", lead: "lead"), chat("lone", title: "Lone agent", lead: "gone"),
         ], now: now)
         #expect(r.map(\.slot) == ["lead", "lone"])
         #expect(r[0].team?.agents.map(\.slot) == ["rev", "qa"])
         #expect(r[0].note == "Needs you" && r[0].rank == 0)
-        #expect(r[0].team?.agents.first?.title == "docs")
+        #expect(r[0].team?.agents.first?.title == "Docs")
         #expect(teamSummary(r[0].team!) == "2 threads · 1 needs you · 1 working")
     }
 

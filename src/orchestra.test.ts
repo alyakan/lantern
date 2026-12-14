@@ -27,11 +27,10 @@ describe("a worker the main agent starts", () => {
     expect(c.active).toBe("s1");
   });
 
-  it("keeps the role it was started in, and has none when it was started without one", () => {
-    const role = { id: "reviewer", label: "Reviewer", read_only: true };
-    const c = chatsReducer(initialChats(main), on("s1", { ...spawned, role }));
-    expect(c.agents.w1.role).toEqual(role);
-    expect("role" in withWorker().agents.w1).toBe(false);
+  it("keeps no role, even when an older event names one: a thread is known by its name", () => {
+    const c = chatsReducer(initialChats(main), on("s1", { ...spawned, role: { id: "reviewer", label: "Reviewer", read_only: true } } as UiEvent));
+    expect("role" in c.agents.w1).toBe(false);
+    expect(c.agents.w1.name).toBe("Login form");
   });
 
   it("keeps the model it was started on when one was asked for, and none otherwise (it runs on the project's preset)", () => {

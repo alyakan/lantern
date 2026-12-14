@@ -347,8 +347,7 @@ describe("restoring a chat with threads at launch", () => {
   it("brings the chat back with the review setting it had, started with it in its prompt, and saves it again", async () => {
     // An older save, with the checks and tidying the setting used to have.
     const review = { on: true, tidy: false, checks: ["reviewer", "qa"] };
-    const role = { id: "builder", label: "Builder", read_only: false };
-    const saved = team.map((c) => (c.orchestra?.role === "main" ? { ...c, orchestra: { role: "main", review } } : { ...c, orchestra: { ...c.orchestra, agentRole: role } }));
+    const saved = team.map((c) => (c.orchestra?.role === "main" ? { ...c, orchestra: { role: "main", review } } : c));
     localStorage.setItem("session.openChats", JSON.stringify(saved));
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
@@ -364,6 +363,20 @@ describe("restoring a chat with threads at launch", () => {
     const thread = calls.find(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11")?.[1] as { settings: { review_threads?: boolean } };
     expect(thread.settings.review_threads).toBeUndefined();
     await waitFor(() => expect(JSON.parse(localStorage.getItem("session.openChats") ?? "[]").find((c: SavedChat) => c.sessionId === "bbbb22").orchestra).toEqual({ role: "main", review: { on: true } }));
+  });
+
+  it.each([{ id: "builder", label: "Builder", read_only: false }, { id: "reviewer", label: "Reviewer", read_only: true }])("brings back a thread saved in a role from before roles were gone ($label): no role is sent, and a read-only one still reads only", async (agentRole) => {
+    {
+      const saved = team.map((c) => (c.orchestra?.role === "worker" ? { ...c, orchestra: { ...c.orchestra, agentRole } } : c));
+      localStorage.setItem("session.openChats", JSON.stringify(saved));
+      const calls = await launch();
+      fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
+      await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+      const open = calls.find(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11")?.[1] as { settings: { worker: Record<string, unknown> } };
+      expect(open.settings.worker).not.toHaveProperty("role");
+      expect(open.settings.worker.read_only).toBe(agentRole.read_only);
+      await waitFor(() => expect(JSON.parse(localStorage.getItem("session.openChats") ?? "[]").find((c: SavedChat) => c.sessionId === "aaaa11")?.orchestra).not.toHaveProperty("agentRole"));
+    }
   });
 
   it("tells a running chat when the user switches the review setting", async () => {

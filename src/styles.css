@@ -692,7 +692,6 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .threads-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .threads-row-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: calc(12.5px * var(--font-scale)); }
 .threads-row-name { min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.threads-row-role { flex: none; color: var(--muted-text); }
 .threads-row-label { flex: none; margin-left: auto; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); }
 .threads-group.waiting .threads-row-label { color: var(--attn); }
 .threads-row-line { color: var(--muted-text); font-size: calc(12px * var(--font-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

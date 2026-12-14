@@ -362,10 +362,9 @@
                            title: title, workflow: .chat)
             }
             // `-at threads` / `-at thread`: chat "b" started three threads.
-            func thread(_ slot: String, _ title: String, _ status: ChatStatus, ago: Int, role: String? = nil, preview: String? = nil) -> RemoteChat {
+            func thread(_ slot: String, _ title: String, _ status: ChatStatus, ago: Int, preview: String? = nil) -> RemoteChat {
                 var c = chat(slot, title, "lantern", status, ago: ago, color: "#e0a100", preview: preview)
                 c.lead = "b"
-                c.role = role
                 return c
             }
             // `-at coordinator`: chat "b" is the project's coordinator, with three threads (one working, one ready to merge, one
@@ -378,7 +377,7 @@
             ] : Fixture.at?.hasPrefix("thread") == true ? [
                 thread("t1", "Sync layer", .needsYou, ago: min, preview: "Push the branch for review?"),
                 thread("t2", "Chat rows", .working, ago: 6 * min, preview: "Writing ChatRow.swift"),
-                thread("t3", "reviewer-home", .idle, ago: 20 * min, role: "Reviewer", preview: "Two findings, both small."),
+                thread("t3", "Home screen", .idle, ago: 20 * min, preview: "Built the home screen; it needs a review."),
             ] : []
             var coordinator = chat("b", coordinating ? "Coordinator" : "Native app: chats list", "lantern", coordinating ? .idle : .working, ago: 14 * min, color: "#e0a100", preview: coordinating ? "Drafts offline is going; the docs audit is ready." : "Writing HomeView.swift")
             if coordinating {

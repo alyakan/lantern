@@ -144,7 +144,6 @@ function Rows({ group, onOpen, onResolve }: { group: ThreadGroup; onOpen: (slot:
             <span className="threads-row-text">
               <span className="threads-row-head">
                 <span className="threads-row-name">{r.name}</span>
-                {r.role && <span className="threads-row-role">{r.role}</span>}
                 <span className="threads-row-label">{r.resolved ? "Resolved" : r.label}</span>
               </span>
               {r.line && <span className="threads-row-line">{r.line}</span>}

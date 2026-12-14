@@ -233,13 +233,11 @@ describe("the open sidebar's projects", () => {
     expect(screen.queryByRole("list", { name: "Threads in audit sweep" })).toBeNull();
   });
 
-  it("names a thread's role in its row, and to VoiceOver", () => {
-    const team = { kind: "team" as const, ...chat("lead", "audit sweep", { state: "running" }), agents: [chat("a1", "Reviewer: login form", { state: "running", role: "Reviewer" }), chat("a2", "ui pass")] };
+  it("names a thread by its name in its row and to VoiceOver, with no role", () => {
+    const team = { kind: "team" as const, ...chat("lead", "audit sweep", { state: "running" }), agents: [chat("a1", "Login form", { state: "running" }), chat("a2", "ui pass")] };
     setup({ open: { [LANTERN]: { ...lanternOpen, items: [team] } } });
     showAgents();
-    const row = screen.getByRole("button", { name: "Reviewer: login form, Claude, Reviewer, lantern, Working" });
-    expect(row).toHaveTextContent("Reviewer · Working");
-    // A thread with no role reads as before.
+    expect(screen.getByRole("button", { name: "Login form, Claude, lantern, Working" }).querySelector(".sb-status")?.textContent).toBe("Working");
     expect(screen.getByRole("button", { name: "ui pass, Claude, lantern, Done" }).querySelector(".sb-status")?.textContent).toBe("Done");
   });
 
