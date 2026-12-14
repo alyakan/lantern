@@ -15,12 +15,26 @@ struct ProjectInboxView: View {
         @State private var closing: Closing?
     #endif
     @State private var deciding: DecideRequest?
+    /// "Start a coordinator" asks first: the project's open chats move under it.
+    @State private var confirmingCoordinator = false
+    @State private var startingCoordinator = false
+    @State private var coordinatorProblem: String?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             list(now: Int(context.date.timeIntervalSince1970 * 1000))
         }
         .decideSheet($deciding)
+        .confirmationDialog("Start a coordinator for \(project)?", isPresented: $confirmingCoordinator, titleVisibility: .visible) {
+            Button("Start a coordinator") { startCoordinator() }
+        } message: {
+            Text("One chat hands each piece of work to a thread and answers quick questions itself. This project's open chats move under it as threads.")
+        }
+        .alert("Couldn't start a coordinator", isPresented: Binding(get: { coordinatorProblem != nil }, set: { if !$0 { coordinatorProblem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(coordinatorProblem ?? "")
+        }
         .sheet(item: $closing) { c in
             CloseChatSheet(closing: c) { if open == c.slot { open = nil } }.themed().environment(model)
         }
@@ -28,7 +42,9 @@ struct ProjectInboxView: View {
 
     private func list(now: Int) -> some View {
         let s = model.sync.state
-        let mine = rows(s.chats.filter { ($0.project ?? "") == project }, now: now, seen: model.seen.marks, workingSince: s.workingSince, pins: model.pins.slots)
+        // The project's coordinator stands first, above what is pinned.
+        let mine = coordinatorFirst(rows(s.chats.filter { ($0.project ?? "") == project }, now: now, seen: model.seen.marks, workingSince: s.workingSince, pins: model.pins.slots))
+        let offerCoordinator = mayStartCoordinator && !project.isEmpty && !mine.isEmpty && !hasCoordinator(s.chats, project: project)
         let starts = s.starts.filter { $0.projectName == project }
         let hero = heroOf(cards(s.waiting, chats: s.chats), in: project)
         return List(selection: $open) {
@@ -45,6 +61,14 @@ struct ProjectInboxView: View {
                 .selectionDisabled()
             } else if !mine.isEmpty {
                 CalmCard(calm: calmOf(mine, in: project), now: now) { slot in open = slot }
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                    .selectionDisabled()
+            }
+            if offerCoordinator {
+                StartCoordinatorRow(busy: startingCoordinator) { confirmingCoordinator = true }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -122,6 +146,38 @@ struct ProjectInboxView: View {
             }
     }
 
+    /// Whether this Mac has coordinators, so a project may start one.
+    private var mayStartCoordinator: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.hasCoordinator
+    }
+
+    /// Asks the Mac to make a chat of this project its coordinator. The phone knows a project by its name, and the Mac by its
+    /// folder: the folder is the one of the Mac's projects with this name.
+    private func startCoordinator() {
+        guard !startingCoordinator else { return }
+        startingCoordinator = true
+        Task {
+            defer { startingCoordinator = false }
+            do {
+                #if DEBUG
+                    if Fixture.requested != nil {
+                        try await Task.sleep(for: .milliseconds(400))
+                        return
+                    }
+                #endif
+                guard let folder = try await model.sync.projects().first(where: { $0.name == project })?.id else {
+                    throw SyncError("That project isn't on your Mac any more.")
+                }
+                try await model.sync.startCoordinator(folder)
+            } catch {
+                coordinatorProblem = error.localizedDescription
+            }
+        }
+    }
+
     /// Whether this Mac can close the chat from here: one in threads only once it can say what that would throw away.
     private func mayClose(_ row: Row) -> Bool {
         #if DEBUG
@@ -132,6 +188,46 @@ struct ProjectInboxView: View {
 
     private func closingOf(_ row: Row) -> Closing {
         Closing(slot: row.slot, title: row.title, team: row.teamKind, busy: row.status == .working || row.status == .needsYou)
+    }
+}
+
+/// A project with no coordinator: one tap (and a question) makes a chat its coordinator.
+private struct StartCoordinatorRow: View {
+    let busy: Bool
+    let start: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(action: start) {
+            HStack(spacing: 12) {
+                HubMark(size: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Start a coordinator")
+                        .font(.lantern(.body).weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                    Text("One chat hands each piece of work to a thread.")
+                        .font(.lantern(.footnote))
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                if busy {
+                    ProgressView().controlSize(.small).tint(theme.muted)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.faint)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.line, lineWidth: 0.5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
     }
 }
 

@@ -12,7 +12,7 @@ struct ThreadsLine: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     #if DEBUG
-        @State private var open = Fixture.at == "threads-open"
+        @State private var open = Fixture.at == "threads-open" || Fixture.at?.hasPrefix("coordinator-") == true
     #else
         @State private var open = false
     #endif
@@ -76,6 +76,13 @@ struct ThreadsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
+    /// The Resolved group is folded away until it is asked for.
+    #if DEBUG
+        @State private var showResolved = Fixture.at == "coordinator-resolved"
+    #else
+        @State private var showResolved = false
+    #endif
+    @State private var problem: String?
 
     var body: some View {
         NavigationStack {
@@ -100,12 +107,19 @@ struct ThreadsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(threads.groups) { group($0) }
+                    if !threads.resolved.isEmpty { resolvedFold(threads.resolved) }
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
+                            .font(.lantern(.footnote))
+                            .foregroundStyle(theme.del)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
                 .padding(.bottom, 24)
             }
             .animation(.smooth(duration: 0.3), value: threads)
+            .animation(.smooth(duration: 0.3), value: showResolved)
         } else {
             ContentUnavailableView("No threads", systemImage: "square.stack",
                                    description: Text("Threads this chat starts show here."))
@@ -115,20 +129,71 @@ struct ThreadsSheet: View {
     private func group(_ g: ThreadGroup) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Eyebrow("\(g.title) · \(g.rows.count)")
-            VStack(spacing: 0) {
-                ForEach(Array(g.rows.enumerated()), id: \.element.id) { n, e in
-                    if n > 0 { Rectangle().fill(theme.line).frame(height: 0.5).padding(.leading, 34) }
-                    row(e)
-                }
-            }
-            .sheetCard()
+            card(g.rows)
         }
+    }
+
+    private func card(_ rows: [ThreadEntry]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { n, e in
+                if n > 0 { Rectangle().fill(theme.line).frame(height: 0.5).padding(.leading, 34) }
+                row(e)
+            }
+        }
+        .sheetCard()
+    }
+
+    /// The threads marked done: one line saying how many, which opens them.
+    private func resolvedFold(_ rows: [ThreadEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { showResolved.toggle() } label: {
+                HStack(spacing: 8) {
+                    Text("Resolved · \(rows.count)")
+                        .font(.lantern(.callout).weight(.semibold))
+                        .foregroundStyle(theme.ink2)
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.faint)
+                        .rotationEffect(.degrees(showResolved ? 90 : 0))
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .sheetCard()
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(showResolved ? "Folds the resolved threads away" : "Shows the resolved threads")
+            if showResolved { card(rows) }
+        }
+    }
+
+    /// Marks a thread done, or open again, on the Mac.
+    private func resolve(_ e: ThreadEntry, _ done: Bool) {
+        problem = nil
+        Task {
+            do {
+                #if DEBUG
+                    if Fixture.requested != nil { return }
+                #endif
+                try await model.sync.resolveThread(e.slot, resolved: done)
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+
+    private var mayResolve: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.hasCoordinator
     }
 
     private func row(_ e: ThreadEntry) -> some View {
         Button { pick(e.slot) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                dot(e.status)
+                dot(e)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(e.title)
@@ -139,9 +204,9 @@ struct ThreadsSheet: View {
                             Text(role).font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1)
                         }
                         Spacer(minLength: 4)
-                        Text(e.when.map { "\(e.label) · \($0)" } ?? e.label)
+                        Text(e.readyToMerge && !e.resolved ? "Ready to merge" : e.when.map { "\(e.label) · \($0)" } ?? e.label)
                             .font(.lantern(.caption).monospacedDigit())
-                            .foregroundStyle(e.status == .needsYou ? theme.accentInk : theme.faint)
+                            .foregroundStyle(e.readyToMerge && !e.resolved ? theme.done : e.status == .needsYou && !e.resolved ? theme.accentInk : theme.faint)
                     }
                     if let line = e.line {
                         Text(line)
@@ -160,8 +225,32 @@ struct ThreadsSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if mayResolve {
+                if e.resolved {
+                    Button("Reopen", systemImage: "arrow.uturn.backward") { resolve(e, false) }
+                } else {
+                    Button("Resolve", systemImage: "checkmark.circle") { resolve(e, true) }
+                }
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens this thread")
+        .accessibilityAction(named: e.resolved ? "Reopen" : "Resolve") { if mayResolve { resolve(e, !e.resolved) } }
+    }
+
+    @ViewBuilder
+    private func dot(_ e: ThreadEntry) -> some View {
+        if e.resolved {
+            Image(systemName: "checkmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(theme.faint)
+                .frame(width: 9, height: 9)
+        } else if e.readyToMerge, e.status != .working {
+            Circle().fill(theme.done).frame(width: 8, height: 8)
+        } else {
+            dot(e.status)
+        }
     }
 
     @ViewBuilder

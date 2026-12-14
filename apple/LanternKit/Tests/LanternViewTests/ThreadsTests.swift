@@ -4,8 +4,10 @@ import LanternView
 import Testing
 
 private func chat(_ slot: String, title: String? = "A chat", status: ChatStatus = .idle, lead: String? = nil, role: String? = nil,
-                  preview: String? = nil, activeAt: Int = 1000) -> RemoteChat {
-    RemoteChat(activeAt: activeAt, lastSeq: 1, lead: lead, preview: preview, project: "lantern", role: role, slot: slot, status: status, title: title)
+                  preview: String? = nil, activeAt: Int = 1000, coordinator: Bool? = nil, resolved: Bool? = nil, ready: Bool? = nil,
+                  suggestions: [RemoteThreadSuggestion]? = nil) -> RemoteChat {
+    RemoteChat(activeAt: activeAt, coordinator: coordinator, lastSeq: 1, lead: lead, preview: preview, project: "lantern", readyToMerge: ready, resolved: resolved,
+               role: role, slot: slot, status: status, suggestions: suggestions, title: title)
 }
 
 @Suite("A chat's threads, over its message box")
@@ -36,6 +38,60 @@ struct ThreadsTests {
         #expect(t.groups[0].rows[0].label == "Needs you")
         #expect(t.line == "4 threads · 1 needs you · 1 working")
         #expect(t.needsYou == 1)
+    }
+
+    @Test func aThreadWithAnOpenMergeProposalIsReadyToMergeNotWaitingOnYou() {
+        let list = [
+            chat("main"),
+            chat("w1", title: "Docs", status: .needsYou, lead: "main", ready: true),
+            chat("w2", title: "Login", status: .idle, lead: "main", ready: true),
+            chat("w3", title: "Sync", status: .needsYou, lead: "main"),
+            // Still working: its proposal can't be the whole of it yet.
+            chat("w4", title: "Rows", status: .working, lead: "main", ready: true),
+        ]
+        let t = threadsOf(list, lead: "main", now: now)!
+        #expect(t.groups.map(\.title) == ["Waiting on you", "Working", "Ready to merge"])
+        #expect(t.groups.map { $0.rows.map(\.slot) } == [["w3"], ["w4"], ["w1", "w2"]])
+        #expect(t.groups[2].rows.allSatisfy { $0.readyToMerge })
+        #expect(t.ready == 2 && t.needsYou == 1)
+        #expect(t.line == "4 threads · 1 needs you · 2 ready to merge · 1 working")
+    }
+
+    @Test func aResolvedThreadFoldsAwayOutOfTheGroupsAndTheLineAndCanBeReopened() {
+        let list = [
+            chat("main"),
+            chat("w1", title: "Working one", status: .working, lead: "main"),
+            chat("w2", title: "Old", status: .needsYou, lead: "main", activeAt: 10, resolved: true),
+            chat("w3", title: "Newer", status: .idle, lead: "main", activeAt: 20, resolved: true, ready: true),
+        ]
+        let t = threadsOf(list, lead: "main", now: now)!
+        #expect(t.groups.map(\.title) == ["Working"])
+        #expect(t.resolved.map(\.slot) == ["w3", "w2"], "newest first")
+        #expect(t.resolved.allSatisfy { $0.resolved })
+        #expect(t.line == "1 thread · working")
+        #expect(t.needsYou == 0 && t.ready == 0, "a resolved thread waits on nobody")
+        // Everything resolved: the line says so, and the sheet is still there to reopen them.
+        let all = threadsOf([chat("main"), chat("w2", lead: "main", resolved: true)], lead: "main", now: now)!
+        #expect(all.groups.isEmpty && all.resolved.count == 1 && all.line == "1 resolved")
+    }
+
+    @Test func aCoordinatorsSuggestionsAreWhatWaitsAndOnlyForAChatThatLeads() {
+        let waiting = [RemoteThreadSuggestion(id: "s1", name: " Fix the flaky test ", why: "Run it serially"), RemoteThreadSuggestion(id: "s2", name: "  ", why: "no name"), RemoteThreadSuggestion(id: "s3", name: "Docs", why: "")]
+        let list = [chat("main", coordinator: true, suggestions: waiting), chat("w1", lead: "main", suggestions: waiting), chat("plain")]
+        #expect(suggestionsOf(list, lead: "main") == [SuggestedThread(id: "s1", name: "Fix the flaky test", why: "Run it serially"), SuggestedThread(id: "s3", name: "Docs", why: "")])
+        #expect(suggestionsOf(list, lead: "w1").isEmpty, "a thread has none")
+        #expect(suggestionsOf(list, lead: "plain").isEmpty)
+        #expect(suggestionsOf(list, lead: "gone").isEmpty)
+    }
+
+    @Test func aProjectHasACoordinatorOnceAChatOfItIsOneAndItStandsFirst() {
+        let list = [chat("a"), chat("main", coordinator: true), chat("w1", lead: "main", coordinator: true)]
+        #expect(hasCoordinator(list, project: "lantern"))
+        #expect(!hasCoordinator(list, project: "fuelfox"))
+        #expect(!hasCoordinator([chat("a"), chat("w1", lead: "main", coordinator: true)], project: "lantern"), "a thread is never the coordinator")
+        let shown = coordinatorFirst(rows([chat("a", status: .needsYou), chat("main", coordinator: true), chat("b", status: .working)], now: now))
+        #expect(shown.map(\.slot) == ["main", "a", "b"])
+        #expect(shown.first?.coordinator == true && shown.dropFirst().allSatisfy { !$0.coordinator })
     }
 
     @Test func leavesOutAGroupWithNothingInIt() {

@@ -948,3 +948,38 @@ struct LiveActivityRequestTests {
         #expect(s.asked.isEmpty)
     }
 }
+
+@MainActor
+@Suite("Coordinators")
+struct CoordinatorRequestTests {
+    @Test func startsACoordinatorStartsOrDismissesASuggestedThreadAndResolvesAThread() async throws {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, answers: ["start_suggested_thread": .string("t9")], features: ["coordinator"])
+        r.sync.onSession(s)
+        await settle()
+        #expect(r.sync.hasCoordinator)
+        try await r.sync.startCoordinator("/Users/me/app")
+        let started = try await r.sync.startSuggested("lead", "s1")
+        try await r.sync.dismissSuggested("lead", "s2")
+        try await r.sync.resolveThread("w1", resolved: true)
+        try await r.sync.resolveThread("w1", resolved: false)
+        #expect(started == "t9")
+        #expect(s.ops("start_coordinator") == [.startCoordinator(.init(folder: "/Users/me/app"))])
+        #expect(s.ops("start_suggested_thread") == [.startSuggestedThread(.init(id: "s1", slot: "lead"))])
+        #expect(s.ops("dismiss_suggested_thread") == [.dismissSuggestedThread(.init(id: "s2", slot: "lead"))])
+        #expect(s.ops("resolve_thread") == [.resolveThread(.init(resolved: true, slot: "w1")), .resolveThread(.init(resolved: false, slot: "w1"))])
+    }
+
+    @Test func asksNothingOfAMacThatHasNoCoordinators() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, features: ["images"])
+        r.sync.onSession(s)
+        await settle()
+        #expect(!r.sync.hasCoordinator)
+        await #expect(throws: SyncError("Update Lantern on your Mac to start a coordinator.")) { try await r.sync.startCoordinator("/p") }
+        await #expect(throws: SyncError("Update Lantern on your Mac to start suggested threads.")) { try await r.sync.startSuggested("lead", "s1") }
+        await #expect(throws: SyncError("Update Lantern on your Mac to dismiss suggested threads.")) { try await r.sync.dismissSuggested("lead", "s1") }
+        await #expect(throws: SyncError("Update Lantern on your Mac to resolve threads.")) { try await r.sync.resolveThread("w1", resolved: true) }
+        #expect(s.asked.filter { ["start_coordinator", "start_suggested_thread", "dismiss_suggested_thread", "resolve_thread"].contains($0.op) }.isEmpty)
+    }
+}

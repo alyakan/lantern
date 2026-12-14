@@ -21,6 +21,10 @@ public struct ThreadEntry: Equatable, Identifiable, Sendable {
     public let line: String?
     /// How long it has been working ("14 min"), for a working thread.
     public let when: String?
+    /// The user marked it done: it is listed under Resolved, and can be reopened.
+    public let resolved: Bool
+    /// A merge proposal for it waits for the user (approved on the Mac).
+    public let readyToMerge: Bool
 }
 
 public struct ThreadGroup: Equatable, Identifiable, Sendable {
@@ -30,14 +34,21 @@ public struct ThreadGroup: Equatable, Identifiable, Sendable {
 }
 
 public struct ChatThreads: Equatable, Sendable {
+    /// The threads still open, grouped: Waiting on you, Working, Ready to merge, Idle.
     public let groups: [ThreadGroup]
+    /// The threads the user marked done, newest first: folded away at the foot of the sheet.
+    public let resolved: [ThreadEntry]
     /// "3 threads · 1 needs you · 2 working": the line over the box.
     public let line: String
     /// How many threads wait on you.
     public let needsYou: Int
+    /// How many wait on a merge.
+    public let ready: Int
 }
 
-/// The threads of chat `lead`, grouped; nil when it has none (or is a thread itself, which has none).
+/// The threads of chat `lead`, grouped; nil when it has none (or is a thread itself, which has none). A thread the user marked
+/// resolved leaves the groups (and the line's count) for `resolved`. A thread whose merge proposal is open is Ready to merge,
+/// whether or not the Mac also marks it as needing you, unless it is still working.
 public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSince: [String: Int] = [:]) -> ChatThreads? {
     guard let owner = chats.first(where: { $0.slot == lead }), owner.lead == nil else { return nil }
     let mine = chats.filter { $0.lead == lead && $0.slot != lead }
@@ -53,13 +64,50 @@ public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSinc
         }
         let spent = c.status == .working ? ago(workingSince[c.slot] ?? c.activeAt, now: now) : "now"
         return ThreadEntry(slot: c.slot, title: clean(withoutRole(c.title ?? "", role)) ?? role ?? "A thread", role: role, status: c.status, label: label,
-                           line: clean(c.preview), when: spent == "now" ? nil : spent)
+                           line: clean(c.preview), when: spent == "now" ? nil : spent, resolved: c.resolved == true, readyToMerge: c.readyToMerge == true)
     }
-    let waiting = mine.filter { $0.status == .needsYou }.map(entry)
-    let working = mine.filter { $0.status == .working }.map(entry)
-    let idle = mine.filter { $0.status != .needsYou && $0.status != .working }.map(entry)
-    let groups = [("Waiting on you", waiting), ("Working", working), ("Idle", idle)].filter { !$0.1.isEmpty }.map { ThreadGroup(title: $0.0, rows: $0.1) }
-    return ChatThreads(groups: groups, line: threadsLine(total: mine.count, working: working.count, needsYou: waiting.count), needsYou: waiting.count)
+    let open = mine.filter { $0.resolved != true }
+    let ready = open.filter { $0.readyToMerge == true && $0.status != .working }
+    let others = open.filter { c in !ready.contains { $0.slot == c.slot } }
+    let waiting = others.filter { $0.status == .needsYou }.map(entry)
+    let working = others.filter { $0.status == .working }.map(entry)
+    let idle = others.filter { $0.status != .needsYou && $0.status != .working }.map(entry)
+    let groups = [("Waiting on you", waiting), ("Working", working), ("Ready to merge", ready.map(entry)), ("Idle", idle)].filter { !$0.1.isEmpty }.map { ThreadGroup(title: $0.0, rows: $0.1) }
+    let resolved = mine.filter { $0.resolved == true }.sorted { $0.activeAt > $1.activeAt }.map(entry)
+    return ChatThreads(groups: groups, resolved: resolved, line: open.isEmpty ? "\(resolved.count) resolved" : threadsLine(total: open.count, working: working.count, needsYou: waiting.count, ready: ready.count),
+                       needsYou: waiting.count, ready: ready.count)
+}
+
+/// A thread a coordinator suggested, waiting for the user to start or dismiss it.
+public struct SuggestedThread: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let why: String
+
+    public init(id: String, name: String, why: String) {
+        self.id = id
+        self.name = name
+        self.why = why
+    }
+}
+
+/// The threads chat `lead` suggested that wait for the user; none for a thread (which has no threads of its own).
+public func suggestionsOf(_ chats: [RemoteChat], lead: String) -> [SuggestedThread] {
+    guard let owner = chats.first(where: { $0.slot == lead }), owner.lead == nil else { return [] }
+    return (owner.suggestions ?? []).compactMap { s in
+        guard let name = clean(s.name) else { return nil }
+        return SuggestedThread(id: s.id, name: name, why: clean(s.why) ?? "")
+    }
+}
+
+/// Whether a chat of `project` is its coordinator already.
+public func hasCoordinator(_ chats: [RemoteChat], project: String) -> Bool {
+    chats.contains { $0.coordinator == true && $0.lead == nil && ($0.project ?? "") == project }
+}
+
+/// A project's rows with its coordinator first (the rest keep their order).
+public func coordinatorFirst(_ rows: [Row]) -> [Row] {
+    rows.filter(\.coordinator) + rows.filter { !$0.coordinator }
 }
 
 /// The chat a thread was started from, for its link back: nil for a chat that isn't a thread, or whose chat was closed.

@@ -858,6 +858,36 @@ public final class Sync {
         _ = try await ask(.rename(.init(slot: slot, title: title)))
     }
 
+    // MARK: Coordinators
+
+    /// Whether the Mac has project coordinators (suggested threads, resolved threads, Start a coordinator).
+    public var hasCoordinator: Bool { has("coordinator") }
+
+    /// Makes a chat of the project in `folder` its coordinator; the Mac takes the project's open chats under it as threads.
+    public func startCoordinator(_ folder: String) async throws {
+        try need("coordinator", "Update Lantern on your Mac to start a coordinator.")
+        _ = try await ask(.startCoordinator(.init(folder: folder)))
+    }
+
+    /// Starts the thread the coordinator `slot` suggested; the new thread's slot.
+    @discardableResult
+    public func startSuggested(_ slot: String, _ id: String) async throws -> String? {
+        try need("coordinator", "Update Lantern on your Mac to start suggested threads.")
+        guard case let .string(thread)? = try await ask(.startSuggestedThread(.init(id: id, slot: slot))) else { return nil }
+        return thread
+    }
+
+    public func dismissSuggested(_ slot: String, _ id: String) async throws {
+        try need("coordinator", "Update Lantern on your Mac to dismiss suggested threads.")
+        _ = try await ask(.dismissSuggestedThread(.init(id: id, slot: slot)))
+    }
+
+    /// Marks a thread done (it folds away), or open again.
+    public func resolveThread(_ slot: String, resolved: Bool) async throws {
+        try need("coordinator", "Update Lantern on your Mac to resolve threads.")
+        _ = try await ask(.resolveThread(.init(resolved: resolved, slot: slot)))
+    }
+
     // MARK: Terminal
 
     /// Runs a command typed after "!" on the Mac, in the chat's folder; the id it was given. Its card fills in as events come.

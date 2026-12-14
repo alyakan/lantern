@@ -20,8 +20,13 @@ struct InboxRow: View {
                 .frame(width: 10, height: 20)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    // A project's coordinator: the hub mark, then the title it has.
+                    if row.coordinator {
+                        HubMark(size: 14)
+                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+                    }
                     Text(row.title)
-                        .font(.lantern(.body).weight(row.unread || row.status == .needsYou ? .semibold : .regular))
+                        .font(.lantern(.body).weight(row.unread || row.status == .needsYou || row.coordinator ? .semibold : .regular))
                         .foregroundStyle(quiet ? theme.muted : theme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
