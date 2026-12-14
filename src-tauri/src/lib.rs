@@ -12,6 +12,7 @@ pub mod files;
 pub mod git;
 pub mod history;
 pub mod insights;
+pub mod launch_env;
 pub mod history_search;
 pub mod hermes;
 pub mod hooks;
@@ -4959,6 +4960,8 @@ fn window_state_flags() -> tauri_plugin_window_state::StateFlags {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before anything starts: a chat that opened Lantern must not put every chat on its account (see launch_env.rs).
+    launch_env::forget_the_chat_that_opened_lantern();
     tauri::Builder::default()
         // The menu bar panel is placed under the menu bar item each time it opens: a saved position would fight that.
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(window_state_flags()).with_denylist(&[menu_bar::PANEL]).build())

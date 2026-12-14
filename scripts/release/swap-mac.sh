@@ -21,6 +21,9 @@ ditto "$STAGED" /Applications/Lantern.app || { mv /Applications/Lantern.app.old 
 xattr -dr com.apple.quarantine /Applications/Lantern.app
 # Read once by the new app at launch (ignored if older than 10 minutes): without it a script swap loses the open chats (0.1.59+).
 touch "$HOME/Library/Application Support/io.github.alyakan.lantern/restore-on-launch"
+# Opened without the Claude Code chat's variables this script ran in (open hands the app our environment): the chat's
+# CLAUDE_CONFIG_DIR would put every chat on the default login onto that chat's account. The new app drops them too.
+for v in $(compgen -e | grep '^CLAUDE'); do unset "$v"; done
 open -a /Applications/Lantern.app
 sleep 5
 defaults read /Applications/Lantern.app/Contents/Info CFBundleShortVersionString
