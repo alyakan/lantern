@@ -66,14 +66,17 @@ public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSinc
         return ThreadEntry(slot: c.slot, title: clean(withoutRole(c.title ?? "", role)) ?? role ?? "A thread", role: role, status: c.status, label: label,
                            line: clean(c.preview), when: spent == "now" ? nil : spent, resolved: c.resolved == true, readyToMerge: c.readyToMerge == true)
     }
-    let open = mine.filter { $0.resolved != true }
-    let ready = open.filter { $0.readyToMerge == true && $0.status != .working }
-    let others = open.filter { c in !ready.contains { $0.slot == c.slot } }
-    let waiting = others.filter { $0.status == .needsYou }.map(entry)
+    // As the Mac groups them: needing you beats everything (a resolved thread that needs you isn't folded away), then a merge
+    // to approve, then working, then idle.
+    let waitingChats = mine.filter { $0.status == .needsYou }
+    let open = mine.filter { $0.resolved != true || $0.status == .needsYou }
+    let ready = open.filter { $0.readyToMerge == true && $0.status != .needsYou }
+    let others = open.filter { c in c.status != .needsYou && !ready.contains { $0.slot == c.slot } }
+    let waiting = waitingChats.map(entry)
     let working = others.filter { $0.status == .working }.map(entry)
-    let idle = others.filter { $0.status != .needsYou && $0.status != .working }.map(entry)
-    let groups = [("Waiting on you", waiting), ("Working", working), ("Ready to merge", ready.map(entry)), ("Idle", idle)].filter { !$0.1.isEmpty }.map { ThreadGroup(title: $0.0, rows: $0.1) }
-    let resolved = mine.filter { $0.resolved == true }.sorted { $0.activeAt > $1.activeAt }.map(entry)
+    let idle = others.filter { $0.status != .working }.map(entry)
+    let groups = [("Waiting on you", waiting), ("Ready to merge", ready.map(entry)), ("Working", working), ("Idle", idle)].filter { !$0.1.isEmpty }.map { ThreadGroup(title: $0.0, rows: $0.1) }
+    let resolved = mine.filter { $0.resolved == true && $0.status != .needsYou }.sorted { $0.activeAt > $1.activeAt }.map(entry)
     return ChatThreads(groups: groups, resolved: resolved, line: open.isEmpty ? "\(resolved.count) resolved" : threadsLine(total: open.count, working: working.count, needsYou: waiting.count, ready: ready.count),
                        needsYou: waiting.count, ready: ready.count)
 }

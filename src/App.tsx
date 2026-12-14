@@ -806,18 +806,19 @@ export default function App() {
   /**
    * The project menu's "Start a coordinator": a new chat in `folder` that is its project's coordinator (it hands the work to
    * threads), with the project's open chats moved under it as threads once it runs. A project has one: asking again opens it.
-   * A chat that is asleep, has threads of its own, or has no conversation yet stays as it is.
+   * A chat that is asleep, has threads of its own, or has no conversation yet stays as it is. `show`: it comes on screen (not
+   * when a phone asked: the Mac's screen stays where it is).
    */
-  const startCoordinator = (folder: string) => {
+  const startCoordinator = (folder: string, show = true) => {
     if (!agentReady) return;
     const existing = Object.entries(chats.slots).find(([slot, s]) => s.coordinator && s.folder === folder && !chats.agents[slot]);
-    if (existing) return void dispatchChats({ type: "activate", slot: existing[0] });
+    if (existing) return void (show && dispatchChats({ type: "activate", slot: existing[0] }));
     const moving = Object.entries(chats.slots)
       .filter(([slot, s]) => s.folder === folder && !chats.agents[slot] && !hasThreads(chats, slot) && !!s.sessionId && s.status !== "asleep" && !routineSlots.current[slot])
       .map(([slot, s]) => ({ slot, name: chatTitle(s, titles) }));
     const slot = `s${++slotSeq.current}`;
     dispatchChats({ type: "add", slot });
-    dispatchChats({ type: "activate", slot });
+    if (show) dispatchChats({ type: "activate", slot });
     coordinatorStarts.current.add(slot);
     afterStart.current[slot] = () => {
       for (const m of moving) {
@@ -2427,6 +2428,17 @@ export default function App() {
     const off = api.onRemoteRename((r) => remoteRenameRef.current(r.slot, r.title)).catch(() => null);
     return () => {
       off.then((f) => f?.());
+    };
+  }, []);
+  // A phone started a project's coordinator (or opened the one it has), or marked a thread resolved or open again.
+  const remoteCoordRef = useRef({ start: startCoordinator, resolve: (slot: string, resolved: boolean) => dispatchChats({ type: "set_resolved", slot, resolved }) });
+  remoteCoordRef.current.start = startCoordinator;
+  useEffect(() => {
+    const offStart = api.onRemoteStartCoordinator((folder) => remoteCoordRef.current.start(folder, false)).catch(() => null);
+    const offResolve = api.onRemoteResolveThread((r) => remoteCoordRef.current.resolve(r.slot, r.resolved)).catch(() => null);
+    return () => {
+      offStart.then((f) => f?.());
+      offResolve.then((f) => f?.());
     };
   }, []);
   useEffect(() => {

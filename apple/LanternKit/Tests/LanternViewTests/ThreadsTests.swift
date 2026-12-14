@@ -40,21 +40,22 @@ struct ThreadsTests {
         #expect(t.needsYou == 1)
     }
 
-    @Test func aThreadWithAnOpenMergeProposalIsReadyToMergeNotWaitingOnYou() {
+    @Test func aThreadWithAnOpenMergeProposalIsReadyToMergeUnlessItNeedsYouAsTheMacGroupsIt() {
         let list = [
             chat("main"),
+            // Asking the user beats a merge to approve, as on the Mac.
             chat("w1", title: "Docs", status: .needsYou, lead: "main", ready: true),
             chat("w2", title: "Login", status: .idle, lead: "main", ready: true),
             chat("w3", title: "Sync", status: .needsYou, lead: "main"),
-            // Still working: its proposal can't be the whole of it yet.
             chat("w4", title: "Rows", status: .working, lead: "main", ready: true),
+            chat("w5", title: "Copy", status: .working, lead: "main"),
         ]
         let t = threadsOf(list, lead: "main", now: now)!
-        #expect(t.groups.map(\.title) == ["Waiting on you", "Working", "Ready to merge"])
-        #expect(t.groups.map { $0.rows.map(\.slot) } == [["w3"], ["w4"], ["w1", "w2"]])
-        #expect(t.groups[2].rows.allSatisfy { $0.readyToMerge })
-        #expect(t.ready == 2 && t.needsYou == 1)
-        #expect(t.line == "4 threads · 1 needs you · 2 ready to merge · 1 working")
+        #expect(t.groups.map(\.title) == ["Waiting on you", "Ready to merge", "Working"])
+        #expect(t.groups.map { $0.rows.map(\.slot) } == [["w1", "w3"], ["w2", "w4"], ["w5"]])
+        #expect(t.groups[1].rows.allSatisfy { $0.readyToMerge })
+        #expect(t.ready == 2 && t.needsYou == 2)
+        #expect(t.line == "5 threads · 2 need you · 2 ready to merge · 1 working")
     }
 
     @Test func aResolvedThreadFoldsAwayOutOfTheGroupsAndTheLineAndCanBeReopened() {
@@ -65,11 +66,14 @@ struct ThreadsTests {
             chat("w3", title: "Newer", status: .idle, lead: "main", activeAt: 20, resolved: true, ready: true),
         ]
         let t = threadsOf(list, lead: "main", now: now)!
-        #expect(t.groups.map(\.title) == ["Working"])
-        #expect(t.resolved.map(\.slot) == ["w3", "w2"], "newest first")
+        // One that needs you isn't folded away, as on the Mac.
+        #expect(t.groups.map(\.title) == ["Waiting on you", "Working"])
+        #expect(t.resolved.map(\.slot) == ["w3"])
         #expect(t.resolved.allSatisfy { $0.resolved })
-        #expect(t.line == "1 thread · working")
-        #expect(t.needsYou == 0 && t.ready == 0, "a resolved thread waits on nobody")
+        #expect(t.line == "2 threads · 1 needs you · 1 working")
+        #expect(t.needsYou == 1 && t.ready == 0, "a resolved thread's merge waits on nobody")
+        let older = threadsOf(list.map { $0.slot == "w2" ? chat("w2", title: "Old", status: .idle, lead: "main", activeAt: 10, resolved: true) : $0 }, lead: "main", now: now)!
+        #expect(older.resolved.map(\.slot) == ["w3", "w2"], "newest first")
         // Everything resolved: the line says so, and the sheet is still there to reopen them.
         let all = threadsOf([chat("main"), chat("w2", lead: "main", resolved: true)], lead: "main", now: now)!
         #expect(all.groups.isEmpty && all.resolved.count == 1 && all.line == "1 resolved")
