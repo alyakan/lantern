@@ -16,7 +16,7 @@ export function ReviewMenu({ main }: { main: string }) {
   return (
     <div className="canvas-team" ref={box}>
       <button ref={button} className="canvas-fit" aria-expanded={open} aria-haspopup="menu" aria-controls={open ? id : undefined} title={REVIEW_LINE} onClick={() => setOpen(!open)}>
-        Review: {review.on ? "On" : "Off"}
+        Review before merging: {review.on ? "On" : "Off"}
       </button>
       {open && (
         <div id={id} ref={list} className="canvas-team-list subagents-list" role="menu" aria-label="Review before merging">

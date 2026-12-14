@@ -3932,3 +3932,112 @@ button.permission-quiet { color: var(--text-2); }
 .shortcuts-group-title { letter-spacing: 0.06em; color: var(--muted-text); }
 .shortcuts-row { padding: 6px 4px; font-size: calc(13.5px * var(--font-scale)); }
 .shortcuts-key { min-width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--bg); font-size: calc(12px * var(--font-scale)); font-weight: 600; }
+
+/*
+  A coordinator's Threads pane (Claude's projects): the threads grouped by what they need, each a surface card with its name
+  and age, one line on what it needs, and its one or two buttons. Waiting has a saffron edge; Working a cyan spinner; Ready
+  to merge its branch, counts and Merge.
+*/
+.tab-count.attention { color: var(--attn-text); font-weight: 600; }
+.threads-mark.coord { color: var(--accent-ink); }
+.threads-needs { color: var(--attn-text); font-weight: 600; }
+.tp { display: flex; flex-direction: column; gap: 18px; padding: 14px 16px 20px; overflow-y: auto; min-height: 0; }
+.tp-group { display: flex; flex-direction: column; gap: 6px; }
+.tp-group-title { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 4px; font-size: calc(12px * var(--font-scale)); font-weight: 600; color: var(--text-2); }
+.tp-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--faint); }
+.tp-group.waiting .tp-dot { background: var(--accent); }
+.tp-group.working .tp-dot { background: var(--working); }
+.tp-group.ready .tp-dot { background: var(--add); }
+.tp-count, .tp-num { font-variant-numeric: tabular-nums; }
+.tp-count { color: var(--faint); font-weight: 500; }
+.tp-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 0.5px solid var(--line); border-radius: var(--radius-card); background: var(--field); list-style: none; }
+.tp-card.waiting { border-color: var(--attn); }
+.tp-card-open { display: flex; flex-direction: column; gap: 6px; margin: -4px -6px; padding: 4px 6px; border: none; border-radius: var(--radius-md); background: none; color: var(--text); text-align: left; cursor: pointer; }
+.tp-card-open:hover { background: var(--bg-hover); }
+.tp-card-open:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 0; }
+.tp-card-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.tp-card-name { flex: 1; min-width: 0; font-size: calc(14px * var(--font-scale)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp-age { flex: none; font-size: calc(12px * var(--font-scale)); color: var(--faint); font-variant-numeric: tabular-nums; }
+.tp-branch { flex: none; max-width: 45%; font: calc(11.5px * var(--font-scale)) var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp-card-line { font-size: calc(13px * var(--font-scale)); line-height: 1.45; color: var(--muted-text); }
+.tp-card-line.lit { color: var(--attn-text); }
+.tp-step { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.tp-clip { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp-clip2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tp-add { color: var(--add); }
+.tp-del { color: var(--del); }
+.tp-actions { display: flex; align-items: center; gap: 6px; padding-top: 2px; }
+.tp-spacer { flex: 1; }
+.tp-primary, .tp-quiet { height: 30px; padding: 0 14px; border-radius: var(--radius-pill); font-size: calc(13px * var(--font-scale)); white-space: nowrap; cursor: pointer; }
+.tp-primary { border: 0.5px solid var(--accent-edge); background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.tp-primary:hover:not(:disabled) { filter: brightness(1.06); }
+.tp-quiet { border: none; background: var(--fill-tertiary); color: var(--text); }
+.tp-quiet:hover:not(:disabled) { background: var(--fill-hover); }
+.tp-primary:disabled, .tp-quiet:disabled { opacity: 0.55; cursor: default; }
+.tp-problem { margin: 0; font-size: calc(12.5px * var(--font-scale)); color: var(--del); }
+.tp-confirm { display: flex; flex-direction: column; gap: 6px; }
+.tp-resolved { display: flex; flex-direction: column; gap: 4px; }
+.tp-resolved-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 14px; border: none; border-radius: var(--radius-card); background: var(--fill-tertiary); color: var(--muted-text); font-size: calc(13px * var(--font-scale)); text-align: left; cursor: pointer; }
+.tp-resolved-head:hover { background: var(--fill-hover); color: var(--text); }
+.tp-resolved-label { flex: 1; }
+.tp-fold { transition: transform 0.15s; }
+.tp-fold.open { transform: rotate(90deg); }
+.tp-resolved-list { margin: 0; padding: 0 4px; list-style: none; display: flex; flex-direction: column; }
+.tp-resolved-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.tp-resolved-name { flex: 1; min-width: 0; border: none; background: none; padding: 4px 10px; border-radius: var(--radius); color: var(--text); font-size: calc(13px * var(--font-scale)); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.tp-resolved-name:hover { background: var(--bg-hover); }
+.tp-resolved-list .tp-quiet { height: 26px; padding: 0 10px; font-size: calc(12px * var(--font-scale)); }
+.tp-note, .tp-lede { margin: 0; padding: 0 4px; font-size: calc(12px * var(--font-scale)); line-height: 1.45; color: var(--faint); }
+.tp-lede { color: var(--muted-text); }
+.tp-foot { display: flex; padding: 0 4px; }
+.tp-suggested { margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tp-empty { display: flex; flex-direction: column; gap: 6px; padding: 28px 24px; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); line-height: 1.5; }
+.tp-empty p { margin: 0; }
+.tp-empty-title { color: var(--text); font-weight: 600; font-size: calc(14px * var(--font-scale)); }
+
+/* In a lead's chat: a card for each thread it starts, and a thread's report when it finishes a turn (Claude's projects). */
+.started-threads { display: flex; flex-direction: column; gap: 8px; margin: 4px 0; }
+.started-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; border: 0.5px solid var(--line); border-radius: var(--radius-card); background: var(--field); }
+.started-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--working); }
+.started-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.started-name { font-size: calc(14px * var(--font-scale)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.started-where { font-size: calc(12.5px * var(--font-scale)); color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.started-where code { font: calc(12px * var(--font-scale)) var(--mono); }
+.report-card { display: flex; flex-direction: column; gap: 10px; margin: 4px 0; padding: 16px 18px; border: 0.5px solid var(--line); border-radius: var(--radius-float); background: var(--field); }
+.report-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.report-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--add); }
+.report-card.error .report-dot { background: var(--del); }
+.report-eyebrow { flex: none; font-size: calc(11px * var(--font-scale)); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--add); }
+.report-card.error .report-eyebrow { color: var(--del); }
+.report-name { min-width: 0; font-size: calc(13px * var(--font-scale)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.report-spacer { flex: 1; }
+.report-at { flex: none; font-size: calc(12px * var(--font-scale)); color: var(--faint); }
+.report-body { font-size: calc(14px * var(--font-scale)); line-height: 1.55; color: var(--text); }
+.report-body .auto-turn-line { line-height: 1.55; white-space: pre-wrap; }
+.report-body .auto-turn-line.clamped { -webkit-line-clamp: 4; }
+
+/* A coordinator's threads, always listed under it on a hairline rail; a thread ready to merge says so in green. */
+.sb-coord-threads > .sb-agents { margin: 2px 0 4px 14px; padding-left: 8px; border-left: 1px solid var(--line); }
+.sb-status.ready { color: var(--add); }
+
+/* The title pill on a coordinator: "Coordinator  lantern · main  • 3 threads". */
+.viewer.lead { padding-left: 14px; gap: 6px; }
+.viewer-lead { flex: none; font-size: calc(12.5px * var(--font-scale)); font-weight: 700; color: var(--text); }
+.viewer.lead .viewer-scheme { color: var(--muted-text); font-weight: 400; }
+.viewer-threads { display: inline-flex; align-items: center; gap: 6px; color: var(--working-text); }
+.viewer-threads-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--working); }
+.tp-foot .canvas-team { position: relative; }
+.tp-foot .canvas-fit { height: 28px; padding: 0 12px; border: none; border-radius: var(--radius-pill); background: var(--fill-tertiary); color: var(--text-2); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.tp-foot .canvas-fit:hover { background: var(--fill-hover); color: var(--text); }
+
+/* The Suggested card in the chat, as the coordinator design draws it: a dashed saffron edge, an eyebrow, quiet Start pills. */
+.threads-suggested { padding: 14px 16px; border: 1px dashed var(--attn); border-radius: var(--radius-float); background: var(--field); }
+.threads-suggested-title { display: flex; align-items: baseline; gap: 10px; padding: 0 0 4px; letter-spacing: 0; }
+.threads-suggested-eyebrow { font-size: calc(11px * var(--font-scale)); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--attn-text); }
+.threads-suggested-lede { font-size: calc(12.5px * var(--font-scale)); font-weight: 400; color: var(--muted-text); }
+.threads-suggestion { padding: 10px 0; border-radius: 0; gap: 12px; }
+.threads-suggestion-name { font-size: calc(14px * var(--font-scale)); }
+.threads-suggestion-why { font-size: calc(12.5px * var(--font-scale)); }
+.threads-suggestion-start { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: none; background: var(--fill-tertiary); color: var(--text); font-weight: 500; font-size: calc(13px * var(--font-scale)); }
+.threads-suggestion-start:hover:not(:disabled) { background: var(--fill-hover); }
+.threads-suggestion-dismiss { height: 30px; border: none; background: none; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); }

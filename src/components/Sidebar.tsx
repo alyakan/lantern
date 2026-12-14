@@ -418,12 +418,12 @@ const NowContext = createContext(0);
  * Claude) and a line saying how it is and since when. Any row can be closed: with a × at its end (hover or focus) in the
  * open pane, with a small × on the pill's corner in the bar, and with "Close chat" in the menu a right click opens.
  */
-function ChatRow({ chip, project, onClick, target, closer, full }: { chip: CompactChip; project: string; onClick: () => void; target: CloseTarget; closer: Closer; full: boolean }) {
+function ChatRow({ chip, project, onClick, target, closer, full, says }: { chip: CompactChip; project: string; onClick: () => void; target: CloseTarget; closer: Closer; full: boolean; says?: { text: string; tone?: "waiting" | "ready" } }) {
   const now = useContext(NowContext);
   const mark = markOf(chip);
   const closing = closer.closing?.target.slot === target.slot ? closer.closing : null;
   const press = (e: ReactMouseEvent<HTMLElement>) => closer.ask(target, { x: e.clientX, y: e.clientY });
-  const status = rowStatus(chip, now);
+  const status = says?.text ?? rowStatus(chip, now);
   return (
     <>
       <li className={full ? "sb-item" : undefined}>
@@ -455,7 +455,7 @@ function ChatRow({ chip, project, onClick, target, closer, full }: { chip: Compa
             ) : (
               <span className="sb-title">{chip.title}</span>
             )}
-            <span className={`sb-status ${mark}`}>{status}</span>
+            <span className={`sb-status ${mark}${says?.tone ? ` ${says.tone}` : ""}`}>{status}</span>
           </span>
         </button>
         {full ? (
@@ -499,8 +499,8 @@ function agentsSummary(agents: SidebarChat[]): { text: string; waiting: boolean 
  */
 function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: SidebarItem; project: string; h: SidebarHandlers; closer: Closer; agentsOpen: Record<string, boolean>; onAgents: (slot: string, open: boolean) => void }) {
   const chip = chipOf(item);
-  // A coordinator stands for its project as one row: its threads are in its own chat's list, not here.
-  if (item.kind === "chat" || item.coordinator) return <ChatRow full chip={chip} project={project} onClick={() => h.onChat(item.slot)} target={itemTarget(item)} closer={closer} />;
+  if (item.kind === "chat") return <ChatRow full chip={chip} project={project} onClick={() => h.onChat(item.slot)} target={itemTarget(item)} closer={closer} />;
+  if (item.coordinator) return <Coordinator item={item} project={project} h={h} closer={closer} agentsOpen={agentsOpen} onAgents={onAgents} />;
   const open = agentsOpen[item.slot] ?? item.agents.some((a) => a.active);
   // Resolved threads fold away at the bottom, unless one of them is on screen or still needs you.
   const resolved = item.agents.filter((a) => a.resolved && a.state !== "waiting");
@@ -552,6 +552,57 @@ function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: Sideba
               </ul>
             )}
           </div>
+        </li>
+      )}
+    </>
+  );
+}
+
+/** What a thread's row says under its name, as Claude's projects say it: what it needs, else what it does. */
+function threadSays(a: SidebarChat, now: number): { text: string; tone?: "waiting" | "ready" } {
+  if (a.state === "waiting") return { text: "Waiting on you", tone: "waiting" };
+  if (a.ready) return { text: "Ready to merge", tone: "ready" };
+  return { text: rowStatus(a, now) };
+}
+
+/**
+ * A project's coordinator, first in its project: "Coordinator, 3 threads · 1 needs you", with its threads always listed under
+ * it (each saying what it needs) and the resolved ones folded at their end.
+ */
+function Coordinator({ item, project, h, closer, agentsOpen, onAgents }: { item: Extract<SidebarItem, { kind: "team" }>; project: string; h: SidebarHandlers; closer: Closer; agentsOpen: Record<string, boolean>; onAgents: (slot: string, open: boolean) => void }) {
+  const now = useContext(NowContext);
+  const resolved = item.agents.filter((a) => a.resolved && a.state !== "waiting");
+  const live = item.agents.filter((a) => !resolved.includes(a));
+  const resolvedOpen = agentsOpen[`${item.slot}:resolved`] ?? resolved.some((a) => a.active);
+  const waiting = live.filter((a) => a.state === "waiting").length;
+  const summary = live.length === 0 ? (resolved.length ? "All threads resolved" : "No threads yet") : [`${live.length} ${live.length === 1 ? "thread" : "threads"}`, waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : null].filter(Boolean).join(" · ");
+  return (
+    <>
+      <ChatRow full chip={chipOf(item)} project={project} onClick={() => h.onChat(item.slot)} target={itemTarget(item)} closer={closer} says={{ text: summary, ...(waiting ? { tone: "waiting" as const } : {}) }} />
+      {item.agents.length > 0 && (
+        <li className="sb-agents-wrap sb-coord-threads">
+          <ul className="sb-agents" aria-label={`Threads in ${item.title}`}>
+            {live.map((a) => (
+              <ChatRow key={a.slot} full chip={chipOf(a)} project={project} onClick={() => h.onChat(a.slot)} target={targetOf(a, "agent")} closer={closer} says={threadSays(a, now)} />
+            ))}
+            {resolved.length > 0 && (
+              <li className="sb-resolved-wrap">
+                <button className="sb-agents-toggle sb-resolved-toggle" aria-expanded={resolvedOpen} onClick={() => onAgents(`${item.slot}:resolved`, !resolvedOpen)}>
+                  <span className={`sb-fold${resolvedOpen ? " open" : ""}`} aria-hidden>
+                    <DisclosureIcon />
+                  </span>
+                  Resolved · {resolved.length}
+                </button>
+                {resolvedOpen && (
+                  <ul className="sb-agents" aria-label={`Resolved threads in ${item.title}`}>
+                    {resolved.map((a) => (
+                      <ChatRow key={a.slot} full chip={chipOf(a)} project={project} onClick={() => h.onChat(a.slot)} target={targetOf(a, "agent")} closer={closer} />
+                    ))}
+                  </ul>
+                )}
+              </li>
+            )}
+          </ul>
         </li>
       )}
     </>

@@ -1,5 +1,6 @@
 import type { Chats } from "../sessions";
-import type { ChatItem, MergeProposal } from "../store";
+import type { ChatItem, MergeProposal, ToolItem } from "../store";
+import { describeStep, stepLabel } from "./activity";
 import { QUESTION_TOOL } from "./questions";
 import { nodeStatus, statusLabel, summaryLine, type NodeStatus } from "./orchestraView";
 
@@ -22,6 +23,14 @@ export interface ThreadRow {
   branch: string | null;
   /** The user marked it resolved (done): it sits under Resolved until they reopen it. */
   resolved: boolean;
+  /** When it was last asked something (its current turn began), for its age on a card ("6m"); null when not known. */
+  since: number | null;
+  /** Waiting: what it asks ("Should the form remember the email?", "Asks to run npm test"); null otherwise. */
+  asks: string | null;
+  /** Working: what it is doing now ("Editing src/store.ts") and how many steps its turn has taken. */
+  step: { text: string; count: number } | null;
+  /** Ready to merge: the lead's open proposal for its branch. */
+  proposal: MergeProposal | null;
 }
 
 export interface ThreadGroup {
@@ -64,23 +73,70 @@ export const hasThreads = (chats: Chats, slot: string): boolean => Object.entrie
 export function threadsOf(chats: Chats, lead: string): ThreadsView | null {
   const owner = chats.slots[lead];
   if (!owner || chats.agents[lead]) return null;
-  const merging = new Set((owner.proposals ?? []).filter((p) => p.status === "open").map((p) => p.worker));
+  const open = new Map((owner.proposals ?? []).filter((p) => p.status === "open").map((p) => [p.worker, p]));
   const rows = new Map<ThreadGroupKey, ThreadRow[]>(ORDER.map((k) => [k, []]));
   for (const [slot, meta] of Object.entries(chats.agents)) {
     const s = chats.slots[slot];
     if (meta.parent !== lead || !s) continue;
     const status = nodeStatus(s);
-    const ready = merging.has(slot);
+    const proposal = open.get(slot) ?? null;
+    const ready = proposal !== null;
     // A merge to approve is the user's to answer before anything else the thread says.
     const label = ready && status !== "waiting" ? "Ready to merge" : statusLabel(status, "worker", ready, s.agentAsleep);
     const resolved = !!meta.resolved;
-    rows.get(groupOf(status, ready, resolved))!.push({ slot, name: meta.name, status, label, line: summaryLine(s), branch: meta.branch, resolved });
+    rows.get(groupOf(status, ready, resolved))!.push({
+      slot,
+      name: meta.name,
+      status,
+      label,
+      line: summaryLine(s),
+      branch: meta.branch,
+      resolved,
+      since: lastAsked(s.items),
+      asks: status === "waiting" ? asksOf(s.items) : null,
+      step: status === "working" || status === "starting" ? stepOf(s.items, s.folder) : null,
+      proposal,
+    });
   }
   const groups = [...rows].filter(([, list]) => list.length > 0).map(([key, list]) => ({ key, title: TITLES[key], rows: list }));
   if (!groups.length) return null;
   const count = (key: ThreadGroupKey) => rows.get(key)!.length;
   const counts = { waiting: count("waiting"), ready: count("ready"), working: count("working"), resolved: count("resolved") };
   return { lead, groups, counts: { total: counts.waiting + counts.ready + counts.working + count("idle"), ...counts } };
+}
+
+/** When the chat was last asked something: its newest message's time, which a chat reopened from disk may not know. */
+function lastAsked(items: ChatItem[]): number | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.type === "user") return it.at ?? null;
+  }
+  return null;
+}
+
+/** What a waiting thread asks: its question's words, or the tool it wants to use. */
+function asksOf(items: ChatItem[]): string | null {
+  const item = items.find((it): it is PermissionItem => it.type === "permission" && it.decision === null);
+  if (!item) return null;
+  if (item.toolName === QUESTION_TOOL) {
+    const q = (item.input as { questions?: { question?: unknown }[] } | null)?.questions?.[0]?.question;
+    return typeof q === "string" && q.trim() ? q.trim() : "Has a question for you";
+  }
+  return `Asks to use ${stepLabel({ type: "tool", id: item.id, name: item.toolName, summary: "", status: "running", output: null, edit: null, children: [] })}`;
+}
+
+/** What a working thread is doing now, and how many steps its current turn has taken (subagents' steps not counted). */
+function stepOf(items: ChatItem[], folder: string | null): { text: string; count: number } | null {
+  let start = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (items[i].type === "user") {
+      start = i + 1;
+      break;
+    }
+  }
+  const tools = items.slice(start).filter((it): it is ToolItem => it.type === "tool");
+  const now = tools.length ? tools[tools.length - 1] : null;
+  return now ? { text: describeStep(now, folder), count: tools.length } : null;
 }
 
 /** "3 threads · 1 needs you · 1 ready to merge · 1 working": the line over a chat's message box. */

@@ -169,14 +169,17 @@ describe("openProjects", () => {
     expect(first.agents.map((a) => [a.title, a.resolved])).toEqual([["Fix login", true]]);
   });
 
-  it("finds a project's coordinator, and its row is the current one while one of its threads is on screen", () => {
-    const slots = { lead: idle({ items: [said("hello")], orchestrator: true, coordinator: true, sessionId: "L" }), a1: idle({ items: [said("go")], sessionId: "A1" }), routine: idle({ items: [said("Routine: nightly")], sessionId: "R" }) };
-    const open = openProjects(chats(slots, { active: "a1", agents: { a1: { ...meta("lead", "Fix login"), adopted: true } } }), opts);
+  it("finds a project's coordinator with its threads under it; the thread on screen is the current row, and one asking to merge says so", () => {
+    const proposal = { worker: "a2", name: "API docs", branch: "b", into: "main", summary: "", commits: 1, files: [], uncommitted: 0, loose: [], status: "open" as const, problem: null, attempts: 0 };
+    const slots = { lead: idle({ items: [said("hello")], orchestrator: true, coordinator: true, sessionId: "L", proposals: [proposal] }), a1: idle({ items: [said("go")], sessionId: "A1" }), a2: idle({ items: [said("docs")], sessionId: "A2" }), routine: idle({ items: [said("Routine: nightly")], sessionId: "R" }) };
+    const open = openProjects(chats(slots, { active: "a1", agents: { a1: { ...meta("lead", "Fix login"), adopted: true }, a2: meta("lead", "API docs") } }), opts);
     const items = open["/work/lantern"].items;
     // The coordinator is the project's first row; the routine's chat stays listed after it, so it is still reachable.
     expect(items.map((i) => [i.slot, i.coordinator ?? false])).toEqual([["lead", true], ["routine", false]]);
     expect(coordinatorOf(items)?.slot).toBe("lead");
-    expect(items[0].active).toBe(true);
+    expect(items[0].active).toBe(false);
+    const agents = items[0].kind === "team" ? items[0].agents : [];
+    expect(agents.map((a) => [a.slot, a.active, a.ready ?? false])).toEqual([["a1", true, false], ["a2", false, true]]);
     // A project without a coordinator has none to find.
     expect(coordinatorOf(openProjects(chats({ s1: idle({ items: [said("one")] }) }), opts)["/work/lantern"].items)).toBeUndefined();
   });

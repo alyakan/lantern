@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialState, type MergeProposal, type State } from "../store";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
 import { parentOf, threadQuestion, threadsLine, threadsOf } from "./threads";
+import { describeStep } from "./activity";
 
 const base: State = { ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/p" };
 const lead: State = { ...base, orchestrator: true };
@@ -22,6 +23,23 @@ const three = (): Chats => {
 };
 
 describe("threadsOf", () => {
+  it("gives each card what it needs: the question asked, the step at work, the proposal to merge, and when it was last asked", () => {
+    const tool = (id: string, name: string, summary: string) => ({ type: "tool", id, name, summary, status: "done", output: null, edit: null, children: [] }) as const;
+    let c = three();
+    // A thread asking its question has those words on its card; one asking to run a tool says which.
+    c = set(c, "w2", { status: "running", items: [{ type: "permission", id: "q", toolName: "AskUserQuestion", input: { questions: [{ question: "Remember the email?" }] }, decision: null }] as State["items"] });
+    // A thread at work says its latest step, counted from its current turn only.
+    c = set(c, "w3", { status: "running", folder: "/wt/w3", items: [tool("t0", "Read", "old.ts"), { type: "user", id: "u", text: "go", at: 42 }, tool("t1", "Read", "/wt/w3/a.ts"), tool("t2", "Edit", "/wt/w3/b.ts")] as State["items"] });
+    c = set(c, "s1", { proposals: [proposal("w1")] });
+    const rows = Object.fromEntries(threadsOf(c, "s1")!.groups.flatMap((g) => g.rows).map((r) => [r.slot, r]));
+    expect(rows.w2).toMatchObject({ asks: "Remember the email?", step: null, proposal: null });
+    expect(rows.w3).toMatchObject({ asks: null, since: 42, step: { text: describeStep(tool("t2", "Edit", "/wt/w3/b.ts") as never, "/wt/w3"), count: 2 } });
+    expect(rows.w1.proposal?.worker).toBe("w1");
+    expect(rows.w1.since).toBeNull();
+    expect(threadsOf(set(three(), "w2", asking), "s1")!.groups[0].rows[0].asks).toMatch(/^Asks to use /);
+  });
+
+
   it("has nothing for a chat with no threads, nor for a thread itself", () => {
     expect(threadsOf(initialChats(lead), "s1")).toBeNull();
     expect(threadsOf(three(), "w1")).toBeNull();

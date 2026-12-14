@@ -23,6 +23,11 @@ interface Props {
   onNewOpen: (open: boolean) => void;
   /** Marks a thread resolved (it folds away under Resolved), or reopens it. */
   onResolve: (slot: string, resolved: boolean) => void;
+  /**
+   * On a project's coordinator, whose threads live in the side pane's Threads tab: the line brings that tab up instead of
+   * opening upward, and the merges are on the threads' cards there.
+   */
+  onShowPane?: () => void;
 }
 
 /**
@@ -30,7 +35,7 @@ interface Props {
  * line ("3 threads · 1 needs you · 2 working") that opens upward into the threads grouped Waiting on you, Working and Idle.
  * A thread has the way back to the chat that started it instead.
  */
-export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNewOpen, onResolve }: Props) {
+export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNewOpen, onResolve, onShowPane }: Props) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [resolvedOpen, setResolvedOpen] = useState(false);
@@ -66,6 +71,21 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
     ) : null;
 
   const words = threadsLine(view.counts);
+  if (onShowPane)
+    return (
+      <section className="threads">
+        {suggestions.length > 0 && <Suggested lead={slot} suggestions={suggestions} />}
+        <div className="threads-tools">
+          <button type="button" className="threads-handle" aria-label={`Threads, ${words}. Show them in the side pane`} onClick={onShowPane}>
+            <CoordinatorMark />
+            <ThreadsWords counts={view.counts} />
+            <svg className="threads-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <path d="M3.5 2 6.5 5 3.5 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </div>
+      </section>
+    );
   return (
     <section className={`threads${open ? " open" : ""}`}>
       {proposals.length > 0 && <Merges proposals={proposals} />}
@@ -181,8 +201,8 @@ function Suggested({ lead, suggestions }: { lead: string; suggestions: ThreadSug
   return (
     <section className="threads-suggested" aria-label="Suggested threads">
       <h3 className="threads-suggested-title">
-        Suggested
-        <span className="threads-group-count">{suggestions.length}</span>
+        <span className="threads-suggested-eyebrow">Suggested</span>
+        <span className="threads-suggested-lede">Start the ones you want; nothing runs until you do.</span>
       </h3>
       <ul>
         {suggestions.map((s) => (
@@ -192,7 +212,16 @@ function Suggested({ lead, suggestions }: { lead: string; suggestions: ThreadSug
               <span className="threads-suggestion-why">{s.why}</span>
             </span>
             <button type="button" className="threads-suggestion-start" disabled={busy !== null} onClick={() => act(s.id, () => api.startSuggested(lead, s.id))}>
-              {busy === s.id ? "Starting…" : "Start"}
+              {busy === s.id ? (
+                "Starting…"
+              ) : (
+                <>
+                  Start
+                  <svg width="12" height="10" viewBox="0 0 12 10" aria-hidden="true">
+                    <path d="M1 5h9.5M6.5 1l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </>
+              )}
             </button>
             <button type="button" className="threads-suggestion-dismiss" disabled={busy !== null} aria-label={`Dismiss ${s.name}`} onClick={() => act(s.id, () => api.dismissSuggested(lead, s.id))}>
               Dismiss
@@ -212,6 +241,34 @@ function Merges({ proposals }: { proposals: Parameters<typeof MergeCard>[0]["pro
         <MergeCard key={`${p.worker}-${p.at ?? p.branch}`} proposal={p} />
       ))}
     </div>
+  );
+}
+
+/** The line's words, with what needs the user lit: "3 threads · 1 needs you · 1 working". */
+function ThreadsWords({ counts }: { counts: ThreadsView["counts"] }) {
+  const parts = threadsLine(counts).split(" · ");
+  return (
+    <span className="threads-words" aria-hidden="true">
+      {parts.map((p, i) => (
+        <span key={i}>
+          {i > 0 && " · "}
+          <span className={/need/.test(p) ? "threads-needs" : undefined}>{p}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** A coordinator's mark: a hub and the threads around it. */
+export function CoordinatorMark({ className = "threads-mark coord" }: { className?: string }) {
+  return (
+    <svg className={className} width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+      <circle cx="7" cy="7" r="2.2" fill="currentColor" />
+      <circle cx="7" cy="1.8" r="1.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <circle cx="2" cy="10.8" r="1.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <circle cx="12" cy="10.8" r="1.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M7 4.8V3.2M5.2 8.3 3.2 9.9M8.8 8.3l2 1.6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
   );
 }
 

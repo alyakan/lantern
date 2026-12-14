@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { SavedChat } from "./lib/restore";
 
@@ -76,12 +76,12 @@ describe("Start a coordinator in a project whose chats are all asleep", () => {
     expect(saved().filter((c) => c.folder === FOLDER).map((c) => c.sessionId).sort()).toEqual(["5d2f44", "9b7e01"]);
 
     // ...and opening one wakes it by itself, as an adopted thread of the coordinator (its Permissions capped by the backend).
-    // The project's sidebar shows one row, "Coordinator" (not its first turn's summary); the two chats are its threads, listed
-    // in its own Threads line rather than as rows of their own.
+    // The project's sidebar heads it with "Coordinator" (not its first turn's summary); the two chats are its threads, listed
+    // under it as Claude's projects list them.
     fireEvent.click(await screen.findByRole("button", { name: /^Coordinator, Claude, acme-api/ }));
-    expect(screen.queryByTitle("Rename the config keys")).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 2 threads/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /Rename the config keys/ }));
+    const threads = await screen.findByRole("list", { name: "Threads in Coordinator" });
+    expect(within(threads).getAllByRole("button", { name: /^(Rename the config keys|Retry transient fetch errors), Claude/ })).toHaveLength(2);
+    fireEvent.click(within(threads).getByRole("button", { name: /^Rename the config keys, Claude/ }));
     await waitFor(() => expect(sent("open_session").map((a) => a.sessionId)).toEqual(["3f1c2a", "5d2f44"]));
     const woken = sent("open_session").find((a) => a.sessionId === "5d2f44")!;
     expect(woken.settings.worker).toMatchObject({ parent: coordinator, name: "Rename the config keys", adopted: true, shared: true });
@@ -136,9 +136,15 @@ describe("waking a coordinator", () => {
     await new Promise((r) => setTimeout(r, 500));
     expect(sent("open_session").map((a) => a.sessionId)).toEqual(["3f1c2a", "c0ffee"]);
 
+    // The coordinator's pane opens on its Threads, as Claude's projects do, with both threads on it.
+    expect(await screen.findByRole("tab", { name: /^Threads/ })).toHaveAttribute("aria-selected", "true");
+    const pane = screen.getByRole("tabpanel", { name: /^Threads/ });
+    expect(within(pane).getByRole("article", { name: "Rename the config keys" })).toBeInTheDocument();
+    expect(within(pane).getByRole("article", { name: "Retry transient fetch errors" })).toBeInTheDocument();
+
     // Opening one wakes that one, as a thread of the coordinator; the other stays asleep.
-    fireEvent.click(await screen.findByRole("button", { name: /^Threads, / }));
-    fireEvent.click(await screen.findByRole("button", { name: /Rename the config keys/ }));
+    const threads = await screen.findByRole("list", { name: "Threads in Coordinator" });
+    fireEvent.click(within(threads).getByRole("button", { name: /^Rename the config keys, Claude/ }));
     await waitFor(() => expect(sent("open_session").map((a) => a.sessionId)).toEqual(["3f1c2a", "c0ffee", "5d2f44"]));
     expect(sent("open_session").find((a) => a.sessionId === "5d2f44")!.settings.worker).toMatchObject({ parent: coordinator, adopted: true });
   });

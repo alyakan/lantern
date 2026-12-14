@@ -701,7 +701,7 @@ async function playOrchestraTurn(slot: string) {
       // Never more freedom than the main agent (see worker_mode in the backend).
       mode: slotMode[slot] === "auto" ? "auto" : "ask",
     });
-    await send({ kind: "tool_finished", parent: null, tool_use_id: id, is_error: false, output: `Started thread ${w.id} ("${w.name}").` });
+    await send({ kind: "tool_finished", parent: null, tool_use_id: id, is_error: false, output: w.branch ? `Started thread ${w.id} ("${w.name}") on branch ${w.branch} in its own worktree. It runs on its own; you'll get a note when it finishes a turn.` : `Started thread ${w.id} ("${w.name}"). It runs on its own; you'll get a note when it finishes a turn.` });
     void playWorker(slot, w);
   }
   await streamText(send, "o:1", "All three are running. I'll check each one as it reports back.");

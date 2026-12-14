@@ -40,6 +40,32 @@ function friendly(inner: string): string | null {
   return null;
 }
 
+/** A note in a lead's chat, as it is drawn: a thread's report (it finished its turn) as a card, anything else as a line. */
+export type NotePart = { kind: "report"; name: string; message: string; error: boolean } | { kind: "line"; text: string };
+
+/** The notes in a message, each a thread's report or a line (see friendlyNotes). A message that is not a note is one line. */
+export function noteParts(text: string): NotePart[] {
+  if (!isNote(text)) return [{ kind: "line", text }];
+  return text
+    .trim()
+    .split(/\n\n+/)
+    .map((p): NotePart => {
+      const inner = p.trim().slice("[Lantern: ".length, -1);
+      const m = inner.match(new RegExp(`^${AGENT} "(.+?)" \\(\\w+\\) finished its turn( with an error)?\\. Its closing message, quoted \\([^)]*\\): "(.*)"${CLIPPED}$`, "s"));
+      if (m) return { kind: "report", name: m[1], message: m[3], error: !!m[2] };
+      return { kind: "line", text: friendly(inner) ?? UNKNOWN_NOTE };
+    });
+}
+
+/** A start_thread step's thread: its name and branch, from the tool's answer ("Started thread w3 ("Login form") on branch …"). */
+export function startedThread(output: string | null, summary: string): { name: string; branch: string | null; shared: boolean } | null {
+  if (!output || !/^Started thread\b/.test(output)) return null;
+  const name = output.match(/^Started thread \w+ \("(.+?)"\)/)?.[1] ?? summary;
+  const branch = output.match(/ on branch (\S+?)(?: in |\.|$)/)?.[1] ?? null;
+  // One with no worktree works in the chat's own folder (it only reads).
+  return name ? { name, branch, shared: !/ in its own worktree| in a copy of one commit/.test(output) } : null;
+}
+
 /** Whether a message is made of Lantern's notes (and so is not something anyone typed). */
 export function isNote(text: string): boolean {
   const paragraphs = text.trim().split(/\n\n+/);

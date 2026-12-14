@@ -7,7 +7,8 @@ import type { NewRule } from "../types";
 import { groupTurns, sameRow, type HookRow, type Row, type TurnCache } from "../lib/activity";
 import { draftOf } from "../lib/paste";
 import { workingVerb } from "../lib/verbs";
-import { friendlyNotes } from "../lib/wakeNote";
+import { noteParts, startedThread } from "../lib/wakeNote";
+import { messageTime } from "../lib/time";
 import { ActivityGroup } from "./ActivityGroup";
 import { PermissionCard } from "./PermissionCard";
 import { ShellBlock } from "./ShellBlock";
@@ -36,6 +37,49 @@ function NoteLine({ text }: { text: string }) {
         </button>
       )}
     </>
+  );
+}
+
+/** A thread the chat started: its name, where it works, and Open. */
+function StartedCard({ name, branch, shared, slot, onOpen }: { name: string; branch: string | null; shared: boolean; slot: string | null; onOpen?: (slot: string) => void }) {
+  return (
+    <div className="started-card">
+      <span className="started-dot" aria-hidden />
+      <span className="started-text">
+        <span className="started-name">Started thread · {name}</span>
+        <span className="started-where">{branch ? <code>{branch}</code> : shared ? "Reads in this folder" : "In its own worktree"}</span>
+      </span>
+      {slot && onOpen && (
+        <button type="button" className="tp-quiet" onClick={() => onOpen(slot)}>
+          Open
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A thread's report, once it finishes a turn: what it said, and the way to it. Its full work stays in the thread. */
+function ReportCard({ name, message, error, at, slot, onOpen }: { name: string; message: string; error: boolean; at?: number; slot: string | null; onOpen?: (slot: string) => void }) {
+  return (
+    <article className={`report-card${error ? " error" : ""}`} aria-label={`Report from ${name}`}>
+      <div className="report-head">
+        <span className="report-dot" aria-hidden />
+        <span className="report-eyebrow">{error ? "Thread hit an error" : "Thread finished"}</span>
+        <span className="report-name">{name}</span>
+        <span className="report-spacer" />
+        {at && <span className="report-at">{messageTime(at)}</span>}
+      </div>
+      <div className="report-body">
+        <NoteLine text={message} />
+      </div>
+      {slot && onOpen && (
+        <div className="tp-actions">
+          <button type="button" className="tp-quiet" onClick={() => onOpen(slot)}>
+            Open thread
+          </button>
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -93,6 +137,9 @@ export interface StreamHandlers {
   onStopShell?: (id: string) => void;
   /** Types the user's reply into a running command. */
   onShellInput?: (id: string, text: string) => void;
+  /** In a chat with threads: the open thread of that name (null: none, e.g. closed since), and how to go to it. */
+  threadNamed?: (name: string) => string | null;
+  onOpenThread?: (slot: string) => void;
 }
 
 interface Props extends StreamHandlers {
@@ -196,14 +243,22 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
   const resendOf = (p: UserRow | null | undefined) => (resend && p ? () => resend.onResend({ text: p.text, draft: p.draft }) : undefined);
   switch (row.type) {
     case "user": {
-      if (row.auto)
+      if (row.auto) {
+        // A thread's report is a card of its own, as Claude's projects show one; other notes read as what happened.
+        const parts = noteParts(row.text);
+        const lines = parts.flatMap((p) => (p.kind === "line" ? [p.text] : []));
         return (
-          <div className="auto-turn" role="note">
-            <span className="auto-turn-dot" aria-hidden />
-            {/* Notes from a team's agents read as what happened; anything else is shown as it was written. */}
-            <span>{friendlyNotes(row.text).map((line, i) => <NoteLine key={i} text={line} />)}</span>
-          </div>
+          <>
+            {parts.map((p, i) => (p.kind === "report" ? <ReportCard key={i} name={p.name} message={p.message} error={p.error} at={row.at} slot={handlers.threadNamed?.(p.name) ?? null} onOpen={handlers.onOpenThread} /> : null))}
+            {lines.length > 0 && (
+              <div className="auto-turn" role="note">
+                <span className="auto-turn-dot" aria-hidden />
+                <span>{lines.map((line, i) => <NoteLine key={i} text={line} />)}</span>
+              </div>
+            )}
+          </>
         );
+      }
       const actions: MessageAction[] = resend ? [{ label: "Edit", title: "Edit and send as a new message", onClick: () => resend.onEdit(row.draft ?? draftOf(row.text)) }] : [];
       const turn = row.turn;
       if (restore && turn !== undefined && restore.points.has(turn)) {
@@ -238,8 +293,22 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
     }
     case "hook":
       return <HookCard row={row} render={(r) => <RowView key={r.id} row={r} folder={folder} latest={false} {...handlers} />} />;
-    case "activity":
-      return <ActivityGroup steps={row.steps} entries={row.entries} live={row.live} verb={verb} folder={folder} {...handlers} />;
+    case "activity": {
+      // Each thread the turn started is a card under its work, with the way to it.
+      const started = row.steps.flatMap((s) => (s.name.endsWith("start_thread") && s.status === "done" ? [{ id: s.id, thread: startedThread(s.output, s.summary) }] : [])).filter((s) => s.thread);
+      return (
+        <>
+          <ActivityGroup steps={row.steps} entries={row.entries} live={row.live} verb={verb} folder={folder} {...handlers} />
+          {started.length > 0 && (
+            <div className="started-threads">
+              {started.map(({ id, thread }) => (
+                <StartedCard key={id} name={thread!.name} branch={thread!.branch} shared={thread!.shared} slot={handlers.threadNamed?.(thread!.name) ?? null} onOpen={handlers.onOpenThread} />
+              ))}
+            </div>
+          )}
+        </>
+      );
+    }
     case "permission":
       return <PermissionCard item={row} onDecide={handlers.onDecide} />;
     case "turn":

@@ -30,6 +30,8 @@ interface Props {
   branch?: string | null;
   /** What the activity viewer says on its right. */
   activity?: ActivityStatus;
+  /** On a project's coordinator: its name before the folder ("Coordinator  lantern · main"), and how many threads it has. */
+  lead?: { title: string; threads: string | null };
   /** A count beside the status, like Xcode's errors: failed steps in the latest turn. */
   issues?: { failed: number };
   /** What this chat's claude still runs in the background (commands, agents); a count beside the status lists them. */
@@ -88,7 +90,7 @@ function taskKind(type: string): string {
 // Xcode's activity viewer: the folder and branch on the left (it opens the folder menu, like Xcode's scheme), what
 // Claude is doing on the right, and a progress bar along its bottom edge while it works. The projects, new chats and
 // teams, and past chats are in the sidebar.
-export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFolder, onToggleReview, onOpenSettings, storage, insights, mcpIssues = [], branch = null, activity, issues, background = [], onStopTask, onShowFailure, onClearFailures, onBringOld, usage, sidebar, inbox, run, phones, back, inset = 0 }: Props) {
+export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFolder, onToggleReview, onOpenSettings, storage, insights, mcpIssues = [], branch = null, activity, issues, background = [], onStopTask, onShowFailure, onClearFailures, onBringOld, usage, sidebar, inbox, run, phones, back, inset = 0, lead }: Props) {
   // A working chat keeps running in the background when you switch away, so only a starting one blocks switching.
   const busy = status === "starting";
   const toggleLabel = reviewCollapsed ? "Show side panel" : "Hide side panel";
@@ -193,7 +195,8 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
         )}
       </div>
       <div className="title-center" ref={root}>
-        <div className={`viewer${activity?.working ? " working" : ""}`}>
+        <div className={`viewer${activity?.working ? " working" : ""}${lead ? " lead" : ""}`}>
+          {lead && <span className="viewer-lead">{lead.title}</span>}
           <button ref={folderButton} className={`viewer-scheme${menu === "folders" ? " pressed" : ""}`} aria-haspopup="menu" aria-expanded={menu === "folders"} onClick={toggleFolders} disabled={busy} title={folder ? folder : "Open a folder for Claude to work in (⌘O)"}>
             <FolderIcon />
             <span className="viewer-name">{folder ? basename(folder) : "Open folder…"}</span>
@@ -234,7 +237,13 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
               )}
             </span>
           )}
-          {activity && (
+          {lead?.threads && !activity?.working && (
+            <span className="viewer-status viewer-threads">
+              <span className="viewer-threads-dot" aria-hidden />
+              {lead.threads}
+            </span>
+          )}
+          {activity && (lead?.threads ? activity.working : true) && (
             <span className="viewer-status" role="status">
               {activity.text}
               {activity.detail && <span className="viewer-detail">{` | ${activity.detail}`}</span>}

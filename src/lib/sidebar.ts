@@ -28,6 +28,8 @@ export interface SidebarChat {
   coordinator?: boolean;
   /** A thread the user marked resolved: folded under Resolved. */
   resolved?: boolean;
+  /** A thread whose branch its chat asked the user to merge. */
+  ready?: boolean;
 }
 
 /** A chat, or a team: its Lead's chat with the agents it runs nested under it. */
@@ -139,8 +141,8 @@ export function chipOf(item: SidebarChat | SidebarItem): CompactChip {
 }
 
 /**
- * A project's coordinator, when it has one. The project is that chat: the sidebar lists it as the project's one row (its threads
- * are in the chat's own list), and choosing the project opens it. Any chat beside it (a routine's) is listed after it.
+ * A project's coordinator, when it has one: listed first in the project with its threads nested under it, and choosing the
+ * project opens it. Any chat beside it is listed after it.
  */
 export function coordinatorOf(items: SidebarItem[]): SidebarItem | undefined {
   return items.find((i) => i.coordinator);
@@ -246,16 +248,15 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
     // A chat with threads: the chat, and every thread it started.
     const members = teamNodes(nodes, slot);
     const needing = new Set(needingYou(members, chats.slots));
-    const agents = members.filter((n) => n.role === "worker").map((n) => row(n.slot, needing.has(n.slot)));
+    const merging = new Set((s.proposals ?? []).filter((p) => p.status === "open").map((p) => p.worker));
+    const agents = members.filter((n) => n.role === "worker").map((n) => ({ ...row(n.slot, needing.has(n.slot)), ...(merging.has(n.slot) ? { ready: true } : {}) }));
     for (const a of agents) if (a.sessionId) project.sessionIds.push(a.sessionId);
     const lead = row(slot, needing.has(slot));
     const all = [lead, ...agents];
     const team = teamRecency(all.map((c) => recencyOf(chats.slots[c.slot], c.state)));
     recency.set(slot, team);
     const state: ChatDot = needing.size > 0 ? "waiting" : all.some((c) => c.state === "running") ? "running" : "done";
-    // A coordinator's row stands for its threads too (they aren't listed in the sidebar): it is the current one while a thread is on screen.
-    const active = lead.coordinator ? all.some((c) => c.active) : lead.active;
-    project.items.push({ kind: "team", ...lead, state, unread: state !== "waiting" && all.some((c) => c.unread), background: all.reduce((n, c) => n + c.background, 0), active, ...(team.at ? { at: team.at } : {}), agents });
+    project.items.push({ kind: "team", ...lead, state, unread: state !== "waiting" && all.some((c) => c.unread), background: all.reduce((n, c) => n + c.background, 0), ...(team.at ? { at: team.at } : {}), agents });
     if (needing.size > 0) {
       project.needs += needing.size;
       const first = [...needing][0];

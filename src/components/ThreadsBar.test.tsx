@@ -70,7 +70,7 @@ describe("the Threads line over a chat's box", () => {
     fireEvent.click(line());
     fireEvent.click(screen.getByRole("button", { name: "+ New thread" }));
     expect(onNewOpen).toHaveBeenCalledWith(true);
-    expect(screen.getByRole("button", { name: /Review:/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Review before merging:/ })).toBeTruthy();
   });
 
   it("shows the New thread form when asked, even before the chat has threads", () => {

@@ -40,6 +40,14 @@ import { PaneTabsMenu, type TabBadge } from "./PaneTabsMenu";
 import { commentsMessage, type CommentControls } from "../lib/diffComments";
 import { CommentBar } from "./DiffComments";
 import { matchChanged, type PageFindings, type Verdict } from "../lib/review";
+import type { ThreadsView } from "../lib/threads";
+import type { ThreadSuggestion } from "../types";
+import { SuggestedTab, ThreadsTab } from "./ThreadsPane";
+
+/** A coordinator's own tabs, in front of the others. */
+type CoordTab = "threads" | "suggested";
+/** The other tabs a coordinator's strip shows, as Claude's project pane does: what changed, and the pull requests. */
+const COORD_STRIP: Tab[] = ["changes", "pulls"];
 
 const FullDiff = lazy(() => import("./FullDiff"));
 
@@ -122,6 +130,12 @@ interface Props {
   comments?: CommentControls;
   /** A Review: the findings of the page on screen, drawn under their lines in the diff. */
   findings?: PageFindings | null;
+  /**
+   * On a project's coordinator: the pane opens on its Threads (grouped as Claude's projects group them) and Suggested tabs,
+   * with Changes and Pull requests after them. `docked`: the thread whose question waits in the coordinator's box; `openKey`
+   * changes to bring Threads up (the threads line over the box was clicked).
+   */
+  coordinator?: { lead: string; view: ThreadsView | null; suggestions: ThreadSuggestion[]; docked: string | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; openKey?: number };
   selected: string | null;
   follow: boolean;
   refreshKey: number;
@@ -153,10 +167,17 @@ export function ReviewPanel(props: Props) {
   const chatId = `${props.chat?.slot ?? ""}\n${props.chat?.session ?? ""}`;
   const [shown, setShown] = useState<{ chat: string; tab: Tab }>(() => ({ chat: chatId, tab: chatTabOf(props.chat) }));
   const tab = shown.chat === chatId ? shown.tab : chatTabOf(props.chat);
+  // A coordinator opens on its Threads, each time it comes on screen; another tab picked in it wins until then.
+  const coord = props.coordinator;
+  const [coordShown, setCoordShown] = useState<{ chat: string; tab: CoordTab | null }>({ chat: chatId, tab: "threads" });
+  const coordTab: CoordTab | null = coord ? (coordShown.chat === chatId ? coordShown.tab : "threads") : null;
+  const setCoordTab = (next: CoordTab | null) => setCoordShown({ chat: chatId, tab: next });
   const setTab = (next: Tab) => {
     keepChatTab(props.chat, next);
     setShown({ chat: chatId, tab: next });
+    setCoordTab(null);
   };
+  useRequest("threads", coord?.openKey, () => setCoordTab("threads"));
   // A tab picked in a new chat before its first message is kept under its session once it has one, to outlast a restart.
   useEffect(() => adoptSession(props.chat), [props.chat?.session]);
   const count = props.files.length;
@@ -232,7 +253,11 @@ export function ReviewPanel(props: Props) {
     document.getElementById(tabId(tab))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [tab]);
   // The strip: the pinned tabs, then the open one if it isn't pinned, so you always see where you are.
-  const strip = pinned.includes(tab) ? pinned : [...pinned, tab];
+  const base = coord ? COORD_STRIP : pinned;
+  const strip = base.includes(tab) ? base : [...base, tab];
+  // The tab whose panel shows: none of these while a coordinator's own tab is open.
+  const shownTab: Tab | null = coordTab ? null : tab;
+  const waiting = coord?.view?.counts.waiting ?? 0;
   // ⌘1 to ⌘9 open the strip's tabs in order, each named for its tab in the palette, and the panel with them when it is put
   // away (as Xcode's navigator does). Not while it is hidden.
   const label = (n: number) => TABS.find((t) => t.id === strip[n - 1])?.label;
@@ -266,22 +291,34 @@ export function ReviewPanel(props: Props) {
             if (to !== null) tabs[to].click();
           }}
         >
+          {coord && (
+            <>
+              <button id="review-threads-tab" role="tab" tabIndex={coordTab === "threads" ? 0 : -1} aria-selected={coordTab === "threads"} className={coordTab === "threads" ? "active" : ""} title="This project's threads, by what they need" onClick={() => setCoordTab("threads")}>
+                Threads
+                {waiting > 0 && <span className="tab-count attention">{waiting}</span>}
+              </button>
+              <button id="review-suggested-tab" role="tab" tabIndex={coordTab === "suggested" ? 0 : -1} aria-selected={coordTab === "suggested"} className={coordTab === "suggested" ? "active" : ""} title="Threads the coordinator suggests: nothing runs until you start one" onClick={() => setCoordTab("suggested")}>
+                Suggested
+                {coord.suggestions.length > 0 && <span className="tab-count attention">{coord.suggestions.length}</span>}
+              </button>
+            </>
+          )}
           {strip.map((id) => (
-            <button key={id} id={tabId(id)} role="tab" tabIndex={tab === id ? 0 : -1} aria-selected={tab === id} className={tab === id ? "active" : ""} title={pinned.includes(id) ? TAB_TITLE[id] : "Not pinned: shown here until you open another tab"} onClick={() => setTab(id)}>
+            <button key={id} id={tabId(id)} role="tab" tabIndex={shownTab === id ? 0 : -1} aria-selected={shownTab === id} className={shownTab === id ? "active" : ""} title={base.includes(id) ? TAB_TITLE[id] : "Not pinned: shown here until you open another tab"} onClick={() => setTab(id)}>
               {TABS.find((t) => t.id === id)!.label}
               {badges[id] && <span className={`tab-count${badges[id].failed ? " failed" : ""}`}>{badges[id].text}</span>}
             </button>
           ))}
         </div>
         <PaneTabsMenu pinned={pinned} onPinned={setPinned} current={tab} badges={badges} onOpen={setTab} />
-        {tab === "changes" && props.onScope && <ScopeMenu {...props} onScope={props.onScope} />}
-        {tab === "changes" && (props.worktrees || props.worktree) && <WorktreeSwitcher folder={props.folder} worktree={props.worktree} worktrees={props.worktrees} />}
-        {tab === "changes" && props.onShip && count > 0 && (
+        {shownTab === "changes" && props.onScope && <ScopeMenu {...props} onScope={props.onScope} />}
+        {shownTab === "changes" && (props.worktrees || props.worktree) && <WorktreeSwitcher folder={props.folder} worktree={props.worktree} worktrees={props.worktrees} />}
+        {shownTab === "changes" && props.onShip && count > 0 && (
           <button className="ghost ship-it" onClick={props.onShip} title="Commit, push and open a pull request: you check each step first">
             Ship it…
           </button>
         )}
-        {tab === "changes" && allRevert && rv && count > 0 && (
+        {shownTab === "changes" && allRevert && rv && count > 0 && (
           <button
             className="ghost revert-all"
             aria-label="Revert all"
@@ -319,7 +356,17 @@ export function ReviewPanel(props: Props) {
           }}
         />
       )}
-      {tab === "changes" && (
+      {coord && coordTab === "threads" && (
+        <div className="tab-body" role="tabpanel" aria-labelledby="review-threads-tab">
+          <ThreadsTab lead={coord.lead} view={coord.view} docked={coord.docked} onOpen={coord.onOpen} onResolve={coord.onResolve} />
+        </div>
+      )}
+      {coord && coordTab === "suggested" && (
+        <div className="tab-body" role="tabpanel" aria-labelledby="review-suggested-tab">
+          <SuggestedTab lead={coord.lead} suggestions={coord.suggestions} />
+        </div>
+      )}
+      {shownTab === "changes" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("changes")}>
           <ChangesTab
             {...props}
@@ -332,48 +379,48 @@ export function ReviewPanel(props: Props) {
           />
         </div>
       )}
-      {tab === "plan" && (
+      {shownTab === "plan" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("plan")}>
           <PlanTab {...props} view={planView} onView={setPlanView} />
         </div>
       )}
-      {tab === "pulls" && (
+      {shownTab === "pulls" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("pulls")}>
           {props.folder ? <PullsTab view={pulls} onAct={props.pulls?.onAct} names={props.pulls?.names} branch={chatBranch(pulls.data, props.folder, props.worktree?.branch ?? null)} /> : <TabEmpty title="Pull requests">Open a folder to see its project's pull requests.</TabEmpty>}
         </div>
       )}
-      {tab === "tests" && (
+      {shownTab === "tests" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("tests")}>
           {runs.length > 0 ? <TestsTab runs={runs} selected={shownRun} onSelect={setShownRun} onOpenLocation={openLocation} /> : <TabEmpty title="Tests">Test runs show here when Claude runs your tests.</TabEmpty>}
         </div>
       )}
-      {tab === "checks" && (
+      {shownTab === "checks" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("checks")}>
           <ChecksTab view={checksView} busy={props.prChecks?.busy ?? false} onSend={props.prChecks?.onSend ?? (() => Promise.resolve())} onStop={props.prChecks?.onStop ?? (() => {})} />
         </div>
       )}
-      {tab === "network" && (
+      {shownTab === "network" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("network")}>
           {hasNetwork && props.folder ? <NetworkTab folder={props.folder} view={network} onSummarize={props.onSummarizeRequest ?? null} busy={props.chatBusy} /> : <NetworkEmpty />}
         </div>
       )}
-      {tab === "dashboard" && (
+      {shownTab === "dashboard" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("dashboard")}>
           {props.folder ? <DashboardTab folder={props.folder} refreshKey={props.refreshKey} /> : <TabEmpty title="Dashboard">Open a folder to see its dashboards.</TabEmpty>}
         </div>
       )}
-      {tab === "artifacts" && (
+      {shownTab === "artifacts" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("artifacts")}>
           {props.folder ? <ArtifactsTab folder={props.folder} refreshKey={props.refreshKey} open={artifactOpen} busy={props.chatBusy} onRefresh={props.onRefreshArtifact} /> : <TabEmpty title="Artifacts">Open a folder to see its artifacts.</TabEmpty>}
         </div>
       )}
-      {tab === "todos" && (
+      {shownTab === "todos" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("todos")}>
           {props.folder ? <TodosTab folder={props.folder} chats={props.todos?.chats ?? {}} onStart={props.todos?.onStart} onOpenChat={props.todos?.onOpenChat ?? (() => {})} /> : <TabEmpty title="To-dos">Open a folder to see its project's to-dos.</TabEmpty>}
         </div>
       )}
       {/* Kept mounted while hidden so the tree keeps its expanded folders across tab switches. */}
-      <div className="tab-body" role="tabpanel" aria-labelledby={tabId("files")} hidden={tab !== "files"}>
+      <div className="tab-body" role="tabpanel" aria-labelledby={tabId("files")} hidden={shownTab !== "files"}>
         <FilesTab
           folder={props.folder}
           ready={props.ready}

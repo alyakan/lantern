@@ -352,7 +352,7 @@ describe("restoring a chat with threads at launch", () => {
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     fireEvent.click(await threadsLine());
-    expect(await screen.findByRole("button", { name: "Review: On" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Review before merging: On" })).toBeInTheDocument();
     // It starts with the setting (a line in its prompt): nothing is told afterwards, and no thread starts for it.
     const lead = calls.find(([c, a]) => c === "open_session" && a?.sessionId === "bbbb22")?.[1] as { settings: { review_threads?: boolean } };
     expect(lead.settings.review_threads).toBe(true);
@@ -385,17 +385,17 @@ describe("restoring a chat with threads at launch", () => {
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     fireEvent.click(await threadsLine());
-    fireEvent.click(await screen.findByRole("button", { name: "Review: Off" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Review before merging: Off" }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Review a thread's work before merging/ }));
     await waitFor(() => expect(calls.filter(([c]) => c === "orchestra_set_review").pop()?.[1]).toMatchObject({ on: true }));
-    expect(await screen.findByRole("button", { name: "Review: On" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Review before merging: On" })).toBeInTheDocument();
   });
 
   it("brings a chat saved without the setting back with it off", async () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     fireEvent.click(await threadsLine());
-    expect(await screen.findByRole("button", { name: "Review: Off" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Review before merging: Off" })).toBeInTheDocument();
   });
 
   it("brings the threads back on the mode they had, not just the ones the user had looked at", async () => {

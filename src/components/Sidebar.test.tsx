@@ -132,28 +132,37 @@ describe("the open sidebar's projects", () => {
     expect(screen.queryByRole("region", { name: "network-monitor" })).toBeNull();
   });
 
-  it("lists a project with a coordinator as that one row (no threads under it), and choosing the project opens it", async () => {
+  it("lists a project's coordinator first with its threads under it, each saying what it needs, and choosing the project opens it", async () => {
     const coordinated: ProjectOpen = {
       items: [
-        { kind: "team", ...chat("lead", "Coordinator", { coordinator: true, state: "running" }), agents: [chat("a1", "Fix login", { state: "running" }), chat("a2", "API docs")] },
+        {
+          kind: "team",
+          ...chat("lead", "Coordinator", { coordinator: true, state: "waiting" }),
+          agents: [chat("a1", "Fix login", { state: "waiting" }), chat("a2", "API docs", { ready: true }), chat("a3", "Old spike", { resolved: true })],
+        },
         { kind: "chat", ...chat("r1", "Routine: nightly") },
       ],
       sessionIds: [],
-      needs: 0,
+      needs: 1,
       target: null,
     };
     const { h } = setup({ open: { [LANTERN]: coordinated } });
     await waitFor(() => expect(regions()).toEqual(["lantern"]));
-    // The coordinator's row, and the routine's chat beside it; none of the moved chats, and no line to unfold them.
-    expect(rowOf(/^Coordinator/)).toBeInTheDocument();
+    // The coordinator says how many threads it has and how many need you; the routine's chat stays beside it.
+    expect(rowOf(/^Coordinator/)).toHaveTextContent("2 threads · 1 needs you");
     expect(rowOf(/^Routine: nightly/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /threads? in Coordinator/ })).toBeNull();
-    expect(screen.queryByText("Fix login")).toBeNull();
-    // Choosing the project goes to the coordinator, and there is nothing to fold.
+    // Its threads are always listed under it, each saying what it needs; the resolved one folds away.
+    const threads = screen.getByRole("list", { name: "Threads in Coordinator" });
+    expect(within(threads).getByRole("button", { name: /^Fix login/ })).toHaveTextContent("Waiting on you");
+    expect(within(threads).getByRole("button", { name: /^API docs/ })).toHaveTextContent("Ready to merge");
+    expect(screen.queryByText("Old spike")).toBeNull();
+    fireEvent.click(within(threads).getByRole("button", { name: /Resolved · 1/ }));
+    expect(screen.getByText("Old spike")).toBeInTheDocument();
+    fireEvent.click(within(threads).getByRole("button", { name: /^Fix login/ }));
+    expect(h.onChat).toHaveBeenCalledWith("a1");
+    // Choosing the project goes to the coordinator.
     fireEvent.click(within(project("lantern")).getByRole("button", { name: /^lantern/ }));
     expect(h.onChat).toHaveBeenCalledWith("lead");
-    expect(project("lantern").querySelector(".sb-fold")).toBeNull();
-    expect(screen.getByText("Coordinator")).toBeInTheDocument();
   });
 
   it("has no past chats and no Show all: History has them", async () => {

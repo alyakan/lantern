@@ -2659,6 +2659,13 @@ export default function App() {
   const canThread = !!state.orchestrator && !chats.agents[active] && !!state.folder;
   const [newThreadFor, setNewThreadFor] = useState<string | null>(null);
   useAction("new-thread", () => setNewThreadFor(active), canThread);
+  // On a coordinator the threads live in the pane's Threads tab: the line over its box brings that tab up (and the pane).
+  const coordinator = !!state.coordinator && !chats.agents[active];
+  const [threadsKey, setThreadsKey] = useState(0);
+  const showThreads = () => {
+    if (reviewCollapsed) setReviewCollapsed(false);
+    setThreadsKey(Date.now());
+  };
 
   const lastTurn = [...state.items].reverse().find((it) => it.type === "turn");
   const lastTurnMs = lastTurn?.type === "turn" ? lastTurn.durationMs : null;
@@ -2674,6 +2681,9 @@ export default function App() {
   const steadyHandlers = useSteady({
     onDecide: decide,
     onOpenFile: openFile,
+    // A thread's card in the chat (started, or its report) opens the thread, while it is still open.
+    threadNamed: (name: string) => Object.entries(chats.agents).find(([slot, a]) => a.parent === active && a.name === name && !!chats.slots[slot])?.[0] ?? null,
+    onOpenThread: (slot: string) => switchTo(slot),
     onStopShell: (id: string) => api.stopShell(active, id).catch(() => {}),
     // A reply that couldn't be typed says so in the command's block (the command most likely just ended).
     onShellInput: (id: string, text: string) => api.shellInput(active, id, text).catch((e) => dispatch({ type: "ui_event", event: { kind: "shell_output", id, text: `\n${errText(e)}\n` } })),
@@ -3342,7 +3352,7 @@ export default function App() {
     <MessageInput
       key={`input-${active}-${composerEpoch}`}
       todos={state.todos}
-      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} />}
+      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onShowPane={coordinator ? showThreads : undefined} />}
       status={state.status}
       waiting={state.status === "running" && hasPendingPrompt(state.items)}
       provider={state.provider}
@@ -3368,7 +3378,7 @@ export default function App() {
       onWorkflowChange={(w) => changeWorkflow(w)}
       holdsAgents={holdsAgents(active)}
       model={state.model}
-      idlePlaceholder={onDeck ? "Ask about this deck…" : stepsView ? (flavour === "review" ? "Ask about this file…" : "Ask about this page or change it…") : stepsMode && hero ? explain && flavour === "build" ? "What do you want to learn, and what for?" : heroPlaceholder(agentName(state.provider))[flavour ?? "none"] : undefined}
+      idlePlaceholder={onDeck ? "Ask about this deck…" : stepsView ? (flavour === "review" ? "Ask about this file…" : "Ask about this page or change it…") : stepsMode && hero ? explain && flavour === "build" ? "What do you want to learn, and what for?" : heroPlaceholder(agentName(state.provider))[flavour ?? "none"] : coordinator ? "Tell the coordinator what you need…" : undefined}
       sendAndNext={stepsView && !onDeck ? (text) => sendIn(active, andNext(text)) : undefined}
       hero={hero}
       folder={state.folder}
@@ -3472,6 +3482,7 @@ export default function App() {
           onBringOld={bringHere}
           branch={branch}
           activity={activityStatus(state, finishedAt[active] ?? null)}
+          lead={coordinator ? { title: "Coordinator", threads: threads && threads.counts.total > 0 ? (threads.counts.total === 1 ? "1 thread" : `${threads.counts.total} threads`) : null } : undefined}
           issues={{ failed }}
           background={state.backgroundTasks}
           onStopTask={(id) => api.stopTask(active, id)}
@@ -3634,6 +3645,11 @@ export default function App() {
                     : undefined
                 }
                 findings={reviewSteps && pageFindings?.slot === active ? pageFindings.findings : null}
+                coordinator={
+                  coordinator
+                    ? { lead: active, view: threads, suggestions: state.suggestions ?? [], docked: threadAsk?.slot ?? null, onOpen: switchTo, onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), openKey: threadsKey || undefined }
+                    : undefined
+                }
                 revert={{
                   slot: active,
                   blocked: state.status === "running" ? "Wait for Claude to finish before reverting." : null,

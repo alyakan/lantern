@@ -17,6 +17,49 @@ const NEW_MS = 2000;
 
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "That didn't work.");
 
+type Confirming = "failed" | "running" | null;
+
+/**
+ * Approving a proposal: `approve` merges; `onApprove` first lets tests that passed, never ran, or are out of date (the branch
+ * changed since) through, and asks once more (`setConfirming`) over ones still going or that failed on this very branch.
+ */
+function approvalOf(proposal: MergeProposal, tests: ReturnType<typeof useMergeTests>, actions: ReturnType<typeof useNodeActions>, setBusy: (b: boolean) => void, setConfirming: (c: Confirming) => void) {
+  const approve = () => {
+    setBusy(true);
+    actions.approveMerge(proposal.worker);
+  };
+  const onApprove = () => {
+    const last = tests.info?.last;
+    if (tests.going) return setConfirming("running");
+    if (!last || last.stale || last.result === "passed") return approve();
+    // Looked at again first: a thread may have fixed the branch since the user last looked at the card.
+    void tests.refresh().then((fresh) => {
+      const now = fresh ?? tests.info;
+      if (now?.running) setConfirming("running");
+      else if (now?.last && !now.last.stale && now.last.result !== "passed") setConfirming("failed");
+      else approve();
+    });
+  };
+  return { approve, onApprove };
+}
+
+/**
+ * What the Threads pane's Ready-to-merge card needs to merge a thread's branch: the same checks the merge card makes (tests
+ * first, asked once more over failing or running ones), its state, and what to say about the tests.
+ */
+export function useMergeApproval(proposal: MergeProposal) {
+  const actions = useNodeActions();
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<Confirming>(null);
+  const tests = useMergeTests(proposal.worker, proposal.status === "open", [proposal.commits, proposal.files.length, proposal.uncommitted, proposal.attempts, proposal.problem]);
+  useEffect(() => {
+    setBusy(false);
+    setConfirming(null);
+  }, [proposal.status, proposal.problem, proposal.attempts]);
+  const { approve, onApprove } = approvalOf(proposal, tests, actions, setBusy, setConfirming);
+  return { busy, confirming, setConfirming, approve, onApprove, tests, review: () => actions.reviewMerge(proposal.worker), decline: () => actions.declineMerge(proposal.worker) };
+}
+
 /**
  * A worker's branch the main agent asks the user to merge: what it adds, and the two answers. Only the user can approve
  * it; the main agent can ask. Once merged it offers one "Tidy up": close the agent and remove its worktree and branch.
@@ -35,7 +78,7 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
   // The files whose changes are opened under their names.
   const [opened, setOpened] = useState<string[]>([]);
   // Asked once more before merging over tests that failed (or are still going).
-  const [confirming, setConfirming] = useState<"failed" | "running" | null>(null);
+  const [confirming, setConfirming] = useState<Confirming>(null);
   const open = proposal.status === "open";
   const tests = useMergeTests(proposal.worker, open, [proposal.commits, proposal.files.length, proposal.uncommitted, proposal.attempts, proposal.problem]);
   // "Tidy up" on a merged branch: closes its agent, worktree and branch. Asked about first only when the check finds something to lose.
@@ -110,24 +153,7 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
     );
   }
 
-  const approve = () => {
-    setBusy(true);
-    actions.approveMerge(proposal.worker);
-  };
-  // Tests that passed, never ran, or are out of date (the branch changed since) don't stand in the way. Ones still going
-  // or that failed on this very branch ask once more first.
-  const onApprove = () => {
-    const last = tests.info?.last;
-    if (tests.going) return setConfirming("running");
-    if (!last || last.stale || last.result === "passed") return approve();
-    // Looked at again first: a worker may have fixed the branch since the user last looked at the card.
-    void tests.refresh().then((fresh) => {
-      const now = fresh ?? tests.info;
-      if (now?.running) setConfirming("running");
-      else if (now?.last && !now.last.stale && now.last.result !== "passed") setConfirming("failed");
-      else approve();
-    });
-  };
+  const { approve, onApprove } = approvalOf(proposal, tests, actions, setBusy, setConfirming);
   const added = proposal.files.reduce((n, f) => n + f.added, 0);
   const removed = proposal.files.reduce((n, f) => n + f.removed, 0);
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
