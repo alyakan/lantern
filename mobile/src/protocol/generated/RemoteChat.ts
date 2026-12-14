@@ -68,4 +68,8 @@ resolved?: boolean,
 /**
  * On a coordinator (a Lead): the threads it suggested that wait for the user to start or dismiss. Left out when there are none.
  */
-suggestions?: Array<RemoteThreadSuggestion>, };
+suggestions?: Array<RemoteThreadSuggestion>, 
+/**
+ * A thread whose merge proposal waits for the user (the merge itself is approved on the Mac). Left out when it doesn't.
+ */
+ready_to_merge?: boolean, };

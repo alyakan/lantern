@@ -61,6 +61,8 @@ pub struct ChatInfo {
     pub coordinator: bool,
     pub resolved: bool,
     pub suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
+    /// A merge proposal for this thread waits for the user (said by its Lead's MergeProposed, not by the window).
+    pub ready_to_merge: bool,
 }
 
 /// Whose team an agent is in, as the window says.
@@ -164,6 +166,8 @@ struct Log {
     coordinator: bool,
     resolved: bool,
     suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
+    /// A merge proposal for it is open: its Lead said so (MergeProposed) and nothing has ended it (MergeResolved).
+    merge_open: bool,
 }
 
 impl Log {
@@ -277,6 +281,7 @@ impl Log {
             coordinator: self.coordinator,
             resolved: self.resolved,
             suggestions: self.suggestions.clone(),
+            ready_to_merge: self.merge_open,
         }
     }
 
@@ -575,6 +580,12 @@ impl SessionHub {
         log.keep(ev, self.cap);
         log.last_seq = ev.seq;
         log.active_at = (self.now)();
+        // A Lead says which of its threads waits on a merge, and when that ends. Only a thread the hub lists: this must never make one appear.
+        match &ev.event {
+            UiEvent::MergeProposed { worker, .. } => chats.get_mut(worker).iter_mut().for_each(|w| w.merge_open = true),
+            UiEvent::MergeResolved { worker, .. } => chats.get_mut(worker).iter_mut().for_each(|w| w.merge_open = false),
+            _ => {}
+        }
     }
 
     /// A chat's claude starts in `folder` (it is listed from now on, before its first event).
@@ -958,6 +969,22 @@ mod tests {
             Since::Events(e) => e.into_iter().map(|e| e.event).collect(),
             Since::TooOld { .. } => panic!("expected events"),
         }
+    }
+
+    #[test]
+    fn a_thread_is_ready_to_merge_from_its_leads_proposal_until_the_lead_says_it_ended() {
+        let hub = hub();
+        hub.opened("lead", "/p");
+        hub.opened("w1", "/p-wt/w1");
+        let proposed = |worker: &str| UiEvent::MergeProposed { worker: worker.into(), name: "Login".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![] };
+        feed(&hub, "lead", vec![proposed("w1")]);
+        assert!(hub.chat("w1").unwrap().ready_to_merge);
+        assert!(!hub.chat("lead").unwrap().ready_to_merge, "the Lead itself waits on nothing");
+        feed(&hub, "lead", vec![UiEvent::MergeResolved { worker: "w1".into(), outcome: "merged".into(), detail: "main".into() }]);
+        assert!(!hub.chat("w1").unwrap().ready_to_merge);
+        // A thread the hub doesn't list is not made to appear by it.
+        feed(&hub, "lead", vec![proposed("gone")]);
+        assert!(hub.chat("gone").is_none());
     }
 
     #[test]

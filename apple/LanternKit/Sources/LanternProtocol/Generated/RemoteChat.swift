@@ -29,6 +29,8 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// What the chat runs on when that isn't Claude Code ("Codex", an endpoint's name), as the Mac's window says. None for a Claude chat,
     /// and from a Mac that doesn't say.
     public var provider: String?
+    /// A thread whose merge proposal waits for the user (the merge itself is approved on the Mac). Left out when it doesn't.
+    public var readyToMerge: Bool?
     /// A thread the user marked done on the Mac. Left out when it isn't.
     public var resolved: Bool?
     /// For a team's agent: its role as the Mac names it ("Reviewer"). None when it has none.
@@ -41,7 +43,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// Chat, Step by step or Team, as the Mac's window says (None until it has, or from a Mac that doesn't).
     public var workflow: RemoteWorkflow?
 
-    public init(account: String? = nil, activeAt: Int, coordinator: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, resolved: Bool? = nil, role: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
+    public init(account: String? = nil, activeAt: Int, coordinator: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, readyToMerge: Bool? = nil, resolved: Bool? = nil, role: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
         self.account = account
         self.activeAt = activeAt
         self.coordinator = coordinator
@@ -54,6 +56,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         self.project = project
         self.projectColor = projectColor
         self.provider = provider
+        self.readyToMerge = readyToMerge
         self.resolved = resolved
         self.role = role
         self.slot = slot
@@ -76,6 +79,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         case project
         case projectColor = "project_color"
         case provider
+        case readyToMerge = "ready_to_merge"
         case resolved
         case role
         case slot
@@ -99,6 +103,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         project = try c.decodeIfPresent(String.self, forKey: .project)
         projectColor = try c.decodeIfPresent(String.self, forKey: .projectColor)
         provider = try c.decodeIfPresent(String.self, forKey: .provider)
+        readyToMerge = try c.decodeIfPresent(Bool.self, forKey: .readyToMerge)
         resolved = try c.decodeIfPresent(Bool.self, forKey: .resolved)
         role = try c.decodeIfPresent(String.self, forKey: .role)
         slot = try c.decode(String.self, forKey: .slot)
@@ -122,6 +127,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         try c.encodeIfPresent(project, forKey: .project)
         try c.encodeIfPresent(projectColor, forKey: .projectColor)
         try c.encodeIfPresent(provider, forKey: .provider)
+        try c.encodeIfPresent(readyToMerge, forKey: .readyToMerge)
         try c.encodeIfPresent(resolved, forKey: .resolved)
         try c.encodeIfPresent(role, forKey: .role)
         try c.encode(slot, forKey: .slot)
