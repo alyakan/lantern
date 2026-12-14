@@ -17,7 +17,7 @@
             if requested == .starting { return startTag("s1") }
             // `-at asleep`: the chat the Mac let go to sleep, with its wake button.
             if requested == .chat, at == "asleep" { return "f" }
-            // `-at thread`: a thread of chat "b", with its link back over the box (`-at threads`: "b" with its Threads line).
+            // `-at thread`: a thread of chat "b", on top of it (`-at threads`: "b" with its Threads line).
             if requested == .chat, at == "thread" { return "t1" }
             // `-at photos`: a quiet chat with two photos attached in its box.
             if requested == .chat, at == "photos" { return "a" }
@@ -374,7 +374,11 @@
                     ]),
                 ])])]), requestId: "p3", slot: "a", toolName: "AskUserQuestion"),
             ]
-            m.sync.apply(.waiting(calm ? [] : waiting, observed: [:]))
+            // `-fixture home -at thread-hero`: the oldest thing waiting is a thread's, so Needs you names its chat.
+            let threadWaits = Fixture.at == "thread-hero" ? [
+                Waiting(at: now - 3 * min, chatTitle: "Sync layer", input: .object(["action": .string("push the branch for review"), "details": .string("It goes to origin as feat/sync-layer.")]), requestId: "t1p", slot: "t1", toolName: "Approval"),
+            ] : []
+            m.sync.apply(.waiting(calm ? [] : threadWaits + waiting, observed: [:]))
             m.pins.set("d", pinned: true)
             m.seen.markSeen("e", at: now)
         }

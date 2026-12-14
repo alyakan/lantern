@@ -56,4 +56,16 @@ struct ThreadsTests {
         #expect(threadParentOf(list, slot: "main") == nil)
         #expect(threadParentOf([chat("main", title: nil), chat("w1", lead: "main")], slot: "w1")?.title == "New chat")
     }
+
+    /// However a thread is opened (its chat's list, a notification, Needs you), it is on top of the chat that started it, so Back
+    /// goes to that chat and not to the chat list.
+    @Test func aThreadOpensOnTopOfTheChatThatStartedIt() {
+        let list = [chat("main", title: "Build the login flow"), chat("w1", lead: "main"), chat("w2", lead: "closed"), chat("plain")]
+        #expect(threadStack(open: "w1", chats: list) == ThreadStack(root: "main", threads: ["w1"]))
+        #expect(threadStack(open: "main", chats: list) == ThreadStack(root: "main", threads: []))
+        #expect(threadStack(open: "plain", chats: list) == ThreadStack(root: "plain", threads: []))
+        // Its chat isn't open any more: the thread opens on its own.
+        #expect(threadStack(open: "w2", chats: list) == ThreadStack(root: "w2", threads: []))
+        #expect(threadStack(open: nil, chats: list) == ThreadStack(root: nil, threads: []))
+    }
 }

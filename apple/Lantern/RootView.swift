@@ -113,7 +113,9 @@ struct ChatsView: View {
                     .id(open)
                     .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
             } else if let open {
-                ChatScreen(slot: open) { self.open = $0 }
+                // A thread opens on top of the chat that started it, so Back goes to that chat.
+                let stack = threadStack(open: open, chats: model.sync.state.chats)
+                ChatStack(root: stack.root ?? open, threads: stack.threads) { self.open = $0 }
                     .id(open)
                     // On a phone a chat has the whole screen; its box sits where the tab bar was.
                     .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)

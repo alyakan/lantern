@@ -330,6 +330,17 @@ struct HeroTests {
         #expect(heroOf(Array(list.prefix(2)))?.more == "1 more needs you")
     }
 
+    @Test func aThreadThatNeedsYouNamesTheChatThatStartedIt() throws {
+        let chats = [chat("main", title: "Split the login work"), chat("w1", title: "Sync layer", lead: "main")]
+        let h = try #require(heroOf(cards([wait("t", slot: "w1")], chats: chats)))
+        #expect(h.title == "Sync layer")
+        #expect(h.thread == "Thread in Split the login work")
+        #expect(h.slot == "w1")
+        // A chat that isn't a thread, and a thread whose chat isn't open, say nothing of the kind.
+        #expect(try #require(heroOf(cards([wait()], chats: [chat()]))).thread == nil)
+        #expect(try #require(heroOf(cards([wait("t", slot: "w1")], chats: [chats[1]]))).thread == nil)
+    }
+
     @Test func aChatWithNoProjectSaysOnlyThatItNeedsYou() throws {
         let h = try #require(heroOf(cards([wait()], chats: [chat(project: nil)])))
         #expect(h.kicker == "Needs you")

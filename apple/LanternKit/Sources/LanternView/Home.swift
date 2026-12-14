@@ -58,6 +58,8 @@ public struct Card: Equatable, Sendable {
     /// "Release 0.1.53, in lantern"
     public var from: String
     public var chat: RemoteChat?
+    /// For a thread, the name of the chat that started it (while that chat is open).
+    public var thread: String? = nil
 }
 
 /// The stack, oldest first: each waiting prompt with what it says and the chat it is in.
@@ -66,7 +68,7 @@ public func cards(_ waiting: [Waiting], chats: [RemoteChat]) -> [Card] {
         let chat = chats.first { $0.slot == w.slot }
         let title = w.chatTitle ?? chat?.title ?? "A chat"
         let from = chat?.project.map { "\(title), in \($0)" } ?? title
-        return Card(waiting: w, view: promptView(w.toolName, w.input), from: from, chat: chat)
+        return Card(waiting: w, view: promptView(w.toolName, w.input), from: from, chat: chat, thread: threadParentOf(chats, slot: w.slot)?.title)
     }
 }
 
@@ -443,6 +445,8 @@ public struct Hero: Equatable, Sendable {
     public var allows: Bool
     /// "2 more need you", or nil.
     public var more: String?
+    /// For a thread: "Thread in <the chat that started it>".
+    public var thread: String? = nil
 }
 
 /// The card for what waits (`list` oldest first, as `cards` gives it), or nil when nothing does. In a project (`in`), only what
@@ -457,7 +461,8 @@ public func heroOf(_ all: [Card], in only: String? = nil) -> Hero? {
         slot: c.waiting.slot, requestId: c.waiting.requestId, kicker: project.isEmpty ? "Needs you" : "Needs you · \(project)",
         title: c.waiting.chatTitle ?? c.chat?.title ?? "A chat", ask: c.view.title,
         code: approval == nil && c.view.kind == .allow ? c.view.detail : nil, note: approval.flatMap { $0.why.isEmpty ? nil : $0.why },
-        allows: c.view.kind == .allow, more: others == 0 ? nil : others == 1 ? "1 more needs you" : "\(others) more need you"
+        allows: c.view.kind == .allow, more: others == 0 ? nil : others == 1 ? "1 more needs you" : "\(others) more need you",
+        thread: c.thread.map { "Thread in \($0)" }
     )
 }
 

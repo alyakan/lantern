@@ -77,6 +77,17 @@ struct NeedsYouHero: View {
                 .foregroundStyle(theme.ink)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
+            if let thread = hero.thread {
+                // A thread: which chat it belongs to, since its own name says little alone.
+                HStack(spacing: 6) {
+                    Image(systemName: "square.stack")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(thread)
+                        .font(.lantern(.footnote).weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(theme.muted)
+            }
             Text(hero.ask)
                 .font(.lantern(.body))
                 .foregroundStyle(theme.ink2)

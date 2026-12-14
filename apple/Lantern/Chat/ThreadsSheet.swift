@@ -4,11 +4,11 @@ import LanternView
 import SwiftUI
 
 /// Over a chat's message box, as on the Mac: in a chat with threads, one slim line saying how they stand ("3 threads · 1 needs
-/// you · 2 working") that opens them in a half sheet; in a thread, the way back to the chat that started it. Nothing otherwise.
+/// you · 2 working") that opens them in a half sheet. Nothing otherwise (a thread is on top of its chat, so Back is its way back).
 struct ThreadsLine: View {
     let slot: String
-    /// Opens another chat in this one's place.
-    let switchTo: (String) -> Void
+    /// Opens a thread on top of this chat.
+    let openThread: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     #if DEBUG
@@ -16,6 +16,8 @@ struct ThreadsLine: View {
     #else
         @State private var open = false
     #endif
+    /// The thread picked in the sheet: it slides in once the sheet is down, so the two moves don't overlap.
+    @State private var picked: String?
 
     var body: some View {
         let s = model.sync.state
@@ -24,23 +26,19 @@ struct ThreadsLine: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Threads, \(threads.line)")
                 .accessibilityHint("Lists this chat's threads")
-                .sheet(isPresented: $open) {
-                    ThreadsSheet(slot: slot) { picked in
+                .sheet(isPresented: $open, onDismiss: {
+                    guard let thread = picked else { return }
+                    picked = nil
+                    openThread(thread)
+                }) {
+                    ThreadsSheet(slot: slot) { thread in
+                        picked = thread
                         open = false
-                        switchTo(picked)
                     }
                     .themed()
                     .environment(model)
                     .presentationDetents([.medium, .large])
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 6)
-                .transition(.opacity)
-        } else if let parent = threadParentOf(s.chats, slot: slot) {
-            Button { switchTo(parent.slot) } label: { back(parent) }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back to \(parent.title)")
-                .accessibilityHint("Opens the chat that started this thread")
                 .padding(.horizontal, 12)
                 .padding(.bottom, 6)
                 .transition(.opacity)
@@ -68,28 +66,10 @@ struct ThreadsLine: View {
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(theme.line, lineWidth: 0.5))
     }
-
-    /// The way back: a chevron and "from <chat>", quiet, at the left.
-    private func back(_ parent: ThreadParent) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "chevron.left")
-                .font(.system(size: 12, weight: .semibold))
-            Text("from \(parent.title)")
-                .font(.lantern(.footnote).weight(.semibold))
-                .lineLimit(1)
-        }
-        .foregroundStyle(theme.ink2)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(theme.surface, in: Capsule())
-        .overlay(Capsule().stroke(theme.line, lineWidth: 0.5))
-        .contentShape(Capsule())
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
 }
 
-/// A chat's threads in a half sheet, grouped as the Mac's list is: Waiting on you, Working, Idle. A tap opens one in this chat's
-/// place.
+/// A chat's threads in a half sheet, grouped as the Mac's list is: Waiting on you, Working, Idle. A tap opens one on top of this
+/// chat.
 struct ThreadsSheet: View {
     let slot: String
     let pick: (String) -> Void

@@ -77,6 +77,25 @@ public func threadParentOf(_ chats: [RemoteChat], slot: String) -> ThreadParent?
     return ThreadParent(slot: parent.slot, title: clean(parent.title) ?? "New chat")
 }
 
+/// What a chat screen shows for the chat that was opened: the chat at its root, and the threads pushed on top of it.
+public struct ThreadStack: Equatable, Sendable {
+    public let root: String?
+    public let threads: [String]
+
+    public init(root: String?, threads: [String]) {
+        self.root = root
+        self.threads = threads
+    }
+}
+
+/// A thread opens on top of the chat that started it (while that chat is open), so Back goes to that chat; anything else opens
+/// on its own. Threads are one level deep, so the stack is at most one thread.
+public func threadStack(open: String?, chats: [RemoteChat]) -> ThreadStack {
+    guard let open else { return ThreadStack(root: nil, threads: []) }
+    if let parent = threadParentOf(chats, slot: open) { return ThreadStack(root: parent.slot, threads: [open]) }
+    return ThreadStack(root: open, threads: [])
+}
+
 private func clean(_ s: String?) -> String? {
     guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
     return t

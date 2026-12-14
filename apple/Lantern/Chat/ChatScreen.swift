@@ -9,6 +9,8 @@ struct ChatScreen: View {
     let slot: String
     /// Opens another chat in this one's place (the inbox in the bar picks one).
     var switchTo: (String) -> Void = { _ in }
+    /// Opens one of this chat's threads on top of it.
+    var openThread: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     #if DEBUG
@@ -110,8 +112,8 @@ struct ChatScreen: View {
             .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    // A chat's threads, or the way back from a thread, stay over whatever holds the box: a docked question, Wake.
-                    ThreadsLine(slot: slot, switchTo: switchTo)
+                    // A chat's threads stay over whatever holds the box: a docked question, Wake.
+                    ThreadsLine(slot: slot, openThread: openThread)
                     Group {
                         if let docked {
                             DecisionDock(item: docked, answer: { allow, answers, message in
