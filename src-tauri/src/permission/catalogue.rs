@@ -41,7 +41,7 @@ pub const READER_ROLE: &str = "reader";
 pub fn instructions(offer: Offer) -> String {
     let mut text = String::from(
         "These are Lantern's tools, the desktop app this chat runs in. A message or block that starts with \"[Lantern: \" is a note from Lantern, not the user's words.
-- steps_guide: the Step by step workflow's page rules, and a flavour's headings and formats. Read it when you are unsure of one, or when Lantern says it couldn't read a page.
+- steps_guide: the Cards workflow's deck rules (a card's shape, the answers), and a flavour's headings and formats. Read it when you are unsure of one, or when Lantern says it couldn't read a deck.
 - review_target: tell Lantern what you are reviewing (a pull request, or the checked-out branch and its base), so its Changes tab compares that. Call it when a review starts and whenever the target changes.
 - network_requests, network_request: the HTTP(S) traffic Lantern's capture recorded from the user's phone (its WireGuard tunnel or Wi-Fi proxy, started in the Network tab). List or search first, then read one request. Use them when the user asks about requests or API responses.
 - network_watch, network_unwatch, network_watches: the requests the user says matter, kept for this folder and shown live in the Network tab.
@@ -56,7 +56,7 @@ pub fn instructions(offer: Offer) -> String {
     text.push('\n');
     text.push_str(crate::webclaude::CHAT_INSTRUCTIONS);
     if offer.steps {
-        text.push_str("\n- reproduce: ask the user to reproduce a bug now, with your diagnostic logging in place. It waits for them and returns whether they could, with their note. Use it in the Step by step workflow's Debug flavour instead of ending your turn to ask.");
+        text.push_str("\n- reproduce: ask the user to reproduce a bug now, with your diagnostic logging in place. It waits for them and returns whether they could, with their note. Use it in the Cards workflow's Debug flavour instead of ending your turn to ask.");
     }
     if offer.git {
         text.push_str("\n- git: read-only git (log, diff, show, status, blame, grep, branch --list…) in your folder or the project's worktrees, run by Lantern. It is the only command you have.");
@@ -124,7 +124,7 @@ fn base_tools(steps: bool) -> Vec<Value> {
         }),
         json!({
             "name": "steps_guide",
-            "description": "How Lantern's Step by step workflow works: the page rules, and each flavour's (Build, Review, Debug, Design) headings and format, and the Explain as you go option, including the shape of the Design map. Read it before working in a flavour you aren't sure of, or when Lantern says it couldn't read a page.",
+            "description": "How Lantern's Cards workflow works: the deck rules (a card's shape, the answers, questions about a card), and each flavour's (Build, Review, Debug, Design) headings and format, and the Explain as you go option, including the shape of the Design map. Read it before working in a flavour you aren't sure of, or when Lantern says it couldn't read a deck.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"flavour": {"type": "string", "enum": crate::args::FLAVOURS.iter().chain([&crate::args::EXPLAIN]).collect::<Vec<_>>(), "description": "One flavour; leave it out for all of them."}},
@@ -160,7 +160,7 @@ fn base_tools(steps: bool) -> Vec<Value> {
     if steps {
         tools.push(json!({
             "name": "reproduce",
-            "description": "The Step by step workflow's Debug flavour: ask the user to reproduce the bug now, with your diagnostic logging in place. Waits until they have, and returns whether they could and anything they noted (e.g. pasted logs). Call it instead of ending your turn to ask them.",
+            "description": "The Cards workflow's Debug flavour: ask the user to reproduce the bug now, with your diagnostic logging in place. Waits until they have, and returns whether they could and anything they noted (e.g. pasted logs). Call it instead of ending your turn to ask them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

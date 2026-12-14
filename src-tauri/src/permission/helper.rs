@@ -168,7 +168,7 @@ impl Server {
                 let text = if resp.allow { format!("The user reproduced the problem.{note}") } else { format!("The user could not reproduce the problem.{note}") };
                 json!({"content": [{"type": "text", "text": text}]})
             }
-            "reproduce" => result_json("reproduce only works in Step by step's Debug flavour. Ask the user to reproduce it in your message and end your turn.".into(), true),
+            "reproduce" => result_json("reproduce only works in Cards' Debug flavour. Ask the user to reproduce it in your message and end your turn.".into(), true),
             other => {
                 let listed: Vec<String> = catalogue::tool_list(self.offer, self.version).iter().filter_map(|t| t["name"].as_str()).filter(|n| *n != "approve").map(String::from).collect();
                 result_json(format!("Lantern has no tool \"{other}\". Its tools here are: {}.", listed.join(", ")), true)
@@ -230,7 +230,7 @@ pub fn steps_guide_text(flavour: &str) -> Result<String, String> {
     use crate::args::{flavour_guide, steps_rules, EXPLAIN, FLAVOURS};
     let one = (!flavour.trim().is_empty()).then(|| flavour_guide(flavour)).flatten();
     if !flavour.trim().is_empty() && one.is_none() {
-        return Err(format!("There is no flavour {flavour:?}. Step by step's flavours are {}, and its option is {EXPLAIN}.", FLAVOURS.join(", ")));
+        return Err(format!("There is no flavour {flavour:?}. Cards' flavours are {}, and its option is {EXPLAIN}.", FLAVOURS.join(", ")));
     }
     let sections: Vec<String> = match one {
         Some(g) => vec![g.text],
@@ -654,7 +654,7 @@ mod tests {
         .unwrap();
         assert!(!called.get());
         assert_eq!(r["result"]["isError"], true);
-        assert_eq!(r["result"]["content"][0]["text"], "reproduce only works in Step by step's Debug flavour. Ask the user to reproduce it in your message and end your turn.");
+        assert_eq!(r["result"]["content"][0]["text"], "reproduce only works in Cards' Debug flavour. Ask the user to reproduce it in your message and end your turn.");
         let tools = handle_message(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), &allow_all).unwrap();
         assert!(!tool_names(&tools).contains(&"reproduce".to_string()));
     }
@@ -1425,14 +1425,14 @@ mod tests {
     fn steps_guide_gives_the_shared_rules_and_one_flavour_or_all() {
         let text = |r: Value| r["content"][0]["text"].as_str().unwrap().to_string();
         let review = text(tool_call("steps_guide", json!({"flavour": "review"})));
-        assert!(review.contains("You work one page at a time") && review.contains("# File N of M") && !review.contains("# Evidence N"));
+        assert!(review.contains("You work in decks") && review.contains("# Findings deck") && !review.contains("# Evidence deck"));
         let all = text(tool_call("steps_guide", json!({})));
-        assert!(all.contains("# File N of M") && all.contains("# Evidence N") && all.contains("# Overview") && all.contains("Explain as you go:"));
+        assert!(all.contains("# Findings deck") && all.contains("# Evidence deck") && all.contains("# Overview") && all.contains("Explain as you go:"));
         let unknown = tool_call("steps_guide", json!({"flavour": "Teach"}));
         assert_eq!(unknown["isError"], true);
-        assert!(text(unknown).contains("Step by step's flavours are Build, Review, Debug, Design, and its option is Explain as you go"));
+        assert!(text(unknown).contains("Cards' flavours are Build, Review, Debug, Design, and its option is Explain as you go"));
         let explain = text(tool_call("steps_guide", json!({"flavour": "Learn"})));
-        assert!(explain.contains("explain the why") && !explain.contains("# Evidence N"), "Learn is the option's old name");
+        assert!(explain.contains("explains the why") && !explain.contains("# Evidence deck"), "Learn is the option's old name");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! What Codex is told about Lantern: its note about the app, Step by step's page loop, and a worker's brief. It goes to
+//! What Codex is told about Lantern: its note about the app, Cards' deck loop, and a worker's brief. It goes to
 //! Codex as the thread's `developerInstructions` (thread/start and thread/resume), which the app-server adds to Codex's own
 //! instructions rather than replacing them (that is `baseInstructions`).
 //!
@@ -11,15 +11,7 @@ use crate::args::{worker_prompt, Mode, Role, STEPS_PROMPT};
 const READ_ONLY_PROMPT: &str = "You are read-only: you share another agent's folder, and your sandbox lets you read files and run commands that only read (such as git log, git diff, git show, grep, ls), but nothing you run can change, create, move or delete a file, nor commit. Don't try to work around it. Read what the task names, use git to see what changed (git diff main...the-branch, git log) when the task is a branch or a commit, then report what you find.";
 
 /// Each sentence of STEPS_PROMPT that depends on Claude Code, and what Codex is told in its place.
-const STEPS_SWAPS: &[(&str, &str)] = &[
-    (
-        "follow the user's incremental-dev skill exactly (load it with the Skill tool, `incremental-dev`); if it isn't available, work that way anyway: frame the task",
-        "work incrementally: frame the task",
-    ),
-    ("follow the user's incremental-pr-review skill exactly (load it with the Skill tool, `incremental-pr-review`): frame the review", "frame the review"),
-    ("use the skill's sections exactly", "use these sections exactly"),
-    ("answer the skill's commit question", "answer the commit question"),
-];
+const STEPS_SWAPS: &[(&str, &str)] = &[];
 
 fn steps_prompt() -> String {
     STEPS_SWAPS.iter().fold(STEPS_PROMPT.to_string(), |text, (from, to)| text.replacen(from, to, 1))
@@ -27,7 +19,7 @@ fn steps_prompt() -> String {
 
 /// The instructions for a Codex chat in `mode` as `role`.
 pub fn instructions(mode: Mode, auto_approve: bool, role: &Role) -> String {
-    let workflow = if mode == Mode::Steps { "Step by step" } else { "Chat" };
+    let workflow = if mode == Mode::Steps { "Cards" } else { "Chat" };
     let (permissions, permission_detail) = if crate::args::is_auto(mode, auto_approve) {
         ("Auto", "Edits inside the workspace apply as you make them. When you request an action across the sandbox boundary, Codex's separate reviewer decides whether to approve it and gives a reason. If it denies the action, follow its instructions; do not retry through a workaround. The sandbox and approval policy stay the same.")
     } else {
@@ -36,7 +28,7 @@ pub fn instructions(mode: Mode, auto_approve: bool, role: &Role) -> String {
     let mut text = format!(
         "You are running inside Lantern, a macOS desktop app for coding agents (github.com/alyakan/lantern), as Codex. The user sees each turn as cards and diffs, with tabs for Changes (every file you touched, as diffs), Files (an editor: the user can change and save files themselves, so a file may differ from what you last read) and Tests. They pick the settings and the model; you can't change them. Every chat has two settings:
 Permissions: Ask or Auto. On Ask, the user reviews sandbox approval requests. On Auto, Codex's separate reviewer handles them.
-Workflow: Chat, where you work as usual, or Step by step, one page per message in a flavour (Build, Review, Debug or Design).
+Workflow: Chat, where you work as usual, or Cards, each stage of the work as one deck of short flash cards the user marks and sends back, in a flavour (Build, Review, Debug or Design).
 This chat's Permissions are {permissions} and its Workflow is {workflow}. {permission_detail} A message the user starts with `!` in Lantern's box is a shell command they ran themselves in this folder; its output reaches you with their next message as <bash-input> and <bash-stdout>. If they ask how Lantern works, its README lists what it does."
     );
     text.push_str("\n\nLantern’s tools are available on its MCP server (mcp__lantern__…). Use the available tools for Lantern’s app features. Follow the tools’ instructions.");
@@ -70,25 +62,25 @@ mod tests {
         for stale in ["Skill tool", "incremental-dev", "incremental-pr-review", "the skill's"] {
             assert!(!text.contains(stale), "{stale} reached Codex");
         }
-        assert!(text.contains("# Frame") && text.contains("# Evidence N"));
+        assert!(text.contains("# Plan deck") && text.contains("# Evidence deck"));
     }
 
     #[test]
     fn the_note_names_codex_and_the_modes_it_has_and_never_mentions_claude_only_things() {
         let ask = instructions(Mode::Ask, false, &Role::Normal);
         assert!(ask.contains("as Codex") && ask.contains("Permissions are Ask and its Workflow is Chat."));
-        assert!(!ask.contains("# Frame"), "Ask has no page loop");
+        assert!(!ask.contains("# Plan deck"), "Ask has no deck loop");
         for stale in ["claude", "classifier", "advisor", "subagent"] {
             assert!(!ask.to_lowercase().contains(stale), "{stale}");
         }
         assert!(instructions(Mode::Auto, false, &Role::Normal).contains("Permissions are Auto and its Workflow is Chat."));
-        assert!(instructions(Mode::Steps, true, &Role::Normal).contains("Permissions are Auto and its Workflow is Step by step."));
+        assert!(instructions(Mode::Steps, true, &Role::Normal).contains("Permissions are Auto and its Workflow is Cards."));
     }
 
     #[test]
     fn step_by_step_adds_the_page_loop_and_a_worker_its_brief() {
         let steps = instructions(Mode::Steps, false, &Role::Normal);
-        assert!(steps.contains("its Workflow is Step by step.") && steps.contains("# Frame"));
+        assert!(steps.contains("its Workflow is Cards.") && steps.contains("# Plan deck"));
         let worker = instructions(Mode::Ask, false, &Role::Worker { name: "scout".into(), read_only: false });
         assert!(worker.contains("named \"scout\"") && worker.contains("git worktree"));
         assert!(!instructions(Mode::Ask, false, &Role::Normal).contains("worker agent"));
