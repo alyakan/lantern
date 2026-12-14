@@ -185,19 +185,24 @@ struct Dot: View {
 }
 
 /// A dot that breathes, slowly, while Claude works (still when the reader asks for less motion).
+///
+/// The breath is a phase animator on the dot's opacity alone. It used to be `withAnimation(.repeatForever)` in `onAppear`,
+/// which made every change in that update repeat forever too: on the iPad, whose column is still settling its width when a
+/// row appears, the row's text and the All clear card beside the dot kept sliding between the two widths.
 struct WorkingDot: View {
     let color: Color
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var lit = false
 
     var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 9, height: 9)
-            .opacity(still ? 1 : lit ? 1 : 0.35)
-            .onAppear {
-                guard !still else { return }
-                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { lit = true }
+        let dot = Circle().fill(color).frame(width: 9, height: 9)
+        if still {
+            dot
+        } else {
+            dot.phaseAnimator([0.35, 1.0]) { content, opacity in
+                content.opacity(opacity)
+            } animation: { _ in
+                .easeInOut(duration: 1.1)
             }
+        }
     }
 }
