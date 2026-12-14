@@ -180,11 +180,11 @@ fn orchestra_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "start_thread",
-            "description": "Start a thread: a chat of its own that works on one part of the job, in parallel with you. Only when the work splits into independent parts that each take real effort, or the user asks for threads: do small or quick work yourself. Returns at once with its id; it runs on its own and you get a note when it finishes a turn. Its brief is its whole task: write it for someone who has not seen this chat. A thread is a full chat: it starts on the project's model and effort, with every tool, MCP server, skill and subagent a chat here has, but it can't start threads of its own.",
+            "description": "Start a thread: a chat of its own that owns one area of the job and works on it in parallel with you. Only for a new area that takes real effort, or when the user asks for threads: when a thread already owns the area, send the work to it with message_thread instead, and do small or quick work yourself. Never for a review, a test run or a small step (a review or a test is a short-lived subagent of yours, your built-in Agent tool). Returns at once with its id; it runs on its own and you get a note when it finishes a turn. Its brief is its whole task: write it for someone who has not seen this chat. A thread is a full chat: it starts on the project's model and effort, with every tool, MCP server, skill and subagent a chat here has, but it can't start threads of its own.",
             "inputSchema": {"type": "object", "properties": {
-                "name": {"type": "string", "maxLength": 60, "description": "A short name for the thread (a few words), shown in the chat's Threads list and used for its branch."},
+                "name": {"type": "string", "maxLength": 60, "description": "The area the thread owns, in a few words (\"Login form\"): it is the thread's name in the Threads list and its branch."},
                 "brief": {"type": "string", "maxLength": 50_000, "description": "The task: goal, files or areas involved, constraints, how to verify, what done looks like."},
-                "isolation": {"type": "string", "enum": ["worktree", "shared"], "default": "worktree", "description": "worktree (default): its own git worktree and branch. shared: your folder, for read-only work (research or review). It can read files, search and list them (Read, Grep, Glob) and run read-only git (log, diff, show, blame…) with a git tool of its own, but has no shell and no edits: it cannot run tests, builds or other commands, so name the branch or the files in its brief."},
+                "isolation": {"type": "string", "enum": ["worktree", "shared"], "default": "worktree", "description": "worktree (default): its own git worktree and branch. shared: your folder, for read-only work in an area (research, an investigation). It can read files, search and list them (Read, Grep, Glob) and run read-only git (log, diff, show, blame…) with a git tool of its own, but has no shell and no edits: it cannot run tests, builds or other commands, so name the branch or the files in its brief."},
                 "provider": {"type": "string", "description": "Which agent provider runs it, from the providers your instructions list; omit to use yours. Only a listed one is available."},
                 "model": {"type": "string", "maxLength": 64, "description": "Only to run it on another model than a chat in this project runs on, as the provider that runs it names models (for claude: opus, sonnet, haiku…). Omit it, as you usually should: the thread then starts on the project's own model and effort, as a new chat here would."}
             }, "required": ["name", "brief"], "additionalProperties": false}
@@ -206,7 +206,7 @@ fn orchestra_tools() -> Vec<Value> {
         }),
         json!({
             "name": "message_thread",
-            "description": "Send a thread an instruction or an answer. It appears in the thread's chat as from the chat that started it.",
+            "description": "Send a thread an instruction or an answer: every follow-up, small step or change of plan in the area a thread owns goes to that thread this way, not to a new thread, even when it is idle or finished (an asleep thread is woken). It appears in the thread's chat as from the chat that started it, marked as not the user's words.",
             "inputSchema": {"type": "object", "properties": {
                 "id": id_schema(),
                 "text": {"type": "string", "maxLength": 50_000, "description": "The message, written for the agent to act on without seeing this chat."}
@@ -224,7 +224,7 @@ fn orchestra_tools() -> Vec<Value> {
         }),
         json!({
             "name": "suggest_thread",
-            "description": "Suggest a thread the user didn't ask for (a follow-up, a fix you noticed, a test worth adding): it shows in the chat with Start and Dismiss, and nothing runs until the user starts it, as a thread in its own worktree with your brief. Returns at once; you get a note when they start it. Don't suggest what they asked you to do (start that), and keep it to work worth its plan usage.",
+            "description": "Suggest a thread for a new area the user didn't ask for (a fix you noticed elsewhere, a feature worth adding); work in an area a thread already owns goes to that thread with message_thread instead. It shows in the chat with Start and Dismiss, and nothing runs until the user starts it, as a thread in its own worktree with your brief. Returns at once; you get a note when they start it. Don't suggest what they asked you to do (start that), and keep it to work worth its plan usage.",
             "inputSchema": {"type": "object", "properties": {
                 "name": {"type": "string", "maxLength": 60, "description": "A short name for the thread (a few words), shown on the suggestion and used for its branch."},
                 "why": {"type": "string", "maxLength": 300, "description": "One sentence for the user: why it is worth doing."},
