@@ -26,6 +26,10 @@ export interface SidebarChat {
   role?: string;
   /** When it last did something (working: when its turn began), for the time its row shows; absent when it never has. */
   at?: number;
+  /** Its project's coordinator: listed first in the project, with the coordinator's mark. */
+  coordinator?: boolean;
+  /** A thread the user marked resolved: folded under Resolved. */
+  resolved?: boolean;
 }
 
 /** A chat, or a team: its Lead's chat with the agents it runs nested under it. */
@@ -84,6 +88,8 @@ export interface CompactChip {
   role?: string;
   /** When it last did something (working: when its turn began). */
   at?: number;
+  /** Its project's coordinator. */
+  coordinator?: boolean;
 }
 
 export interface CompactGroup {
@@ -133,6 +139,7 @@ export function chipOf(item: SidebarChat | SidebarItem): CompactChip {
     background: item.background,
     ...(item.role ? { role: item.role } : {}),
     ...(item.at ? { at: item.at } : {}),
+    ...(item.coordinator ? { coordinator: true } : {}),
   };
 }
 
@@ -215,6 +222,8 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
       pinned: pinnedIn(s.folder, s.sessionId),
       ...(agent?.role ? { role: agent.role.label } : {}),
       ...(at ? { at } : {}),
+      ...(s.coordinator && !agent ? { coordinator: true } : {}),
+      ...(agent?.resolved ? { resolved: true } : {}),
     };
   };
   for (const [slot, s] of Object.entries(chats.slots)) {
@@ -253,6 +262,8 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
   // first; a stable sort keeps chats with the same time in the order they were opened.
   const rank = (slot: string) => recency.get(slot) ?? { live: false, at: 0 };
   if (opts.byActivity) for (const project of Object.values(out)) project.items.sort((a, b) => Number(rank(b.slot).live) - Number(rank(a.slot).live) || rank(b.slot).at - rank(a.slot).at);
+  // A project's coordinator is always its first row, whatever the order.
+  for (const project of Object.values(out)) project.items.sort((a, b) => Number(!!b.coordinator) - Number(!!a.coordinator));
   return out;
 }
 

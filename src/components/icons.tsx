@@ -293,6 +293,17 @@ export const PinIcon = () => (
   </svg>
 );
 
+// A hub with three spokes: the project's coordinator, which hands work out to threads.
+export const HubIcon = () => (
+  <svg width="11" height="11" viewBox="0 0 11 11" {...base}>
+    <circle cx="5.5" cy="5.5" r="1.6" />
+    <path d="M5.5 3.9V1.3M4.1 6.3 1.9 7.6M6.9 6.3l2.2 1.3" />
+    <circle cx="5.5" cy="1.2" r=".6" />
+    <circle cx="1.6" cy="7.8" r=".6" />
+    <circle cx="9.4" cy="7.8" r=".6" />
+  </svg>
+);
+
 // A note with a few lines on it: the project has notes every new chat starts with.
 export const NoteIcon = () => (
   <svg width="10" height="11" viewBox="0 0 10 11" {...base}>

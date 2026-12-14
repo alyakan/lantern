@@ -173,8 +173,8 @@ function mergeOwner(chats: { slots: Record<string, { proposals: { worker: string
  * (`parentReady`), so the backend knows the main agent by the time it adopts the worker.
  */
 type TeamRole =
-  | { role: "main"; review?: ReviewSetting }
-  | { role: "worker"; parent: string; name: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; agentRole?: AgentRole; tools?: AgentTools; hidden?: boolean; model?: string; parentReady?: Promise<boolean> };
+  | { role: "main"; review?: ReviewSetting; coordinator?: boolean }
+  | { role: "worker"; parent: string; name: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; agentRole?: AgentRole; tools?: AgentTools; hidden?: boolean; model?: string; parentReady?: Promise<boolean>; adopted?: boolean; resolved?: number };
 
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e));
 
@@ -622,7 +622,11 @@ export default function App() {
    * Closes chats from the sidebar, the one on screen too: the app then goes to another chat (a project's, else any), or
    * to the start screen when none is left. Asking whether to stop something that is working is the sidebar's job.
    */
-  const closeChats = (slots: string[]) => {
+  const closeChats = (asked: string[]) => {
+    // Closing a coordinator leaves the chats the user moved under it open, as chats of their own again.
+    const released = asked.filter((slot) => chats.agents[slot]?.adopted && asked.includes(chats.agents[slot].parent));
+    const slots = asked.filter((slot) => !released.includes(slot));
+    if (released.length) dispatchChats({ type: "release", slots: released });
     dispatchChats({ type: "close", slots, fresh: `s${++slotSeq.current}` });
     for (const slot of slots) {
       delete drafts.current[slot];
@@ -735,6 +739,7 @@ export default function App() {
     const { mode, autoApprove } = onProvider(launched, can);
     // A routine's chat runs on its own: threads would spend the plan with nobody watching.
     const orchestrator = launched.threads && can.can_lead_team && !routine;
+    const coordinator = orchestrator && coordinatorStarts.current.has(slot);
     // A phone that chose the model or effort chose them instead of a preset (never both): the chat is on Standard with them, whatever
     // the project's preset is (which stays the project's), and keeps them.
     const phoneModel = !!remote && (remote.model != null || remote.effort != null);
@@ -749,13 +754,14 @@ export default function App() {
     if (info) to(slot)({ type: "provider_set", provider: info });
     to(slot)({ type: "mode_changed", mode, autoApprove });
     to(slot)({ type: "orchestrator_set", on: orchestrator });
+    to(slot)({ type: "coordinator_set", on: coordinator });
     if (!binary) return to(slot)({ type: "failed", text: isGateway(providerId) ? `${providerName(providerId)} isn't set up any more: add it back in Settings → Endpoints.` : `${providerName(providerId)} isn't installed.` });
     if (!quiet) relaunch.current[slot] = () => startIn(slot, folder, false, team, first, routine, review, remote, providerId, accountId || null);
     // The notes the chat starts with: what is saved now, which a later change doesn't reach.
     const notes = notesOf(notesBy, folder);
     to(slot)({ type: "notes_applied", text: notes || null });
     const gen = (startGen.current[slot] = (startGen.current[slot] ?? 0) + 1);
-    api.startSession(slot, binary, folder, { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), auto_approve: autoApprove, ...(orchestrator ? { orchestrator } : {}), ...(notes ? { project_notes: notes } : {}) }).then(
+    api.startSession(slot, binary, folder, { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), auto_approve: autoApprove, ...(orchestrator ? { orchestrator } : {}), ...(coordinator ? { coordinator } : {}), ...(notes ? { project_notes: notes } : {}) }).then(
       (provider) => {
         if (startGen.current[slot] !== gen) return;
         // (The backend calls every endpoint "gateway": the chat is known by which one.)
@@ -765,6 +771,8 @@ export default function App() {
           startRoles(slot, folder);
           startReview(slot, review);
         }
+        afterStart.current[slot]?.();
+        delete afterStart.current[slot];
         if (!routine && !remote) setLastFolder(folder);
         to(slot)({ type: "session_ready" });
         if (first) doingRef.current.send(slot, first);
@@ -776,6 +784,50 @@ export default function App() {
         to(slot)({ type: "folder_cleared" });
       },
     );
+  };
+
+  // A coordinator's thread whose branch was merged is done: it folds away under Resolved, once (reopening it keeps it open).
+  const resolvedMerges = useRef(new Set<string>());
+  const mergedKey = Object.values(chats.slots).flatMap((s) => (s.coordinator ? s.proposals.filter((p) => p.status === "merged").map((p) => `${p.worker}@${p.at ?? p.branch}`) : [])).join(" ");
+  useEffect(() => {
+    for (const s of Object.values(chats.slots)) {
+      if (!s.coordinator) continue;
+      for (const p of s.proposals) {
+        const key = `${p.worker}@${p.at ?? p.branch}`;
+        if (p.status !== "merged" || resolvedMerges.current.has(key)) continue;
+        resolvedMerges.current.add(key);
+        if (chats.agents[p.worker] && !chats.agents[p.worker].resolved) dispatchChats({ type: "set_resolved", slot: p.worker, resolved: true });
+      }
+    }
+  }, [mergedKey]);
+  /** The chats being started as their project's coordinator, and what each does once it runs (see startCoordinator). */
+  const coordinatorStarts = useRef(new Set<string>());
+  const afterStart = useRef<Record<string, () => void>>({});
+  /**
+   * The project menu's "Start a coordinator": a new chat in `folder` that is its project's coordinator (it hands the work to
+   * threads), with the project's open chats moved under it as threads once it runs. A project has one: asking again opens it.
+   * A chat that is asleep, has threads of its own, or has no conversation yet stays as it is.
+   */
+  const startCoordinator = (folder: string) => {
+    if (!agentReady) return;
+    const existing = Object.entries(chats.slots).find(([slot, s]) => s.coordinator && s.folder === folder && !chats.agents[slot]);
+    if (existing) return void dispatchChats({ type: "activate", slot: existing[0] });
+    const moving = Object.entries(chats.slots)
+      .filter(([slot, s]) => s.folder === folder && !chats.agents[slot] && !hasThreads(chats, slot) && !!s.sessionId && s.status !== "asleep" && !routineSlots.current[slot])
+      .map(([slot, s]) => ({ slot, name: chatTitle(s, titles) }));
+    const slot = `s${++slotSeq.current}`;
+    dispatchChats({ type: "add", slot });
+    dispatchChats({ type: "activate", slot });
+    coordinatorStarts.current.add(slot);
+    afterStart.current[slot] = () => {
+      for (const m of moving) {
+        api.adoptChat(slot, m.slot, m.name).then(
+          () => dispatchChats({ type: "adopt", slot: m.slot, meta: { parent: slot, name: m.name, brief: "", folder, branch: null, base: null, isolation: "shared", adopted: true } }),
+          (e) => to(slot)({ type: "notice", text: `“${m.name}” stayed a chat of its own: ${errText(e)}` }),
+        );
+      }
+    };
+    startIn(slot, folder, false, true);
   };
 
   /**
@@ -974,8 +1026,9 @@ export default function App() {
     // chat, which every chat from before threads was.
     const team: TeamRole | undefined = savedRole ?? (mode !== "steps" && can.can_lead_team ? { role: "main" } : undefined);
     to(slot)({ type: "orchestrator_set", on: team?.role === "main" });
+    to(slot)({ type: "coordinator_set", on: team?.role === "main" && !!team.coordinator });
     // A worker is part of its team from the start, not only once it has opened: until then it would be an ordinary chat in the sidebar.
-    if (team?.role === "worker") dispatchChats({ type: "adopt", slot, meta: { parent: team.parent, name: team.name, brief: "", folder, branch: team.branch, base: team.base, isolation: team.isolation, ...(team.agentRole ? { role: team.agentRole } : {}), ...(team.tools ? { tools: team.tools } : {}), ...(team.hidden ? { hidden: true } : {}) } });
+    if (team?.role === "worker") dispatchChats({ type: "adopt", slot, meta: { parent: team.parent, name: team.name, brief: "", folder, branch: team.branch, base: team.base, isolation: team.isolation, ...(team.agentRole ? { role: team.agentRole } : {}), ...(team.tools ? { tools: team.tools } : {}), ...(team.hidden ? { hidden: true } : {}), ...(team.adopted ? { adopted: true } : {}), ...(team.resolved ? { resolved: team.resolved } : {}) } });
     // Trying again later doesn't wait on a main agent that has long since opened (or not).
     const again: TeamRole | undefined = team?.role === "worker" ? { ...team, parentReady: undefined } : team;
     relaunch.current[slot] = () => void resumeIn(slot, folder, sessionId, reuse, again, title);
@@ -988,7 +1041,7 @@ export default function App() {
         binary,
         folder,
         // An agent comes back on the model it had (or, on Claude, Sonnet, the agents' default), not on its project's own model.
-        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" ? { model: as.model ?? (providerId === CLAUDE ? AGENT_MODEL : null) } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.agentRole?.read_only, ...(as.agentRole ? { role: as.agentRole } : {}), ...(as.tools ? { tools: as.tools } : {}) } } : {}) },
+        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" && !as.adopted ? { model: as.model ?? (providerId === CLAUDE ? AGENT_MODEL : null) } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true, ...(as.coordinator ? { coordinator: true } : {}) } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.agentRole?.read_only, ...(as.agentRole ? { role: as.agentRole } : {}), ...(as.tools ? { tools: as.tools } : {}), ...(as.adopted ? { adopted: true } : {}) } } : {}) },
         sessionId,
       );
     // A worker waits for its main agent: if that one didn't open, this one stays closed too, under it, where Retry can try again.
@@ -1275,12 +1328,13 @@ export default function App() {
     if (c.draft) drafts.current[slot] = c.draft;
     const o = c.orchestra;
     let team: TeamRole | undefined;
-    if (o?.role === "main") team = { role: "main", review: o.review ? readReview(o.review) : undefined };
+    if (o?.role === "main") team = { role: "main", review: o.review ? readReview(o.review) : undefined, coordinator: !!o.coordinator };
     else if (o?.role === "worker") {
       const parent = opened[o.parentSession] ?? openMainOf(o.parentSession);
-      // An agent only comes back inside its team: without its main agent it stays closed, never an ordinary chat.
-      if (!parent) return Promise.resolve(false);
-      team = { role: "worker", parent: parent.slot, name: o.name, branch: o.branch, base: o.base, isolation: o.isolation, agentRole: o.agentRole, tools: o.tools, hidden: o.hidden, model: o.model, parentReady: parent.ready };
+      // An agent only comes back inside its team: without its main agent it stays closed, never an ordinary chat. A chat the
+      // user moved under a coordinator is theirs, and comes back as a chat of its own.
+      if (parent) team = { role: "worker", parent: parent.slot, name: o.name, branch: o.branch, base: o.base, isolation: o.isolation, agentRole: o.agentRole, tools: o.tools, hidden: o.hidden, model: o.model, parentReady: parent.ready, adopted: o.adopted, resolved: o.resolved };
+      else if (!o.adopted) return Promise.resolve(false);
     }
     if (c.sessionId) return resumeIn(slot, c.folder, c.sessionId, false, team, c.title);
     // Typed in the box but never sent: a new chat in its folder, as a main agent again if it was one.
@@ -1355,6 +1409,7 @@ export default function App() {
           const o = c.orchestra;
           if (o?.role === "main") {
             to(slot)({ type: "orchestrator_set", on: true });
+            if (o.coordinator) to(slot)({ type: "coordinator_set", on: true });
             if (o.review) to(slot)({ type: "review_set", review: readReview(o.review) });
             asleepLeads[c.sessionId] = slot;
           }
@@ -1362,7 +1417,7 @@ export default function App() {
           // An agent is part of its team in the sidebar and on the canvas, asleep or not.
           const lead = o?.role === "worker" ? asleepLeads[o.parentSession] : undefined;
           if (o?.role === "worker" && lead) {
-            dispatchChats({ type: "adopt", slot, meta: { parent: lead, name: o.name, brief: "", folder: c.folder, branch: o.branch, base: o.base, isolation: o.isolation, ...(o.agentRole ? { role: o.agentRole } : {}), ...(o.tools ? { tools: o.tools } : {}), ...(o.hidden ? { hidden: true } : {}) } });
+            dispatchChats({ type: "adopt", slot, meta: { parent: lead, name: o.name, brief: "", folder: c.folder, branch: o.branch, base: o.base, isolation: o.isolation, ...(o.agentRole ? { role: o.agentRole } : {}), ...(o.tools ? { tools: o.tools } : {}), ...(o.hidden ? { hidden: true } : {}), ...(o.adopted ? { adopted: true } : {}), ...(o.resolved ? { resolved: o.resolved } : {}) } });
           }
         } else {
           const ready = restoreInto(slot, c, opened);
@@ -3122,6 +3177,7 @@ export default function App() {
     onNewChatIn: (folder: string) => startFresh(folder),
     onBringOld: (folder: string) => setBringing({ destination: folder, from: null }),
     onProjectNotes: (folder: string) => setEditingNotes(folder),
+    ...(agentReady ? { onStartCoordinator: startCoordinator } : {}),
     onSetup: (folder: string) => setSettingUp(folder),
     onReveal: (folder: string) => void revealItemInDir(folder).catch(() => {}),
     onRemove: (folder: string) => setHiddenFolders([...hiddenFolders.filter((f) => f !== folder), folder]),
@@ -3152,6 +3208,7 @@ export default function App() {
     onNewChatIn: then(sidebarHandlers.onNewChatIn),
     onBringOld: then(sidebarHandlers.onBringOld),
     onProjectNotes: then(sidebarHandlers.onProjectNotes),
+    ...(sidebarHandlers.onStartCoordinator ? { onStartCoordinator: then(sidebarHandlers.onStartCoordinator) } : {}),
     onSetup: then(sidebarHandlers.onSetup),
     onOpenFolder: then(sidebarHandlers.onOpenFolder),
     onNewChat: then(sidebarHandlers.onNewChat),
@@ -3207,7 +3264,7 @@ export default function App() {
     <MessageInput
       key={`input-${active}-${composerEpoch}`}
       todos={state.todos}
-      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} />}
+      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} />}
       status={state.status}
       waiting={state.status === "running" && hasPendingPrompt(state.items)}
       provider={state.provider}

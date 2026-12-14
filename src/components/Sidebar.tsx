@@ -5,7 +5,7 @@ import { ACTIONS, shortcutLabel } from "../lib/actions";
 import { PROJECT_COLORS, assignColors } from "../lib/projectColors";
 import { chipOf, compactGroups, markOf, projectFolders, rowStatus, type ChatDot, type CompactChip, type CompactGroup, type ProjectOpen, type SidebarChat, type SidebarItem } from "../lib/sidebar";
 import { lostText } from "../lib/orchestraView";
-import { ClockIcon, DisclosureIcon, FolderIcon, NoteIcon, PinIcon, PlusIcon, ProjectsIcon, SidebarIcon } from "./icons";
+import { ClockIcon, DisclosureIcon, FolderIcon, HubIcon, NoteIcon, PinIcon, PlusIcon, ProjectsIcon, SidebarIcon } from "./icons";
 import { CLAUDE, providerName } from "../lib/provider";
 import { MovedNotice } from "./MovedFolders";
 import { Timeline } from "./Timeline";
@@ -62,6 +62,8 @@ export interface SidebarHandlers {
   onBringOld: (folder: string) => void;
   /** Opens the project's notes: the text every new chat in it starts with. */
   onProjectNotes: (folder: string) => void;
+  /** Starts the project's coordinator, moving its open chats under it (or opens the one it has). Absent: the menu doesn't offer it. */
+  onStartCoordinator?: (folder: string) => void;
   /** Opens the project's setup: what runs in each new agent's worktree, and its Run command. */
   onSetup: (folder: string) => void;
   onReveal: (folder: string) => void;
@@ -436,6 +438,11 @@ function ChatRow({ chip, project, onClick, target, closer, full }: { chip: Compa
           <span className="sb-text" aria-hidden>
             {full ? (
               <span className="sb-title-line">
+                {chip.coordinator && (
+                  <span className="sb-hub" title="This project's coordinator">
+                    <HubIcon />
+                  </span>
+                )}
                 <span className="sb-title">{chip.title}</span>
                 {chip.provider && chip.provider !== CLAUDE_NAME && <span className="sb-provider">{chip.provider}</span>}
                 {chip.pinned && (
@@ -494,7 +501,11 @@ function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: Sideba
   const chip = chipOf(item);
   if (item.kind === "chat") return <ChatRow full chip={chip} project={project} onClick={() => h.onChat(item.slot)} target={itemTarget(item)} closer={closer} />;
   const open = agentsOpen[item.slot] ?? item.agents.some((a) => a.active);
-  const sum = agentsSummary(item.agents);
+  // Resolved threads fold away at the bottom, unless one of them is on screen or still needs you.
+  const resolved = item.agents.filter((a) => a.resolved && a.state !== "waiting");
+  const live = item.agents.filter((a) => !resolved.includes(a));
+  const resolvedOpen = agentsOpen[`${item.slot}:resolved`] ?? resolved.some((a) => a.active);
+  const sum = agentsSummary(live);
   return (
     <>
       <ChatRow full chip={chip} project={project} onClick={() => h.onChat(item.slot)} target={itemTarget(item)} closer={closer} />
@@ -517,9 +528,26 @@ function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: Sideba
             </button>
             {open && (
               <ul className="sb-agents" aria-label={`Threads in ${item.title}`}>
-                {item.agents.map((a) => (
+                {live.map((a) => (
                   <ChatRow key={a.slot} full chip={chipOf(a)} project={project} onClick={() => h.onChat(a.slot)} target={targetOf(a, "agent")} closer={closer} />
                 ))}
+                {resolved.length > 0 && (
+                  <li className="sb-resolved-wrap">
+                    <button className="sb-agents-toggle sb-resolved-toggle" aria-expanded={resolvedOpen} onClick={() => onAgents(`${item.slot}:resolved`, !resolvedOpen)}>
+                      <span className={`sb-fold${resolvedOpen ? " open" : ""}`} aria-hidden>
+                        <DisclosureIcon />
+                      </span>
+                      Resolved · {resolved.length}
+                    </button>
+                    {resolvedOpen && (
+                      <ul className="sb-agents" aria-label={`Resolved threads in ${item.title}`}>
+                        {resolved.map((a) => (
+                          <ChatRow key={a.slot} full chip={chipOf(a)} project={project} onClick={() => h.onChat(a.slot)} target={targetOf(a, "agent")} closer={closer} />
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                )}
               </ul>
             )}
           </div>
@@ -563,6 +591,16 @@ function ProjectMenu({ group, h, moves, finished, onOnly, onClose, onClosed }: {
       >
         <span className="menu-row-title">Close finished chats</span>
       </button>
+      {h.onStartCoordinator && (
+        <button
+          role="menuitem"
+          className="menu-row"
+          title={group.items.some((i) => i.coordinator) ? "Go to the chat that hands this project's work to threads" : "A chat that hands this project's work to threads; the chats open here move under it"}
+          onClick={pick(() => h.onStartCoordinator?.(group.folder))}
+        >
+          <span className="menu-row-title">{group.items.some((i) => i.coordinator) ? "Open coordinator" : "Start a coordinator"}</span>
+        </button>
+      )}
       <div className="menu-sep" role="separator" />
       <button role="menuitem" className="menu-row" title="Text every new chat in this project starts knowing" onClick={pick(() => h.onProjectNotes(group.folder))}>
         <span className="menu-row-title">Project notes…</span>
@@ -1082,6 +1120,7 @@ export function Sidebar(props: Props) {
           onNewChatIn: then(handlers.onNewChatIn),
           onBringOld: then(handlers.onBringOld),
           onProjectNotes: then(handlers.onProjectNotes),
+          ...(handlers.onStartCoordinator ? { onStartCoordinator: then(handlers.onStartCoordinator) } : {}),
           onSetup: then(handlers.onSetup),
           onOpenFolder: then(handlers.onOpenFolder),
           onNewChat: then(handlers.onNewChat),

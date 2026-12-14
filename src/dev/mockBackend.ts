@@ -745,6 +745,15 @@ async function playOrchestraTurn(slot: string) {
     void playWorker(slot, w);
   }
   await streamText(send, "o:1", "All three are running. I'll check each one as it reports back.");
+  if (mockCoordinators.has(slot)) {
+    mockSuggestions[slot] = [
+      { id: "s1", name: "Lockout tests", why: "Nothing covers locking an account after five wrong passwords.", brief: "Add tests for the login lockout after five failed attempts." },
+      { id: "s2", name: "Docs for /webhooks", why: "The audit will likely find it undocumented, and it is the one partners call.", brief: "Write the API docs for /webhooks: payloads, retries and signatures." },
+    ];
+    await send({ kind: "tool_started", parent: null, tool_use_id: "suggest-1", name: "mcp__lantern__suggest_thread", summary: "Lockout tests" });
+    await send({ kind: "tool_finished", parent: null, tool_use_id: "suggest-1", is_error: false, output: "Suggested thread s1." });
+    await send({ kind: "thread_suggestions", suggestions: mockSuggestions[slot] });
+  }
   await send({ kind: "context_used", tokens: HOT ? 128_000 : 412_000 });
   await reportUsage(send, [["claude-sonnet-5-5", 0.41, 210_000], ["claude-haiku-5-5", 0.03, 40_000]]);
   await send({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.04, ...spent(0.44, 250_000), duration_ms: 4000, auth_hint: false, denied: 0, context_window: HOT ? 200_000 : 1_000_000 });
@@ -1441,6 +1450,9 @@ async function setMockUpdate(state: Record<string, unknown>) {
 
 /** The chats started able to start threads (every chat on Claude Code in the Chat workflow). */
 const mockLeads = new Set<string>();
+/** Leads started as their project's coordinator: after they hand the work out, they suggest two threads. */
+const mockCoordinators = new Set<string>();
+const mockSuggestions: Record<string, { id: string; name: string; why: string; brief: string }[]> = {};
 /** The chat whose scripted threads were started (by a message asking for threads), once there is one. */
 let mockMain: string | null = null;
 /** Workers started so far in the mock orchestra, the scripted ones included. */
@@ -1930,6 +1942,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           slotProvider[String(a.slot)] = (a.settings as { provider?: string } | undefined)?.provider ?? "claude";
           if ((a.settings as { orchestrator?: boolean } | undefined)?.orchestrator) mockLeads.add(String(a.slot));
           else mockLeads.delete(String(a.slot));
+          if ((a.settings as { coordinator?: boolean } | undefined)?.coordinator) mockCoordinators.add(String(a.slot));
           setTimeout(() => {
             // Codex has no skills or slash commands, and models of its own.
             const codex = slotProvider[String(a.slot)] === "codex";
@@ -2033,6 +2046,26 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return null;
         case "orchestra_set_review":
           return null;
+        case "orchestra_adopt_chat":
+          return null;
+        case "orchestra_dismiss_suggested": {
+          const main = String(a.main);
+          mockSuggestions[main] = (mockSuggestions[main] ?? []).filter((x) => x.id !== a.id);
+          void sendTo(main)({ kind: "thread_suggestions", suggestions: mockSuggestions[main] });
+          return null;
+        }
+        case "orchestra_start_suggested": {
+          const main = String(a.main);
+          const picked = (mockSuggestions[main] ?? []).find((x) => x.id === a.id);
+          if (!picked) throw "That suggestion is gone.";
+          mockSuggestions[main] = mockSuggestions[main].filter((x) => x.id !== a.id);
+          void sendTo(main)({ kind: "thread_suggestions", suggestions: mockSuggestions[main] });
+          const id = `w${++mockSpawned}`;
+          slotProvider[id] = "claude";
+          void sendTo(main)({ kind: "agent_spawned", provider: providerInfo("claude"), worker: id, name: picked.name, brief: picked.brief, folder: `/Users/you/Library/Application Support/lantern/worktrees/web-app/${id}`, branch: `lantern/${id}`, base: "main", isolation: "worktree", mode: slotMode[main] === "auto" ? "auto" : "ask" });
+          void sleep(150).then(() => sendTo(id)({ kind: "thinking", parent: null }));
+          return id;
+        }
         case "orchestra_spawn": {
           const id = `w${++mockSpawned}`;
           const worktree = a.isolation === "worktree";
@@ -2136,7 +2169,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           // A note from a thread (sent by the app when its chat is idle), or a message asking for threads: the scripted threads
           // start, once. Any other message to a chat that can start threads is an ordinary turn, as Claude is told to keep it.
           const notes = slot === mockMain && String(a.text).startsWith("[Lantern:");
-          const asks = mockLeads.has(slot) && !mockOrchestraStarted[slot] && /\bthreads?\b/i.test(String(a.text));
+          const asks = mockLeads.has(slot) && !mockOrchestraStarted[slot] && (mockCoordinators.has(slot) || /\bthreads?\b/i.test(String(a.text)));
           if (notes || asks) {
             if (notes) void playOrchestraWake(slot, String(a.text));
             else {

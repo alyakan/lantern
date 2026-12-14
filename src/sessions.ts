@@ -21,6 +21,10 @@ export interface AgentMeta {
   reviewOf?: string;
   /** Taken off the canvas by the user: it keeps working, and comes back by itself when it needs them. Absent: on the canvas. */
   hidden?: boolean;
+  /** The user's own chat, moved under a coordinator: it runs as the chat it was started as (never told it is a thread). */
+  adopted?: boolean;
+  /** When the user marked it resolved (ms): it folds away under Resolved until they reopen it. */
+  resolved?: number;
 }
 
 /**
@@ -45,6 +49,10 @@ export type ChatsAction =
   | { type: "adopt"; slot: string; meta: AgentMeta }
   /** A worker is taken off the canvas, or put back on it. */
   | { type: "set_hidden"; slot: string; hidden: boolean }
+  /** Chats the user had moved under a coordinator that is closing: they are chats of their own again. */
+  | { type: "release"; slots: string[] }
+  /** A thread is marked resolved (done: it folds away), or reopened. */
+  | { type: "set_resolved"; slot: string; resolved: boolean; at?: number }
   /** A worker was closed from its card: its chat goes, and if it was on screen the main agent is. */
   | { type: "close_agent"; slot: string }
   /**
@@ -104,6 +112,16 @@ export function chatsReducer(chats: Chats, action: ChatsAction): Chats {
       if (!meta || !!meta.hidden === action.hidden) return chats;
       const { hidden: _, ...rest } = meta;
       return { ...chats, agents: { ...chats.agents, [action.slot]: action.hidden ? { ...rest, hidden: true } : rest } };
+    }
+    case "release": {
+      const agents = Object.fromEntries(Object.entries(chats.agents).filter(([slot]) => !action.slots.includes(slot)));
+      return Object.keys(agents).length === Object.keys(chats.agents).length ? chats : { ...chats, agents };
+    }
+    case "set_resolved": {
+      const meta = chats.agents[action.slot];
+      if (!meta || !!meta.resolved === action.resolved) return chats;
+      const { resolved: _, ...rest } = meta;
+      return { ...chats, agents: { ...chats.agents, [action.slot]: action.resolved ? { ...rest, resolved: action.at ?? Date.now() } : rest } };
     }
     case "close_agent": {
       const parent = chats.agents[action.slot]?.parent;
@@ -177,7 +195,7 @@ export function firstPrompt(s: State): string | null {
 export function chatTitle(s: State, titles: Record<string, string> = {}): string {
   // The first message in memory is the chat's own first only once no earlier turns are left unloaded: until then, the name it had.
   const remembered = s.earlierTurns > 0 ? s.asleepTitle : null;
-  return (s.sessionId && titles[s.sessionId]) || remembered || firstPrompt(s)?.split("\n")[0] || s.asleepTitle || "New chat";
+  return (s.sessionId && titles[s.sessionId]) || (s.coordinator ? "Coordinator" : null) || remembered || firstPrompt(s)?.split("\n")[0] || s.asleepTitle || "New chat";
 }
 
 /**

@@ -151,6 +151,24 @@ describe("openProjects", () => {
     expect(open["/work/lantern"].sessionIds).toEqual(["L", "A1", "A2"]);
   });
 
+  it("lists a project's coordinator first, named and marked, with its resolved threads marked", () => {
+    const open = openProjects(
+      chats(
+        {
+          plain: idle({ items: [said("plain")], status: "running", sessionId: "P", activityAt: 9_000 }),
+          lead: idle({ items: [said("hello")], orchestrator: true, coordinator: true, sessionId: "L", activityAt: 1_000 }),
+          a1: idle({ items: [said("go")], sessionId: "A1" }),
+        },
+        { agents: { a1: { ...meta("lead", "Fix login"), resolved: 5, adopted: true } } },
+      ),
+      { ...opts, byActivity: true },
+    );
+    const [first, second] = open["/work/lantern"].items;
+    expect([first.title, first.coordinator, second.title]).toEqual(["Coordinator", true, "plain"]);
+    if (first.kind !== "team") throw new Error("the coordinator has a thread");
+    expect(first.agents.map((a) => [a.title, a.resolved])).toEqual([["Fix login", true]]);
+  });
+
   it("counts an agent that needs you toward its project, and says where to go to answer it", () => {
     const open = openProjects(
       chats(

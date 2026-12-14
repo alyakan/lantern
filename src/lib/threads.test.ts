@@ -40,15 +40,30 @@ describe("threadsOf", () => {
     expect(done).toMatchObject({ slot: "w1", name: "Login form", label: "Done", line: "Built the form.", branch: "lantern/w1" });
   });
 
-  it("puts a thread whose branch waits for the user's merge under Waiting on you, saying so", () => {
+  it("puts a thread whose branch waits for the user's merge under Ready to merge, after Waiting on you", () => {
     const c = set(three(), "s1", { proposals: [proposal("w1")] });
     const view = threadsOf(c, "s1")!;
-    expect(view.groups[0].rows.map((r) => [r.slot, r.label])).toEqual([
-      ["w1", "Ready to merge"],
-      ["w2", "Needs you"],
+    expect(view.groups.slice(0, 2).map((g) => [g.key, g.rows.map((r) => [r.slot, r.label])])).toEqual([
+      ["waiting", [["w2", "Needs you"]]],
+      ["ready", [["w1", "Ready to merge"]]],
     ]);
     // An answered proposal is not waiting any more.
-    expect(threadsOf(set(three(), "s1", { proposals: [proposal("w1", "merged")] }), "s1")!.groups[0].rows.map((r) => r.slot)).toEqual(["w2"]);
+    expect(threadsOf(set(three(), "s1", { proposals: [proposal("w1", "merged")] }), "s1")!.groups.map((g) => g.key)).toEqual(["waiting", "working", "idle"]);
+  });
+
+  it("folds a resolved thread under Resolved, unless it still needs you, and leaves it out of the count", () => {
+    let c = chatsReducer(three(), { type: "set_resolved", slot: "w1", resolved: true, at: 5 });
+    c = chatsReducer(c, { type: "set_resolved", slot: "w2", resolved: true, at: 5 });
+    const view = threadsOf(c, "s1")!;
+    expect(view.groups.map((g) => [g.key, g.rows.map((r) => r.slot)])).toEqual([
+      ["waiting", ["w2"]],
+      ["working", ["w3"]],
+      ["resolved", ["w1"]],
+    ]);
+    expect(view.counts).toEqual({ total: 2, waiting: 1, ready: 0, working: 1, resolved: 1 });
+    expect(threadsLine({ total: 0, waiting: 0, working: 0, resolved: 2 })).toBe("2 threads, all resolved");
+    // Reopened, it is back where it was.
+    expect(threadsOf(chatsReducer(c, { type: "set_resolved", slot: "w1", resolved: false }), "s1")!.groups.map((g) => g.key)).toEqual(["waiting", "working", "idle"]);
   });
 
   it("says a thread Lantern stopped to save memory is Asleep, under Idle", () => {
@@ -65,7 +80,7 @@ describe("threadsOf", () => {
   });
 
   it("counts what the line over the box says", () => {
-    expect(threadsOf(three(), "s1")!.counts).toEqual({ total: 3, waiting: 1, working: 1 });
+    expect(threadsOf(three(), "s1")!.counts).toEqual({ total: 3, waiting: 1, ready: 0, working: 1, resolved: 0 });
   });
 });
 

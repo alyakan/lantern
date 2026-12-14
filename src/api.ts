@@ -192,6 +192,11 @@ export const api = {
   runProject: (slot: string, id: string) => invoke<void>("run_project", { slot, id }),
   closeWorker: (worker: string, agreed?: CloseAgreed) => invoke<void>("orchestra_close_worker", { worker, agreed: agreed ?? null }),
   /** Starts a worker for the main agent `main`, as the user's own doing (the main agent is told). Resolves to the worker's id. */
+  /** Moves the open chat `slot` under the Lead `main` as a thread (starting a coordinator moves its project's chats). */
+  adoptChat: (main: string, slot: string, name: string) => invoke<void>("orchestra_adopt_chat", { main, slot, name }),
+  /** Starts a thread the Lead suggested, with its brief: the thread's slot. */
+  startSuggested: (main: string, id: string) => invoke<string>("orchestra_start_suggested", { main, id }),
+  dismissSuggested: (main: string, id: string) => invoke<void>("orchestra_dismiss_suggested", { main, id }),
   spawnWorker: (main: string, w: NewWorker) => invoke<string>("orchestra_spawn", { main, task: w.task, name: w.name, isolation: w.isolation, model: w.model, role: w.role ?? null, ...(w.provider ? { provider: w.provider } : {}) }),
   /** Tells a Lead's team the project's own roles (the built-in ones need no telling), so the Lead may ask for one by id. */
   setRoles: (main: string, roles: Role[]) => invoke<void>("orchestra_set_roles", { main, roles }),

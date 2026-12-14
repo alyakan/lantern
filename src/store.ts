@@ -1,5 +1,5 @@
 import type { RevertOutcome } from "./api";
-import type { AgentTodo, Hunk, ModelCost, ModelOption, Mode, ProviderInfo, Rule, RuleScope, SlashCommand, UiEvent, TestRun } from "./types";
+import type { AgentTodo, Hunk, ModelCost, ModelOption, Mode, ProviderInfo, Rule, RuleScope, SlashCommand, ThreadSuggestion, UiEvent, TestRun } from "./types";
 import { agentName, isGateway, providerIdOf, reportsUsd } from "./lib/provider";
 import { countChanges } from "./lib/diff";
 import { readFlavourNote, readSettingsNote, type Flavour } from "./lib/flavour";
@@ -188,6 +188,10 @@ export interface State {
   status: Status;
   /** This chat is the main agent of an orchestra: it can start workers. */
   orchestrator: boolean;
+  /** It is its project's coordinator: it hands the work to threads (always with `orchestrator`). */
+  coordinator: boolean;
+  /** The threads it suggested, waiting for the user to start or dismiss them. */
+  suggestions: ThreadSuggestion[];
   /** Notes from Lantern for the main agent (a worker finished, crashed or waits on the user), sent when it is idle. */
   wakes: string[];
   /** Automatic turns in a row (from those notes) with nothing from the user between: the loop guard counts them. */
@@ -345,6 +349,8 @@ const signInText = (p: ProviderInfo | null): string => {
 export const initialState: State = {
   status: "locating",
   orchestrator: false,
+  coordinator: false,
+  suggestions: [],
   wakes: [],
   autoStreak: 0,
   proposals: [],
@@ -460,6 +466,7 @@ export type Action =
   | { type: "user_sent"; text: string; switchedTo?: Flavour; explained?: boolean; draft?: string; auto?: boolean; images?: number }
   | { type: "wakes_taken" }
   | { type: "orchestrator_set"; on: boolean }
+  | { type: "coordinator_set"; on: boolean }
   /** `autoApprove`: Step by step's Permissions (kept as it is when absent; other modes say it with the mode). */
   | { type: "mode_changed"; mode: Mode; autoApprove?: boolean; flavourStart?: Flavour | null; explainStart?: boolean }
   | { type: "review_set"; review: ReviewSetting }
@@ -889,6 +896,8 @@ function applyEvent(state: State, ev: UiEvent): State {
       const proposal: MergeProposal = { worker: ev.worker, name: ev.name, branch: ev.branch, into: ev.into, summary: ev.summary, commits: ev.commits, files: ev.files, uncommitted: ev.uncommitted, loose: ev.loose, status: "open", problem: null, attempts: 0, at: Date.now() };
       return { ...state, proposals: [...state.proposals.filter((p) => p.worker !== ev.worker), proposal] };
     }
+    case "thread_suggestions":
+      return { ...state, suggestions: ev.suggestions };
     case "merge_resolved":
       return {
         ...state,
@@ -1004,7 +1013,9 @@ export function reducer(state: State, action: Action): State {
     case "wakes_taken":
       return { ...state, wakes: [] };
     case "orchestrator_set":
-      return { ...state, orchestrator: action.on };
+      return { ...state, orchestrator: action.on, ...(action.on ? {} : { coordinator: false, suggestions: [] }) };
+    case "coordinator_set":
+      return { ...state, coordinator: action.on };
     case "mode_changed":
       return { ...state, mode: action.mode, autoApprove: action.mode === "steps" ? (action.autoApprove ?? state.autoApprove) : false, ...(action.flavourStart !== undefined ? { flavourStart: action.flavourStart } : {}), ...(action.explainStart !== undefined ? { explainStart: action.explainStart } : {}) };
     case "review_set":

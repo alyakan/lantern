@@ -212,9 +212,19 @@ export type UiEvent =
   | { kind: "week_usage"; used: number; resets_at: number | null }
   /** The chat's review_target call: what the Changes pane compares (a pull request, or the checked-out branch against `base`; null: Lantern finds it). */
   | { kind: "review_target"; pr: number | null; base: string | null }
+  /** On the main agent's chat: the threads it suggested that wait for the user to start or dismiss them, all of them each time. */
+  | { kind: "thread_suggestions"; suggestions: ThreadSuggestion[] }
   | { kind: "merge_resolved"; worker: string; outcome: "merged" | "conflicts" | "declined" | "failed" | "changed"; detail: string }
   | { kind: "unknown"; raw: unknown }
   | { kind: "parse_error"; line: string };
+
+/** A thread the main agent suggested (suggest_thread): nothing runs until the user starts it. */
+export interface ThreadSuggestion {
+  id: string;
+  name: string;
+  why: string;
+  brief: string;
+}
 
 /** What a side chat's claude says (src-tauri/src/aside.rs): one of the events of an answer, or a note from Lantern (why an answer was stopped). Never a chat's own event. */
 export interface AsideEvent {

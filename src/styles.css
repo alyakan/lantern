@@ -696,6 +696,32 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .threads-row-label { flex: none; margin-left: auto; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); }
 .threads-group.waiting .threads-row-label { color: var(--attn); }
 .threads-row-line { color: var(--muted-text); font-size: calc(12px * var(--font-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A row's Resolve (or Reopen) sits at its end and shows on hover or focus, so the list reads as names and states. */
+.threads-card ul { margin: 0; padding: 0; list-style: none; }
+.threads-row-wrap { position: relative; }
+.threads-resolve { position: absolute; top: 4px; right: 6px; height: var(--pill-s); padding: 0 9px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--pane); color: var(--text-2); font-size: calc(11.5px * var(--font-scale)); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+.threads-row-wrap:hover .threads-resolve, .threads-resolve:focus-visible { opacity: 1; }
+.threads-resolve:hover { color: var(--text); background: var(--bg-hover); }
+.threads-group.ready .threads-group-title, .threads-group.ready .threads-row-label { color: var(--add); }
+button.threads-fold { width: 100%; border: none; background: none; cursor: pointer; text-align: left; }
+.threads-fold-mark { align-self: center; transition: transform 0.15s; }
+.threads-fold-mark.open { transform: rotate(90deg); }
+.threads-group.resolved .threads-row { opacity: 0.7; }
+/* What the chat suggested: a quiet card over the threads line, each with why, Start and Dismiss. */
+.threads-suggested { margin: 0 0 6px; padding: 6px; border: 1px dashed var(--line-strong); border-radius: var(--radius-card); background: var(--pane); }
+.threads-suggested ul { margin: 0; padding: 0; list-style: none; }
+.threads-suggested-title { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 4px 8px 2px; font-size: calc(11px * var(--font-scale)); font-weight: 600; letter-spacing: 0.02em; color: var(--accent-ink); }
+.threads-suggestion { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius); }
+.threads-suggestion + .threads-suggestion { border-top: 1px solid var(--line); }
+.threads-suggestion-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.threads-suggestion-name { font-weight: 600; font-size: calc(12.5px * var(--font-scale)); }
+.threads-suggestion-why { color: var(--muted-text); font-size: calc(12px * var(--font-scale)); }
+.threads-suggestion-start, .threads-suggestion-dismiss { flex: none; height: var(--pill-s); padding: 0 10px; border-radius: var(--radius-pill); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.threads-suggestion-start { border: 0.5px solid var(--accent-edge); background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.threads-suggestion-dismiss { border: 1px solid var(--line-strong); background: none; color: var(--text-2); }
+.threads-suggestion-dismiss:hover { color: var(--text); background: var(--bg-hover); }
+.threads-suggestion-start:disabled, .threads-suggestion-dismiss:disabled { opacity: 0.5; cursor: default; }
+.threads-suggested-problem { margin: 4px 8px 2px; color: var(--del); font-size: calc(12px * var(--font-scale)); }
 @media (prefers-reduced-motion: reduce) { .threads-details, .threads-chevron { transition: none; } }
 /* Slash commands: opens above the chat box as you type "/". */
 .slash-menu { bottom: calc(100% + 6px); left: 0; right: 0; max-height: 300px; margin: 0; cursor: default; }
@@ -3292,6 +3318,11 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .sb-provider { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-size: calc(10.5px * var(--font-scale)); color: var(--faint); }
 .sb-title-line .spinner { flex: none; }
 .sb-pin { flex: none; display: grid; place-items: center; color: var(--faint); }
+/* The project's coordinator: its row leads with a hub in the accent colour. */
+.sb-hub { flex: none; display: grid; place-items: center; color: var(--accent); }
+/* Resolved threads fold at the bottom of a coordinator's list, quieter than the rest. */
+.sb-resolved-wrap { list-style: none; }
+.sb-resolved-toggle { color: var(--faint); }
 .sb-status { overflow: hidden; text-overflow: ellipsis; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 .sb-status.running { color: var(--working-text); }
 .sb-status.waiting { color: var(--attn-text); }

@@ -10,8 +10,8 @@ import { savedModeOf } from "./workflow";
  * after a restart (slots are not), so the team can be put back together.
  */
 export type SavedTeamRole =
-  | { role: "main"; review?: ReviewSetting }
-  | { role: "worker"; name: string; parentSession: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; agentRole?: AgentRole; tools?: AgentTools; hidden?: boolean; model?: string };
+  | { role: "main"; review?: ReviewSetting; coordinator?: boolean }
+  | { role: "worker"; name: string; parentSession: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; agentRole?: AgentRole; tools?: AgentTools; hidden?: boolean; model?: string; adopted?: boolean; resolved?: number };
 
 /** An open chat as saved for the next launch: its conversation (if it has one), where, and what was typed in its box. */
 export interface SavedChat {
@@ -45,11 +45,12 @@ export function savedChatOf(slot: string, slots: Record<string, State>, active: 
   const parentSession = meta ? (slots[meta.parent]?.sessionId ?? null) : null;
   // An agent only comes back inside its team: one the Lead stopped, or whose Lead has no conversation to come back to,
   // is left out (saved as it was, it would return as an ordinary chat).
-  if (meta && (!parentSession || s.leadStopped)) return null;
+  // A chat the user moved under a coordinator is theirs: without the coordinator it comes back as a chat of its own.
+  if (meta && !meta.adopted && (!parentSession || s.leadStopped)) return null;
   const orchestra: SavedTeamRole | undefined = s.orchestrator
-    ? { role: "main", ...(s.review.on ? { review: s.review } : {}) }
+    ? { role: "main", ...(s.review.on ? { review: s.review } : {}), ...(s.coordinator ? { coordinator: true } : {}) }
     : meta && parentSession
-      ? { role: "worker", name: meta.name, parentSession, branch: meta.branch, base: meta.base, isolation: meta.isolation, ...(meta.role ? { agentRole: meta.role } : {}), ...(meta.tools ? { tools: meta.tools } : {}), ...(meta.hidden ? { hidden: true } : {}), ...(s.model ? { model: s.model } : {}) }
+      ? { role: "worker", name: meta.name, parentSession, branch: meta.branch, base: meta.base, isolation: meta.isolation, ...(meta.role ? { agentRole: meta.role } : {}), ...(meta.tools ? { tools: meta.tools } : {}), ...(meta.hidden ? { hidden: true } : {}), ...(s.model ? { model: s.model } : {}), ...(meta.adopted ? { adopted: true } : {}), ...(meta.resolved ? { resolved: meta.resolved } : {}) }
       : undefined;
   return { sessionId, folder: s.folder, title: meta?.name ?? chatTitle(s, titles), draft, active: slot === active, ...(orchestra ? { orchestra } : {}) };
 }
@@ -89,7 +90,7 @@ export function isAgentFolder(path: string): boolean {
 
 /** The conversations of the agents in `saved`: what the past chats leave out, so an agent's is never listed as the user's. */
 export function agentSessionsOf(saved: SavedChat[]): string[] {
-  return saved.flatMap((c) => (c.sessionId && (c.orchestra?.role === "worker" || (!c.orchestra && isAgentFolder(c.folder))) ? [c.sessionId] : []));
+  return saved.flatMap((c) => (c.sessionId && ((c.orchestra?.role === "worker" && !c.orchestra.adopted) || (!c.orchestra && isAgentFolder(c.folder))) ? [c.sessionId] : []));
 }
 
 /**
@@ -99,11 +100,15 @@ export function agentSessionsOf(saved: SavedChat[]): string[] {
  */
 export function restorable(chats: SavedChat[], agentSessions: ReadonlySet<string> = new Set()): SavedChat[] {
   const mains = new Set(chats.filter((c) => c.orchestra?.role === "main" && c.sessionId).map((c) => c.sessionId));
-  return chats.filter((c) => {
-    if (c.orchestra?.role === "worker") return mains.has(c.orchestra.parentSession);
-    if (c.orchestra?.role === "main") return true;
-    return !isAgentFolder(c.folder) && !(c.sessionId && agentSessions.has(c.sessionId));
-  });
+  // A chat the user moved under a coordinator that isn't coming back is their own chat again.
+  const orphan = (c: SavedChat) => c.orchestra?.role === "worker" && !!c.orchestra.adopted && !mains.has(c.orchestra.parentSession);
+  return chats
+    .map((c): SavedChat => (orphan(c) ? (({ orchestra: _, ...own }) => own)(c) : c))
+    .filter((c) => {
+      if (c.orchestra?.role === "worker") return mains.has(c.orchestra.parentSession);
+      if (c.orchestra?.role === "main") return true;
+      return !isAgentFolder(c.folder) && !(c.sessionId && agentSessions.has(c.sessionId));
+    });
 }
 
 /** `chats` without the workers whose folders (a worktree removed after its merge) are gone. */

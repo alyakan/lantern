@@ -77,6 +77,15 @@ describe("restorable", () => {
     expect(restorable([worker(), saved({ sessionId: null, draft: "x", orchestra: { role: "main" } })])).toHaveLength(1);
   });
 
+  it("brings back a chat the user moved under a coordinator: as its thread, or as their own chat when the coordinator isn't coming", () => {
+    const coordinator = saved({ sessionId: "lead", orchestra: { role: "main", coordinator: true } });
+    const moved = worker({ sessionId: "mine", folder: "/p", orchestra: { role: "worker", name: "Fix login", parentSession: "lead", branch: null, base: null, isolation: "shared", adopted: true, resolved: 7 } });
+    expect(restorable([moved, coordinator])).toEqual([moved, coordinator]);
+    expect(restorable([moved])).toEqual([{ sessionId: "mine", folder: "/p", title: "A", draft: "", active: false }]);
+    // It is the user's conversation: never hidden from their past chats as an agent's.
+    expect(agentSessionsOf([moved, worker()])).toEqual(["w1"]);
+  });
+
   it("drops an ordinary chat that is an agent's: in an agent's worktree, or a conversation known to be one", () => {
     const old = saved({ sessionId: "old", folder: "/Users/me/Library/Application Support/io.github.alyakan.lantern/worktrees/app/login-w1" });
     const shared = saved({ sessionId: "shared" });

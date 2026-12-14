@@ -26,16 +26,17 @@ function mount(chats: Chats, slot: string, extra: { newOpen?: boolean; onNewOpen
   const store = createChatStore();
   store.set(chats.slots);
   const onOpen = vi.fn();
+  const onResolve = vi.fn();
   const actions = { spawn: vi.fn(() => Promise.resolve()), setReview: vi.fn() } as unknown as NodeActions;
   const parent = chats.agents[slot] ? { slot: chats.agents[slot].parent, title: "Native app" } : null;
   render(
     <ChatStoreContext.Provider value={store}>
       <NodeActionsContext.Provider value={actions}>
-        <ThreadsBar slot={slot} view={threadsOf(chats, slot)} parent={parent} canStart={!parent} onOpen={onOpen} newOpen={extra.newOpen ?? false} onNewOpen={extra.onNewOpen ?? (() => {})} />
+        <ThreadsBar slot={slot} view={threadsOf(chats, slot)} parent={parent} canStart={!parent} onOpen={onOpen} newOpen={extra.newOpen ?? false} onNewOpen={extra.onNewOpen ?? (() => {})} onResolve={onResolve} />
       </NodeActionsContext.Provider>
     </ChatStoreContext.Provider>,
   );
-  return { onOpen };
+  return { onOpen, onResolve };
 }
 
 const line = () => screen.getByRole("button", { name: /^Threads,/ });
@@ -80,7 +81,7 @@ describe("the Threads line over a chat's box", () => {
   it("shows a thread's branch waiting for a merge as a card over the line", () => {
     const proposal = { worker: "w1", name: "Login form", branch: "lantern/w1", into: "main", summary: "Ready.", commits: 1, files: [], uncommitted: 0, loose: [], status: "open", problem: null, attempts: 0 } as MergeProposal;
     mount(set(three(), "s1", { proposals: [proposal] }), "s1");
-    expect(line().textContent).toContain("3 threads · 2 need you");
+    expect(line().textContent).toContain("3 threads · 1 needs you · 1 ready to merge · 1 working");
     expect(document.querySelector(".merge-card")).toBeTruthy();
   });
 });
@@ -92,5 +93,36 @@ describe("in a thread", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to Native app" }));
     expect(onOpen).toHaveBeenCalledWith("s1");
     expect(screen.getByRole("button", { name: "Back to Native app" }).textContent).toContain("from Native app");
+  });
+});
+
+describe("a coordinator's threads", () => {
+  const proposal = (worker: string): MergeProposal => ({ worker, name: worker, branch: `lantern/${worker}`, into: "main", summary: "", commits: 1, files: [], uncommitted: 0, loose: [], status: "open", problem: null, attempts: 0 });
+
+  it("puts a branch waiting on a merge under Ready to merge, and a resolved thread folded under Resolved", () => {
+    let c = three();
+    c = set(c, "s1", { proposals: [proposal("w1")] });
+    c = chatsReducer(c, { type: "set_resolved", slot: "w3", resolved: true, at: 1 });
+    c = set(c, "w3", { status: "idle" });
+    const { onResolve } = mount(c, "s1");
+    expect(line().textContent).toContain("2 threads · 1 needs you · 1 ready to merge");
+    fireEvent.click(line());
+    const list = screen.getByRole("region", { name: "Threads" });
+    expect([...list.querySelectorAll(".threads-group-title")].map((t) => t.textContent)).toEqual(["Waiting on you1", "Ready to merge1", "Resolved1"]);
+    // Folded until opened; a resolved thread reopens from its row.
+    expect(within(list).queryByText("Insights tab")).toBeNull();
+    fireEvent.click(within(list).getByRole("button", { name: /Resolved/ }));
+    fireEvent.click(within(list).getByRole("button", { name: "Reopen" }));
+    expect(onResolve).toHaveBeenCalledWith("w3", false);
+  });
+
+  it("offers the threads the chat suggested, with why, Start and Dismiss, even before it has threads", () => {
+    const c = set(initialChats(base), "s1", { suggestions: [{ id: "s1", name: "Tests for login", why: "Nothing covers the lockout.", brief: "b" }] });
+    mount(c, "s1");
+    const card = screen.getByRole("region", { name: "Suggested threads" });
+    expect(card.textContent).toContain("Tests for login");
+    expect(card.textContent).toContain("Nothing covers the lockout.");
+    expect(within(card).getByRole("button", { name: "Start" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Dismiss Tests for login" })).toBeTruthy();
   });
 });
