@@ -108,31 +108,24 @@ describe("what Restore all starts now", () => {
   const plain = (id: string): SavedChat => ({ sessionId: id, folder: "/p", title: id, draft: "", active: false });
   const lead = (id: string): SavedChat => ({ ...plain(id), orchestra: { role: "main" } });
   const agent = (id: string, parent: string): SavedChat => ({ ...plain(id), folder: "/p/wt", orchestra: { role: "worker", name: id, parentSession: parent, branch: "b", base: "main", isolation: "worktree" } });
-  const none = new Set<string>();
 
-  it("starts the chat that was on screen, and the team it was in, Lead and agents", () => {
+  it("starts the chat that was on screen and its Lead, and leaves the Lead's agents asleep under it", () => {
     const first = lead("L1");
-    expect([first, agent("A1", "L1"), plain("P1"), lead("L2"), agent("A2", "L2")].map((c) => startsNow(c, first, none))).toEqual([true, true, false, false, false]);
+    expect([first, agent("A1", "L1"), plain("P1"), lead("L2"), agent("A2", "L2")].map((c) => startsNow(c, first))).toEqual([true, false, false, false, false]);
   });
 
-  it("starts the team of an agent that was on screen", () => {
+  it("starts an agent that was on screen, and its Lead, but not the Lead's other agents", () => {
     const first = agent("A1", "L1");
-    expect([lead("L1"), first, agent("A9", "L1"), lead("L2")].map((c) => startsNow(c, first, none))).toEqual([true, true, true, false]);
+    expect([lead("L1"), first, agent("A9", "L1"), lead("L2")].map((c) => startsNow(c, first))).toEqual([true, true, false, false]);
   });
 
   it("leaves every team asleep when the chat on screen is an ordinary one", () => {
     const first = plain("P1");
-    expect([first, plain("P2"), lead("L1"), agent("A1", "L1")].map((c) => startsNow(c, first, none))).toEqual([true, false, false, false]);
-  });
-
-  it("starts an agent now when its Lead is already open and awake, so it isn't left an ordinary chat", () => {
-    const first = plain("P1");
-    expect(startsNow(agent("A1", "L1"), first, new Set(["L1"]))).toBe(true);
-    expect(startsNow(agent("A2", "L2"), first, new Set(["L1"]))).toBe(false);
+    expect([first, plain("P2"), lead("L1"), agent("A1", "L1")].map((c) => startsNow(c, first))).toEqual([true, false, false, false]);
   });
 
   it("starts a chat that has no conversation yet, which has nothing to put to sleep", () => {
-    expect(startsNow({ ...plain("x"), sessionId: null, draft: "half a thought" }, plain("P1"), none)).toBe(true);
+    expect(startsNow({ ...plain("x"), sessionId: null, draft: "half a thought" }, plain("P1"))).toBe(true);
   });
 
   it("knows which team a saved chat is in", () => {

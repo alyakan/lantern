@@ -2049,6 +2049,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "orchestra_set_review":
           return null;
         case "orchestra_adopt_chat":
+        case "orchestra_adopt_asleep":
           return null;
         case "orchestra_dismiss_suggested": {
           const main = String(a.main);

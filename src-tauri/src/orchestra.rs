@@ -212,6 +212,11 @@ pub trait Host: Send + Sync + 'static {
     fn stop<'a>(&'a self, slot: &'a str) -> Fut<'a, ()>;
     /// Starts a chat's claude again on the conversation it had when `stop` ended it.
     fn restart<'a>(&'a self, slot: &'a str) -> Fut<'a, Result<(), String>>;
+    /// Has the window wake chat `slot`, which is asleep there (it has no claude and no chat in the app: see `register_asleep`),
+    /// and waits until its claude is running again as a thread of its main agent.
+    fn wake_chat<'a>(&'a self, _slot: &'a str) -> Fut<'a, Result<(), String>> {
+        Box::pin(async { Err("This chat can't be woken from here.".to_string()) })
+    }
     /// A session's conversation, read from Claude Code's transcript for it. Blocking.
     fn transcript(&self, folder: &Path, session_id: &str) -> Result<Vec<UiEvent>, String>;
     /// A worker's conversation when it isn't a file `transcript` can read (a Codex worker's is asked of its running
@@ -299,6 +304,10 @@ struct Worker {
     /// The user's own chat, moved under the main agent (see `adopt_chat`): it runs with the tools it was started with and
     /// was never told it is a thread, so what the main agent sends it is marked as not the user's.
     adopted: bool,
+    /// Its chat is asleep in the window: no claude and no chat in the app, only this entry (see `register_asleep`). The main
+    /// agent sees it and can read its saved conversation; a message has the window wake it (see `Host::wake_chat`). Cleared
+    /// when its chat opens (`adopt`).
+    dormant: bool,
 }
 
 /// A worker's test run for its merge card: the one going now, and the last that finished.
@@ -472,7 +481,15 @@ impl Orchestra {
         if !inner.mains.contains_key(parent) {
             return Err("The Lead this agent belonged to isn't open.".into());
         }
-        if inner.workers.contains_key(slot) {
+        if let Some(w) = inner.workers.get_mut(slot) {
+            // Its chat was asleep and has woken (opened by the user, or by a message): it is an ordinary idle thread again.
+            if w.dormant {
+                w.dormant = false;
+                w.status = Status::Idle;
+                if let Some(r) = role.and_then(|r| r.checked().ok()) {
+                    w.role = Some(r);
+                }
+            }
             return Ok(());
         }
         inner.order.push(slot.to_string());
@@ -499,6 +516,7 @@ impl Orchestra {
                 check: None,
                 pending: None,
                 adopted: false,
+                dormant: false,
             },
         );
         Ok(())
@@ -606,6 +624,38 @@ impl Orchestra {
             }
         }
         Ok(kids)
+    }
+
+    /// A thread whose chat is asleep in the window, put on `main`'s list without waking it: `list_threads` shows it as asleep
+    /// (with its branch), `read_thread` reads its saved conversation `session_id`, and `message_thread` has the window wake that
+    /// one chat (`Host::wake_chat`) and then delivers the message. `user_chat`: the user's own chat moved under the main agent
+    /// (as `adopt_chat` does, with the same check that it is in the project), not a thread the main agent started. The
+    /// chat's own start, when it wakes, does what any adopted chat's does (the permission ceiling, the ADOPTED_FROM mark).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn register_asleep(self: &Arc<Self>, main: &str, slot: &str, name: &str, folder: &Path, session_id: &str, branch: Option<&str>, user_chat: bool) -> Result<(), String> {
+        if slot == main {
+            return Err("A chat can't be its own thread.".into());
+        }
+        // Already on the list (registered before, or its chat is awake): nothing to do.
+        if self.is_worker(slot) {
+            return Ok(());
+        }
+        self.adopt(slot, main, name, folder, branch, None).await?;
+        // Only a chat of the Lead's own project, as for `adopt_chat`: its folder, or a worktree of its repository.
+        let main_folder = self.host.main_folder(main).ok();
+        let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok().is_some_and(|a| std::fs::canonicalize(b).ok() == Some(a));
+        let mut inner = self.inner.lock().unwrap();
+        let w = inner.workers.get_mut(slot).ok_or(GONE)?;
+        if w.worktree.is_none() && !main_folder.as_deref().is_some_and(|m| same(m, folder)) {
+            inner.workers.remove(slot);
+            inner.order.retain(|s| s != slot);
+            return Err("That chat isn't in this project.".into());
+        }
+        w.status = Status::Asleep;
+        w.dormant = true;
+        w.session_id = Some(session_id.to_string());
+        w.adopted = user_chat;
+        Ok(())
     }
 
     /// A restored worker is one of the user's own chats moved under its main agent (see `adopt_chat`).
@@ -830,6 +880,7 @@ impl Orchestra {
                     check: extra.check.map(|(chain, _)| chain),
                     pending: None,
                     adopted: false,
+                    dormant: false,
                 },
             );
             // A check is on its chain from the moment it exists, so a report that comes at once has a place to go.
@@ -1152,17 +1203,23 @@ impl Orchestra {
         let id = self.owned(main, args)?;
         let limit = args["limit"].as_u64().map_or(READ_DEFAULT, |n| (n as usize).clamp(1, READ_MAX));
         let cursor = args["cursor"].as_i64();
-        let (folder, session) = {
+        let (folder, session, dormant) = {
             let inner = self.inner.lock().unwrap();
             let w = inner.workers.get(&id).ok_or(GONE)?;
-            (w.folder.clone(), w.session_id.clone())
+            (w.folder.clone(), w.session_id.clone(), w.dormant)
         };
         let session = session.ok_or("It hasn't started working yet, so there is nothing to read.")?;
         let events = match self.host.live_transcript(&id) {
             Some(read) => read.await?,
             None => {
                 let host = self.host.clone();
-                tokio::task::spawn_blocking(move || host.transcript(&folder, &session)).await.map_err(|e| e.to_string())??
+                let read = tokio::task::spawn_blocking(move || host.transcript(&folder, &session)).await.map_err(|e| e.to_string())?;
+                match read {
+                    Ok(events) => events,
+                    // Its chat is asleep and its saved conversation can't be read from here (another provider's): say so, not fail.
+                    Err(_) if dormant => return Ok(format!("{id} is asleep, and its saved conversation can't be read without waking it. message_thread wakes it and delivers your message.")),
+                    Err(e) => return Err(e),
+                }
             }
         };
         let entries = condense(&events);
@@ -1252,9 +1309,21 @@ impl Orchestra {
         if !self.is_asleep(slot) {
             return Ok(());
         }
-        self.host.restart(slot).await?;
+        // A thread whose chat is asleep in the window has no claude here to restart: the window wakes that one chat (which opens
+        // it as a thread of this main agent, as it was).
+        let dormant = self.inner.lock().unwrap().workers.get(slot).is_some_and(|w| w.dormant);
+        if dormant {
+            self.host.wake_chat(slot).await?;
+        } else {
+            self.host.restart(slot).await?;
+        }
         if let Some(w) = self.inner.lock().unwrap().workers.get_mut(slot).filter(|w| w.status == Status::Asleep) {
             w.status = Status::Idle;
+            w.dormant = false;
+        }
+        if dormant {
+            // The window's chat knows it is awake (it just opened): no "asleep" event for it either way.
+            return Ok(());
         }
         // Said whether or not its new claude had already told us it started: the window must not keep saying it sleeps.
         self.host.emit(slot, UiEvent::AgentAsleep { asleep: false });

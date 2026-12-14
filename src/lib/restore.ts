@@ -141,13 +141,13 @@ export function teamOf(c: SavedChat): string | null {
 
 /**
  * Whether Restore all starts `c` now, rather than leaving it asleep in the sidebar until it is opened: the chat that was on
- * screen, and the team it was in (a team sleeps and wakes as one). An agent whose Lead is already open (`openLeads`: the
- * sessions of Leads that are awake) comes back under it now: asleep it would be an ordinary chat. A chat with no
- * conversation yet (typed in, never sent) has nothing to put to sleep.
+ * screen, and the Lead of the team it was in. A Lead's agents (threads) come back asleep under it, listed for it and woken when
+ * they are opened or messaged: with every chat of a project under a coordinator, starting them all at once could be a dozen
+ * claude processes. A chat with no conversation yet (typed in, never sent) has nothing to put to sleep.
  */
-export function startsNow(c: SavedChat, first: SavedChat, openLeads: ReadonlySet<string>): boolean {
+export function startsNow(c: SavedChat, first: SavedChat): boolean {
   if (c === first || !c.sessionId) return true;
-  if (c.orchestra?.role === "worker" && openLeads.has(c.orchestra.parentSession)) return true;
+  if (c.orchestra?.role === "worker") return false;
   const team = teamOf(c);
   return team !== null && team === teamOf(first);
 }

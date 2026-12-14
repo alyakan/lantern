@@ -28,7 +28,7 @@ import { usageRows } from "./lib/usage";
 import { windowFocused } from "./lib/windowFocus";
 import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type Action, type ChangedFile, type ChatItem, type State, type Status } from "./store";
 import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionActions } from "./lib/sessionActions";
-import { chatsReducer, chatState, chatTitle, displayTitles, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type Chats } from "./sessions";
+import { chatsReducer, chatState, chatTitle, displayTitles, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type AgentMeta, type Chats } from "./sessions";
 import type { Account, AgentTools, Capabilities, Mode, ProjectPulls, ProviderInfo, ProviderListing, UiEvent } from "./types";
 import { choiceName, modelLabel, modelOptionsFor } from "./lib/models";
 import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesOf, choicesOf, isGateway, modeOn, providerIdOf, providerName, wireProvider } from "./lib/provider";
@@ -845,8 +845,15 @@ export default function App() {
         // Asleep: nothing runs to tell the backend about. It joins as an adopted thread when it wakes (`wakeChat`), where the
         // backend checks it like any chat moved (its folder or a worktree of the repository, no more freedom than the coordinator).
         // One that was woken meanwhile (it was on screen) is running now: moved as an awake chat is.
-        if (latestChats.current.slots[m.slot]?.status === "asleep" && !waking.current.has(m.slot)) adopted(m);
-        else if (latestChats.current.slots[m.slot]) adoptNow(m);
+        if (latestChats.current.slots[m.slot]?.status === "asleep" && !waking.current.has(m.slot)) {
+          // The chat and its own asleep threads (they came along) go on the coordinator's list as asleep: it sees them, reads them,
+          // and a message wakes the one it is for.
+          const own = Object.entries(latestChats.current.agents).filter(([, meta]) => meta.parent === m.slot).map(([kid]) => kid);
+          adopted(m);
+          const chat = latestChats.current.slots[m.slot];
+          if (chat.sessionId && chat.folder) void registerAsleep(slot, m.slot, { name: m.name, branch: null, adopted: true, folder: chat.folder, sessionId: chat.sessionId });
+          for (const id of own) void registerAsleep(slot, id);
+        } else if (latestChats.current.slots[m.slot]) adoptNow(m);
       }
     };
     startIn(slot, folder, false, true);
@@ -1107,11 +1114,30 @@ export default function App() {
     );
   };
 
-  // A team's Lead and agents wake together: the Lead first, so the backend knows it by the time it adopts the agents.
-  const wakeTeam = (lead: string) => {
+  /**
+   * An asleep thread put on its Lead's list without waking it (see api.adoptAsleep): the Lead sees it as asleep with its branch,
+   * can read its saved conversation, and a message to it has the backend ask this window to wake that one chat (`wakeChat`).
+   */
+  const registerAsleep = (lead: string, slot: string, as?: Pick<AgentMeta, "name" | "branch" | "adopted"> & { folder: string; sessionId: string }): Promise<void> => {
+    const now = latestChats.current;
+    const s = now.slots[slot];
+    // (`as`: what it is called and where it is, for a chat that isn't in the window's state yet, or whose place under `lead` isn't.)
+    const known = s && s.status === "asleep" && s.sessionId && s.folder && now.agents[slot] ? { ...now.agents[slot], folder: s.folder, sessionId: s.sessionId } : undefined;
+    const meta = as ?? known;
+    if (!meta) return Promise.resolve();
+    const { name } = meta;
+    return api.adoptAsleep(lead, slot, name, meta.folder, meta.sessionId, meta.branch, !!meta.adopted).catch((e) => to(lead)({ type: "notice", text: `“${name}” is asleep and the Lead can't see it yet: ${errText(e)}` }));
+  };
+
+  // A team's Lead wakes alone, and with it the one thread asked for (`also`: opened, or the one that was messaged). Every other
+  // asleep member stays asleep (a coordinator holds a project's chats: waking them all would be a dozen claude processes) and is
+  // listed for the Lead as asleep, once it is up, to be woken when it is opened or messaged.
+  const wakeTeam = (lead: string, also?: string) => {
     const asleep = teamSlots(chats, lead).filter((slot) => chats.slots[slot].status === "asleep" && chats.slots[slot].asleepSaved && !waking.current.has(slot));
     const opened: Record<string, { slot: string; ready: Promise<boolean> }> = {};
+    const now = new Set([lead, ...(also ? [also] : [])]);
     for (const slot of [lead, ...asleep.filter((m) => m !== lead)]) {
+      if (!now.has(slot)) continue;
       // Where each one is in the team now (a chat moved under a coordinator while asleep has the place it was given since).
       const saved = asleep.includes(slot) ? savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents) : null;
       if (!saved) continue;
@@ -1119,6 +1145,13 @@ export default function App() {
       const ready = restoreInto(slot, saved, opened);
       if (slot === lead && saved.sessionId) opened[saved.sessionId] = { slot, ready };
       void ready.finally(() => waking.current.delete(slot));
+    }
+    const leadReady = Object.values(opened)[0]?.ready;
+    if (leadReady) {
+      const staying = asleep.filter((m) => m !== lead && !now.has(m));
+      void leadReady.then((ok) => {
+        if (ok) for (const m of staying) void registerAsleep(lead, m);
+      });
     }
   };
 
@@ -1130,7 +1163,12 @@ export default function App() {
     // the backend adopts it as it opens, with the Lead's Permissions as the most it gets). Its team's other sleepers stay asleep.
     const meta = chats.agents[slot];
     const owner = meta ? chats.slots[meta.parent] : undefined;
-    if (meta && owner && owner.status !== "asleep" && owner.status !== "starting") {
+    // Its Lead is still starting (it isn't known to the backend yet): the wake waits for it (see `wakesWaiting`).
+    if (meta && owner?.status === "starting") {
+      wakesWaiting.current.add(slot);
+      return;
+    }
+    if (meta && owner && owner.status !== "asleep") {
       const model = s.asleepSaved?.orchestra?.role === "worker" ? s.asleepSaved.orchestra.model : undefined;
       const team: TeamRole = { role: "worker", parent: meta.parent, name: meta.name, branch: meta.branch, base: meta.base, isolation: meta.isolation, agentRole: meta.role, tools: meta.tools, hidden: meta.hidden, model, adopted: meta.adopted, resolved: meta.resolved };
       waking.current.add(slot);
@@ -1138,12 +1176,22 @@ export default function App() {
       return;
     }
     const lead = teamMain(chats, slot);
-    if (lead && s.asleepSaved?.orchestra) return wakeTeam(lead);
+    if (lead && s.asleepSaved?.orchestra) return wakeTeam(lead, slot);
     waking.current.add(slot);
     void resumeIn(slot, s.folder, s.sessionId).finally(() => waking.current.delete(slot));
   };
   // An asleep chat is woken as soon as it is on screen, however it got there (the sidebar, a notification, Restore all…).
   useEffect(() => wakeChat(active), [active, state.status]);
+  // Threads asked to wake while their Lead was still starting: woken once it is up.
+  const wakesWaiting = useRef(new Set<string>());
+  useEffect(() => {
+    for (const slot of [...wakesWaiting.current]) {
+      const lead = chats.agents[slot] ? chats.slots[chats.agents[slot].parent] : undefined;
+      if (lead?.status === "starting") continue;
+      wakesWaiting.current.delete(slot);
+      if (lead) wakeChat(slot);
+    }
+  }, [chats.slots]);
   // A paired phone asked for a chat that is asleep (the backend checked it is one of these): it wakes where it is, without
   // taking the screen. The ref is read when it happens, so it sees the chats as they are then.
   const wakeRef = useRef(wakeChat);
@@ -1416,11 +1464,10 @@ export default function App() {
     if (!first || !agentReady) return;
     const isMain = (c: SavedChat) => c.orchestra?.role === "main";
     const teamOpen = ({ orchestra: o }: SavedChat) => o?.role !== "worker" || ordered.some((m) => isMain(m) && m.sessionId === o.parentSession) || !!openMainOf(o.parentSession);
-    // The chat on screen, and the team it is in, start now; every other chat and team is asleep in the sidebar until it is opened
-    // (a team sleeps and wakes as one: its Lead and its agents).
+    // The chat on screen, and the Lead of the team it is in, start now; every other chat is asleep in the sidebar until it is
+    // opened, a Lead's agents (threads) too: they are listed for their Lead as asleep, and wake when opened or messaged.
     const leadSlots = Object.entries(chats.slots).flatMap(([slot, s]) => (s.orchestrator && s.sessionId ? [[s.sessionId, slot, s.status] as const] : []));
-    const awakeLeads = new Set(leadSlots.filter(([, , status]) => status !== "asleep").map(([session]) => session));
-    const lazy = (c: SavedChat) => !startsNow(c, first, awakeLeads);
+    const lazy = (c: SavedChat) => !startsNow(c, first);
     // An agent whose Lead is asleep comes back with that team when it wakes, not on its own now.
     const asleepLeads: Record<string, string> = Object.fromEntries(leadSlots.filter(([, , status]) => status === "asleep").map(([session, slot]) => [session, slot]));
     const waitsForLead = (c: SavedChat) => c.orchestra?.role === "worker" && c.orchestra.parentSession in asleepLeads && !openAlready(c);
@@ -1448,10 +1495,18 @@ export default function App() {
             asleepLeads[c.sessionId] = slot;
           }
           to(slot)({ type: "sleep", folder: c.folder, sessionId: c.sessionId, title: c.title, saved: { ...c, active: false } });
-          // An agent is part of its team in the sidebar and on the canvas, asleep or not.
-          const lead = o?.role === "worker" ? asleepLeads[o.parentSession] : undefined;
+          // An agent is part of its team in the sidebar and on the canvas, asleep or not: under its Lead if that is asleep too, and
+          // under one that is awake (open already, or opened in this restore) as a thread listed for it as asleep.
+          const awakeLead = o?.role === "worker" ? (opened[o.parentSession] ?? openMainOf(o.parentSession)) : undefined;
+          const lead = o?.role === "worker" ? (asleepLeads[o.parentSession] ?? awakeLead?.slot) : undefined;
           if (o?.role === "worker" && lead) {
             dispatchChats({ type: "adopt", slot, meta: { parent: lead, name: o.name, brief: "", folder: c.folder, branch: o.branch, base: o.base, isolation: o.isolation, ...(o.agentRole ? { role: o.agentRole } : {}), ...(o.tools ? { tools: o.tools } : {}), ...(o.hidden ? { hidden: true } : {}), ...(o.adopted ? { adopted: true } : {}), ...(o.resolved ? { resolved: o.resolved } : {}) } });
+            if (awakeLead && !(o.parentSession in asleepLeads)) {
+              const info = { name: o.name, branch: o.branch, adopted: !!o.adopted, folder: c.folder, sessionId: c.sessionId };
+              void awakeLead.ready.then((ok) => {
+                if (ok) void registerAsleep(lead, slot, info);
+              });
+            }
           }
         } else {
           const ready = restoreInto(slot, c, opened);

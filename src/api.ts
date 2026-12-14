@@ -194,6 +194,13 @@ export const api = {
   /** Starts a worker for the main agent `main`, as the user's own doing (the main agent is told). Resolves to the worker's id. */
   /** Moves the open chat `slot` under the Lead `main` as a thread (starting a coordinator moves its project's chats). */
   adoptChat: (main: string, slot: string, name: string) => invoke<void>("orchestra_adopt_chat", { main, slot, name }),
+  /**
+   * Lists the asleep chat `slot` (it has no claude) as a thread of the Lead `main`, without waking it: the Lead sees it asleep
+   * with its branch, reads its saved conversation, and a message to it wakes that one chat. `userChat`: one of the user's own
+   * chats moved under the Lead, not a thread the Lead started.
+   */
+  adoptAsleep: (main: string, slot: string, name: string, folder: string, sessionId: string, branch: string | null, userChat: boolean) =>
+    invoke<void>("orchestra_adopt_asleep", { main, slot, name, folder, sessionId, branch, userChat }),
   /** Starts a thread the Lead suggested, with its brief: the thread's slot. */
   startSuggested: (main: string, id: string) => invoke<string>("orchestra_start_suggested", { main, id }),
   dismissSuggested: (main: string, id: string) => invoke<void>("orchestra_dismiss_suggested", { main, id }),

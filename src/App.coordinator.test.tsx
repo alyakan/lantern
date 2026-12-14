@@ -60,8 +60,14 @@ describe("Start a coordinator in a project whose chats are all asleep", () => {
     await mockEmit("remote-start-coordinator", FOLDER);
     await waitFor(() => expect(sent("start_session").some((a) => a.settings?.coordinator)).toBe(true));
     const coordinator = sent("start_session").find((a) => a.settings?.coordinator)!.slot as string;
-    // Moved, not woken: no claude was started for them, and the backend wasn't asked to adopt a chat that isn't running.
-    await waitFor(() => expect(sent("orchestra_adopt_chat")).toEqual([]));
+    // Moved, not woken: no claude was started for them, and the backend wasn't asked to adopt a chat that isn't running. It was
+    // told they are there, asleep, so the coordinator can list them, read them, and have a message wake the one it is for.
+    await waitFor(() => expect(sent("orchestra_adopt_asleep")).toHaveLength(2));
+    expect(sent("orchestra_adopt_chat")).toEqual([]);
+    expect(sent("orchestra_adopt_asleep").map((a) => [a.main, a.sessionId, a.folder, a.userChat])).toEqual([
+      [coordinator, "9b7e01", FOLDER, true],
+      [coordinator, "5d2f44", FOLDER, true],
+    ]);
     expect(sent("open_session").map((a) => a.sessionId)).toEqual(["3f1c2a"]);
 
     // They are threads of the coordinator in what is saved for the next launch... (the coordinator has no conversation yet,
@@ -81,5 +87,59 @@ describe("Start a coordinator in a project whose chats are all asleep", () => {
     expect(woken.settings.worker).toMatchObject({ parent: coordinator, name: "Rename the config keys", adopted: true, shared: true });
     // The other one stays asleep: waking a thread doesn't wake its siblings.
     expect(sent("open_session").map((a) => a.sessionId)).not.toContain("9b7e01");
+  });
+});
+
+describe("waking a coordinator", () => {
+  // The coordinator and two threads, saved as they were: all asleep (the chat on screen is in another project).
+  const thread = (sessionId: string, title: string): SavedChat => ({
+    sessionId,
+    folder: FOLDER,
+    title,
+    draft: "",
+    active: false,
+    orchestra: { role: "worker", name: title, parentSession: "c0ffee", branch: null, base: null, isolation: "shared", adopted: true },
+  });
+  const saved: SavedChat[] = [
+    { sessionId: "c0ffee", folder: FOLDER, title: "Coordinator", draft: "", active: false, orchestra: { role: "main", coordinator: true } },
+    thread("9b7e01", "Retry transient fetch errors"),
+    thread("5d2f44", "Rename the config keys"),
+    { sessionId: "3f1c2a", folder: OTHER, title: "Fix the login redirect", draft: "", active: true },
+  ];
+
+  beforeEach(() => {
+    vi.resetModules();
+    clearMocks();
+    localStorage.clear();
+    localStorage.setItem("settings.lastFolder", JSON.stringify(OTHER));
+    localStorage.setItem("session.openChats", JSON.stringify(saved));
+  });
+
+  it("wakes the coordinator alone and lists its asleep threads for it; a thread wakes when it is opened", async () => {
+    const calls = await launch();
+    const sent = (cmd: string) => calls.filter(([c]) => c === cmd).map(([, a]) => a as Record<string, any>);
+    fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
+    await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
+    // Restore all starts the chat on screen only: the coordinator and its threads are asleep.
+    expect(sent("open_session").map((a) => a.sessionId)).toEqual(["3f1c2a"]);
+    expect(sent("orchestra_adopt_asleep")).toEqual([]);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Coordinator, Claude, acme-api/ }));
+    await waitFor(() => expect(sent("open_session").map((a) => a.sessionId)).toEqual(["3f1c2a", "c0ffee"]));
+    // The threads were not started with it: they are on its list as asleep (name, folder, conversation), and that is all.
+    await waitFor(() => expect(sent("orchestra_adopt_asleep")).toHaveLength(2));
+    const coordinator = sent("open_session").find((a) => a.sessionId === "c0ffee")!.slot;
+    expect(sent("orchestra_adopt_asleep").map((a) => [a.main, a.sessionId, a.name, a.userChat]).sort()).toEqual([
+      [coordinator, "5d2f44", "Rename the config keys", true],
+      [coordinator, "9b7e01", "Retry transient fetch errors", true],
+    ]);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(sent("open_session").map((a) => a.sessionId)).toEqual(["3f1c2a", "c0ffee"]);
+
+    // Opening one wakes that one, as a thread of the coordinator; the other stays asleep.
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads, / }));
+    fireEvent.click(await screen.findByRole("button", { name: /Rename the config keys/ }));
+    await waitFor(() => expect(sent("open_session").map((a) => a.sessionId)).toEqual(["3f1c2a", "c0ffee", "5d2f44"]));
+    expect(sent("open_session").find((a) => a.sessionId === "5d2f44")!.settings.worker).toMatchObject({ parent: coordinator, adopted: true });
   });
 });

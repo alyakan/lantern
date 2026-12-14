@@ -1538,6 +1538,10 @@ impl orchestra::Host for AppHost {
         })
     }
 
+    fn wake_chat<'a>(&'a self, slot: &'a str) -> orchestra::Fut<'a, Result<(), String>> {
+        Box::pin(async move { awake_for_web(&self.app, &self.app.state::<AppState>(), slot).await })
+    }
+
     fn restart<'a>(&'a self, slot: &'a str) -> orchestra::Fut<'a, Result<(), String>> {
         Box::pin(async move {
             let state = self.app.state::<AppState>();
@@ -3345,6 +3349,20 @@ async fn orchestra_adopt_chat(app: AppHandle, state: State<'_, AppState>, main: 
     // As any thread, it has no more freedom than its Lead allows.
     lower_worker(&app, &state, &slot, main_ceiling(&state, &main)).await;
     Ok(())
+}
+
+/// Puts the asleep chat `slot` (the window's: it has no claude here) on the Lead `main`'s list of threads without waking it: the
+/// Lead sees it as asleep, reads its saved conversation, and a message to it has the window wake that one chat (see
+/// Orchestra::register_asleep). `user_chat`: the user's own chat moved under the Lead, not a thread it started. The same check
+/// as any chat moved under a Lead: the Lead's project's folder, or a verified worktree of its repository. When the chat wakes
+/// its start applies the Lead's permission ceiling.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn orchestra_adopt_asleep(state: State<'_, AppState>, main: String, slot: String, name: String, folder: String, session_id: String, branch: Option<String>, user_chat: bool) -> Result<(), String> {
+    if !history::valid_id(&session_id) {
+        return Err("Not a session id.".into());
+    }
+    state.orchestra.register_asleep(&main, &slot, &name, std::path::Path::new(&folder), &session_id, branch.as_deref(), user_chat).await
 }
 
 /// The user started a thread the Lead `main` suggested (its id, `id`): the thread's slot.
@@ -5354,6 +5372,7 @@ pub fn run() {
             orchestra_close_worker,
             orchestra_spawn,
             orchestra_adopt_chat,
+            orchestra_adopt_asleep,
             orchestra_start_suggested,
             orchestra_dismiss_suggested,
             orchestra_set_roles,

@@ -11,6 +11,9 @@ struct FakeHost {
     stopped: Mutex<Vec<String>>,
     restarted: Mutex<Vec<String>>,
     restart_fails: Mutex<Option<String>>,
+    /// The chats the window was asked to wake (asleep there, with no claude here), and why it couldn't, if it can't.
+    woken: Mutex<Vec<String>>,
+    wake_fails: Mutex<Option<String>>,
     spawn_fails: Mutex<Option<String>>,
     transcript: Mutex<Vec<UiEvent>>,
     /// The mode the main agent runs in (the default is Ask, as in Mode's first variant).
@@ -85,6 +88,15 @@ impl Host for FakeHost {
                 return Err(e);
             }
             self.restarted.lock().unwrap().push(slot.to_string());
+            Ok(())
+        })
+    }
+    fn wake_chat<'a>(&'a self, slot: &'a str) -> Fut<'a, Result<(), String>> {
+        Box::pin(async move {
+            if let Some(e) = self.wake_fails.lock().unwrap().clone() {
+                return Err(e);
+            }
+            self.woken.lock().unwrap().push(slot.to_string());
             Ok(())
         })
     }
@@ -624,6 +636,110 @@ async fn the_user_writing_to_a_sleeping_agent_wakes_it_and_a_stop_ends_it() {
     let reply = call(&o, "stop_thread", json!({"id": "w1"})).await.unwrap();
     assert!(reply.contains("Stopped w1"), "{reply}");
     assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("stopped"));
+}
+
+/// An asleep thread of `s1` with a worktree of its own (made as a thread of its own is, then given up as a chat that went to
+/// sleep is): registered the way the window does, without waking it. Returns its folder.
+async fn asleep_thread_with_a_branch(host: &FakeHost, o: &Arc<Orchestra>) -> PathBuf {
+    spawn(o, "Login form").await;
+    let folder = worktree_folder(host);
+    o.forget("w1");
+    assert!(!o.is_worker("w1"));
+    o.register_asleep("s1", "w1", "Login form", &folder, "sess-1", Some("lantern/login-form"), false).await.unwrap();
+    folder
+}
+
+#[tokio::test]
+async fn the_lead_sees_a_thread_whose_chat_is_asleep_with_its_name_and_branch() {
+    let (host, o, repo, _w) = setup();
+    asleep_thread_with_a_branch(&host, &o).await;
+    // A chat of the user's moved under the Lead while asleep, in the project's folder.
+    o.register_asleep("s1", "s7", "Fix login", repo.path(), "sess-7", None, true).await.unwrap();
+    let list = call(&o, "list_threads", json!({})).await.unwrap();
+    assert!(list.contains("w1 \"Login form\" — asleep") && list.contains("branch lantern/login-form"), "{list}");
+    assert!(list.contains("s7 \"Fix login\" — asleep") && list.contains("shared folder"), "{list}");
+    // Nothing was started or woken to show it.
+    assert!(host.spawned.lock().unwrap().len() == 1 && host.woken.lock().unwrap().is_empty() && host.restarted.lock().unwrap().is_empty());
+    // Registering again is harmless.
+    o.register_asleep("s1", "s7", "Fix login", repo.path(), "sess-7", None, true).await.unwrap();
+    assert_eq!(o.workers_of("s1"), vec!["w1".to_string(), "s7".to_string()]);
+}
+
+#[tokio::test]
+async fn only_a_chat_of_the_leads_project_can_be_listed_as_asleep() {
+    let (_host, o, _repo, _w) = setup();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let err = o.register_asleep("s1", "s9", "Other", elsewhere.path(), "sess-9", None, true).await.unwrap_err();
+    assert!(err.contains("isn't in this project"), "{err}");
+    assert!(!o.is_worker("s9"));
+    assert!(o.register_asleep("s1", "s1", "self", elsewhere.path(), "sess", None, false).await.is_err());
+    // Not under a chat that isn't a Lead either.
+    assert!(o.register_asleep("s5", "s9", "Other", elsewhere.path(), "sess-9", None, true).await.is_err());
+}
+
+#[tokio::test]
+async fn read_thread_reads_the_saved_conversation_of_an_asleep_thread() {
+    let (host, o, _repo, _w) = setup();
+    asleep_thread_with_a_branch(&host, &o).await;
+    *host.transcript.lock().unwrap() = vec![UiEvent::AssistantText { parent: None, block_id: "b0".into(), text: "The form is done.".into() }];
+    let read = call(&o, "read_thread", json!({"id": "w1"})).await.unwrap();
+    assert!(read.contains("agent: The form is done."), "{read}");
+    assert!(host.woken.lock().unwrap().is_empty(), "reading woke it");
+}
+
+#[tokio::test]
+async fn a_message_wakes_that_one_asleep_thread_and_is_delivered_marked_as_the_leads() {
+    let (host, o, repo, _w) = setup();
+    asleep_thread_with_a_branch(&host, &o).await;
+    o.register_asleep("s1", "s7", "Fix login", repo.path(), "sess-7", None, true).await.unwrap();
+    o.register_asleep("s1", "s8", "Docs", repo.path(), "sess-8", None, true).await.unwrap();
+    let reply = call(&o, "message_thread", json!({"id": "s7", "text": "Also fix signup."})).await.unwrap();
+    assert!(reply.contains("Sent to s7"), "{reply}");
+    // The window was asked to wake that chat and no other, and no claude here was restarted.
+    assert_eq!(host.woken.lock().unwrap().clone(), vec!["s7".to_string()]);
+    assert!(host.restarted.lock().unwrap().is_empty());
+    // A user's own chat hears whose words these are, as an awake one does.
+    let sent = host.sent.lock().unwrap().clone();
+    assert!(sent.iter().any(|(slot, text)| slot == "s7" && text.starts_with(ADOPTED_FROM) && text.ends_with("Also fix signup.")), "{sent:?}");
+    let list = call(&o, "list_threads", json!({})).await.unwrap();
+    assert!(list.contains("s7 \"Fix login\" — working"), "{list}");
+    // The others stay asleep, and a thread the lead started is told it is the lead's.
+    assert!(list.contains("s8 \"Docs\" — asleep") && list.contains("w1 \"Login form\" — asleep"), "{list}");
+    call(&o, "message_thread", json!({"id": "w1", "text": "Add a test."})).await.unwrap();
+    assert!(host.sent.lock().unwrap().iter().any(|(slot, text)| slot == "w1" && text == "[From the lead] Add a test."));
+    assert_eq!(host.woken.lock().unwrap().clone(), vec!["s7".to_string(), "w1".to_string()]);
+}
+
+#[tokio::test]
+async fn a_thread_that_cant_be_woken_is_not_sent_the_message_and_stays_asleep() {
+    let (host, o, repo, _w) = setup();
+    o.register_asleep("s1", "s7", "Fix login", repo.path(), "sess-7", None, true).await.unwrap();
+    *host.wake_fails.lock().unwrap() = Some("The chat didn't wake in time.".into());
+    let err = call(&o, "message_thread", json!({"id": "s7", "text": "hello?"})).await.unwrap_err();
+    assert!(err.contains("asleep") && err.contains("didn't wake in time"), "{err}");
+    assert!(host.sent.lock().unwrap().is_empty());
+    assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("s7 \"Fix login\" — asleep"));
+}
+
+#[tokio::test]
+async fn an_asleep_thread_that_is_opened_on_its_own_is_an_ordinary_idle_thread_again() {
+    let (host, o, repo, _w) = setup();
+    o.register_asleep("s1", "s7", "Fix login", repo.path(), "sess-7", None, true).await.unwrap();
+    // The user opened its chat: the window starts it as a thread of the lead (the backend's open_session does this).
+    o.adopt("s7", "s1", "Fix login", repo.path(), None, None).await.unwrap();
+    o.mark_adopted("s7");
+    assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("s7 \"Fix login\" — idle"));
+    // A message now goes straight in: nothing is asked of the window.
+    call(&o, "message_thread", json!({"id": "s7", "text": "hi"})).await.unwrap();
+    assert!(host.woken.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_lead_closing_drops_its_asleep_threads_from_the_list() {
+    let (_host, o, repo, _w) = setup();
+    o.register_asleep("s1", "s7", "Fix login", repo.path(), "sess-7", None, true).await.unwrap();
+    o.forget("s1");
+    assert!(!o.is_worker("s7"));
 }
 
 #[tokio::test]

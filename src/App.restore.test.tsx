@@ -292,6 +292,19 @@ describe("restoring a chat with threads at launch", () => {
     localStorage.setItem("session.openChats", JSON.stringify(team));
   });
 
+  /** The Threads line, once the restored chat has settled (its line is drawn again while the chat starts). */
+  const threadsLine = async () => {
+    await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
+    await new Promise((r) => setTimeout(r, 300));
+    return screen.findByRole("button", { name: /^Threads, 1 thread/ });
+  };
+
+  /** Opens the chat's thread from the Threads line: asleep until then, it wakes as a thread of the chat. */
+  const openThread = async () => {
+    fireEvent.click(await threadsLine());
+    fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Login form/ }));
+  };
+
   it("puts the chat and its thread back together, with the Threads line over its box", async () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
@@ -314,9 +327,10 @@ describe("restoring a chat with threads at launch", () => {
     localStorage.setItem("session.openChats", JSON.stringify(withModel));
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+    // The thread is asleep under its chat until it is opened, then comes back on the model it had.
+    await openThread();
     const models = (id: string) => calls.filter(([c, a]) => c === "open_session" && a?.sessionId === id).map(([, a]) => (a?.settings as { model?: string }).model);
-    expect(models("aaaa11")).toEqual(["claude-haiku-5-5"]);
+    await waitFor(() => expect(models("aaaa11")).toEqual(["claude-haiku-5-5"]));
     // The Lead keeps its own.
     expect(models("bbbb22")).toEqual(["opus"]);
   });
@@ -325,9 +339,9 @@ describe("restoring a chat with threads at launch", () => {
     localStorage.setItem("settings.model", JSON.stringify("opus"));
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
-    const open = calls.filter(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11");
-    expect(open.map(([, a]) => (a?.settings as { model?: string }).model)).toEqual(["sonnet"]);
+    await openThread();
+    const open = () => calls.filter(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11");
+    await waitFor(() => expect(open().map(([, a]) => (a?.settings as { model?: string }).model)).toEqual(["sonnet"]));
   });
 
   it("brings the chat back with the review setting it had, the builder's role told to the backend, and saves them again", async () => {
@@ -337,11 +351,13 @@ describe("restoring a chat with threads at launch", () => {
     localStorage.setItem("session.openChats", JSON.stringify(saved));
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 1 thread/ }));
+    fireEvent.click(await threadsLine());
     expect(await screen.findByRole("button", { name: "Review: On" })).toBeInTheDocument();
     const told = calls.filter(([c]) => c === "orchestra_set_review").pop()?.[1];
     expect(told).toMatchObject({ setting: review });
-    // The builder comes back as a builder, so what it builds is checked again.
+    // The builder comes back as a builder (when it is opened), so what it builds is checked again.
+    fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Login form/ }));
+    await waitFor(() => expect(calls.some(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11")).toBe(true));
     const worker = calls.find(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11")?.[1] as { settings: { worker: { role?: unknown } } };
     expect(worker.settings.worker.role).toEqual(role);
     await waitFor(() => expect(JSON.parse(localStorage.getItem("session.openChats") ?? "[]").find((c: SavedChat) => c.sessionId === "bbbb22").orchestra).toEqual({ role: "main", review }));
@@ -350,7 +366,7 @@ describe("restoring a chat with threads at launch", () => {
   it("brings a chat saved without the setting back with it off", async () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 1 thread/ }));
+    fireEvent.click(await threadsLine());
     expect(await screen.findByRole("button", { name: "Review: Off" })).toBeInTheDocument();
   });
 
@@ -359,7 +375,7 @@ describe("restoring a chat with threads at launch", () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     // The chat's chip says its Permissions, and so does the thread's once it is opened.
-    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 1 thread/ }));
+    fireEvent.click(await threadsLine());
     expect(await screen.findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Login form/ }));
     await screen.findByRole("button", { name: /^Back to (?!the previous chat)/ });
@@ -372,7 +388,7 @@ describe("restoring a chat with threads at launch", () => {
     localStorage.setItem("settings.modeBySession", JSON.stringify({ bbbb22: "auto" }));
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 1 thread/ }));
+    fireEvent.click(await threadsLine());
     expect(await screen.findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Login form/ }));
     await screen.findByRole("button", { name: /^Back to (?!the previous chat)/ });
@@ -469,13 +485,16 @@ describe("restoring several chats with threads at launch", () => {
   const opened = (calls: Call[]) => calls.filter(([c]) => c === "open_session").map(([, a]) => String(a?.sessionId));
   const closed = (calls: Call[]) => calls.filter(([c]) => c === "close_session").length;
 
-  it("starts only the team on screen, with its Lead before its agent, and leaves the other teams asleep", async () => {
+  it("starts only the Lead on screen, and lists its agent for it as asleep; the other teams stay asleep", async () => {
     saved([lead("lead2"), agent("agent2", "lead2"), agent("agent1", "lead1"), lead("lead1", true), plain("plain1")]);
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await waitFor(() => expect(opened(calls)).toHaveLength(2));
+    await waitFor(() => expect(opened(calls)).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 500));
-    expect(opened(calls)).toEqual(["lead1", "agent1"]);
+    expect(opened(calls)).toEqual(["lead1"]);
+    // Its agent is on the Lead's list as asleep (the Lead can read it, and a message wakes it), not started.
+    const listed = calls.filter(([c]) => c === "orchestra_adopt_asleep").map(([, a]) => [a?.sessionId, a?.userChat]);
+    expect(listed).toEqual([["agent1", false]]);
     // The other team and the plain chat are in the sidebar, asleep, and are still saved for the next launch.
     expect(await screen.findByTitle("Lead lead2")).toBeInTheDocument();
     expect(screen.getByTitle("Plain plain1")).toBeInTheDocument();
@@ -494,23 +513,32 @@ describe("restoring several chats with threads at launch", () => {
     expect(opened(calls)).toEqual(["plain1"]);
   });
 
-  it("wakes a team as one when its Lead is opened, the Lead first", async () => {
+  it("wakes a Lead alone when it is opened, with its agents listed for it as asleep until they are opened", async () => {
     saved([lead("lead1", true), agent("agent1", "lead1"), lead("lead2"), agent("agent2", "lead2")]);
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await waitFor(() => expect(opened(calls)).toHaveLength(2));
+    await waitFor(() => expect(opened(calls)).toHaveLength(1));
     fireEvent.click(await screen.findByTitle("Lead lead2"));
-    await waitFor(() => expect(opened(calls)).toHaveLength(4));
-    expect(opened(calls)).toEqual(["lead1", "agent1", "lead2", "agent2"]);
+    await waitFor(() => expect(opened(calls)).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 500));
+    expect(opened(calls)).toEqual(["lead1", "lead2"]);
+    // Both agents are on their Leads' lists, asleep.
+    await waitFor(() => expect(calls.filter(([c]) => c === "orchestra_adopt_asleep").map(([, a]) => a?.sessionId).sort()).toEqual(["agent1", "agent2"]));
+    // Opening an agent wakes that one.
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 1 thread/ }));
+    fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Agent agent2/ }));
+    await waitFor(() => expect(opened(calls)).toEqual(["lead1", "lead2", "agent2"]));
   });
 
   it("stops an idle agent of a team that goes on, and leaves its Lead and the team as they are", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], shouldAdvanceTime: true });
     try {
-      saved([lead("lead1", true), agent("agent1", "lead1")]);
+      saved([lead("lead1"), { ...agent("agent1", "lead1"), active: true }]);
       const calls = await launch();
       fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
+      // The agent was on screen: it starts, with its Lead. Then the Lead is the chat on screen, and the agent rests.
       await waitFor(() => expect(opened(calls)).toHaveLength(2));
+      fireEvent.click((await screen.findAllByRole("button", { name: /^Back to (?!the previous chat)/ }))[0]);
       await screen.findByRole("button", { name: /^Threads, 1 thread/ });
       const slept = () => calls.filter(([c]) => c === "orchestra_sleep_agent");
       expect(slept()).toEqual([]);
@@ -532,30 +560,31 @@ describe("restoring several chats with threads at launch", () => {
     }
   });
 
-  it("puts a team that has sat idle off screen to sleep as one, and wakes it as one", async () => {
+  it("puts a Lead that has sat idle off screen to sleep with its asleep agent, and wakes the Lead alone", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], shouldAdvanceTime: true });
     try {
       saved([lead("lead1", true), agent("agent1", "lead1"), lead("lead2"), agent("agent2", "lead2")]);
       const calls = await launch();
       fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-      await waitFor(() => expect(opened(calls)).toHaveLength(2));
-      // Opening the other team puts the first off screen, resting: its clock starts.
+      await waitFor(() => expect(opened(calls)).toHaveLength(1));
+      // Opening the other team puts the first off screen, resting: its clock starts. Its agent is asleep already, so it
+      // holds nothing up.
       fireEvent.click(await screen.findByTitle("Lead lead2"));
-      await waitFor(() => expect(opened(calls)).toHaveLength(4));
+      await waitFor(() => expect(opened(calls)).toHaveLength(2));
       expect(closed(calls)).toBe(0);
       vi.setSystemTime(Date.now() + 11 * 60_000);
       await vi.advanceTimersByTimeAsync(31_000);
-      // Its Lead and its agent, both, and the team on screen stays as it is.
-      await waitFor(() => expect(closed(calls)).toBe(2));
+      // Its Lead (an agent that is asleep has no claude to close), and the team on screen stays as it is.
+      await waitFor(() => expect(closed(calls)).toBe(1));
       const now: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
       expect(now.map((c) => [c.sessionId, c.orchestra?.role ?? null]).sort()).toEqual([["agent1", "worker"], ["agent2", "worker"], ["lead1", "main"], ["lead2", "main"]]);
-      // Opening it brings both back.
+      // Opening it brings its Lead back, and not its agent.
       // (The mock names every awake chat the same, so the sleeping team's Lead is the row that isn't the open chat.)
       const row = (await screen.findAllByTitle("Retry transient fetch errors")).find((el) => el.getAttribute("aria-current") !== "true");
       expect(row).toBeDefined();
       fireEvent.click(row!);
-      await waitFor(() => expect(opened(calls)).toHaveLength(6));
-      expect(opened(calls).slice(4)).toEqual(["lead1", "agent1"]);
+      await waitFor(() => expect(opened(calls)).toHaveLength(3));
+      expect(opened(calls).slice(2)).toEqual(["lead1"]);
     } finally {
       vi.useRealTimers();
     }

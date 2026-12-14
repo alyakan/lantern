@@ -120,6 +120,11 @@ const wrappers: [string, () => unknown, unknown[]][] = [
   ["listSessions", () => api.listSessions("/repo"), ["list_sessions", { folder: "/repo" }]],
   ["searchHistory", () => api.searchHistory("retry"), ["search_history", { query: "retry" }]],
   ["renameSession", () => api.renameSession("sid", "Retries"), ["rename_session", { sessionId: "sid", title: "Retries" }]],
+  [
+    "adoptAsleep",
+    () => api.adoptAsleep("s1", "s2", "Fix login", "/repo", "sid", null, true),
+    ["orchestra_adopt_asleep", { main: "s1", slot: "s2", name: "Fix login", folder: "/repo", sessionId: "sid", branch: null, userChat: true }],
+  ],
   ["renamedSessions", () => api.renamedSessions(), ["renamed_sessions"]],
   ["sessionEvents", () => api.sessionEvents("/repo", "sid"), ["session_events", { folder: "/repo", sessionId: "sid" }]],
   [
