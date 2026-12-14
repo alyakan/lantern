@@ -2328,3 +2328,67 @@ async fn a_spawned_agent_gets_the_tools_its_lead_gave_it_and_the_canvas_keeps_th
     assert!(call(&o, "start_thread", json!({"name": "x", "brief": "y", "isolation": "shared", "tools": ["mcp__claude_ai_Slack__send"]})).await.is_err());
     assert_eq!(host.spawned.lock().unwrap().len(), 1);
 }
+
+fn suggestions_shown(host: &FakeHost) -> Vec<Vec<String>> {
+    host.events_for("s1").into_iter().filter_map(|e| if let UiEvent::ThreadSuggestions { suggestions } = e { Some(suggestions.into_iter().map(|s| s.id).collect()) } else { None }).collect()
+}
+
+#[tokio::test]
+async fn a_suggested_thread_waits_for_the_user_and_starts_with_the_leads_brief() {
+    let (host, o, _r, _w) = setup();
+    let reply = call(&o, "suggest_thread", json!({"name": "Tests for login", "why": "Nothing covers the lockout.", "brief": "Add tests for the lockout."})).await.unwrap();
+    assert!(reply.starts_with("Suggested thread s1 (\"Tests for login\")") && reply.contains("nothing runs until they start it"), "{reply}");
+    assert!(host.spawned.lock().unwrap().is_empty(), "a suggestion started a thread");
+    assert_eq!(o.suggested("s1")[0].why, "Nothing covers the lockout.");
+    assert_eq!(suggestions_shown(&host), vec![vec!["s1".to_string()]]);
+    let thread = o.start_suggested("s1", "s1").await.unwrap();
+    assert_eq!(thread, "w1");
+    let spawned = host.spawned.lock().unwrap().clone();
+    assert_eq!((spawned[0].brief.as_str(), spawned[0].parent.as_str()), ("Add tests for the lockout.", "s1"));
+    assert!(o.suggested("s1").is_empty());
+    assert_eq!(suggestions_shown(&host).last().unwrap(), &Vec::<String>::new());
+    assert_eq!(host.wakes(), vec!["[Lantern: the user started your suggested thread \"Tests for login\" (s1) as thread w1, with your brief.]".to_string()]);
+    assert!(o.start_suggested("s1", "s1").await.unwrap_err().contains("gone"));
+}
+
+#[tokio::test]
+async fn a_dismissed_suggestion_rides_with_the_next_wake_up_and_the_list_keeps_the_newest() {
+    let (host, o, _r, _w) = setup();
+    for i in 0..10 {
+        call(&o, "suggest_thread", json!({"name": format!("n{i}"), "why": "w", "brief": "b"})).await.unwrap();
+    }
+    let ids: Vec<String> = o.suggested("s1").into_iter().map(|s| s.id).collect();
+    assert_eq!(ids.len(), MAX_SUGGESTED);
+    assert_eq!(ids[0], "s3", "the oldest go first");
+    o.dismiss_suggested("s1", "s3").unwrap();
+    assert!(o.dismiss_suggested("s1", "s3").is_err());
+    assert!(host.wakes().is_empty(), "a dismissal woke the lead");
+    spawn(&o, "a").await;
+    o.observe("w1", &done("Done."));
+    assert!(host.wakes()[0].starts_with("[Lantern: the user dismissed your suggested thread \"n2\" (s3)"), "{:?}", host.wakes());
+    assert!(call(&o, "suggest_thread", json!({"name": "x", "why": "", "brief": "b"})).await.unwrap_err().contains("`why`"));
+}
+
+#[tokio::test]
+async fn the_users_own_chat_moves_under_a_lead_and_reports_to_it_like_a_thread() {
+    let (host, o, repo, _w) = setup();
+    o.adopt_chat("s1", "s7", "Fix login", repo.path()).await.unwrap();
+    assert_eq!(o.workers_of("s1"), vec!["s7".to_string()]);
+    let list = call(&o, "list_threads", json!({})).await.unwrap();
+    assert!(list.contains("s7") && list.contains("Fix login"), "{list}");
+    assert!(o.adopt_chat("s1", "s7", "again", repo.path()).await.unwrap_err().contains("thread already"));
+    assert!(o.adopt_chat("s1", "s1", "self", repo.path()).await.is_err());
+    o.observe("s7", &done("Fixed it."));
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].starts_with("[Lantern: the user moved their chat \"Fix login\" (s7), in your folder, under you as a thread."), "{wakes:?}");
+    assert!(wakes[0].contains("[Lantern: thread \"Fix login\" (s7) finished its turn."), "{wakes:?}");
+    // A Lead with threads of its own stays where it is.
+    o.register_main("s8");
+    spawn_for(&o, "s8").await;
+    assert!(o.adopt_chat("s1", "s8", "lead", repo.path()).await.unwrap_err().contains("threads of its own"));
+}
+
+async fn spawn_for(o: &Arc<Orchestra>, main: &str) {
+    o.call(main, "start_thread", &json!({"name": "other", "brief": "b"})).await.unwrap();
+}

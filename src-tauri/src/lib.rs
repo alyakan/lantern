@@ -508,7 +508,7 @@ async fn lower_worker(app: &AppHandle, state: &AppState, worker: &str, ceiling: 
     cfg.auto_approve = auto;
     cfg.resume = running.or(cfg.resume);
     cfg.path_env = login_path(state).await;
-    if let Ok(helper) = helper_config(&s, cfg.provider, cfg.helper.role.clone(), cfg.helper.project_notes.clone()) {
+    if let Ok(helper) = helper_again(&s, &cfg, cfg.helper.role.clone()) {
         cfg.helper = helper;
     }
     // Its claude restarts on Ask: it hears so with its next message, as a chat whose user switched does.
@@ -1987,7 +1987,18 @@ async fn storage_delete(state: State<'_, AppState>, ids: Vec<String>) -> Result<
 fn helper_config(slot: &Slot, provider: ProviderId, role: Role, project_notes: Option<String>) -> Result<HelperConfig, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let publish_artifacts = capabilities_of(provider).publishes_artifacts;
-    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts, agent_tools: Default::default() })
+    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts, agent_tools: Default::default(), coordinator: false })
+}
+
+/// A running chat's helper config made again for a restart in `role`: what was given it at its start that the role still
+/// has (a thread's granted tools, a coordinator's job) comes with it.
+fn helper_again(slot: &Slot, cfg: &SessionConfig, role: Role) -> Result<HelperConfig, String> {
+    let mut helper = helper_config(slot, cfg.provider, role, cfg.helper.project_notes.clone())?;
+    if helper.role == cfg.helper.role {
+        helper.agent_tools = cfg.helper.agent_tools.clone();
+    }
+    helper.coordinator = cfg.helper.coordinator && matches!(helper.role, Role::Main);
+    Ok(helper)
 }
 
 /// Where the git tool answers for a chat started with `cfg`: only for a read-only agent, and decided here from the role
@@ -2105,6 +2116,9 @@ struct Settings {
     /// Start the chat as the main agent of an orchestra: it can spawn workers (see orchestra.rs).
     #[serde(default)]
     orchestrator: bool,
+    /// With `orchestrator`: the chat is its project's coordinator, which hands the work to threads (see args::COORDINATOR_PROMPT).
+    #[serde(default)]
+    coordinator: bool,
     /// Reopen the chat as a worker of an open main agent (a team restored after Lantern was closed).
     #[serde(default)]
     worker: Option<WorkerSettings>,
@@ -2135,6 +2149,10 @@ struct WorkerSettings {
     /// The tools its Lead gave it (see args::AgentTools), as the app saved them from its agent_spawned event.
     #[serde(default)]
     tools: args::AgentTools,
+    /// The user moved a chat of their own under the Lead (see Orchestra::adopt_chat): it reports to the Lead, but runs as
+    /// the ordinary chat it was started as.
+    #[serde(default)]
+    adopted: bool,
 }
 
 fn checked_effort(effort: Option<String>) -> Result<Option<String>, String> {
@@ -2249,6 +2267,7 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
             settings.provider,
             match (settings.orchestrator, settings.worker) {
                 (true, _) => Role::Main,
+                (false, Some(w)) if w.adopted => Role::Normal,
                 (false, Some(w)) => Role::Worker { name: w.name, read_only: w.shared || w.read_only },
                 (false, None) => Role::Normal,
             },
@@ -2259,6 +2278,7 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         config_dir,
     };
     cfg.helper.agent_tools = agent_tools;
+    cfg.helper.coordinator = settings.orchestrator && settings.coordinator;
     cap_mode(&mut cfg, ceiling);
     Ok(cfg)
 }
@@ -2880,7 +2900,7 @@ async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: Strin
         cfg.auto_approve = auto;
     }
     cfg.resume = running_id.or(cfg.resume);
-    cfg.helper = helper_config(&s, cfg.provider, role.clone(), cfg.helper.project_notes.clone())?;
+    cfg.helper = helper_again(&s, &cfg, role.clone())?;
     cfg.path_env = login_path(&state).await;
     // An endpoint's Auto as it is saved now: switched off in Settings since the chat started, a restart doesn't keep it.
     if let Some(e) = cfg.endpoint.as_mut() {
@@ -2937,7 +2957,7 @@ async fn set_account(app: AppHandle, state: State<'_, AppState>, slot: String, a
         None => None,
     };
     cfg.resume = running_id.or(cfg.resume);
-    cfg.helper = helper_config(&s, cfg.provider, cfg.helper.role.clone(), cfg.helper.project_notes.clone())?;
+    cfg.helper = helper_again(&s, &cfg, cfg.helper.role.clone())?;
     cfg.path_env = login_path(&state).await;
     launch(&app, &slot, &s, cfg, false).await
 }
@@ -2958,7 +2978,7 @@ async fn apply_preset(app: AppHandle, state: State<'_, AppState>, slot: String, 
     cfg.subagent_model = checked_model(subagent_model)?;
     cfg.plugins_off = plugins_off.unwrap_or(false);
     cfg.resume = running_id.or(cfg.resume);
-    cfg.helper = helper_config(&s, cfg.provider, cfg.helper.role.clone(), cfg.helper.project_notes.clone())?;
+    cfg.helper = helper_again(&s, &cfg, cfg.helper.role.clone())?;
     cfg.path_env = login_path(&state).await;
     let lowered = cap_mode(&mut cfg, worker_ceiling(&state, &slot));
     launch(&app, &slot, &s, cfg, false).await?;
@@ -3298,6 +3318,24 @@ async fn orchestra_setup_answer(state: State<'_, AppState>, worker: String, answ
 #[allow(clippy::too_many_arguments)]
 async fn orchestra_spawn(state: State<'_, AppState>, main: String, task: String, name: Option<String>, isolation: String, model: Option<String>, role: Option<roles::RoleTag>, provider: Option<String>) -> Result<String, String> {
     state.orchestra.spawn_for_user_on(&main, &task, name.as_deref(), &isolation, model.as_deref(), role, provider.as_deref()).await
+}
+
+/// Moves the open chat `slot` under the Lead `main` as a thread (see Orchestra::adopt_chat).
+#[tauri::command]
+async fn orchestra_adopt_chat(state: State<'_, AppState>, main: String, slot: String, name: String) -> Result<(), String> {
+    let folder = state.slots.get(&slot)?.config.lock().unwrap().as_ref().map(|c| c.folder.clone()).ok_or("That chat hasn't started.")?;
+    state.orchestra.adopt_chat(&main, &slot, &name, &folder).await
+}
+
+/// The user started a thread the Lead `main` suggested (its id, `id`): the thread's slot.
+#[tauri::command]
+async fn orchestra_start_suggested(state: State<'_, AppState>, main: String, id: String) -> Result<String, String> {
+    state.orchestra.start_suggested(&main, &id).await
+}
+
+#[tauri::command]
+fn orchestra_dismiss_suggested(state: State<'_, AppState>, main: String, id: String) -> Result<(), String> {
+    state.orchestra.dismiss_suggested(&main, &id)
 }
 
 /// Tells a Lead's team the project's own roles (the built-in ones need no telling), so the Lead may ask for one by id.
@@ -5281,6 +5319,9 @@ pub fn run() {
             orchestra_close_check,
             orchestra_close_worker,
             orchestra_spawn,
+            orchestra_adopt_chat,
+            orchestra_start_suggested,
+            orchestra_dismiss_suggested,
             orchestra_set_roles,
             orchestra_set_review,
             set_agent_limit,
@@ -5349,7 +5390,7 @@ mod hooks_flow_tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default() },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default(), coordinator: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -5602,7 +5643,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default() },
+            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false, agent_tools: Default::default(), coordinator: false },
             path_env: None,
             endpoint: None,
             config_dir: None,

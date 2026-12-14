@@ -68,6 +68,7 @@ pub fn instructions(offer: Offer) -> String {
 - list_threads, read_thread: see every thread's status and latest message, or read one's conversation.
 - message_thread, stop_thread: instruct a thread, or stop it (its worktree and branch are kept).
 - propose_merge: ask the user to merge a thread's branch; only they can approve it.
+- suggest_thread: offer the user a thread you think is worth starting but they didn't ask for; it waits in the chat until they start or dismiss it.
 None of them waits: when a thread finishes a turn, stops, or waits on the user, a \"[Lantern: \" note reaches you.",
         );
     }
@@ -223,6 +224,15 @@ fn orchestra_tools() -> Vec<Value> {
             "description": "Ask the user to merge a thread's branch into the main checkout. Only the user can approve it; you get a note with their answer. The thread must have finished its turn, or be stopped. Proposing again after it changed replaces the earlier proposal.",
             "inputSchema": {"type": "object", "properties": {"id": id_schema(), "summary": {"type": "string", "description": "What the branch does and what you checked, in plain language."}}, "required": ["id", "summary"], "additionalProperties": false}
         }),
+        json!({
+            "name": "suggest_thread",
+            "description": "Suggest a thread the user didn't ask for (a follow-up, a fix you noticed, a test worth adding): it shows in the chat with Start and Dismiss, and nothing runs until the user starts it, as a thread in its own worktree with your brief. Returns at once; you get a note when they start it. Don't suggest what they asked you to do (start that), and keep it to work worth its plan usage.",
+            "inputSchema": {"type": "object", "properties": {
+                "name": {"type": "string", "maxLength": 60, "description": "A short name for the thread (a few words), shown on the suggestion and used for its branch."},
+                "why": {"type": "string", "maxLength": 300, "description": "One sentence for the user: why it is worth doing."},
+                "brief": {"type": "string", "maxLength": 50_000, "description": "The task, as start_thread's brief: written for someone who has not seen this chat."}
+            }, "required": ["name", "why", "brief"], "additionalProperties": false}
+        }),
     ]
 }
 
@@ -259,6 +269,7 @@ const HINTS: &[(&str, &str, bool, bool, bool)] = &[
     ("message_thread", "Message a thread", false, false, false),
     ("stop_thread", "Stop a thread", false, true, true),
     ("propose_merge", "Propose a merge", false, false, true),
+    ("suggest_thread", "Suggest a thread", false, false, false),
     ("git", "Run read-only git", true, false, true),
 ];
 

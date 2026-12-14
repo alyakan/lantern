@@ -279,6 +279,8 @@ pub enum UiEvent {
     /// On the main agent's slot: it asks the user to merge a worker's branch into `into`. `loose`: the names of the files
     /// in its worktree that aren't committed, which approving commits first (`uncommitted` is how many).
     MergeProposed { worker: String, name: String, branch: String, into: String, summary: String, commits: u32, files: Vec<crate::git::FileStat>, uncommitted: usize, loose: Vec<String> },
+    /// On the main agent's slot: the threads it suggested that the user hasn't started or dismissed yet, all of them each time.
+    ThreadSuggestions { suggestions: Vec<crate::orchestra::Suggested> },
     /// On the main agent's slot: how the proposal ended: "merged", "conflicts", "declined", "failed" or "changed" (the
     /// branch or its loose files are no longer what the user was shown, so the proposal is gone), with the detail (the
     /// branch merged into, the conflicting files, or why it failed or what changed).

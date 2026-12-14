@@ -359,6 +359,7 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
         | U::ReviewUpdate { .. }
         | U::AgentMode { .. }
         | U::MergeResolved { .. }
+        | U::ThreadSuggestions { .. }
         | U::ReviewTarget { .. }
         | U::Todos { parent: Some(_), .. }
         // The account's usage goes to the phone as a message of its own (ServerMessage::Plan), not as a chat's event.

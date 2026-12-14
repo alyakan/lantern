@@ -354,6 +354,18 @@ pub struct LastInfo {
     pub stale: bool,
 }
 
+/// A thread the main agent suggested, waiting for the user to start or dismiss it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Suggested {
+    pub id: String,
+    pub name: String,
+    pub why: String,
+    pub brief: String,
+}
+
+/// How many suggestions a main agent may have waiting: past it, the oldest goes.
+const MAX_SUGGESTED: usize = 8;
+
 /// A worker that hasn't started because the project's setup comes first (see setup.rs).
 struct Pending {
     req: SpawnRequest,
@@ -397,6 +409,9 @@ struct Inner {
     next_chain: u64,
     /// Each chat's MCP servers by name, as its claude last started with them: what a Lead may give its agents tools from.
     servers: HashMap<String, Vec<String>>,
+    /// Each main agent's suggested threads, oldest first, until the user starts or dismisses them.
+    suggested: HashMap<String, Vec<Suggested>>,
+    next_suggested: u64,
 }
 
 pub struct Orchestra {
@@ -481,6 +496,35 @@ impl Orchestra {
         Ok(())
     }
 
+    /// The user moved chat `slot`, open on its own in `folder`, under main agent `main` as a thread (starting a project's
+    /// coordinator moves the project's chats under it). Its claude goes on as it is; from now on the main agent sees it in
+    /// list_threads, can message it and propose its merge, and hears when it finishes a turn. A chat with threads of its
+    /// own, or one that is a thread already, stays where it is.
+    pub async fn adopt_chat(self: &Arc<Self>, main: &str, slot: &str, name: &str, folder: &Path) -> Result<(), String> {
+        if slot == main {
+            return Err("A chat can't be its own thread.".into());
+        }
+        if self.is_worker(slot) {
+            return Err("That chat is a thread already.".into());
+        }
+        if self.is_main(slot) && !self.workers_of(slot).is_empty() {
+            return Err("That chat has threads of its own.".into());
+        }
+        self.adopt(slot, main, name, folder, None, None).await?;
+        let (name, place) = {
+            let inner = self.inner.lock().unwrap();
+            let w = inner.workers.get(slot).ok_or(GONE)?;
+            (w.name.clone(), w.worktree.as_ref().map_or("in your folder".to_string(), |wt| format!("in its own worktree on branch {}", untrusted(&wt.branch, 120))))
+        };
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(notes) = inner.mains.get_mut(main) {
+            notes.push(format!("[Lantern: the user moved their chat \"{name}\" ({slot}), {place}, under you as a thread. You didn't start it and it was not told it is a thread: read_thread shows what it has been doing.]"));
+            let extra = notes.len().saturating_sub(MAX_NOTES);
+            notes.drain(..extra);
+        }
+        Ok(())
+    }
+
     /// The workers of main agent `main`, in the order they were started.
     pub fn workers_of(&self, main: &str) -> Vec<String> {
         let inner = self.inner.lock().unwrap();
@@ -520,6 +564,7 @@ impl Orchestra {
             }
             inner.mains.remove(slot);
             inner.review.remove(slot);
+            inner.suggested.remove(slot);
             inner.chains.retain(|c| c.main != slot);
             // A setup still running in a worktree nobody will start in stops.
             for (id, w) in &inner.workers {
@@ -565,6 +610,7 @@ impl Orchestra {
             "message_thread" => self.message(main, args).await,
             "stop_thread" => self.stop(main, args).await,
             "propose_merge" => self.propose_merge(main, args).await,
+            "suggest_thread" => self.suggest(main, args),
             other => Err(format!("{other} is not a Team tool.")),
         }
     }
@@ -1549,6 +1595,80 @@ impl Orchestra {
         if let Some(w) = self.inner.lock().unwrap().workers.get_mut(worker) {
             w.merge = state;
         }
+    }
+
+    /// suggest_thread: a thread the user may start; nothing runs until they do.
+    fn suggest(&self, main: &str, args: &Value) -> Result<String, String> {
+        let name = untrusted(Self::text_arg(args, "name")?, 60);
+        let why = untrusted(Self::text_arg(args, "why")?, 300);
+        let brief = Self::text_arg(args, "brief")?.to_string();
+        let id = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.next_suggested += 1;
+            let id = format!("s{}", inner.next_suggested);
+            let list = inner.suggested.entry(main.to_string()).or_default();
+            list.push(Suggested { id: id.clone(), name: name.clone(), why, brief });
+            let extra = list.len().saturating_sub(MAX_SUGGESTED);
+            list.drain(..extra);
+            id
+        };
+        self.emit_suggested(main);
+        Ok(format!("Suggested thread {id} (\"{name}\"). The user sees it in this chat with Start and Dismiss; nothing runs until they start it, and you get a note when they do."))
+    }
+
+    /// The main agent's waiting suggestions, oldest first.
+    pub fn suggested(&self, main: &str) -> Vec<Suggested> {
+        self.inner.lock().unwrap().suggested.get(main).cloned().unwrap_or_default()
+    }
+
+    fn emit_suggested(&self, main: &str) {
+        self.host.emit(main, UiEvent::ThreadSuggestions { suggestions: self.suggested(main) });
+    }
+
+    fn take_suggested(&self, main: &str, id: &str) -> Result<Suggested, String> {
+        let mut inner = self.inner.lock().unwrap();
+        let list = inner.suggested.get_mut(main).ok_or("That suggestion is gone.")?;
+        let at = list.iter().position(|s| s.id == id).ok_or("That suggestion is gone.")?;
+        Ok(list.remove(at))
+    }
+
+    /// The user started a suggested thread: it runs with the main agent's brief, in its own worktree, and the main agent
+    /// hears that it is going. Its id, as start_thread's.
+    pub async fn start_suggested(self: &Arc<Self>, main: &str, id: &str) -> Result<String, String> {
+        if !self.is_main(main) {
+            return Err("This chat is not a Team's lead.".into());
+        }
+        let s = self.take_suggested(main, id)?;
+        let args = serde_json::json!({ "name": s.name, "brief": s.brief, "isolation": "worktree" });
+        let started = self.spawn(main, &args, None).await;
+        let reply = match started {
+            Ok(reply) => reply,
+            Err(e) => {
+                // It couldn't start (too many threads, say): it stays suggested, for the user to try again.
+                let mut inner = self.inner.lock().unwrap();
+                inner.suggested.entry(main.to_string()).or_default().insert(0, s);
+                drop(inner);
+                self.emit_suggested(main);
+                return Err(e.replace("or stop_thread one.", "or close one."));
+            }
+        };
+        self.emit_suggested(main);
+        let thread = reply.strip_prefix("Started thread ").and_then(|r| r.split_whitespace().next()).ok_or("The thread started, but its id couldn't be read.")?.to_string();
+        self.wake(main, format!("[Lantern: the user started your suggested thread \"{}\" ({id}) as thread {thread}, with your brief.]", s.name));
+        Ok(thread)
+    }
+
+    /// The user dismissed a suggested thread: the main agent hears of it with its next wake-up, not in a turn of its own.
+    pub fn dismiss_suggested(&self, main: &str, id: &str) -> Result<(), String> {
+        let s = self.take_suggested(main, id)?;
+        self.emit_suggested(main);
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(notes) = inner.mains.get_mut(main) {
+            notes.push(format!("[Lantern: the user dismissed your suggested thread \"{}\" ({id}); don't suggest it again unless they ask.]", s.name));
+            let extra = notes.len().saturating_sub(MAX_NOTES);
+            notes.drain(..extra);
+        }
+        Ok(())
     }
 
     /// The user wrote to a worker themselves: the main agent hears of it with its next wake-up, not in a turn of its own.
