@@ -371,7 +371,9 @@ describe("restoring a chat with threads at launch", () => {
       localStorage.setItem("session.openChats", JSON.stringify(saved));
       const calls = await launch();
       fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-      await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+      // It comes back asleep under its chat, and starts when it is opened.
+      await openThread();
+      await waitFor(() => expect(calls.some(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11")).toBe(true));
       const open = calls.find(([c, a]) => c === "open_session" && a?.sessionId === "aaaa11")?.[1] as { settings: { worker: Record<string, unknown> } };
       expect(open.settings.worker).not.toHaveProperty("role");
       expect(open.settings.worker.read_only).toBe(agentRole.read_only);

@@ -724,7 +724,7 @@ async fn an_asleep_thread_that_is_opened_on_its_own_is_an_ordinary_idle_thread_a
     let (host, o, repo, _w) = setup();
     o.register_asleep("s1", "s7", "Fix login", repo.path(), "sess-7", None, true).await.unwrap();
     // The user opened its chat: the window starts it as a thread of the lead (the backend's open_session does this).
-    o.adopt("s7", "s1", "Fix login", repo.path(), None, None).await.unwrap();
+    o.adopt("s7", "s1", "Fix login", repo.path(), None).await.unwrap();
     o.mark_adopted("s7");
     assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("s7 \"Fix login\" — idle"));
     // A message now goes straight in: nothing is asked of the window.

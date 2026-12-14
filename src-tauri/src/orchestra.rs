@@ -413,9 +413,6 @@ impl Orchestra {
             if w.dormant {
                 w.dormant = false;
                 w.status = Status::Idle;
-                if let Some(r) = role.and_then(|r| r.checked().ok()) {
-                    w.role = Some(r);
-                }
             }
             return Ok(());
         }
@@ -452,8 +449,8 @@ impl Orchestra {
     /// list_threads, can message it and propose its merge, and hears when it finishes a turn. One that is a thread already
     /// stays where it is. Threads are one level deep, so a chat that has threads of its own is flattened: its threads report
     /// to `main` from now on (worktrees, branches and state kept), each checked like the chat itself. A thread with a merge
-    /// waiting, a setup or a check going, or a review chain on the chat, would be cut off from what is waiting on it: that
-    /// chat stays where it is, and the error says why.
+    /// waiting, or a setup or its tests going, would be cut off from what is waiting on it: that chat stays where it is, and
+    /// the error says why.
     pub async fn adopt_chat(self: &Arc<Self>, main: &str, slot: &str, name: &str, folder: &Path) -> Result<(), String> {
         if slot == main {
             return Err("A chat can't be its own thread.".into());
@@ -523,8 +520,8 @@ impl Orchestra {
     }
 
     /// The threads of chat `slot` that move with it when it goes under a Lead (see `adopt_chat`): each with its folder and
-    /// worktree root (None: it shares the chat's folder). Not while one of them, or a review of its work, is mid-way through
-    /// something that reports to `slot`.
+    /// worktree root (None: it shares the chat's folder). Not while one of them is mid-way through something that reports
+    /// to `slot`.
     fn threads_to_flatten(&self, slot: &str) -> Result<Vec<(String, PathBuf, Option<PathBuf>)>, String> {
         let inner = self.inner.lock().unwrap();
         let kids = Self::flatten_check(&inner, slot)?;
@@ -536,15 +533,12 @@ impl Orchestra {
         if kids.is_empty() {
             return Ok(kids);
         }
-        if inner.chains.iter().any(|c| c.main == slot) {
-            return Err("A review of its threads' work is going: it can move when that is done.".into());
-        }
         for id in &kids {
             let k = &inner.workers[id];
             if k.merge != Merge::None {
                 return Err(format!("Its thread \"{}\" has a merge waiting: answer it first, then it can move.", k.name));
             }
-            if k.pending.is_some() || k.check.is_some() || k.tests.running.is_some() {
+            if k.pending.is_some() || k.tests.running.is_some() {
                 return Err(format!("Its thread \"{}\" is being set up or checked: it can move when that is done.", k.name));
             }
         }
@@ -565,7 +559,7 @@ impl Orchestra {
         if self.is_worker(slot) {
             return Ok(());
         }
-        self.adopt(slot, main, name, folder, branch, None).await?;
+        self.adopt(slot, main, name, folder, branch).await?;
         // Only a chat of the Lead's own project, as for `adopt_chat`: its folder, or a worktree of its repository.
         let main_folder = self.host.main_folder(main).ok();
         let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok().is_some_and(|a| std::fs::canonicalize(b).ok() == Some(a));
