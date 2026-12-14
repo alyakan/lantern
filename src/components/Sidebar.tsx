@@ -3,7 +3,7 @@ import type { CloseAgreed, CloseCheck, MovedFolder, RecentFolder } from "../type
 import { usePersistentState } from "../lib/layout";
 import { ACTIONS, shortcutLabel } from "../lib/actions";
 import { PROJECT_COLORS, assignColors } from "../lib/projectColors";
-import { chipOf, compactGroups, markOf, projectFolders, rowStatus, type ChatDot, type CompactChip, type CompactGroup, type ProjectOpen, type SidebarChat, type SidebarItem } from "../lib/sidebar";
+import { chipOf, compactGroups, coordinatorOf, markOf, projectFolders, rowStatus, type ChatDot, type CompactChip, type CompactGroup, type ProjectOpen, type SidebarChat, type SidebarItem } from "../lib/sidebar";
 import { lostText } from "../lib/orchestraView";
 import { ClockIcon, DisclosureIcon, FolderIcon, HubIcon, NoteIcon, PinIcon, PlusIcon, ProjectsIcon, SidebarIcon } from "./icons";
 import { CLAUDE, providerName } from "../lib/provider";
@@ -499,7 +499,8 @@ function agentsSummary(agents: SidebarChat[]): { text: string; waiting: boolean 
  */
 function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: SidebarItem; project: string; h: SidebarHandlers; closer: Closer; agentsOpen: Record<string, boolean>; onAgents: (slot: string, open: boolean) => void }) {
   const chip = chipOf(item);
-  if (item.kind === "chat") return <ChatRow full chip={chip} project={project} onClick={() => h.onChat(item.slot)} target={itemTarget(item)} closer={closer} />;
+  // A coordinator stands for its project as one row: its threads are in its own chat's list, not here.
+  if (item.kind === "chat" || item.coordinator) return <ChatRow full chip={chip} project={project} onClick={() => h.onChat(item.slot)} target={itemTarget(item)} closer={closer} />;
   const open = agentsOpen[item.slot] ?? item.agents.some((a) => a.active);
   // Resolved threads fold away at the bottom, unless one of them is on screen or still needs you.
   const resolved = item.agents.filter((a) => a.resolved && a.state !== "waiting");
@@ -595,10 +596,10 @@ function ProjectMenu({ group, h, moves, finished, onOnly, onClose, onClosed }: {
         <button
           role="menuitem"
           className="menu-row"
-          title={group.items.some((i) => i.coordinator) ? "Go to the chat that hands this project's work to threads" : "A chat that hands this project's work to threads; the chats open here move under it"}
+          title={coordinatorOf(group.items) ? "Go to the chat that hands this project's work to threads" : "A chat that hands this project's work to threads; the chats open here move under it"}
           onClick={pick(() => h.onStartCoordinator?.(group.folder))}
         >
-          <span className="menu-row-title">{group.items.some((i) => i.coordinator) ? "Open coordinator" : "Start a coordinator"}</span>
+          <span className="menu-row-title">{coordinatorOf(group.items) ? "Open coordinator" : "Start a coordinator"}</span>
         </button>
       )}
       <div className="menu-sep" role="separator" />
@@ -727,10 +728,12 @@ function Project({ group, color, noted, todos, expanded, phase, onToggle, curren
           setMenu(true);
         }}
       >
-        <button className="sb-header-toggle" aria-expanded={expanded} title={group.folder} onClick={onToggle} onKeyDown={(e) => moveByKey(e, reorder.moves)}>
-          <span className={`sb-fold${expanded ? " open" : ""}`} aria-hidden>
-            <DisclosureIcon />
-          </span>
+        <button className="sb-header-toggle" aria-expanded={coordinatorOf(group.items) ? undefined : expanded} title={coordinatorOf(group.items) ? `${group.folder}: opens its coordinator` : group.folder} onClick={onToggle} onKeyDown={(e) => moveByKey(e, reorder.moves)}>
+          {!coordinatorOf(group.items) && (
+            <span className={`sb-fold${expanded ? " open" : ""}`} aria-hidden>
+              <DisclosureIcon />
+            </span>
+          )}
           <span className="sb-name">{group.label}</span>
           {noted && (
             <span className="sb-notes" role="img" aria-label="Has project notes" title="This project has notes every new chat starts with">
@@ -952,7 +955,8 @@ export function Sidebar(props: Props) {
     up: onOrder && i > 0 ? () => moveTo(folder, i - 1) : null,
     down: onOrder && i < listed.length - 1 ? () => moveTo(folder, i + 1) : null,
   });
-  const isExpanded = (g: CompactGroup) => by[g.folder] ?? true;
+  // A project with a coordinator is that one row: there is nothing to fold, and choosing the project opens the coordinator.
+  const isExpanded = (g: CompactGroup) => !!coordinatorOf(g.items) || (by[g.folder] ?? true);
 
   // One project: the sidebar lists only it, under a banner in its colour, until the user shows every project again. A project
   // that has nothing open stays chosen, with only its banner showing.
@@ -1252,7 +1256,11 @@ export function Sidebar(props: Props) {
                       todos={todoCounts[g.folder]}
                       expanded={isExpanded(g)}
                       phase={phase}
-                      onToggle={() => toggle(g)}
+                      onToggle={() => {
+                        const coordinator = coordinatorOf(g.items);
+                        if (coordinator) h.onChat(coordinator.slot);
+                        else toggle(g);
+                      }}
                       current={g.folder === currentFolder}
                       branch={branch}
                       moved={movedFor(g.folder)}

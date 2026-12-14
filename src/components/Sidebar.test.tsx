@@ -132,6 +132,30 @@ describe("the open sidebar's projects", () => {
     expect(screen.queryByRole("region", { name: "network-monitor" })).toBeNull();
   });
 
+  it("lists a project with a coordinator as that one row (no threads under it), and choosing the project opens it", async () => {
+    const coordinated: ProjectOpen = {
+      items: [
+        { kind: "team", ...chat("lead", "Coordinator", { coordinator: true, state: "running" }), agents: [chat("a1", "Fix login", { state: "running" }), chat("a2", "API docs")] },
+        { kind: "chat", ...chat("r1", "Routine: nightly") },
+      ],
+      sessionIds: [],
+      needs: 0,
+      target: null,
+    };
+    const { h } = setup({ open: { [LANTERN]: coordinated } });
+    await waitFor(() => expect(regions()).toEqual(["lantern"]));
+    // The coordinator's row, and the routine's chat beside it; none of the moved chats, and no line to unfold them.
+    expect(rowOf(/^Coordinator/)).toBeInTheDocument();
+    expect(rowOf(/^Routine: nightly/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /threads? in Coordinator/ })).toBeNull();
+    expect(screen.queryByText("Fix login")).toBeNull();
+    // Choosing the project goes to the coordinator, and there is nothing to fold.
+    fireEvent.click(within(project("lantern")).getByRole("button", { name: /^lantern/ }));
+    expect(h.onChat).toHaveBeenCalledWith("lead");
+    expect(project("lantern").querySelector(".sb-fold")).toBeNull();
+    expect(screen.getByText("Coordinator")).toBeInTheDocument();
+  });
+
   it("has no past chats and no Show all: History has them", async () => {
     setup();
     await act(async () => {});

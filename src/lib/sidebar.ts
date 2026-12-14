@@ -143,6 +143,14 @@ export function chipOf(item: SidebarChat | SidebarItem): CompactChip {
   };
 }
 
+/**
+ * A project's coordinator, when it has one. The project is that chat: the sidebar lists it as the project's one row (its threads
+ * are in the chat's own list), and choosing the project opens it. Any chat beside it (a routine's) is listed after it.
+ */
+export function coordinatorOf(items: SidebarItem[]): SidebarItem | undefined {
+  return items.find((i) => i.coordinator);
+}
+
 /** Each folder's name for a list of projects: the folder's name, with its parent's when another one in the list has the same. */
 export function projectLabels(folders: string[]): string[] {
   const names = folders.map(basename);
@@ -251,7 +259,9 @@ export function openProjects(chats: Chats, opts: { titles: Record<string, string
     const team = teamRecency(all.map((c) => recencyOf(chats.slots[c.slot], c.state)));
     recency.set(slot, team);
     const state: ChatDot = needing.size > 0 ? "waiting" : all.some((c) => c.state === "running") ? "running" : "done";
-    project.items.push({ kind: "team", ...lead, state, unread: state !== "waiting" && all.some((c) => c.unread), background: all.reduce((n, c) => n + c.background, 0), active: lead.active, ...(team.at ? { at: team.at } : {}), agents });
+    // A coordinator's row stands for its threads too (they aren't listed in the sidebar): it is the current one while a thread is on screen.
+    const active = lead.coordinator ? all.some((c) => c.active) : lead.active;
+    project.items.push({ kind: "team", ...lead, state, unread: state !== "waiting" && all.some((c) => c.unread), background: all.reduce((n, c) => n + c.background, 0), active, ...(team.at ? { at: team.at } : {}), agents });
     if (needing.size > 0) {
       project.needs += needing.size;
       const first = [...needing][0];

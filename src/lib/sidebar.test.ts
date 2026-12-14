@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialState, type State } from "../store";
 import type { Chats } from "../sessions";
 import type { RecentFolder } from "../types";
-import { chatInitials, compactGroups, initials, needsYou, openProjects, rowStatus, sidebarProjects, type ProjectOpen, type SidebarChat, type SidebarItem } from "./sidebar";
+import { chatInitials, compactGroups, coordinatorOf, initials, needsYou, openProjects, rowStatus, sidebarProjects, type ProjectOpen, type SidebarChat, type SidebarItem } from "./sidebar";
 
 const idle = (over: Partial<State> = {}): State => ({ ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/work/lantern", ...over });
 const asking = { type: "permission" as const, id: "p1", toolName: "Bash", input: {}, decision: null };
@@ -167,6 +167,18 @@ describe("openProjects", () => {
     expect([first.title, first.coordinator, second.title]).toEqual(["Coordinator", true, "plain"]);
     if (first.kind !== "team") throw new Error("the coordinator has a thread");
     expect(first.agents.map((a) => [a.title, a.resolved])).toEqual([["Fix login", true]]);
+  });
+
+  it("finds a project's coordinator, and its row is the current one while one of its threads is on screen", () => {
+    const slots = { lead: idle({ items: [said("hello")], orchestrator: true, coordinator: true, sessionId: "L" }), a1: idle({ items: [said("go")], sessionId: "A1" }), routine: idle({ items: [said("Routine: nightly")], sessionId: "R" }) };
+    const open = openProjects(chats(slots, { active: "a1", agents: { a1: { ...meta("lead", "Fix login"), adopted: true } } }), opts);
+    const items = open["/work/lantern"].items;
+    // The coordinator is the project's first row; the routine's chat stays listed after it, so it is still reachable.
+    expect(items.map((i) => [i.slot, i.coordinator ?? false])).toEqual([["lead", true], ["routine", false]]);
+    expect(coordinatorOf(items)?.slot).toBe("lead");
+    expect(items[0].active).toBe(true);
+    // A project without a coordinator has none to find.
+    expect(coordinatorOf(openProjects(chats({ s1: idle({ items: [said("one")] }) }), opts)["/work/lantern"].items)).toBeUndefined();
   });
 
   it("counts an agent that needs you toward its project, and says where to go to answer it", () => {
