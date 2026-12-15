@@ -235,6 +235,9 @@ pub enum UiEvent {
     /// On the main agent's slot: a note from Lantern for it (a worker finished, crashed or waits on the user), to be sent
     /// as a message when the main agent is idle. Several are joined into one.
     AgentWake { text: String },
+    /// The chat has had its cap of automatic turns in a row (`paused`): its threads' notes wait until the user says Continue or
+    /// writes to it; or it counts again (not). Never kept with the conversation: the count starts afresh with the app.
+    AutoPaused { paused: bool },
     /// On a worker's slot: the main agent sent it this.
     AgentMessage { from: String, text: String },
     /// On a worker's slot: its claude was stopped on purpose (or never started: `reason` says why).

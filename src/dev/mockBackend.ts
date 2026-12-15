@@ -97,6 +97,13 @@ function listDir(dir: string) {
 const sleep =(ms: number) => new Promise((r) => setTimeout(r, ms));
 // Events carry their chat's slot, like the real backend's. One for a window that is already gone (a test that ended before
 // a scripted turn did, a closed browser tab) has nobody to reach and is dropped, rather than failing in the background.
+/** Each chat's automatic turns in a row, and the cap on them (src-tauri/src/auto_turns.rs). */
+const AUTO_TURN_LIMIT = 30;
+const mockAutoTurns: Record<string, number> = {};
+/** Puts chat `slot` at its cap of automatic turns, as if it had had them all (for tests and demos). */
+export function mockAutoTurnsUsed(slot: string) {
+  mockAutoTurns[slot] = AUTO_TURN_LIMIT;
+}
 const sendTo = (slot: string) => (event: UiEvent) => emit("ui-event", { slot, event }).catch(() => {});
 type Send = ReturnType<typeof sendTo>;
 
@@ -2137,9 +2144,30 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "stop_shell":
           mockShells[`${String(a.slot)}:${String(a.id)}`]?.();
           return null;
+        case "continue_auto_turns": {
+          // As the Mac does (auto_turns.rs): it counts again, and says so.
+          const slot = String(a.slot);
+          mockAutoTurns[slot] = 0;
+          void sendTo(slot)({ kind: "auto_paused", paused: false });
+          return null;
+        }
         case "send_message": {
           const slot = String(a.slot);
           const mode = slotMode[slot];
+          // The cap on automatic turns, as the Mac counts it (auto_turns.rs): notes take one, or are refused at the cap; a
+          // person's message (not auto) starts it again.
+          if (a.notes) {
+            const n = mockAutoTurns[slot] ?? 0;
+            if (n >= AUTO_TURN_LIMIT) {
+              void sendTo(slot)({ kind: "auto_paused", paused: true });
+              return Promise.reject("Paused after 30 turns on its own. Continue?");
+            }
+            mockAutoTurns[slot] = n + 1;
+            if (n + 1 === AUTO_TURN_LIMIT) void sendTo(slot)({ kind: "auto_paused", paused: true });
+          } else if (!a.auto) {
+            if ((mockAutoTurns[slot] ?? 0) >= AUTO_TURN_LIMIT) void sendTo(slot)({ kind: "auto_paused", paused: false });
+            mockAutoTurns[slot] = 0;
+          }
           // A note from a thread (sent by the app when its chat is idle), or a message asking for threads: the scripted threads
           // start, once. Any other message to a chat that can start threads is an ordinary turn, as Claude is told to keep it.
           const notes = slot === mockMain && String(a.text).startsWith("[Lantern:");

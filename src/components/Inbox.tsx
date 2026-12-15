@@ -13,6 +13,8 @@ export interface InboxProps {
   onGo: (item: InboxItem) => void;
   /** Answers a plain permission request without going there. */
   onDecide: (item: InboxItem, allow: boolean) => void;
+  /** Continue for a chat paused after its cap of automatic turns: its threads' notes go. */
+  onContinue?: (item: InboxItem) => void;
   /** The teams' work was paused because the plan reached the user's limit: a row of its own, with Resume. */
   paused?: PlanPause | null;
   /** Tells each paused agent to continue. */
@@ -54,7 +56,7 @@ export function AllowButton({ title, onAllow }: { title: string; onAllow: () => 
  * and how long it has waited. Go takes you there; a plain permission request can be answered here. Arrow keys move
  * between the rows (Left and Right between a row's buttons), Escape closes it.
  */
-export function Inbox({ items, onGo, onDecide, paused = null, onResume, onDismissPause, web }: InboxProps) {
+export function Inbox({ items, onGo, onDecide, onContinue, paused = null, onResume, onDismissPause, web }: InboxProps) {
   const [open, setOpen] = useState(false);
   const { box, button, list, id } = usePopover(open, () => setOpen(false), false);
   const webCards = web?.cards.length ?? 0;
@@ -162,6 +164,11 @@ export function Inbox({ items, onGo, onDecide, paused = null, onResume, onDismis
                   </span>
                   <span className="inbox-actions">
                     {it.requestId && it.canAllow && <AllowButton key={at} title={it.title} onAllow={() => onDecide(it, true)} />}
+                    {it.kind === "paused" && onContinue && (
+                      <button className="primary" aria-label={`Continue ${it.title}`} onClick={() => onContinue(it)}>
+                        Continue
+                      </button>
+                    )}
                     {it.requestId && (
                       <button aria-label={`Deny ${it.title}`} onClick={() => onDecide(it, false)}>
                         Deny

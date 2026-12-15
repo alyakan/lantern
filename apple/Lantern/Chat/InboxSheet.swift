@@ -110,6 +110,21 @@ struct InboxSheet: View {
     }
 
     private func row(_ e: InboxEntry, needs: Bool) -> some View {
+        HStack(spacing: 0) {
+            open(e, needs: needs)
+            // Paused after its cap of automatic turns: Continue from here sends its threads' notes without opening it.
+            if e.paused {
+                Button("Continue") { Task { try? await model.sync.continueAutoTurns(e.slot) } }
+                    .font(.lantern(.callout).weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .tint(theme.accent)
+                    .padding(.trailing, 12)
+                    .accessibilityLabel("Continue \(e.title)")
+            }
+        }
+    }
+
+    private func open(_ e: InboxEntry, needs: Bool) -> some View {
         Button { pick(e.slot) } label: {
             HStack(spacing: 12) {
                 ProjectTile(initial: (e.project.isEmpty ? e.title : e.project).first.map { String($0).uppercased() } ?? "?", color: e.projectColor, size: 38)

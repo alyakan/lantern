@@ -63,6 +63,8 @@ pub struct ChatInfo {
     pub suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
     /// A merge proposal for this thread waits for the user (said by its Lead's MergeProposed, not by the window).
     pub ready_to_merge: bool,
+    /// It has had its cap of automatic turns in a row (said by its AutoPaused).
+    pub auto_paused: bool,
 }
 
 /// Whose team an agent is in, as the window says.
@@ -168,6 +170,7 @@ struct Log {
     suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
     /// A merge proposal for it is open: its Lead said so (MergeProposed) and nothing has ended it (MergeResolved).
     merge_open: bool,
+    auto_paused: bool,
 }
 
 impl Log {
@@ -282,6 +285,7 @@ impl Log {
             resolved: self.resolved,
             suggestions: self.suggestions.clone(),
             ready_to_merge: self.merge_open,
+            auto_paused: self.auto_paused,
         }
     }
 
@@ -584,6 +588,7 @@ impl SessionHub {
         match &ev.event {
             UiEvent::MergeProposed { worker, .. } => chats.get_mut(worker).iter_mut().for_each(|w| w.merge_open = true),
             UiEvent::MergeResolved { worker, .. } => chats.get_mut(worker).iter_mut().for_each(|w| w.merge_open = false),
+            UiEvent::AutoPaused { paused } => chats.get_mut(&ev.slot).iter_mut().for_each(|c| c.auto_paused = *paused),
             _ => {}
         }
     }
@@ -969,6 +974,19 @@ mod tests {
             Since::Events(e) => e.into_iter().map(|e| e.event).collect(),
             Since::TooOld { .. } => panic!("expected events"),
         }
+    }
+
+    #[test]
+    fn a_chat_is_paused_after_its_cap_of_automatic_turns_until_it_counts_again() {
+        let hub = hub();
+        hub.opened("lead", "/p");
+        assert!(!hub.chat("lead").unwrap().auto_paused);
+        feed(&hub, "lead", vec![UiEvent::AutoPaused { paused: true }]);
+        assert!(hub.chat("lead").unwrap().auto_paused);
+        let listed = crate::remote::protocol::RemoteChat::from(hub.chat("lead").unwrap());
+        assert!(listed.auto_paused, "the phone's list says so");
+        feed(&hub, "lead", vec![UiEvent::AutoPaused { paused: false }]);
+        assert!(!hub.chat("lead").unwrap().auto_paused);
     }
 
     #[test]

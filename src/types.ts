@@ -185,6 +185,8 @@ export type UiEvent =
   | { kind: "agent_spawned"; worker: string; name: string; brief: string; folder: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; mode: Mode; provider?: ProviderInfo; model?: string }
   /** On the main agent's chat: a note from Lantern for it (a worker finished, crashed or waits on the user). */
   | { kind: "agent_wake"; text: string }
+  // The chat has had its cap of automatic turns in a row (its notes wait), or counts again (see lib/autoTurns.ts).
+  | { kind: "auto_paused"; paused: boolean }
   /** On a worker: Lantern reviewed or tested a builder's work with it and closed it: its copy of the code is gone, its report stays. */
   /** On the Lead: where the review and test of a builder's latest work stands. */
   /** On a worker's chat: the main agent sent it this. */

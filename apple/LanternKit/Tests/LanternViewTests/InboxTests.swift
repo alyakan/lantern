@@ -82,4 +82,29 @@ struct InboxTests {
         #expect(inbox.needsYou.map(\.title) == ["Elsewhere"])
         #expect(inbox.needsYou[0].project.isEmpty)
     }
+
+    @Test func aChatPausedAfterItsAutomaticTurnsNeedsYouWithContinue() {
+        var paused = chat("a", title: "Coordinator")
+        paused.autoPaused = true
+        var working = chat("b", status: .working)
+        working.autoPaused = true
+        let inbox = inboxOf([paused, working, chat("c")], waiting: [], now: now, open: nil)
+        #expect(inbox.needsYou.map(\.slot) == ["a"])
+        #expect(inbox.needsYou[0].line == "Paused after 30 turns on its own.")
+        #expect(inbox.needsYou[0].paused)
+        #expect(!inbox.needsYou[0].line.lowercased().contains("held"))
+        // Not in its own chat's inbox: the chat shows it over its box.
+        #expect(inboxOf([paused], waiting: [], now: now, open: "a").needsYou.isEmpty)
+    }
+
+    @Test func theChatSaysItIsPausedOverItsBoxOnlyWhenTheMacCanContinueIt() {
+        var paused = chat("a")
+        paused.autoPaused = true
+        #expect(autoPausedLine(paused, features: ["autoturns"]) == "Paused after 30 turns on its own. Continue?")
+        #expect(autoPausedLine(paused, features: []) == nil)
+        #expect(autoPausedLine(chat("a"), features: ["autoturns"]) == nil)
+        var working = paused
+        working.status = .working
+        #expect(autoPausedLine(working, features: ["autoturns"]) == nil)
+    }
 }

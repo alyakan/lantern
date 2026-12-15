@@ -194,6 +194,8 @@ export interface State {
   suggestions: ThreadSuggestion[];
   /** Notes from Lantern for the main agent (a worker finished, crashed or waits on the user), sent when it is idle. */
   wakes: string[];
+  /** It has had its cap of automatic turns in a row: `wakes` wait until the user says Continue or writes to it (lib/autoTurns.ts). */
+  autoPaused: boolean;
   /** The merges the main agent asked for, oldest first. */
   proposals: MergeProposal[];
   /** The chat's "Review a thread's work before merging" setting (kept with the chat, see lib/reviewChain.ts). */
@@ -349,6 +351,7 @@ export const initialState: State = {
   coordinator: false,
   suggestions: [],
   wakes: [],
+  autoPaused: false,
   proposals: [],
   review: NO_REVIEW,
   reviewTarget: null,
@@ -464,6 +467,8 @@ export type Action =
   /** `auto`: sent by Lantern from agents' notes, not typed by the user. */
   | { type: "user_sent"; text: string; switchedTo?: Flavour; explained?: boolean; draft?: string; auto?: boolean; images?: number }
   | { type: "wakes_taken" }
+  // The Mac refused these notes (the chat had its cap of automatic turns): they wait again, ahead of any that came since.
+  | { type: "notes_refused"; text: string }
   | { type: "orchestrator_set"; on: boolean }
   | { type: "coordinator_set"; on: boolean }
   /** `autoApprove`: Step by step's Permissions (kept as it is when absent; other modes say it with the mode). */
@@ -586,7 +591,7 @@ function withoutTimes(items: ChatItem[]): ChatItem[] {
 
 // An empty conversation for `folder`, as after opening it.
 function freshSession(state: State, folder: string | null): State {
-  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, earlierTurns: 0 };
+  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, earlierTurns: 0 };
 }
 
 // Claude replying with no prompt from here (a background task ended and it reports back) is a turn like any other,
@@ -852,6 +857,8 @@ function applyEvent(state: State, ev: UiEvent): State {
     }
     case "agent_wake":
       return { ...state, wakes: [...state.wakes, ev.text] };
+    case "auto_paused":
+      return state.autoPaused === ev.paused ? state : { ...state, autoPaused: ev.paused };
     // The main agent wrote to this worker: it shows as a message from it, and the worker is at work on it.
     case "agent_message": {
       const seq = state.seq + 1;
@@ -995,6 +1002,12 @@ export function reducer(state: State, action: Action): State {
     }
     case "wakes_taken":
       return { ...state, wakes: [] };
+    case "notes_refused": {
+      // The message it showed for them never went: taken back, and the chat is idle as it was.
+      const last = state.items[state.items.length - 1];
+      const items = last?.type === "user" && last.auto && last.text === action.text ? state.items.slice(0, -1) : state.items;
+      return { ...state, items, status: "idle", thinking: false, autoPaused: true, wakes: [action.text, ...state.wakes] };
+    }
     case "orchestrator_set":
       return { ...state, orchestrator: action.on, ...(action.on ? {} : { coordinator: false, suggestions: [] }) };
     case "coordinator_set":

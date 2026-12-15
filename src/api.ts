@@ -145,7 +145,10 @@ export const api = {
   /** Resolves to the turn's number (see the Changes pane's per-turn views). */
   /** `auto`: Lantern sends it, not the user (an agents' note to a Lead): the user's hooks aren't run for it. */
   /** `images`: pictures pasted into the box (see lib/images.ts), sent to Claude with the text. */
-  sendMessage: (slot: string, text: string, auto?: boolean, images?: PastedImage[]) => invoke<number>("send_message", { slot, text, ...(auto ? { auto } : {}), ...(images?.length ? { images } : {}) }),
+  /** `notes`: its threads' notes, an automatic turn, which the Mac refuses once the chat has had its cap of them (lib/autoTurns.ts). */
+  sendMessage: (slot: string, text: string, auto?: boolean, images?: PastedImage[], notes?: boolean) => invoke<number>("send_message", { slot, text, ...(auto ? { auto } : {}), ...(images?.length ? { images } : {}), ...(notes ? { notes } : {}) }),
+  /** Continue for a chat paused after its cap of automatic turns: it counts again, and its waiting notes go. */
+  continueAutoTurns: (slot: string) => invoke<void>("continue_auto_turns", { slot }),
   /**
    * Asks a side question about the chat (`aside` names the popover's side chat, started by its first question): a read-only copy
    * of the chat's conversation answers it, as aside events. `model` null is the chat's own. Resolves to whether it has the

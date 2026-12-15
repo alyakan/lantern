@@ -159,14 +159,14 @@ export function chatsReducer(chats: Chats, action: ChatsAction): Chats {
 }
 
 /**
- * The notes to send now: each main agent's pending ones, joined into one message, once it is idle. They always go: handling its
- * threads' notes is a lead's job, and threads can't start threads or message each other, so a lead and its threads can't
- * loop the way Teams agents could (that guard is gone). `justSent`: chats that were sent something in this same pass (their
- * queue), which `slots` still shows idle: a second message would start a second turn on top of it.
+ * The notes to send now: each main agent's pending ones, joined into one message, once it is idle, unless it has had its cap
+ * of automatic turns in a row (`autoPaused`, lib/autoTurns.ts): then they wait, in order, for the user's Continue or message.
+ * `justSent`: chats that were sent something in this same pass (their queue), which `slots` still shows idle: a second
+ * message would start a second turn on top of it.
  */
 export function wakesToSend(slots: Record<string, State>, justSent: ReadonlySet<string> = new Set()): { slot: string; text: string }[] {
   return Object.entries(slots)
-    .filter(([slot, s]) => !justSent.has(slot) && s.wakes.length > 0 && s.status === "idle")
+    .filter(([slot, s]) => !justSent.has(slot) && s.wakes.length > 0 && s.status === "idle" && !s.autoPaused)
     .map(([slot, s]) => ({ slot, text: s.wakes.join("\n\n") }));
 }
 

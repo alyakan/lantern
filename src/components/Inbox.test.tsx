@@ -216,4 +216,18 @@ describe("Inbox", () => {
     fireEvent.click(toggle());
     expect(screen.getByText("3m ago")).toBeInTheDocument();
   });
+
+  it("has Continue on the row of a chat paused after its cap of automatic turns, and no Allow or Deny", () => {
+    resetActionsForTest();
+    const onContinue = vi.fn();
+    const onGo = vi.fn();
+    const paused = item({ slot: "s1", kind: "paused", need: "Paused after 30 turns on its own. A note from its threads waits.", requestId: null, canAllow: false, since: null });
+    render(<Inbox items={[paused]} onGo={onGo} onDecide={vi.fn()} onContinue={onContinue} />);
+    fireEvent.click(screen.getByRole("button", { name: /What needs you/ }));
+    expect(screen.getByText("Paused after 30 turns on its own. A note from its threads waits.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Allow|Deny)/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Continue Chat s1" }));
+    expect(onContinue).toHaveBeenCalledWith(paused);
+    expect(onGo).not.toHaveBeenCalled();
+  });
 });

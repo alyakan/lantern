@@ -74,6 +74,11 @@ suggestions?: Array<RemoteThreadSuggestion>,
  */
 ready_to_merge?: boolean, 
 /**
+ * It has had its cap of automatic turns in a row: its threads' notes wait until the user says Continue
+ * (`ContinueAutoTurns`) or writes to it. Only from a Mac whose Welcome lists "autoturns".
+ */
+auto_paused?: boolean, 
+/**
  * The chat's conversation (Claude's session id), which stays the same when Lantern restarts and the chat comes back, while
  * its slot is named afresh: a message a phone held for the chat finds it again by this. Left out when it isn't known yet
  * (a chat that hasn't answered anything), and from a Mac that doesn't say.

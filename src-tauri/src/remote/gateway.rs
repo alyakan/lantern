@@ -238,6 +238,8 @@ pub trait Host: Send + Sync + 'static {
     fn set_account(&self, _slot: &str, _account: Option<&str>) -> Result<(), String> {
         Err("Update Lantern on your Mac to move a chat to another account.".into())
     }
+    /// Continue for a chat paused after its cap of automatic turns: it counts again, and the window sends what waited.
+    fn continue_turns(&self, _slot: &str) {}
     /// Hands the window a change to a chat that is working (the gateway has checked it as it checks a change to an idle chat):
     /// `change` is one of `{"permissions"}`, `{"workflow"}`, `{"preset"}` or `{"conversation": {provider?, model?, effort?}}`.
     /// The window holds it, and applies it `when` asked: stopping the turn and telling it to carry on, or once it ends.
@@ -1889,6 +1891,11 @@ impl<'a> Session<'a> {
                 }
                 host.set_account(&slot, account.as_deref()).map(|()| serde_json::Value::Null)
             }
+            Request::ContinueAutoTurns { slot } => {
+                self.chat_known(&slot)?;
+                host.continue_turns(&slot);
+                Ok(serde_json::Value::Null)
+            }
             Request::Diff { slot, path, scope } => self.gw.file_diff(slot, path, scope).await,
             Request::Changes { slot, scope } => self.gw.changes(slot, scope).await,
             Request::ReviewDiff { slot, path } => self.gw.review_diff(slot, path).await,
@@ -2304,6 +2311,9 @@ pub(crate) mod tests {
         fn set_account(&self, slot: &str, account: Option<&str>) -> Result<(), String> {
             self.switched.lock().unwrap().push(format!("{slot}:account:{}", account.unwrap_or("default")));
             Ok(())
+        }
+        fn continue_turns(&self, slot: &str) {
+            self.switched.lock().unwrap().push(format!("{slot}:continue"));
         }
         fn queue_switch(&self, slot: &str, change: serde_json::Value, when: protocol::RemoteWhen) -> Result<(), String> {
             self.switched.lock().unwrap().push(format!("{slot}:queued:{}:{change}", when.as_str()));
@@ -3895,6 +3905,17 @@ pub(crate) mod tests {
         assert!(p.ask(ask(None, None)).await.1.is_none());
         let accounts: Vec<Option<String>> = r.host.started_model.lock().unwrap().iter().map(|m| m.account.clone()).collect();
         assert_eq!(accounts, vec![Some("work".to_string()), None]);
+    }
+
+    #[tokio::test]
+    async fn a_phone_says_continue_to_a_chat_paused_after_its_automatic_turns() {
+        let r = rig();
+        r.hub.opened("lead", "/p");
+        let (_, mut p) = paired(&r).await;
+        let (_, err, _) = p.ask(Request::ContinueAutoTurns { slot: "nowhere".into() }).await;
+        assert!(err.is_some_and(|e| e.contains("isn't open")));
+        assert!(p.ask(Request::ContinueAutoTurns { slot: "lead".into() }).await.1.is_none());
+        assert_eq!(std::mem::take(&mut *r.host.switched.lock().unwrap()), vec!["lead:continue".to_string()]);
     }
 
     #[tokio::test]

@@ -1353,6 +1353,13 @@ public final class Sync {
         _ = try await ask(.conversationAction(.init(action: action, slot: slot)))
     }
 
+    /// Continue for a chat paused after its cap of automatic turns: the Mac counts again, and its threads' notes that waited go
+    /// to it, once and in order. Only for a Mac that lists "autoturns".
+    public func continueAutoTurns(_ slot: String) async throws {
+        try need("autoturns", "This Mac can't continue a paused chat from here yet. Update Lantern on it.")
+        _ = try await ask(.continueAutoTurns(.init(slot: slot)))
+    }
+
     /// Moves a chat to one of controls()' accounts (nil: the default login). Only for a Mac that lists "accounts".
     public func setAccount(_ slot: String, _ account: String?) async throws {
         try need("accounts", "This Mac can't move a chat to another account yet. Update Lantern on it.")

@@ -132,6 +132,8 @@ import { SplitPane } from "./components/SplitPane";
 import { TopBar } from "./components/TopBar";
 import { ThreadsBar } from "./components/ThreadsBar";
 import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
+import { PAUSED_REFUSAL } from "./lib/autoTurns";
+import { AutoPausedBar } from "./components/AutoPausedBar";
 import { hasThreads, parentOf, threadQuestion, threadsOf } from "./lib/threads";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
@@ -1672,7 +1674,7 @@ export default function App() {
   // `auto`: sent by Lantern from agents' notes, not typed by the user.
   // `switchTo`: a flavour this message switches to itself (a page's button, the badge mid-chat), over any pick.
   const mapNoted = useRef<Record<string, string>>({});
-  const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, images?: PastedImage[]) => {
+  const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, images?: PastedImage[], notes = false) => {
     const pick = switchTo?.flavour ?? chats.slots[slot]?.flavourPick ?? null;
     const explain = pick !== null && canExplain(pick) && (switchTo ? switchTo.explain : !!chats.slots[slot]?.explainPick);
     const chat = chats.slots[slot];
@@ -1691,9 +1693,10 @@ export default function App() {
     const reverted = withRevertNote(withPageNote([unread, broken].filter(Boolean).join("\n\n") || null, pick ? withFlavourNote(pick, noted, { guide: guides[pick]?.text, explain, explainGuide: guides.explain?.text }) : noted), chats.slots[slot]?.revertNotes ?? []);
     // A chat opened from a place the folder moved from: Claude is told once that the paths in earlier messages are old.
     const moved = withMovedNote(reverted, chats.slots[slot]?.movedFrom ?? null, chats.slots[slot]?.folder ?? null);
-    api.sendMessage(slot, withShellContext(items, moved), auto, images).then(
+    api.sendMessage(slot, withShellContext(items, moved), auto, images, notes).then(
       (turn) => typeof turn === "number" && to(slot)({ type: "turn_numbered", turn }),
-      (e) => to(slot)({ type: "turn_failed", text: errText(e) }),
+      // Notes the Mac refused (the chat had its cap of automatic turns) wait again, in front of any that came since.
+      (e) => to(slot)(notes && errText(e) === PAUSED_REFUSAL ? { type: "notes_refused", text } : { type: "turn_failed", text: errText(e) }),
     );
   };
 
@@ -1767,7 +1770,7 @@ export default function App() {
     // render still has it idle, and a second message would start a second turn on top of that one.
     for (const { slot, text } of wakesToSend(chats.slots, new Set(due.map((d) => d.slot))).filter(({ slot }) => !held(slot))) {
       to(slot)({ type: "wakes_taken" });
-      sendIn(slot, text, undefined, true);
+      sendIn(slot, text, undefined, true, undefined, undefined, true);
     }
   }, [chats.slots, paused, guards.heldSlots.join(","), switches]);
 
@@ -3511,8 +3514,10 @@ export default function App() {
   const todoLink = todoChats[active];
   const todoOnScreen = todoLink && todoLink.folder === state.folder ? todoList.listing?.items.find((t) => t.id === todoLink.id && !t.done) : undefined;
   const askTodo = !!todoOnScreen && state.status === "idle" && state.items.length > 0 && state.items.length > todoLink.asked && state.items.some((i) => i.type === "assistant");
-  const chatExtras = (state.setup || state.run || askTodo) && (
+  const autoPausedHere = state.autoPaused && state.status === "idle";
+  const chatExtras = (state.setup || state.run || askTodo || autoPausedHere) && (
     <div className="chat-extras">
+      {autoPausedHere && <AutoPausedBar waiting={state.wakes.length} onContinue={() => continueTurns(active)} />}
       {state.setup && <SetupNotice key={active} card={state.setup} onAnswer={(answer) => doing.answerSetup(active, answer)} onClose={() => void closeFull(active)} />}
       {state.run && <RunPanel key={state.run.id} run={state.run} onStop={() => doing.stopRun(active)} onRestart={() => doing.run(active)} onClose={() => doing.closeRun(active)} />}
       {askTodo && todoOnScreen && (
@@ -3524,6 +3529,8 @@ export default function App() {
       )}
     </div>
   );
+  /** Continue for a chat paused after its cap of automatic turns: the Mac counts again and says so, and its waiting notes go. */
+  const continueTurns = (slot: string) => void api.continueAutoTurns(slot).catch((e) => to(slot)({ type: "failed", text: errText(e) }));
   // "Close agent" on a full-size card whose setup failed: nothing to lose closes at once, else the user is asked.
   const closeFull = (slot: string) =>
     doing.closeCheck(slot).then(
@@ -3571,7 +3578,7 @@ export default function App() {
           back={goBack && { run: goBack, label: "Back to the previous chat" }}
           inset={sidebarHidden ? 0 : sidebarCompact ? SIDEBAR_BAR : sidebarWidth}
           sidebar={sidebarHidden ? { needs: needsYou(openByProject), onShow: () => setSidebarHidden(false) } : undefined}
-          inbox={{ items: inbox, onGo: goToInbox, onDecide: answerFromInbox, paused: guards.pause, onResume: guards.resume, onDismissPause: guards.dismiss, web: webInbox }}
+          inbox={{ items: inbox, onGo: goToInbox, onDecide: answerFromInbox, onContinue: (it) => continueTurns(it.slot), paused: guards.pause, onResume: guards.resume, onDismissPause: guards.dismiss, web: webInbox }}
           run={topRun ? { command: topRun, running: state.run?.status === "running", onRun: () => doing.run(active) } : undefined}
           phones={phonesOn.length ? { names: phonesOn, onOpen: () => setSettingsAt("remote") } : undefined}
         />

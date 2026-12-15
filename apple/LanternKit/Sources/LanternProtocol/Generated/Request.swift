@@ -75,6 +75,9 @@ public enum Request: Codable, Sendable, Hashable {
     /// them along: one that is busy follows once it rests. Only sent to a Mac whose Welcome lists "accounts", and for a chat with
     /// threads "threadaccounts".
     case setAccount(SetAccount)
+    /// Continue for a chat paused after its cap of automatic turns (RemoteChat::auto_paused): it counts again, and the notes
+    /// that waited go to it, once and in order. Only sent to a Mac whose Welcome lists "autoturns".
+    case continueAutoTurns(ContinueAutoTurns)
     /// Puts a chat on Chat or Step by step (its claude restarts on the same session), under the same conditions. Not a team's
     /// Lead, and not onto Team: a team is started and left on the Mac. Only sent to a Mac whose Welcome lists "workflow".
     case setWorkflow(SetWorkflow)
@@ -816,6 +819,28 @@ public enum Request: Codable, Sendable, Hashable {
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encodeIfPresent(account, forKey: .account)
+            try c.encode(slot, forKey: .slot)
+        }
+    }
+
+    public struct ContinueAutoTurns: Codable, Sendable, Hashable {
+        public var slot: String
+
+        public init(slot: String) {
+            self.slot = slot
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case slot
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            slot = try c.decode(String.self, forKey: .slot)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(slot, forKey: .slot)
         }
     }
@@ -1688,6 +1713,7 @@ public enum Request: Codable, Sendable, Hashable {
         case "set_permissions": self = .setPermissions(try SetPermissions(from: decoder))
         case "set_preset": self = .setPreset(try SetPreset(from: decoder))
         case "set_account": self = .setAccount(try SetAccount(from: decoder))
+        case "continue_auto_turns": self = .continueAutoTurns(try ContinueAutoTurns(from: decoder))
         case "set_workflow": self = .setWorkflow(try SetWorkflow(from: decoder))
         case "suggest": self = .suggest(try Suggest(from: decoder))
         case "cruise": self = .cruise(try Cruise(from: decoder))
@@ -1800,6 +1826,9 @@ public enum Request: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .setAccount(payload):
             try c.encode("set_account", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .continueAutoTurns(payload):
+            try c.encode("continue_auto_turns", forKey: .tag)
             try payload.encode(to: encoder)
         case let .setWorkflow(payload):
             try c.encode("set_workflow", forKey: .tag)

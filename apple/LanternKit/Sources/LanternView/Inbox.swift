@@ -16,6 +16,18 @@ public struct InboxEntry: Equatable, Identifiable, Sendable {
     public let line: String
     /// How long it has been at it, for a working chat ("14 min").
     public let when: String?
+    /// Paused after its cap of automatic turns: the row has Continue, which sends its threads' notes that wait.
+    public var paused = false
+}
+
+/// What a chat paused after its cap of automatic turns says (the Mac counts them: 30 in a row, with nothing from the user).
+public let autoPausedText = "Paused after 30 turns on its own."
+
+/// The line over a chat's box while it is paused after its cap of automatic turns, with Continue beside it; nil when it isn't,
+/// or the Mac can't take Continue (it doesn't list "autoturns").
+public func autoPausedLine(_ chat: RemoteChat?, features: Set<String>) -> String? {
+    guard let chat, chat.autoPaused == true, chat.status == .idle, features.contains("autoturns") else { return nil }
+    return "\(autoPausedText) Continue?"
 }
 
 public struct Inbox: Equatable, Sendable {
@@ -55,6 +67,12 @@ public func inboxOf(_ chats: [RemoteChat], waiting: [Waiting], now: Int, working
     // A chat the Mac marks as needing you, with nothing in hand on this phone yet.
     for c in chats where c.status == .needsYou && c.slot != open && asks[c.slot] == nil {
         needsYou.append(entry(c.slot, c, line: "Waiting for you", when: nil))
+    }
+    // A chat paused after its cap of automatic turns: its threads' notes wait for the user's Continue.
+    for c in chats where c.autoPaused == true && c.status == .idle && c.slot != open && asks[c.slot] == nil {
+        var e = entry(c.slot, c, line: autoPausedText, when: nil)
+        e.paused = true
+        needsYou.append(e)
     }
 
     let working = chats

@@ -145,6 +145,11 @@ struct ChatScreen: View {
                                 .transition(.opacity)
                         } else {
                             VStack(spacing: 0) {
+                                // Paused after its cap of automatic turns: Continue sends its threads' notes (writing to it does too).
+                                if let line = autoPausedLine(chat, features: Set(model.sync.features)) {
+                                    AutoPausedBar(slot: slot, text: line)
+                                        .transition(.opacity)
+                                }
                                 PlanCard(todos: view?.todos ?? [])
                                     .transition(.move(edge: .bottom).combined(with: .opacity))
                                 Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, files: codeFiles, send: send, stop: stop)
@@ -559,6 +564,44 @@ private struct CatchingUpLine: View {
             try? await Task.sleep(for: .milliseconds(400))
             withAnimation(.smooth(duration: 0.25)) { shown = true }
         }
+    }
+}
+
+/// Over the message box while a chat is paused after its cap of automatic turns (30 in a row, with nothing from the user): what
+/// happened, and Continue, which has the Mac count again and send the threads' notes that waited, once and in order.
+struct AutoPausedBar: View {
+    let slot: String
+    let text: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+    @State private var going = false
+    @State private var problem: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(problem ?? text)
+                .font(.lantern(.callout))
+                .foregroundStyle(problem == nil ? theme.ink2 : theme.del)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                going = true
+                problem = nil
+                Task {
+                    do { try await model.sync.continueAutoTurns(slot) } catch { problem = error.localizedDescription }
+                    going = false
+                }
+            } label: {
+                Text("Continue").font(.lantern(.body).weight(.semibold))
+            }
+            .buttonStyle(.glassProminent)
+            .tint(theme.accent)
+            .foregroundStyle(theme.onAccent)
+            .disabled(going)
+        }
+        .padding(12)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
     }
 }
 

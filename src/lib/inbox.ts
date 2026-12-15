@@ -2,10 +2,11 @@ import { chatState, type Chats } from "../sessions";
 import type { ChatItem } from "../store";
 import { attentionFor } from "./attention";
 import { QUESTION_TOOL } from "./questions";
+import { AUTO_PAUSED, waitingNotes } from "./autoTurns";
 import { projectLabels, type ProjectOpen } from "./sidebar";
 
 /** What a row is waiting for. `permission` is a plain request Allow and Deny answer; the others are answered where they are. */
-export type InboxKind = "permission" | "question" | "plan" | "reproduce" | "approval" | "merge" | "unread" | "checks";
+export type InboxKind = "permission" | "question" | "plan" | "reproduce" | "approval" | "merge" | "paused" | "unread" | "checks";
 
 /** One thing waiting on the user: a chat or an agent, in some project, with what it needs. */
 export interface InboxItem {
@@ -129,6 +130,11 @@ export function inboxItems(chats: Chats, open: Record<string, ProjectOpen>, opts
         const proposal = m.role === "agent" && lead ? (chats.slots[lead]?.proposals ?? []).find((p) => p.worker === m.slot && p.status === "open") : undefined;
         if (proposal) {
           out.push({ ...base, kind: "merge", need: `Ready to merge ${proposal.branch} into ${proposal.into}`, since: proposal.at ?? null, needsYou: true });
+          continue;
+        }
+        // Paused after its cap of automatic turns: its threads' notes wait for the user's Continue (lib/autoTurns.ts).
+        if (s.autoPaused && s.status === "idle") {
+          out.push({ ...base, kind: "paused", need: `${AUTO_PAUSED}${waitingNotes(s.wakes.length)}`, needsYou: true });
           continue;
         }
         const finished = opts.unread[m.slot];

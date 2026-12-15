@@ -1,4 +1,5 @@
 pub mod args;
+pub mod auto_turns;
 pub mod conversations;
 pub mod aside;
 pub mod awake;
@@ -78,6 +79,8 @@ use tauri_plugin_dialog::DialogExt;
 
 pub struct AppState {
     conversations: Arc<conversations::Store>,
+    /// Each chat's automatic turns in a row (see auto_turns.rs).
+    auto_turns: auto_turns::AutoTurns,
     slots: Slots,
     /// The main agents and workers of every orchestra (see orchestra.rs).
     orchestra: Arc<orchestra::Orchestra>,
@@ -994,6 +997,11 @@ impl remote::gateway::Host for RemoteHost {
 
     fn set_preset(&self, slot: &str, preset: &str) -> Result<(), String> {
         self.app.emit("remote-set-preset", remote::SetPresetRequest { slot: slot.to_string(), preset: preset.to_string() }).map_err(|e| e.to_string())
+    }
+
+    fn continue_turns(&self, slot: &str) {
+        let state = self.app.state::<AppState>();
+        continue_turns(&self.app, &state, slot);
     }
 
     fn set_account(&self, slot: &str, account: Option<&str>) -> Result<(), String> {
@@ -2816,6 +2824,8 @@ async fn fetch_endpoint_models(state: State<'_, AppState>, url: String, key_env:
 
 #[tauri::command]
 async fn start_session(app: AppHandle, state: State<'_, AppState>, slot: String, claude_path: String, folder: String, settings: Settings) -> Result<ProviderInfo, String> {
+    // A new conversation in the chat counts its automatic turns afresh (the window forgets a pause with it too).
+    state.auto_turns.reset(&slot);
     let started = start_agent(&app, &state, &slot, claude_path, folder, settings).await;
     // Up or not, a message sent to it no longer waits for it (see agent_up).
     state.remote.started(&slot);
@@ -3301,10 +3311,48 @@ async fn set_model(state: State<'_, AppState>, slot: String, model: Option<Strin
 /// Returns the turn's number, which the Changes pane can ask about later (a Step-by-step page's changes).
 /// `auto`: Lantern sends it, not the user (an agents' note to a Lead): the user's hooks aren't run for it.
 /// `images`: pictures pasted into the box, checked as a phone's are (see remote::protocol::check_images).
-async fn send_message(app: AppHandle, state: State<'_, AppState>, slot: String, text: String, auto: Option<bool>, images: Option<Vec<remote::protocol::RemoteImage>>) -> Result<usize, String> {
+/// `notes`: its threads' notes, an automatic turn: refused once the chat has had its cap of them in a row (see auto_turns.rs).
+async fn send_message(app: AppHandle, state: State<'_, AppState>, slot: String, text: String, auto: Option<bool>, images: Option<Vec<remote::protocol::RemoteImage>>, notes: Option<bool>) -> Result<usize, String> {
     let images = images.unwrap_or_default();
     remote::protocol::check_images(&images)?;
+    if notes == Some(true) {
+        return send_notes(&app, &state, &slot, &text).await;
+    }
     send_user_message(&app, &state, &slot, &text, remote::SENT_BY_DESKTOP, &images, auto != Some(true)).await
+}
+
+/// Sends chat `slot` its threads' notes, as one automatic turn, unless it has had its cap of them in a row: then it says so to
+/// the window and every phone, and the notes wait in the window until the user says Continue or writes to it.
+async fn send_notes(app: &AppHandle, state: &AppState, slot: &str, text: &str) -> Result<usize, String> {
+    let take = state.auto_turns.take(slot);
+    if take == auto_turns::Take::Paused {
+        publish(app, slot, ui_event::UiEvent::AutoPaused { paused: true });
+        return Err(auto_turns::PAUSED.into());
+    }
+    match send_user_message(app, state, slot, text, remote::SENT_BY_DESKTOP, &[], false).await {
+        Ok(turn) => {
+            if take == auto_turns::Take::Last {
+                publish(app, slot, ui_event::UiEvent::AutoPaused { paused: true });
+            }
+            Ok(turn)
+        }
+        Err(e) => {
+            state.auto_turns.give_back(slot);
+            Err(e)
+        }
+    }
+}
+
+/// The user said Continue to a chat paused after its cap of automatic turns (at the Mac or on a phone): it counts again, and
+/// the window sends what waited.
+fn continue_turns(app: &AppHandle, state: &AppState, slot: &str) {
+    state.auto_turns.reset(slot);
+    publish(app, slot, ui_event::UiEvent::AutoPaused { paused: false });
+}
+
+#[tauri::command]
+fn continue_auto_turns(app: AppHandle, state: State<'_, AppState>, slot: String) {
+    continue_turns(&app, &state, &slot);
 }
 
 /// Sends what the user typed (in the window, or on a paired phone: `sent_by`, with the `images` it attached) to chat `slot`.
@@ -3317,6 +3365,10 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
         return Ok(0);
     }
     let s = state.slots.get(slot)?;
+    // A person's own message (typed at the Mac or on a phone, or web Claude's work the user ran) ends a run of automatic turns.
+    if state.auto_turns.sent(slot, hooks) {
+        publish(app, slot, ui_event::UiEvent::AutoPaused { paused: false });
+    }
     let _control = s.control.lock().await;
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
@@ -5007,6 +5059,7 @@ async fn open_session(
     session_id: String,
 ) -> Result<OpenedSession, String> {
     let s = slot_for(&app, &state, &slot)?;
+    state.auto_turns.reset(&slot);
     let archived = state.conversations.get(&session_id);
     if let Some(chat) = &archived { settings.provider = chat.provider; settings.endpoint = chat.endpoint.clone(); settings.model = chat.model.clone(); settings.effort = chat.effort.clone(); }
     // A worker of a main agent that isn't open (it was closed, or restored on its own) reopens as an ordinary chat.
@@ -5338,7 +5391,7 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 following.tick();
             });
-            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: Arc::new(OnceLock::new()), titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
+            app.manage(AppState { auto_turns: Default::default(), conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: Arc::new(OnceLock::new()), titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
             // Web Claude: its cards and Settings follow what changes, it follows the turns it started, and if it was left on it
             // listens again from launch.
             start_web_claude_wiring(app.handle());
@@ -5465,6 +5518,7 @@ pub fn run() {
             orchestra_follow_account,
             earlier_events,
             send_message,
+            continue_auto_turns,
             aside_ask,
             aside_stop,
             aside_stop_answering,
