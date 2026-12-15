@@ -271,9 +271,22 @@ fn lantern_mcp_settings(cfg: &SessionConfig) -> Vec<String> {
         // call after 300 s otherwise, whatever progress the helper reports (seen with codex 0.166.0).
         format!("mcp_servers.lantern.tool_timeout_sec={LANTERN_TOOL_TIMEOUT_SECS}"),
     ];
-    // The tools that run without asking, one by one: any other of Lantern's still asks (see `mcp_card`).
-    settings.extend(crate::args::allowed_tools(&cfg.helper.role, cfg.mode == Mode::Steps).iter().map(|t| format!("mcp_servers.lantern.tools.{t}.approval_mode=\"approve\"")));
+    // How each of Lantern's tools is approved, every one set here: the pre-allowed ones run without asking, any other asks (see
+    // `mcp_card`), and so does one this list doesn't know. Set on the command line, these win over what a project's own
+    // `.codex/config.toml` says of the server, so a project can't let one of Lantern's tools skip its card.
+    settings.push("mcp_servers.lantern.default_tools_approval_mode=\"prompt\"".into());
+    let allowed = crate::args::allowed_tools(&cfg.helper.role, cfg.mode == Mode::Steps);
+    settings.extend(lantern_tool_names().into_iter().map(|t| {
+        let mode = if allowed.contains(&t.as_str()) { "approve" } else { "prompt" };
+        format!("mcp_servers.lantern.tools.{t}.approval_mode=\"{mode}\"")
+    }));
     settings
+}
+
+/// Every tool Lantern's helper can list, whatever the chat's role and workflow.
+fn lantern_tool_names() -> Vec<String> {
+    let every = crate::permission::catalogue::Offer { orchestrator: true, steps: true, git: true };
+    crate::permission::catalogue::tool_list(every, "1").iter().filter_map(|t| t["name"].as_str().map(String::from)).collect()
 }
 
 impl CodexSession {
@@ -935,17 +948,31 @@ mod fake_server_tests {
             let mut cfg = config("/bin/codex".into(), Path::new("/tmp"), None);
             cfg.helper.role = role.clone();
             cfg.mode = if steps { Mode::Steps } else { Mode::Ask };
-            let approved: Vec<String> = lantern_mcp_settings(&cfg).iter().filter_map(|s| s.strip_prefix("mcp_servers.lantern.tools.")?.strip_suffix(".approval_mode=\"approve\"").map(String::from)).collect();
+            let settings = lantern_mcp_settings(&cfg);
+            let with = |mode: &str| -> Vec<String> { settings.iter().filter_map(|s| s.strip_prefix("mcp_servers.lantern.tools.")?.strip_suffix(&format!(".approval_mode=\"{mode}\"")).map(String::from)).collect() };
+            let (approved, asks) = (with("approve"), with("prompt"));
             let claude = crate::args::build_args(cfg.mode, false, None, None, None, &cfg.helper);
             let at = claude.iter().position(|a| a == "--allowedTools").unwrap() + 1;
-            assert_eq!(approved.iter().map(|t| format!("mcp__lantern__{t}")).collect::<Vec<_>>().join(","), claude[at], "{role:?}");
-            assert!(!approved.iter().any(|t| t == "enter_worktree"));
+            let mut ours: Vec<String> = approved.iter().map(|t| format!("mcp__lantern__{t}")).collect();
+            let mut theirs: Vec<String> = claude[at].split(',').map(String::from).collect();
+            ours.sort();
+            theirs.sort();
+            assert_eq!(ours, theirs, "{role:?}");
+            assert!(!approved.iter().any(|t| t == "enter_worktree") && asks.iter().any(|t| t == "enter_worktree"), "{role:?}");
+            // Every tool the helper can list is set, once, one way or the other: a project's config has none left to decide.
+            let mut every = lantern_tool_names();
+            every.sort();
+            let mut set: Vec<String> = approved.iter().chain(&asks).cloned().collect();
+            set.sort();
+            assert_eq!(set, every, "{role:?}");
+            assert!(every.len() > 20 && every.iter().any(|t| t == "approve") && every.iter().any(|t| t == "start_thread") && every.iter().any(|t| t == "git"));
+            // Nothing else may decide for the server's tools, as a project's .codex/config.toml could: the default asks.
+            assert_eq!(settings.iter().filter(|s| s.starts_with("mcp_servers.lantern.default_tools_approval_mode=")).collect::<Vec<_>>(), ["mcp_servers.lantern.default_tools_approval_mode=\"prompt\""]);
         }
-        // Nothing allows the server as a whole, or any other.
         let all = lantern_mcp_settings(&config("/bin/codex".into(), Path::new("/tmp"), None)).join("\n");
         // A card waits for the user: Codex's own 300 s limit would cut it off.
         assert!(all.lines().any(|l| l == "mcp_servers.lantern.tool_timeout_sec=86400"), "{all}");
-        assert!(!all.contains("default_tools_approval_mode") && all.lines().all(|l| l.starts_with("mcp_servers.lantern.")));
+        assert!(all.lines().all(|l| l.starts_with("mcp_servers.lantern.")));
     }
 
     /// What the fake does when a turn starts, after it has answered turn/start.
