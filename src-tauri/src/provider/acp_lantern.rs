@@ -126,11 +126,11 @@ pub fn shown(name: &str, text: &str) -> String {
     if name == "lantern" { text.to_string() } else { text.replace(&format!("mcp_{name}_"), "lantern ").replace(name, "lantern") }
 }
 
-/// `event` with server `name` said as Lantern's in every text it carries (the agent's words, a tool's input and output, its
-/// stderr): what leaves the session for the window, every phone and the saved conversation never has a private name.
-pub fn shown_event(name: &str, event: crate::ui_event::UiEvent) -> crate::ui_event::UiEvent {
+/// `value` with server `name` said as Lantern's in every text it carries, or None when that can't be made sure of (it doesn't
+/// read back once changed): left out, never passed on with the private name in it.
+fn shown_as<T: serde::Serialize + serde::de::DeserializeOwned>(name: &str, value: T) -> Option<T> {
     if name == "lantern" {
-        return event;
+        return Some(value);
     }
     fn walk(name: &str, v: &mut Value) -> bool {
         match v {
@@ -143,11 +143,27 @@ pub fn shown_event(name: &str, event: crate::ui_event::UiEvent) -> crate::ui_eve
             _ => false,
         }
     }
-    let Ok(mut v) = serde_json::to_value(&event) else { return event };
+    let mut v = serde_json::to_value(&value).ok()?;
     if !walk(name, &mut v) {
-        return event;
+        return Some(value);
     }
-    serde_json::from_value(v).unwrap_or(event)
+    serde_json::from_value(v).ok()
+}
+
+/// `event` with server `name` said as Lantern's in every text it carries (the agent's words, a tool's input and output, its
+/// stderr): what leaves the session for the window, every phone and the saved conversation never has a private name. None:
+/// it couldn't be, and it is left out.
+pub fn shown_event(name: &str, event: crate::ui_event::UiEvent) -> Option<crate::ui_event::UiEvent> {
+    let shown = shown_as(name, event);
+    if shown.is_none() {
+        eprintln!("lantern: left out an event of Antigravity's that couldn't be shown without its private server name");
+    }
+    shown
+}
+
+/// A card waiting for an answer (`pending`), as a phone reads it, with server `name` said as Lantern's (see `shown_event`).
+pub fn shown_pending(name: &str, pending: crate::permission::bridge::Pending) -> Option<crate::permission::bridge::Pending> {
+    shown_as(name, pending)
 }
 
 /// `sink`, saying server `name` as Lantern's in everything sent through it (see `shown_event`).
@@ -155,7 +171,11 @@ pub fn shown_sink(name: String, sink: crate::ui_event::Sink) -> crate::ui_event:
     if name == "lantern" {
         return sink;
     }
-    std::sync::Arc::new(move |event| sink(shown_event(&name, event)))
+    std::sync::Arc::new(move |event| {
+        if let Some(event) = shown_event(&name, event) {
+            sink(event);
+        }
+    })
 }
 
 /// What an agent is told about Lantern and its part in the chat, before the project's notes: a coordinator the thread rules
@@ -287,7 +307,24 @@ mod tests {
         assert!(seen[0].contains("lantern start_thread") && seen[5].contains("lantern failed"), "{seen:#?}");
         // Gemini's server is plainly `lantern`: nothing to hide, and events pass as they are.
         let plain = UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "mcp_lantern_x".into() };
-        assert_eq!(serde_json::to_string(&shown_event("lantern", plain.clone())).unwrap(), serde_json::to_string(&plain).unwrap());
+        assert_eq!(serde_json::to_string(&shown_event("lantern", plain.clone()).unwrap()).unwrap(), serde_json::to_string(&plain).unwrap());
+    }
+
+    /// What can't be shown without the private name (it doesn't read back once the name is taken out) is left out, never
+    /// passed on as it was.
+    #[test]
+    fn what_cant_be_shown_without_the_private_name_is_left_out_never_passed_on() {
+        #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+        enum Tag {
+            #[serde(rename = "lantern_0123456789ab")]
+            Private,
+            Plain,
+        }
+        assert_eq!(shown_as("lantern_0123456789ab", Tag::Private), None);
+        assert_eq!(shown_as("lantern_0123456789ab", Tag::Plain), Some(Tag::Plain));
+        let card = crate::permission::bridge::Pending { request_id: "r1".into(), tool_name: "mcp_lantern_0123456789ab_merge_thread".into(), input: json!({"title": "Run lantern_0123456789ab"}), at: 1 };
+        let shown = shown_pending("lantern_0123456789ab", card).unwrap();
+        assert_eq!((shown.tool_name.as_str(), shown.input["title"].as_str()), ("lantern merge_thread", Some("Run lantern")));
     }
 
     #[test]

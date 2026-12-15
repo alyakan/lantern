@@ -25,7 +25,7 @@ pub type OrchestraHandler = Arc<dyn Fn(String, serde_json::Value) -> std::pin::P
 pub type NetworkHandler = Arc<dyn Fn(Option<String>, String, serde_json::Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = BridgeResponse> + Send>> + Send + Sync>;
 
 /// A prompt waiting for the user's answer, as any client may be shown it (a phone that connects after its card appeared).
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Pending {
     pub request_id: String,
     pub tool_name: String,

@@ -624,7 +624,19 @@ impl GeminiSession {
         let _ = self.wait_ready().await;
     }
 
+    /// `error`, said with Lantern's server as `lantern`: an error from the agent can name its private name.
+    fn masked(&self, error: String) -> String {
+        match &self.ctx.lantern {
+            Some(l) => l.shown(&error),
+            None => error,
+        }
+    }
+
     pub async fn wait_ready(&self) -> Result<(), String> {
+        self.wait_ready_named().await.map_err(|e| self.masked(e))
+    }
+
+    async fn wait_ready_named(&self) -> Result<(), String> {
         let mut ready = self.ready.clone();
         let outcome = tokio::time::timeout(READY_WAIT, ready.wait_for(|r| *r != Ready::Starting)).await.map(|r| r.map(|state| state.clone()));
         match outcome {
@@ -642,6 +654,11 @@ impl GeminiSession {
 
     /// A message with pictures, as ACP image blocks (`{"type": "image", "mimeType", "data"}`) before the text.
     pub async fn send_with(&mut self, text: &str, images: Vec<Value>) -> Result<(), String> {
+        let sent = self.send_named(text, images).await;
+        sent.map_err(|e| self.masked(e))
+    }
+
+    async fn send_named(&mut self, text: &str, images: Vec<Value>) -> Result<(), String> {
         let mut prompt = images;
         prompt.push(json!({"type": "text", "text": text}));
         self.wait_ready().await?;
@@ -706,11 +723,16 @@ impl GeminiSession {
         s.replayed.extend(rest);
         // As the live events are (see `spawn`): the saved conversation never has the server's private name.
         let name = self.ctx.lantern.as_ref().map(|l| l.name.clone());
-        Ok(s.replayed.iter().cloned().map(|e| match &name { Some(n) => acp_lantern::shown_event(n, e), None => e }).collect())
+        Ok(s.replayed.iter().cloned().filter_map(|e| match &name { Some(n) => acp_lantern::shown_event(n, e), None => Some(e) }).collect())
     }
 
     /// The model from the next turn on; None goes back to the agent's own.
     pub async fn set_model(&mut self, model: Option<&str>) -> Result<(), String> {
+        let set = self.set_model_named(model).await;
+        set.map_err(|e| self.masked(e))
+    }
+
+    async fn set_model_named(&mut self, model: Option<&str>) -> Result<(), String> {
         let session = {
             let mut s = self.ctx.state.lock().unwrap();
             s.model = model.map(String::from);
@@ -729,7 +751,11 @@ impl GeminiSession {
 
     /// The cards waiting for an answer, as a paired phone reads them.
     pub fn pending_permissions(&self) -> Vec<crate::permission::bridge::Pending> {
-        self.ctx.state.lock().unwrap().pending.values().map(|p| p.asked.clone()).collect()
+        let asked = self.ctx.state.lock().unwrap().pending.values().map(|p| p.asked.clone()).collect::<Vec<_>>();
+        match &self.ctx.lantern {
+            Some(l) => asked.into_iter().filter_map(|p| acp_lantern::shown_pending(&l.name, p)).collect(),
+            None => asked,
+        }
     }
 
     /// The user's answer to a card, with the question card's answers (AskUserQuestion's input with `answers` in it) when
@@ -1373,6 +1399,21 @@ printf '%s\n' "$answer" >> "$LOG""#
         // Nor is it in the conversation the session reads back to be saved.
         let transcript = serde_json::to_string(&s.transcript().await.unwrap()).unwrap();
         assert!(!transcript.contains(&private), "{transcript}");
+        s.stop().await;
+    }
+
+    /// An Antigravity that fails to open its conversation, naming Lantern's server by its private name: the error the chat is
+    /// given says `lantern`.
+    #[tokio::test]
+    async fn an_antigravity_error_naming_lanterns_server_says_lantern() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = acp_lantern::server_name(AcpAgent::Antigravity, dir.path());
+        let new: &'static str = Box::leak(format!(r#"fail "$id" -32000 "MCP server {private} failed to start""#).into_boxed_str());
+        let (mut s, _rx) = open_agy(&Fake { new, ..Fake::agy(END_TURN) }, dir.path(), |c| c.helper.role = Role::Main).await;
+        let why = s.ready().await.unwrap_err();
+        assert!(why.contains("MCP server lantern failed") && !why.contains(&private), "{why}");
+        let sent = s.send("go").await.unwrap_err();
+        assert!(!sent.contains(&private), "{sent}");
         s.stop().await;
     }
 
