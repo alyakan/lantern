@@ -32,7 +32,70 @@ pub struct ClaudeSession {
 }
 
 /// A file only this user can read, in their own temporary folder, removed when it is dropped: where a claude's system prompt is.
-struct PromptFile(std::path::PathBuf);
+/// One left behind by a Lantern that was killed (or crashed) is removed at the next launch (see `sweep_prompt_files`).
+pub(crate) struct PromptFile(std::path::PathBuf);
+
+/// How a prompt file's name starts: `lantern-prompt-<pid of the Lantern that made it>-…`.
+const PROMPT_FILE_PREFIX: &str = "lantern-prompt-";
+
+/// Where prompt files go when the user has no temporary folder of their own: a folder in Lantern's app data, set at launch.
+static PRIVATE_PROMPT_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Sets the folder prompt files go in when TMPDIR isn't set (never the shared /tmp): `dir`, made if need be, and readable by
+/// this user alone.
+pub fn use_private_prompt_dir(dir: std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let _ = PRIVATE_PROMPT_DIR.set(dir);
+}
+
+/// The folder for prompt files: the user's own temporary folder (TMPDIR, which macOS gives each user), else `private`. Never
+/// the shared /tmp, where `std::env::temp_dir` goes without TMPDIR.
+fn prompt_dir_of(tmpdir: Option<std::ffi::OsString>, private: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    tmpdir.filter(|t| !t.is_empty()).map(std::path::PathBuf::from).or_else(|| private.map(std::path::Path::to_path_buf))
+}
+
+/// The folders a prompt file may be in now.
+pub fn prompt_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("TMPDIR").filter(|t| !t.is_empty()).map(std::path::PathBuf::from).into_iter().collect();
+    dirs.extend(PRIVATE_PROMPT_DIR.get().cloned());
+    dirs
+}
+
+/// Removes the prompt files in `dirs` that a Lantern no longer running left behind (killed, crashed or force-quit, so its
+/// files were never dropped): this user's own files only, named as Lantern names them, whose Lantern's pid is gone. Another
+/// Lantern running now (a dev build beside the app) keeps its own. How many went.
+pub fn sweep_prompt_files(dirs: &[std::path::PathBuf]) -> usize {
+    use std::os::unix::fs::MetadataExt;
+    let me = unsafe { libc::getuid() };
+    let mut removed = 0;
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(pid) = name.strip_prefix(PROMPT_FILE_PREFIX).and_then(|rest| rest.split('-').next()).and_then(|p| p.parse::<i32>().ok()) else { continue };
+            // A plain file of this user's (a link is never followed), and its Lantern isn't running.
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
+            if !meta.file_type().is_file() || meta.uid() != me || process_alive(pid) {
+                continue;
+            }
+            if std::fs::remove_file(entry.path()).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+/// Whether process `pid` is running (this user's or another's).
+fn process_alive(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    unsafe { libc::kill(pid, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
+}
 
 impl PromptFile {
     fn new() -> Result<PromptFile, String> {
@@ -40,10 +103,19 @@ impl PromptFile {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!("lantern-prompt-{}-{nanos}-{n}.md", std::process::id()));
+        let dir = prompt_dir_of(std::env::var_os("TMPDIR"), PRIVATE_PROMPT_DIR.get().map(|d| d.as_path())).ok_or("There is no private folder for the chat's system prompt (TMPDIR isn't set).")?;
+        let path = dir.join(format!("{PROMPT_FILE_PREFIX}{}-{nanos}-{n}.md", std::process::id()));
         // Made new, never an existing file (or a link someone left there), and readable by this user alone.
         std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(|e| format!("Couldn't make a file for the chat's system prompt: {e}"))?;
         Ok(PromptFile(path))
+    }
+
+    /// `args` (a claude command line) with its `--append-system-prompt` text in a new prompt file instead, which is returned:
+    /// keep it for as long as that claude runs (see `ClaudeSession::keep_prompt`).
+    pub(crate) fn holding(args: &mut [String]) -> Result<PromptFile, String> {
+        let file = PromptFile::new()?;
+        prompt_in_file(args, &file.0)?;
+        Ok(file)
     }
 }
 
@@ -190,6 +262,11 @@ impl ClaudeSession {
         let mut session = Self::start(cmd, &cfg.binary, &cfg.folder, cfg.resume.clone(), sink, on_edit)?;
         session.prompt = Some(prompt);
         Ok(session)
+    }
+
+    /// Keeps `file`, the prompt file its command line names, for as long as this session runs.
+    pub(crate) fn keep_prompt(&mut self, file: PromptFile) {
+        self.prompt = Some(file);
     }
 
     /// Runs `cmd` (a claude command line, already built) as a session: `folder` is where it works and `resume` the session
@@ -775,6 +852,34 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         s.stop().await;
         assert!(!path.exists(), "removed with the session");
+    }
+
+    /// A prompt file goes in the user's own temporary folder, else Lantern's private one, never the shared /tmp; one a killed
+    /// Lantern left is removed at the next launch, and no one else's file, nor a running Lantern's.
+    #[test]
+    fn prompt_files_stay_private_and_a_killed_lanterns_are_swept_at_launch() {
+        use std::os::unix::fs::symlink;
+        let private = PathBuf::from("/app-data/prompts");
+        assert_eq!(prompt_dir_of(Some("/var/folders/xy/T/".into()), Some(&private)), Some(PathBuf::from("/var/folders/xy/T/")));
+        assert_eq!(prompt_dir_of(None, Some(&private)), Some(private.clone()), "no TMPDIR: app data, not /tmp");
+        assert_eq!(prompt_dir_of(Some("".into()), Some(&private)), Some(private.clone()));
+        assert_eq!(prompt_dir_of(None, None), None, "nowhere private: no file, and no chat on the shared /tmp");
+
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        // A pid no process has (above the kernel's limit), one running (this test), and another file of the same look.
+        let gone = 99_999_999;
+        let alive = std::process::id();
+        std::fs::write(at(&format!("lantern-prompt-{gone}-1-0.md")), "LEFT-HANDOFF").unwrap();
+        std::fs::write(at(&format!("lantern-prompt-{alive}-1-0.md")), "LIVE").unwrap();
+        std::fs::write(at("notes.md"), "mine").unwrap();
+        std::fs::write(at("elsewhere.md"), "target").unwrap();
+        symlink(at("elsewhere.md"), at(&format!("lantern-prompt-{gone}-2-0.md"))).unwrap();
+        assert_eq!(sweep_prompt_files(&[dir.path().to_path_buf(), PathBuf::from("/no/such/dir")]), 1);
+        assert!(!at(&format!("lantern-prompt-{gone}-1-0.md")).exists(), "a killed Lantern's handoff is gone");
+        assert!(at(&format!("lantern-prompt-{alive}-1-0.md")).exists(), "a running Lantern keeps its file");
+        assert!(at("notes.md").exists() && at("elsewhere.md").exists(), "nothing else is touched");
+        assert!(std::fs::symlink_metadata(at(&format!("lantern-prompt-{gone}-2-0.md"))).is_ok(), "a link isn't Lantern's file");
     }
 
     #[tokio::test]

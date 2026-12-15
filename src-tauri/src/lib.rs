@@ -286,6 +286,14 @@ fn window_remote(app: &AppHandle) -> remote::Remote {
         if let Ok(dir) = app.path().app_data_dir() {
             // The key Antigravity's private name for Lantern's server is made from (see provider/acp_lantern.rs).
             provider::acp_lantern::load_key(&dir);
+            // Where a chat's system prompt goes without TMPDIR, and what a Lantern that was killed left of them, swept now.
+            provider::claude_session::use_private_prompt_dir(dir.join("prompts"));
+            std::thread::spawn(|| {
+                let gone = provider::claude_session::sweep_prompt_files(&provider::claude_session::prompt_dirs());
+                if gone > 0 {
+                    eprintln!("lantern: removed {gone} system prompt file(s) a Lantern that stopped left behind");
+                }
+            });
             remote::push_log::set_path(dir.join("push.log"));
             remote::push_log::SLEEP.set_path(dir.join("sleep.log"));
             // The approvals answered, for Insights (a time and where, nothing of what was asked).

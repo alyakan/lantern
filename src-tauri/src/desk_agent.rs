@@ -238,7 +238,10 @@ async fn stop_turn(agent: &Agent) {
 /// Starts a Desk's claude in `dir`; its events only feed the message being answered.
 fn start(agent: &Arc<Agent>, dir: &Path, binary: &Path, path_env: Option<&str>) -> Result<ClaudeSession, String> {
     let mut cmd = tokio::process::Command::new(binary);
-    cmd.args(args()).current_dir(dir);
+    // Its system prompt in a file of the user's own, not on the command line, as a chat's is.
+    let mut args = args();
+    let prompt = crate::provider::claude_session::PromptFile::holding(&mut args)?;
+    cmd.args(args).current_dir(dir);
     if let Some(p) = path_env {
         cmd.env("PATH", p);
     }
@@ -274,7 +277,9 @@ fn start(agent: &Arc<Agent>, dir: &Path, binary: &Path, path_env: Option<&str>) 
     });
     // Nothing it does is an edit, and it has no tool that could make one.
     let no_edits: crate::session::EditHook = Arc::new(|_: &str, _: Option<String>| {});
-    ClaudeSession::start(cmd, binary, dir, None, sink, no_edits)
+    let mut session = ClaudeSession::start(cmd, binary, dir, None, sink, no_edits)?;
+    session.keep_prompt(prompt);
+    Ok(session)
 }
 
 #[cfg(test)]
@@ -283,6 +288,17 @@ mod tests {
 
     fn chat(id: &str, title: &str) -> Candidate {
         Candidate { id: id.into(), title: title.into(), project: "site".into(), workflow: "chat".into(), status: "idle".into(), last: String::new() }
+    }
+
+    #[test]
+    fn its_system_prompt_goes_in_a_private_file_and_not_on_the_command_line() {
+        let mut a = args();
+        let file = crate::provider::claude_session::PromptFile::holding(&mut a).unwrap();
+        let path = a[a.iter().position(|x| x == "--append-system-prompt-file").unwrap() + 1].clone();
+        assert!(!a.iter().any(|x| x == "--append-system-prompt" || x == desk::AGENT_SYSTEM), "{a:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), desk::AGENT_SYSTEM);
+        drop(file);
+        assert!(!Path::new(&path).exists());
     }
 
     #[test]
