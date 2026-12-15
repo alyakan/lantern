@@ -27,6 +27,30 @@ pub struct ClaudeSession {
     requests: u64,
     /// Requests whose reply someone waits for (see `request`), by request id.
     replies: Replies,
+    /// The file its system prompt is in (see `command_with`), removed when the session is dropped.
+    prompt: Option<PromptFile>,
+}
+
+/// A file only this user can read, in their own temporary folder, removed when it is dropped: where a claude's system prompt is.
+struct PromptFile(std::path::PathBuf);
+
+impl PromptFile {
+    fn new() -> Result<PromptFile, String> {
+        use std::os::unix::fs::OpenOptionsExt;
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!("lantern-prompt-{}-{nanos}-{n}.md", std::process::id()));
+        // Made new, never an existing file (or a link someone left there), and readable by this user alone.
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(|e| format!("Couldn't make a file for the chat's system prompt: {e}"))?;
+        Ok(PromptFile(path))
+    }
+}
+
+impl Drop for PromptFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 type Replies = Arc<Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>>>>;
@@ -46,6 +70,12 @@ fn deliver(replies: &Replies, line: &str) -> bool {
 
 /// The claude command for `cfg`: program, arguments, environment and folder, before it is started.
 fn command(cfg: &SessionConfig) -> Command {
+    command_with(cfg, None).expect("no file to write")
+}
+
+/// `command`, with the system prompt Lantern adds (its own words, the project's notes and a handoff of up to 80,000
+/// characters) in `prompt_file` and not on the command line, where any process of the user's (`ps`) could read it.
+fn command_with(cfg: &SessionConfig, prompt_file: Option<&std::path::Path>) -> Result<Command, String> {
     let mut cmd = Command::new(&cfg.binary);
     // A read-only thread, and a chat whose preset turns plugins off, start with none of the user's plugins: which those are is
     // read from their settings (see launch_args). Any other thread starts as a chat in its folder would.
@@ -69,6 +99,9 @@ fn command(cfg: &SessionConfig) -> Command {
     // model, so it runs on Ask's permissions and every request reaches Lantern, whose judge answers it.
     if cfg.endpoint.is_some() {
         unset_auto(&mut args);
+    }
+    if let Some(path) = prompt_file {
+        prompt_in_file(&mut args, path)?;
     }
     cmd.args(args).current_dir(&cfg.folder);
     if let Some(g) = &gateway {
@@ -112,7 +145,17 @@ fn command(cfg: &SessionConfig) -> Command {
             cmd.env_remove(k);
         }
     }
-    cmd
+    Ok(cmd)
+}
+
+/// `--append-system-prompt <text>` in `args` swapped for `--append-system-prompt-file <path>`, with the text written to `path`.
+fn prompt_in_file(args: &mut [String], path: &std::path::Path) -> Result<(), String> {
+    let Some(i) = args.iter().position(|a| a == "--append-system-prompt") else { return Ok(()) };
+    let Some(text) = args.get(i + 1) else { return Ok(()) };
+    std::fs::write(path, text).map_err(|e| format!("Couldn't write the chat's system prompt for Claude: {e}"))?;
+    args[i] = "--append-system-prompt-file".into();
+    args[i + 1] = path.display().to_string();
+    Ok(())
 }
 
 /// Claude Code's own auto mode in `args` swapped for Ask's permissions (`Mode::Ask`'s), when it is there.
@@ -132,14 +175,19 @@ const PUBLISH_ARTIFACTS_ENV: &str = "CLAUDE_CODE_ARTIFACT";
 
 impl ClaudeSession {
     pub fn spawn(cfg: &SessionConfig, sink: Sink, on_edit: EditHook) -> Result<ClaudeSession, String> {
-        let mut cmd = command(cfg);
+        // Lantern's system prompt goes in a file of the user's own (readable by them alone, in their private temporary folder),
+        // kept for as long as this claude runs.
+        let prompt = PromptFile::new()?;
+        let mut cmd = command_with(cfg, Some(&prompt.0))?;
         // On the user's API key when they chose it for Claude Code. A gateway chat has the endpoint's own token and never this
         // key (it is Anthropic's). If the key is wanted and can't be had the chat doesn't start: never on the sign-in instead.
         // An account chat runs on that account's own login, never on the default's key.
         if cfg.endpoint.is_none() && cfg.config_dir.is_none() {
             crate::provider_keys::apply_claude_tokio_in(&mut cmd, &cfg.folder)?;
         }
-        Self::start(cmd, &cfg.binary, &cfg.folder, cfg.resume.clone(), sink, on_edit)
+        let mut session = Self::start(cmd, &cfg.binary, &cfg.folder, cfg.resume.clone(), sink, on_edit)?;
+        session.prompt = Some(prompt);
+        Ok(session)
     }
 
     /// Runs `cmd` (a claude command line, already built) as a session: `folder` is where it works and `resume` the session
@@ -238,7 +286,7 @@ impl ClaudeSession {
             });
         }
 
-        Ok(ClaudeSession { stdin, pid, stopping, exited, session_id, requests: 0, replies })
+        Ok(ClaudeSession { stdin, pid, stopping, exited, session_id, requests: 0, replies, prompt: None })
     }
 
     pub fn session_id(&self) -> Option<String> {
@@ -700,6 +748,31 @@ mod tests {
             assert!(!r["auth"].to_string().contains("sk-ant"), "an Anthropic credential reached the endpoint: {r}");
         }
         eprintln!("{} requests, models {:?}, usage {tokens:?}", seen.len(), posts.iter().map(|r| r["model"].as_str().unwrap_or("-")).collect::<std::collections::BTreeSet<_>>());
+    }
+
+    /// The handoff a chat starts with after a provider switch (up to 80,000 characters of its conversation) and the project's notes
+    /// are in a file of the user's own, never on claude's command line, where `ps` shows it to any process.
+    #[tokio::test]
+    async fn the_system_prompt_goes_in_a_private_file_and_not_on_the_command_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().display();
+        // Writes its arguments one per line, and a copy of the prompt file with its mode, then waits.
+        let fake = script(dir.path(), &format!("printf '%s\\n' \"$@\" > {d}/args.txt.tmp\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --append-system-prompt-file ]; then cp \"$2\" {d}/prompt.txt; stat -f %Lp \"$2\" > {d}/mode.txt; echo \"$2\" > {d}/path.txt; fi; shift; done\nmv {d}/args.txt.tmp {d}/args.txt\nwhile IFS= read -r line; do :; done"));
+        let mut cfg = config(fake, dir.path(), None);
+        cfg.helper.project_notes = Some("Conversation continued from another provider. SECRET-HANDOFF-TEXT".into());
+        let (sink, _rx) = channel_sink();
+        let s = Session::spawn(&cfg, sink, no_edits()).unwrap();
+        let args = wait_for_file(&dir.path().join("args.txt")).await;
+        assert!(!args.contains("SECRET-HANDOFF-TEXT"), "the handoff is on the command line: {args}");
+        assert!(args.lines().any(|a| a == "--append-system-prompt-file") && !args.lines().any(|a| a == "--append-system-prompt"), "{args}");
+        assert!(std::fs::read_to_string(dir.path().join("prompt.txt")).unwrap().contains("SECRET-HANDOFF-TEXT"));
+        assert_eq!(std::fs::read_to_string(dir.path().join("mode.txt")).unwrap().trim(), "600", "only the user reads it");
+        let path = PathBuf::from(std::fs::read_to_string(dir.path().join("path.txt")).unwrap().trim());
+        assert!(path.exists(), "kept while claude runs");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        s.stop().await;
+        assert!(!path.exists(), "removed with the session");
     }
 
     #[tokio::test]
