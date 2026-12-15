@@ -201,12 +201,12 @@ describe("with two providers", () => {
     expect(started()[1].settings.provider).toBeUndefined();
   });
 
-  it("offers no New thread in a Codex chat, since threads are started by a Claude Code chat", async () => {
+  it("offers New thread in a Codex chat, which can start threads as a Claude Code chat can, and no Team workflow", async () => {
     localStorage.setItem("settings.providerByFolder", JSON.stringify({ [FOLDER]: "codex" }));
     await launch(true, "Ask Codex…");
-    expect(started()[0].settings.orchestrator ?? false).toBe(false);
+    expect(started()[0].settings.orchestrator).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "New" }));
-    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Chat⌘N", "Review a PR…"]);
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Chat⌘N", "Thread⇧⌘N", "Review a PR…"]);
     fireEvent.keyDown(document.body, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: /^Workflow: Chat/ }));
     expect(screen.queryByRole("menuitemradio", { name: /Team/ })).toBeNull();

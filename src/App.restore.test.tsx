@@ -223,8 +223,8 @@ describe("restoring chats at launch", () => {
     await waitFor(() => expect(opened()).toHaveLength(2));
     expect(opened()[1]).toMatchObject({ sessionId: "9b7e01", claudePath: "/Users/you/.local/bin/claude" });
     expect(opened()[1].settings.provider).toBeUndefined();
-    // Codex can't start threads, so its chat comes back without them.
-    expect((opened()[0].settings as { orchestrator?: boolean }).orchestrator).toBeUndefined();
+    // Codex can start threads (Lantern's tools reach it), so its chat comes back able to, as a Claude chat does.
+    expect((opened()[0].settings as { orchestrator?: boolean }).orchestrator).toBe(true);
   });
 
   it("brings a Claude chat saved before threads back able to start them, and one in Step by step without", async () => {

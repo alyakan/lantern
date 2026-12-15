@@ -76,8 +76,8 @@ describe("with an endpoint set up", () => {
     expect(screen.getByTitle("Runs on Ollama")).toBeInTheDocument();
     // Kept for the project under the endpoint's own name.
     expect(JSON.parse(localStorage.getItem("settings.providerByFolder") ?? "{}")).toEqual({ [FOLDER]: "gateway:ollama" });
-    // No Auto, and why; no threads: starting them is Claude Code's own.
-    expect(started()[1].settings.orchestrator ?? false).toBe(false);
+    // No Auto, and why. It can start threads, as a chat on Claude Code can (Lantern's tools reach it).
+    expect(started()[1].settings.orchestrator).toBe(true);
     openMode();
     expect(screen.getByRole("menuitemradio", { name: /Auto/ })).toHaveTextContent("Ollama has no Auto mode");
   });
