@@ -1,0 +1,2 @@
+# The phone app's bundled mermaid (11.17.2, MIT, the Mac's version): minified, so no line diffs, and not counted as ours.
+apple/Lantern/Chat/Diagram/mermaid.min.js -diff linguist-vendored

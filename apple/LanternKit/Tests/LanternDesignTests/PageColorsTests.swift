@@ -19,4 +19,21 @@ import Testing
         #expect(light.hasPrefix(":root{"))
         #expect(light != dark)
     }
+
+    @Test func aDiagramIsColouredFromThePalette() {
+        for palette in [Palette.light, .dark] {
+            let vars = mermaidThemeVariables(palette)
+            #expect(vars["background"] == palette.codeBackground.hex)
+            #expect(vars["primaryTextColor"] == palette.ink.hex)
+            #expect(vars["lineColor"] == palette.ink2.hex)
+            #expect(vars["noteBorderColor"] == palette.accent.hex)
+            // Every colour is a hex mermaid can read (its base theme works out shades from them).
+            for (key, value) in vars where key != "fontSize" {
+                #expect(value.hasPrefix("#") && [7, 9].contains(value.count), "\(key): \(value)")
+            }
+        }
+        // A node stands off the card: white on the light card, iOS's raised grey on the dark one.
+        #expect(mermaidThemeVariables(.light)["primaryColor"] == Palette.light.ground.hex)
+        #expect(mermaidThemeVariables(.dark)["primaryColor"] == Palette.dark.raised.hex)
+    }
 }

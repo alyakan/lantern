@@ -68,7 +68,11 @@ private struct SelectableMarkdown: View {
                             RoundedRectangle(cornerRadius: 1.5).fill(theme.line).frame(width: 3)
                         }
                 case let .code(code):
-                    CodeBlockView(code: code, message: message)
+                    if let kind = diagramKind(code) {
+                        DiagramBlockView(code: code, kind: kind, message: message)
+                    } else {
+                        CodeBlockView(code: code, message: message)
+                    }
                 case let .table(table):
                     TableView(table: table).textSelection(.enabled)
                 case .rule:
@@ -333,7 +337,11 @@ private struct BlockView: View {
                 .foregroundStyle(theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
         case let .code(code):
-            CodeBlockView(code: code)
+            if let kind = diagramKind(code) {
+                DiagramBlockView(code: code, kind: kind)
+            } else {
+                CodeBlockView(code: code)
+            }
         case let .list(list):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(list.items.enumerated()), id: \.offset) { i, spans in

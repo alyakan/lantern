@@ -51,6 +51,33 @@
             return preparePhoto(image)
         }
 
+        /// A reply with diagrams in it, as Claude writes them.
+        static let sampleDiagrams = """
+        The phone never dials the Mac directly from outside: it finds it on Wi-Fi, or through Tailscale.
+
+        ```mermaid
+        flowchart LR
+          Phone[Phone app] -->|Bonjour| Wifi{Same Wi-Fi?}
+          Wifi -->|yes| Mac[Lantern on the Mac]
+          Wifi -->|no| Tail[Tailscale]
+          Tail --> Mac
+          Mac --> Claude[claude CLI]
+        ```
+
+        Every message is sealed with Noise before it leaves:
+
+        ```mermaid
+        sequenceDiagram
+          participant P as Phone
+          participant M as Mac
+          P->>M: hello (Noise XX)
+          M-->>P: keys
+          P->>M: open chat b
+          M-->>P: items so far
+          Note over P,M: Then each new item as it comes
+        ```
+        """
+
         /// A Plan deck as Claude deals one in Cards.
         static let samplePlanDeck = """
         # Plan deck — Retries with backoff for fetchJson
@@ -495,6 +522,34 @@
                 .shell(ShellItem(id: "ph-1", command: "npm test -- mobile/src/net", output: "\u{1b}[32m PASS \u{1b}[0m src/net/link.test.ts\n\u{1b}[31m FAIL \u{1b}[0m src/net/wake.test.ts\n  ● reconnects after sleep\n\n    expected 1 dial, got 0\n\nTests: 1 failed, 41 passed, 42 total\n", status: .failed, code: 1, secret: false)),
                 .shell(ShellItem(id: "ph-2", command: "git push origin feat/wake", output: "Enter passphrase for key '/Users/aly/.ssh/id_ed25519': ", status: .running, code: nil, secret: true)),
             ]
+            return v
+        }
+        // `-at diagrams`: a reply with a diagram mermaid can't read and an SVG, then one with a flowchart and a sequence diagram
+        // (`-at diagram-full` opens the flowchart full screen, `-at diagram-source` shows the sequence diagram's source).
+        if Fixture.requested == .chat, Fixture.at?.hasPrefix("diagram") == true {
+            v.items = [
+                you("u1", "Draw the reconnect states, and the dots the chat list shows.", at: now - 10 * min),
+                said("a1", """
+                The states (this one has a typo, so it stays code):
+
+                ```mermaid
+                flowchart TD
+                  Linked[Linked --> Asleep(phone locks
+                ```
+
+                And the dots:
+
+                ```svg
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 60"><circle cx="30" cy="30" r="18" fill="#0b6e8f"/><circle cx="90" cy="30" r="18" fill="#f2b705"/><circle cx="150" cy="30" r="18" fill="#17703a"/><text x="190" y="36" font-family="-apple-system" font-size="16" fill="#8c877d">…</text></svg>
+                ```
+                """),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 6_000)),
+                you("u2", "How does the phone reach the Mac? Draw it.", at: now - 4 * min),
+                said("a2", Fixture.sampleDiagrams),
+                .turn(TurnItem(id: "t2", isError: false, result: "ok", durationMs: 18_000)),
+            ]
+            // `-at diagram-broken`: the turn with the one that can't be drawn last, so it is on screen.
+            if Fixture.at == "diagram-broken" { v.items = Array(v.items[3...] + v.items[..<3]) }
             return v
         }
         // `-at coordinator`: what the coordinator said when it handed work out.
