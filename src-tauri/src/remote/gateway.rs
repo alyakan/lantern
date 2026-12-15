@@ -1878,7 +1878,9 @@ impl<'a> Session<'a> {
                 if let Some(name) = &chat.provider {
                     return Err(format!("{name} has no Claude account: an account is for a chat on Claude Code."));
                 }
-                if chat.team.is_some() {
+                // A thread goes where its coordinator goes when that chat is on Claude Code (or isn't listed, so nobody knows).
+                // Under one on another provider it has no account to follow, and is moved like any chat (lib::set_account agrees).
+                if chat.team.as_ref().is_some_and(|t| self.gw.hub.chat(&t.lead).is_none_or(|lead| lead.provider.is_none())) {
                     return Err("A thread runs on its coordinator's account. Change the account in the coordinator's chat instead.".into());
                 }
                 // What it already is is not asked again: each move restarts claude and makes the other account read it all.
@@ -3926,6 +3928,13 @@ pub(crate) mod tests {
         let (_, err, _) = p.ask(set("thread", Some("work"))).await;
         assert!(err.is_some_and(|e| e.contains("coordinator's account")));
         assert!(r.host.switched.lock().unwrap().is_empty(), "nothing reached the app");
+        // Under a coordinator on another provider a Claude thread has no account to follow: it is moved like any chat.
+        r.hub.opened("codex-lead", "/p");
+        r.hub.set_provider("codex-lead", Some("Codex"));
+        r.hub.opened("its-thread", "/p");
+        r.hub.teamed("its-thread", Some("codex-lead"), None, None);
+        assert!(p.ask(set("its-thread", Some("work"))).await.1.is_none());
+        assert_eq!(std::mem::take(&mut *r.host.switched.lock().unwrap()), vec!["its-thread:account:work".to_string()]);
         // Its coordinator is moved like any chat (the window takes the threads along).
         r.hub.opened("leads", "/p");
         r.hub.flow("leads", "team");

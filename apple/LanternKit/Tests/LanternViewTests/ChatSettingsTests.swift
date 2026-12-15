@@ -150,6 +150,18 @@ struct ChatSettingsSheetTests {
         #expect(chatSettingsSheet(chat: me, chats: [me, thread], controls: on, configuration: config(), features: all).accountOff == "This chat has threads on the same account. Update Lantern on your Mac to move them together.")
     }
 
+    @Test func aClaudeThreadUnderACoordinatorOnAnotherProviderMovesByItself() {
+        var lead = chat()
+        lead.provider = "Codex"
+        var thread = chat()
+        thread.slot = "t"
+        thread.lead = lead.slot
+        let on = controls(accounts: [RemoteAccount(id: "p", name: "Personal")])
+        let s = chatSettingsSheet(chat: thread, chats: [lead, thread], controls: on, configuration: config(), features: all.union(["threadaccounts"]))
+        #expect(s.accountOff == nil)
+        #expect(!s.accounts.isEmpty)
+    }
+
     @Test func aTeamKeepsItsWorkflowOnTheMac() {
         let s = chatSettingsSheet(chat: chat(workflow: .team), controls: controls(accounts: [RemoteAccount(id: "p", name: "Personal")]), configuration: config(), features: all)
         #expect(s.workflows.isEmpty)

@@ -50,6 +50,18 @@ export function moveWords({ to, threads, behind, moved, name }: { to: string; th
   return parts.length ? { text: parts.join(" "), failed: failed.length > 0 } : null;
 }
 
+/**
+ * Whether chat `slot` is a thread that goes where its coordinator goes: one whose coordinator runs on Claude Code, or isn't open
+ * (nobody knows, and the Mac thinks the same). Under a coordinator on another provider a thread has no account to follow, and is
+ * moved like any chat (lib::set_account and the phone's gateway agree).
+ */
+export function followsLead(chats: Chats, slot: string): boolean {
+  const lead = chats.agents[slot]?.parent;
+  if (!lead) return false;
+  const s = chats.slots[lead];
+  return !s || providerIdOf(s.provider) === CLAUDE;
+}
+
 /** A chat's threads that run on Claude Code (an account is Claude Code's login). */
 const threadsOn = (chats: Chats, lead: string) =>
   Object.entries(chats.agents).flatMap(([slot, a]) => (a.parent === lead && chats.slots[slot] && providerIdOf(chats.slots[slot].provider) === CLAUDE ? [{ slot, name: a.name }] : []));
@@ -126,14 +138,14 @@ export function useThreadAccounts({ chats, latestChats, leadAccount, name, onMov
     });
   };
 
-  /** `slots`' claudes are on account `on`, and their coordinator `lead` is on another now: they follow it. */
-  const follow = (lead: string, slots: string[], on: string, moved: boolean) => {
+  /** `slots`' claudes are on account `on` (or each on its own), and their coordinator `lead` is on another now: they follow it. */
+  const follow = (lead: string, slots: string[], on: string | ((slot: string) => string), moved: boolean) => {
     const going = slots.filter((slot) => {
       const s = latestChats.current.slots[slot];
       return s && s.status !== "asleep" && providerIdOf(s.provider) === CLAUDE;
     });
     // One that hadn't caught up with the last move is still where it was then.
-    for (const slot of going) put(slot, { on: behindRef.current[slot]?.on ?? on, why: "moving" });
+    for (const slot of going) put(slot, { on: behindRef.current[slot]?.on ?? (typeof on === "string" ? on : on(slot)), why: "moving" });
     void Promise.all(going.map(ask)).then(() => tell(lead, moved));
   };
   const retry = (slot: string) => {
@@ -164,5 +176,10 @@ export function useThreadAccounts({ chats, latestChats, leadAccount, name, onMov
     return () => clearInterval(id);
   }, [waiting]);
 
-  return { behind, behindRef, follow, retry, threadsOn: (lead: string) => threadsOn(chats, lead) };
+  /** `slots` no longer follow a coordinator (it left Claude Code): what was still to move them is dropped, and they stay where they are. */
+  const forget = (slots: string[]) => {
+    for (const slot of slots) if (behindRef.current[slot]) drop(slot);
+  };
+
+  return { behind, behindRef, follow, forget, retry, threadsOn: (lead: string) => threadsOn(chats, lead) };
 }

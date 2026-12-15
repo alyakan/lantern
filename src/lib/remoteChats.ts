@@ -276,7 +276,7 @@ export interface RemoteSetAccount {
 export interface AccountTarget {
   /** The window has this chat. */
   known: boolean;
-  /** A thread: it runs on its coordinator's account, and goes where that chat goes. */
+  /** A thread under a coordinator on Claude Code: it runs on that chat's account, and goes where it goes (see `followsLead`). */
   thread: boolean;
   /** Its threads are still on their way to the account it was moved to last. */
   moving?: boolean;

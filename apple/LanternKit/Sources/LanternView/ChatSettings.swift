@@ -175,7 +175,9 @@ public func chatSettingsSheet(chat: RemoteChat, chats: [RemoteChat] = [], contro
         workflows: flows ? workflowChoices.map { var w = $0; w.off = off; return w } : [],
         presets: presets,
         accounts: accounts,
-        accountOff: kind == .agent ? threadAccountNote : kind == .lead && !features.contains("threadaccounts") ? oldMacThreadsAccountNote : whyNotNow(chat),
+        // A thread goes where its coordinator goes only while that chat is on Claude Code (or isn't listed): under one on another
+        // provider it has no account to follow, and is moved like any chat.
+        accountOff: kind == .agent && (chats.first { $0.slot == chat.lead }.map { $0.provider == nil } ?? true) ? threadAccountNote : kind == .lead && !features.contains("threadaccounts") ? oldMacThreadsAccountNote : whyNotNow(chat),
         providers: providersOf(controls).map { SettingChoice(value: $0.id, label: $0.name, off: off) },
         models: models,
         efforts: efforts,

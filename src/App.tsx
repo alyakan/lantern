@@ -131,7 +131,7 @@ import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, l
 import { SplitPane } from "./components/SplitPane";
 import { TopBar } from "./components/TopBar";
 import { ThreadsBar } from "./components/ThreadsBar";
-import { lineOf, useThreadAccounts } from "./lib/threadAccounts";
+import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
 import { hasThreads, parentOf, threadQuestion, threadsOf } from "./lib/threads";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
@@ -284,7 +284,8 @@ export default function App() {
   // The chats as they are now, for what runs later than the render that started it (a coordinator's first moments).
   const latestChats = useRef(chats);
   latestChats.current = chats;
-  leadOfRef.current = Object.fromEntries(Object.entries(chats.agents).map(([slot, a]) => [slot, a.parent]));
+  // (Only one that follows it: under a coordinator on another provider a thread is on its own account.)
+  leadOfRef.current = Object.fromEntries(Object.entries(chats.agents).flatMap(([slot, a]) => (followsLead(chats, slot) ? [[slot, a.parent]] : [])));
   const accountName = (id: string) => (id ? (accounts.find((a) => a.id === id)?.name ?? "another account") : "the default login");
   // The threads that haven't followed their coordinator to another account yet: busy ones, until they are done.
   const threadAccounts = useThreadAccounts({
@@ -888,7 +889,7 @@ export default function App() {
     const folder = state.folder;
     if (!folder || id === activeProvider || !isAvailable(id)) return;
     if (state.items.length > 0) {
-      if (isBusy(state) || state.status !== "idle" || chats.agents[active]) return;
+      if (isBusy(state) || state.status !== "idle" || chats.agents[active] || threadsMoving(active)) return;
       if (state.backgroundTasks.length > 0) return dispatch({ type: "failed", text: "Stop this chat's background tasks before switching providers." });
       {
         dispatch({ type: "restarting" });
@@ -985,15 +986,53 @@ export default function App() {
   };
   /** Whether a chat's threads are still being moved to the account it was moved to last: until then it isn't moved again. */
   const threadsMoving = (lead: string) => Object.entries(chats.agents).some(([slot, a]) => a.parent === lead && threadAccounts.behind[slot]?.why === "moving");
+  /**
+   * Coordinator `lead` moved from provider `from`, on account `was`, to `to`: its threads on Claude Code go with its account only
+   * while it is on Claude Code (`followsLead`). Leaving it, each stays on the account it is on; coming back (on the default login),
+   * each follows it again.
+   */
+  const threadsChangeLead = (lead: string, from: string, was: string, to: string) => {
+    const threads = threadAccounts.threadsOn(lead).map((t) => t.slot);
+    if (!threads.length || (from === CLAUDE) === (to === CLAUDE)) return;
+    const all = accountBySlotRef.current;
+    if (from === CLAUDE) {
+      const own = Object.fromEntries(threads.map((t) => [t, threadAccounts.behindRef.current[t]?.on ?? was]));
+      threadAccounts.forget(threads);
+      accountBySlotRef.current = { ...all, ...own };
+      setAccountBySlot((m) => ({ ...m, ...own }));
+      return;
+    }
+    const elsewhere = threads.filter((t) => (all[t] ?? "") !== "");
+    if (elsewhere.length) threadAccounts.follow(lead, elsewhere, (t) => all[t] ?? "", false);
+  };
+  // Each coordinator's provider as its threads last knew it. Watched here, not where the change is asked for: a change from the
+  // Mac's chip, a phone or a queued switch all end in the chat's provider, in whichever order its event and reply come.
+  // With the account it was on then (the change to another provider drops it in the same render).
+  const leadProviders = useRef<Record<string, { provider: string; account: string }>>({});
+  useEffect(() => {
+    const seen = leadProviders.current;
+    const now: Record<string, { provider: string; account: string }> = {};
+    for (const a of Object.values(chats.agents)) {
+      const s = chats.slots[a.parent];
+      if (!s || a.parent in now) continue;
+      const provider = providerIdOf(s.provider);
+      const before = seen[a.parent];
+      if (before && before.provider !== provider) threadsChangeLead(a.parent, before.provider, before.account, provider);
+      now[a.parent] = { provider, account: provider === CLAUDE ? (accountBySlotRef.current[a.parent] ?? "") : "" };
+    }
+    leadProviders.current = now;
+  }, [chats, accountBySlot]);
   const chooseAccount = (id: string) => {
     const folder = state.folder;
-    if (!folder || chats.agents[active]) return;
+    if (!folder || followsLead(chats, active)) return;
+    // A thread under a coordinator on another provider is moved as any started chat; the project's next chats don't start there.
+    const thread = !!chats.agents[active];
     // (A chat with threads is moved as a started one is even with nothing said in it: started afresh, it would lose them.)
     const leads = hasThreads(chats, active);
-    if (state.items.length > 0 || leads) {
+    if (state.items.length > 0 || leads || thread) {
       if (isBusy(state) || state.status !== "idle" || threadsMoving(active)) return;
       if (state.backgroundTasks.length > 0) return dispatch({ type: "failed", text: "Stop this chat's background tasks before switching accounts." });
-      moveToAccount(active, id, state.items.length > 0 ? undefined : () => setAccountByFolder({ ...accountByFolder, [folder]: id }));
+      moveToAccount(active, id, state.items.length > 0 || thread ? undefined : () => setAccountByFolder({ ...accountByFolder, [folder]: id }));
       return;
     }
     setAccountByFolder({ ...accountByFolder, [folder]: id });
@@ -1351,7 +1390,7 @@ export default function App() {
   remoteAccountRef.current = (slot, account) => {
     const s = chats.slots[slot];
     remoteContext().then((ctx) => {
-      const target = { known: !!s, thread: !!chats.agents[slot], moving: threadsMoving(slot), onClaude: !s?.provider || providerIdOf(s.provider) === CLAUDE, idle: s?.status === "idle", asleep: s?.status === "asleep", background: s?.backgroundTasks.length ?? 0 };
+      const target = { known: !!s, thread: followsLead(chats, slot), moving: threadsMoving(slot), onClaude: !s?.provider || providerIdOf(s.provider) === CLAUDE, idle: s?.status === "idle", asleep: s?.status === "asleep", background: s?.backgroundTasks.length ?? 0 };
       if (checkRemoteSetAccount(account, target, ctx)) return;
       if ((accountBySlotRef.current[slot] ?? "") === (account ?? "")) return;
       moveToAccount(slot, account ?? "");
@@ -3398,7 +3437,7 @@ export default function App() {
       provider={state.provider}
       // A coordinator can change provider with its threads open (they stay on theirs); a thread stays on the one it was started on.
       providers={providers.multi && state.folder && !chats.agents[active] ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
-      accounts={accounts.length > 0 && activeProvider === CLAUDE && state.folder && !chats.agents[active] ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0, threads: threadAccounts.threadsOn(active).length, moving: threadsMoving(active) } : undefined}
+      accounts={accounts.length > 0 && activeProvider === CLAUDE && state.folder && !followsLead(chats, active) ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0, threads: threadAccounts.threadsOn(active).length, moving: threadsMoving(active) } : undefined}
       onSend={(text, draft, images) => {
         if (!images && addTodoFromBox(text)) return;
         // Starting something new instead: the chats from last time aren't offered any more.

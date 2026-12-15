@@ -34,10 +34,10 @@ let setAccountFails: string | null;
 /** Set: the coordinator's restart takes until this is done. */
 let restart: Promise<void> | null;
 
-async function launch() {
+async function launch(providers = false) {
   window.history.replaceState({}, "", "/?accounts=1");
   const { installMockBackend } = await import("./dev/mockBackend");
-  installMockBackend({});
+  installMockBackend({ providers });
   const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Args, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
   const calls: [string, Args][] = [];
   const answer = internals.invoke;
@@ -82,6 +82,11 @@ const choose = async (from: RegExp, to: string) => {
   fireEvent.click(await screen.findByRole("menuitemradio", { name: to }));
 };
 const savedAccounts = () => JSON.parse(localStorage.getItem("settings.accountBySession") ?? "{}") as Record<string, string>;
+const CLAUDE = { id: "claude", capabilities: { supports_auto_mode: true, supports_advisor: true, reports_cost_usd: true, supports_skills: true, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true } };
+const CODEX = { id: "codex", capabilities: { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: false } };
+/** The chat's provider was changed in place (from a phone, say). */
+const configured = (slot: string, provider: typeof CLAUDE) =>
+  (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("conversation-configured", { slot, provider, mode: "ask", autoApprove: false, model: null, effort: null });
 const done = { kind: "turn_done", is_error: false, result: null, cost_usd: 0, duration_ms: 1, auth_hint: false, denied: 0, context_window: 200_000 };
 
 describe("a coordinator is moved to another Claude account", () => {
@@ -189,6 +194,25 @@ describe("a coordinator is moved to another Claude account", () => {
     await screen.findByText("That account was removed.");
     expect(sent("orchestra_follow_account")).toEqual([]);
     expect(screen.getByRole("button", { name: /^Default login/ })).toBeTruthy();
+  });
+
+  it("leaves its threads where they are when it goes to another provider, where each has an account of its own, and takes them along again when it comes back", async () => {
+    const { sent, slotOf } = await launch(true);
+    await choose(/^Default login/, "Work");
+    await screen.findByText("Moved to Work, with all 3 of its threads.");
+    await configured(slotOf("c0ffee"), CODEX);
+    // On Codex the coordinator has no account; its threads stay on Work, and each can be moved by itself.
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Work(?!flow)/ })).toBeNull());
+    fireEvent.click(within(screen.getByRole("list", { name: "Threads in Coordinator" })).getByRole("button", { name: /^Login form, Claude/ }));
+    await choose(/^Work(?!flow)/, "Default login");
+    await waitFor(() => expect(sent("set_account")).toContainEqual({ slot: slotOf("9b7e01"), account: null }));
+    await screen.findByRole("button", { name: /^Default login/ });
+    expect(sent("orchestra_follow_account")).toHaveLength(2);
+    // Back on Claude Code (the default login), the one still on Work follows it; the one already there has nothing to do.
+    await configured(slotOf("c0ffee"), CLAUDE);
+    await waitFor(() => expect(sent("orchestra_follow_account").slice(2).map((a) => a.slot)).toEqual([slotOf("5d2f44")]));
+    // And a thread goes back to having no account of its own.
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Default login/ })).toBeNull());
   });
 
   it("takes a chat that joins a coordinator to the coordinator's account", async () => {
