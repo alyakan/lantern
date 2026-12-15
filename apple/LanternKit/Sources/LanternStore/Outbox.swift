@@ -192,8 +192,10 @@ public final class FileOutbox: OutboxStore {
     private let url: URL
     private var legacy: KeychainOutbox?
     public private(set) var partlyRead = false
-    /// False once a copy that couldn't be read couldn't be set aside either: it is never written over.
+    /// False while a copy that couldn't be read couldn't be set aside either: it is never written over (each write tries again).
     private var writable = true
+    /// The Keychain's copy couldn't be read (not for the lock): it isn't let go of by a write, only on Unpair.
+    private var legacyUnread = false
 
     private let locked: @MainActor @Sendable () -> Bool
 
@@ -214,8 +216,8 @@ public final class FileOutbox: OutboxStore {
                 return try await legacy?.load() ?? Kept()
             } catch {
                 if await locked() { throw OutboxLocked() }
-                // Not for want of an unlock: left in the Keychain (not let go of), and the app goes on.
-                legacy = nil
+                // Not for want of an unlock: left in the Keychain (forget() still lets go of it), and the app goes on.
+                legacyUnread = true
                 partlyRead = true
                 return Kept()
             }
@@ -241,12 +243,15 @@ public final class FileOutbox: OutboxStore {
         let name = "unreadable-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8))"
         do {
             try FileManager.default.moveItem(at: url, to: url.appendingPathExtension(name))
+            writable = true
         } catch {
             writable = false
         }
     }
 
     public func save(_ kept: Kept) async -> Bool {
+        // The copy that couldn't be read is still in the way: moved now, if it can be.
+        if !writable { setAside() }
         guard writable else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -266,8 +271,8 @@ public final class FileOutbox: OutboxStore {
         } catch {
             return false
         }
-        // In the file now: the Keychain's copy is an older build's.
-        if let legacy {
+        // In the file now: the Keychain's copy is an older build's (one that couldn't be read is left for Unpair).
+        if let legacy, !legacyUnread {
             legacy.forget()
             self.legacy = nil
         }

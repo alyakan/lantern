@@ -153,6 +153,10 @@ struct OutboxThirdReviewTests {
         _ = await connect(sync, 7, [chat("a"), chat("b")], fail: ["send": LinkError.mac("Claude is busy.")])
         await sync.send("a", "didn't go")
         #expect(mine(sync, "a").first?.failed != nil && sync.notSent.isEmpty)
+        // Gone from one list, it may only be going to sleep on the Mac: it is closed once the next list doesn't have it either.
+        sync.onPushed(.chats(.init(chats: [chat("b")])))
+        await settle()
+        #expect(mine(sync, "a").first?.failed != nil && sync.notSent.isEmpty)
         sync.onPushed(.chats(.init(chats: [chat("b")])))
         await settle()
         #expect(!mine(sync, "a").contains { $0.text == "didn't go" })

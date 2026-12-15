@@ -263,8 +263,13 @@ public final class Sync {
     @ObservationIgnored private var listedEpoch: Int?
     /// The chats in the last list, and the run it was of (see `leftTheList`).
     @ObservationIgnored private var listedSlots: (epoch: Int?, slots: Set<String>) = (nil, [])
+    /// Chats the last list didn't have that the one before did.
+    @ObservationIgnored private var missingOnce: Set<String> = []
     @ObservationIgnored private var runSettled = false
+    /// Reading back what was kept, or done with it (read, or let go on Unpair).
     @ObservationIgnored private var restoring = false
+    /// The read going now: a hold, a Reply or Unpair waits for it rather than guessing.
+    @ObservationIgnored private var reading: Task<Void, Never>?
     /// The Mac run this phone last spoke to, kept between launches.
     @ObservationIgnored private var lastEpoch: Int?
     /// Done once what waited when the app last closed has been read back: nothing is saved or sent before it.
@@ -407,6 +412,7 @@ public final class Sync {
     public func reset() {
         era += 1
         listedSlots = (nil, [])
+        missingOnce = []
         queue = []
         outbox = []
         starting = [:]
@@ -682,9 +688,15 @@ public final class Sync {
     private func leftTheList(_ chats: [RemoteChat]) {
         let slots = Set(chats.map(\.slot))
         if listedSlots.epoch == state.epoch {
-            for held in parked where listedSlots.slots.contains(held.slot) && !slots.contains(held.slot) && shownInChat(held) {
+            // Going to sleep, a chat is out of one list and back in the next: only out of two lists running is it closed.
+            let missing = listedSlots.slots.union(missingOnce).subtracting(slots)
+            let closed = missing.intersection(missingOnce)
+            for held in parked where closed.contains(held.slot) && shownInChat(held) {
                 apply(.letGo(slot: held.slot, clientId: held.clientId))
             }
+            missingOnce = missing.subtracting(closed)
+        } else {
+            missingOnce = []
         }
         listedSlots = (state.epoch, slots)
     }
@@ -735,16 +747,23 @@ public final class Sync {
         }
     }
 
-    /// Once what waits is written down (the app may be put to sleep as soon as a notification's reply is handed over): whether it was.
-    @discardableResult
-    /// Reads back what was kept, when it couldn't be before (locked) and isn't being now.
+    /// Starts reading back what was kept, when it couldn't be before (locked) and isn't being now.
     private func retryRestore() {
-        if !restored.isOpen, !restoring { Task { await self.restoreHeld() } }
+        guard !restored.isOpen, !restoring else { return }
+        restoring = true
+        reading = Task {
+            await self.readBack()
+            self.reading = nil
+        }
     }
 
+    /// Once what waits is written down (the app may be put to sleep as soon as a notification's reply is handed over): whether it was.
+    /// What was kept and not read back yet is read first (nothing is written before it); still locked, it wasn't.
+    @discardableResult
     public func outboxKept() async -> Bool {
-        // What was kept before couldn't be read yet, so nothing is written until it can be.
-        if !restored.isOpen, !restoring { return false }
+        retryRestore()
+        await reading?.value
+        guard restored.isOpen else { return false }
         return await lastKeep?.value ?? true
     }
 
@@ -752,8 +771,11 @@ public final class Sync {
     /// go is under Not sent (the chats it was shown in were the app's last run's); and the new chats not made yet are back.
     public func restoreHeld() async {
         // Read back once: read again, a copy older than what is in memory would bring back what went or was let go.
-        guard !restoring, !restored.isOpen else { return }
-        restoring = true
+        retryRestore()
+        await reading?.value
+    }
+
+    private func readBack() async {
         let era = era
         let kept: Kept
         do {
@@ -1013,6 +1035,8 @@ public final class Sync {
     /// phone like any message, shown in its chat, and goes once the Mac is back: false. Throws why the Mac refused it (it is kept
     /// under Not sent), or that the phone couldn't keep it.
     public func sendReply(_ slot: String, _ text: String) async throws -> Bool {
+        // Started for the Reply, what was kept may not be read back yet (it was locked): it is now, before anything is kept.
+        await restoreHeld()
         let clientId = newId()
         let at = now()
         guard enqueue(slot, text, clientId: clientId, at: at) != nil else { throw SyncError(Self.tooMany) }
