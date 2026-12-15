@@ -84,10 +84,8 @@ impl LanternServer {
             return None;
         }
         let mut env = vec![("LANTERN_SOCKET".to_string(), helper.socket.clone())];
-        match &helper.role {
-            Role::Main => env.push(("LANTERN_ROLE".into(), "main".into())),
-            Role::Worker { read_only: true, .. } => env.push(("LANTERN_ROLE".into(), crate::permission::catalogue::READER_ROLE.into())),
-            _ => {}
+        if let Some(role) = crate::args::helper_role(&helper.role) {
+            env.push(("LANTERN_ROLE".into(), role.into()));
         }
         if mode == Mode::Steps {
             env.push(("LANTERN_STEPS".into(), "1".into()));

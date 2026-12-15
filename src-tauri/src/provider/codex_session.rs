@@ -255,8 +255,9 @@ const LANTERN_TOOL_TIMEOUT_SECS: u64 = 86_400;
 fn lantern_mcp_settings(cfg: &SessionConfig) -> Vec<String> {
     let quote = |s: &str| serde_json::to_string(s).unwrap();
     let mut env = vec![format!("LANTERN_SOCKET = {}", quote(&cfg.helper.socket))];
-    if matches!(cfg.helper.role, Role::Worker { read_only: true, .. }) {
-        env.push(format!("LANTERN_ROLE = {}", quote(crate::permission::catalogue::READER_ROLE)));
+    // A coordinator's helper lists the thread tools only when told it is the main agent's.
+    if let Some(role) = crate::args::helper_role(&cfg.helper.role) {
+        env.push(format!("LANTERN_ROLE = {}", quote(role)));
     }
     if cfg.mode == Mode::Steps {
         env.push("LANTERN_STEPS = \"1\"".into());
@@ -921,6 +922,11 @@ mod fake_server_tests {
         cfg.helper.role = Role::Normal;
         let settings = lantern_mcp_settings(&cfg).join("\n");
         assert!(!settings.contains("LANTERN_ROLE") && !settings.contains("LANTERN_STEPS"));
+        // A coordinator's helper is told it is the main agent's, or it lists no thread tools (a real Codex coordinator found
+        // no start_thread before this).
+        cfg.helper.role = Role::Main;
+        let settings = lantern_mcp_settings(&cfg).join("\n");
+        assert!(settings.contains("LANTERN_ROLE = \"main\""), "{settings}");
     }
 
     #[test]

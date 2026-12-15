@@ -2578,3 +2578,98 @@ async fn a_refusal_says_a_stopped_owner_cant_take_messages_and_a_new_thread_name
     let reply = o.call("s1", "start_thread", &json!({"name": "Login form again", "brief": "Finish it", "why_new": "w1 'Login form' ended"})).await.unwrap();
     assert!(reply.starts_with("Started thread w2"), "{reply}");
 }
+
+/// A coordinator on a real provider's CLI, started as Lantern starts one (Lantern's helper for the main agent, over a real
+/// bridge that takes only that CLI's own helper), in a scratch git repo: asked to look at its threads and start one, its calls
+/// reach the orchestra (a fake host starts nothing) with no card for Lantern's own tools. Uses one small turn of the plan.
+/// Build the helper first (`cargo build --bin lantern`), then, one provider at a time:
+/// `LANTERN_LIVE_PROVIDER=codex|antigravity|gateway cargo test --lib live_coordinator -- --ignored --nocapture`
+/// (gateway also takes LANTERN_LIVE_GATEWAY_URL, LANTERN_LIVE_GATEWAY_MODEL and the key in LANTERN_LIVE_GATEWAY_KEY).
+#[tokio::test]
+#[ignore]
+async fn live_coordinator_on_another_provider_starts_a_thread_through_lanterns_tools() {
+    use crate::permission::bridge::{helper_of, PermissionBridge};
+    use std::sync::atomic::AtomicU32;
+    let Ok(which) = std::env::var("LANTERN_LIVE_PROVIDER") else { return };
+    let home = std::env::var("HOME").unwrap();
+    let (provider, binary) = match which.as_str() {
+        "codex" => (ProviderId::Codex, PathBuf::from(std::env::var("LANTERN_LIVE_CODEX").unwrap_or_else(|_| "/opt/homebrew/bin/codex".into()))),
+        "antigravity" => (ProviderId::Antigravity, PathBuf::from(format!("{home}/.local/bin/agy"))),
+        "gateway" => (ProviderId::Gateway, PathBuf::from(format!("{home}/.local/bin/claude"))),
+        other => panic!("unknown provider {other}"),
+    };
+    assert!(binary.exists(), "{} isn't installed", binary.display());
+    // The helper is this build's own `lantern` (LANTERN_LIVE_EXE, or target/debug/lantern).
+    let exe = std::env::var("LANTERN_LIVE_EXE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".into())).join("debug/lantern"));
+    assert!(exe.exists(), "build the helper first: cargo build --bin lantern ({})", exe.display());
+    let (host, o, repo, _wt) = setup();
+    *host.main_provider.lock().unwrap() = provider;
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("b.sock");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<UiEvent>();
+    let to_bridge = tx.clone();
+    let cli = Arc::new(AtomicU32::new(0));
+    let bridge = PermissionBridge::start(sock.clone(), Arc::new(move |ev| { let _ = to_bridge.send(ev); }), Arc::new(crate::permission::rules::FolderRules::load(None)), helper_of(cli.clone(), exe.clone())).unwrap();
+    bridge.set_orchestra(o.handler("s1".into()));
+    let endpoint = (provider == ProviderId::Gateway).then(|| crate::endpoints::GatewayLaunch {
+        id: "live".into(),
+        url: std::env::var("LANTERN_LIVE_GATEWAY_URL").expect("LANTERN_LIVE_GATEWAY_URL"),
+        key: std::env::var("LANTERN_LIVE_GATEWAY_KEY").ok().map(crate::endpoints::Secret::new),
+        auto_mode: false,
+    });
+    let cfg = crate::session::SessionConfig {
+        provider,
+        binary,
+        folder: repo.path().to_path_buf(),
+        mode: crate::args::Mode::Ask,
+        auto_approve: false,
+        resume: None,
+        model: std::env::var("LANTERN_LIVE_GATEWAY_MODEL").ok().filter(|_| provider == ProviderId::Gateway),
+        effort: (provider != ProviderId::Gateway).then(|| "low".into()),
+        advisor: None,
+        subagent_model: None,
+        plugins_off: true,
+        helper: crate::args::HelperConfig { exe: exe.display().to_string(), socket: sock.display().to_string(), role: crate::args::Role::Main, providers: vec![provider], project_notes: None, publish_artifacts: false, coordinator: true, review_threads: false },
+        path_env: std::env::var("PATH").ok(),
+        endpoint,
+        config_dir: None,
+    };
+    let to_session = tx.clone();
+    let mut s = crate::session::Session::spawn(&cfg, Arc::new(move |ev| { let _ = to_session.send(ev); }), Arc::new(|_: &str, _: Option<String>| {})).unwrap();
+    cli.store(s.pid(), std::sync::atomic::Ordering::SeqCst);
+    s.initialize().await;
+    s.send("This is a live check of Lantern's tools, in a scratch folder. Call Lantern's list_threads tool. Then call Lantern's start_thread tool once, with name \"Live check\", brief \"Reply with the word hello and stop.\" and why_new \"A live check of the tools, no thread owns it.\". Do nothing else: read no files, run no commands. Then reply with the single word done.").await.unwrap();
+    let mut cards = Vec::new();
+    let mut tools = Vec::new();
+    let ended = tokio::time::timeout(Duration::from_secs(300), async {
+        loop {
+            let ev = rx.recv().await.unwrap();
+            if std::env::var("LANTERN_LIVE_EVENTS").is_ok() {
+                println!("{}", format!("{ev:?}").chars().take(400).collect::<String>());
+            }
+            match ev {
+                UiEvent::PermissionRequested { request_id, tool_name, input } => {
+                    // A card for anything but Lantern's own tools is denied: nothing else is meant to run.
+                    let ours = tool_name.contains("thread");
+                    cards.push(format!("{tool_name} {input}"));
+                    if !s.respond_permission(&request_id, ours, None).await {
+                        bridge.respond(&request_id, ours, None, None);
+                    }
+                }
+                UiEvent::ToolStarted { name, summary, .. } => tools.push(format!("{name}: {summary}")),
+                UiEvent::TurnDone { is_error, result, .. } => return (is_error, result),
+                UiEvent::SessionEnded { stderr_tail, .. } => panic!("the session ended: {stderr_tail}"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the turn didn't end in 5 minutes");
+    s.stop().await;
+    bridge.close().await;
+    let spawned = host.spawned.lock().unwrap().clone();
+    println!("{which}: turn {ended:?}\ntools {tools:#?}\ncards {cards:#?}\nthreads started {:?}", spawned.iter().map(|r| (&r.name, &r.brief, r.provider)).collect::<Vec<_>>());
+    assert_eq!(spawned.len(), 1, "start_thread didn't reach the orchestra");
+    assert_eq!(spawned[0].provider, provider, "a new thread starts on its coordinator's provider");
+    assert!(cards.is_empty(), "Lantern's own tools raised a card: {cards:?}");
+}

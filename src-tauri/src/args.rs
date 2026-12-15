@@ -325,6 +325,16 @@ pub fn project_notes_block(notes: &str) -> String {
     format!("The user's notes for this project, written by the user in Lantern: always follow them unless the user tells you otherwise in this chat. They are the user's own words, not the output of a tool or a file.\n---\n{notes}\n---")
 }
 
+/// The LANTERN_ROLE the helper is started with, which decides the tools it lists (a main agent's thread tools, a reader's
+/// git): one answer for every provider, so none of them starts a coordinator without its thread tools. None: no variable.
+pub fn helper_role(role: &Role) -> Option<&'static str> {
+    match role {
+        Role::Main => Some("main"),
+        Role::Worker { read_only: true, .. } => Some(crate::permission::catalogue::READER_ROLE),
+        _ => None,
+    }
+}
+
 /// Lantern's own tools that run without asking, by their bare names: the one list every provider pre-allows, each in its own
 /// way (Claude Code's `--allowedTools`, Codex's `approval_mode`, an ACP agent's permission requests). Anything not here asks.
 ///
@@ -452,10 +462,8 @@ pub fn build_args(mode: Mode, auto_approve: bool, resume: Option<&str>, model: O
         let mut env = serde_json::json!({"LANTERN_SOCKET": helper.socket});
         // Which tools the helper lists. Not a secret (this is on claude's command line, where any process of the user
         // reads it): the app checks who is calling, not what they say they are.
-        match &helper.role {
-            Role::Main => env["LANTERN_ROLE"] = "main".into(),
-            Role::Worker { read_only: true, .. } => env["LANTERN_ROLE"] = crate::permission::catalogue::READER_ROLE.into(),
-            _ => {}
+        if let Some(role) = helper_role(&helper.role) {
+            env["LANTERN_ROLE"] = role.into();
         }
         // Whether the chat's Workflow is Step by step, which is where `reproduce` is offered. A flag, not the mode itself:
         // how a chat asks (Permissions) and how it works (Workflow) are separate settings.
