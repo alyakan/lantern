@@ -486,6 +486,21 @@ impl Store {
         });
     }
 
+    /// Request `request` ran on its own (auto-run) and wasn't sent, its chat being paused after its cap of automatic turns: it
+    /// waits for the user's Run again, as a card (a question it answers is open again too).
+    pub fn wait_again(&self, request: &str) {
+        self.edit(|s| {
+            let Some(at) = s.requests.iter().position(|r| r.id == request && r.status == Status::Working) else { return };
+            if let Kind::Answer { question } = s.requests[at].kind.clone() {
+                if let Some(o) = s.outbox.iter_mut().find(|o| o.id == question) {
+                    o.answered = false;
+                }
+            }
+            s.requests[at].status = Status::Waiting;
+        });
+        self.changed();
+    }
+
     // ---- Sign-in (OAuth 2.1 with dynamic client registration and PKCE) ----
 
     pub fn register(&self, name: Option<&str>, redirect_uris: &[String], now: u64) -> Result<Client, String> {
@@ -1409,6 +1424,24 @@ mod tests {
         s.mark_auto(&r2.id, true);
         s.mark_auto(&r2.id, false);
         assert!(s.decide_run(&r2.id, true, None).unwrap().unwrap().text.contains("The user tapped Run"));
+    }
+
+    #[test]
+    fn work_that_ran_on_its_own_into_a_paused_chat_waits_for_the_users_run_again() {
+        let s = store();
+        s.set_enabled(true);
+        s.set_auto_run(true);
+        let r = sent(&s, "https://claude.ai/artifact/abc", Some("/p"));
+        s.mark_auto(&r.id, true);
+        s.decide_run(&r.id, true, None).unwrap().unwrap();
+        assert_eq!(s.request(&r.id).unwrap().status, Status::Working);
+        s.wait_again(&r.id);
+        assert_eq!(s.request(&r.id).unwrap().status, Status::Waiting);
+        assert!(matches!(s.cards(10).as_slice(), [Card::Run { .. }]), "a card for the user again");
+        // Only work that is going is put back: one that finished or was declined stays so.
+        s.decide_run(&r.id, false, None).unwrap();
+        s.wait_again(&r.id);
+        assert_eq!(s.request(&r.id).unwrap().status, Status::Declined);
     }
 
     #[test]

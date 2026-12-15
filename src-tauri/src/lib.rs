@@ -664,7 +664,7 @@ fn web_cards_for_phones(store: &webclaude::store::Store) -> Vec<remote::protocol
 /// user: its chat won't be told it ran on its own, and the phones are pushed it as any new card.
 async fn auto_run_web_request(app: &AppHandle, web: &webclaude::WebClaude, pushed: &std::sync::Mutex<std::collections::HashSet<String>>, id: &str) {
     web.store.mark_auto(id, true);
-    if run_web_request(app, id, true, None).await.is_ok() {
+    if run_web_request_by(app, id, true, None, WebRun::OnItsOwn).await.is_ok() {
         return;
     }
     let Some(r) = web.store.request(id).filter(|r| r.status == webclaude::store::Status::Waiting) else { return };
@@ -794,6 +794,24 @@ async fn webclaude_run(app: AppHandle, id: String, run: bool, folder: Option<Str
 }
 
 async fn run_web_request(app: &AppHandle, id: &str, run: bool, folder: Option<String>) -> Result<(), String> {
+    run_web_request_by(app, id, run, folder, WebRun::Tapped).await
+}
+
+/// Who ran web Claude's work.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum WebRun {
+    /// The user, with Run (on a card, at the Mac or on a phone): their message, which ends a run of automatic turns.
+    Tapped,
+    /// Lantern, with auto-run on: an automatic turn, which counts toward the cap and doesn't go into a paused chat.
+    OnItsOwn,
+}
+
+/// How web Claude's work run `by` goes into an open chat: as the user's message, or as an automatic turn (see `send_auto`).
+fn web_turn(by: WebRun) -> Option<AutoTurn> {
+    (by == WebRun::OnItsOwn).then_some(AutoTurn::WebAutoRun)
+}
+
+async fn run_web_request_by(app: &AppHandle, id: &str, run: bool, folder: Option<String>, by: WebRun) -> Result<(), String> {
     let state = app.state::<AppState>();
     let web = state.web.clone();
     if let Some(f) = &folder {
@@ -814,9 +832,20 @@ async fn run_web_request(app: &AppHandle, id: &str, run: bool, folder: Option<St
         },
         _ => None,
     };
+    let into = |slot: String| {
+        let text = action.text.clone();
+        let state = &state;
+        async move {
+            match web_turn(by) {
+                Some(turn) => send_auto(app, state, &slot, &text, turn).await,
+                None => send_user_message(app, state, &slot, &text, SENT_BY_WEB_CLAUDE, &[], Sender::Person).await,
+            }
+            .map(|_| slot)
+        }
+    };
     let result = match (&action.target, holding) {
-        (_, Some(slot)) => send_user_message(app, &state, &slot, &action.text, SENT_BY_WEB_CLAUDE, &[], Sender::Person).await.map(|_| slot),
-        (webclaude::store::Target::Chat(slot), None) if open(slot) => send_user_message(app, &state, slot, &action.text, SENT_BY_WEB_CLAUDE, &[], Sender::Person).await.map(|_| slot.clone()),
+        (_, Some(slot)) => into(slot).await,
+        (webclaude::store::Target::Chat(slot), None) if open(slot) => into(slot.clone()).await,
         // The canvas's chat was closed since (or wouldn't wake): a new chat in its project takes it.
         (target, None) => {
             let folder = match target {
@@ -845,6 +874,11 @@ async fn run_web_request(app: &AppHandle, id: &str, run: bool, folder: Option<St
                 web.store.holds(&slot, &id);
             }
             Ok(())
+        }
+        // Run on its own into a chat paused after its cap of automatic turns: not sent, it waits for the user's Run.
+        Err(e) if e == auto_turns::PAUSED => {
+            web.store.wait_again(&action.request);
+            Err(e)
         }
         Err(e) => {
             web.store.failed(&action.request, &e);
@@ -3431,7 +3465,7 @@ async fn send_message(app: AppHandle, state: State<'_, AppState>, slot: String, 
     let images = images.unwrap_or_default();
     remote::protocol::check_images(&images)?;
     if automatic(auto, notes, by_user) {
-        return send_auto(&app, &state, &slot, &text, notes == Some(true)).await;
+        return send_auto(&app, &state, &slot, &text, AutoTurn::Lantern { notes: notes == Some(true) }).await;
     }
     let sender = if auto == Some(true) { Sender::PersonsClick } else { Sender::Person };
     send_user_message(&app, &state, &slot, &text, remote::SENT_BY_DESKTOP, &images, sender).await
@@ -3449,6 +3483,21 @@ enum Sender {
     PersonsClick,
     /// Lantern's own (its threads' notes, a carry-on note, CI's failures): an automatic turn, counted by `send_auto`.
     Lantern,
+    /// Web Claude's work run with no tap (auto-run): an automatic turn, counted by `send_auto`; the user's hooks apply, as to
+    /// work they ran.
+    WebAutoRun,
+}
+
+impl Sender {
+    /// Whether the user's hooks run for its message.
+    fn hooks(self) -> bool {
+        matches!(self, Sender::Person | Sender::WebAutoRun)
+    }
+
+    /// Whether its message is a person's, which ends a run of automatic turns (and a pause).
+    fn ends_run(self) -> bool {
+        matches!(self, Sender::Person | Sender::PersonsClick)
+    }
 }
 
 /// Whether the window's message is an automatic turn, which counts toward the cap (see auto_turns.rs): its threads' notes,
@@ -3457,13 +3506,22 @@ fn automatic(auto: Option<bool>, notes: Option<bool>, by_user: Option<bool>) -> 
     notes == Some(true) || (auto == Some(true) && by_user != Some(true))
 }
 
-/// Sends chat `slot` a message of Lantern's own (its threads' notes when `notes`), as one automatic turn, unless it has had its
+/// What an automatic turn is (see `send_auto`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AutoTurn {
+    /// Lantern's own text (`notes`: its threads' notes, which wait already): when paused, it waits with the conversation.
+    Lantern { notes: bool },
+    /// Web Claude's work, run with no tap (auto-run): when paused it isn't sent, and stays a Run card for the user.
+    WebAutoRun,
+}
+
+/// Sends chat `slot` a message no person sent (`turn`: Lantern's own, or web Claude's work run on its own), as one automatic turn, unless it has had its
 /// cap of them in a row: then it says so to the window and every phone, and the message waits with the conversation until the
 /// user says Continue or writes to it.
-async fn send_auto(app: &AppHandle, state: &AppState, slot: &str, text: &str, notes: bool) -> Result<usize, String> {
+async fn send_auto(app: &AppHandle, state: &AppState, slot: &str, text: &str, turn: AutoTurn) -> Result<usize, String> {
     let take = state.conversations.auto(slot, |a| {
         let take = a.take();
-        if take == auto_turns::Take::Paused && !notes {
+        if take == auto_turns::Take::Paused && turn == (AutoTurn::Lantern { notes: false }) {
             a.wait_first(text);
         }
         take
@@ -3472,7 +3530,11 @@ async fn send_auto(app: &AppHandle, state: &AppState, slot: &str, text: &str, no
         publish(app, slot, ui_event::UiEvent::AutoPaused { paused: true });
         return Err(auto_turns::PAUSED.into());
     }
-    match send_user_message(app, state, slot, text, remote::SENT_BY_DESKTOP, &[], Sender::Lantern).await {
+    let (sent_by, sender) = match turn {
+        AutoTurn::Lantern { .. } => (remote::SENT_BY_DESKTOP, Sender::Lantern),
+        AutoTurn::WebAutoRun => (SENT_BY_WEB_CLAUDE, Sender::WebAutoRun),
+    };
+    match send_user_message(app, state, slot, text, sent_by, &[], sender).await {
         Ok(turn) => {
             state.conversations.auto(slot, |a| a.sent(text));
             if take == auto_turns::Take::Last {
@@ -3502,9 +3564,9 @@ fn continue_auto_turns(app: AppHandle, state: State<'_, AppState>, slot: String)
 /// Sends what the user typed (in the window, or on a paired phone: `sent_by`, with the `images` it attached) to chat `slot`.
 /// Every client is told of it first, so it comes before Claude's answer; the window, which shows its own messages already,
 /// isn't. The pictures go to Claude and nowhere else: clients are told only how many there were. `hooks`: the user's hooks
-/// apply to it (not to what Lantern sends in their place) only when a `Sender::Person` sent it.
+/// apply to it (not to what Lantern sends in their place) only when its `sender` has them (see `Sender::hooks`).
 async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: &str, sent_by: &str, images: &[remote::protocol::RemoteImage], sender: Sender) -> Result<usize, String> {
-    let hooks = sender == Sender::Person;
+    let hooks = sender.hooks();
     if images.is_empty() && matches!(text.trim(), "/clear" | "/compact") {
         conversation_action_inner(app, slot, text.trim().trim_start_matches('/'), Some(sent_by)).await?;
         return Ok(0);
@@ -3513,7 +3575,7 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     // A person's own message (typed at the Mac or on a phone, or web Claude's work the user ran) ends a run of automatic turns.
     // The window hears that it isn't paused only once this message has gone (below): until then it sends none of the notes
     // that wait, which go after this message, in a turn of their own.
-    let was_paused = sender != Sender::Lantern && state.conversations.auto(slot, |a| a.by_user());
+    let was_paused = sender.ends_run() && state.conversations.auto(slot, |a| a.by_user());
     let _control = s.control.lock().await;
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
@@ -6168,6 +6230,21 @@ mod tests {
         assert!(!automatic(Some(true), None, Some(true)));
         // The notes are Lantern's whatever else is said.
         assert!(automatic(Some(true), Some(true), Some(true)));
+    }
+
+    /// Web Claude's work the user ran with Run is theirs; run on its own (auto-run), it is an automatic turn: it counts toward
+    /// the cap, never clears a pause, and doesn't go into a paused chat.
+    #[test]
+    fn web_claudes_work_run_on_its_own_is_an_automatic_turn_and_a_tapped_run_the_users() {
+        assert_eq!(web_turn(WebRun::Tapped), None, "sent as the user's message");
+        assert_eq!(web_turn(WebRun::OnItsOwn), Some(AutoTurn::WebAutoRun));
+        assert!(!Sender::WebAutoRun.ends_run(), "it doesn't reset the count or end a pause");
+        assert!(Sender::WebAutoRun.hooks(), "the user's hooks apply, as to work they ran");
+        assert!(Sender::Person.ends_run() && Sender::Person.hooks());
+        assert!(Sender::PersonsClick.ends_run() && !Sender::PersonsClick.hooks());
+        assert!(!Sender::Lantern.ends_run() && !Sender::Lantern.hooks());
+        // Paused: Lantern's own words wait with the conversation; web Claude's work doesn't (it stays a Run card).
+        assert_ne!(AutoTurn::WebAutoRun, AutoTurn::Lantern { notes: false });
     }
 
     fn thread_config() -> SessionConfig {
