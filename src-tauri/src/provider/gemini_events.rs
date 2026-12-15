@@ -17,6 +17,11 @@ use std::path::{Path, PathBuf};
 /// What Gemini writes into the message stream when the approval mode changes: not part of the conversation.
 const MODE_NOTE: &str = "[MODE_UPDATE] ";
 
+/// Around what Lantern tells an agent in a conversation's first message, before the user's words (see
+/// gemini_session::told_first).
+pub const TOLD_FIRST: &str = "<lantern_context>\n";
+pub const TOLD_FIRST_END: &str = "\n</lantern_context>\n\n";
+
 
 /// An approval Gemini asks the user for, as a card, and the two answers it offers for it (only ever the ones for this one
 /// action: an "allow for this session" option is never chosen).
@@ -141,7 +146,9 @@ impl GeminiMapper {
     }
 
     fn flush_user(&mut self) -> Vec<UiEvent> {
-        let text = std::mem::take(&mut self.user);
+        let said = std::mem::take(&mut self.user);
+        // What Lantern told the agent before the user's first words isn't something the user said.
+        let text = said.strip_prefix(TOLD_FIRST).and_then(|rest| rest.split_once(TOLD_FIRST_END)).map_or(said.as_str(), |(_, user)| user).to_string();
         if text.trim().is_empty() {
             return vec![];
         }
@@ -612,6 +619,15 @@ mod tests {
             .collect();
         assert_eq!(said, vec![("user".into(), "Fix the bug".into()), ("gemini".into(), "Done".into()), ("user".into(), "Thanks".into()), ("gemini".into(), "Welcome".into())]);
         assert!(m.end_replay().is_empty());
+    }
+
+    #[test]
+    fn a_replayed_first_message_is_only_what_the_user_said() {
+        let mut m = GeminiMapper::new(Path::new("/work/proj"));
+        for text in [format!("{TOLD_FIRST}Use pnpm.{TOLD_FIRST_END}"), "Fix the bug".into()] {
+            m.replay(&json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}}));
+        }
+        assert!(matches!(&m.end_replay()[..], [UiEvent::UserText { text, .. }] if text == "Fix the bug"));
     }
 
     fn update(m: &mut GeminiMapper, u: Value) -> Mapped {

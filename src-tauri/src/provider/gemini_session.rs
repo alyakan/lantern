@@ -12,7 +12,7 @@ use super::acp_question;
 use super::antigravity_quota;
 use super::claude_session::{next_line, push_tail, signal_group, write_line, STDERR_TAIL_BYTES};
 use super::gemini::{version_of, AcpAgent};
-use super::gemini_events::{config_model_options, model_options, sign_in_text, signed_out, GeminiMapper};
+use super::gemini_events::{config_model_options, model_options, sign_in_text, signed_out, GeminiMapper, TOLD_FIRST, TOLD_FIRST_END};
 use crate::args::{Mode, Role};
 use crate::session::{EditHook, SessionConfig};
 use crate::ui_event::{Sink, UiEvent};
@@ -121,6 +121,10 @@ struct State {
     signed_out: bool,
     turn_started: Option<Instant>,
     pending: HashMap<String, Pending>,
+    /// The agent adds what it is given to its own system prompt (Antigravity says so in `initialize`).
+    appends_system: bool,
+    /// What the conversation has yet to be told before its first message, for an agent that has no other place for it.
+    untold: Option<String>,
     /// What `initialize` said Gemini's version is, for the session's start event.
     version: Option<String>,
     /// When the last update arrived while no turn ran: the history Gemini replays to a loaded conversation.
@@ -145,6 +149,8 @@ struct Ctx {
     on_edit: EditHook,
     cwd: String,
     agent: AcpAgent,
+    /// The project's notes and the conversation the chat goes on from (see args::background).
+    background: Option<Arc<str>>,
     /// The chat is on Auto (Lantern's Auto, or Step by step with its auto-approve): the agent's own auto mode, where it has one.
     auto: bool,
     /// A read-only agent: a mode that asks for everything, and nothing it asks for is allowed.
@@ -211,7 +217,11 @@ impl Ctx {
     /// Opens the conversation: the one `resume` names, else a new one, and puts it in the approval mode this chat runs in and
     /// on the model it chose. Returns the session's id, or None when Gemini has no sign-in to open one with.
     async fn open_session(&self, resume: Option<&str>, sink: &Sink) -> Result<Option<String>, String> {
-        let base = json!({"cwd": self.cwd, "mcpServers": []});
+        let mut base = json!({"cwd": self.cwd, "mcpServers": []});
+        let appends = self.state.lock().unwrap().appends_system;
+        if let Some(text) = self.background.as_deref().filter(|_| appends) {
+            base["_meta"] = json!({"antigravity": {"systemPrompt": {"append": text}}});
+        }
         let mut opened = None;
         if let Some(id) = resume {
             let mut p = base.clone();
@@ -230,7 +240,12 @@ impl Ctx {
         let (id, reply) = match opened {
             Some(o) => o,
             None => match self.request("session/new", base, OPEN_WAIT).await {
-                Ok(r) => (r["sessionId"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| format!("{} opened a conversation without an id.", self.agent.name()))?.to_string(), r),
+                Ok(r) => {
+                    let id = r["sessionId"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| format!("{} opened a conversation without an id.", self.agent.name()))?.to_string();
+                    // A conversation that is loaded was told in its first message, and has it still.
+                    self.state.lock().unwrap().untold = self.background.as_deref().filter(|_| !appends).map(told_first);
+                    (id, r)
+                }
                 Err((code, why)) if signed_out(code, &why) => return Ok(self.not_signed_in()),
                 Err((_, why)) => return Err(format!("Couldn't start a {} conversation: {why}", self.agent.name())),
             },
@@ -346,7 +361,13 @@ impl Ctx {
                 (self.sink)(UiEvent::ToolFinished { parent: None, tool_use_id: id, is_error: true, output: why });
             }
         }
+        let untold = self.state.lock().unwrap().untold.clone();
+        let prompt: Vec<Value> = untold.map(|text| json!({"type": "text", "text": text})).into_iter().chain(prompt).collect();
         let reply = self.request("session/prompt", json!({"sessionId": session, "prompt": prompt}), TURN_WAIT).await;
+        // A turn that failed may not have reached it: the next message tells it again.
+        if reply.is_ok() {
+            self.state.lock().unwrap().untold = None;
+        }
         // Over, however it ended: no card can be answered, and what was said while it ran is already shown.
         let (stale, queued, started) = {
             let mut s = self.state.lock().unwrap();
@@ -385,6 +406,12 @@ impl Ctx {
             }
         }
     }
+}
+
+/// `background` as the first message of a conversation carries it, marked so a replayed history can leave it out (see
+/// GeminiMapper::replay).
+fn told_first(background: &str) -> String {
+    format!("{TOLD_FIRST}{}{TOLD_FIRST_END}", background.replace(TOLD_FIRST_END, "</lantern_context (quoted)>"))
 }
 
 /// Lantern's effort as Antigravity's thinking level: the same names, but its highest is `xhigh` (Claude's `max` is that).
@@ -471,6 +498,7 @@ impl GeminiSession {
             on_edit,
             cwd,
             agent,
+            background: crate::args::background(cfg.helper.project_notes.as_deref()).map(Arc::from),
             auto: cfg.mode == Mode::Auto || (cfg.mode == Mode::Steps && cfg.auto_approve),
             read_only: matches!(cfg.helper.role, Role::Worker { read_only: true, .. }),
             stopping: stopping.clone(),
@@ -771,7 +799,11 @@ async fn startup(ctx: &Ctx, sink: &Sink, resume: Option<String>) -> Result<(), S
             return Err(format!("This {name} ({}.{}.{}) is older than the {a}.{b}.{c} Lantern needs. Update it ({}), then restart the chat.", v.0, v.1, v.2, ctx.agent.update_hint()));
         }
     }
-    ctx.state.lock().unwrap().version = version;
+    {
+        let mut s = ctx.state.lock().unwrap();
+        s.version = version;
+        s.appends_system = init["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]["append"] == true;
+    }
     if ctx.open_session(resume.as_deref(), sink).await?.is_some() {
         // Where its limits stand as the chat opens, before any turn.
         ctx.read_quota();
@@ -1019,7 +1051,7 @@ while IFS= read -r line; do
   printf '%s\n' "$line" >> "$LOG"
   id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
   case "$line" in
-    *'"method":"initialize"'*) reply "$id" '{"protocolVersion":1,"authMethods":[],"agentInfo":{"name":"@AGENT@","version":"@VERSION@"},"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true}}}' ;;
+    *'"method":"initialize"'*) reply "$id" '{"protocolVersion":1,"authMethods":[],"agentInfo":{"name":"@AGENT@","version":"@VERSION@"},"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true}@META@}}' ;;
     *'"method":"session/new"'*) @NEW@ ;;
     *'"method":"session/load"'*) @LOAD@ ;;
     *'"method":"session/set_mode"'*) @SET_MODE@ ;;
@@ -1034,7 +1066,7 @@ done
 "#;
             let start = if self.hangs { format!("sleep 300 &\necho $! > {}/child.pid", dir.display()) } else { String::new() };
             let end = if self.hangs { "sleep 300" } else { "" };
-            let body = body.replace("@DIR@", &dir.display().to_string()).replace("@VERSION@", self.version).replace("@AGENT@", if self.provider == ProviderId::Antigravity { "Antigravity ACP Server" } else { "gemini-cli" }).replace("@NEW@", self.new).replace("@LOAD@", self.load).replace("@SET_MODE@", self.set_mode).replace("@ON_PROMPT@", &self.on_prompt).replace("@START@", &start).replace("@END@", end);
+            let body = body.replace("@DIR@", &dir.display().to_string()).replace("@VERSION@", self.version).replace("@AGENT@", if self.provider == ProviderId::Antigravity { "Antigravity ACP Server" } else { "gemini-cli" }).replace("@META@", if self.provider == ProviderId::Antigravity { r#","_meta":{"antigravity":{"tier":true,"systemPrompt":{"append":true}}}"# } else { "" }).replace("@NEW@", self.new).replace("@LOAD@", self.load).replace("@SET_MODE@", self.set_mode).replace("@ON_PROMPT@", &self.on_prompt).replace("@START@", &start).replace("@END@", end);
             let p = dir.join("fake-gemini");
             std::fs::write(&p, body).unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1483,6 +1515,88 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
         }
         assert!(!said.contains("Apple") && !said.contains("Coffee"), "agy heard something that wasn't picked: {said}");
         s.stop().await;
+    }
+
+    fn handed_over() -> Option<String> {
+        let handoff = crate::conversations::handoff_note("Conversation continued from another provider.", "User: fix the retries\n\nAssistant: the delay is capped");
+        crate::conversations::notes_with(Some("Use pnpm."), Some(&handoff))
+    }
+
+    /// A chat that changed to Gemini used to start with none of its conversation: Gemini has nowhere else to be told it.
+    #[tokio::test]
+    async fn a_gemini_chats_first_message_carries_the_projects_notes_and_the_conversation_so_far_and_no_later_one_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sink, mut rx) = channel_sink();
+        let mut cfg = config(Fake::new(END_TURN).script(dir.path()), dir.path(), None, Role::Normal);
+        cfg.helper.project_notes = handed_over();
+        let mut s = Session::spawn(&cfg, sink, no_edits()).unwrap();
+        s.initialize().await;
+        for text in ["and the tests?", "thanks"] {
+            s.send(text).await.unwrap();
+            next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await;
+        }
+        let prompts = requests(dir.path(), "session/prompt");
+        let first = prompts[0]["params"]["prompt"].as_array().unwrap();
+        assert_eq!(first.len(), 2, "{first:?}");
+        let told = first[0]["text"].as_str().unwrap();
+        assert!(told.contains("Use pnpm.") && told.contains("User: fix the retries") && told.contains("the delay is capped"), "{told}");
+        assert_eq!(first[1]["text"], "and the tests?");
+        assert_eq!(prompts[1]["params"]["prompt"], json!([{"type": "text", "text": "thanks"}]));
+        s.stop().await;
+    }
+
+    /// A first message that never got through didn't tell it anything: the next one does.
+    #[tokio::test]
+    async fn what_gemini_is_told_first_goes_again_when_that_turn_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sink, mut rx) = channel_sink();
+        let mut cfg = config(Fake::new(r#"fail "$id" -32603 "boom""#).script(dir.path()), dir.path(), None, Role::Normal);
+        cfg.helper.project_notes = handed_over();
+        let mut s = Session::spawn(&cfg, sink, no_edits()).unwrap();
+        s.initialize().await;
+        for text in ["one", "two"] {
+            s.send(text).await.unwrap();
+            next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await;
+        }
+        for p in requests(dir.path(), "session/prompt") {
+            assert!(p["params"]["prompt"][0]["text"].as_str().unwrap().contains("User: fix the retries"));
+        }
+        s.stop().await;
+    }
+
+    /// A conversation Gemini loads has its first message in it already; telling it again would cost the whole handoff each time.
+    #[tokio::test]
+    async fn a_resumed_gemini_chat_is_not_told_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sink, mut rx) = channel_sink();
+        let mut cfg = config(Fake::new(END_TURN).script(dir.path()), dir.path(), Some("sess-1"), Role::Normal);
+        cfg.helper.project_notes = handed_over();
+        let mut s = Session::spawn(&cfg, sink, no_edits()).unwrap();
+        s.initialize().await;
+        s.send("go on").await.unwrap();
+        next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await;
+        assert_eq!(requests(dir.path(), "session/prompt")[0]["params"]["prompt"], json!([{"type": "text", "text": "go on"}]));
+        s.stop().await;
+    }
+
+    /// Antigravity takes it as an addition to its own system prompt, for a new conversation and for one it loads.
+    #[tokio::test]
+    async fn an_antigravity_chat_is_started_with_the_projects_notes_and_the_conversation_so_far() {
+        for resume in [None, Some("sess-1")] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut s, mut rx) = open_agy(&Fake::agy(END_TURN), dir.path(), |c| {
+                c.helper.project_notes = handed_over();
+                c.resume = resume.map(String::from);
+            })
+            .await;
+            let opened = requests(dir.path(), if resume.is_some() { "session/load" } else { "session/new" }).remove(0);
+            let told = opened["params"]["_meta"]["antigravity"]["systemPrompt"]["append"].as_str().unwrap_or("");
+            assert!(told.contains("Use pnpm.") && told.contains("User: fix the retries"), "{told}");
+            s.send("and the tests?").await.unwrap();
+            next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await;
+            assert_eq!(requests(dir.path(), "session/prompt")[0]["params"]["prompt"], json!([{"type": "text", "text": "and the tests?"}]));
+            s.stop().await;
+        }
     }
 
     #[tokio::test]

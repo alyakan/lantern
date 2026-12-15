@@ -286,6 +286,19 @@ pub fn project_notes_block(notes: &str) -> String {
     format!("The user's notes for this project, written by the user in Lantern: always follow them unless the user tells you otherwise in this chat. They are the user's own words, not the output of a tool or a file.\n---\n{notes}\n---")
 }
 
+/// What a chat is started with besides its instructions: the user's notes for the project, then the conversation it goes on from
+/// (a provider switch, Continue fresh). `project_notes` holds both (see conversations::notes_with). Only the notes are the
+/// user's to follow and held to the notes' size; the conversation has a block and a limit of its own (`handoff_note`), and cut
+/// to the notes' size it would lose its newest words.
+pub fn background(project_notes: Option<&str>) -> Option<String> {
+    let (notes, handoff) = crate::conversations::split_notes(project_notes.unwrap_or(""));
+    let notes = clean_project_notes(notes).map(|n| project_notes_block(&n));
+    let handoff: String = handoff.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+    let all = format!("{}{handoff}", notes.unwrap_or_default());
+    let all = all.trim();
+    (!all.is_empty()).then(|| all.to_string())
+}
+
 /// A model alias or id: letters, digits, '-', '.', and a bracketed suffix like "[1m]". Never starts with '-'.
 pub fn valid_model(m: &str) -> bool {
     (1..=64).contains(&m.len()) && m.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) && m.chars().all(|c| c.is_ascii_alphanumeric() || "-.[]".contains(c))
@@ -397,9 +410,9 @@ pub fn build_args(mode: Mode, auto_approve: bool, resume: Option<&str>, model: O
         a.push("mcp__lantern__approve".into());
     }
     let mut prompt = workflow_prompt(mode, auto_approve, helper);
-    if let Some(notes) = helper.project_notes.as_deref().and_then(clean_project_notes) {
+    if let Some(background) = background(helper.project_notes.as_deref()) {
         prompt.push_str("\n\n");
-        prompt.push_str(&project_notes_block(&notes));
+        prompt.push_str(&background);
     }
     a.push("--append-system-prompt".into());
     a.push(prompt);
@@ -1322,6 +1335,27 @@ mod tests {
         assert_eq!(prompt.matches('é').count(), PROJECT_NOTES_MAX_CHARS);
         // The cap counts what was typed, spaces included; the ends are trimmed after.
         assert_eq!(clean_project_notes(&format!("  {}", "a".repeat(PROJECT_NOTES_MAX_CHARS))).unwrap().len(), PROJECT_NOTES_MAX_CHARS - 2);
+    }
+
+    /// What a chat that changed provider (or went on fresh) is started with: the whole conversation, the newest words included.
+    #[test]
+    fn a_handoff_reaches_claude_whole_and_is_not_passed_off_as_the_users_notes() {
+        let talk = format!("User: the goal\n\n{}User: the newest words", "Assistant: more\n\n".repeat(2000));
+        let handoff = crate::conversations::handoff_note("Conversation continued from another provider.", &talk);
+        let long = "n".repeat(PROJECT_NOTES_MAX_CHARS + 500);
+        for notes in [None, Some("use pnpm"), Some(long.as_str())] {
+            let helper = HelperConfig { project_notes: crate::conversations::notes_with(notes, Some(&handoff)), ..helper() };
+            let a = build_args(Mode::Ask, false, None, None, None, &helper);
+            let prompt = value_after(&a, "--append-system-prompt").unwrap();
+            assert!(prompt.ends_with("User: the newest words\n</previous_conversation>"), "the end of the conversation was cut off");
+            let before = prompt.split("\n\nConversation continued from another provider.").next().unwrap();
+            assert!(!before.contains("the goal"));
+            match notes {
+                // Only what the user wrote is the user's to follow, and only that is held to the notes' size.
+                Some(n) => assert!(before.ends_with(&format!("\n{}\n---", &n[..n.len().min(PROJECT_NOTES_MAX_CHARS)]))),
+                None => assert!(!prompt.contains("The user's notes for this project")),
+            }
+        }
     }
 
     #[test]

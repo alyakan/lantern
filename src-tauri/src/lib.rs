@@ -1486,8 +1486,8 @@ impl orchestra::Host for AppHost {
             if req.model.is_some() {
                 cfg.model = req.model;
             }
-            // The worker's folder is a worktree, but it belongs to its Lead's project: it gets the notes the Lead started with.
-            let notes = cfg.helper.project_notes.clone();
+            // The thread's folder is a worktree, but it belongs to its coordinator's project: it gets the notes that one started with.
+            let notes = notes_for_thread(&cfg);
             cfg.helper = helper_config(&s, cfg.provider, Role::Worker { name: req.name, read_only: req.read_only }, notes)?;
             cfg.path_env = login_path(&state).await;
             launch(&self.app, &req.slot, &s, cfg, true).await?;
@@ -2052,6 +2052,12 @@ async fn storage_delete(state: State<'_, AppState>, ids: Vec<String>) -> Result<
     tauri::async_runtime::spawn_blocking(move || storage.delete(&ids, path_env.as_deref())).await.map_err(|e| e.to_string())?
 }
 
+/// What a thread of the chat running as `cfg` starts with: the project's notes, and not the conversation the chat itself went on
+/// from, which is the coordinator's own (its brief says what the thread needs).
+fn notes_for_thread(cfg: &SessionConfig) -> Option<String> {
+    conversations::notes_with(cfg.helper.project_notes.as_deref(), None)
+}
+
 /// `project_notes`: what the chat was started with (a restart passes its own on, a new chat the user's notes as they are now).
 fn helper_config(slot: &Slot, provider: ProviderId, role: Role, project_notes: Option<String>) -> Result<HelperConfig, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -2382,9 +2388,9 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         }
     };
     let ceiling = settings.worker.as_ref().map(|w| main_ceiling(state, &w.parent));
-    // A worker's folder is a worktree of its Lead's project, so it gets the notes its Lead started with.
+    // A thread's folder is a worktree of its coordinator's project, so it gets the notes that one started with.
     let notes = match &settings.worker {
-        Some(w) => state.slots.get(&w.parent).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(|c| c.helper.project_notes.clone())),
+        Some(w) => state.slots.get(&w.parent).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(notes_for_thread)),
         None => settings.project_notes.as_deref().and_then(args::clean_project_notes),
     };
     let mut cfg = SessionConfig {
@@ -5754,6 +5760,16 @@ mod tests {
     }
 
     /// A thread on Auto, on the default login.
+    /// A coordinator that changed provider or went on fresh carries its whole conversation with its notes: a thread it starts
+    /// gets the notes, not a copy of that.
+    #[test]
+    fn a_thread_gets_its_coordinators_notes_and_not_its_conversation() {
+        let handoff = conversations::handoff_note("Conversation continued from another provider.", "User: plan the release");
+        let with = |notes| SessionConfig { helper: HelperConfig { project_notes: conversations::notes_with(notes, Some(&handoff)), ..thread_config().helper }, ..thread_config() };
+        assert_eq!(notes_for_thread(&with(Some("Use pnpm."))).as_deref(), Some("Use pnpm."));
+        assert_eq!(notes_for_thread(&with(None)), None);
+    }
+
     fn thread_config() -> SessionConfig {
         SessionConfig {
             provider: ProviderId::Claude,

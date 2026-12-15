@@ -292,7 +292,9 @@ impl CodexSession {
         let stderr = child.stderr.take().ok_or("codex has no stderr pipe")?;
 
         let state = Arc::new(Mutex::new(State { model: cfg.model.clone(), effort: cfg.effort.clone(), thread_id: None, ..State::default() }));
-        let ctx = Ctx { ephemeral: cfg.helper.socket.is_empty(), stdin, state: state.clone(), cwd: cfg.folder.display().to_string(), mode: cfg.mode, auto_approve: cfg.auto_approve, read_only: matches!(cfg.helper.role, Role::Worker { read_only: true, .. }), instructions: Arc::new(format!("{}{}", codex_prompt::instructions(cfg.mode, cfg.auto_approve, &cfg.helper.role), cfg.helper.project_notes.as_ref().map(|n|format!("\n\n{n}")).unwrap_or_default())) };
+        // The app's own questions (see inference.rs) put their whole instructions here: they are sent as they are.
+        let background = if cfg.helper.socket.is_empty() { cfg.helper.project_notes.clone() } else { crate::args::background(cfg.helper.project_notes.as_deref()) };
+        let ctx = Ctx { ephemeral: cfg.helper.socket.is_empty(), stdin, state: state.clone(), cwd: cfg.folder.display().to_string(), mode: cfg.mode, auto_approve: cfg.auto_approve, read_only: matches!(cfg.helper.role, Role::Worker { read_only: true, .. }), instructions: Arc::new(format!("{}{}", codex_prompt::instructions(cfg.mode, cfg.auto_approve, &cfg.helper.role), background.map(|n| format!("\n\n{n}")).unwrap_or_default())) };
         let stopping = Arc::new(AtomicBool::new(false));
         let tail = Arc::new(Mutex::new(String::new()));
         let (exit_tx, exited) = watch::channel(false);
