@@ -138,7 +138,13 @@ fn setup() -> (Arc<FakeHost>, Arc<Orchestra>, tempfile::TempDir, tempfile::TempD
     (host, orchestra, repo, worktrees)
 }
 
-async fn call(o: &Arc<Orchestra>, tool: &str, args: Value) -> Result<String, String> {
+/// A call from main agent s1. A start_thread here passes the guard on new threads (see `start_thread`) as a lead that looked
+/// at its threads and said why the work is new would: the tests of that guard call `o.call` themselves.
+async fn call(o: &Arc<Orchestra>, tool: &str, mut args: Value) -> Result<String, String> {
+    if tool == "start_thread" && args.get("why_new").is_none() {
+        o.call("s1", "list_threads", &json!({})).await.unwrap();
+        args["why_new"] = json!("A new area none of the threads owns.");
+    }
     o.call("s1", tool, &args).await
 }
 
@@ -2190,4 +2196,71 @@ async fn a_chats_threads_in_another_repository_are_not_carried_along() {
 
 async fn spawn_for(o: &Arc<Orchestra>, main: &str) {
     o.call(main, "start_thread", &json!({"name": "other", "brief": "b"})).await.unwrap();
+}
+
+/// The guard on new threads: a lead with no threads starts its first one as before; once it has threads (or the user's chats
+/// moved under it), a new one needs list_threads in this turn and `why_new`, and a refusal shows the threads with their areas
+/// and says to message the one that owns the work. A turn's end makes the lead look again.
+#[tokio::test]
+async fn a_lead_with_threads_looks_at_them_and_says_why_before_starting_another() {
+    let (host, o, _repo, _wt) = setup();
+    let start = |args: Value| {
+        let o = o.clone();
+        async move { o.call("s1", "start_thread", &args).await }
+    };
+    // The first thread starts at once: no list_threads, no why_new.
+    let first = start(json!({"name": "Org switcher", "brief": "Build the org switcher (LUM-3496).\nDetails follow."})).await.unwrap();
+    assert!(first.starts_with("Started thread w1"), "{first}");
+
+    // Another without looking: refused, with the threads and their areas, and what to do.
+    let err = start(json!({"name": "Extract SessionSwapper", "brief": "Refactor inside the switcher", "why_new": "It is a refactor"})).await.unwrap_err();
+    assert!(err.starts_with("start_thread refused: you haven't looked at your threads"), "{err}");
+    assert!(err.contains("w1 \"Org switcher\"") && err.contains("area: Build the org switcher (LUM-3496).") && !err.contains("Details follow"), "{err}");
+    assert!(err.contains("message_thread") && err.contains("`why_new`") && err.contains("not one task inside it") && err.contains("the user asked"), "{err}");
+
+    // That refusal showed the threads, so the same turn needs only why_new; without it, refused again.
+    let err = start(json!({"name": "Extract SessionSwapper", "brief": "Refactor"})).await.unwrap_err();
+    assert!(err.starts_with("start_thread refused: you have threads already, so `why_new`"), "{err}");
+    assert!(start(json!({"name": "x", "brief": "y", "why_new": "   "})).await.unwrap_err().contains("`why_new` must say"));
+    assert_eq!(host.spawned.lock().unwrap().len(), 1, "a refused call started nothing");
+
+    // A new turn: what it saw is old, so even with why_new it looks again.
+    o.observe("s1", &done("Handed it to w1."));
+    let err = start(json!({"name": "Billing", "brief": "y", "why_new": "Billing is a new ticket"})).await.unwrap_err();
+    assert!(err.contains("haven't looked at your threads"), "{err}");
+
+    // list_threads, then why_new: it starts.
+    o.observe("s1", &done("Looked."));
+    call(&o, "list_threads", json!({})).await.unwrap();
+    let reply = start(json!({"name": "Billing", "brief": "Add billing (LUM-4000)", "why_new": "Billing is a new ticket, LUM-4000"})).await.unwrap();
+    assert!(reply.starts_with("Started thread w2"), "{reply}");
+    assert_eq!(host.spawned.lock().unwrap().len(), 2);
+
+    // A required argument still comes first, and the old `role` is still refused as before.
+    assert!(start(json!({"name": "x"})).await.unwrap_err().contains("`brief`"));
+    assert!(start(json!({"name": "x", "brief": "y", "role": "builder"})).await.unwrap_err().contains("has no `role`"));
+}
+
+/// A chat the user moved under the lead counts as a thread: the lead's first start_thread is guarded, and the refusal names
+/// the chat as the user's own, owning its feature.
+#[tokio::test]
+async fn a_moved_chat_counts_as_a_thread_for_the_guard() {
+    let (_host, o, repo, _wt) = setup();
+    o.adopt_chat("s1", "s7", "LUM-3496 Org switcher progress", repo.path()).await.unwrap();
+    let err = o.call("s1", "start_thread", &json!({"name": "Extract SessionSwapper", "brief": "Refactor in the org switcher"})).await.unwrap_err();
+    assert!(err.contains("s7 \"LUM-3496 Org switcher progress\"") && err.contains("the user's own chat, moved under you"), "{err}");
+    assert!(err.contains("message_thread"), "{err}");
+}
+
+/// The user's own New thread and Start on a suggestion are theirs to make: no guard.
+#[tokio::test]
+async fn the_users_own_new_threads_skip_the_guard() {
+    let (host, o, _repo, _wt) = setup();
+    call(&o, "start_thread", json!({"name": "first", "brief": "y"})).await.unwrap();
+    o.observe("s1", &done("next turn"));
+    o.spawn_for_user("s1", "Walk me through the flash cards", Some("Cards walkthrough"), "worktree", None).await.unwrap();
+    o.call("s1", "suggest_thread", &json!({"name": "Docs", "why": "They are stale", "brief": "Update the docs"})).await.unwrap();
+    let id = o.suggested("s1")[0].id.clone();
+    o.start_suggested("s1", &id).await.unwrap();
+    assert_eq!(host.spawned.lock().unwrap().len(), 3);
 }

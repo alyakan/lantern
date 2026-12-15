@@ -66,6 +66,9 @@ const TOOLS_GONE: &str = "start_thread has no `tools`: a thread starts with ever
 /// start_thread's answer to `role`, which is gone: a thread is named after the area it owns, not given a role.
 const ROLE_GONE: &str = "start_thread has no `role`: a thread is a chat that owns one area of the work, named after it, so call it again without one. A review or a test is not a thread: run it yourself with a short-lived subagent.";
 
+/// What a lead is told when start_thread is refused because it has threads: what an area is, and how to start one anyway.
+const NEW_THREAD_HOW: &str = "An area is a feature, a ticket or an investigation, not one task inside it. A refactor, a fix, a cleanup, a follow-up, a re-test or a new step inside a thread's feature goes to that thread with message_thread (it wakes an idle or asleep thread), and so does work in a chat the user moved under you, which owns its feature like any thread. A review or a test is never a thread: run it yourself with a short-lived subagent. Start a thread only for a new area none of these owns, or when the user asked for one in their own words: call start_thread again with `why_new`, one sentence on why none of these threads owns the work (or that the user asked for a new thread).";
+
 /// What a call finds when its worker was closed after the call began (a chat can close at any moment).
 const GONE: &str = "That agent is no longer part of the Team.";
 
@@ -245,6 +248,8 @@ struct Worker {
     /// agent sees it and can read its saved conversation; a message has the window wake it (see `Host::wake_chat`). Cleared
     /// when its chat opens (`adopt`).
     dormant: bool,
+    /// What it works on, in a line: the start of its brief (empty when that isn't known, as for a chat from an earlier run).
+    area: String,
 }
 
 /// A worker's test run for its merge card: the one going now, and the last that finished.
@@ -355,6 +360,9 @@ struct Inner {
     /// Each main agent's suggested threads, oldest first, until the user starts or dismisses them.
     suggested: HashMap<String, Vec<Suggested>>,
     next_suggested: u64,
+    /// Main agents that have seen their threads (list_threads, or a refused start_thread that showed them) in the turn they
+    /// are in: one that has threads starts another only after that (see `start_thread`). A turn's end clears it.
+    listed: std::collections::HashSet<String>,
 }
 
 pub struct Orchestra {
@@ -439,6 +447,7 @@ impl Orchestra {
                 pending: None,
                 adopted: false,
                 dormant: false,
+                area: String::new(),
             },
         );
         Ok(())
@@ -623,6 +632,7 @@ impl Orchestra {
             }
             inner.mains.remove(slot);
             inner.suggested.remove(slot);
+            inner.listed.remove(slot);
             // A setup still running in a worktree nobody will start in stops.
             for (id, w) in &inner.workers {
                 if let (true, Some(p)) = (id == slot || w.parent == slot, &w.pending) {
@@ -655,8 +665,11 @@ impl Orchestra {
             return Err("This chat is not a Team's lead.".into());
         }
         match tool {
-            "start_thread" => self.spawn(main, args).await,
-            "list_threads" => Ok(self.list(main)),
+            "start_thread" => self.start_thread(main, args).await,
+            "list_threads" => {
+                self.inner.lock().unwrap().listed.insert(main.to_string());
+                Ok(self.list(main))
+            }
             "read_thread" => self.read(main, args).await,
             "message_thread" => self.message(main, args).await,
             "stop_thread" => self.stop(main, args).await,
@@ -697,6 +710,47 @@ impl Orchestra {
         }
     }
 
+    /// The main agent's start_thread. Its first thread starts at once. Once it has threads (its own, or the user's chats moved
+    /// under it), work usually belongs to one of them, so a new one needs two things: it has seen them in this turn
+    /// (list_threads, or this refusal, which shows them), and `why_new` says why none of them owns the work. The refusal
+    /// says what to do instead. The user's own New thread, and Start on a suggestion, don't come through here.
+    async fn start_thread(self: &Arc<Self>, main: &str, args: &Value) -> Result<String, String> {
+        Self::gone_args(args)?;
+        Self::text_arg(args, "name")?;
+        Self::text_arg(args, "brief")?;
+        let why = args["why_new"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let refused = {
+            let mut inner = self.inner.lock().unwrap();
+            let has_threads = inner.workers.values().any(|w| w.parent == main);
+            let seen = inner.listed.contains(main);
+            let refused = match (has_threads, seen, why) {
+                (false, _, _) | (true, true, Some(_)) => None,
+                (true, false, _) => Some("you haven't looked at your threads since the user's last message (list_threads), and new work usually belongs to one of them"),
+                (true, true, None) => Some("you have threads already, so `why_new` must say why none of them owns this work"),
+            };
+            // The refusal shows the threads, so the lead has seen them now.
+            if refused.is_some() {
+                inner.listed.insert(main.to_string());
+            }
+            refused
+        };
+        if let Some(reason) = refused {
+            return Err(format!("start_thread refused: {reason}. Your threads:\n{}\n\n{NEW_THREAD_HOW}", self.list(main)));
+        }
+        self.spawn(main, args).await
+    }
+
+    /// The arguments start_thread no longer takes, each refused with what to do instead.
+    fn gone_args(args: &Value) -> Result<(), String> {
+        if !args["tools"].is_null() {
+            return Err(TOOLS_GONE.into());
+        }
+        if !args["role"].is_null() {
+            return Err(ROLE_GONE.into());
+        }
+        Ok(())
+    }
+
     /// start_thread (and New thread, the user's): a thread named after the area it owns, with its brief.
     async fn spawn(self: &Arc<Self>, main: &str, args: &Value) -> Result<String, String> {
         self.spawn_inner(main, args).await.map(|(_, reply)| reply)
@@ -704,12 +758,7 @@ impl Orchestra {
 
     /// `spawn`, returning the worker's id with the reply.
     async fn spawn_inner(self: &Arc<Self>, main: &str, args: &Value) -> Result<(String, String), String> {
-        if !args["tools"].is_null() {
-            return Err(TOOLS_GONE.into());
-        }
-        if !args["role"].is_null() {
-            return Err(ROLE_GONE.into());
-        }
+        Self::gone_args(args)?;
         let name = untrusted(Self::text_arg(args, "name")?, 60);
         let brief = Self::text_arg(args, "brief")?.to_string();
         if brief.len() > 50_000 {
@@ -759,6 +808,7 @@ impl Orchestra {
                     pending: None,
                     adopted: false,
                     dormant: false,
+                    area: untrusted(brief.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), 160),
                 },
             );
             id
@@ -1047,6 +1097,12 @@ impl Orchestra {
                 Merge::Merged => line.push_str(" · merged"),
                 Merge::Declined => line.push_str(" · merge declined"),
                 Merge::None => {}
+            }
+            if w.adopted {
+                line.push_str(" · the user's own chat, moved under you: it owns its feature like any thread");
+            }
+            if !w.area.is_empty() {
+                line.push_str(&format!("\n   area: {}", w.area));
             }
             if !w.latest.is_empty() {
                 line.push_str(&format!("\n   latest: {}{}", w.latest, if w.latest_clipped { clipped_hint(id) } else { String::new() }));
@@ -1741,6 +1797,10 @@ impl Orchestra {
         if let UiEvent::PlanUsage { used, resets_at, .. } = ev {
             inner.plan = Some((*used, *resets_at));
             return;
+        }
+        // A main agent's turn is over (or its claude started again): what it saw of its threads is old by its next message.
+        if matches!(ev, UiEvent::TurnDone { .. } | UiEvent::SessionStarted { .. }) && inner.mains.contains_key(slot) {
+            inner.listed.remove(slot);
         }
         let Some(w) = inner.workers.get_mut(slot) else { return };
         let (id, name, main) = (slot.to_string(), w.name.clone(), w.parent.clone());
