@@ -55,6 +55,12 @@ private func keepEnd(_ text: String) -> String {
     text.count > shellKeepChars ? String(text.suffix(shellKeepChars)) : text
 }
 
+/// A message this phone sent that the Mac has no copy of: going, waiting for the Mac, or not sent. It stays when the chat is
+/// loaded again or cleared, since it is what was typed.
+private func unsent(_ item: Item) -> Bool {
+    if case let .user(u) = item { u.sending || u.held || u.failed != nil } else { false }
+}
+
 /// One event, applied to a chat's view.
 public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     var v = view
@@ -172,7 +178,8 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     case let .asleep(e):
         if e.asleep { v.background = [] }
     case .conversationReset:
-        v.items = []
+        // What this phone sent that the Mac hasn't got (going, waiting for it, or refused) was never in the conversation.
+        v.items = items.filter(unsent)
         v.todos = []
         v.context = nil
         v.hidden = 0
@@ -312,8 +319,21 @@ public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
         var view = state.views[slot] ?? ChatView()
         var item = UserItem(id: "local-\(cid)", text: text, at: at, sentBy: nil)
         item.held = true
-        view.items = upsert(view.items, .user(item))
+        view.items = upsert(view.items, .user(item)) { old in
+            guard case var .user(u) = old else { return old }
+            u.sending = false
+            u.failed = nil
+            u.stale = false
+            u.held = true
+            return .user(u)
+        }
         s.views[slot] = view
+    case let .moved(from, to, cid):
+        guard from != to, case let .user(u)? = state.views[from]?.items.first(where: { $0.kind == .user && $0.id == "local-\(cid)" }) else { return state }
+        s.views[from]?.items.removeAll { $0.kind == .user && $0.id == u.id }
+        var view = state.views[to] ?? ChatView()
+        view.items = upsert(view.items, .user(u))
+        s.views[to] = view
     case let .loadStarted(slot):
         guard state.views[slot]?.loadError != nil else { return state }
         s.views[slot]?.loadError = nil
@@ -390,12 +410,14 @@ private func pushed(_ state: SyncState, _ msg: ServerMessage) -> SyncState {
         if m.page == 0 {
             base = ChatView()
             base.commands = view.commands
-            base.items = view.items.filter { if case let .user(u) = $0 { u.sending || u.failed != nil } else { false } }
+            base.items = view.items.filter(unsent)
             var photos = view.resetting ? view.photos ?? [:] : [:]
             for case let .user(u) in view.items where !u.thumbs.isEmpty { photos[u.id] = u.thumbs }
             base.photos = photos.isEmpty ? nil : photos
         }
         var next = applyAll(base, m.events)
+        // What the Mac hasn't got from this phone was written after what it has: it stays at the end, under the history.
+        next.items = next.items.filter { !unsent($0) } + next.items.filter(unsent)
         if let photos = next.photos {
             next.items = next.items.map { item in
                 guard case var .user(u) = item, u.thumbs.isEmpty, let kept = photos[u.id] else { return item }

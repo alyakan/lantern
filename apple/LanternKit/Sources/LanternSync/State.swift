@@ -148,7 +148,11 @@ public enum SyncAction: Sendable {
     case work(RemoteWork)
     case webCards([RemoteWebCard])
     case sending(slot: String, clientId: String, text: String, at: Int, thumbs: [String] = [], opening: Bool = false)
+    /// A message that waits for the Mac (written while it couldn't be reached, or lost with the link): it goes once the Mac is
+    /// back. One already shown keeps its place and its photos.
     case held(slot: String, clientId: String, text: String, at: Int)
+    /// A message that waited for a chat Lantern named afresh when it restarted: it moves to the chat's new name.
+    case moved(from: String, to: String, clientId: String)
     case sendFailed(slot: String, clientId: String, error: String, stale: Bool = false)
     case loadStarted(slot: String)
     case loadFailed(slot: String, why: String)

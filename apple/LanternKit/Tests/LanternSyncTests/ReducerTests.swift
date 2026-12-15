@@ -318,6 +318,39 @@ struct SentMessageTests {
         s = reduce(s, reset("a", 3, []))
         #expect(items(s).count == 1)
     }
+
+    /// The chat's history comes as the link is back, before what waited has gone: it waits on, in its place.
+    @Test func thatWaitsForTheMacStaysWhenTheChatsHistoryComes() {
+        var s = reduce(SyncState(), .held(slot: "a", clientId: "m-5", text: "on the train", at: 1))
+        s = reduce(s, reset("a", 3, [user("earlier", at: 0, by: "desktop")]))
+        #expect(items(s).count == 2)
+        guard case let .user(u) = items(s).last else { Issue.record("no message"); return }
+        #expect(u.id == "local-m-5" && u.held && u.text == "on the train")
+    }
+
+    /// Cleared on the Mac (/clear): what the Mac has goes, and what it never got from this phone stays.
+    @Test func thatTheMacHasntGotStaysWhenTheConversationIsCleared() {
+        var s = run([event("a", 1, user("x", at: 1))])
+        s = reduce(s, .held(slot: "a", clientId: "m-6", text: "waiting", at: 2))
+        s = reduce(s, .sending(slot: "a", clientId: "m-7", text: "going", at: 3))
+        s = reduce(s, .sending(slot: "a", clientId: "m-8", text: "refused", at: 4))
+        s = reduce(s, .sendFailed(slot: "a", clientId: "m-8", error: "No."))
+        s = reduce(s, event("a", 2, .conversationReset))
+        #expect(items(s).map(\.id) == ["local-m-6", "local-m-7", "local-m-8"])
+    }
+
+    /// Lantern restarted and named the chat afresh: what waited for it goes with it to its new name.
+    @Test func thatWaitedMovesToTheChatsNewName() {
+        var s = reduce(SyncState(), .held(slot: "s3", clientId: "m-9", text: "for the release chat", at: 1))
+        s = reduce(s, event("s3", 1, user("another chat's", at: 0)))
+        s = reduce(s, .moved(from: "s3", to: "s1", clientId: "m-9"))
+        #expect(items(s, "s3").map(\.id) == ["u-0-another chat's"])
+        guard case let .user(u) = items(s, "s1").first else { Issue.record("not moved"); return }
+        #expect(u.id == "local-m-9" && u.held && u.text == "for the release chat")
+        // Moved again (it was there already): one copy.
+        s = reduce(s, .moved(from: "s3", to: "s1", clientId: "m-9"))
+        #expect(items(s, "s1").count == 1)
+    }
 }
 
 @Suite("The first message of a chat started from this phone")
