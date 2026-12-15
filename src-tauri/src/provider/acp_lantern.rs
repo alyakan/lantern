@@ -126,6 +126,38 @@ pub fn shown(name: &str, text: &str) -> String {
     if name == "lantern" { text.to_string() } else { text.replace(&format!("mcp_{name}_"), "lantern ").replace(name, "lantern") }
 }
 
+/// `event` with server `name` said as Lantern's in every text it carries (the agent's words, a tool's input and output, its
+/// stderr): what leaves the session for the window, every phone and the saved conversation never has a private name.
+pub fn shown_event(name: &str, event: crate::ui_event::UiEvent) -> crate::ui_event::UiEvent {
+    if name == "lantern" {
+        return event;
+    }
+    fn walk(name: &str, v: &mut Value) -> bool {
+        match v {
+            Value::String(s) if s.contains(name) => {
+                *s = shown(name, s);
+                true
+            }
+            Value::Array(items) => items.iter_mut().fold(false, |changed, i| walk(name, i) | changed),
+            Value::Object(fields) => fields.values_mut().fold(false, |changed, f| walk(name, f) | changed),
+            _ => false,
+        }
+    }
+    let Ok(mut v) = serde_json::to_value(&event) else { return event };
+    if !walk(name, &mut v) {
+        return event;
+    }
+    serde_json::from_value(v).unwrap_or(event)
+}
+
+/// `sink`, saying server `name` as Lantern's in everything sent through it (see `shown_event`).
+pub fn shown_sink(name: String, sink: crate::ui_event::Sink) -> crate::ui_event::Sink {
+    if name == "lantern" {
+        return sink;
+    }
+    std::sync::Arc::new(move |event| sink(shown_event(&name, event)))
+}
+
 /// What an agent is told about Lantern and its part in the chat, before the project's notes: a coordinator the thread rules
 /// (without what only Claude Code has), a thread its brief.
 pub fn instructions(agent: AcpAgent, helper: &HelperConfig) -> String {
@@ -230,6 +262,32 @@ mod tests {
         assert_eq!((e["name"].as_str(), e["command"].as_str(), e["args"].clone()), (Some("lantern"), Some("/Applications/Lantern.app/lantern"), json!(["--permission-helper"])));
         assert_eq!(e["env"], json!([{"name": "LANTERN_SOCKET", "value": "/tmp/l.sock"}, {"name": "LANTERN_ROLE", "value": "main"}, {"name": "LANTERN_STEPS", "value": "1"}]));
         assert!(LanternServer::of(AcpAgent::Gemini, Path::new("/p"), &HelperConfig { socket: String::new(), ..helper(Role::Normal) }, Mode::Ask).is_none());
+    }
+
+    #[test]
+    fn every_event_that_leaves_the_session_says_lantern_and_never_the_private_name() {
+        use crate::ui_event::UiEvent;
+        let name = server_name(AcpAgent::Antigravity, Path::new("/p"));
+        let events = [
+            UiEvent::AssistantText { parent: None, block_id: "b1".into(), text: format!("I'll call mcp_{name}_start_thread now.") },
+            UiEvent::TextDelta { parent: None, block_id: "b1".into(), text: format!("server {name}") },
+            UiEvent::ToolStarted { parent: None, tool_use_id: "t1".into(), name: format!("mcp_{name}_list_threads"), summary: "Run".into() },
+            UiEvent::ToolFinished { parent: None, tool_use_id: "t1".into(), is_error: true, output: format!("MCP server {name} timed out") },
+            UiEvent::PermissionRequested { request_id: "r1".into(), tool_name: "antigravity__other".into(), input: json!({"rawInput": {"tool": format!("mcp_{name}_enter_worktree")}, "list": [name.clone()]}) },
+            UiEvent::SessionEnded { code: Some(1), stderr_tail: format!("error: {name} failed") },
+        ];
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink = shown_sink(name.clone(), std::sync::Arc::new(move |e| tx.send(e).unwrap()));
+        for e in events {
+            sink(e);
+        }
+        let seen: Vec<String> = rx.try_iter().map(|e| serde_json::to_string(&e).unwrap()).collect();
+        assert_eq!(seen.len(), 6);
+        assert!(seen.iter().all(|e| !e.contains(&name)), "{seen:#?}");
+        assert!(seen[0].contains("lantern start_thread") && seen[5].contains("lantern failed"), "{seen:#?}");
+        // Gemini's server is plainly `lantern`: nothing to hide, and events pass as they are.
+        let plain = UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "mcp_lantern_x".into() };
+        assert_eq!(serde_json::to_string(&shown_event("lantern", plain.clone())).unwrap(), serde_json::to_string(&plain).unwrap());
     }
 
     #[test]

@@ -496,6 +496,12 @@ impl GeminiSession {
         let stopping = Arc::new(AtomicBool::new(false));
         let cwd = cfg.folder.display().to_string();
         let lantern = LanternServer::of(agent, &cfg.folder, &cfg.helper, cfg.mode);
+        // Everything the session sends on (the agent's words, tools, cards, stderr) says Lantern's server as `lantern`: its
+        // private name on Antigravity never reaches the window, a phone or the saved conversation.
+        let sink = match &lantern {
+            Some(l) => acp_lantern::shown_sink(l.name.clone(), sink),
+            None => sink,
+        };
         let instructions = lantern.as_ref().map(|_| acp_lantern::instructions(agent, &cfg.helper));
         let background = crate::args::background(cfg.helper.project_notes.as_deref());
         let told = [instructions.clone(), background].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
@@ -698,7 +704,9 @@ impl GeminiSession {
         let rest = self.ctx.replay_mapper.lock().unwrap().end_replay();
         let mut s = self.ctx.state.lock().unwrap();
         s.replayed.extend(rest);
-        Ok(s.replayed.clone())
+        // As the live events are (see `spawn`): the saved conversation never has the server's private name.
+        let name = self.ctx.lantern.as_ref().map(|l| l.name.clone());
+        Ok(s.replayed.iter().cloned().map(|e| match &name { Some(n) => acp_lantern::shown_event(n, e), None => e }).collect())
     }
 
     /// The model from the next turn on; None goes back to the agent's own.
@@ -1330,7 +1338,9 @@ printf '%s\n' "$answer" >> "$LOG""#
     async fn an_antigravity_coordinator_runs_lanterns_own_tools_without_a_card_and_a_lookalikes_with_one() {
         let dir = tempfile::tempdir().unwrap();
         let private = acp_lantern::server_name(AcpAgent::Antigravity, dir.path());
-        let on_prompt = format!("{}\n{}\nreply \"$id\" '{{\"stopReason\":\"end_turn\",\"usage\":{{\"totalTokens\":42}}}}'", agy_asks_for(1, &format!("mcp_{private}_start_thread")), agy_asks_for(2, "mcp_lantern_start_thread"));
+        // It also names the server in its own words, as a real agent may ("I'll call mcp_lantern_…_start_thread").
+        let says = format!(r#"say '{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Calling mcp_{private}_start_thread on {private}"}}}}'"#);
+        let on_prompt = format!("{says}\n{}\n{}\nreply \"$id\" '{{\"stopReason\":\"end_turn\",\"usage\":{{\"totalTokens\":42}}}}'", agy_asks_for(1, &format!("mcp_{private}_start_thread")), agy_asks_for(2, "mcp_lantern_start_thread"));
         let (mut s, mut rx) = open_agy(&Fake::agy(&on_prompt), dir.path(), |c| c.helper.role = Role::Main).await;
         let opened = requests(dir.path(), "session/new").remove(0);
         assert_eq!(opened["params"]["mcpServers"][0]["name"].as_str(), Some(private.as_str()));
@@ -1350,12 +1360,19 @@ printf '%s\n' "$answer" >> "$LOG""#
         let all = wait_sent(dir.path(), |all| answered(all, "2").is_some()).await;
         assert_eq!(answered(&all, "2"), Some(json!({"outcome": {"outcome": "selected", "optionId": "deny"}})));
         loop {
-            match next_matching(&mut rx, |_| true).await {
+            let ev = next_matching(&mut rx, |_| true).await;
+            // Its tool call (title, input, output) reached the chat with the server said as `lantern`.
+            let text = serde_json::to_string(&ev).unwrap();
+            assert!(!text.contains(&private), "the private name left the session: {text}");
+            match ev {
                 UiEvent::PermissionRequested { .. } => panic!("Lantern's own tool got a card"),
                 UiEvent::TurnDone { .. } => break,
                 _ => {}
             }
         }
+        // Nor is it in the conversation the session reads back to be saved.
+        let transcript = serde_json::to_string(&s.transcript().await.unwrap()).unwrap();
+        assert!(!transcript.contains(&private), "{transcript}");
         s.stop().await;
     }
 
