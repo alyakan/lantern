@@ -286,14 +286,6 @@ fn window_remote(app: &AppHandle) -> remote::Remote {
         if let Ok(dir) = app.path().app_data_dir() {
             // The key Antigravity's private name for Lantern's server is made from (see provider/acp_lantern.rs).
             provider::acp_lantern::load_key(&dir);
-            // Where a chat's system prompt goes without TMPDIR, and what a Lantern that was killed left of them, swept now.
-            provider::claude_session::use_private_prompt_dir(dir.join("prompts"));
-            std::thread::spawn(|| {
-                let gone = provider::claude_session::sweep_prompt_files(&provider::claude_session::prompt_dirs());
-                if gone > 0 {
-                    eprintln!("lantern: removed {gone} system prompt file(s) a Lantern that stopped left behind");
-                }
-            });
             remote::push_log::set_path(dir.join("push.log"));
             remote::push_log::SLEEP.set_path(dir.join("sleep.log"));
             // The approvals answered, for Insights (a time and where, nothing of what was asked).
@@ -5678,6 +5670,17 @@ pub fn run() {
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 following.tick();
+            });
+            // Where a chat's system prompt goes without TMPDIR (set before any chat can start), and what a Lantern that was
+            // killed left of them, swept now.
+            if let Ok(dir) = app.path().app_data_dir() {
+                provider::claude_session::use_private_prompt_dir(dir.join("prompts"));
+            }
+            std::thread::spawn(|| {
+                let gone = provider::claude_session::sweep_prompt_files(&provider::claude_session::prompt_dirs());
+                if gone > 0 {
+                    eprintln!("lantern: removed {gone} system prompt file(s) a Lantern that stopped left behind");
+                }
             });
             app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: Arc::new(OnceLock::new()), titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
             // Web Claude: its cards and Settings follow what changes, it follows the turns it started, and if it was left on it

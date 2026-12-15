@@ -51,10 +51,17 @@ pub fn use_private_prompt_dir(dir: std::path::PathBuf) {
     let _ = PRIVATE_PROMPT_DIR.set(dir);
 }
 
-/// The folder for prompt files: the user's own temporary folder (TMPDIR, which macOS gives each user), else `private`. Never
-/// the shared /tmp, where `std::env::temp_dir` goes without TMPDIR.
-fn prompt_dir_of(tmpdir: Option<std::ffi::OsString>, private: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
-    tmpdir.filter(|t| !t.is_empty()).map(std::path::PathBuf::from).or_else(|| private.map(std::path::Path::to_path_buf))
+/// Where in the user's home Lantern's app data is (`$HOME/` then this): the private folder's place when none was set yet.
+const APP_DATA_PROMPTS: &str = "Library/Application Support/io.github.alyakan.lantern/prompts";
+
+/// The folder for prompt files: the user's own temporary folder (TMPDIR, which macOS gives each user), else `private`, else the
+/// prompts folder in Lantern's app data under `home`. Never the shared /tmp, where `std::env::temp_dir` goes without TMPDIR.
+fn prompt_dir_of(tmpdir: Option<std::ffi::OsString>, private: Option<&std::path::Path>, home: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    tmpdir
+        .filter(|t| !t.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| private.map(std::path::Path::to_path_buf))
+        .or_else(|| home.filter(|h| !h.as_os_str().is_empty()).map(|h| h.join(APP_DATA_PROMPTS)))
 }
 
 /// The folders a prompt file may be in now.
@@ -103,7 +110,12 @@ impl PromptFile {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let dir = prompt_dir_of(std::env::var_os("TMPDIR"), PRIVATE_PROMPT_DIR.get().map(|d| d.as_path())).ok_or("There is no private folder for the chat's system prompt (TMPDIR isn't set).")?;
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let dir = prompt_dir_of(std::env::var_os("TMPDIR"), PRIVATE_PROMPT_DIR.get().map(|d| d.as_path()), home.as_deref()).ok_or("There is no private folder for the chat's system prompt (neither TMPDIR nor HOME is set).")?;
+        if !dir.is_dir() {
+            // The private folder, not made yet: made now, for this user alone.
+            use_private_prompt_dir(dir.clone());
+        }
         let path = dir.join(format!("{PROMPT_FILE_PREFIX}{}-{nanos}-{n}.md", std::process::id()));
         // Made new, never an existing file (or a link someone left there), and readable by this user alone.
         std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(|e| format!("Couldn't make a file for the chat's system prompt: {e}"))?;
@@ -860,10 +872,13 @@ mod tests {
     fn prompt_files_stay_private_and_a_killed_lanterns_are_swept_at_launch() {
         use std::os::unix::fs::symlink;
         let private = PathBuf::from("/app-data/prompts");
-        assert_eq!(prompt_dir_of(Some("/var/folders/xy/T/".into()), Some(&private)), Some(PathBuf::from("/var/folders/xy/T/")));
-        assert_eq!(prompt_dir_of(None, Some(&private)), Some(private.clone()), "no TMPDIR: app data, not /tmp");
-        assert_eq!(prompt_dir_of(Some("".into()), Some(&private)), Some(private.clone()));
-        assert_eq!(prompt_dir_of(None, None), None, "nowhere private: no file, and no chat on the shared /tmp");
+        let home = PathBuf::from("/Users/u");
+        assert_eq!(prompt_dir_of(Some("/var/folders/xy/T/".into()), Some(&private), Some(&home)), Some(PathBuf::from("/var/folders/xy/T/")));
+        assert_eq!(prompt_dir_of(None, Some(&private), Some(&home)), Some(private.clone()), "no TMPDIR: app data, not /tmp");
+        assert_eq!(prompt_dir_of(Some("".into()), Some(&private), Some(&home)), Some(private.clone()));
+        // Before the private folder was set (TMPDIR empty): app data's, made when it is needed, so a chat still starts.
+        assert_eq!(prompt_dir_of(Some("".into()), None, Some(&home)), Some(PathBuf::from("/Users/u/Library/Application Support/io.github.alyakan.lantern/prompts")));
+        assert_eq!(prompt_dir_of(None, None, None), None, "nowhere private: no file, and no chat on the shared /tmp");
 
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);

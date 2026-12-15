@@ -102,7 +102,8 @@ pub type OnSwitch = Arc<dyn Fn(&str) + Send + Sync>;
 /// before is on disk.
 enum Job { Save(Arc<Conversation>), SaveAuto(String, crate::auto_turns::AutoState), Flush(mpsc::Sender<()>) }
 
-/// Where conversation `id`'s run of automatic turns is kept, beside the conversation's own file.
+/// Where conversation `id`'s run of automatic turns is kept, beside the conversation's own file. Anything that deletes a
+/// conversation's `<id>.json` must delete this file with it: it holds the notes that waited for it.
 fn auto_path(root: &std::path::Path, id: &str) -> PathBuf {
     root.join(format!("{id}.auto.json"))
 }
