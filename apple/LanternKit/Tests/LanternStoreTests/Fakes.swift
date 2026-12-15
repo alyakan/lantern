@@ -126,7 +126,7 @@ final class MemoryOutbox: OutboxStore {
         kept = Kept(held: held, epoch: epoch)
     }
 
-    func load() async -> Kept {
+    func load() async throws -> Kept {
         if slow { await withCheckedContinuation { waiting = $0 } }
         return kept
     }

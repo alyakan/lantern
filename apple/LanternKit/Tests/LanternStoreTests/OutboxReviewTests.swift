@@ -265,26 +265,26 @@ struct FileOutboxTests {
         (0 ..< n).map { Held(slot: "a", text: String(repeating: "long message ", count: 400), clientId: "m-\($0)", epoch: 7, at: $0, project: "web") }
     }
 
-    @Test func keepsEveryMessageWholeAndReadsItBack() async {
+    @Test func keepsEveryMessageWholeAndReadsItBack() async throws {
         let url = place()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let kept = Kept(held: many(250), epoch: 7, notSent: many(3))
         #expect(await FileOutbox(url: url).save(kept))
-        #expect(await FileOutbox(url: url).load() == kept)
+        #expect(try await FileOutbox(url: url).load() == kept)
     }
 
-    @Test func readsWhatAnOlderBuildKeptInTheKeychainAndLetsItGoOnceInTheFile() async {
+    @Test func readsWhatAnOlderBuildKeptInTheKeychainAndLetsItGoOnceInTheFile() async throws {
         let url = place()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let secrets = MemorySecrets()
         let old = Kept(held: many(2), epoch: 7)
         #expect(await KeychainOutbox(store: secrets).save(old))
         let box = FileOutbox(url: url, legacy: KeychainOutbox(store: secrets))
-        let read = await box.load()
+        let read = try await box.load()
         #expect(read.held == old.held && read.epoch == 7)
         #expect(await box.save(read))
-        #expect(await KeychainOutbox(store: secrets).load() == Kept())
-        #expect(await FileOutbox(url: url).load() == read)
+        #expect(try await KeychainOutbox(store: secrets).load() == Kept())
+        #expect(try await FileOutbox(url: url).load() == read)
     }
 
     @Test func anUnreadableFileIsPutAsideNotWrittenOver() async throws {
@@ -292,7 +292,7 @@ struct FileOutboxTests {
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("not json".utf8).write(to: url)
-        #expect(await FileOutbox(url: url).load() == Kept())
+        #expect(try await FileOutbox(url: url).load() == Kept())
         let left = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
         #expect(left.contains { $0.hasPrefix("lantern-outbox.json.unreadable-") })
     }

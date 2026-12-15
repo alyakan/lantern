@@ -914,15 +914,15 @@ struct HeldTests {
         #expect(store.kept.held.isEmpty)
     }
 
-    @Test func theKeychainOutboxReadsWhatTheReactNativeAppKept() async {
+    @Test func theKeychainOutboxReadsWhatTheReactNativeAppKept() async throws {
         let secrets = MemorySecrets()
         try? secrets.set(#"{"held":[{"slot":"a","text":"hi","clientId":"m-1","epoch":7,"at":5,"project":null},{"slot":"b","text":"old","clientId":"m-2","epoch":null,"at":6},{"bad":1}],"epoch":7}"#, for: "lantern.outbox")
         let box = KeychainOutbox(store: secrets)
-        let kept = await box.load()
+        let kept = try await box.load()
         #expect(kept.epoch == 7)
         #expect(kept.held == [Held(slot: "a", text: "hi", clientId: "m-1", epoch: 7, at: 5, project: nil), Held(slot: "b", text: "old", clientId: "m-2", epoch: nil, at: 6, project: nil, projectKnown: false)])
         #expect(await box.save(kept))
-        #expect(await box.load() == kept)
+        #expect(try await box.load() == kept)
     }
 }
 
@@ -1129,20 +1129,20 @@ struct NeverLostTests {
     }
 
     /// The Keychain keeps what couldn't go too.
-    @Test func theKeychainKeepsNotSent() async {
+    @Test func theKeychainKeepsNotSent() async throws {
         let box = KeychainOutbox(store: MemorySecrets())
         let kept = Kept(held: [], epoch: 8, notSent: [Held(slot: "s4", text: "never mind", clientId: "m-2", epoch: 7, at: 5, project: "web")])
         #expect(await box.save(kept))
-        #expect(await box.load() == kept)
+        #expect(try await box.load() == kept)
     }
 
     /// The Keychain keeps a long message whole: cut short, it would go cut short.
-    @Test func theKeychainKeepsALongMessageWhole() async {
+    @Test func theKeychainKeepsALongMessageWhole() async throws {
         let box = KeychainOutbox(store: MemorySecrets())
         let long = String(repeating: "word ", count: 3000)
         let kept = Kept(held: [Held(slot: "a", text: long, clientId: "m-1", epoch: 7, at: 5, project: "web", session: "conv-1", images: 1, tried: true)], epoch: 7)
         #expect(await box.save(kept))
-        #expect(await box.load() == kept)
+        #expect(try await box.load() == kept)
     }
 }
 

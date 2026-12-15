@@ -113,8 +113,9 @@ struct HomeView: View {
                     SectionHeader(text: "From web Claude")
                 }
             }
-            // What waits for the Mac couldn't be written down on this phone: closing the app now would lose it.
-            if query.isEmpty, let problem = model.sync.keepProblem {
+            // What waits for the Mac couldn't be written down on this phone (closing the app now would lose it), or some of what was
+            // kept couldn't be read back.
+            if query.isEmpty, let problem = model.sync.keepProblem ?? model.sync.readProblem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.lantern(.footnote))
                     .foregroundStyle(theme.del)

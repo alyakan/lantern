@@ -59,6 +59,10 @@ struct LanternApp: App {
                     model.setForeground(now == .active)
                     if now == .active { PushCenter.shared.recheck() }
                 }
+                // Started before the phone was first unlocked, the messages kept for the Mac couldn't be read: they are now.
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                    Task { await model.sync.restoreHeld() }
+                }
         }
     }
 }

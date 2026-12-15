@@ -135,14 +135,34 @@ public struct Kept: Equatable, Sendable, Codable {
     }
 
     public var isEmpty: Bool { held.isEmpty && notSent.isEmpty && starts.isEmpty }
+
+    /// What can be read of a copy that doesn't read whole: each message that reads, the rest left out.
+    static func salvage(_ data: Data) -> Kept {
+        guard let object = try? JSONDecoder().decode(JSONValue.self, from: data), case let .object(fields) = object else { return Kept() }
+        func list<T: Decodable>(_ key: String, _: T.Type) -> [T] {
+            guard case let .array(list) = fields[key] else { return [] }
+            return list.compactMap { try? JSONDecoder().decode(T.self, from: JSONEncoder().encode($0)) }
+        }
+        var epoch: Int?
+        if case let .number(n) = fields["epoch"] { epoch = Int(n) }
+        return Kept(held: list("held", Held.self), epoch: epoch, notSent: list("notSent", Held.self), starts: list("starts", HeldStart.self))
+    }
 }
 
 public protocol OutboxStore: AnyObject {
-    func load() async -> Kept
+    /// What was kept. Throws when it is there but can't be read now (the phone hasn't been unlocked since it started): then nothing
+    /// may be written over it until it has been read.
+    func load() async throws -> Kept
+    /// Some of what was kept couldn't be read back (the last load left it out).
+    var partlyRead: Bool { get }
     /// Writes it all, or says it couldn't (the last copy then stays as it was).
     func save(_ kept: Kept) async -> Bool
     /// Forgets it all (the phone was unpaired: it was for another Mac).
     func forget()
+}
+
+public extension OutboxStore {
+    var partlyRead: Bool { false }
 }
 
 /// Keeps nothing past the app's run.
@@ -165,19 +185,23 @@ public final class FileOutbox: OutboxStore {
 
     private let url: URL
     private var legacy: KeychainOutbox?
+    public private(set) var partlyRead = false
 
     public init(url: URL, legacy: KeychainOutbox? = nil) {
         self.url = url
         self.legacy = legacy
     }
 
-    public func load() async -> Kept {
-        if let data = try? Data(contentsOf: url) {
-            if let kept = try? JSONDecoder().decode(Kept.self, from: data) { return kept }
-            // Not readable: put aside, not written over, so what it held can still be got at.
-            try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))"))
-        }
-        return await legacy?.load() ?? Kept()
+    public func load() async throws -> Kept {
+        // None yet: what an older build kept in the Keychain, if anything.
+        guard FileManager.default.fileExists(atPath: url.path) else { return try await legacy?.load() ?? Kept() }
+        // There, but locked (before the first unlock): thrown, so nothing is written over it.
+        let data = try Data(contentsOf: url)
+        if let kept = try? JSONDecoder().decode(Kept.self, from: data) { return kept }
+        // Read, but not all of it makes sense: what does is kept, and the copy is put aside (not written over) for what doesn't.
+        partlyRead = true
+        try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))"))
+        return Kept.salvage(data)
     }
 
     public func save(_ kept: Kept) async -> Bool {
@@ -229,17 +253,10 @@ public final class KeychainOutbox: OutboxStore {
         self.store = store
     }
 
-    public func load() async -> Kept {
-        guard let raw = try? store.get(Self.key), let data = raw.data(using: .utf8),
-              let object = try? JSONDecoder().decode(JSONValue.self, from: data), case let .object(fields) = object
-        else { return Kept() }
-        func list(_ key: String) -> [Held] {
-            guard case let .array(list) = fields[key] else { return [] }
-            return list.compactMap { try? JSONDecoder().decode(Held.self, from: JSONEncoder().encode($0)) }
-        }
-        var epoch: Int?
-        if case let .number(n) = fields["epoch"] { epoch = Int(n) }
-        return Kept(held: list("held"), epoch: epoch, notSent: list("notSent"))
+    /// Throws when the Keychain can't be read now (locked): it isn't let go of then.
+    public func load() async throws -> Kept {
+        guard let raw = try store.get(Self.key), let data = raw.data(using: .utf8) else { return Kept() }
+        return Kept.salvage(data)
     }
 
     public func save(_ kept: Kept) async -> Bool {
