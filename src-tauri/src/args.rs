@@ -187,6 +187,41 @@ pub const COORDINATOR_PROMPT: &str = "Coordinator: the user made this chat their
 /// the lead has a short-lived subagent review the thread's branch. Lantern starts nothing itself.
 pub const REVIEW_PROMPT: &str = "Review before merging: the user turned on \"Review a thread's work before merging\". Before you call propose_merge for a thread, check its work with a short-lived subagent (your built-in Agent tool, never a thread): tell it the thread's worktree folder, its branch and the branch it started from, and ask it to review that diff (git diff <base>...<branch>) for bugs, missing cases and security problems, and to run the tests in the worktree where it can, reporting findings only and changing nothing. Pass what matters to the thread with message_thread and wait for its fix; propose the merge once the review finds nothing that needs fixing, and say in the proposal's summary what the review checked.";
 
+/// Each sentence of the thread prompts that only Claude Code makes true (its built-in Agent tool, its advisor, skills and
+/// subagents, Lantern's server under the name `lantern`), and what a coordinator on another CLI (Codex, Antigravity, Gemini)
+/// is told in its place. The test below fails when one of them moves.
+const OTHER_AGENT_SWAPS: &[(&str, &str)] = &[
+    ("are on the lantern MCP server;", "are on Lantern's MCP server;"),
+    (" Your built-in Agent tool still runs a helper inline, inside this chat, for a quick search or lookup; work that runs on its own or that the user should be able to see and talk to is a thread.", " Work that runs on its own, or that the user should be able to see and talk to, is a thread."),
+    ("it has Read, Grep and Glob and a git tool that only reads (log, diff, show, status, blame, grep, branch --list), so it can investigate", "it can read and search the code and its git history, so it can investigate"),
+    ("Any other thread is a full chat, like this one: it starts on the project's model and effort, with every MCP server, skill, plugin, web tool and subagent a chat here has, and its advisor; it just can't start threads.", "Any other thread is a full chat, like this one, with the tools a chat on its provider has; it just can't start threads."),
+    ("run one yourself with a short-lived subagent (your built-in Agent tool) on that thread's branch diff, then pass its findings to the thread with message_thread, or propose the merge when it found nothing that needs fixing. The subagent is not a thread and doesn't show in the threads list.", "review that thread's branch diff yourself, then pass your findings to the thread with message_thread, or propose the merge when you found nothing that needs fixing."),
+    ("a review or a test is a short-lived subagent of yours (your built-in Agent tool)", "a review or a test is yours to do"),
+    ("check its work with a short-lived subagent (your built-in Agent tool, never a thread): tell it the thread's worktree folder, its branch and the branch it started from, and ask it to review that diff (git diff <base>...<branch>) for bugs, missing cases and security problems, and to run the tests in the worktree where it can, reporting findings only and changing nothing. Pass what matters", "check its work yourself, never with a thread: review its diff from the branch it started from (git diff <base>...<branch>, in the thread's worktree folder) for bugs, missing cases and security problems, and run the tests in the worktree where you can, changing nothing. Pass what matters"),
+];
+
+/// What a chat that can start threads is told after its own instructions: the thread rules, a coordinator's job, the review
+/// setting and the providers it can start threads on. `claude_code`: its agent is Claude Code (on Claude or an endpoint); a
+/// coordinator on another CLI is told the same with OTHER_AGENT_SWAPS, which take out what only Claude Code has.
+pub fn thread_prompts(helper: &HelperConfig, claude_code: bool) -> String {
+    let mut parts = vec![ORCHESTRATOR_PROMPT.to_string()];
+    if helper.coordinator {
+        parts.push(COORDINATOR_PROMPT.into());
+    }
+    if helper.review_threads {
+        parts.push(REVIEW_PROMPT.into());
+    }
+    if !helper.providers.is_empty() {
+        parts.push(providers_note(&helper.providers));
+    }
+    let text = parts.join("\n\n");
+    if claude_code {
+        text
+    } else {
+        OTHER_AGENT_SWAPS.iter().fold(text, |text, (from, to)| text.replacen(from, to, 1))
+    }
+}
+
 /// Claude Code's built-in tool for running a helper inline (named "Agent", and "Task" before that).
 pub const INLINE_AGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
 
@@ -364,19 +399,7 @@ pub fn workflow_prompt(mode: Mode, auto_approve: bool, helper: &HelperConfig) ->
         Role::Normal => {}
         Role::Main => {
             prompt.push_str("\n\n");
-            prompt.push_str(ORCHESTRATOR_PROMPT);
-            if helper.coordinator {
-                prompt.push_str("\n\n");
-                prompt.push_str(COORDINATOR_PROMPT);
-            }
-            if helper.review_threads {
-                prompt.push_str("\n\n");
-                prompt.push_str(REVIEW_PROMPT);
-            }
-            if !helper.providers.is_empty() {
-                prompt.push_str("\n\n");
-                prompt.push_str(&providers_note(&helper.providers));
-            }
+            prompt.push_str(&thread_prompts(helper, true));
         }
         Role::Worker { name, read_only } => {
             prompt.push_str("\n\n");
@@ -706,6 +729,24 @@ mod tests {
         let prompt = value_after(&build_args(Mode::Ask, false, None, None, None, &HelperConfig { role: Role::Main, ..helper() }), "--append-system-prompt").unwrap().to_string();
         assert!(prompt.contains("Your built-in Agent tool still runs a helper inline"));
         assert!(!prompt.contains("on the canvas") && !prompt.contains("Subagents setting"));
+    }
+
+    /// A coordinator on Codex, Antigravity or Gemini is told the same rules, without what only Claude Code has.
+    #[test]
+    fn a_coordinator_on_another_cli_is_told_the_same_without_claude_codes_own_tools() {
+        let text = [ORCHESTRATOR_PROMPT, COORDINATOR_PROMPT, REVIEW_PROMPT].join("\n\n");
+        for (from, _) in OTHER_AGENT_SWAPS {
+            assert_eq!(text.matches(from).count(), 1, "a thread prompt changed; update the swap: {from}");
+        }
+        let all = HelperConfig { role: Role::Main, coordinator: true, review_threads: true, providers: vec![ProviderId::Codex, ProviderId::Claude], ..helper() };
+        assert_eq!(thread_prompts(&all, true), format!("{ORCHESTRATOR_PROMPT}\n\n{COORDINATOR_PROMPT}\n\n{REVIEW_PROMPT}\n\n{}", providers_note(&all.providers)));
+        let other = thread_prompts(&all, false);
+        for stale in ["Agent tool", "subagent", "advisor", "skill", "Grep and Glob", "the lantern MCP server"] {
+            assert!(!other.contains(stale), "{stale}: {other}");
+        }
+        for kept in ["Keep one thread per area", "Coordinator:", "Review before merging", "git diff <base>...<branch>", "Reviews and tests are never threads", "Providers you can start threads on", "Trust:"] {
+            assert!(other.contains(kept), "{kept}");
+        }
     }
 
     /// A project's coordinator hands the work to threads after the usual thread rules; no other chat is told to.

@@ -271,9 +271,6 @@ fn lantern_mcp_settings(cfg: &SessionConfig) -> Vec<String> {
 
 impl CodexSession {
     pub fn spawn(cfg: &SessionConfig, sink: Sink, on_edit: EditHook) -> Result<CodexSession, String> {
-        if cfg.helper.role == Role::Main {
-            return Err("A main agent can't run on Codex yet: it has no way to call the orchestra's tools. Start the main agent on Claude; its workers can run on Codex.".into());
-        }
         let mut cmd = command(cfg);
         // Its own session and group, as Claude's is: stopping it signals the group, so a command it is running goes too.
         unsafe {
@@ -297,7 +294,7 @@ impl CodexSession {
         let state = Arc::new(Mutex::new(State { model: cfg.model.clone(), effort: cfg.effort.clone(), thread_id: None, ..State::default() }));
         // The app's own questions (see inference.rs) put their whole instructions here: they are sent as they are.
         let background = if cfg.helper.socket.is_empty() { cfg.helper.project_notes.clone() } else { crate::args::background(cfg.helper.project_notes.as_deref()) };
-        let ctx = Ctx { ephemeral: cfg.helper.socket.is_empty(), stdin, state: state.clone(), cwd: cfg.folder.display().to_string(), mode: cfg.mode, auto_approve: cfg.auto_approve, read_only: matches!(cfg.helper.role, Role::Worker { read_only: true, .. }), instructions: Arc::new(format!("{}{}", codex_prompt::instructions(cfg.mode, cfg.auto_approve, &cfg.helper.role), background.map(|n| format!("\n\n{n}")).unwrap_or_default())) };
+        let ctx = Ctx { ephemeral: cfg.helper.socket.is_empty(), stdin, state: state.clone(), cwd: cfg.folder.display().to_string(), mode: cfg.mode, auto_approve: cfg.auto_approve, read_only: matches!(cfg.helper.role, Role::Worker { read_only: true, .. }), instructions: Arc::new(format!("{}{}", codex_prompt::instructions(cfg.mode, cfg.auto_approve, &cfg.helper), background.map(|n| format!("\n\n{n}")).unwrap_or_default())) };
         let stopping = Arc::new(AtomicBool::new(false));
         let tail = Arc::new(Mutex::new(String::new()));
         let (exit_tx, exited) = watch::channel(false);
@@ -1851,13 +1848,16 @@ done
     }
 
     #[tokio::test]
-    async fn a_main_agent_cannot_run_on_codex_yet_and_a_missing_binary_is_a_clear_error() {
+    async fn a_coordinator_runs_on_codex_with_the_thread_rules_and_a_missing_binary_is_a_clear_error() {
         let dir = tempfile::tempdir().unwrap();
         let (sink, _rx) = channel_sink();
         let mut cfg = config(Fake::new(NOTHING).script(dir.path()), dir.path(), None);
         cfg.helper.role = Role::Main;
-        let err = Session::spawn(&cfg, sink.clone(), no_edits()).err().unwrap();
-        assert!(err.contains("main agent") && err.contains("Claude"), "{err}");
+        let mut s = Session::spawn(&cfg, sink.clone(), no_edits()).unwrap();
+        s.initialize().await;
+        let start = requests(dir.path(), "thread/start").remove(0);
+        assert!(start["params"]["developerInstructions"].as_str().unwrap().contains("this chat can start threads"));
+        s.stop().await;
         let err = Session::spawn(&config(dir.path().join("nope"), dir.path(), None), sink, no_edits()).err().unwrap();
         assert!(err.contains("Failed to start"));
     }

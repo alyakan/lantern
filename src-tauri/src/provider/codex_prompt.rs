@@ -5,7 +5,7 @@
 //! Claude's texts (args.rs) can't be sent as they are: they name the `claude` CLI, its auto mode, advisor and subagents, its
 //! skills. The page loop is shared: STEPS_PROMPT with those few sentences swapped (the test below fails if one moves).
 
-use crate::args::{worker_prompt, Mode, Role, STEPS_PROMPT};
+use crate::args::{thread_prompts, worker_prompt, HelperConfig, Mode, Role, STEPS_PROMPT};
 
 /// A read-only agent's line: Claude's (READ_ONLY_PROMPT) names Claude Code's tools; Codex runs in its read-only sandbox.
 const READ_ONLY_PROMPT: &str = "You are read-only: you share another agent's folder, and your sandbox lets you read files and run commands that only read (such as git log, git diff, git show, grep, ls), but nothing you run can change, create, move or delete a file, nor commit. Don't try to work around it. Read what the task names, use git to see what changed (git diff main...the-branch, git log) when the task is a branch or a commit, then report what you find.";
@@ -17,8 +17,8 @@ fn steps_prompt() -> String {
     STEPS_SWAPS.iter().fold(STEPS_PROMPT.to_string(), |text, (from, to)| text.replacen(from, to, 1))
 }
 
-/// The instructions for a Codex chat in `mode` as `role`.
-pub fn instructions(mode: Mode, auto_approve: bool, role: &Role) -> String {
+/// The instructions for a Codex chat in `mode` as `helper.role`.
+pub fn instructions(mode: Mode, auto_approve: bool, helper: &HelperConfig) -> String {
     let workflow = if mode == Mode::Steps { "Cards" } else { "Chat" };
     let (permissions, permission_detail) = if crate::args::is_auto(mode, auto_approve) {
         ("Auto", "Edits inside the workspace apply as you make them. When you request an action across the sandbox boundary, Codex's separate reviewer decides whether to approve it and gives a reason. If it denies the action, follow its instructions; do not retry through a workaround. The sandbox and approval policy stay the same.")
@@ -36,7 +36,12 @@ This chat's Permissions are {permissions} and its Workflow is {workflow}. {permi
         text.push_str("\n\n");
         text.push_str(&steps_prompt());
     }
-    if let Role::Worker { name, read_only } = role {
+    // A coordinator: Claude's thread rules, without what only Claude Code has.
+    if helper.role == Role::Main {
+        text.push_str("\n\n");
+        text.push_str(&thread_prompts(helper, false));
+    }
+    if let Role::Worker { name, read_only } = &helper.role {
         text.push_str("\n\n");
         text.push_str(&worker_prompt(name));
         if *read_only {
@@ -53,6 +58,22 @@ This chat's Permissions are {permissions} and its Workflow is {workflow}. {permi
 mod tests {
     use super::*;
 
+    fn as_role(role: Role) -> HelperConfig {
+        HelperConfig { exe: String::new(), socket: String::new(), role, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false }
+    }
+
+    #[test]
+    fn a_coordinator_on_codex_is_told_the_thread_rules_without_claude_codes_own_tools() {
+        let lead = HelperConfig { coordinator: true, providers: vec![crate::provider::ProviderId::Codex], ..as_role(Role::Main) };
+        let text = instructions(Mode::Ask, false, &lead);
+        assert!(text.ends_with(&thread_prompts(&lead, false)), "{text}");
+        assert!(text.contains("Coordinator:") && text.contains("Providers you can start threads on"));
+        for stale in ["Agent tool", "subagent", "advisor"] {
+            assert!(!text.contains(stale), "{stale}");
+        }
+        assert!(!instructions(Mode::Ask, false, &as_role(Role::Normal)).contains("this chat can start threads"));
+    }
+
     #[test]
     fn every_claude_specific_sentence_of_the_page_loop_is_swapped_out_for_codex() {
         for (from, _) in STEPS_SWAPS {
@@ -67,24 +88,24 @@ mod tests {
 
     #[test]
     fn the_note_names_codex_and_the_modes_it_has_and_never_mentions_claude_only_things() {
-        let ask = instructions(Mode::Ask, false, &Role::Normal);
+        let ask = instructions(Mode::Ask, false, &as_role(Role::Normal));
         assert!(ask.contains("as Codex") && ask.contains("Permissions are Ask and its Workflow is Chat."));
         assert!(!ask.contains("# Plan deck"), "Ask has no deck loop");
         for stale in ["claude", "classifier", "advisor", "subagent"] {
             assert!(!ask.to_lowercase().contains(stale), "{stale}");
         }
-        assert!(instructions(Mode::Auto, false, &Role::Normal).contains("Permissions are Auto and its Workflow is Chat."));
-        assert!(instructions(Mode::Steps, true, &Role::Normal).contains("Permissions are Auto and its Workflow is Cards."));
+        assert!(instructions(Mode::Auto, false, &as_role(Role::Normal)).contains("Permissions are Auto and its Workflow is Chat."));
+        assert!(instructions(Mode::Steps, true, &as_role(Role::Normal)).contains("Permissions are Auto and its Workflow is Cards."));
     }
 
     #[test]
     fn step_by_step_adds_the_page_loop_and_a_worker_its_brief() {
-        let steps = instructions(Mode::Steps, false, &Role::Normal);
+        let steps = instructions(Mode::Steps, false, &as_role(Role::Normal));
         assert!(steps.contains("its Workflow is Cards.") && steps.contains("# Plan deck"));
-        let worker = instructions(Mode::Ask, false, &Role::Worker { name: "scout".into(), read_only: false });
+        let worker = instructions(Mode::Ask, false, &as_role(Role::Worker { name: "scout".into(), read_only: false }));
         assert!(worker.contains("responsible for \"scout\"") && worker.contains("git worktree") && worker.contains("can't start threads"));
-        assert!(!instructions(Mode::Ask, false, &Role::Normal).contains("worker agent"));
-        let reader = instructions(Mode::Ask, false, &Role::Worker { name: "r".into(), read_only: true });
+        assert!(!instructions(Mode::Ask, false, &as_role(Role::Normal)).contains("worker agent"));
+        let reader = instructions(Mode::Ask, false, &as_role(Role::Worker { name: "r".into(), read_only: true }));
         assert!(reader.contains("You are read-only") && !reader.contains("Grep and Glob"));
     }
 }

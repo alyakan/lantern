@@ -3017,13 +3017,13 @@ async fn conversation_action(app: AppHandle, slot: String, action: String) -> Re
 /// The role a chat has after its Workflow is set to Team (`team` true) or to another (false): a chat becomes the Lead of a
 /// team, or stops being one. A worker keeps its role (its Workflow is its Lead's to set), and `team` None leaves it as it is.
 /// Stopping being a Lead is refused while it has agents, which would be left with nobody to report to.
-/// A team's Lead starts agents with Lantern's tools and the team is built on it, so for now it runs on Claude Code; the window
-/// never asks for another, and this keeps anything else from.
+/// A coordinator starts threads with Lantern's tools, so it runs on a provider they reach (Capabilities::can_lead_team); the
+/// window never asks for another, and this keeps anything else from.
 fn lead_provider(provider: ProviderId) -> Result<(), String> {
     if capabilities_of(provider).can_lead_team {
         Ok(())
     } else {
-        Err("Threads start from a chat on Claude Code: this chat's agent can't start threads yet.".into())
+        Err(format!("A chat on {} can't start threads: Lantern's thread tools don't reach it.", provider.display_name()))
     }
 }
 
@@ -6108,11 +6108,13 @@ mod tests {
         assert!(review_changed(&mut thread, true).is_err());
     }
 
-    /// A team's Lead starts agents with Lantern's tools, which only Claude Code has: Codex is refused as one.
+    /// A coordinator starts threads with Lantern's tools: a provider they don't reach is refused as one.
     #[test]
-    fn only_a_provider_with_lanterns_tools_can_lead_a_team() {
-        assert!(lead_provider(ProviderId::Claude).is_ok());
-        assert!(lead_provider(ProviderId::Codex).unwrap_err().contains("chat on Claude Code"));
+    fn only_a_provider_with_lanterns_tools_can_coordinate() {
+        for id in [ProviderId::Claude, ProviderId::Codex, ProviderId::Gateway] {
+            assert!(lead_provider(id).is_ok(), "{id:?}");
+        }
+        assert!(lead_provider(ProviderId::Fake).unwrap_err().contains("can't start threads"));
     }
 
     /// Permissions mean the same in every workflow: a team whose Lead is on Auto (in Chat or Step by step terms) lets its
