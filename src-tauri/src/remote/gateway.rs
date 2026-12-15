@@ -419,7 +419,13 @@ pub(crate) struct SentBook {
     /// Going now, by device: not written to the file until they went (Lantern stopping half way would say they went).
     going: Mutex<std::collections::HashSet<(String, String)>>,
     path: Option<std::path::PathBuf>,
+    /// Bumped by every change; a write lands only when it is newer than the last one written (writes run off the send's
+    /// thread, and two can finish out of order).
+    changes: std::sync::atomic::AtomicU64,
+    written: Arc<Mutex<u64>>,
 }
+
+type SentSnapshot = HashMap<String, Vec<String>>;
 
 impl SentBook {
     /// What was kept when Lantern last closed (nothing when there is no file, or it can't be read).
@@ -431,16 +437,33 @@ impl SentBook {
             }
             (device, list)
         });
-        Self { ids: Mutex::new(ids.collect()), going: Mutex::default(), path }
+        Self { ids: Mutex::new(ids.collect()), going: Mutex::default(), path, changes: Default::default(), written: Default::default() }
     }
 
-    /// Writes the ids that went (held under the lock, so two lines finishing at once don't write over each other).
-    fn save(&self, ids: &HashMap<String, std::collections::VecDeque<String>>) {
-        let Some(path) = &self.path else { return };
+    /// What to write: the ids that went (taken under the ids' lock, numbered so an older one never lands over a newer one).
+    fn snapshot(&self, ids: &HashMap<String, std::collections::VecDeque<String>>) -> (u64, SentSnapshot) {
         let going = self.going.lock().unwrap();
-        let went: HashMap<&String, Vec<&String>> = ids.iter().map(|(device, list)| (device, list.iter().filter(|id| !going.contains(&(device.clone(), (*id).clone()))).collect())).collect();
-        if let Err(e) = super::pairing::write_private(path, &went) {
-            eprintln!("[remote] couldn't keep the ids of the messages phones sent: {e}");
+        let went = ids.iter().map(|(device, list)| (device.clone(), list.iter().filter(|id| !going.contains(&(device.clone(), (*id).clone()))).cloned().collect())).collect();
+        (self.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, went)
+    }
+
+    /// Writes a snapshot off the async workers (a file write blocks), unless there is no runtime (tests): then here.
+    fn save(&self, (change, went): (u64, SentSnapshot)) {
+        let Some(path) = self.path.clone() else { return };
+        let written = self.written.clone();
+        let write = move || {
+            let mut last = written.lock().unwrap();
+            if change <= *last {
+                return;
+            }
+            match super::pairing::write_private(&path, &went) {
+                Ok(()) => *last = change,
+                Err(e) => eprintln!("[remote] couldn't keep the ids of the messages phones sent: {e}"),
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(write)),
+            Err(_) => write(),
         }
     }
 
@@ -454,7 +477,9 @@ impl SentBook {
                 list.retain(|id| id != client_id);
             }
         }
-        self.save(&ids);
+        let snapshot = self.snapshot(&ids);
+        drop(ids);
+        self.save(snapshot);
     }
 }
 
@@ -488,7 +513,6 @@ fn send_line(sent: SentIds, device: String) -> mpsc::UnboundedSender<SendJob> {
     line
 }
 
-/// Notes a message `device` sends, or false when it sent this one already.
 /// Notes a message `device` sends (it is going until `SentBook::settle`), or false when it sent this one already.
 fn first_send(sent: &SentIds, device: &str, client_id: &str) -> bool {
     let mut all = sent.ids.lock().unwrap();
@@ -2782,6 +2806,37 @@ pub(crate) mod tests {
         // Only the latest are kept, and a file that can't be read is a fresh start.
         std::fs::write(&path, "not json").unwrap();
         assert!(first_send(&Arc::new(SentBook::load(Some(path))), "phone-a", "went"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_sent_ids_are_written_off_the_send_and_the_newest_lands() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("remote-sent.json");
+        let book: SentIds = Arc::new(SentBook::load(Some(path.clone())));
+        let mut lines = Vec::new();
+        for n in 0..40 {
+            let book = book.clone();
+            lines.push(tokio::spawn(async move {
+                let id = format!("m-{n}");
+                assert!(first_send(&book, "phone-a", &id));
+                book.settle("phone-a", &id, n % 5 != 0);
+            }));
+        }
+        for line in lines {
+            line.await.unwrap();
+        }
+        // The writes run in the background: wait for the last one, whichever order they finished in.
+        let want: Vec<String> = (0..40).filter(|n| n % 5 != 0).map(|n| format!("m-{n}")).collect();
+        let mut kept = Vec::new();
+        for _ in 0..200 {
+            kept = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<HashMap<String, Vec<String>>>(&b).ok()).and_then(|m| m.get("phone-a").cloned()).unwrap_or_default();
+            kept.sort_by_key(|id| id[2..].parse::<u32>().unwrap());
+            if kept == want {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(kept, want);
     }
 
     #[tokio::test]
