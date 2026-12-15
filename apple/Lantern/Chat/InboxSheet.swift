@@ -57,6 +57,10 @@ struct InboxSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
+    /// A Continue the Mac refused or didn't hear, by chat: said under its row, as the chat's own bar says it.
+    @State private var problems: [String: String] = [:]
+    /// The chats whose Continue is on its way.
+    @State private var going: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -110,17 +114,37 @@ struct InboxSheet: View {
     }
 
     private func row(_ e: InboxEntry, needs: Bool) -> some View {
-        HStack(spacing: 0) {
-            open(e, needs: needs)
-            // Paused after its cap of automatic turns: Continue from here sends its threads' notes without opening it.
-            if e.paused {
-                Button("Continue") { Task { try? await model.sync.continueAutoTurns(e.slot) } }
-                    .font(.lantern(.callout).weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .tint(theme.accent)
-                    .padding(.trailing, 12)
-                    .accessibilityLabel("Continue \(e.title)")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                open(e, needs: needs)
+                // Paused after its cap of automatic turns: Continue from here sends its threads' notes without opening it.
+                if e.paused {
+                    Button("Continue") { continueTurns(e.slot) }
+                        .font(.lantern(.callout).weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .tint(theme.accent)
+                        .disabled(going.contains(e.slot))
+                        .padding(.trailing, 12)
+                        .accessibilityLabel("Continue \(e.title)")
+                }
             }
+            if let problem = problems[e.slot] {
+                Text(problem)
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.del)
+                    .padding(.leading, 64)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 10)
+            }
+        }
+    }
+
+    private func continueTurns(_ slot: String) {
+        going.insert(slot)
+        problems[slot] = nil
+        Task {
+            do { try await model.sync.continueAutoTurns(slot) } catch { problems[slot] = error.localizedDescription }
+            going.remove(slot)
         }
     }
 
