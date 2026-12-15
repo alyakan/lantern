@@ -159,7 +159,8 @@ public final class NoOutbox: OutboxStore {
 public final class FileOutbox: OutboxStore {
     /// Where the app keeps it.
     public static var appURL: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("lantern-outbox.json")
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Outbox", isDirectory: true).appendingPathComponent("lantern-outbox.json")
     }
 
     private let url: URL
@@ -188,6 +189,13 @@ public final class FileOutbox: OutboxStore {
             #else
                 try data.write(to: url, options: [.atomic])
             #endif
+            // Messages for one Mac, on this phone only: not in backups, or another phone restored from one.
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var file = url
+            try? file.setResourceValues(values)
+            var folder = url.deletingLastPathComponent()
+            try? folder.setResourceValues(values)
         } catch {
             return false
         }
@@ -201,6 +209,12 @@ public final class FileOutbox: OutboxStore {
 
     public func forget() {
         try? FileManager.default.removeItem(at: url)
+        // And any copy put aside as unreadable.
+        let folder = url.deletingLastPathComponent()
+        let aside = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in aside where name.hasPrefix(url.lastPathComponent + ".unreadable-") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
         legacy?.forget()
     }
 }

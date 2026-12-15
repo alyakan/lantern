@@ -251,6 +251,8 @@ public final class Sync {
     /// Asked to send what waits while it was already being sent (a new connection, a new message): it goes round again.
     @ObservationIgnored private var heldAgain = false
     @ObservationIgnored private var lastKeep: Task<Bool, Never>?
+    /// Bumped when the phone forgets its Mac: a write asked for before then doesn't land after.
+    @ObservationIgnored private var era = 0
     /// The messages the Mac told of (its copy carried their id): they went, whatever became of their ask.
     @ObservationIgnored private var delivered: Set<String> = []
     /// The Mac run whose chat list has been seen, and whether it has had time to list the chats it restores (see `settleWait`).
@@ -396,8 +398,11 @@ public final class Sync {
 
     /// Forgets everything (the phone was unpaired): the next Mac starts from nothing.
     public func reset() {
+        era += 1
         queue = []
         outbox = []
+        starting = [:]
+        firstGoing = [:]
         parked = []
         inChat = []
         delivered = []
@@ -413,6 +418,13 @@ public final class Sync {
         state = SyncState()
         revision += 1
         onChange?()
+    }
+
+    /// Forgets the Mac (unpaired): what waits for it is let go, and nothing written before then lands after it is wiped.
+    public func forgetKept() async {
+        reset()
+        _ = await lastKeep?.value
+        store.forget()
     }
 
     /// A connection came up (Connection's onSession): follow the same chats from where they were, and send what waited for it.
@@ -676,9 +688,11 @@ public final class Sync {
 
     private func keep() {
         let before = lastKeep
+        let era = era
         lastKeep = Task {
             _ = await before?.value
             await self.restored.wait(within: .seconds(3600))
+            guard era == self.era else { return true }
             let starts = self.starting.values.filter { $0.slot == nil }.sorted { $0.at < $1.at }.map {
                 HeldStart(id: $0.id, project: $0.project, projectName: $0.projectName, text: $0.text, queued: $0.queued, clientId: $0.clientId,
                           at: $0.at, choice: $0.choice, images: max($0.images.count, $0.imageCount), asked: $0.asked, askedOf: $0.askedOf)

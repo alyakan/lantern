@@ -134,10 +134,21 @@ final class MemoryOutbox: OutboxStore {
     /// Writing fails (the phone is full, or locked).
     var failing = false
 
+    /// Writing takes until `finishSave()` (a write still going when something else happens).
+    var slowSave = false
+    private var saving: CheckedContinuation<Void, Never>?
+
     func save(_ k: Kept) async -> Bool {
+        if slowSave { await withCheckedContinuation { saving = $0 } }
         guard !failing else { return false }
         kept = k
         return true
+    }
+
+    func finishSave() {
+        slowSave = false
+        saving?.resume()
+        saving = nil
     }
 
     func forget() {

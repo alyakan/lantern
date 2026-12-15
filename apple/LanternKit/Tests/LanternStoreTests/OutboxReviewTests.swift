@@ -297,6 +297,38 @@ struct FileOutboxTests {
         #expect(left.contains { $0.hasPrefix("lantern-outbox.json.unreadable-") })
     }
 
+    @Test func isLeftOutOfBackupsAndForgettingTakesACopyPutAsideToo() async throws {
+        let url = place()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let box = FileOutbox(url: url)
+        #expect(await box.save(Kept(held: many(1), epoch: 7)))
+        #expect(try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        try Data("not json".utf8).write(to: url.appendingPathExtension("unreadable-1"))
+        box.forget()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path).isEmpty)
+    }
+
+    /// Unpaired while a write was still on its way: it doesn't land after the outbox was wiped, and no new chat is kept.
+    @Test func nothingWrittenBeforeUnpairingLandsAfterIt() async {
+        let store = MemoryOutbox()
+        var n = 0
+        let sync = Sync(schedule: { $0() }, now: { 100 }, newId: { n += 1
+            return "m-\(n)" }, outbox: store)
+        await sync.restoreHeld()
+        store.slowSave = true
+        sync.hold("a", "for the old Mac")
+        sync.startChat(id: "start-1", project: "/p", projectName: "web", text: "a new chat", images: [])
+        await settle()
+        // Still writing them down when the phone is unpaired.
+        let forgetting = Task { await sync.forgetKept() }
+        await settle()
+        store.finishSave()
+        await forgetting.value
+        _ = await sync.outboxKept()
+        #expect(store.kept == Kept())
+        #expect(sync.notSent.isEmpty && sync.state.starts.isEmpty)
+    }
+
     /// The phone couldn't write it down (full, or locked): it says so, so the user doesn't close the app on it, until a write works.
     @Test func aWriteThatFailsIsSaidUntilOneWorks() async {
         let store = MemoryOutbox()

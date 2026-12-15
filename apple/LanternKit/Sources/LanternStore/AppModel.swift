@@ -117,11 +117,10 @@ public final class AppModel {
     /// goes with it.
     public func unpair() async {
         await connection.forget()
-        sync.reset()
+        await sync.forgetKept()
         pins.forget()
         drafts.forget()
         seen.forget()
-        outbox.forget()
         state = .unpaired
     }
 }
