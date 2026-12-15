@@ -2460,6 +2460,37 @@ async fn spawn_for(o: &Arc<Orchestra>, main: &str) {
     o.call(main, "start_thread", &json!({"name": "other", "brief": "b"})).await.unwrap();
 }
 
+/// Every argument start_thread's guard asks for is one its published schema has. The schema says additionalProperties: false,
+/// so a client that checks calls against it (or a stricter provider) could never send one the schema leaves out. Every chat's
+/// helper lists the same tools for a coordinator, whatever provider runs it (Claude Code, Codex, Gemini CLI, Antigravity).
+#[tokio::test]
+async fn every_argument_the_new_thread_guard_asks_for_is_in_start_threads_published_schema() {
+    let (_host, o, _repo, _wt) = setup();
+    let start = |args: Value| {
+        let o = o.clone();
+        async move { o.call("s1", "start_thread", &args).await }
+    };
+    start(json!({"name": "Org switcher", "brief": "Build it."})).await.unwrap();
+    let mut said = vec![start(json!({"name": "x", "brief": "y"})).await.unwrap_err(), start(json!({"name": "x", "brief": "y"})).await.unwrap_err()];
+    call(&o, "stop_thread", json!({"id": "w1"})).await.unwrap();
+    said.push(call(&o, "message_thread", json!({"id": "w1", "text": "more"})).await.unwrap_err());
+    // What the refusals name in backticks, and what the guard reads itself.
+    let mut asked: Vec<String> = vec!["name".into(), "brief".into(), "why_new".into()];
+    for text in &said {
+        asked.extend(text.split('`').skip(1).step_by(2).map(str::to_string));
+    }
+    assert!(said.iter().all(|t| t.contains("`why_new`")), "{said:?}");
+    let offer = crate::permission::catalogue::Offer { orchestrator: true, steps: false, git: false };
+    let tools = crate::permission::catalogue::tool_list(offer, "1");
+    let schema = &tools.iter().find(|t| t["name"] == "start_thread").expect("a coordinator has start_thread")["inputSchema"];
+    let properties = schema["properties"].as_object().unwrap();
+    assert_eq!(schema["additionalProperties"], json!(false));
+    for arg in &asked {
+        assert!(properties.contains_key(arg), "the guard asks for `{arg}`, which start_thread's schema doesn't have: {:?}", properties.keys().collect::<Vec<_>>());
+        assert!(properties[arg]["description"].as_str().is_some_and(|d| d.len() > 20), "`{arg}` says what it is for");
+    }
+}
+
 /// The guard on new threads: a lead with no threads starts its first one as before; once it has threads (or the user's chats
 /// moved under it), a new one needs list_threads in this turn and `why_new`, and a refusal shows the threads with their areas
 /// and says to message the one that owns the work. A turn's end makes the lead look again.
