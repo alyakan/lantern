@@ -25,7 +25,13 @@ targets:
     platform: iOS
     sources:
       - path: Lantern
+        excludes:
+          - Chat/Diagram
       - path: Shared
+      # The chat's diagram renderer (mermaid and its page), copied as one folder so the page may read only that folder.
+      - path: Lantern/Chat/Diagram
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: LanternKit
         product: LanternKit

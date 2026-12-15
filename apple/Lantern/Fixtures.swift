@@ -525,7 +525,8 @@
             return v
         }
         // `-at diagrams`: a reply with a diagram mermaid can't read and an SVG, then one with a flowchart and a sequence diagram
-        // (`-at diagram-full` opens the flowchart full screen, `-at diagram-source` shows the sequence diagram's source).
+        // (`-at diagram-full` opens the flowchart full screen, `-at diagram-source` shows the sequence diagram's source, `-at diagram-stall`
+        // puts one that hangs the renderer before them).
         if Fixture.requested == .chat, Fixture.at?.hasPrefix("diagram") == true {
             v.items = [
                 you("u1", "Draw the reconnect states, and the dots the chat list shows.", at: now - 10 * min),
@@ -556,6 +557,11 @@
             ]
             // `-at diagram-broken`: the turn with the one that can't be drawn last, so it is on screen.
             if Fixture.at == "diagram-broken" { v.items = Array(v.items[3...] + v.items[..<3]) }
+            // `-at diagram-stall`: a diagram that hangs the renderer (see DiagramRenderer) comes before the others, which are
+            // drawn on a fresh page once it times out.
+            if Fixture.at == "diagram-stall" {
+                v.items[4] = said("a2", "This one is too heavy:\n\n```mermaid\nflowchart LR\n  %% stall\n  A --> B\n```\n\n" + Fixture.sampleDiagrams)
+            }
             return v
         }
         // `-at coordinator`: what the coordinator said when it handed work out.
