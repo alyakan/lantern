@@ -12,6 +12,8 @@ final class FakeSession: MacSession {
     var waits: [Duration?] = []
     var answers: [String: JSONValue]
     var fail: [String: any Error]
+    /// Fails the next ask of an op once, then answers as usual.
+    var failOnce: [String: any Error] = [:]
     /// Ops whose answers wait until let go, one by one, in the order they were asked.
     var gated: Set<String> = []
     private var gates: [CheckedContinuation<Void, Never>] = []
@@ -30,6 +32,7 @@ final class FakeSession: MacSession {
         let op = request.op
         if op == "new_chat", let newChat { return try await newChat() }
         if gated.contains(op) { await withCheckedContinuation { gates.append($0) } }
+        if let error = failOnce.removeValue(forKey: op) { throw error }
         if let error = fail[op] { throw error }
         return answers[op] ?? .null
     }
@@ -128,8 +131,17 @@ final class MemoryOutbox: OutboxStore {
         return kept
     }
 
-    func save(_ k: Kept) async {
+    /// Writing fails (the phone is full, or locked).
+    var failing = false
+
+    func save(_ k: Kept) async -> Bool {
+        guard !failing else { return false }
         kept = k
+        return true
+    }
+
+    func forget() {
+        kept = Kept()
     }
 
     func read() {

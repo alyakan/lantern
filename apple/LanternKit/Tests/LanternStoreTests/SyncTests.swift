@@ -837,6 +837,7 @@ struct HeldTests {
         var n = 0
         let sync = Sync(schedule: { $0() }, now: { n += 1
             return n }, newId: { "m-\(n)" }, outbox: store)
+        await sync.restoreHeld()
         _ = await connect(sync, 7)
         sync.hold("a", "first")
         sync.hold("a", "second")
@@ -852,7 +853,8 @@ struct HeldTests {
 
     @Test func arentSentWhenTheMacCameBackAsAnotherRun() async {
         let store = MemoryOutbox()
-        let sync = Sync(schedule: { $0() }, now: { 100 }, newId: { "m-1" }, outbox: store)
+        let sync = Sync(schedule: { $0() }, now: { 100 }, newId: { "m-1" }, outbox: store, settleWait: .zero)
+        await sync.restoreHeld()
         _ = await connect(sync, 7)
         sync.hold("a", "for project A")
         let restarted = await connect(sync, 8)
@@ -865,6 +867,7 @@ struct HeldTests {
 
     @Test func arentSentWhenTheirChatIsNowAnotherProjects() async {
         let sync = Sync(schedule: { $0() }, now: { 100 }, newId: { "m-1" }, outbox: MemoryOutbox())
+        await sync.restoreHeld()
         _ = await connect(sync, 7, project: nil)
         sync.hold("a", "for the empty chat")
         let back = await connect(sync, 7, project: "billing")
@@ -918,7 +921,7 @@ struct HeldTests {
         let kept = await box.load()
         #expect(kept.epoch == 7)
         #expect(kept.held == [Held(slot: "a", text: "hi", clientId: "m-1", epoch: 7, at: 5, project: nil), Held(slot: "b", text: "old", clientId: "m-2", epoch: nil, at: 6, project: nil, projectKnown: false)])
-        await box.save(kept)
+        #expect(await box.save(kept))
         #expect(await box.load() == kept)
     }
 }
@@ -930,9 +933,13 @@ struct HeldTests {
 struct NeverLostTests {
     private let closed = LinkError.linkLost("The connection to your Mac closed.")
 
-    private func sync(_ store: MemoryOutbox, ids: [String] = ["m-1", "m-2", "m-3", "m-4"]) -> Sync {
+    /// Read back what the phone kept first, as the app does at launch; with no wait for a restarted Mac to list its chats.
+    private func sync(_ store: MemoryOutbox, ids: [String] = ["m-1", "m-2", "m-3", "m-4"]) async -> Sync {
         var left = ids
-        return Sync(schedule: { $0() }, now: { 100 }, newId: { left.isEmpty ? "m-x" : left.removeFirst() }, outbox: store)
+        let sync = Sync(schedule: { $0() }, now: { 100 }, newId: { left.isEmpty ? "m-x" : left.removeFirst() }, outbox: store,
+                        settleWait: .zero)
+        await sync.restoreHeld()
+        return sync
     }
 
     /// A connection as the Mac makes one: welcome, then its chat list first.
@@ -952,7 +959,7 @@ struct NeverLostTests {
     /// Typed before the app has reached the Mac (it was just opened on the train): it waits, and goes once the Mac is there.
     @Test func writtenBeforeTheMacCouldBeReachedWaitsAndGoesOnceItIs() async {
         let store = MemoryOutbox([], epoch: 7)
-        let sync = sync(store)
+        let sync = await sync(store)
         await sync.restoreHeld()
         await sync.send("a", "on the train")
         #expect(mine(sync).first?.held == true && mine(sync).first?.failed == nil)
@@ -968,14 +975,14 @@ struct NeverLostTests {
     /// even if the app was closed meanwhile (the Mac takes it once).
     @Test func lostWithTheLinkIsKeptOnThePhoneAndGoesAgainAfterTheAppClosed() async {
         let store = MemoryOutbox()
-        let first = sync(store)
+        let first = await sync(store)
         _ = await connect(first, 7, [chat("a", session: "conv-1")], fail: ["send": closed])
         await first.send("a", "ship it")
         #expect(mine(first).first?.held == true && mine(first).first?.failed == nil)
         await settle()
         #expect(store.kept.held.map(\.clientId) == ["m-1"])
         // The app is closed, and opened again.
-        let again = sync(store, ids: ["m-9"])
+        let again = await sync(store, ids: ["m-9"])
         await again.restoreHeld()
         #expect(mine(again).first?.held == true && mine(again).first?.text == "ship it")
         let back = await connect(again, 7, [chat("a", session: "conv-1")])
@@ -986,13 +993,13 @@ struct NeverLostTests {
     /// Still going when the app was closed (no answer yet): kept, and asked again by the same id.
     @Test func stillGoingWhenTheAppClosedGoesAgainByTheSameId() async {
         let store = MemoryOutbox()
-        let first = sync(store)
+        let first = await sync(store)
         let s = await connect(first, 7, [chat("a")])
         s.gated = ["send"]
         Task { await first.send("a", "deploy") }
         await settle()
         #expect(store.kept.held.map(\.clientId) == ["m-1"])
-        let again = sync(store, ids: ["m-9"])
+        let again = await sync(store, ids: ["m-9"])
         await again.restoreHeld()
         let back = await connect(again, 7, [chat("a")])
         #expect(back.ops("send") == [send("a", "deploy", "m-1")])
@@ -1003,7 +1010,7 @@ struct NeverLostTests {
     /// conversation. It goes to that chat, and shows there.
     @Test func thatWaitedGoesToItsChatAfterLanternRestartedFoundByItsConversation() async {
         let store = MemoryOutbox()
-        let sync = sync(store)
+        let sync = await sync(store)
         _ = await connect(sync, 7, [chat("s3", project: "web", session: "conv-1"), chat("s4", project: "web")])
         sync.hold("s3", "for the release chat")
         sync.hold("s4", "for a chat that never answered")
@@ -1022,8 +1029,9 @@ struct NeverLostTests {
     /// Written for a chat that hadn't answered anything yet: the Mac names its conversation later, and that is kept with it.
     @Test func learnsItsChatsConversationOnceTheMacNamesItAndFindsItAfterARestart() async {
         let store = MemoryOutbox()
-        let sync = sync(store)
-        _ = await connect(sync, 7, [chat("s2", project: "web")])
+        let sync = await sync(store)
+        // The link drops whatever is sent on it, so it keeps waiting.
+        _ = await connect(sync, 7, [chat("s2", project: "web")], fail: ["send": closed])
         sync.hold("s2", "and add tests")
         sync.onPushed(.chats(.init(chats: [chat("s2", project: "web", session: "conv-7")])))
         await settle()
@@ -1035,7 +1043,7 @@ struct NeverLostTests {
     /// Sent while what waited is still going: it goes after them, in the order written.
     @Test func sentWhileOthersWaitGoesAfterThem() async {
         let store = MemoryOutbox()
-        let sync = sync(store)
+        let sync = await sync(store)
         _ = await connect(sync, 7, [chat("a")])
         sync.hold("a", "first")
         let back = FakeSession(epoch: 7, features: ["sendline"])
@@ -1058,27 +1066,31 @@ struct NeverLostTests {
     /// Photos are kept while the app runs only: one whose photos went with the app doesn't go without them, and says so.
     @Test func withPhotosTheAppDidntKeepSaysSoInsteadOfGoingWithout() async {
         let store = MemoryOutbox([Held(slot: "a", text: "what is this?", clientId: "m-5", epoch: 7, at: 50, project: nil, images: 2)], epoch: 7)
-        let sync = sync(store)
+        let sync = await sync(store)
         await sync.restoreHeld()
         let back = await connect(sync, 7, [chat("a")], features: ["sendline", "images"])
         #expect(back.ops("send").isEmpty)
-        #expect(mine(sync).first?.failed == Sync.photosLost && mine(sync).first?.stale == false)
+        // Under Not sent, kept past the app, saying why, where the user can copy it or send it to a chat without them.
+        #expect(mine(sync).isEmpty)
+        #expect(sync.notSent.map(\.why) == [Sync.photosLost])
+        #expect(store.kept.held.isEmpty && store.kept.notSent.map(\.clientId) == ["m-5"])
     }
 
     /// A Mac that keeps no line can't tell a message sent twice: one that may have reached it isn't sent again by itself.
     @Test func thatMayHaveReachedAnOlderMacIsLeftForTryAgain() async {
         let store = MemoryOutbox([Held(slot: "a", text: "rm the cache", clientId: "m-5", epoch: 7, at: 50, project: nil, tried: true)], epoch: 7)
-        let sync = sync(store)
+        let sync = await sync(store)
         await sync.restoreHeld()
         let back = await connect(sync, 7, [chat("a")], features: [])
         #expect(back.ops("send").isEmpty)
-        #expect(mine(sync).first?.failed == Sync.maybeSent)
+        #expect(mine(sync).isEmpty)
+        #expect(sync.notSent.map(\.why) == [Sync.maybeSent])
     }
 
     /// A notification's Reply with no link waits like any message, and goes once the Mac is back.
     @Test func aRepliedNotificationWaitsForTheMacAndGoesOnceItIsBack() async throws {
         let store = MemoryOutbox([], epoch: 7)
-        let sync = sync(store)
+        let sync = await sync(store)
         await sync.restoreHeld()
         #expect(try await sync.sendReply("a", "yes, merge it") == false)
         #expect(store.kept.held.map(\.text) == ["yes, merge it"])
@@ -1096,19 +1108,20 @@ struct NeverLostTests {
     /// under its own id, or is let go.
     @Test func notSentIsKeptUntilTheUserSendsItToAChatOrLetsItGo() async {
         let store = MemoryOutbox()
-        let first = sync(store)
+        let first = await sync(store)
         _ = await connect(first, 7, [chat("s3", project: "web"), chat("s4", project: "web")])
         first.hold("s3", "add the tests")
         first.hold("s4", "never mind")
         _ = await connect(first, 8, [chat("s1", project: "web", session: "conv-1")])
         await settle()
         #expect(store.kept.notSent.map(\.clientId) == ["m-1", "m-2"])
-        let again = sync(store, ids: ["m-9"])
+        let again = await sync(store, ids: ["m-9"])
         await again.restoreHeld()
         #expect(again.notSent.map(\.text) == ["add the tests", "never mind"])
         let back = await connect(again, 8, [chat("s1", project: "web", session: "conv-1")])
         await again.sendNotSent("m-1", to: "s1")
-        #expect(back.ops("send") == [send("s1", "add the tests", "m-1")])
+        // Under a new id: the Mac may already have taken the old one for the chat it was first written for.
+        #expect(back.ops("send") == [send("s1", "add the tests", "m-9")])
         #expect(mine(again, "s1").first?.text == "add the tests")
         again.dismissNotSent("m-2")
         await settle()
@@ -1119,7 +1132,7 @@ struct NeverLostTests {
     @Test func theKeychainKeepsNotSent() async {
         let box = KeychainOutbox(store: MemorySecrets())
         let kept = Kept(held: [], epoch: 8, notSent: [Held(slot: "s4", text: "never mind", clientId: "m-2", epoch: 7, at: 5, project: "web")])
-        await box.save(kept)
+        #expect(await box.save(kept))
         #expect(await box.load() == kept)
     }
 
@@ -1128,7 +1141,7 @@ struct NeverLostTests {
         let box = KeychainOutbox(store: MemorySecrets())
         let long = String(repeating: "word ", count: 3000)
         let kept = Kept(held: [Held(slot: "a", text: long, clientId: "m-1", epoch: 7, at: 5, project: "web", session: "conv-1", images: 1, tried: true)], epoch: 7)
-        await box.save(kept)
+        #expect(await box.save(kept))
         #expect(await box.load() == kept)
     }
 }

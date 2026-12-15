@@ -26,7 +26,10 @@ private final class Host: ActionHost {
         return !lost
     }
 
-    func hold(slot: String, text: String) async { calls.append("hold \(slot) \(text)") }
+    func hold(slot: String, text: String) async -> Bool {
+        calls.append("hold \(slot) \(text)")
+        return true
+    }
     func todoEdit(project: String, edit: RemoteTodoEdit) async throws {
         switch edit {
         case let .snooze(s): calls.append("todo \(project) snooze \(s.id) \(s.until)")

@@ -127,8 +127,8 @@ public protocol ActionHost: AnyObject {
     func answer(slot: String, requestId: String, allow: Bool) async throws
     /// Sends a reply: true once it went, false when it waits on this phone for the Mac (the link went with it).
     func send(slot: String, text: String) async throws -> Bool
-    /// Keeps a reply on this phone, shown in its chat, to go once the Mac can be reached.
-    func hold(slot: String, text: String) async
+    /// Keeps a reply on this phone, shown in its chat, to go once the Mac can be reached: whether it could.
+    func hold(slot: String, text: String) async -> Bool
     func todoEdit(project: String, edit: RemoteTodoEdit) async throws
     /// A notification of the phone's own, for what didn't work (the success is the notification going away).
     func tell(title: String, body: String) async
@@ -193,7 +193,9 @@ public final class ButtonRunner {
         }
         guard await host.connected(withinMs: connectWaitMs) else {
             if reply {
-                await host.hold(slot: slot, text: text)
+                guard await host.hold(slot: slot, text: text) else {
+                    return await fail("Lantern couldn't reach your Mac, or keep your reply on this phone. Open Lantern to send it.")
+                }
                 return await waits()
             }
             return await fail("Lantern couldn't reach your Mac. Open Lantern to do it.")

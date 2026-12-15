@@ -55,6 +55,11 @@ private func keepEnd(_ text: String) -> String {
     text.count > shellKeepChars ? String(text.suffix(shellKeepChars)) : text
 }
 
+/// Whether the Mac's copy of a message this phone sent is in the chat (it carries who sent it).
+private func echoed(_ view: ChatView, _ cid: String) -> Bool {
+    view.items.contains { if case let .user(u) = $0 { u.id == "local-\(cid)" && u.sentBy != nil } else { false } }
+}
+
 /// A message this phone sent that the Mac has no copy of: going, waiting for the Mac, or not sent. It stays when the chat is
 /// loaded again or cleared, since it is what was typed.
 private func unsent(_ item: Item) -> Bool {
@@ -306,6 +311,8 @@ public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
         s.webCards = cards
     case let .sending(slot, cid, text, at, thumbs, opening):
         var view = state.views[slot] ?? ChatView()
+        // The Mac told of it already: it went, and is shown as it has it.
+        if echoed(view, cid) { return state }
         // A new chat whose first message the Mac has already told of: it is there, and isn't shown twice.
         if opening, view.items.contains(where: { $0.kind == .user && !$0.id.hasPrefix("local-") }) { return state }
         var item = UserItem(id: "local-\(cid)", text: text, at: at, sentBy: nil)
@@ -317,6 +324,7 @@ public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
         s.views[slot] = view
     case let .held(slot, cid, text, at):
         var view = state.views[slot] ?? ChatView()
+        if echoed(view, cid) { return state }
         var item = UserItem(id: "local-\(cid)", text: text, at: at, sentBy: nil)
         item.held = true
         view.items = upsert(view.items, .user(item)) { old in
@@ -334,6 +342,22 @@ public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
         var view = state.views[to] ?? ChatView()
         view.items = upsert(view.items, .user(u))
         s.views[to] = view
+    case let .sent(slot, cid, since):
+        guard let view = state.views[slot], case let .user(u)? = view.items.first(where: { $0.kind == .user && $0.id == "local-\(cid)" }),
+              u.sentBy == nil else { return state }
+        // The history tells of it with no id (Lantern restarted after taking it, so it took it once): that copy is the message.
+        let told = view.items.contains {
+            if case let .user(o) = $0 { !o.id.hasPrefix("local-") && o.text == u.text && (o.at ?? 0) >= since - 60000 } else { false }
+        }
+        if told {
+            s.views[slot]?.items.removeAll { $0.kind == .user && $0.id == u.id }
+        } else {
+            s.views[slot]?.items = mapUser(view.items, u.id) {
+                $0.sending = false
+                $0.held = false
+                $0.failed = nil
+            }
+        }
     case let .letGo(slot, cid):
         guard state.views[slot] != nil else { return state }
         s.views[slot]?.items.removeAll { $0.kind == .user && $0.id == "local-\(cid)" }
@@ -383,6 +407,7 @@ private func pushed(_ state: SyncState, _ msg: ServerMessage) -> SyncState {
     case let .chats(m):
         s.chatsLoaded = true
         s.chats = m.chats
+        s.chatsEpoch = state.epoch
         s.workingSince = workingSince(state.workingSince, m.chats)
         // A start whose chat is listed is that chat now.
         s.starts = state.starts.filter { start in start.slot.map { slot in !m.chats.contains { $0.slot == slot } } ?? true }

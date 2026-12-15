@@ -23,6 +23,9 @@ public struct Held: Equatable, Sendable, Codable {
     public var images: Int
     /// It was asked of the Mac: a Mac that doesn't keep a line (and so can't tell a message sent twice) isn't sent it again.
     public var tried: Bool
+    /// In Not sent: why it didn't go (the Mac refused it, its photos weren't kept…). Nil: its chat couldn't be found, and it goes by
+    /// itself should the Mac list that chat after all.
+    public var why: String?
 
     public init(slot: String, text: String, clientId: String, epoch: Int?, at: Int, project: String?, projectKnown: Bool = true, session: String? = nil, images: Int = 0, tried: Bool = false) {
         self.slot = slot
@@ -38,7 +41,7 @@ public struct Held: Equatable, Sendable, Codable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case slot, text, clientId, epoch, at, project, session, images, tried
+        case slot, text, clientId, epoch, at, project, session, images, tried, why
     }
 
     // As the React Native app kept it: `project` absent means unknown, null means none.
@@ -54,6 +57,7 @@ public struct Held: Equatable, Sendable, Codable {
         session = try c.decodeIfPresent(String.self, forKey: .session)
         images = try c.decodeIfPresent(Int.self, forKey: .images) ?? 0
         tried = try c.decodeIfPresent(Bool.self, forKey: .tried) ?? false
+        why = try c.decodeIfPresent(String.self, forKey: .why)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -67,39 +71,143 @@ public struct Held: Equatable, Sendable, Codable {
         try c.encodeIfPresent(session, forKey: .session)
         if images > 0 { try c.encode(images, forKey: .images) }
         if tried { try c.encode(tried, forKey: .tried) }
+        try c.encodeIfPresent(why, forKey: .why)
     }
 }
 
-/// What waits, the Mac run this phone last spoke to (what a message written before any connection this launch is for), and the
-/// messages that waited and couldn't go (their chat couldn't be found again), until the user sends each to a chat or lets it go.
+/// A new chat asked for from this phone that the Mac hasn't made yet: its first message, what was sent from its page after it,
+/// and what it was asked on. Kept like a message, so the app closing doesn't lose what was typed.
+public struct HeldStart: Equatable, Sendable, Codable {
+    public var id: String
+    public var project: String
+    public var projectName: String
+    public var text: String
+    public var queued: [String]
+    public var clientId: String
+    public var at: Int
+    public var choice: NewChatChoice
+    /// How many photos went with it (kept while the app runs only).
+    public var images: Int
+    /// It was asked of the Mac, in this run of the Mac's (nil: not yet): asked again of another run, the Mac might make a second chat.
+    public var askedOf: Int?
+    public var asked: Bool
+
+    public init(id: String, project: String, projectName: String, text: String, queued: [String] = [], clientId: String, at: Int,
+                choice: NewChatChoice = .init(), images: Int = 0, asked: Bool = false, askedOf: Int? = nil) {
+        self.id = id
+        self.project = project
+        self.projectName = projectName
+        self.text = text
+        self.queued = queued
+        self.clientId = clientId
+        self.at = at
+        self.choice = choice
+        self.images = images
+        self.asked = asked
+        self.askedOf = askedOf
+    }
+}
+
+/// What waits, the Mac run this phone last spoke to (what a message written before any connection this launch is for), the
+/// messages that didn't go (Not sent) until the user sends each to a chat or lets it go, and the new chats not made yet.
 public struct Kept: Equatable, Sendable, Codable {
     public var held: [Held]
     public var epoch: Int?
     public var notSent: [Held]
-    public init(held: [Held] = [], epoch: Int? = nil, notSent: [Held] = []) {
+    public var starts: [HeldStart]
+    public init(held: [Held] = [], epoch: Int? = nil, notSent: [Held] = [], starts: [HeldStart] = []) {
         self.held = held
         self.epoch = epoch
         self.notSent = notSent
+        self.starts = starts
     }
+
+    enum CodingKeys: String, CodingKey {
+        case held, epoch, notSent, starts
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        held = try c.decodeIfPresent([Held].self, forKey: .held) ?? []
+        epoch = try c.decodeIfPresent(Int.self, forKey: .epoch)
+        notSent = try c.decodeIfPresent([Held].self, forKey: .notSent) ?? []
+        starts = try c.decodeIfPresent([HeldStart].self, forKey: .starts) ?? []
+    }
+
+    public var isEmpty: Bool { held.isEmpty && notSent.isEmpty && starts.isEmpty }
 }
 
 public protocol OutboxStore: AnyObject {
     func load() async -> Kept
-    func save(_ kept: Kept) async
+    /// Writes it all, or says it couldn't (the last copy then stays as it was).
+    func save(_ kept: Kept) async -> Bool
+    /// Forgets it all (the phone was unpaired: it was for another Mac).
+    func forget()
 }
 
 /// Keeps nothing past the app's run.
 public final class NoOutbox: OutboxStore {
     public init() {}
     public func load() async -> Kept { Kept() }
-    public func save(_: Kept) async {}
+    public func save(_: Kept) async -> Bool { true }
+    public func forget() {}
 }
 
-/// The outbox in the Keychain, where the React Native app kept it ("lantern.outbox"), so what waited goes after the update.
+/// The outbox as a file in the app's own container, readable once the phone was first unlocked after starting (a notification's
+/// Reply is kept while the phone is locked): whole, and as big as it needs to be, unlike a Keychain item. What an older build kept
+/// in the Keychain is read the first time, and let go of once it is in the file.
+public final class FileOutbox: OutboxStore {
+    /// Where the app keeps it.
+    public static var appURL: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("lantern-outbox.json")
+    }
+
+    private let url: URL
+    private var legacy: KeychainOutbox?
+
+    public init(url: URL, legacy: KeychainOutbox? = nil) {
+        self.url = url
+        self.legacy = legacy
+    }
+
+    public func load() async -> Kept {
+        if let data = try? Data(contentsOf: url) {
+            if let kept = try? JSONDecoder().decode(Kept.self, from: data) { return kept }
+            // Not readable: put aside, not written over, so what it held can still be got at.
+            try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))"))
+        }
+        return await legacy?.load() ?? Kept()
+    }
+
+    public func save(_ kept: Kept) async -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(kept)
+            #if os(iOS)
+                try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            #else
+                try data.write(to: url, options: [.atomic])
+            #endif
+        } catch {
+            return false
+        }
+        // In the file now: the Keychain's copy is an older build's.
+        if let legacy {
+            legacy.forget()
+            self.legacy = nil
+        }
+        return true
+    }
+
+    public func forget() {
+        try? FileManager.default.removeItem(at: url)
+        legacy?.forget()
+    }
+}
+
+/// The outbox in the Keychain, where the React Native app and earlier builds kept it ("lantern.outbox"): read once, then let go of
+/// for the file (see FileOutbox).
 public final class KeychainOutbox: OutboxStore {
-    /// How many wait at most, and how much of each is kept: all the Mac takes, since a message cut short would go cut short.
-    public static let kept = 50
-    static let textMax = 100_000
     static let key = "lantern.outbox"
     private let store: any SecretStore
 
@@ -113,29 +221,24 @@ public final class KeychainOutbox: OutboxStore {
         else { return Kept() }
         func list(_ key: String) -> [Held] {
             guard case let .array(list) = fields[key] else { return [] }
-            return list.compactMap { try? JSONDecoder().decode(Held.self, from: JSONEncoder().encode($0)) }.suffix(Self.kept)
+            return list.compactMap { try? JSONDecoder().decode(Held.self, from: JSONEncoder().encode($0)) }
         }
         var epoch: Int?
         if case let .number(n) = fields["epoch"] { epoch = Int(n) }
         return Kept(held: list("held"), epoch: epoch, notSent: list("notSent"))
     }
 
-    public func save(_ kept: Kept) async {
-        let trim = { (list: [Held]) in
-            Array(list.suffix(Self.kept).map { h in
-                var h = h
-                h.text = String(h.text.prefix(Self.textMax))
-                return h
-            })
+    public func save(_ kept: Kept) async -> Bool {
+        guard let data = try? JSONEncoder().encode(kept) else { return false }
+        do {
+            try store.set(String(decoding: data, as: UTF8.self), for: Self.key)
+            return true
+        } catch {
+            return false
         }
-        guard let data = try? JSONEncoder().encode(Kept(held: trim(kept.held), epoch: kept.epoch, notSent: trim(kept.notSent))) else { return }
-        // Not kept on the phone: it holds until the app closes.
-        try? store.set(String(decoding: data, as: UTF8.self), for: Self.key)
     }
 
-    /// Forgets what waits, and the Mac run (the phone was unpaired: it was for another Mac).
     public func forget() {
         try? store.delete(Self.key)
     }
 }
-

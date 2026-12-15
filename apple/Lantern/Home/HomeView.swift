@@ -113,7 +113,16 @@ struct HomeView: View {
                     SectionHeader(text: "From web Claude")
                 }
             }
-            // Messages that waited for the Mac and couldn't find their chat again: kept until each is sent to a chat or let go.
+            // What waits for the Mac couldn't be written down on this phone: closing the app now would lose it.
+            if query.isEmpty, let problem = model.sync.keepProblem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.del)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .selectionDisabled()
+            }
+            // Messages that didn't go and aren't shown in a chat: kept until each is sent to a chat or let go.
             if query.isEmpty, !model.sync.notSent.isEmpty {
                 Section {
                     ForEach(model.sync.notSent, id: \.clientId) { held in

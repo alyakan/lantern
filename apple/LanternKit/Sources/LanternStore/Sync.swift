@@ -50,7 +50,7 @@ nonisolated public struct PickedImage: Equatable, Sendable {
 }
 
 /// What a new chat may be started on (see Sync.startChat).
-public struct NewChatChoice: Equatable, Sendable {
+public struct NewChatChoice: Equatable, Sendable, Codable {
     public var permissions: RemotePermissions?
     public var preset: String?
     public var workflow: RemoteWorkflow?
@@ -119,6 +119,8 @@ final class Gate {
 final class KeptStart {
     let id: String
     let project: String
+    let projectName: String
+    let at: Int
     let text: String
     let choice: NewChatChoice
     let images: [PickedImage]
@@ -130,10 +132,18 @@ final class KeptStart {
     var going = false
     /// Its ask was lost with the link (not refused by the Mac): asked again, by the same id, once the next connection is up.
     var linkLost = false
+    /// It was asked of the Mac, and of which run (kept, so the app closing meanwhile doesn't ask another run, which might make a second chat).
+    var asked = false
+    var askedOf: Int?
+    /// How many photos it had when it was kept (they aren't kept past the app).
+    var imageCount: Int
 
-    init(id: String, project: String, text: String, choice: NewChatChoice, images: [PickedImage], clientId: String) {
+    init(id: String, project: String, projectName: String, at: Int, text: String, choice: NewChatChoice, images: [PickedImage], clientId: String) {
         self.id = id
         self.project = project
+        self.projectName = projectName
+        self.at = at
+        imageCount = images.count
         self.text = text
         self.choice = choice
         self.images = images
@@ -164,16 +174,37 @@ public final class Sync {
     public static let keepClosed = 4
     /// What a message that waited says when its photos weren't kept (the app closed meanwhile): it doesn't go without them.
     public static let photosLost = "The app closed before this went, and its photos weren't kept. Attach them again to send it."
+    /// What a message says that the phone couldn't keep (there are too many waiting).
+    public static let tooMany = "Too many messages are waiting for your Mac on this phone. Send this once they have gone."
+    /// What Home says when what waits couldn't be written down.
+    public static let notKept = "Lantern couldn't save the messages waiting for your Mac on this phone. Keep the app open until they have gone."
+    /// What a start says that was asked of a Mac that restarted before it answered.
+    public static let startUnsure = "Your Mac restarted before it said whether it started this chat. Check the chats on your Mac before you try again."
+    /// What a start says whose photos weren't kept (the app closed meanwhile).
+    public static let startPhotosLost = "The app closed before this chat started, and its photos weren't kept. Try again sends the words only."
+    /// The most messages kept waiting (and not sent) on this phone.
+    public static let outboxMax = 200
     /// What a message lost with the link to an older Mac says: that Mac can't tell a message sent twice, so it isn't sent again by itself.
     public static let maybeSent = "The connection to your Mac closed before it said whether this went. Check the chat on your Mac before you try again."
     /// How long held messages wait for a new connection's chat list before they are checked against what is known.
     static let chatsWait: Duration = .seconds(4)
+    /// How long after a restarted Mac's first chat list a message whose chat isn't in it waits for the Mac to list it (it lists the
+    /// chats it restores as it restores them) before it goes to Not sent.
+    public static let settleWait: Duration = .seconds(15)
+    /// How soon a message the Mac didn't answer in time is asked again while the link is still up (the Mac takes it once).
+    public static let retryAfter: Duration = .seconds(5)
     static let notConnected = LinkError.linkLost("Not connected to your Mac.")
 
     public private(set) var state = SyncState()
-    /// Messages that waited for the Mac and couldn't go: their chat couldn't be found again (it was closed, or Lantern restarted
-    /// before it had a conversation). Kept on this phone, oldest first, until each is sent to a chat or let go (Home lists them).
-    public private(set) var notSent: [Held] = []
+    /// Messages that didn't go and aren't shown in a chat, oldest first: their chat couldn't be found again (it was closed, or
+    /// Lantern restarted before it had a conversation), or they failed in an earlier run of the app. Kept on this phone until each is
+    /// sent to a chat or let go (Home lists them).
+    public var notSent: [Held] { parked.filter { !inChat.contains($0.clientId) } }
+    /// Why what waits couldn't be written down (nil: it was): Home says so.
+    public private(set) var keepProblem: String?
+    /// Every message that didn't go, kept: those that failed in this run show in their chat (`inChat`) as well.
+    private var parked: [Held] = []
+    private var inChat: Set<String> = []
     /// The chats whose follow is out, by the ask's number: the Mac answers once it has sent all the chat missed, so until then the
     /// chat may be behind and says so.
     public private(set) var catchingUp: [String: Int] = [:]
@@ -196,6 +227,8 @@ public final class Sync {
     @ObservationIgnored private let now: () -> Int
     @ObservationIgnored private let newId: () -> String
     @ObservationIgnored private let store: any OutboxStore
+    @ObservationIgnored private let settleWaitFor: Duration
+    @ObservationIgnored private let retryAfterFor: Duration
 
     @ObservationIgnored private var queue: [SyncAction] = []
     @ObservationIgnored private var scheduled = false
@@ -217,11 +250,17 @@ public final class Sync {
     @ObservationIgnored private var sendingHeld = false
     /// Asked to send what waits while it was already being sent (a new connection, a new message): it goes round again.
     @ObservationIgnored private var heldAgain = false
-    @ObservationIgnored private var lastKeep: Task<Void, Never>?
+    @ObservationIgnored private var lastKeep: Task<Bool, Never>?
+    /// The messages the Mac told of (its copy carried their id): they went, whatever became of their ask.
+    @ObservationIgnored private var delivered: Set<String> = []
+    /// The Mac run whose chat list has been seen, and whether it has had time to list the chats it restores (see `settleWait`).
+    @ObservationIgnored private var listedEpoch: Int?
+    @ObservationIgnored private var runSettled = false
+    @ObservationIgnored private var restoring = false
     /// The Mac run this phone last spoke to, kept between launches.
     @ObservationIgnored private var lastEpoch: Int?
     /// Done once what waited when the app last closed has been read back: nothing is saved or sent before it.
-    @ObservationIgnored private var restored = Gate(open: true)
+    @ObservationIgnored private var restored: Gate
     /// The chat list a new connection starts with (the Mac sends it first): what waited is checked against it before it goes.
     @ObservationIgnored private var freshChats = Gate(open: true)
     @ObservationIgnored private var starting: [String: KeptStart] = [:]
@@ -241,8 +280,14 @@ public final class Sync {
         },
         now: @escaping () -> Int = { Int(Date().timeIntervalSince1970 * 1000) },
         newId: (() -> String)? = nil,
-        outbox: any OutboxStore = NoOutbox()
+        outbox: any OutboxStore = NoOutbox(),
+        settleWait: Duration = Sync.settleWait,
+        retryAfter: Duration = Sync.retryAfter
     ) {
+        self.settleWaitFor = settleWait
+        self.retryAfterFor = retryAfter
+        // Nothing is written before what was kept is read back (restoreHeld), or it would be written over.
+        restored = Gate(open: outbox is NoOutbox)
         self.schedule = schedule
         self.now = now
         var ids = 0
@@ -281,7 +326,7 @@ public final class Sync {
     #if DEBUG
         /// Puts messages in Not sent with no Mac behind them (screenshots and previews only).
         public func pretendNotSent(_ list: [Held]) {
-            notSent = list
+            parked = list
         }
 
         /// Puts a chat's messages in place with no Mac behind them (screenshots and previews only).
@@ -325,17 +370,25 @@ public final class Sync {
 
     /// What the Mac pushed (Connection's onPushed). A chat list that moved on also refreshes what waits on you.
     public func onPushed(_ msg: ServerMessage) {
-        if case let .chats(c) = msg {
+        switch msg {
+        case let .chats(c):
             learnSessions(c.chats)
             let statuses = { (cs: [RemoteChat]) in cs.map { "\($0.slot):\($0.status)" } }
             if statuses(c.chats) != statuses(state.chats) { Task { await self.refreshWaiting() } }
             // Messages that waited for the Mac are checked against it: in the state before they are looked at.
-            if !freshChats.isOpen {
-                apply(.pushed(msg))
-                flush()
-                freshChats.open()
-                return
-            }
+            apply(.pushed(msg))
+            if !freshChats.isOpen || hasWaiting { flush() }
+            freshChats.open()
+            listed()
+            // A list that moved on may have the chat one waits for (a restarted Mac lists the chats it restores as it goes).
+            if hasWaiting { Task { await self.sendHeld() } }
+            return
+        case let .event(e):
+            told([e.event])
+        case let .reset(r):
+            told(r.events)
+        default:
+            break
         }
         apply(.pushed(msg))
         if case let .reset(r) = msg, r.done { Task { await self.refreshWaiting() } }
@@ -345,7 +398,9 @@ public final class Sync {
     public func reset() {
         queue = []
         outbox = []
-        notSent = []
+        parked = []
+        inChat = []
+        delivered = []
         claimed = []
         waits = [:]
         photos = [:]
@@ -374,8 +429,16 @@ public final class Sync {
         }
         if !away { for slot in followed { subscribe(slot) } }
         // Starts whose ask was lost with the last link go on by themselves.
-        if has("newchatstart") {
-            for kept in starting.values.sorted(by: { $0.id < $1.id }) where kept.linkLost { retryStart(kept.id) }
+        for kept in starting.values.sorted(by: { $0.id < $1.id }) where kept.linkLost {
+            // An older Mac can't tell a start asked twice: only one never asked goes by itself.
+            if kept.asked, !has("newchatstart") { continue }
+            // Asked of a run the Mac has since left: it may have made it, and this run doesn't know the start. The user decides.
+            if kept.asked, let of = kept.askedOf, of != session.welcome.epoch {
+                kept.linkLost = false
+                apply(.startFailed(id: kept.id, problem: Self.startUnsure))
+                continue
+            }
+            retryStart(kept.id)
         }
         Task {
             await self.sendHeld()
@@ -511,36 +574,99 @@ public final class Sync {
     // MARK: Messages
 
     /// A message written while the Mac can't be reached: it shows as waiting, kept on the phone, and goes once a connection is up.
-    public func hold(_ slot: String, _ text: String) {
-        let held = enqueue(slot, text, clientId: newId(), at: now())
+    /// False when the phone can't keep it (too many wait).
+    @discardableResult
+    public func hold(_ slot: String, _ text: String) -> Bool {
+        guard let held = enqueue(slot, text, clientId: newId(), at: now()) else { return false }
         apply(.held(slot: slot, clientId: held.clientId, text: text, at: held.at))
+        return true
     }
 
     /// Puts a message in the outbox (in place of the one with its id: Try again), with what is known of its chat now, and keeps it.
+    /// Nil when too many wait already: it is said at once, never dropped later.
     @discardableResult
-    private func enqueue(_ slot: String, _ text: String, clientId: String, at: Int, images: Int = 0) -> Held {
+    private func enqueue(_ slot: String, _ text: String, clientId: String, at: Int, images: Int = 0) -> Held? {
         let chat = state.chats.first { $0.slot == slot }
         let held = Held(slot: slot, text: text, clientId: clientId, epoch: state.epoch ?? lastEpoch, at: at, project: chat?.project,
                         projectKnown: chat != nil, session: chat?.session, images: images)
-        if let i = outbox.firstIndex(where: { $0.clientId == clientId }) { outbox[i] = held } else { outbox.append(held) }
+        if let i = outbox.firstIndex(where: { $0.clientId == clientId }) {
+            outbox[i] = held
+        } else {
+            guard outbox.count + parked.count < Self.outboxMax else { return nil }
+            outbox.append(held)
+        }
         keep()
         return held
     }
 
-    /// Takes a message out of the outbox: it went, or the Mac refused it (it says why, and Try again puts it back).
+    /// Takes a message out of the outbox: it went.
     private func drop(_ clientId: String) {
+        waits[clientId] = nil
         guard outbox.contains(where: { $0.clientId == clientId }) else { return }
         outbox.removeAll { $0.clientId == clientId }
-        waits[clientId] = nil
         keep()
     }
 
-    /// What waits learns its chat's conversation once the Mac names it (a chat that hadn't answered anything when it was written),
-    /// while the chat is still that run's: after a restart it is found by it.
+    /// A message that didn't go: out of the outbox, into Not sent, with why (nil: its chat couldn't be found). `shown`: it says so in
+    /// its chat, so Home doesn't list it while the app runs.
+    private func park(_ held: Held, why: String?, shown: Bool) {
+        var held = held
+        held.why = why
+        outbox.removeAll { $0.clientId == held.clientId }
+        waits[held.clientId] = nil
+        parked.removeAll { $0.clientId == held.clientId }
+        parked.append(held)
+        if shown { inChat.insert(held.clientId) } else { inChat.remove(held.clientId) }
+        keep()
+    }
+
+    /// Takes a message out of Not sent (it goes again, or is let go).
+    @discardableResult
+    private func unpark(_ clientId: String) -> Held? {
+        guard let held = parked.first(where: { $0.clientId == clientId }) else { return nil }
+        parked.removeAll { $0.clientId == clientId }
+        inChat.remove(clientId)
+        keep()
+        return held
+    }
+
+    /// The Mac told of messages this phone sent (its copies carry their ids): they went, whatever became of their asks.
+    private func told(_ events: [RemoteEvent]) {
+        for case let .userText(e) in events {
+            guard let by = e.sentBy, let colon = by.lastIndex(of: ":") else { continue }
+            let cid = String(by[by.index(after: colon)...])
+            guard outbox.contains(where: { $0.clientId == cid }) || parked.contains(where: { $0.clientId == cid }) else { continue }
+            delivered.insert(cid)
+            drop(cid)
+            unpark(cid)
+        }
+    }
+
+    /// Whether anything waits that a chat list could send: in the outbox, or in Not sent for want of its chat.
+    private var hasWaiting: Bool {
+        !outbox.isEmpty || parked.contains { $0.why == nil && !inChat.contains($0.clientId) }
+    }
+
+    /// The first list of a Mac run: the chats it restores have a while to be listed before what waits for one gives up on it.
+    private func listed() {
+        guard let epoch = state.epoch, listedEpoch != epoch else { return }
+        listedEpoch = epoch
+        runSettled = false
+        let wait = settleWaitFor
+        Task {
+            try? await Task.sleep(for: wait)
+            guard self.listedEpoch == epoch else { return }
+            self.runSettled = true
+            if self.hasWaiting { await self.sendHeld() }
+        }
+    }
+
+    /// What waits follows its chat's conversation as the Mac names it (a chat that hadn't answered anything yet) or changes it
+    /// (cleared, or another one), while the chat is still that run's: after a restart it is found by it.
     private func learnSessions(_ chats: [RemoteChat]) {
         var learnt = false
-        for i in outbox.indices where outbox[i].session == nil && outbox[i].epoch != nil && outbox[i].epoch == state.epoch {
-            guard let chat = chats.first(where: { $0.slot == outbox[i].slot }), let session = chat.session,
+        for i in outbox.indices where outbox[i].epoch != nil && outbox[i].epoch == state.epoch {
+            guard let chat = chats.first(where: { $0.slot == outbox[i].slot }), let session = chat.session, session != outbox[i].session,
                   !outbox[i].projectKnown || chat.project == outbox[i].project else { continue }
             outbox[i].session = session
             learnt = true
@@ -551,46 +677,71 @@ public final class Sync {
     private func keep() {
         let before = lastKeep
         lastKeep = Task {
-            await before?.value
+            _ = await before?.value
             await self.restored.wait(within: .seconds(3600))
-            await self.store.save(Kept(held: self.outbox, epoch: self.lastEpoch, notSent: self.notSent))
+            let starts = self.starting.values.filter { $0.slot == nil }.sorted { $0.at < $1.at }.map {
+                HeldStart(id: $0.id, project: $0.project, projectName: $0.projectName, text: $0.text, queued: $0.queued, clientId: $0.clientId,
+                          at: $0.at, choice: $0.choice, images: max($0.images.count, $0.imageCount), asked: $0.asked, askedOf: $0.askedOf)
+            }
+            let ok = await self.store.save(Kept(held: self.outbox, epoch: self.lastEpoch, notSent: self.parked, starts: starts))
+            self.keepProblem = ok ? nil : Self.notKept
+            return ok
         }
     }
 
-    /// Once what waits is written down (the app may be put to sleep as soon as a notification's reply is handed over).
-    public func outboxKept() async {
-        await lastKeep?.value
+    /// Once what waits is written down (the app may be put to sleep as soon as a notification's reply is handed over): whether it was.
+    @discardableResult
+    public func outboxKept() async -> Bool {
+        await lastKeep?.value ?? true
     }
 
-    /// At launch: what waited when the app last closed shows again, waiting as it was, before anything written since.
+    /// At launch: what waited when the app last closed shows again, waiting as it was, before anything written since; what didn't
+    /// go is under Not sent (the chats it was shown in were the app's last run's); and the new chats not made yet are back.
     public func restoreHeld() async {
-        let gate = Gate()
-        restored = gate
+        guard !restoring else { return }
+        restoring = true
         let kept = await store.load()
         if lastEpoch == nil { lastEpoch = kept.epoch }
         let back = kept.held.filter { h in !outbox.contains { $0.clientId == h.clientId } }
         for h in back { apply(.held(slot: h.slot, clientId: h.clientId, text: h.text, at: h.at)) }
         outbox = (back + outbox).sorted { $0.at < $1.at }
-        notSent = kept.notSent.filter { h in !notSent.contains { $0.clientId == h.clientId } } + notSent
-        gate.open()
+        parked = kept.notSent.filter { h in !parked.contains { $0.clientId == h.clientId } } + parked
+        for start in kept.starts where starting[start.id] == nil { restoreStart(start) }
+        restored.open()
+        keep()
         // Connected before they were read back: they go now.
-        if session != nil, !outbox.isEmpty { Task { await self.sendHeld() } }
+        if session != nil, hasWaiting { Task { await self.sendHeld() } }
     }
 
-    /// The chat a message that waited is for now: in the run it was written for, its own slot; after Lantern restarted, the chat
-    /// with its conversation, whatever it is called now. Either way only in the project it was written in. Nil: it can't be told.
-    private func chatFor(_ held: Held) -> RemoteChat? {
+    private enum Match {
+        case chat(RemoteChat)
+        /// Not known yet: the Mac's list for this connection hasn't come, or a restarted Mac may still list it.
+        case wait
+        /// Its chat isn't there (closed, another project's now, or it can't be told which).
+        case gone
+    }
+
+    /// The chat a message that waited is for now, only ever from the list of the Mac run this connection is to: in the run it was
+    /// written for, its own slot; after Lantern restarted, the one chat with its conversation, whatever it is called now. Either way
+    /// only in the project it was written in.
+    private func match(_ held: Held) -> Match {
+        guard let epoch = state.epoch, state.chatsEpoch == epoch, freshChats.isOpen else { return .wait }
         let fits = { (chat: RemoteChat) in !held.projectKnown || chat.project == held.project }
-        if let epoch = held.epoch, epoch == state.epoch {
-            return state.chats.first { $0.slot == held.slot && fits($0) }
+        if held.epoch == epoch {
+            return state.chats.first { $0.slot == held.slot && fits($0) }.map(Match.chat) ?? .gone
         }
-        guard let session = held.session else { return nil }
-        return state.chats.first { $0.session == session && fits($0) }
+        if let session = held.session {
+            let found = state.chats.filter { $0.session == session && fits($0) }
+            if found.count == 1 { return .chat(found[0]) }
+            // Two chats with one conversation (a thread before its own start): which one isn't guessed.
+            if found.count > 1 { return .gone }
+        }
+        return runSettled ? .gone : .wait
     }
 
     /// Sends what waited for the Mac, one after another so they arrive in the order written, and only to the chat it was
     /// written for (found again by its conversation when Lantern restarted): one whose chat can't be told isn't sent to whatever
-    /// has its old name; it leaves the chat for `notSent`, where the user picks the chat it goes to.
+    /// has its old name; it leaves the chat for Not sent, where the user picks the chat it goes to.
     private func sendHeld() async {
         if sendingHeld {
             heldAgain = true
@@ -606,30 +757,39 @@ public final class Sync {
 
     private func sendHeldOnce() async {
         await restored.wait(within: .seconds(3600))
-        guard !outbox.isEmpty else { return }
-        // The latest connection's list: one that came up meanwhile has its own (see onSession).
-        var waited: Gate?
-        while waited !== freshChats {
-            waited = freshChats
-            await waited?.wait(within: Self.chatsWait)
-        }
+        guard session != nil else { return }
         flush()
-        while session != nil, let held = outbox.first(where: { !claimed.contains($0.clientId) }) {
-            guard let chat = chatFor(held) else {
-                notSent.append(held)
-                drop(held.clientId)
+        // In Not sent for want of its chat, and the chat is listed now: it goes after all.
+        for held in parked where held.why == nil && !inChat.contains(held.clientId) {
+            guard case .chat = match(held) else { continue }
+            unpark(held.clientId)
+            outbox.append(held)
+            outbox.sort { $0.at < $1.at }
+            keep()
+        }
+        var later: Set<String> = []
+        while session != nil, let held = outbox.first(where: { !claimed.contains($0.clientId) && !later.contains($0.clientId) }) {
+            let chat: RemoteChat
+            switch match(held) {
+            case .wait:
+                later.insert(held.clientId)
+                continue
+            case .gone:
+                park(held, why: nil, shown: false)
                 apply(.letGo(slot: held.slot, clientId: held.clientId))
                 continue
+            case let .chat(c):
+                chat = c
             }
             let images = photos[held.clientId] ?? []
             if held.images > 0, images.isEmpty {
-                drop(held.clientId)
-                apply(.sendFailed(slot: held.slot, clientId: held.clientId, error: Self.photosLost))
+                park(held, why: Self.photosLost, shown: false)
+                apply(.letGo(slot: held.slot, clientId: held.clientId))
                 continue
             }
             if held.tried, !has("sendline") {
-                drop(held.clientId)
-                apply(.sendFailed(slot: held.slot, clientId: held.clientId, error: Self.maybeSent))
+                park(held, why: Self.maybeSent, shown: false)
+                apply(.letGo(slot: held.slot, clientId: held.clientId))
                 continue
             }
             // Lantern restarted and named the chat afresh: the message goes with it, and is for this run now.
@@ -657,11 +817,15 @@ public final class Sync {
     public func send(_ slot: String, _ text: String, images: [PickedImage] = [], clientId: String? = nil, wait: Duration? = nil) async {
         let clientId = clientId ?? newId()
         let at = now()
+        unpark(clientId)
         apply(.sending(slot: slot, clientId: clientId, text: text, at: at, thumbs: images.map(\.uri)))
+        guard enqueue(slot, text, clientId: clientId, at: at, images: images.count) != nil else {
+            apply(.sendFailed(slot: slot, clientId: clientId, error: Self.tooMany))
+            return
+        }
         if !images.isEmpty { photos[clientId] = images }
         if let wait { waits[clientId] = wait }
-        enqueue(slot, text, clientId: clientId, at: at, images: images.count)
-        if session == nil || sendingHeld || outbox.contains(where: { $0.clientId != clientId && !claimed.contains($0.clientId) }) {
+        if session == nil || !restored.isOpen || sendingHeld || outbox.contains(where: { $0.clientId != clientId && !claimed.contains($0.clientId) }) {
             apply(.held(slot: slot, clientId: clientId, text: text, at: at))
             if session != nil { Task { await self.sendHeld() } }
             return
@@ -672,12 +836,12 @@ public final class Sync {
         _ = await deliver(slot, text, images, clientId, wait ?? waits[clientId])
     }
 
-    /// Sends a message that couldn't go (see `notSent`) to the chat the user picked, under its own id (so the Mac takes it once, should
-    /// it have taken it before Lantern restarted). Photos the app no longer has stay behind: the words go.
+    /// Sends a message from Not sent to the chat the user picked, under a new id: its own may be the Mac's already (it went to the
+    /// chat it was for before Lantern restarted), and the Mac would take it as sent. Photos the app no longer has stay behind.
     public func sendNotSent(_ clientId: String, to slot: String) async {
-        guard let held = notSent.first(where: { $0.clientId == clientId }) else { return }
-        notSent.removeAll { $0.clientId == clientId }
-        await send(slot, held.text, images: photos[clientId] ?? [], clientId: clientId)
+        guard let held = unpark(clientId) else { return }
+        let images = photos.removeValue(forKey: clientId) ?? []
+        await send(slot, held.text, images: images)
     }
 
     /// Whether this phone still has the photos of a message (they are kept while the app runs only).
@@ -687,10 +851,8 @@ public final class Sync {
 
     /// Lets go of a message that couldn't go (the user copied it, or doesn't want it any more).
     public func dismissNotSent(_ clientId: String) {
-        guard notSent.contains(where: { $0.clientId == clientId }) else { return }
-        notSent.removeAll { $0.clientId == clientId }
+        guard unpark(clientId) != nil else { return }
         photos[clientId] = nil
-        keep()
     }
 
     /// Sends again a message that didn't go, in its own place and under its own id.
@@ -702,7 +864,7 @@ public final class Sync {
     }
 
     /// Sends a message already shown as sending, and kept in the outbox: whether it went, waits for the Mac, or was refused (it
-    /// says why, and its photos are kept for Try again).
+    /// says why in its chat, its photos are kept for Try again, and it is kept under Not sent should the app close).
     private func deliver(_ slot: String, _ text: String, _ images: [PickedImage], _ clientId: String, _ wait: Duration?) async -> Delivery {
         let line = has("sendline")
         var carded = false
@@ -711,6 +873,8 @@ public final class Sync {
             outbox[i].tried = true
             keep()
         }
+        let since = outbox.first { $0.clientId == clientId }?.at ?? now()
+        let asked = session
         do {
             // Only to a Mac that says it takes them: an older one would send the words and say nothing of the pictures.
             if !images.isEmpty, !has("images") { throw SyncError("This Mac can't take photos yet. Update Lantern on it.") }
@@ -724,21 +888,43 @@ public final class Sync {
             _ = try await ask(request, within: wait ?? (images.isEmpty ? nil : Session.uploadWait))
             photos[clientId] = nil
             drop(clientId)
+            // It went, or the Mac had it already (told of it, or from before a restart): it stops showing as going.
+            apply(.sent(slot: slot, clientId: clientId, since: since))
             if carded { onSent?(clientId) }
             return .went
         } catch {
-            if !images.isEmpty { photos[clientId] = images }
             if carded { onFailed?(clientId) }
+            // The Mac told of it meanwhile: it went.
+            if delivered.contains(clientId) {
+                photos[clientId] = nil
+                return .went
+            }
+            if !images.isEmpty { photos[clientId] = images }
             // Lost with the link, to a Mac that keeps a line: it goes again by the same id once the Mac is back, and the Mac takes it
             // once (even after Lantern restarted). It says it waits, as one written while the Mac couldn't be reached does.
             if line, lostWithLink(error), outbox.contains(where: { $0.clientId == clientId }) {
-                apply(.held(slot: slot, clientId: clientId, text: text, at: now()))
+                apply(.held(slot: slot, clientId: clientId, text: text, at: since))
+                // The Mac didn't answer in time over a link that is still up: asked again soon, not only at the next connection.
+                if case .noReply? = error as? LinkError {
+                    let after = retryAfterFor
+                    Task {
+                        try? await Task.sleep(for: after)
+                        if self.session != nil, self.session === asked { await self.sendHeld() }
+                    }
+                }
                 return .waits
             }
-            drop(clientId)
+            let held = outbox.first { $0.clientId == clientId } ?? unsentHeld(slot, text, clientId, at: since)
+            park(held, why: words(error), shown: true)
             apply(.sendFailed(slot: slot, clientId: clientId, error: words(error)))
             return .refused
         }
+    }
+
+    /// A message as the outbox keeps it, for one that wasn't in it.
+    private func unsentHeld(_ slot: String, _ text: String, _ clientId: String, at: Int) -> Held {
+        let chat = state.chats.first { $0.slot == slot }
+        return Held(slot: slot, text: text, clientId: clientId, epoch: state.epoch, at: at, project: chat?.project, projectKnown: chat != nil, session: chat?.session)
     }
 
     /// Whether the Mac answers over this connection now (a round trip), which a connection that looks up may not.
@@ -747,12 +933,14 @@ public final class Sync {
     }
 
     /// A notification's Reply: true once it went. When the Mac can't be reached (or the link went with it), it waits on this
-    /// phone like any message, shown in its chat, and goes once the Mac is back: false. Throws why the Mac refused it.
+    /// phone like any message, shown in its chat, and goes once the Mac is back: false. Throws why the Mac refused it (it is kept
+    /// under Not sent), or that the phone couldn't keep it.
     public func sendReply(_ slot: String, _ text: String) async throws -> Bool {
         let clientId = newId()
-        enqueue(slot, text, clientId: clientId, at: now())
+        let at = now()
+        guard enqueue(slot, text, clientId: clientId, at: at) != nil else { throw SyncError(Self.tooMany) }
         defer { claimed.remove(clientId) }
-        if session != nil {
+        if session != nil, restored.isOpen {
             claimed.insert(clientId)
             do {
                 _ = try await ask(.send(.init(clientId: clientId, slot: slot, text: text)))
@@ -760,15 +948,16 @@ public final class Sync {
                 await outboxKept()
                 return true
             } catch {
+                if delivered.contains(clientId) { return true }
                 guard has("sendline"), lostWithLink(error) else {
-                    drop(clientId)
+                    park(outbox.first { $0.clientId == clientId } ?? unsentHeld(slot, text, clientId, at: at), why: words(error), shown: false)
                     await outboxKept()
                     throw error
                 }
             }
         }
-        apply(.held(slot: slot, clientId: clientId, text: text, at: now()))
-        await outboxKept()
+        apply(.held(slot: slot, clientId: clientId, text: text, at: at))
+        guard await outboxKept() else { throw SyncError(Self.notKept) }
         return false
     }
 
@@ -825,10 +1014,32 @@ public final class Sync {
     /// the chat by the start's id with no message, and the first message then goes into the chat as any message does; an older Mac
     /// takes the message with the chat.
     public func startChat(id: String, project: String, projectName: String, text: String, choice: NewChatChoice = .init(), images: [PickedImage] = []) {
-        let kept = KeptStart(id: id, project: project, text: text, choice: choice, images: images, clientId: newId())
+        let at = now()
+        let kept = KeptStart(id: id, project: project, projectName: projectName, at: at, text: text, choice: choice, images: images, clientId: newId())
         starting[id] = kept
-        apply(.startAdded(ChatStart(id: id, project: project, projectName: projectName, text: text, thumbs: images.map(\.uri), at: now())))
+        apply(.startAdded(ChatStart(id: id, project: project, projectName: projectName, text: text, thumbs: images.map(\.uri), at: at)))
+        keep()
         Task { await self.makeStart(kept) }
+    }
+
+    /// A start kept when the app last closed, shown again: one never asked of the Mac, or asked of the run it will reach, goes on by
+    /// itself at the next connection (see onSession); one whose photos weren't kept says so first.
+    private func restoreStart(_ held: HeldStart) {
+        let kept = KeptStart(id: held.id, project: held.project, projectName: held.projectName, at: held.at, text: held.text, choice: held.choice,
+                             images: [], clientId: held.clientId)
+        kept.queued = held.queued
+        kept.asked = held.asked
+        kept.askedOf = held.askedOf
+        kept.imageCount = held.images
+        starting[held.id] = kept
+        apply(.startAdded(ChatStart(id: held.id, project: held.project, projectName: held.projectName, text: held.text, at: held.at)))
+        for q in held.queued { apply(.startQueued(id: held.id, text: q)) }
+        if held.images > 0 {
+            apply(.startFailed(id: held.id, problem: Self.startPhotosLost))
+        } else {
+            kept.linkLost = true
+            if session != nil, !kept.asked || kept.askedOf == state.epoch, !kept.asked || has("newchatstart") { retryStart(held.id) }
+        }
     }
 
     /// Try again, for a start the Mac didn't make: asked by the same id, so a chat it made after all is the one opened.
@@ -848,12 +1059,14 @@ public final class Sync {
         }
         kept.queued.append(text)
         apply(.startQueued(id: id, text: text))
+        keep()
     }
 
     /// A start let go (Edit message, or Discard): what it had is the caller's.
     public func dropStart(_ id: String) {
         starting[id] = nil
         apply(.startGone(id: id))
+        keep()
     }
 
     /// What a start had: its words, and what was sent from its page after them.
@@ -864,6 +1077,12 @@ public final class Sync {
     private func makeStart(_ kept: KeptStart) async {
         kept.going = true
         let named = has("newchatstart")
+        // Kept as asked of this run before it is asked: the app closing meanwhile doesn't ask another run (which might make a second).
+        if session != nil {
+            kept.asked = true
+            kept.askedOf = state.epoch
+            keep()
+        }
         let slot: String
         do {
             let images = kept.images, choice = kept.choice
@@ -894,6 +1113,7 @@ public final class Sync {
         kept.slot = slot
         let queued = kept.queued
         kept.queued = []
+        keep()
         apply(.startMade(id: kept.id, slot: slot))
         // An older Mac took the first message with the chat, and tells of it once the chat's agent has it: it shows going until then.
         apply(.sending(slot: slot, clientId: kept.clientId, text: kept.text, at: now(), thumbs: kept.images.map(\.uri), opening: !named))
@@ -934,6 +1154,7 @@ public final class Sync {
         if firstGoing[slot] == chain { firstGoing[slot] = nil }
         // Its chat is the start now (it is shown as that chat once the Mac lists it).
         starting[kept.id] = nil
+        keep()
     }
 
     // MARK: A chat's settings

@@ -115,6 +115,8 @@ public struct ChatStart: Equatable, Sendable, Codable {
 
 public struct SyncState: Equatable, Sendable {
     public var chats: [RemoteChat] = []
+    /// The Mac run `chats` is the list of: after Lantern restarted, the last run's list names chats that may be others now.
+    public var chatsEpoch: Int?
     /// The chats this phone asked for that the Mac hasn't listed yet, oldest first.
     public var starts: [ChatStart] = []
     /// When each working chat started, as its `active_at` stood when this phone first saw it working (which, unlike
@@ -153,6 +155,9 @@ public enum SyncAction: Sendable {
     case held(slot: String, clientId: String, text: String, at: Int)
     /// A message that waited for a chat Lantern named afresh when it restarted: it moves to the chat's new name.
     case moved(from: String, to: String, clientId: String)
+    /// The Mac said it has a message this phone sent (it went, or it had it already): it stops showing as going. `since`: when it
+    /// was written; a copy the chat's history shows from then on, with no id (Lantern restarted after taking it), is that message.
+    case sent(slot: String, clientId: String, since: Int)
     /// A message this phone sent leaves its chat (it is kept elsewhere: one that waited for a chat that couldn't be found again).
     case letGo(slot: String, clientId: String)
     case sendFailed(slot: String, clientId: String, error: String, stale: Bool = false)

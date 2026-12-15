@@ -22,16 +22,18 @@ public final class AppModel {
     public private(set) var state: ConnectionState = .connecting
 
     @ObservationIgnored private let now: () -> Double
-    @ObservationIgnored private let outbox: KeychainOutbox
+    @ObservationIgnored private let outbox: any OutboxStore
     /// The chats the marks were last settled for, so a change in anything else is no reason to settle again.
     @ObservationIgnored private var settledFor: [String] = []
 
     public init(
         transport: any Transport, store: any MacStore, secrets: any SecretStore = ExpoKeychain.app, discovery: (any Discovery)? = nil,
-        deviceName: String, appVersion: String, now: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 }
+        deviceName: String, appVersion: String, now: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 },
+        outboxFile: URL? = nil
     ) {
         self.now = now
-        outbox = KeychainOutbox(store: secrets)
+        // What waits for the Mac, in a file of the app's (nil: kept while the app runs only, as previews and tests do).
+        outbox = outboxFile.map { FileOutbox(url: $0, legacy: KeychainOutbox(store: secrets)) } ?? NoOutbox()
         sync = Sync(outbox: outbox)
         seen = SeenMarks(store: secrets)
         pins = Pins(store: secrets)
@@ -48,13 +50,13 @@ public final class AppModel {
         connection.onStillUp = { [weak self] in self?.sync.onStillUp($0) }
         connection.onState = { [weak self] in self?.state = $0 }
         sync.onChange = { [weak self] in self?.settleMarks() }
+        // What was written offline and hadn't gone when the app last closed waits again: first, since nothing is sent or kept until then.
+        Task { await self.sync.restoreHeld() }
         Task {
             await self.seen.load()
             await self.pins.load()
             self.settledFor = []
             self.settleMarks()
-            // What was written offline and hadn't gone when the app last closed waits again.
-            await self.sync.restoreHeld()
         }
     }
 

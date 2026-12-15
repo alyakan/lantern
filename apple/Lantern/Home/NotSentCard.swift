@@ -33,7 +33,7 @@ struct NotSentCard: View {
                     .foregroundStyle(theme.muted)
             }
 
-            Text(notSentWhy(held, photosKept: model.sync.photosKept(held.clientId)))
+            Text(held.why ?? notSentWhy(held, photosKept: model.sync.photosKept(held.clientId)))
                 .font(.lantern(.footnote))
                 .foregroundStyle(theme.muted)
                 .fixedSize(horizontal: false, vertical: true)

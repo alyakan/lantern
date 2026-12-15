@@ -151,10 +151,9 @@ extension PushCenter: ActionHost {
         return try await model.sync.sendReply(slot, text)
     }
 
-    func hold(slot: String, text: String) async {
-        guard let model else { return }
-        model.sync.hold(slot, text)
-        await model.sync.outboxKept()
+    func hold(slot: String, text: String) async -> Bool {
+        guard let model, model.sync.hold(slot, text) else { return false }
+        return await model.sync.outboxKept()
     }
 
     func todoEdit(project: String, edit: RemoteTodoEdit) async throws {
