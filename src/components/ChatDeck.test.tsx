@@ -52,6 +52,38 @@ describe("a deck in a Chat chat", () => {
     expect(within(deck()).queryByRole("button", { name: "Got it →" })).toBeNull();
   });
 
+  it("closes when the conversation moves on without it, as the phone does", () => {
+    const movedOn: ChatItem[] = [...asked, { type: "user", id: "u2", text: "Actually, show me the database first", turn: 1 }, { type: "assistant", id: "a2", text: "Here it is." }];
+    render(<ChatStream items={movedOn} folder={null} sections {...handlers} decks={{ onSend: vi.fn(), idle: true }} />);
+    expect(within(deck()).queryByRole("button", { name: "Got it →" })).toBeNull();
+  });
+
+  it("closes when Claude writes a page after it", () => {
+    const paged: ChatItem[] = [...asked, { type: "assistant", id: "a2", text: "# Summary — the switcher in two parts\nAll done." }];
+    render(<ChatStream items={paged} folder={null} sections {...handlers} decks={{ onSend: vi.fn(), idle: true }} />);
+    expect(within(deck()).queryByRole("button", { name: "Got it →" })).toBeNull();
+  });
+
+  it("stays open after a question about one of its cards, and after Lantern's own notes", () => {
+    const asks: ChatItem[] = [
+      ...asked,
+      { type: "user", id: "u2", text: "About card 1 — One session belongs to one org: why not one per user?", turn: 1 },
+      { type: "assistant", id: "a2", text: "Because each org has its own data." },
+      { type: "user", id: "u3", text: '[Lantern: thread "Re-test" (w5) finished its turn.]', auto: true },
+    ];
+    render(<ChatStream items={asks} folder={null} sections {...handlers} decks={{ onSend: vi.fn(), idle: true }} />);
+    expect(within(deck()).getByRole("button", { name: "Got it →" })).toBeInTheDocument();
+  });
+
+  it("opens a rewrite that streams in on its first changed card, until you move", () => {
+    const rewrite = (text: string): ChatItem[] => [...asked, { type: "user", id: "u2", text: "Deck answers — Design deck\nCard 1: Got it.\nCard 2: Change: say who sees it.", turn: 1 }, { type: "assistant", id: "a2", text }];
+    const head = DECK.split("\n## Card 2")[0];
+    const { rerender } = render(<ChatStream items={rewrite(head)} folder={null} sections live {...handlers} decks={{ onSend: vi.fn(), idle: false }} />);
+    const newest = () => document.querySelectorAll<HTMLElement>(".chat-deck")[1];
+    rerender(<ChatStream items={rewrite(`${head}\n## Card 2 — The menu row opens the switcher (changed)\nShown to users with two orgs or more.`)} folder={null} sections live {...handlers} decks={{ onSend: vi.fn(), idle: false }} />);
+    expect(within(newest()).getByRole("heading", { name: "The menu row opens the switcher" })).toBeInTheDocument();
+  });
+
   it("stays markdown where no deck can be answered (a step's output, a page's discussion)", () => {
     render(<ChatStream items={asked} folder={null} {...handlers} />);
     expect(document.querySelector(".chat-deck")).toBeNull();

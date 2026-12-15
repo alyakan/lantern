@@ -14,7 +14,8 @@ import { PermissionCard } from "./PermissionCard";
 import { ShellBlock } from "./ShellBlock";
 import { TurnNote } from "./TurnNote";
 import { ChatDeck, isDeckMessage, type ChatDecks } from "./ChatDeck";
-import { isDeckAnswers } from "../lib/deck";
+import { askedAbout, isDeckAnswers } from "../lib/deck";
+import { parseHeading } from "../lib/steps";
 
 type UserRow = Extract<ChatItem, { type: "user" }>;
 
@@ -185,23 +186,31 @@ export function ChatStream({ items, folder, sections, live = false, resend, rest
   // The reply still coming in: the last row, while the chat runs. It has nothing to copy or regenerate yet.
   const last = rows[rows.length - 1];
   const streaming = live && last?.type === "assistant" ? last.id : null;
-  // Decks: each one's answers (the first "Deck answers" you sent after it, before another deck), and the newest, which is the
-  // one that can be marked while it is unsent and Claude isn't working.
+  // Decks, closed as the phone closes them (Deck.swift's deckState): by the next message of yours that isn't a question about
+  // one of its cards (its answers, when that message is them), or by Claude's next deck or page. Lantern's own notes (a
+  // thread's report) don't close it: they aren't you moving on. Only the newest deck, still open, can be marked, while
+  // Claude isn't working.
   const deckSent = new Map<string, string | null>();
+  const closedDecks = new Set<string>();
   let newestDeck: string | null = null;
   if (decks) {
     let open: string | null = null;
     for (const row of rows) {
-      if (row.type === "assistant" && isDeckMessage(row.text)) {
-        deckSent.set(row.id, null);
-        open = newestDeck = row.id;
-      } else if (open && row.type === "user" && !row.auto && isDeckAnswers(row.text)) {
-        deckSent.set(open, row.text);
+      if (row.type === "assistant" && parseHeading(row.text) !== null) {
+        if (open) closedDecks.add(open);
+        open = null;
+        if (isDeckMessage(row.text)) {
+          deckSent.set(row.id, null);
+          open = newestDeck = row.id;
+        }
+      } else if (open && row.type === "user" && !row.auto && !askedAbout(row.text)) {
+        if (isDeckAnswers(row.text)) deckSent.set(open, row.text);
+        closedDecks.add(open);
         open = null;
       }
     }
   }
-  const deckOpen = (id: string) => !!decks?.idle && id === newestDeck && deckSent.get(id) === null && id !== streaming;
+  const deckOpen = (id: string) => !!decks?.idle && id === newestDeck && !closedDecks.has(id) && id !== streaming;
   // Each row gets what it shows, not closures made here, so one that hasn't changed isn't drawn again while another streams.
   const render = (row: Row): ReactNode => (
     <RowView key={row.id} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} {...(decks && deckSent.has(row.id) ? { deckSent: deckSent.get(row.id) ?? null, deckOpen: deckOpen(row.id), onSendDeck: decks.onSend } : {})} {...handlers} />

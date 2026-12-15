@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSlot } from "../lib/slot";
 import { askText, deckAnswers, deckHeading, isDeckAnswers, marksFromAnswers, parseDeck, recallMarks, rememberMarks, type BuildPace, type Deck, type DeckCard, type Mark, type Marks } from "../lib/deck";
 import { DeckButtons, DeckView, deckSendLabel } from "./DeckView";
@@ -49,7 +49,13 @@ export function ChatDeck({ id, text, prompt, sent, canMark, live, onSend, folder
   useEffect(() => {
     if (draft) rememberMarks(store, { ...recallMarks(store), [id]: draft });
   }, [store, id, draft]);
-  const [at, setAt] = useState(() => Math.max(0, deck?.cards.findIndex((c) => c.changed) ?? 0));
+  // A rewrite opens on its first changed card, which may arrive while it streams: followed until you move.
+  const firstChanged = Math.max(0, deck?.cards.findIndex((c) => c.changed) ?? 0);
+  const [at, setAt] = useState(firstChanged);
+  const moved = useRef(false);
+  useEffect(() => {
+    if (!moved.current) setAt(firstChanged);
+  }, [firstChanged]);
   const [flipped, setFlipped] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [pace, setPace] = useState<BuildPace>("through");
@@ -58,6 +64,7 @@ export function ChatDeck({ id, text, prompt, sent, canMark, live, onSend, folder
   const marks: Marks = sent ? marksFromAnswers(sent) : (draft ?? carriedMarks(prompt, deck));
   const card: DeckCard | null = at < deck.cards.length ? deck.cards[at] : null;
   const goTo = (n: number) => {
+    moved.current = true;
     setAt(Math.max(0, Math.min(deck.cards.length, n)));
     setFlipped(null);
     setEditing(null);
