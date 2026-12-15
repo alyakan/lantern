@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { initialState, type State } from "../store";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
 import { money, needingYou, nodeStatus, orchestraNodes, readyToMerge, statusLabel, STATUS_LABEL, summaryLine, teamMain, teamNodes, lostText, tokens, usage } from "./orchestraView";
-import { WAKE_LIMIT } from "../sessions";
 
 const base: State = { ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/p" };
 const main: State = { ...base, orchestrator: true };
@@ -23,18 +22,15 @@ describe("nodeStatus", () => {
   });
 });
 
-describe("a lead whose updates are held", () => {
-  const held: State = { ...main, wakes: ["[Lantern: agent \"a\" finished]"], autoStreak: WAKE_LIMIT };
+describe("a lead with threads' notes waiting", () => {
+  const notes: State = { ...main, wakes: ["[Lantern: agent \"a\" finished]"] };
 
-  it("is its own status, not Idle, and needs the user", () => {
-    expect(nodeStatus(held)).toBe("held");
-    expect(STATUS_LABEL.held).toBe("Needs you · updates held");
-    expect(statusLabel("held", "main")).toBe("Needs you · updates held");
-    const c = initialChats(held);
-    expect(needingYou(orchestraNodes(c, name), c.slots)).toEqual(["s1"]);
-    // Notes waiting but the loop guard not reached, or a lead that is working: nothing held.
-    expect(nodeStatus({ ...held, autoStreak: 0 })).toBe("idle");
-    expect(nodeStatus({ ...held, status: "running" })).toBe("working");
+  it("is only idle: its notes go out by themselves, so it doesn't need the user", () => {
+    expect(nodeStatus(notes)).toBe("idle");
+    expect(Object.keys(STATUS_LABEL)).not.toContain("held");
+    const c = initialChats(notes);
+    expect(needingYou(orchestraNodes(c, name), c.slots)).toEqual([]);
+    expect(nodeStatus({ ...notes, status: "running" })).toBe("working");
   });
 });
 

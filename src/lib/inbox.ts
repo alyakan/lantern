@@ -2,11 +2,10 @@ import { chatState, type Chats } from "../sessions";
 import type { ChatItem } from "../store";
 import { attentionFor } from "./attention";
 import { QUESTION_TOOL } from "./questions";
-import { nodeStatus } from "./orchestraView";
 import { projectLabels, type ProjectOpen } from "./sidebar";
 
 /** What a row is waiting for. `permission` is a plain request Allow and Deny answer; the others are answered where they are. */
-export type InboxKind = "permission" | "question" | "plan" | "reproduce" | "approval" | "merge" | "held" | "unread" | "checks";
+export type InboxKind = "permission" | "question" | "plan" | "reproduce" | "approval" | "merge" | "unread" | "checks";
 
 /** One thing waiting on the user: a chat or an agent, in some project, with what it needs. */
 export interface InboxItem {
@@ -22,7 +21,7 @@ export interface InboxItem {
   where: string;
   /** In plain words. */
   need: string;
-  /** Since when (ms): how long it has waited; null when Lantern doesn't know (a team held back by its loop guard, say). */
+  /** Since when (ms): how long it has waited; null when Lantern doesn't know. */
   since: number | null;
   /** The pending request, for a plain permission: what Allow and Deny answer. */
   requestId: string | null;
@@ -100,7 +99,7 @@ export function wholeRequest(toolName: string, input: unknown): string | null {
 
 /**
  * Everything waiting on the user across every open project and team: permission requests and questions, plans and
- * reproductions to answer, merges to approve, teams held back until the user says go on, and chats that finished while the user
+ * reproductions to answer, merges to approve, and chats that finished while the user
  * was elsewhere (`unread`, by slot, since when). The ones that need an answer come first, the longest waiting
  * first, then the unread ones the same way. The sidebar's `needs` counts the first group.
  */
@@ -130,10 +129,6 @@ export function inboxItems(chats: Chats, open: Record<string, ProjectOpen>, opts
         const proposal = m.role === "agent" && lead ? (chats.slots[lead]?.proposals ?? []).find((p) => p.worker === m.slot && p.status === "open") : undefined;
         if (proposal) {
           out.push({ ...base, kind: "merge", need: `Ready to merge ${proposal.branch} into ${proposal.into}`, since: proposal.at ?? null, needsYou: true });
-          continue;
-        }
-        if (nodeStatus(s) === "held") {
-          out.push({ ...base, kind: "held", need: "Its agents' updates are held until you say go on", needsYou: true });
           continue;
         }
         const finished = opts.unread[m.slot];

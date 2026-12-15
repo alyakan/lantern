@@ -42,7 +42,7 @@ export function contextShare(s: State | undefined, known: Record<string, number>
 export function tidyBlock(s: State): string | null {
   if (s.status === "ended") return "It has stopped";
   const status = nodeStatus(s);
-  return isBusy(s) || (status !== "idle" && status !== "held") ? "Wait until it has finished its turn" : null;
+  return isBusy(s) || status !== "idle" ? "Wait until it has finished its turn" : null;
 }
 
 /** "190k", "1.2M": a token count short enough for a row. */

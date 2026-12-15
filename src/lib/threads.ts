@@ -60,7 +60,7 @@ const ORDER: ThreadGroupKey[] = ["waiting", "ready", "working", "idle", "resolve
 
 /** A question or a prompt beats a merge to approve, which beats the rest; a resolved thread that still needs you isn't folded away. */
 const groupOf = (status: NodeStatus, readyToMerge: boolean, resolved: boolean): ThreadGroupKey => {
-  if (status === "waiting" || status === "held") return "waiting";
+  if (status === "waiting") return "waiting";
   if (resolved) return "resolved";
   if (readyToMerge) return "ready";
   return status === "working" || status === "starting" ? "working" : "idle";

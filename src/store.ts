@@ -194,8 +194,6 @@ export interface State {
   suggestions: ThreadSuggestion[];
   /** Notes from Lantern for the main agent (a worker finished, crashed or waits on the user), sent when it is idle. */
   wakes: string[];
-  /** Automatic turns in a row (from those notes) with nothing from the user between: the loop guard counts them. */
-  autoStreak: number;
   /** The merges the main agent asked for, oldest first. */
   proposals: MergeProposal[];
   /** The chat's "Review a thread's work before merging" setting (kept with the chat, see lib/reviewChain.ts). */
@@ -351,7 +349,6 @@ export const initialState: State = {
   coordinator: false,
   suggestions: [],
   wakes: [],
-  autoStreak: 0,
   proposals: [],
   review: NO_REVIEW,
   reviewTarget: null,
@@ -585,7 +582,7 @@ function withoutTimes(items: ChatItem[]): ChatItem[] {
 
 // An empty conversation for `folder`, as after opening it.
 function freshSession(state: State, folder: string | null): State {
-  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoStreak: 0, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, earlierTurns: 0 };
+  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, earlierTurns: 0 };
 }
 
 // Claude replying with no prompt from here (a background task ended and it reports back) is a turn like any other,
@@ -989,9 +986,8 @@ export function reducer(state: State, action: Action): State {
       // The moved-folder note goes with the first message that isn't a slash command, like the revert notes.
       const movedFrom = takesShellContext(action.text) ? null : state.movedFrom;
       // Anything the user sends ends a run of automatic turns; the guard counts only the unattended ones.
-      const autoStreak = action.auto ? state.autoStreak + 1 : 0;
       // A new message is a new turn: a /clear before it (which no turn ended) no longer hides its end.
-      return { ...state, status: "running", thinking: true, stopRequested: false, cleared: false, seq, autoStreak, flavourPick: action.switchedTo ? null : state.flavourPick, explainPick: action.switchedTo ? false : state.explainPick, items: [...sent, item], revertUndo: null, restoreUndo: null, revertNotes: noted, movedFrom };
+      return { ...state, status: "running", thinking: true, stopRequested: false, cleared: false, seq, flavourPick: action.switchedTo ? null : state.flavourPick, explainPick: action.switchedTo ? false : state.explainPick, items: [...sent, item], revertUndo: null, restoreUndo: null, revertNotes: noted, movedFrom };
     }
     case "wakes_taken":
       return { ...state, wakes: [] };

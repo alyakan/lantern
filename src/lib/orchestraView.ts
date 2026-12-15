@@ -1,16 +1,15 @@
-import { wakesPaused, type Chats } from "../sessions";
+import type { Chats } from "../sessions";
 import { hasPendingPrompt, type ChatItem, type State } from "../store";
 import type { CloseCheck } from "../types";
 import { outsideHooks } from "./hookItems";
 
 /** What an agent on the canvas is doing, in the words a product owner would use. */
-export type NodeStatus = "starting" | "working" | "waiting" | "held" | "idle" | "ended" | "failed";
+export type NodeStatus = "starting" | "working" | "waiting" | "idle" | "ended" | "failed";
 
 export const STATUS_LABEL: Record<NodeStatus, string> = {
   starting: "Starting",
   working: "Working",
   waiting: "Needs you",
-  held: "Needs you · updates held",
   // Never shown as it is: see statusLabel, which says "Ready" for a lead and "Done" for an agent.
   idle: "Ready",
   ended: "Stopped",
@@ -36,8 +35,7 @@ export function nodeStatus(s: State): NodeStatus {
   if (s.status === "ended") return s.banner?.kind === "error" ? "failed" : "ended";
   if (s.status === "running" || s.thinking) return "working";
   if (s.status === "starting" || s.status === "locating") return "starting";
-  // A lead whose workers' updates the loop guard holds back is waiting for the user to say go on (see wakesPaused).
-  return wakesPaused(s) ? "held" : "idle";
+  return "idle";
 }
 
 export interface OrchestraNode {
@@ -116,8 +114,7 @@ export function readyToMerge(nodes: OrchestraNode[], slots: Record<string, State
 /** The agents that are waiting on the user (a permission prompt, or a merge to approve), in canvas order. */
 export function needingYou(nodes: OrchestraNode[], slots: Record<string, State>): string[] {
   const merges = readyToMerge(nodes, slots);
-  // A lead whose workers' updates are held back by the loop guard ("held") is waiting for the user to say go on.
-  return nodes.filter((n) => slots[n.slot] && (["waiting", "held"].includes(nodeStatus(slots[n.slot])) || merges.has(n.slot))).map((n) => n.slot);
+  return nodes.filter((n) => slots[n.slot] && (nodeStatus(slots[n.slot]) === "waiting" || merges.has(n.slot))).map((n) => n.slot);
 }
 
 /** Dollars for a screen: "$0.42", "$12.30", "<$0.01" for something that cost a little, nothing for nothing. */

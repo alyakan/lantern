@@ -37,7 +37,7 @@ export interface UsageRow {
 const stateOf = (s: State): UsageState => {
   const status = nodeStatus(s);
   if (status === "working" || status === "starting") return "working";
-  if (status === "waiting" || status === "held") return "waiting";
+  if (status === "waiting") return "waiting";
   return status === "idle" ? "idle" : "ended";
 };
 

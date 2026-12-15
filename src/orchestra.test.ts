@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reducer, totalCost, totalTokens, type Action, type State } from "./store";
-import { chatsReducer, initialChats, WAKE_LIMIT, wakesPaused, wakesToSend, type Chats } from "./sessions";
+import { chatsReducer, initialChats, wakesToSend, type Chats } from "./sessions";
 import type { UiEvent } from "./types";
 
 const main: State = { ...initialState, status: "idle", claudePath: "/bin/claude", mode: "ask", folder: "/p", contextWindow: 200_000, orchestrator: true, sessionId: "m1" };
@@ -120,27 +120,17 @@ describe("notes for the main agent", () => {
     let s = ev(main, { kind: "agent_wake", text: "[Lantern: worker \"a\" (w1) finished its turn: done]" });
     s = reducer(reducer(s, { type: "wakes_taken" }), { type: "user_sent", text: "[Lantern: worker …]", auto: true });
     expect(s.wakes).toEqual([]);
-    expect(s.autoStreak).toBe(1);
     expect(s.status).toBe("running");
     expect(s.items[0]).toMatchObject({ type: "user", auto: true });
   });
 
-  it("stop after a run of automatic turns nobody watched, until the user writes", () => {
+  it("keep going out however many automatic turns ran in a row: a lead's job is its threads' notes, and nothing holds them", () => {
     let s: State = main;
-    for (let i = 0; i < WAKE_LIMIT; i++) {
+    for (let i = 0; i < 30; i++) {
       s = ev({ ...s, status: "idle" }, { kind: "agent_wake", text: `note ${i}` });
-      expect(wakesToSend({ s1: s })).toHaveLength(1);
+      expect(wakesToSend({ s1: s })).toEqual([{ slot: "s1", text: `note ${i}` }]);
       s = reducer(reducer(s, { type: "wakes_taken" }), { type: "user_sent", text: `note ${i}`, auto: true });
     }
-    expect(s.autoStreak).toBe(WAKE_LIMIT);
-    const held = ev({ ...s, status: "idle" }, { kind: "agent_wake", text: "one more" });
-    expect(wakesToSend({ s1: held })).toEqual([]);
-    expect(wakesPaused(held)).toBe(true);
-    // The user speaking resets the count, and the held notes go out after that turn.
-    const user = reducer(held, { type: "user_sent", text: "carry on" });
-    expect(user.autoStreak).toBe(0);
-    expect(wakesPaused({ ...user, status: "idle" })).toBe(false);
-    expect(wakesToSend({ s1: { ...user, status: "idle" } })).toEqual([{ slot: "s1", text: "one more" }]);
   });
 
   it("are not sent to a chat that was just sent its queue in the same pass, which still reads idle", () => {
@@ -151,14 +141,10 @@ describe("notes for the main agent", () => {
     expect(wakesToSend({ s1: s, s2: s }, new Set(["s1"]))).toEqual([{ slot: "s2", text: "note" }]);
   });
 
-  it("are not paused when there is nothing waiting", () => {
-    expect(wakesPaused({ ...main, autoStreak: WAKE_LIMIT })).toBe(false);
-  });
-
   it("do not survive starting the chat over", () => {
     const s = ev(main, { kind: "agent_wake", text: "note" });
     const fresh = reducer(s, { type: "folder_opened", folder: "/other" });
-    expect(fresh).toMatchObject({ wakes: [], autoStreak: 0, proposals: [], orchestrator: true });
+    expect(fresh).toMatchObject({ wakes: [], proposals: [], orchestrator: true });
   });
 });
 
@@ -251,12 +237,11 @@ describe("what a chat has cost", () => {
 });
 
 describe("user_sent", () => {
-  it("a message the user types ends the run of automatic ones", () => {
+  it("marks an automatic message as one, and the user's own as not", () => {
     const auto: Action = { type: "user_sent", text: "note", auto: true };
     let s = reducer(reducer(main, auto), { type: "turn_numbered", turn: 1 });
-    expect(s.autoStreak).toBe(1);
+    expect(s.items[s.items.length - 1]).toMatchObject({ auto: true });
     s = reducer({ ...s, status: "idle" }, { type: "user_sent", text: "hello" });
-    expect(s.autoStreak).toBe(0);
     expect(s.items[s.items.length - 1]).not.toHaveProperty("auto");
   });
 });
