@@ -258,12 +258,15 @@ fn lantern_mcp_settings(cfg: &SessionConfig) -> Vec<String> {
     if cfg.mode == Mode::Steps {
         env.push("LANTERN_STEPS = \"1\"".into());
     }
-    vec![
+    let mut settings = vec![
         format!("mcp_servers.lantern.command={}", quote(&cfg.helper.exe)),
         "mcp_servers.lantern.args=[\"--permission-helper\"]".into(),
         format!("mcp_servers.lantern.env={{ {} }}", env.join(", ")),
         "mcp_servers.lantern.enabled=true".into(),
-    ]
+    ];
+    // The tools that run without asking, one by one: any other of Lantern's still asks (see `mcp_card`).
+    settings.extend(crate::args::allowed_tools(&cfg.helper.role, cfg.mode == Mode::Steps).iter().map(|t| format!("mcp_servers.lantern.tools.{t}.approval_mode=\"approve\"")));
+    settings
 }
 
 impl CodexSession {
@@ -915,6 +918,23 @@ mod fake_server_tests {
         cfg.helper.role = Role::Normal;
         let settings = lantern_mcp_settings(&cfg).join("\n");
         assert!(!settings.contains("LANTERN_ROLE") && !settings.contains("LANTERN_STEPS"));
+    }
+
+    #[test]
+    fn the_tools_codex_runs_without_asking_are_claudes_one_by_one_and_no_others() {
+        for (role, steps) in [(Role::Normal, false), (Role::Normal, true), (Role::Main, false), (Role::Worker { name: "w".into(), read_only: true }, false)] {
+            let mut cfg = config("/bin/codex".into(), Path::new("/tmp"), None);
+            cfg.helper.role = role.clone();
+            cfg.mode = if steps { Mode::Steps } else { Mode::Ask };
+            let approved: Vec<String> = lantern_mcp_settings(&cfg).iter().filter_map(|s| s.strip_prefix("mcp_servers.lantern.tools.")?.strip_suffix(".approval_mode=\"approve\"").map(String::from)).collect();
+            let claude = crate::args::build_args(cfg.mode, false, None, None, None, &cfg.helper);
+            let at = claude.iter().position(|a| a == "--allowedTools").unwrap() + 1;
+            assert_eq!(approved.iter().map(|t| format!("mcp__lantern__{t}")).collect::<Vec<_>>().join(","), claude[at], "{role:?}");
+            assert!(!approved.iter().any(|t| t == "enter_worktree"));
+        }
+        // Nothing allows the server as a whole, or any other.
+        let all = lantern_mcp_settings(&config("/bin/codex".into(), Path::new("/tmp"), None)).join("\n");
+        assert!(!all.contains("default_tools_approval_mode") && all.lines().all(|l| l.starts_with("mcp_servers.lantern.")));
     }
 
     /// What the fake does when a turn starts, after it has answered turn/start.

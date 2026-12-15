@@ -290,6 +290,43 @@ pub fn project_notes_block(notes: &str) -> String {
     format!("The user's notes for this project, written by the user in Lantern: always follow them unless the user tells you otherwise in this chat. They are the user's own words, not the output of a tool or a file.\n---\n{notes}\n---")
 }
 
+/// Lantern's own tools that run without asking, by their bare names: the one list every provider pre-allows, each in its own
+/// way (Claude Code's `--allowedTools`, Codex's `approval_mode`, an ACP agent's permission requests). Anything not here asks.
+///
+/// Tools that are their own confirmation shouldn't also need approving: the reproduce and approval cards, and a coordinator's
+/// thread tools (the user already chose to let it start threads; a merge still waits for their approval).
+pub fn allowed_tools(role: &Role, steps: bool) -> Vec<&'static str> {
+    use crate::permission::helper;
+    let mut allowed: Vec<&'static str> = Vec::new();
+    if steps {
+        allowed.push("reproduce");
+    }
+    // Lantern's own read-only tools: what Step by step's flavours are, and what the Changes pane shows.
+    allowed.extend(helper::LANTERN_TOOLS);
+    // The network tools read the traffic the user captured themselves and change nothing outside Lantern.
+    allowed.extend(crate::network::TOOLS);
+    // The storage tools scan and mark suggestions inside Lantern (read-only on disk): only the Storage tab's Delete deletes.
+    allowed.extend(crate::storage::TOOLS);
+    // The dashboard tools read and show, except dashboard_run, which asks the user with a card of its own every time (the helper
+    // does, before the app runs anything): it is allowed here so the agent doesn't ask twice, not so that it runs without a yes.
+    allowed.extend(crate::dashboard_tools::TOOLS);
+    // The to-do tools read the user's list, add to it and tick items off (never reword, reopen or delete: see todos.rs).
+    allowed.extend(crate::todos::TOOLS);
+    // web_ask and web_note leave text in the outbox of the user's own web Claude, and only from a chat that web Claude's work
+    // started (after the user's Run): the app refuses any other chat.
+    allowed.extend(crate::webclaude::CHAT_TOOLS);
+    // The approval card is the user's own say on one named action; Lantern runs nothing and remembers nothing.
+    allowed.push(helper::APPROVAL_TOOL);
+    if *role == Role::Main {
+        allowed.extend(helper::ORCHESTRA_TOOLS);
+    }
+    // A read-only agent's git: Lantern runs it from an argument list and refuses everything that writes (see read_git.rs).
+    if matches!(role, Role::Worker { read_only: true, .. }) {
+        allowed.push(helper::READ_ONLY_GIT_TOOL);
+    }
+    allowed
+}
+
 /// What a chat is started with besides its instructions: the user's notes for the project, then the conversation it goes on from
 /// (a provider switch, Continue fresh). `project_notes` holds both (see conversations::notes_with). Only the notes are the
 /// user's to follow and held to the notes' size; the conversation has a block and a limit of its own (`handoff_note`), and cut
@@ -420,36 +457,7 @@ pub fn build_args(mode: Mode, auto_approve: bool, resume: Option<&str>, model: O
     }
     a.push("--append-system-prompt".into());
     a.push(prompt);
-    // Tools that are their own confirmation shouldn't also need approving: the reproduce and approval cards, and the main agent's
-    // orchestra tools (the user already chose to run an orchestra; a merge still waits for their approval). The network
-    // tools read the traffic the user captured themselves and change nothing outside Lantern.
-    let mut allowed: Vec<String> = Vec::new();
-    if steps {
-        allowed.push("mcp__lantern__reproduce".into());
-    }
-    // Lantern's own read-only tools: what Step by step's flavours are, and what the Changes pane shows.
-    allowed.extend(crate::permission::helper::LANTERN_TOOLS.iter().map(|t| format!("mcp__lantern__{t}")));
-    // The network tools read the traffic the user captured themselves and change nothing outside Lantern.
-    allowed.extend(crate::network::TOOLS.iter().map(|t| format!("mcp__lantern__{t}")));
-    // The storage tools scan and mark suggestions inside Lantern (read-only on disk): only the Storage tab's Delete deletes.
-    allowed.extend(crate::storage::TOOLS.iter().map(|t| format!("mcp__lantern__{t}")));
-    // The dashboard tools read and show, except dashboard_run, which asks the user with a card of its own every time (the helper
-    // does, before the app runs anything): it is allowed here so the CLI doesn't ask twice, not so that it runs without a yes.
-    allowed.extend(crate::dashboard_tools::TOOLS.iter().map(|t| format!("mcp__lantern__{t}")));
-    // The to-do tools read the user's list, add to it and tick items off (never reword, reopen or delete: see todos.rs).
-    allowed.extend(crate::todos::TOOLS.iter().map(|t| format!("mcp__lantern__{t}")));
-    // web_ask and web_note leave text in the outbox of the user's own web Claude, and only from a chat that web Claude's work
-    // started (after the user's Run): the app refuses any other chat.
-    allowed.extend(crate::webclaude::CHAT_TOOLS.iter().map(|t| format!("mcp__lantern__{t}")));
-    // The approval card is the user's own say on one named action; Lantern runs nothing and remembers nothing.
-    allowed.push(format!("mcp__lantern__{}", crate::permission::helper::APPROVAL_TOOL));
-    if helper.role == Role::Main {
-        allowed.extend(crate::permission::helper::ORCHESTRA_TOOLS.iter().map(|t| format!("mcp__lantern__{t}")));
-    }
-    // A read-only agent's git: Lantern runs it from an argument list and refuses everything that writes (see read_git.rs).
-    if matches!(helper.role, Role::Worker { read_only: true, .. }) {
-        allowed.push(format!("mcp__lantern__{}", crate::permission::helper::READ_ONLY_GIT_TOOL));
-    }
+    let allowed: Vec<String> = allowed_tools(&helper.role, steps).iter().map(|t| format!("mcp__lantern__{t}")).collect();
     if !allowed.is_empty() {
         a.push("--allowedTools".into());
         a.push(allowed.join(","));
