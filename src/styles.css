@@ -4020,8 +4020,15 @@ button.permission-quiet { color: var(--text-2); }
 .report-body .auto-turn-line { line-height: 1.55; white-space: pre-wrap; }
 .report-body .auto-turn-line.clamped { -webkit-line-clamp: 4; }
 
-/* A coordinator's threads, always listed under it on a hairline rail; a thread ready to merge says so in green. */
+/* A coordinator's threads, listed under it on a hairline rail once its chevron unfolds them; a thread ready to merge says so in green. */
 .sb-coord-threads > .sb-agents { margin: 2px 0 4px 14px; padding-left: 8px; border-left: 1px solid var(--line); }
+/* The chevron at the end of a coordinator's row: always there, sized to the row's title; the × comes in beside it on hover. */
+.sb-open .sb-has-fold > .sb-row { padding-right: 54px; }
+button.sb-coord-fold { position: absolute; right: 6px; top: calc(50% - 11px); width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: none; border-radius: 50%; background: none; color: var(--muted-text); }
+button.sb-coord-fold:hover { background: var(--fill-tertiary); color: var(--text); }
+button.sb-coord-fold .sb-fold { color: inherit; }
+button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
+.sb-has-fold > button.sb-close { right: 30px; }
 .sb-status.ready { color: var(--add); }
 
 /* The title pill on a coordinator: "Coordinator  lantern · main  • 3 threads". */

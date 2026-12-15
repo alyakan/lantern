@@ -15,6 +15,8 @@ export const FOLDER_RECORDS = [
   "merge.testCommandByFolder",
   // The project's colour in the sidebar.
   "sidebar.projectColors",
+  // Whether its coordinator's threads are unfolded in the sidebar.
+  "sidebar.coordinatorOpen",
   // Which of Ship it's steps (commit, push, pull request) were ticked last.
   "ship.ticksByFolder",
   // The text every new chat in the project starts with (Project notes in the project's ⋯ menu).

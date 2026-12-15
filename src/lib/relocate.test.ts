@@ -31,6 +31,7 @@ describe("migrateFolderState", () => {
       "review.collapsedByFolder": { [OLD]: true },
       "settings.pinnedSessions": { [OLD]: ["s1"] },
       "sidebar.projectColors": { [OLD]: 3 },
+      "sidebar.coordinatorOpen": { [OLD]: true },
       "merge.testCommandByFolder": { [OLD]: "npm run test:unit" },
       "ship.ticksByFolder": { [OLD]: { commit: true, push: false } },
       "settings.projectNotes": { [OLD]: "always use pnpm" },
@@ -51,6 +52,7 @@ describe("migrateFolderState", () => {
     expect(read(store, "review.collapsedByFolder")).toEqual({ [OLD]: true, [NEXT]: true });
     expect(read(store, "settings.pinnedSessions")).toEqual({ [OLD]: ["s1"], [NEXT]: ["s1"] });
     expect(read(store, "sidebar.projectColors")).toEqual({ [OLD]: 3, [NEXT]: 3 });
+    expect(read(store, "sidebar.coordinatorOpen")).toEqual({ [OLD]: true, [NEXT]: true });
     expect(read(store, "merge.testCommandByFolder")).toEqual({ [OLD]: "npm run test:unit", [NEXT]: "npm run test:unit" });
     expect(read(store, "ship.ticksByFolder")).toEqual({ [OLD]: { commit: true, push: false }, [NEXT]: { commit: true, push: false } });
     expect(read(store, "settings.projectNotes")).toEqual({ [OLD]: "always use pnpm", [NEXT]: "always use pnpm" });

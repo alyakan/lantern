@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import type { CloseAgreed, CloseCheck, MovedFolder, RecentFolder } from "../types";
 import { usePersistentState } from "../lib/layout";
 import { ACTIONS, shortcutLabel } from "../lib/actions";
@@ -411,6 +411,9 @@ const describe = (chip: CompactChip, project: string, full: boolean) => {
 /** The clock the rows' times are read against: the sidebar moves it on while it shows, so "Working · 2m" keeps counting. */
 const NowContext = createContext(0);
 
+/** Whether each project's coordinator has its threads unfolded (by the project's folder: a project has one coordinator), kept across restarts. Folded unless opened. */
+const CoordFold = createContext<{ open: Record<string, boolean>; set: (folder: string, open: boolean) => void }>({ open: {}, set: () => {} });
+
 /**
  * A chat's row. In the collapsed bar it is a pill with the chat's initials and a mark on its corner for how it is; open, the
  * pill is a small dot in the colour of that state (a cyan ring while it works, saffron when it needs you, green when it
@@ -418,7 +421,7 @@ const NowContext = createContext(0);
  * Claude) and a line saying how it is and since when. Any row can be closed: with a × at its end (hover or focus) in the
  * open pane, with a small × on the pill's corner in the bar, and with "Close chat" in the menu a right click opens.
  */
-function ChatRow({ chip, project, onClick, target, closer, full, says }: { chip: CompactChip; project: string; onClick: () => void; target: CloseTarget; closer: Closer; full: boolean; says?: { text: string; tone?: "waiting" | "ready" } }) {
+function ChatRow({ chip, project, onClick, target, closer, full, says, fold }: { chip: CompactChip; project: string; onClick: () => void; target: CloseTarget; closer: Closer; full: boolean; says?: { text: string; tone?: "waiting" | "ready" }; fold?: ReactNode }) {
   const now = useContext(NowContext);
   const mark = markOf(chip);
   const closing = closer.closing?.target.slot === target.slot ? closer.closing : null;
@@ -426,7 +429,7 @@ function ChatRow({ chip, project, onClick, target, closer, full, says }: { chip:
   const status = says?.text ?? rowStatus(chip, now);
   return (
     <>
-      <li className={full ? "sb-item" : undefined}>
+      <li className={full ? `sb-item${fold ? " sb-has-fold" : ""}` : undefined}>
         <button className={`sb-row${chip.active ? " current" : ""}`} aria-label={describe(chip, project, full)} aria-current={chip.active ? "true" : undefined} title={full ? chip.title : undefined} onClick={onClick} onContextMenu={(e) => {
           e.preventDefault();
           closer.menu(target, { x: e.clientX, y: e.clientY });
@@ -458,6 +461,7 @@ function ChatRow({ chip, project, onClick, target, closer, full, says }: { chip:
             <span className={`sb-status ${mark}${says?.tone ? ` ${says.tone}` : ""}`}>{status}</span>
           </span>
         </button>
+        {full && fold}
         {full ? (
           <button className="icon sb-close" aria-label={`Close ${chip.title}`} title={chip.state === "draft" ? "Close (discards the unsent text)" : "Close"} onClick={press}>
             <CloseGlyph />
@@ -497,10 +501,10 @@ function agentsSummary(agents: SidebarChat[]): { text: string; waiting: boolean 
  * them, or the one on screen is one of them (so the row you are in is never hidden). The chat's own row already carries
  * its threads' combined state, and the line says who needs you.
  */
-function Item({ item, project, h, closer, agentsOpen, onAgents }: { item: SidebarItem; project: string; h: SidebarHandlers; closer: Closer; agentsOpen: Record<string, boolean>; onAgents: (slot: string, open: boolean) => void }) {
+function Item({ item, folder, project, h, closer, agentsOpen, onAgents }: { item: SidebarItem; folder: string; project: string; h: SidebarHandlers; closer: Closer; agentsOpen: Record<string, boolean>; onAgents: (slot: string, open: boolean) => void }) {
   const chip = chipOf(item);
   if (item.kind === "chat") return <ChatRow full chip={chip} project={project} onClick={() => h.onChat(item.slot)} target={itemTarget(item)} closer={closer} />;
-  if (item.coordinator) return <Coordinator item={item} project={project} h={h} closer={closer} agentsOpen={agentsOpen} onAgents={onAgents} />;
+  if (item.coordinator) return <Coordinator item={item} folder={folder} project={project} h={h} closer={closer} agentsOpen={agentsOpen} onAgents={onAgents} />;
   const open = agentsOpen[item.slot] ?? item.agents.some((a) => a.active);
   // Resolved threads fold away at the bottom, unless one of them is on screen or still needs you.
   const resolved = item.agents.filter((a) => a.resolved && a.state !== "waiting");
@@ -566,22 +570,55 @@ function threadSays(a: SidebarChat, now: number): { text: string; tone?: "waitin
 }
 
 /**
- * A project's coordinator, first in its project: "Coordinator, 3 threads · 1 needs you", with its threads always listed under
- * it (each saying what it needs) and the resolved ones folded at their end.
+ * A project's coordinator, first in its project: "Coordinator, 3 threads · 1 needs you", with a chevron at its end that unfolds
+ * its threads (each saying what it needs; the resolved ones folded at their end). Folded by default and remembered per project.
+ * Folded, its line still says who needs you, and the thread on screen (opened from the inbox, the Threads pane or a Started
+ * card) shows alone under it, so the current row is never hidden and the rest stay folded.
  */
-function Coordinator({ item, project, h, closer, agentsOpen, onAgents }: { item: Extract<SidebarItem, { kind: "team" }>; project: string; h: SidebarHandlers; closer: Closer; agentsOpen: Record<string, boolean>; onAgents: (slot: string, open: boolean) => void }) {
+function Coordinator({ item, folder, project, h, closer, agentsOpen, onAgents }: { item: Extract<SidebarItem, { kind: "team" }>; folder: string; project: string; h: SidebarHandlers; closer: Closer; agentsOpen: Record<string, boolean>; onAgents: (slot: string, open: boolean) => void }) {
   const now = useContext(NowContext);
+  const fold = useContext(CoordFold);
+  const unfolded = fold.open[folder] ?? false;
+  const listId = useId();
   const resolved = item.agents.filter((a) => a.resolved && a.state !== "waiting");
   const live = item.agents.filter((a) => !resolved.includes(a));
   const resolvedOpen = agentsOpen[`${item.slot}:resolved`] ?? resolved.some((a) => a.active);
   const waiting = live.filter((a) => a.state === "waiting").length;
+  // Folded: only the thread on screen, if one is.
+  const peek = item.agents.filter((a) => a.active);
   const summary = live.length === 0 ? (resolved.length ? "All threads resolved" : "No threads yet") : [`${live.length} ${live.length === 1 ? "thread" : "threads"}`, waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : null].filter(Boolean).join(" · ");
   return (
     <>
-      <ChatRow full chip={chipOf(item)} project={project} onClick={() => h.onChat(item.slot)} target={itemTarget(item)} closer={closer} says={{ text: summary, ...(waiting ? { tone: "waiting" as const } : {}) }} />
-      {item.agents.length > 0 && (
+      <ChatRow
+        full
+        chip={chipOf(item)}
+        project={project}
+        onClick={() => h.onChat(item.slot)}
+        target={itemTarget(item)}
+        closer={closer}
+        says={{ text: summary, ...(waiting ? { tone: "waiting" as const } : {}) }}
+        fold={
+          item.agents.length > 0 ? (
+            <button className="icon sb-coord-fold" aria-expanded={unfolded} aria-controls={unfolded ? listId : undefined} aria-label={unfolded ? `Fold the threads of ${item.title}` : `Show the threads of ${item.title}`} title={unfolded ? "Fold the threads" : "Show the threads"} onClick={() => fold.set(folder, !unfolded)}>
+              <span className={`sb-fold${unfolded ? " open" : ""}`} aria-hidden>
+                <DisclosureIcon />
+              </span>
+            </button>
+          ) : undefined
+        }
+      />
+      {!unfolded && peek.length > 0 && (
         <li className="sb-agents-wrap sb-coord-threads">
-          <ul className="sb-agents" aria-label={`Threads in ${item.title}`}>
+          <ul className="sb-agents" aria-label={`Thread on screen in ${item.title}`}>
+            {peek.map((a) => (
+              <ChatRow key={a.slot} full chip={chipOf(a)} project={project} onClick={() => h.onChat(a.slot)} target={targetOf(a, "agent")} closer={closer} says={threadSays(a, now)} />
+            ))}
+          </ul>
+        </li>
+      )}
+      {unfolded && item.agents.length > 0 && (
+        <li className="sb-agents-wrap sb-coord-threads">
+          <ul className="sb-agents" id={listId} aria-label={`Threads in ${item.title}`}>
             {live.map((a) => (
               <ChatRow key={a.slot} full chip={chipOf(a)} project={project} onClick={() => h.onChat(a.slot)} target={targetOf(a, "agent")} closer={closer} says={threadSays(a, now)} />
             ))}
@@ -831,7 +868,7 @@ function Project({ group, color, noted, todos, expanded, phase, onToggle, curren
       {expanded && (
         <ul className="sb-group">
           {group.items.map((item) => (
-            <Item key={item.slot} item={item} project={group.label} h={h} closer={closer} agentsOpen={agentsOpen} onAgents={onAgents} />
+            <Item key={item.slot} item={item} folder={group.folder} project={group.label} h={h} closer={closer} agentsOpen={agentsOpen} onAgents={onAgents} />
           ))}
         </ul>
       )}
@@ -873,6 +910,9 @@ export function Sidebar(props: Props) {
   const [by, setBy] = usePersistentState<Record<string, boolean>>("sidebar.expanded", {});
   // The teams whose agents are listed: folded unless opened here, for as long as the app runs.
   const [agentsOpen, setAgentsOpen] = useState<Record<string, boolean>>({});
+  // Each project's coordinator: its threads unfolded by hand (by folder), kept across restarts. Folded unless opened.
+  const [coordOpen, setCoordOpen] = usePersistentState<Record<string, boolean>>("sidebar.coordinatorOpen", {});
+  const coordFold = useMemo(() => ({ open: coordOpen, set: (folder: string, open: boolean) => setCoordOpen({ ...coordOpen, [folder]: open }) }), [coordOpen]);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
 
   // Collapsed, it opens over the chat after the pointer rests on it, or while focus is in it; then it takes a moment to close.
@@ -1223,6 +1263,7 @@ export function Sidebar(props: Props) {
 
   return (
     <NowContext.Provider value={Date.now()}>
+    <CoordFold.Provider value={coordFold}>
     <aside ref={aside} className={`sidebar ${mode}${dragWidth !== null ? " dragging" : ""}${reorder.drag ? " reordering" : ""}`} aria-label={label} style={mode === "collapsed" ? undefined : { width: shownWidth }}>
       {/* Pinned and floating are different elements, so pinning or collapsing is at once, not a width transition. */}
       <div
@@ -1379,6 +1420,7 @@ export function Sidebar(props: Props) {
       {!full && closing && <CloseConfirm closing={closing} closer={closer} floating />}
       {mode === "pinned" && <div className="sb-resize" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={shownWidth} tabIndex={0} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onKeyDown={onResizeKey} />}
     </aside>
+    </CoordFold.Provider>
     </NowContext.Provider>
   );
 }

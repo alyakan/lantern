@@ -132,37 +132,93 @@ describe("the open sidebar's projects", () => {
     expect(screen.queryByRole("region", { name: "network-monitor" })).toBeNull();
   });
 
-  it("lists a project's coordinator first with its threads under it, each saying what it needs, and choosing the project opens it", async () => {
-    const coordinated: ProjectOpen = {
+  describe("a project's coordinator", () => {
+    const coordinated = (agents: SidebarChat[] = [chat("a1", "Fix login", { state: "waiting" }), chat("a2", "API docs", { ready: true }), chat("a3", "Old spike", { resolved: true })]): ProjectOpen => ({
       items: [
-        {
-          kind: "team",
-          ...chat("lead", "Coordinator", { coordinator: true, state: "waiting" }),
-          agents: [chat("a1", "Fix login", { state: "waiting" }), chat("a2", "API docs", { ready: true }), chat("a3", "Old spike", { resolved: true })],
-        },
+        { kind: "team", ...chat("lead", "Coordinator", { coordinator: true, state: "waiting" }), agents },
         { kind: "chat", ...chat("r1", "Routine: nightly") },
       ],
       sessionIds: [],
       needs: 1,
       target: null,
-    };
-    const { h } = setup({ open: { [LANTERN]: coordinated } });
-    await waitFor(() => expect(regions()).toEqual(["lantern"]));
-    // The coordinator says how many threads it has and how many need you; the routine's chat stays beside it.
-    expect(rowOf(/^Coordinator/)).toHaveTextContent("2 threads · 1 needs you");
-    expect(rowOf(/^Routine: nightly/)).toBeInTheDocument();
-    // Its threads are always listed under it, each saying what it needs; the resolved one folds away.
-    const threads = screen.getByRole("list", { name: "Threads in Coordinator" });
-    expect(within(threads).getByRole("button", { name: /^Fix login/ })).toHaveTextContent("Waiting on you");
-    expect(within(threads).getByRole("button", { name: /^API docs/ })).toHaveTextContent("Ready to merge");
-    expect(screen.queryByText("Old spike")).toBeNull();
-    fireEvent.click(within(threads).getByRole("button", { name: /Resolved · 1/ }));
-    expect(screen.getByText("Old spike")).toBeInTheDocument();
-    fireEvent.click(within(threads).getByRole("button", { name: /^Fix login/ }));
-    expect(h.onChat).toHaveBeenCalledWith("a1");
-    // Choosing the project goes to the coordinator.
-    fireEvent.click(within(project("lantern")).getByRole("button", { name: /^lantern/ }));
-    expect(h.onChat).toHaveBeenCalledWith("lead");
+    });
+    const chevron = (title = "Coordinator", folder = "lantern") => within(project(folder)).getByRole("button", { name: new RegExp(`^(Show|Fold) the threads of ${title}$`) });
+
+    it("comes first, its threads folded until its chevron shows them, and choosing the project opens it", async () => {
+      const { h } = setup({ open: { [LANTERN]: coordinated() } });
+      await waitFor(() => expect(regions()).toEqual(["lantern"]));
+      // Folded, it still says how many threads it has and how many need you; the routine's chat stays beside it.
+      expect(rowOf(/^Coordinator/)).toHaveTextContent("2 threads · 1 needs you");
+      expect(rowOf(/^Routine: nightly/)).toBeInTheDocument();
+      expect(chevron()).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByRole("list", { name: "Threads in Coordinator" })).toBeNull();
+      expect(screen.queryByText("Fix login")).toBeNull();
+      // The chevron is drawn, not a character, and only folds: it doesn't open the chat.
+      expect(chevron().querySelector("svg")).not.toBeNull();
+      expect(chevron()).toHaveTextContent("");
+      fireEvent.click(chevron());
+      expect(h.onChat).not.toHaveBeenCalled();
+      expect(chevron()).toHaveAttribute("aria-expanded", "true");
+      // Each thread says what it needs; the resolved one folds away.
+      const threads = screen.getByRole("list", { name: "Threads in Coordinator" });
+      expect(within(threads).getByRole("button", { name: /^Fix login/ })).toHaveTextContent("Waiting on you");
+      expect(within(threads).getByRole("button", { name: /^API docs/ })).toHaveTextContent("Ready to merge");
+      expect(screen.queryByText("Old spike")).toBeNull();
+      fireEvent.click(within(threads).getByRole("button", { name: /Resolved · 1/ }));
+      expect(screen.getByText("Old spike")).toBeInTheDocument();
+      fireEvent.click(within(threads).getByRole("button", { name: /^Fix login/ }));
+      expect(h.onChat).toHaveBeenCalledWith("a1");
+      // Choosing the project goes to the coordinator.
+      fireEvent.click(within(project("lantern")).getByRole("button", { name: /^lantern/ }));
+      expect(h.onChat).toHaveBeenCalledWith("lead");
+      fireEvent.click(chevron());
+      expect(screen.queryByRole("list", { name: "Threads in Coordinator" })).toBeNull();
+    });
+
+    it("remembers for each project whether its threads are shown", async () => {
+      const open = { [LANTERN]: coordinated(), [MONITOR]: coordinated([chat("b1", "Proxy retries")]) };
+      const first = setup({ open });
+      await waitFor(() => expect(screen.getAllByRole("region")).toHaveLength(2));
+      fireEvent.click(chevron());
+      expect(chevron("Coordinator", "network-monitor")).toHaveAttribute("aria-expanded", "false");
+      first.unmount();
+      // As after a restart: the one shown still is, the other is still folded.
+      const second = setup({ open });
+      await waitFor(() => expect(screen.getAllByRole("region")).toHaveLength(2));
+      expect(chevron()).toHaveAttribute("aria-expanded", "true");
+      expect(within(project("lantern")).getByText("Fix login")).toBeInTheDocument();
+      expect(chevron("Coordinator", "network-monitor")).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(chevron());
+      second.unmount();
+      setup({ open });
+      await waitFor(() => expect(screen.getAllByRole("region")).toHaveLength(2));
+      expect(chevron()).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("shows the thread on screen alone while folded, a resolved one too", async () => {
+      const first = setup({ open: { [LANTERN]: coordinated([chat("a1", "Fix login", { state: "waiting" }), chat("a2", "API docs", { active: true })]) } });
+      await waitFor(() => expect(regions()).toEqual(["lantern"]));
+      expect(chevron()).toHaveAttribute("aria-expanded", "false");
+      const peek = screen.getByRole("list", { name: "Thread on screen in Coordinator" });
+      expect(within(peek).getByRole("button", { name: /^API docs/ })).toHaveAttribute("aria-current", "true");
+      expect(screen.queryByText("Fix login")).toBeNull();
+      // Unfolded, it is one of the list, not shown twice.
+      fireEvent.click(chevron());
+      expect(screen.queryByRole("list", { name: "Thread on screen in Coordinator" })).toBeNull();
+      expect(screen.getAllByText("API docs")).toHaveLength(1);
+      first.unmount();
+      localStorage.clear();
+      setup({ open: { [LANTERN]: coordinated([chat("a1", "Fix login"), chat("a3", "Old spike", { resolved: true, active: true })]) } });
+      await waitFor(() => expect(regions()).toEqual(["lantern"]));
+      expect(within(screen.getByRole("list", { name: "Thread on screen in Coordinator" })).getByText("Old spike")).toBeInTheDocument();
+    });
+
+    it("has no chevron without threads", async () => {
+      setup({ open: { [LANTERN]: coordinated([]) } });
+      await waitFor(() => expect(regions()).toEqual(["lantern"]));
+      expect(rowOf(/^Coordinator/)).toHaveTextContent("No threads yet");
+      expect(screen.queryByRole("button", { name: /the threads of/ })).toBeNull();
+    });
   });
 
   it("has no past chats and no Show all: History has them", async () => {

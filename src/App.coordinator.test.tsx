@@ -79,6 +79,9 @@ describe("Start a coordinator in a project whose chats are all asleep", () => {
     // The project's sidebar heads it with "Coordinator" (not its first turn's summary); the two chats are its threads, listed
     // under it as Claude's projects list them.
     fireEvent.click(await screen.findByRole("button", { name: /^Coordinator, Claude, acme-api/ }));
+    // Folded until its chevron is pressed.
+    expect(screen.queryByRole("list", { name: "Threads in Coordinator" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Show the threads of Coordinator" }));
     const threads = await screen.findByRole("list", { name: "Threads in Coordinator" });
     expect(within(threads).getAllByRole("button", { name: /^(Rename the config keys|Retry transient fetch errors), Claude/ })).toHaveLength(2);
     fireEvent.click(within(threads).getByRole("button", { name: /^Rename the config keys, Claude/ }));
@@ -143,6 +146,9 @@ describe("waking a coordinator", () => {
     expect(within(pane).getByRole("article", { name: "Retry transient fetch errors" })).toBeInTheDocument();
 
     // Opening one wakes that one, as a thread of the coordinator; the other stays asleep.
+    // Folded until its chevron is pressed.
+    expect(screen.queryByRole("list", { name: "Threads in Coordinator" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Show the threads of Coordinator" }));
     const threads = await screen.findByRole("list", { name: "Threads in Coordinator" });
     fireEvent.click(within(threads).getByRole("button", { name: /^Rename the config keys, Claude/ }));
     await waitFor(() => expect(sent("open_session").map((a) => a.sessionId)).toEqual(["3f1c2a", "c0ffee", "5d2f44"]));
