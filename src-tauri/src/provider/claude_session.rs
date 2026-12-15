@@ -68,7 +68,9 @@ fn deliver(replies: &Replies, line: &str) -> bool {
     true
 }
 
-/// The claude command for `cfg`: program, arguments, environment and folder, before it is started.
+/// The claude command for `cfg`: program, arguments, environment and folder, before it is started (its prompt still on
+/// the command line, which only the tests look at: a session starts with `command_with` and a file).
+#[cfg(test)]
 fn command(cfg: &SessionConfig) -> Command {
     command_with(cfg, None).expect("no file to write")
 }
