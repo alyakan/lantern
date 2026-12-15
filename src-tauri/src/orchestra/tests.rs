@@ -1445,6 +1445,98 @@ async fn a_merged_branch_has_nothing_unmerged_left() {
     assert!(!o.close_check("w1").await.unwrap().lost());
 }
 
+/// Says what GitHub's main is, as the last fetch left it: `at` becomes `refs/remotes/origin/main`, and the remote's default.
+/// Nothing can be fetched from it, so a check that went to the network would fail.
+fn origin_main(repo: &Path, at: &str) {
+    if !String::from_utf8(std::process::Command::new("git").arg("remote").current_dir(repo).output().unwrap().stdout).unwrap().contains("origin") {
+        git(repo, &["remote", "add", "origin", "/nowhere/at/all.git"]);
+    }
+    git(repo, &["update-ref", "refs/remotes/origin/main", at]);
+    git(repo, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+}
+
+/// Puts `branch`'s commits on GitHub's main under new ids, after a commit of someone else's: main in this checkout stays behind.
+fn replay_on_origin_main(repo: &Path, branch: &str) {
+    git(repo, &["checkout", "-q", "-b", "landing", "main"]);
+    std::fs::write(repo.join("other.txt"), "someone else's\n").unwrap();
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "other work"]);
+    git(repo, &["cherry-pick", &format!("main..{branch}")]);
+    origin_main(repo, "landing");
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["branch", "-q", "-D", "landing"]);
+}
+
+#[tokio::test]
+async fn commits_pushed_to_the_remotes_main_are_merged_though_this_checkout_is_behind() {
+    let (_h, o, repo, _w) = setup();
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    commit_in_worktree(&o, "w1", "c.txt", "c\n");
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 2);
+    origin_main(repo.path(), "lantern/login");
+    assert!(!o.close_check("w1").await.unwrap().lost());
+    // Work done since it landed still counts, and only that.
+    commit_in_worktree(&o, "w1", "d.txt", "d\n");
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 1);
+    // A remote whose default isn't recorded (no origin/HEAD) is looked up as origin/main.
+    git(repo.path(), &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 1);
+}
+
+#[tokio::test]
+async fn commits_replayed_on_the_remotes_main_under_new_ids_are_merged() {
+    let (_h, o, repo, _w) = setup();
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    commit_in_worktree(&o, "w1", "c.txt", "c\n");
+    replay_on_origin_main(repo.path(), "lantern/login");
+    assert!(!o.close_check("w1").await.unwrap().lost());
+    commit_in_worktree(&o, "w1", "d.txt", "d\n");
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 1);
+    // The same once this checkout has caught up: its main has the replayed commits too, under their new ids.
+    git(repo.path(), &["merge", "-q", "--ff-only", "refs/remotes/origin/main"]);
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 1);
+}
+
+#[tokio::test]
+async fn commits_the_remote_does_not_have_still_count_as_unmerged() {
+    let (_h, o, repo, _w) = setup();
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    commit_in_worktree(&o, "w1", "c.txt", "c\n");
+    // GitHub's main went on without them.
+    origin_main(repo.path(), "main");
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 2);
+    // A change to the same file that isn't the same change is not a copy of it.
+    git(repo.path(), &["checkout", "-q", "-b", "landing"]);
+    std::fs::write(repo.path().join("b.txt"), "something else\n").unwrap();
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-q", "-m", "b, done another way"]);
+    origin_main(repo.path(), "landing");
+    git(repo.path(), &["checkout", "-q", "main"]);
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 2);
+    // A default branch git can't find says nothing about what is merged: every commit counts, as without a remote.
+    git(repo.path(), &["update-ref", "-d", "refs/remotes/origin/main"]);
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 2);
+}
+
+#[tokio::test]
+async fn commits_on_the_checkouts_own_main_are_merged_though_not_pushed_and_without_a_remote_too() {
+    let (_h, o, repo, _w) = setup();
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    commit_in_worktree(&o, "w1", "c.txt", "c\n");
+    // No remote: counted from this checkout's main, where the thread started.
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 2);
+    let first = git_out(repo.path(), &["rev-parse", "main"]);
+    git(repo.path(), &["merge", "-q", "--ff-only", "lantern/login~1"]);
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 1);
+    // The same with a remote that doesn't have it yet.
+    origin_main(repo.path(), &first);
+    assert_eq!(o.close_check("w1").await.unwrap().unmerged_commits, 1);
+}
+
 #[tokio::test]
 async fn closing_with_nothing_to_lose_removes_the_worktree_and_branch_and_the_worker_leaves_the_team() {
     let (host, o, repo, _wt) = setup();

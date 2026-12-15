@@ -200,6 +200,13 @@ fn gh_installed(path_env: Option<&str>) -> bool {
     cmd.status().is_ok_and(|s| s.success())
 }
 
+/// The remote a push goes to: `origin`, else the first there is.
+fn push_remote(folder: &Path, path_env: Option<&str>) -> Option<String> {
+    let remotes = run(folder, &["remote"], path_env).ok()?;
+    let names = || remotes.lines().map(str::trim).filter(|r| !r.is_empty());
+    names().find(|r| *r == "origin").or_else(|| names().next()).map(String::from)
+}
+
 /// The branch pull requests go into: the remote's own default (`refs/remotes/<remote>/HEAD`), else main or master.
 fn default_branch(folder: &Path, remote: Option<&str>, path_env: Option<&str>) -> Option<String> {
     if let Some(remote) = remote {
@@ -218,9 +225,7 @@ fn default_branch(folder: &Path, remote: Option<&str>, path_env: Option<&str>) -
 /// can be opened. Only reads: `rev-parse`, `remote`, `remote get-url`, `symbolic-ref`, and `gh --version`.
 pub fn ship_info(folder: &Path, path_env: Option<&str>) -> ShipInfo {
     let branch = run(folder, &["rev-parse", "--abbrev-ref", "HEAD"], path_env).ok().filter(|b| !b.is_empty() && b != "HEAD");
-    let remotes = run(folder, &["remote"], path_env).unwrap_or_default();
-    let names = || remotes.lines().map(str::trim).filter(|r| !r.is_empty());
-    let remote = names().find(|r| *r == "origin").or_else(|| names().next()).map(String::from);
+    let remote = push_remote(folder, path_env);
     let remote_url = remote.as_deref().and_then(|r| run(folder, &["remote", "get-url", r], path_env).ok()).filter(|u| !u.is_empty()).map(|u| redact_url(&u));
     let github = remote_url.as_deref().is_some_and(|u| u.contains("github.com"));
     let base = default_branch(folder, remote.as_deref(), path_env);
@@ -564,6 +569,29 @@ pub fn branch_summary(repo: &Path, base: &str, branch: &str, path_env: Option<&s
         })
         .collect();
     Ok(BranchSummary { commits, files })
+}
+
+/// How many of `branch`'s commits would be lost with it: those neither on `from` nor landed on the remote's default branch,
+/// as the last fetch left it (nothing is fetched here). One put there under a new id, by a rebase or a cherry-pick, has
+/// landed too: git finds the same change there. When git can't tell, every commit not on `from` counts, never fewer.
+pub fn unmerged_commits(repo: &Path, from: &str, branch: &str, path_env: Option<&str>) -> Result<u32, String> {
+    if !usable_ref(from) || !usable_ref(branch) {
+        return Err("The branch to compare isn't usable.".into());
+    }
+    let listed = run(repo, &["rev-list", &format!("{from}..{branch}")], path_env)?;
+    let ahead: std::collections::HashSet<&str> = listed.lines().collect();
+    if ahead.is_empty() {
+        return Ok(0);
+    }
+    let not_landed = push_remote(repo, path_env).and_then(|remote| {
+        let default = default_branch(repo, Some(&remote), path_env)?;
+        // The branch's own side of the two, without the commits whose change the other side has.
+        run(repo, &["rev-list", "--right-only", "--cherry-pick", &format!("refs/remotes/{remote}/{default}...{branch}")], path_env).ok()
+    });
+    Ok(match not_landed {
+        Some(left) => left.lines().filter(|c| ahead.contains(c)).count() as u32,
+        None => ahead.len() as u32,
+    })
 }
 
 /// A builder's work as a reviewer that has no shell reads it: the files changed (a stat) and the diff, from where the builder

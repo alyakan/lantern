@@ -1555,15 +1555,16 @@ impl Orchestra {
                 return Ok((0, 0, false));
             }
             // Counted from where the merge was proposed, else where the worker started; a branch since deleted or renamed is no
-            // place to count from, so the main checkout's own HEAD is. Not knowing is an error, never "nothing".
+            // place to count from, so the main checkout's own HEAD is. Not knowing is an error, never "nothing". What has landed
+            // on the remote's default branch is not lost either, however far behind this checkout is.
             let mut counted = Err(String::new());
             for from in base.iter().map(String::as_str).chain(["HEAD"]) {
-                counted = git::branch_summary(&repo, from, &branch, env.as_deref());
+                counted = git::unmerged_commits(&repo, from, &branch, env.as_deref());
                 if counted.is_ok() {
                     break;
                 }
             }
-            Ok((uncommitted, counted?.commits, true))
+            Ok((uncommitted, counted?, true))
         })
         .await
         .map_err(|e| e.to_string())??;
