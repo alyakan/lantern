@@ -595,7 +595,7 @@ struct AutoPausedBar: View {
                 going = true
                 problem = nil
                 Task {
-                    do { try await model.sync.continueAutoTurns(slot) } catch { problem = error.localizedDescription }
+                    do { try await model.sync.continueAutoTurns(slot) } catch { problem = continueProblem(error) }
                     going = false
                 }
             } label: {

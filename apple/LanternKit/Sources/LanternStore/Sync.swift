@@ -18,6 +18,29 @@ extension Session: MacSession {
     }
 }
 
+/// What a Continue that didn't go says under it, in plain words: what the phone itself says, or the Mac's own answer, never
+/// a socket's or a decoder's text.
+public func continueProblem(_ error: any Error) -> String {
+    let notConnected = "Your Mac isn't connected right now. Continue once it is."
+    let fallback = "Couldn't continue this chat. Try again."
+    switch error {
+    case let e as SyncError:
+        return e.message
+    case let e as LinkError:
+        switch e {
+        case .noReply: return "Your Mac didn't answer in time. Try again."
+        case .linkLost, .unreachable, .noAnswer: return notConnected
+        case .protocolMismatch: return e.errorDescription ?? fallback
+        case let .mac(said): return said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback : said
+        case .refused, .failed: return fallback
+        }
+    case is TransportError:
+        return notConnected
+    default:
+        return fallback
+    }
+}
+
 /// Why the phone didn't do something, in words for the user (not the Mac's or the link's).
 public struct SyncError: Error, LocalizedError, Equatable {
     public let message: String

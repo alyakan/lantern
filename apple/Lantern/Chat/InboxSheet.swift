@@ -143,7 +143,7 @@ struct InboxSheet: View {
         going.insert(slot)
         problems[slot] = nil
         Task {
-            do { try await model.sync.continueAutoTurns(slot) } catch { problems[slot] = error.localizedDescription }
+            do { try await model.sync.continueAutoTurns(slot) } catch { problems[slot] = continueProblem(error) }
             going.remove(slot)
         }
     }
