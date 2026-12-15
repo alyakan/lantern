@@ -563,7 +563,7 @@ async fn message_agent_sends_it_marked_as_from_the_main_agent_and_shows_it_in_th
     assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("— working"));
     call(&o, "stop_thread", json!({"id": "w1"})).await.unwrap();
     let err = call(&o, "message_thread", json!({"id": "w1", "text": "hello?"})).await.unwrap_err();
-    assert!(err.contains("stopped") && err.contains("Only the user can restart it; or start_thread a new thread with the remaining task."), "{err}");
+    assert!(err.contains("stopped") && err.contains("Only the user can restart it; or start_thread a new thread with the remaining task, with `why_new` naming this one."), "{err}");
 }
 
 #[tokio::test]
@@ -2263,4 +2263,25 @@ async fn the_users_own_new_threads_skip_the_guard() {
     let id = o.suggested("s1")[0].id.clone();
     o.start_suggested("s1", &id).await.unwrap();
     assert_eq!(host.spawned.lock().unwrap().len(), 3);
+}
+
+/// When the thread that owns the work is stopped or ended, message_thread can't reach it: the refusal and its list say so, and
+/// say to start a new thread with why_new naming the old one, so the lead isn't sent to a thread that refuses it.
+#[tokio::test]
+async fn a_refusal_says_a_stopped_owner_cant_take_messages_and_a_new_thread_names_it() {
+    let (_host, o, _repo, _wt) = setup();
+    o.call("s1", "start_thread", &json!({"name": "Login form", "brief": "Build the login form"})).await.unwrap();
+    o.call("s1", "start_thread", &json!({"name": "Billing", "brief": "Add billing"})).await.unwrap_err();
+    o.inner.lock().unwrap().workers.get_mut("w1").unwrap().status = Status::Stopped;
+    o.observe("s1", &done("next turn"));
+    let err = o.call("s1", "start_thread", &json!({"name": "Login form again", "brief": "Finish the login form"})).await.unwrap_err();
+    assert!(err.contains("w1 \"Login form\" — stopped") && err.contains("can't take messages: only the user can restart it"), "{err}");
+    assert!(err.contains("A stopped or ended thread can't take messages") && err.contains("`why_new` naming it"), "{err}");
+    // A live thread gets no such mark.
+    o.inner.lock().unwrap().workers.get_mut("w1").unwrap().status = Status::Idle;
+    assert!(!call(&o, "list_threads", json!({})).await.unwrap().contains("can't take messages"));
+    // And with why_new naming it, the new thread starts.
+    o.inner.lock().unwrap().workers.get_mut("w1").unwrap().status = Status::Ended;
+    let reply = o.call("s1", "start_thread", &json!({"name": "Login form again", "brief": "Finish it", "why_new": "w1 'Login form' ended"})).await.unwrap();
+    assert!(reply.starts_with("Started thread w2"), "{reply}");
 }

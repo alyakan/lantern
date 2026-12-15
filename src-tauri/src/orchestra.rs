@@ -67,7 +67,7 @@ const TOOLS_GONE: &str = "start_thread has no `tools`: a thread starts with ever
 const ROLE_GONE: &str = "start_thread has no `role`: a thread is a chat that owns one area of the work, named after it, so call it again without one. A review or a test is not a thread: run it yourself with a short-lived subagent.";
 
 /// What a lead is told when start_thread is refused because it has threads: what an area is, and how to start one anyway.
-const NEW_THREAD_HOW: &str = "An area is a feature, a ticket or an investigation, not one task inside it. A refactor, a fix, a cleanup, a follow-up, a re-test or a new step inside a thread's feature goes to that thread with message_thread (it wakes an idle or asleep thread), and so does work in a chat the user moved under you, which owns its feature like any thread. A review or a test is never a thread: run it yourself with a short-lived subagent. Start a thread only for a new area none of these owns, or when the user asked for one in their own words: call start_thread again with `why_new`, one sentence on why none of these threads owns the work (or that the user asked for a new thread).";
+const NEW_THREAD_HOW: &str = "An area is a feature, a ticket or an investigation, not one task inside it. A refactor, a fix, a cleanup, a follow-up, a re-test or a new step inside a thread's feature goes to that thread with message_thread (it wakes an idle or asleep thread), and so does work in a chat the user moved under you, which owns its feature like any thread. A stopped or ended thread can't take messages and only the user can restart it: when one of those owns the work, start a new thread with `why_new` naming it (\"w3 'Login form' is stopped\"). A review or a test is never a thread: run it yourself with a short-lived subagent. Start a thread only for a new area none of these owns, or when the user asked for one in their own words: call start_thread again with `why_new`, one sentence on why none of these threads owns the work (or that the user asked for a new thread).";
 
 /// What a call finds when its worker was closed after the call began (a chat can close at any moment).
 const GONE: &str = "That agent is no longer part of the Team.";
@@ -1098,6 +1098,9 @@ impl Orchestra {
                 Merge::Declined => line.push_str(" · merge declined"),
                 Merge::None => {}
             }
+            if !w.status.live() {
+                line.push_str(" · can't take messages: only the user can restart it");
+            }
             if w.adopted {
                 line.push_str(" · the user's own chat, moved under you: it owns its feature like any thread");
             }
@@ -1272,7 +1275,7 @@ impl Orchestra {
             return Err(format!("Thread {id} (\"{name}\") hasn't started: the project's setup runs in its worktree first (or failed, and the user decides what next). Try again later."));
         }
         if !status.live() {
-            return Err(format!("Thread {id} (\"{name}\") has {}, so it can't take messages.{}", status.label(), if status.live() { "" } else { " Only the user can restart it; or start_thread a new thread with the remaining task." }));
+            return Err(format!("Thread {id} (\"{name}\") has {}, so it can't take messages.{}", status.label(), if status.live() { "" } else { " Only the user can restart it; or start_thread a new thread with the remaining task, with `why_new` naming this one." }));
         }
         // An agent that is asleep is woken first: its claude starts again on its conversation, then it gets the message.
         self.wake_agent(&id).await.map_err(|e| format!("Thread {id} (\"{name}\") was asleep and couldn't be woken: {e}"))?;
