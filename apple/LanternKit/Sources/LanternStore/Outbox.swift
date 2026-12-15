@@ -70,13 +70,16 @@ public struct Held: Equatable, Sendable, Codable {
     }
 }
 
-/// What waits, and the Mac run this phone last spoke to (what a message written before any connection this launch is for).
+/// What waits, the Mac run this phone last spoke to (what a message written before any connection this launch is for), and the
+/// messages that waited and couldn't go (their chat couldn't be found again), until the user sends each to a chat or lets it go.
 public struct Kept: Equatable, Sendable, Codable {
     public var held: [Held]
     public var epoch: Int?
-    public init(held: [Held] = [], epoch: Int? = nil) {
+    public var notSent: [Held]
+    public init(held: [Held] = [], epoch: Int? = nil, notSent: [Held] = []) {
         self.held = held
         self.epoch = epoch
+        self.notSent = notSent
     }
 }
 
@@ -108,24 +111,24 @@ public final class KeychainOutbox: OutboxStore {
         guard let raw = try? store.get(Self.key), let data = raw.data(using: .utf8),
               let object = try? JSONDecoder().decode(JSONValue.self, from: data), case let .object(fields) = object
         else { return Kept() }
-        var held: [Held] = []
-        if case let .array(list) = fields["held"] {
-            for item in list {
-                if let h = try? JSONDecoder().decode(Held.self, from: JSONEncoder().encode(item)) { held.append(h) }
-            }
+        func list(_ key: String) -> [Held] {
+            guard case let .array(list) = fields[key] else { return [] }
+            return list.compactMap { try? JSONDecoder().decode(Held.self, from: JSONEncoder().encode($0)) }.suffix(Self.kept)
         }
         var epoch: Int?
         if case let .number(n) = fields["epoch"] { epoch = Int(n) }
-        return Kept(held: Array(held.suffix(Self.kept)), epoch: epoch)
+        return Kept(held: list("held"), epoch: epoch, notSent: list("notSent"))
     }
 
     public func save(_ kept: Kept) async {
-        let held = kept.held.suffix(Self.kept).map { h in
-            var h = h
-            h.text = String(h.text.prefix(Self.textMax))
-            return h
+        let trim = { (list: [Held]) in
+            Array(list.suffix(Self.kept).map { h in
+                var h = h
+                h.text = String(h.text.prefix(Self.textMax))
+                return h
+            })
         }
-        guard let data = try? JSONEncoder().encode(Kept(held: Array(held), epoch: kept.epoch)) else { return }
+        guard let data = try? JSONEncoder().encode(Kept(held: trim(kept.held), epoch: kept.epoch, notSent: trim(kept.notSent))) else { return }
         // Not kept on the phone: it holds until the app closes.
         try? store.set(String(decoding: data, as: UTF8.self), for: Self.key)
     }

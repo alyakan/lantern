@@ -334,6 +334,9 @@ public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
         var view = state.views[to] ?? ChatView()
         view.items = upsert(view.items, .user(u))
         s.views[to] = view
+    case let .letGo(slot, cid):
+        guard state.views[slot] != nil else { return state }
+        s.views[slot]?.items.removeAll { $0.kind == .user && $0.id == "local-\(cid)" }
     case let .loadStarted(slot):
         guard state.views[slot]?.loadError != nil else { return state }
         s.views[slot]?.loadError = nil

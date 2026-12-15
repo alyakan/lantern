@@ -162,8 +162,6 @@ public final class Sync {
     public static let suggestionsKeptMs = 10 * 60 * 1000
     /// How many closed chats keep their messages on the phone.
     public static let keepClosed = 4
-    /// What a message that waited says when the Mac came back as another run: its chats are named afresh, so where it was for is unknown.
-    public static let restarted = "Your Mac restarted or this chat changed while it waited, so it wasn't sent. Copy it into the chat you meant."
     /// What a message that waited says when its photos weren't kept (the app closed meanwhile): it doesn't go without them.
     public static let photosLost = "The app closed before this went, and its photos weren't kept. Attach them again to send it."
     /// What a message lost with the link to an older Mac says: that Mac can't tell a message sent twice, so it isn't sent again by itself.
@@ -173,6 +171,9 @@ public final class Sync {
     static let notConnected = LinkError.linkLost("Not connected to your Mac.")
 
     public private(set) var state = SyncState()
+    /// Messages that waited for the Mac and couldn't go: their chat couldn't be found again (it was closed, or Lantern restarted
+    /// before it had a conversation). Kept on this phone, oldest first, until each is sent to a chat or let go (Home lists them).
+    public private(set) var notSent: [Held] = []
     /// The chats whose follow is out, by the ask's number: the Mac answers once it has sent all the chat missed, so until then the
     /// chat may be behind and says so.
     public private(set) var catchingUp: [String: Int] = [:]
@@ -278,6 +279,11 @@ public final class Sync {
     }
 
     #if DEBUG
+        /// Puts messages in Not sent with no Mac behind them (screenshots and previews only).
+        public func pretendNotSent(_ list: [Held]) {
+            notSent = list
+        }
+
         /// Puts a chat's messages in place with no Mac behind them (screenshots and previews only).
         public func pretend(_ view: ChatView, for slot: String) {
             state.views[slot] = view
@@ -339,6 +345,7 @@ public final class Sync {
     public func reset() {
         queue = []
         outbox = []
+        notSent = []
         claimed = []
         waits = [:]
         photos = [:]
@@ -546,7 +553,7 @@ public final class Sync {
         lastKeep = Task {
             await before?.value
             await self.restored.wait(within: .seconds(3600))
-            await self.store.save(Kept(held: self.outbox, epoch: self.lastEpoch))
+            await self.store.save(Kept(held: self.outbox, epoch: self.lastEpoch, notSent: self.notSent))
         }
     }
 
@@ -564,6 +571,7 @@ public final class Sync {
         let back = kept.held.filter { h in !outbox.contains { $0.clientId == h.clientId } }
         for h in back { apply(.held(slot: h.slot, clientId: h.clientId, text: h.text, at: h.at)) }
         outbox = (back + outbox).sorted { $0.at < $1.at }
+        notSent = kept.notSent.filter { h in !notSent.contains { $0.clientId == h.clientId } } + notSent
         gate.open()
         // Connected before they were read back: they go now.
         if session != nil, !outbox.isEmpty { Task { await self.sendHeld() } }
@@ -581,7 +589,8 @@ public final class Sync {
     }
 
     /// Sends what waited for the Mac, one after another so they arrive in the order written, and only to the chat it was
-    /// written for (found again by its conversation when Lantern restarted): one whose chat can't be told isn't sent, and says why.
+    /// written for (found again by its conversation when Lantern restarted): one whose chat can't be told isn't sent to whatever
+    /// has its old name; it leaves the chat for `notSent`, where the user picks the chat it goes to.
     private func sendHeld() async {
         if sendingHeld {
             heldAgain = true
@@ -607,8 +616,9 @@ public final class Sync {
         flush()
         while session != nil, let held = outbox.first(where: { !claimed.contains($0.clientId) }) {
             guard let chat = chatFor(held) else {
+                notSent.append(held)
                 drop(held.clientId)
-                apply(.sendFailed(slot: held.slot, clientId: held.clientId, error: Self.restarted, stale: true))
+                apply(.letGo(slot: held.slot, clientId: held.clientId))
                 continue
             }
             let images = photos[held.clientId] ?? []
@@ -660,6 +670,27 @@ public final class Sync {
         defer { claimed.remove(clientId) }
         if let first = firstGoing[slot] { await first.value }
         _ = await deliver(slot, text, images, clientId, wait ?? waits[clientId])
+    }
+
+    /// Sends a message that couldn't go (see `notSent`) to the chat the user picked, under its own id (so the Mac takes it once, should
+    /// it have taken it before Lantern restarted). Photos the app no longer has stay behind: the words go.
+    public func sendNotSent(_ clientId: String, to slot: String) async {
+        guard let held = notSent.first(where: { $0.clientId == clientId }) else { return }
+        notSent.removeAll { $0.clientId == clientId }
+        await send(slot, held.text, images: photos[clientId] ?? [], clientId: clientId)
+    }
+
+    /// Whether this phone still has the photos of a message (they are kept while the app runs only).
+    public func photosKept(_ clientId: String) -> Bool {
+        photos[clientId]?.isEmpty == false
+    }
+
+    /// Lets go of a message that couldn't go (the user copied it, or doesn't want it any more).
+    public func dismissNotSent(_ clientId: String) {
+        guard notSent.contains(where: { $0.clientId == clientId }) else { return }
+        notSent.removeAll { $0.clientId == clientId }
+        photos[clientId] = nil
+        keep()
     }
 
     /// Sends again a message that didn't go, in its own place and under its own id.

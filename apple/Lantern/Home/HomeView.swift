@@ -113,6 +113,20 @@ struct HomeView: View {
                     SectionHeader(text: "From web Claude")
                 }
             }
+            // Messages that waited for the Mac and couldn't find their chat again: kept until each is sent to a chat or let go.
+            if query.isEmpty, !model.sync.notSent.isEmpty {
+                Section {
+                    ForEach(model.sync.notSent, id: \.clientId) { held in
+                        NotSentCard(held: held, chats: s.chats, now: now)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                            .selectionDisabled()
+                    }
+                } header: {
+                    SectionHeader(text: "Not sent")
+                }
+            }
             // Chats asked for from this phone, not listed yet: at the top, until each is a chat or let go.
             if query.isEmpty, !s.starts.isEmpty {
                 Section {
@@ -183,6 +197,7 @@ struct HomeView: View {
         .animation(.smooth(duration: 0.3), value: found.map(\.slot))
         .animation(.smooth(duration: 0.3), value: s.starts.map(\.id))
         .animation(.smooth(duration: 0.3), value: s.webCards.map(\.id))
+        .animation(.smooth(duration: 0.3), value: model.sync.notSent.map(\.clientId))
     }
 
     @ViewBuilder

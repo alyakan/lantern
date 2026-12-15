@@ -857,8 +857,10 @@ struct HeldTests {
         sync.hold("a", "for project A")
         let restarted = await connect(sync, 8)
         #expect(restarted.sentTexts.isEmpty)
-        #expect(held(sync)?.failed == Sync.restarted && held(sync)?.stale == true && held(sync)?.held == false)
-        #expect(store.kept.held.isEmpty)
+        // Not sent to whatever has its old name: it leaves the chat for Not sent, kept until the user picks where it goes.
+        #expect(held(sync) == nil)
+        #expect(sync.notSent.map(\.text) == ["for project A"])
+        #expect(store.kept.held.isEmpty && store.kept.notSent.map(\.text) == ["for project A"])
     }
 
     @Test func arentSentWhenTheirChatIsNowAnotherProjects() async {
@@ -867,7 +869,7 @@ struct HeldTests {
         sync.hold("a", "for the empty chat")
         let back = await connect(sync, 7, project: "billing")
         #expect(back.sentTexts.isEmpty)
-        #expect(held(sync)?.failed == Sync.restarted && held(sync)?.stale == true)
+        #expect(held(sync) == nil && sync.notSent.map(\.text) == ["for the empty chat"])
     }
 
     @Test func writtenBeforeAnyConnectionAreForTheMacRunThePhoneLastSpokeTo() async {
@@ -1011,8 +1013,9 @@ struct NeverLostTests {
         #expect(restarted.ops("send") == [send("s1", "for the release chat", "m-1")])
         #expect(mine(sync, "s1").map(\.text) == ["for the release chat"])
         #expect(!mine(sync, "s3").contains { $0.text == "for the release chat" })
-        // One whose chat can't be told is not sent to whatever has its old name: it stays, saying why.
-        #expect(mine(sync, "s4").first?.stale == true && mine(sync, "s4").first?.failed == Sync.restarted)
+        // One whose chat can't be told is not sent to whatever has its old name: it waits in Not sent for the user to pick.
+        #expect(mine(sync, "s4").isEmpty)
+        #expect(sync.notSent.map(\.text) == ["for a chat that never answered"])
         #expect(store.kept.held.isEmpty)
     }
 
@@ -1087,6 +1090,37 @@ struct NeverLostTests {
         await #expect(throws: LinkError.mac("That chat isn't open on your Mac.")) { try await sync.sendReply("a", "hello?") }
         _ = refusing
         #expect(store.kept.held.isEmpty)
+    }
+
+    /// Not sent is kept on the phone (the app may close before the user gets to it), and each goes to the chat the user picks,
+    /// under its own id, or is let go.
+    @Test func notSentIsKeptUntilTheUserSendsItToAChatOrLetsItGo() async {
+        let store = MemoryOutbox()
+        let first = sync(store)
+        _ = await connect(first, 7, [chat("s3", project: "web"), chat("s4", project: "web")])
+        first.hold("s3", "add the tests")
+        first.hold("s4", "never mind")
+        _ = await connect(first, 8, [chat("s1", project: "web", session: "conv-1")])
+        await settle()
+        #expect(store.kept.notSent.map(\.clientId) == ["m-1", "m-2"])
+        let again = sync(store, ids: ["m-9"])
+        await again.restoreHeld()
+        #expect(again.notSent.map(\.text) == ["add the tests", "never mind"])
+        let back = await connect(again, 8, [chat("s1", project: "web", session: "conv-1")])
+        await again.sendNotSent("m-1", to: "s1")
+        #expect(back.ops("send") == [send("s1", "add the tests", "m-1")])
+        #expect(mine(again, "s1").first?.text == "add the tests")
+        again.dismissNotSent("m-2")
+        await settle()
+        #expect(again.notSent.isEmpty && store.kept.notSent.isEmpty && store.kept.held.isEmpty)
+    }
+
+    /// The Keychain keeps what couldn't go too.
+    @Test func theKeychainKeepsNotSent() async {
+        let box = KeychainOutbox(store: MemorySecrets())
+        let kept = Kept(held: [], epoch: 8, notSent: [Held(slot: "s4", text: "never mind", clientId: "m-2", epoch: 7, at: 5, project: "web")])
+        await box.save(kept)
+        #expect(await box.load() == kept)
     }
 
     /// The Keychain keeps a long message whole: cut short, it would go cut short.

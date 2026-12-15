@@ -10,7 +10,7 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, calm, byproject, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose, live, work
+        case home, calm, byproject, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose, live, work, notsent
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
@@ -342,6 +342,15 @@
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.apply(.work(Self.sampleWork))
+            case .notsent:
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m, calm: true)
+                let now = Int(Date().timeIntervalSince1970 * 1000)
+                m.sync.pretendNotSent([
+                    Held(slot: "s4", text: "Keep the reconnect banner up until the first chat list arrives, and add a test for the sleep case.",
+                         clientId: "m-1", epoch: 0, at: now - 7 * 60000, project: "lantern"),
+                    Held(slot: "s9", text: "What's wrong with this screen?", clientId: "m-2", epoch: 0, at: now - 3 * 60000, project: "fuelfox", images: 2),
+                ])
             case .chat, .diff, .settings, .approval, .changes, .files, .terminal, .artifacts:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
