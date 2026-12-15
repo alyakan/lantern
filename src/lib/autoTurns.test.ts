@@ -19,8 +19,31 @@ describe("a chat paused after its cap of automatic turns", () => {
     expect(s.wakes).toEqual([note(1), note(2)]);
     expect(wakesToSend({ s1: s })).toEqual([]);
     // Not paused, with notes that never went (it was busy when the window went away): they go when it is idle.
-    s = reducer(s, { type: "waits_restored", paused: false, notes: [note(2)] });
-    expect(wakesToSend({ s1: s })).toEqual([{ slot: "s1", text: note(2) }]);
+    let fresh = reducer(idle(), { type: "history_loaded", sessionId: "c1", events: [] });
+    fresh = reducer({ ...fresh, status: "idle" }, { type: "waits_restored", paused: false, notes: [note(2)] });
+    expect(wakesToSend({ s1: fresh })).toEqual([{ slot: "s1", text: note(2) }]);
+  });
+
+  it("keeps a note that came between the Mac's answer and the window hearing it, after the ones the Mac kept", () => {
+    let s = reducer(idle(), { type: "history_loaded", sessionId: "c1", events: [{ kind: "user_text", text: "Coordinate it" }] });
+    // A thread finishes while open_session's answer is on its way: its note reaches the window first.
+    s = ev(s, { kind: "agent_wake", text: note(3) });
+    s = reducer({ ...s, status: "idle" }, { type: "waits_restored", paused: true, notes: [note(1), note(2)] });
+    expect(s.wakes).toEqual([note(1), note(2), note(3)]);
+    // One the window has already, alone or in a message put back, isn't there twice.
+    const back = reducer(idle({ wakes: [`${note(1)}\n\n${note(2)}`] }), { type: "waits_restored", paused: false, notes: [note(1), note(2), note(4)] });
+    expect(back.wakes).toEqual([note(4), `${note(1)}\n\n${note(2)}`]);
+  });
+
+  it("puts notes whose message failed back, as the Mac keeps them, to go once the chat runs again", () => {
+    let s = idle({ items: [{ type: "user", id: "u1", text: "Coordinate it" }], wakes: [note(1)] });
+    s = reducer(s, { type: "wakes_taken" });
+    s = reducer(s, { type: "user_sent", text: note(1), auto: true });
+    s = ev(s, { kind: "agent_wake", text: note(2) });
+    s = reducer(reducer(s, { type: "turn_failed", text: "The agent stopped" }), { type: "notes_returned", text: note(1) });
+    expect(s.wakes).toEqual([note(1), note(2)]);
+    expect(wakesToSend({ s1: s }), "not again while it is down").toEqual([]);
+    expect(wakesToSend({ s1: { ...s, status: "idle" } })).toEqual([{ slot: "s1", text: `${note(1)}\n\n${note(2)}` }]);
   });
 
   it("sends what waited only after a phone's message, in a turn of its own once that one ends", () => {

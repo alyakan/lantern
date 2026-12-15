@@ -1703,7 +1703,12 @@ export default function App() {
     api.sendMessage(slot, withShellContext(items, moved), auto, images, notes, byUser).then(
       (turn) => typeof turn === "number" && to(slot)({ type: "turn_numbered", turn }),
       // An automatic message the Mac refused (the chat had its cap of them) waits, in front of any notes that came since.
-      (e) => to(slot)((notes || (auto && !byUser)) && errText(e) === PAUSED_REFUSAL ? { type: "notes_refused", text } : { type: "turn_failed", text: errText(e) }),
+      // Notes that failed otherwise (its agent was down) wait again too, as the Mac keeps them, for when the chat runs again.
+      (e) => {
+        if ((notes || (auto && !byUser)) && errText(e) === PAUSED_REFUSAL) return to(slot)({ type: "notes_refused", text });
+        to(slot)({ type: "turn_failed", text: errText(e) });
+        if (notes) to(slot)({ type: "notes_returned", text });
+      },
     );
   };
 

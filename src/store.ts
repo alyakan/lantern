@@ -471,6 +471,7 @@ export type Action =
   | { type: "waits_restored"; paused: boolean; notes: string[] }
   // The Mac refused these notes (the chat had its cap of automatic turns): they wait again, ahead of any that came since.
   | { type: "notes_refused"; text: string }
+  | { type: "notes_returned"; text: string }
   | { type: "orchestrator_set"; on: boolean }
   | { type: "coordinator_set"; on: boolean }
   /** `autoApprove`: Step by step's Permissions (kept as it is when absent; other modes say it with the mode). */
@@ -1004,9 +1005,15 @@ export function reducer(state: State, action: Action): State {
     }
     case "wakes_taken":
       return { ...state, wakes: [] };
-    // What the backend kept is what waits: the notes it has are the ones this window had (see auto_turns.rs).
-    case "waits_restored":
-      return { ...state, autoPaused: action.paused, wakes: [...action.notes] };
+    // What the backend kept waits, in front of any note that came since it said so (none is lost between the two), and none
+    // twice: one already here, alone or in a message of them put back, isn't added again (see auto_turns.rs).
+    case "waits_restored": {
+      const kept = action.notes.filter((n) => !state.wakes.some((w) => w.includes(n)));
+      return { ...state, autoPaused: action.paused, wakes: [...kept, ...state.wakes] };
+    }
+    // The notes it sent didn't go (its agent was down): they wait again, as the Mac kept them, for when it runs again.
+    case "notes_returned":
+      return { ...state, wakes: [action.text, ...state.wakes] };
     case "notes_refused": {
       // The message it showed for them never went: taken back, and the chat is idle as it was.
       const last = state.items[state.items.length - 1];
