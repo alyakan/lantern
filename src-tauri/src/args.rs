@@ -198,7 +198,11 @@ pub fn providers_note(providers: &[ProviderId]) -> String {
         .enumerate()
         .map(|(i, p)| {
             let own = if providers.len() > 1 && i == 0 { "yours; " } else { "" };
-            format!("{} ({own}models: {})", p.name(), p.provider().models().join(", "))
+            match p.provider().models() {
+                // An endpoint's models are the user's (see endpoints.rs): a thread on it gets its coordinator's endpoint and model.
+                [] => format!("{} ({own}your endpoint, on your model)", p.name()),
+                models => format!("{} ({own}models: {})", p.name(), models.join(", ")),
+            }
         })
         .collect();
     let mut note = format!("Providers you can start threads on (only the ones listed are available): {}.", listed.join(", "));
@@ -842,6 +846,14 @@ mod tests {
         let worker = HelperConfig { role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![ProviderId::Claude, ProviderId::Fake], ..helper() };
         let prompt = build_args(Mode::Ask, false, None, None, None, &worker).into_iter().find(|a| a.contains("You are a thread: the chat that started you")).unwrap();
         assert!(!prompt.contains("Providers you can start threads on"));
+    }
+
+    /// A coordinator on an endpoint: its own provider has no models of its own, and a thread on it runs where it runs.
+    #[test]
+    fn a_coordinator_on_an_endpoint_is_told_its_threads_run_on_the_same_endpoint_and_model() {
+        assert_eq!(providers_note(&[ProviderId::Gateway]), "Providers you can start threads on (only the ones listed are available): gateway (your endpoint, on your model).");
+        let more = providers_note(&[ProviderId::Gateway, ProviderId::Claude]);
+        assert!(more.starts_with("Providers you can start threads on (only the ones listed are available): gateway (yours; your endpoint, on your model), claude (models: opus, sonnet, haiku)."), "{more}");
     }
 
     #[test]

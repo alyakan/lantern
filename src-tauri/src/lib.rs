@@ -1464,16 +1464,9 @@ impl orchestra::Host for AppHost {
             // The worker runs on its main agent's provider unless another was asked for: it is cloned with the rest of the config.
             let mut cfg = parent.config.lock().unwrap().clone().ok_or("The Lead has no folder open.")?;
             if req.provider != cfg.provider {
-                // Another provider's CLI is a program, models and settings of its own: none of the main agent's carry over.
                 let id = req.provider;
-                cfg.binary = tauri::async_runtime::spawn_blocking(move || id.provider().locate(None)).await.map_err(|e| e.to_string())??;
-                cfg.provider = id;
-                // An account is Claude Code's; another provider's chat never runs on one.
-                cfg.config_dir = None;
-                cfg.model = None;
-                cfg.effort = None;
-                cfg.advisor = None;
-                cfg.subagent_model = None;
+                let binary = tauri::async_runtime::spawn_blocking(move || id.provider().locate(None)).await.map_err(|e| e.to_string())??;
+                on_other_provider(&mut cfg, id, binary);
             }
             let s = slot_for(&self.app, &state, &req.slot)?;
             // On Auto a prompt only reaches the user when Claude Code's own classifier can't decide, which is what makes a
@@ -2050,6 +2043,20 @@ async fn storage_delete(state: State<'_, AppState>, ids: Vec<String>) -> Result<
     let path_env = login_path(&state).await;
     let storage = state.storage.clone();
     tauri::async_runtime::spawn_blocking(move || storage.delete(&ids, path_env.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+/// A thread's `cfg`, cloned from its coordinator's, moved to provider `id` (its CLI at `binary`). Another provider's CLI is a
+/// program, models and settings of its own: none of the coordinator's carry over. An account is Claude Code's, and an endpoint
+/// is the coordinator's own: a thread that kept one would run there while it says it runs on `id`.
+fn on_other_provider(cfg: &mut SessionConfig, id: ProviderId, binary: std::path::PathBuf) {
+    cfg.binary = binary;
+    cfg.provider = id;
+    cfg.config_dir = None;
+    cfg.endpoint = None;
+    cfg.model = None;
+    cfg.effort = None;
+    cfg.advisor = None;
+    cfg.subagent_model = None;
 }
 
 /// What a thread of the chat running as `cfg` starts with: the project's notes, and not the conversation the chat itself went on
@@ -5790,6 +5797,15 @@ mod tests {
         }
     }
 
+    /// A coordinator on an endpoint that starts a thread on Claude: the thread is Claude's, not the endpoint's under Claude's name.
+    #[test]
+    fn a_thread_on_another_provider_than_its_coordinators_keeps_nothing_of_its_endpoint_or_account() {
+        let mut cfg = SessionConfig { provider: ProviderId::Gateway, model: Some("deepseek-chat".into()), config_dir: Some("/accounts/work".into()), endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: true }), ..thread_config() };
+        on_other_provider(&mut cfg, ProviderId::Claude, "/bin/claude".into());
+        assert_eq!((cfg.provider, cfg.binary.to_str(), cfg.model, cfg.config_dir), (ProviderId::Claude, Some("/bin/claude"), None, None));
+        assert!(cfg.endpoint.is_none());
+    }
+
     #[test]
     fn a_thread_follows_with_the_permissions_its_coordinator_allows_now() {
         let work = Some(std::path::PathBuf::from("/accounts/work"));
@@ -6147,7 +6163,7 @@ mod tests {
         let v = serde_json::to_value(listing).unwrap();
         assert_eq!((v["id"].as_str(), v["endpoint"]["id"].as_str(), v["endpoint"]["name"].as_str()), (Some("gateway"), Some("ollama"), Some("Ollama")));
         assert_eq!(v["models"], serde_json::json!(["qwen3:8b"]));
-        assert_eq!((v["capabilities"]["supports_auto_mode"].as_bool(), v["capabilities"]["can_lead_team"].as_bool(), v["capabilities"]["supports_skills"].as_bool()), (Some(false), Some(false), Some(true)));
+        assert_eq!((v["capabilities"]["supports_auto_mode"].as_bool(), v["capabilities"]["can_lead_team"].as_bool(), v["capabilities"]["supports_skills"].as_bool()), (Some(false), Some(true), Some(true)));
         assert!(v["binary"].is_null());
     }
 
