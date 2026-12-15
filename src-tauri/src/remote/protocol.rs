@@ -532,6 +532,12 @@ pub struct RemoteChat {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub ready_to_merge: bool,
+    /// The chat's conversation (Claude's session id), which stays the same when Lantern restarts and the chat comes back, while
+    /// its slot is named afresh: a message a phone held for the chat finds it again by this. Left out when it isn't known yet
+    /// (a chat that hasn't answered anything), and from a Mac that doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session: Option<String>,
 }
 
 /// A thread a coordinator suggested, for the phone to start or dismiss (the brief it would start with stays on the Mac).
@@ -1029,7 +1035,7 @@ impl From<super::hub::ChatInfo> for RemoteChat {
         let folder = c.team.as_ref().and_then(|t| t.project.as_deref()).or(c.folder.as_deref());
         let project = folder.and_then(|f| std::path::Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
         let (lead, role) = c.team.map_or((None, None), |t| (Some(t.lead), t.role));
-        Self { slot: c.slot, title: c.title, project, status: c.status.into(), last_seq: c.last_seq, active_at: c.active_at, permissions: c.permissions.as_deref().and_then(RemotePermissions::parse), preset: c.preset, project_color: c.color, workflow: c.workflow.as_deref().and_then(RemoteWorkflow::parse), provider: c.provider, account: c.account, preview: c.preview, pending: c.pending, lead, role, coordinator: c.coordinator, resolved: c.resolved, suggestions: c.suggestions, ready_to_merge: c.ready_to_merge }
+        Self { slot: c.slot, title: c.title, project, status: c.status.into(), last_seq: c.last_seq, active_at: c.active_at, permissions: c.permissions.as_deref().and_then(RemotePermissions::parse), preset: c.preset, project_color: c.color, workflow: c.workflow.as_deref().and_then(RemoteWorkflow::parse), provider: c.provider, account: c.account, preview: c.preview, pending: c.pending, lead, role, coordinator: c.coordinator, resolved: c.resolved, suggestions: c.suggestions, ready_to_merge: c.ready_to_merge, session: c.session_id }
     }
 }
 
@@ -2147,7 +2153,13 @@ mod tests {
     #[test]
     fn a_chat_is_listed_by_its_projects_name_not_its_path() {
         let info = crate::remote::hub::ChatInfo { slot: "a".into(), title: Some("t".into()), folder: Some("/Users/me/dev/lantern".into()), session_id: Some("s".into()), status: crate::remote::hub::ChatStatus::NeedsYou, last_seq: 4, active_at: 9, permissions: Some("auto".into()), preset: Some("balanced".into()), color: Some("#5b5bd6".into()), workflow: Some("steps".into()), provider: None, account: None, preview: Some("Bash npm test".into()), pending: None, team: None, coordinator: false, resolved: false, suggestions: vec![], ready_to_merge: false };
-        let chat = RemoteChat::from(info);
+        let chat = RemoteChat::from(info.clone());
         assert_eq!((chat.project.as_deref(), chat.status), (Some("lantern"), ChatStatus::NeedsYou));
+        // Its conversation goes with it, which a phone finds it by once Lantern restarted and named its slot afresh; left out
+        // when it isn't known yet.
+        assert_eq!(chat.session.as_deref(), Some("s"));
+        assert_eq!(serde_json::to_value(&chat).unwrap()["session"], "s");
+        let unknown = RemoteChat::from(crate::remote::hub::ChatInfo { session_id: None, ..info });
+        assert!(serde_json::to_value(&unknown).unwrap().get("session").is_none());
     }
 }

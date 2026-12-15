@@ -72,4 +72,10 @@ suggestions?: Array<RemoteThreadSuggestion>,
 /**
  * A thread whose merge proposal waits for the user (the merge itself is approved on the Mac). Left out when it doesn't.
  */
-ready_to_merge?: boolean, };
+ready_to_merge?: boolean, 
+/**
+ * The chat's conversation (Claude's session id), which stays the same when Lantern restarts and the chat comes back, while
+ * its slot is named afresh: a message a phone held for the chat finds it again by this. Left out when it isn't known yet
+ * (a chat that hasn't answered anything), and from a Mac that doesn't say.
+ */
+session?: string, };

@@ -35,6 +35,10 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     public var resolved: Bool?
     /// For a team's agent: its role as the Mac names it ("Reviewer"). None when it has none.
     public var role: String?
+    /// The chat's conversation (Claude's session id), which stays the same when Lantern restarts and the chat comes back, while
+    /// its slot is named afresh: a message a phone held for the chat finds it again by this. Left out when it isn't known yet
+    /// (a chat that hasn't answered anything), and from a Mac that doesn't say.
+    public var session: String?
     public var slot: String
     public var status: ChatStatus
     /// On a coordinator (a Lead): the threads it suggested that wait for the user to start or dismiss. Left out when there are none.
@@ -43,7 +47,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// Chat, Step by step or Team, as the Mac's window says (None until it has, or from a Mac that doesn't).
     public var workflow: RemoteWorkflow?
 
-    public init(account: String? = nil, activeAt: Int, coordinator: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, readyToMerge: Bool? = nil, resolved: Bool? = nil, role: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
+    public init(account: String? = nil, activeAt: Int, coordinator: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, readyToMerge: Bool? = nil, resolved: Bool? = nil, role: String? = nil, session: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
         self.account = account
         self.activeAt = activeAt
         self.coordinator = coordinator
@@ -59,6 +63,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         self.readyToMerge = readyToMerge
         self.resolved = resolved
         self.role = role
+        self.session = session
         self.slot = slot
         self.status = status
         self.suggestions = suggestions
@@ -82,6 +87,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         case readyToMerge = "ready_to_merge"
         case resolved
         case role
+        case session
         case slot
         case status
         case suggestions
@@ -106,6 +112,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         readyToMerge = try c.decodeIfPresent(Bool.self, forKey: .readyToMerge)
         resolved = try c.decodeIfPresent(Bool.self, forKey: .resolved)
         role = try c.decodeIfPresent(String.self, forKey: .role)
+        session = try c.decodeIfPresent(String.self, forKey: .session)
         slot = try c.decode(String.self, forKey: .slot)
         status = try c.decode(ChatStatus.self, forKey: .status)
         suggestions = try c.decodeIfPresent([RemoteThreadSuggestion].self, forKey: .suggestions)
@@ -130,6 +137,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         try c.encodeIfPresent(readyToMerge, forKey: .readyToMerge)
         try c.encodeIfPresent(resolved, forKey: .resolved)
         try c.encodeIfPresent(role, forKey: .role)
+        try c.encodeIfPresent(session, forKey: .session)
         try c.encode(slot, forKey: .slot)
         try c.encode(status, forKey: .status)
         try c.encodeIfPresent(suggestions, forKey: .suggestions)
