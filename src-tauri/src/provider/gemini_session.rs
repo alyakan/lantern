@@ -8,6 +8,7 @@
 //! It also advertises no file or terminal service, so the agent reads, writes and runs things itself, in the chat's folder,
 //! and asks before it does what the chat's mode says to ask about.
 
+use super::acp_lantern::{self, LanternServer};
 use super::acp_question;
 use super::antigravity_quota;
 use super::claude_session::{next_line, push_tail, signal_group, write_line, STDERR_TAIL_BYTES};
@@ -149,8 +150,14 @@ struct Ctx {
     on_edit: EditHook,
     cwd: String,
     agent: AcpAgent,
-    /// The project's notes and the conversation the chat goes on from (see args::background).
-    background: Option<Arc<str>>,
+    /// What a new conversation is told before anything else: Lantern's instructions (acp_lantern::instructions), then the
+    /// project's notes and the conversation the chat goes on from (see args::background).
+    told: Option<Arc<str>>,
+    /// What a conversation that is loaded is told again: a coordinator's or a thread's instructions, which a restart may have
+    /// given it since its first message (Antigravity is told `told` whole at every start).
+    told_again: Option<Arc<str>>,
+    /// Lantern's own MCP server, given to the agent with every conversation it opens; None for the app's own questions.
+    lantern: Option<LanternServer>,
     /// The chat is on Auto (Lantern's Auto, or Step by step with its auto-approve): the agent's own auto mode, where it has one.
     auto: bool,
     /// A read-only agent: a mode that asks for everything, and nothing it asks for is allowed.
@@ -217,9 +224,10 @@ impl Ctx {
     /// Opens the conversation: the one `resume` names, else a new one, and puts it in the approval mode this chat runs in and
     /// on the model it chose. Returns the session's id, or None when Gemini has no sign-in to open one with.
     async fn open_session(&self, resume: Option<&str>, sink: &Sink) -> Result<Option<String>, String> {
-        let mut base = json!({"cwd": self.cwd, "mcpServers": []});
+        let servers: Vec<Value> = self.lantern.iter().map(LanternServer::entry).collect();
+        let mut base = json!({"cwd": self.cwd, "mcpServers": servers});
         let appends = self.state.lock().unwrap().appends_system;
-        if let Some(text) = self.background.as_deref().filter(|_| appends) {
+        if let Some(text) = self.told.as_deref().filter(|_| appends) {
             base["_meta"] = json!({"antigravity": {"systemPrompt": {"append": text}}});
         }
         let mut opened = None;
@@ -229,6 +237,8 @@ impl Ctx {
             match self.request("session/load", p, OPEN_WAIT).await {
                 Ok(r) => {
                     self.let_replay_finish().await;
+                    // It was told the rest in its first message, and has it still.
+                    self.state.lock().unwrap().untold = self.told_again.as_deref().filter(|_| !appends).map(told_first);
                     opened = Some((id.to_string(), r));
                 }
                 Err((code, why)) if signed_out(code, &why) => return Ok(self.not_signed_in()),
@@ -242,8 +252,7 @@ impl Ctx {
             None => match self.request("session/new", base, OPEN_WAIT).await {
                 Ok(r) => {
                     let id = r["sessionId"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| format!("{} opened a conversation without an id.", self.agent.name()))?.to_string();
-                    // A conversation that is loaded was told in its first message, and has it still.
-                    self.state.lock().unwrap().untold = self.background.as_deref().filter(|_| !appends).map(told_first);
+                    self.state.lock().unwrap().untold = self.told.as_deref().filter(|_| !appends).map(told_first);
                     (id, r)
                 }
                 Err((code, why)) if signed_out(code, &why) => return Ok(self.not_signed_in()),
@@ -457,13 +466,10 @@ impl GeminiSession {
     pub fn spawn(cfg: &SessionConfig, sink: Sink, on_edit: EditHook) -> Result<GeminiSession, String> {
         let agent = AcpAgent::of(cfg.provider);
         let name = agent.name();
-        if cfg.helper.role == Role::Main {
-            return Err(format!("A main agent can't run on {name} yet: it has no way to call the orchestra's tools. Start the main agent on Claude; its workers can run on {name}."));
-        }
         // Antigravity has no read-only mode: its `default` asks "per your permission settings", which the user's own agy
         // rules can loosen, so a worker that must not write in its Lead's folder can't be promised that there.
         if agent == AcpAgent::Antigravity && matches!(cfg.helper.role, Role::Worker { read_only: true, .. }) {
-            return Err("A read-only agent can't run on Antigravity: it has no mode that keeps it from writing. Start it on Claude, Codex or Gemini CLI.".into());
+            return Err("A read-only thread can't run on Antigravity: it has no mode that keeps it from writing. Start it on another provider (Claude, Codex or Gemini CLI), or in a worktree of its own.".into());
         }
         let mut cmd = command(cfg, agent);
         // Its own session and group, as Claude's is: stopping it signals the group, so a command it is running goes too.
@@ -489,16 +495,23 @@ impl GeminiSession {
         let state = Arc::new(Mutex::new(State { model: cfg.model.clone(), effort, ..State::default() }));
         let stopping = Arc::new(AtomicBool::new(false));
         let cwd = cfg.folder.display().to_string();
+        let lantern = LanternServer::of(agent, &cfg.folder, &cfg.helper, cfg.mode);
+        let instructions = lantern.as_ref().map(|_| acp_lantern::instructions(agent, &cfg.helper));
+        let background = crate::args::background(cfg.helper.project_notes.as_deref());
+        let told = [instructions.clone(), background].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        let server = lantern.as_ref().map(|l| l.name.clone());
         let ctx = Ctx {
             stdin,
             state: state.clone(),
-            mapper: Arc::new(Mutex::new(GeminiMapper::for_agent(&cfg.folder, agent))),
-            replay_mapper: Arc::new(Mutex::new(GeminiMapper::for_agent(&cfg.folder, agent))),
+            mapper: Arc::new(Mutex::new(GeminiMapper::for_agent(&cfg.folder, agent).with_server(server.clone()))),
+            replay_mapper: Arc::new(Mutex::new(GeminiMapper::for_agent(&cfg.folder, agent).with_server(server))),
             sink: sink.clone(),
             on_edit,
             cwd,
             agent,
-            background: crate::args::background(cfg.helper.project_notes.as_deref()).map(Arc::from),
+            told: (!told.is_empty()).then(|| Arc::from(told)),
+            told_again: instructions.filter(|_| cfg.helper.role != Role::Normal).map(Arc::from),
+            lantern,
             auto: cfg.mode == Mode::Auto || (cfg.mode == Mode::Steps && cfg.auto_approve),
             read_only: matches!(cfg.helper.role, Role::Worker { read_only: true, .. }),
             stopping: stopping.clone(),
@@ -847,7 +860,16 @@ fn server_request(ctx: &Ctx, method: &str, id: &Value, params: &Value) {
     }
     // Asked about this conversation, and no other.
     let ours = ctx.state.lock().unwrap().session_id.clone();
-    let request = if params["sessionId"].as_str().is_none() || params["sessionId"].as_str() != ours.as_deref() {
+    let about_this = params["sessionId"].as_str().is_some() && params["sessionId"].as_str() == ours.as_deref();
+    // One of Lantern's own tools that runs without asking (the list every provider shares, see acp_lantern): allowed for this
+    // one call, as Claude Code's --allowedTools runs it, with no card.
+    if about_this && !question {
+        if let Some(yes) = ctx.lantern.as_ref().and_then(|l| l.allowed_call(ctx.agent, &params["toolCall"])).and_then(|_| allow_once(params)) {
+            answer_later(ctx, id, outcome(&yes, None, true));
+            return;
+        }
+    }
+    let request = if !about_this {
         Err("it is not about this conversation".to_string())
     // A question only asks; the user's answer allows nothing.
     } else if question {
@@ -872,6 +894,11 @@ fn server_request(ctx: &Ctx, method: &str, id: &Value, params: &Value) {
             refused(ctx, id);
         }
     }
+}
+
+/// The option that allows just this one action, if the request offers one.
+fn allow_once(params: &Value) -> Option<String> {
+    params["options"].as_array()?.iter().find(|o| o["kind"] == "allow_once")?["optionId"].as_str().map(String::from)
 }
 
 /// Written apart: waiting for stdin here could hold up the stdout the agent is waiting to have emptied.
@@ -1288,6 +1315,69 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
         s.stop().await;
     }
 
+    /// What Antigravity asks before it runs an MCP tool, named as it joins it (`mcp_<server>_<tool>`).
+    fn agy_asks_for(id: u32, name: &str) -> String {
+        format!(
+            r#"printf '%s\n' '{{"jsonrpc":"2.0","id":"{id}","method":"session/request_permission","params":{{"sessionId":"sess-1","toolCall":{{"toolCallId":"c{id}","name":"{name}","status":"pending","kind":"other","title":"Run {name}","rawInput":{{"toolSummary":"go"}}}},"options":[{{"optionId":"allow","name":"Allow","kind":"allow_once"}},{{"optionId":"deny","name":"Deny","kind":"reject_once"}}]}}}}'
+IFS= read -r answer
+printf '%s\n' "$answer" >> "$LOG""#
+        )
+    }
+
+    /// A coordinator on Antigravity: Lantern's server under its private name, the thread rules in its system prompt, its own
+    /// thread tool allowed with no card, and a project's server named to look like Lantern's asked about like any other.
+    #[tokio::test]
+    async fn an_antigravity_coordinator_runs_lanterns_own_tools_without_a_card_and_a_lookalikes_with_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = acp_lantern::server_name(AcpAgent::Antigravity, dir.path());
+        let on_prompt = format!("{}\n{}\nreply \"$id\" '{{\"stopReason\":\"end_turn\",\"usage\":{{\"totalTokens\":42}}}}'", agy_asks_for(1, &format!("mcp_{private}_start_thread")), agy_asks_for(2, "mcp_lantern_start_thread"));
+        let (mut s, mut rx) = open_agy(&Fake::agy(&on_prompt), dir.path(), |c| c.helper.role = Role::Main).await;
+        let opened = requests(dir.path(), "session/new").remove(0);
+        assert_eq!(opened["params"]["mcpServers"][0]["name"].as_str(), Some(private.as_str()));
+        assert_eq!(opened["params"]["mcpServers"][0]["env"][1], json!({"name": "LANTERN_ROLE", "value": "main"}));
+        let told = opened["params"]["_meta"]["antigravity"]["systemPrompt"]["append"].as_str().unwrap();
+        assert!(told.contains("this chat can start threads") && !told.contains(&private), "{told}");
+        s.send("go").await.unwrap();
+        // Only the lookalike is a card: Lantern's own tool was allowed before it.
+        let (request_id, input) = match next_matching(&mut rx, |e| matches!(e, UiEvent::PermissionRequested { .. })).await {
+            UiEvent::PermissionRequested { request_id, input, .. } => (request_id, input),
+            _ => unreachable!(),
+        };
+        assert!(input["action"].as_str().unwrap().contains("mcp_lantern_start_thread"), "{input}");
+        let answered = |all: &[Value], id: &str| all.iter().find(|m| m["id"] == id && m.get("result").is_some()).map(|m| m["result"].clone());
+        assert_eq!(answered(&sent(dir.path()), "1"), Some(json!({"outcome": {"outcome": "selected", "optionId": "allow"}})));
+        assert!(s.respond_permission(&request_id, false, None).await);
+        let all = wait_sent(dir.path(), |all| answered(all, "2").is_some()).await;
+        assert_eq!(answered(&all, "2"), Some(json!({"outcome": {"outcome": "selected", "optionId": "deny"}})));
+        loop {
+            match next_matching(&mut rx, |_| true).await {
+                UiEvent::PermissionRequested { .. } => panic!("Lantern's own tool got a card"),
+                UiEvent::TurnDone { .. } => break,
+                _ => {}
+            }
+        }
+        s.stop().await;
+    }
+
+    /// Made a coordinator by a restart, a Gemini chat goes on in the conversation it had: it is told the thread rules with its next
+    /// message, and not the project's notes again (its first message has them).
+    #[tokio::test]
+    async fn a_resumed_gemini_coordinator_is_told_the_thread_rules_again_and_not_its_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sink, mut rx) = channel_sink();
+        let mut cfg = config(Fake::new(END_TURN).script(dir.path()), dir.path(), Some("sess-1"), Role::Main);
+        cfg.helper.project_notes = handed_over();
+        let mut s = Session::spawn(&cfg, sink, no_edits()).unwrap();
+        s.initialize().await;
+        s.send("go on").await.unwrap();
+        next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await;
+        let prompt = requests(dir.path(), "session/prompt").remove(0)["params"]["prompt"].clone();
+        let told = prompt[0]["text"].as_str().unwrap();
+        assert!(told.contains("this chat can start threads") && !told.contains("Use pnpm.") && !told.contains("fix the retries"), "{told}");
+        assert_eq!(prompt[1], json!({"type": "text", "text": "go on"}));
+        s.stop().await;
+    }
+
     #[tokio::test]
     async fn an_antigravity_chat_on_ask_runs_in_accept_edits_and_its_command_card_is_answered_by_its_own_string_id() {
         let dir = tempfile::tempdir().unwrap();
@@ -1348,7 +1438,7 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
         cfg.provider = ProviderId::Antigravity;
         let (sink, _rx) = channel_sink();
         let err = Session::spawn(&cfg, sink, no_edits()).err().expect("refused");
-        assert!(err.contains("read-only agent can't run on Antigravity"), "{err}");
+        assert!(err.contains("read-only thread can't run on Antigravity") && err.contains("another provider"), "{err}");
     }
 
     #[tokio::test]
@@ -1620,7 +1710,8 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
         // It was running in `yolo` (the user's own setting, say): the mode is set before anything else happens.
         assert_eq!(methods, ["initialize", "session/new", "session/set_mode"]);
         assert_eq!(all[0]["params"]["clientCapabilities"], json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}));
-        assert_eq!(all[1]["params"], json!({"cwd": dir.path().display().to_string(), "mcpServers": []}));
+        // Lantern's own server, as the chat's helper (see acp_lantern).
+        assert_eq!(all[1]["params"], json!({"cwd": dir.path().display().to_string(), "mcpServers": [{"name": "lantern", "command": "/usr/bin/true", "args": ["--permission-helper"], "env": [{"name": "LANTERN_SOCKET", "value": "/tmp/none.sock"}]}]}));
         assert_eq!(all[2]["params"], json!({"sessionId": "sess-1", "modeId": "autoEdit"}));
         assert!(requests(dir.path(), "authenticate").is_empty());
         s.stop().await;
@@ -1669,7 +1760,10 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
         assert!(matches!(next_matching(&mut rx, |e| matches!(e, UiEvent::AssistantText { .. })).await, UiEvent::AssistantText { text, .. } if text == "Hi"));
         assert!(matches!(next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await, UiEvent::TurnDone { is_error: false, tokens: Some(42), cost_usd: None, .. }));
         let prompts = requests(dir.path(), "session/prompt");
-        assert_eq!(prompts[0]["params"], json!({"sessionId": "sess-1", "prompt": [{"type": "text", "text": "hello"}]}));
+        // Told first what Lantern is and that its tools are on its server, then the user's words.
+        let told = prompts[0]["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert!(told.starts_with(TOLD_FIRST) && told.contains("Lantern's own tools are on its MCP server"), "{told}");
+        assert_eq!(prompts[0]["params"]["prompt"][1], json!({"type": "text", "text": "hello"}));
         s.stop().await;
     }
 
@@ -1810,7 +1904,7 @@ say '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"old
         next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await;
         next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await;
         let prompts = requests(dir.path(), "session/prompt");
-        assert_eq!(prompts.iter().map(|p| p["params"]["prompt"][0]["text"].as_str().unwrap()).collect::<Vec<_>>(), ["one", "two"]);
+        assert_eq!(prompts.iter().map(|p| p["params"]["prompt"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap()).collect::<Vec<_>>(), ["one", "two"]);
         s.set_model(Some("gemini-2.5-pro")).await.unwrap();
         assert_eq!(requests(dir.path(), "session/set_model")[0]["params"], json!({"sessionId": "sess-1", "modelId": "gemini-2.5-pro"}));
         s.stop().await;

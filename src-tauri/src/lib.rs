@@ -283,6 +283,8 @@ fn window_remote(app: &AppHandle) -> remote::Remote {
     // What the Mac did about each push, and each chat it put to sleep (see remote/push_log.rs); a dev run keeps none.
     if dev_file.is_none() {
         if let Ok(dir) = app.path().app_data_dir() {
+            // The key Antigravity's private name for Lantern's server is made from (see provider/acp_lantern.rs).
+            provider::acp_lantern::load_key(&dir);
             remote::push_log::set_path(dir.join("push.log"));
             remote::push_log::SLEEP.set_path(dir.join("sleep.log"));
             // The approvals answered, for Insights (a time and where, nothing of what was asked).

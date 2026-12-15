@@ -62,6 +62,8 @@ pub struct GeminiMapper {
     user: String,
     /// Which agent it reads (Gemini CLI or Antigravity): their names, and how each says a step was denied.
     agent: AcpAgent,
+    /// The name Lantern's own server has in this chat, said as Lantern's wherever it shows (see acp_lantern).
+    server: Option<String>,
 }
 
 /// A tag no other mapper has, in this run of Lantern or an earlier one (whose messages a restored chat still shows): when
@@ -78,7 +80,20 @@ impl GeminiMapper {
     }
 
     pub fn for_agent(cwd: &Path, agent: AcpAgent) -> Self {
-        GeminiMapper { cwd: cwd.to_path_buf(), open: HashSet::new(), names: HashMap::new(), commands: HashMap::new(), message: String::new(), messages: 0, run: run_tag(), thinking: false, declined: 0, session_tokens: 0, context_window: None, user: String::new(), agent }
+        GeminiMapper { cwd: cwd.to_path_buf(), open: HashSet::new(), names: HashMap::new(), commands: HashMap::new(), message: String::new(), messages: 0, run: run_tag(), thinking: false, declined: 0, session_tokens: 0, context_window: None, user: String::new(), agent, server: None }
+    }
+
+    /// Says Lantern's server, named `name` in this chat, as Lantern's in the steps and cards it makes.
+    pub fn with_server(mut self, name: Option<String>) -> Self {
+        self.server = name;
+        self
+    }
+
+    fn titled(&self, title: String) -> String {
+        match &self.server {
+            Some(name) => super::acp_lantern::shown(name, &title),
+            None => title,
+        }
     }
 
     /// The `update` of a `session/update` notification.
@@ -174,7 +189,7 @@ impl GeminiMapper {
         if id.is_empty() || !self.open.insert(id.clone()) {
             return;
         }
-        let title = str_of(u, "title");
+        let title = self.titled(str_of(u, "title"));
         let kind = str_of(u, "kind");
         let diffs = diffs_of(&u["content"]);
         let (name, summary) = match kind.as_str() {
@@ -326,7 +341,8 @@ impl GeminiMapper {
     pub fn approval(&self, p: &Value) -> Request {
         let call = &p["toolCall"];
         let kind = call["kind"].as_str().unwrap_or("other");
-        let title = call["title"].as_str().filter(|t| !t.trim().is_empty()).ok_or("it doesn't say what it would do")?;
+        let title = self.titled(call["title"].as_str().filter(|t| !t.trim().is_empty()).ok_or("it doesn't say what it would do")?.to_string());
+        let title = title.as_str();
         let option = |wanted: &str| p["options"].as_array().into_iter().flatten().find(|o| o["kind"] == wanted).and_then(|o| o["optionId"].as_str()).map(String::from);
         let allow = option("allow_once").ok_or("it offers no way to allow just this one action")?;
         let reject = option("reject_once");

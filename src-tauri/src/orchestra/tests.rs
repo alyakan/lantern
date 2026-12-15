@@ -281,6 +281,22 @@ async fn the_main_agents_own_provider_is_always_available_without_looking_for_it
     assert!(err.contains("Available: fake."), "{err}");
 }
 
+/// A coordinator on Antigravity starts threads there by default: a read-only one can't be (Antigravity has no mode that keeps
+/// it from writing), and the coordinator is told to name another provider for it, or give it a worktree.
+#[tokio::test]
+async fn a_read_only_thread_on_antigravity_is_refused_with_what_to_do_instead() {
+    let (host, o, _repo, _wt) = setup();
+    *host.main_provider.lock().unwrap() = ProviderId::Antigravity;
+    *host.installed.lock().unwrap() = vec![ProviderId::Claude];
+    let err = call(&o, "start_thread", json!({"name": "r", "brief": "Read the code", "isolation": "shared"})).await.unwrap_err();
+    assert!(err.contains("Antigravity") && err.contains("`provider`") && err.contains("claude") && err.contains("worktree"), "{err}");
+    assert!(host.spawned.lock().unwrap().is_empty() && !o.is_worker("w1"));
+    // On another provider, or in a worktree, it starts.
+    call(&o, "start_thread", json!({"name": "r", "brief": "Read the code", "isolation": "shared", "provider": "claude"})).await.unwrap();
+    call(&o, "start_thread", json!({"name": "b", "brief": "Build it"})).await.unwrap();
+    assert_eq!(host.spawned.lock().unwrap().iter().map(|r| r.provider).collect::<Vec<_>>(), [ProviderId::Claude, ProviderId::Antigravity]);
+}
+
 #[tokio::test]
 async fn shared_isolation_uses_the_main_folder_and_says_to_keep_off_its_files() {
     let (host, o, repo, _wt) = setup();

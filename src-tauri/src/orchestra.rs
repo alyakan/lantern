@@ -795,6 +795,13 @@ impl Orchestra {
             None => None,
         };
         let provider = self.worker_provider(main, &args["provider"]).await?;
+        // A thread in shared mode is read-only, which Antigravity can't promise (see GeminiSession::spawn): refused here, with what
+        // the coordinator can do instead, before anything is made for it.
+        if isolation == "shared" && provider == ProviderId::Antigravity {
+            let others: Vec<&str> = self.host.available_providers(main).await.into_iter().filter(|p| *p != ProviderId::Antigravity).map(|p| p.name()).collect();
+            let instead = if others.is_empty() { "give it its own worktree (leave `isolation` out)".to_string() } else { format!("start it with `provider` set to one of {}, or give it its own worktree (leave `isolation` out)", others.join(", ")) };
+            return Err(format!("A thread in shared mode is read-only, and Antigravity has no mode that keeps it from writing, so it can't run there: {instead}."));
+        }
         let folder = self.host.main_folder(main)?;
         let limit = self.host.agent_limit();
         let account = self.host.account(main);
