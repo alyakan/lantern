@@ -127,13 +127,19 @@ impl RemoteStore {
         self.saved.lock().unwrap().clone()
     }
 
+    /// Where the ids of the messages phones sent are kept, beside the settings (None: kept in memory only), so a message a
+    /// phone sends again after Lantern restarted isn't sent twice (see gateway::SentBook).
+    pub fn sent_path(&self) -> Option<PathBuf> {
+        self.path.as_ref().map(|p| p.with_file_name("remote-sent.json"))
+    }
+
     /// Changes what is saved. The change holds in memory either way (so turning Remote control off or removing a phone
     /// takes effect now); the error says it couldn't be saved, so it would come back after a restart.
     fn change<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> Result<T, String> {
         let mut saved = self.saved.lock().unwrap();
         let out = f(&mut saved);
         match &self.path {
-            Some(path) => write_private(path, &saved).map(|()| out).map_err(|e| format!("Done for now, but Lantern couldn't save it, so it won't last past a restart: {e}")),
+            Some(path) => write_private(path, &*saved).map(|()| out).map_err(|e| format!("Done for now, but Lantern couldn't save it, so it won't last past a restart: {e}")),
             None => Ok(out),
         }
     }
@@ -291,7 +297,7 @@ impl RemoteStore {
 }
 
 /// Written beside the file and renamed over it, readable by the user only.
-fn write_private(path: &std::path::Path, saved: &Saved) -> Result<(), String> {
+pub(super) fn write_private<T: Serialize>(path: &std::path::Path, saved: &T) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     if let Some(dir) = path.parent() {

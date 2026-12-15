@@ -408,7 +408,55 @@ fn more_than_agreed(checks: &[(String, crate::orchestra::CloseCheck)], agreed: &
 type NamedStart = Arc<tokio::sync::Mutex<Option<String>>>;
 
 /// The ids of each phone's latest messages that went (see Gateway::sent).
-type SentIds = Arc<Mutex<HashMap<String, std::collections::VecDeque<String>>>>;
+type SentIds = Arc<SentBook>;
+
+/// The ids of each phone's latest messages, by device: those that went, and those going now (a second ask for one of those waits
+/// in its line behind the first). The ones that went are kept in a file too, so a phone that sends a message again after Lantern
+/// restarted (it never heard that the message went: the link closed with Lantern) is told it went, and Claude gets it once.
+#[derive(Default)]
+pub(crate) struct SentBook {
+    ids: Mutex<HashMap<String, std::collections::VecDeque<String>>>,
+    /// Going now, by device: not written to the file until they went (Lantern stopping half way would say they went).
+    going: Mutex<std::collections::HashSet<(String, String)>>,
+    path: Option<std::path::PathBuf>,
+}
+
+impl SentBook {
+    /// What was kept when Lantern last closed (nothing when there is no file, or it can't be read).
+    pub(crate) fn load(path: Option<std::path::PathBuf>) -> Self {
+        let ids = path.as_deref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<HashMap<String, std::collections::VecDeque<String>>>(&b).ok()).unwrap_or_default();
+        let ids = ids.into_iter().map(|(device, mut list)| {
+            while list.len() > SENT_IDS_MAX {
+                list.pop_front();
+            }
+            (device, list)
+        });
+        Self { ids: Mutex::new(ids.collect()), going: Mutex::default(), path }
+    }
+
+    /// Writes the ids that went (held under the lock, so two lines finishing at once don't write over each other).
+    fn save(&self, ids: &HashMap<String, std::collections::VecDeque<String>>) {
+        let Some(path) = &self.path else { return };
+        let going = self.going.lock().unwrap();
+        let went: HashMap<&String, Vec<&String>> = ids.iter().map(|(device, list)| (device, list.iter().filter(|id| !going.contains(&(device.clone(), (*id).clone()))).collect())).collect();
+        if let Err(e) = super::pairing::write_private(path, &went) {
+            eprintln!("[remote] couldn't keep the ids of the messages phones sent: {e}");
+        }
+    }
+
+    /// A message that was going has gone (`went`) or not: either way it isn't going any more, and one that didn't go is forgotten,
+    /// so sending it again does.
+    fn settle(&self, device: &str, client_id: &str, went: bool) {
+        let mut ids = self.ids.lock().unwrap();
+        self.going.lock().unwrap().remove(&(device.to_string(), client_id.to_string()));
+        if !went {
+            if let Some(list) = ids.get_mut(device) {
+                list.retain(|id| id != client_id);
+            }
+        }
+        self.save(&ids);
+    }
+}
 
 /// A message a phone sent, waiting in its line: how to send it (only once it is its turn, and not at all when it went already), and who to tell how it went.
 struct SendJob {
@@ -427,10 +475,13 @@ fn send_line(sent: SentIds, device: String) -> mpsc::UnboundedSender<SendJob> {
     tokio::spawn(async move {
         while let Some(job) = jobs.recv().await {
             // Sent already: the phone asks again when the answer to the first didn't reach it.
-            let went = if first_send(&sent, &device, &job.client_id) { (job.send)().await } else { Ok(()) };
-            if went.is_err() {
-                unsent(&sent, &device, &job.client_id);
-            }
+            let went = if first_send(&sent, &device, &job.client_id) {
+                let went = (job.send)().await;
+                sent.settle(&device, &job.client_id, went.is_ok());
+                went
+            } else {
+                Ok(())
+            };
             let _ = job.done.send(went);
         }
     });
@@ -438,9 +489,10 @@ fn send_line(sent: SentIds, device: String) -> mpsc::UnboundedSender<SendJob> {
 }
 
 /// Notes a message `device` sends, or false when it sent this one already.
+/// Notes a message `device` sends (it is going until `SentBook::settle`), or false when it sent this one already.
 fn first_send(sent: &SentIds, device: &str, client_id: &str) -> bool {
-    let mut sent = sent.lock().unwrap();
-    let ids = sent.entry(device.to_string()).or_default();
+    let mut all = sent.ids.lock().unwrap();
+    let ids = all.entry(device.to_string()).or_default();
     if ids.iter().any(|id| id == client_id) {
         return false;
     }
@@ -448,14 +500,14 @@ fn first_send(sent: &SentIds, device: &str, client_id: &str) -> bool {
     if ids.len() > SENT_IDS_MAX {
         ids.pop_front();
     }
+    sent.going.lock().unwrap().insert((device.to_string(), client_id.to_string()));
     true
 }
 
 /// Forgets a message that didn't go, so sending it again does.
+#[cfg(test)]
 fn unsent(sent: &SentIds, device: &str, client_id: &str) {
-    if let Some(ids) = sent.lock().unwrap().get_mut(device) {
-        ids.retain(|id| id != client_id);
-    }
+    sent.settle(device, client_id, false);
 }
 
 /// What a phone is told when its message's line ended before saying how it went (Lantern is shutting down).
@@ -513,6 +565,7 @@ pub enum Refused {
 
 impl Gateway {
     pub fn new(bus: Arc<EventBus>, hub: Arc<SessionHub>, store: Arc<RemoteStore>, host: Arc<dyn Host>, mac: Keypair, epoch: u64) -> Arc<Self> {
+        let sent = Arc::new(SentBook::load(store.sent_path()));
         Arc::new(Self {
             bus,
             hub,
@@ -531,7 +584,7 @@ impl Gateway {
             suggester: Default::default(),
             cruiser: Default::default(),
             shells: Mutex::default(),
-            sent: SentIds::default(),
+            sent,
             send_lines: Mutex::default(),
             starts: Mutex::default(),
         })
@@ -2708,6 +2761,27 @@ pub(crate) mod tests {
         }
         assert!(first_send(&r.gw.sent, "phone-b", "m-1"), "the oldest id is forgotten");
         assert!(!first_send(&r.gw.sent, "phone-b", &format!("x-{}", SENT_IDS_MAX - 1)));
+    }
+
+    #[test]
+    fn the_ids_of_messages_that_went_outlast_a_restart_and_only_those() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("remote-sent.json");
+        let book: SentIds = Arc::new(SentBook::load(Some(path.clone())));
+        assert!(first_send(&book, "phone-a", "went"));
+        book.settle("phone-a", "went", true);
+        assert!(first_send(&book, "phone-a", "refused"));
+        book.settle("phone-a", "refused", false);
+        // Lantern stops while this one is still going: whether it reached Claude isn't known, so it isn't said to have gone.
+        assert!(first_send(&book, "phone-a", "going"));
+        let after: SentIds = Arc::new(SentBook::load(Some(path.clone())));
+        assert!(!first_send(&after, "phone-a", "went"), "sent again after the restart, it is told it went and isn't sent twice");
+        assert!(first_send(&after, "phone-a", "refused"));
+        assert!(first_send(&after, "phone-a", "going"));
+        assert!(first_send(&after, "phone-b", "went"), "another phone's ids are its own");
+        // Only the latest are kept, and a file that can't be read is a fresh start.
+        std::fs::write(&path, "not json").unwrap();
+        assert!(first_send(&Arc::new(SentBook::load(Some(path))), "phone-a", "went"));
     }
 
     #[tokio::test]
