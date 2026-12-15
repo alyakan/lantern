@@ -23,6 +23,7 @@ import type { Flavour } from "../lib/flavour";
 import type { Permissions, Workflow } from "../lib/workflow";
 import { ModelsPicker } from "./ModelsPicker";
 import type { Preset } from "../lib/preset";
+import { textareaHeight } from "../lib/textareaHeight";
 import { SessionPill } from "./SessionPill";
 import { SideChat } from "./SideChat";
 import { UpdateButton } from "./UpdateButton";
@@ -222,7 +223,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     const box = el.closest<HTMLElement>(".composer-box");
     if (box) box.style.minHeight = `${box.offsetHeight}px`;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`;
+    el.style.height = `${textareaHeight(el.scrollHeight, parseFloat(getComputedStyle(el).lineHeight), MAX_HEIGHT)}px`;
     if (box) box.style.minHeight = "";
   }, [text]);
 

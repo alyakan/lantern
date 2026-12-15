@@ -24,6 +24,14 @@ describe("the History menu", () => {
   });
 });
 
+describe("the message box", () => {
+  it("keeps its textarea's corners square, so the rounding every other textarea has doesn't clip the typed text", () => {
+    // A line is 18–23px tall and --radius-md is 10px: rounded, the textarea cuts the tail of a first "p" (WebKit clips to it).
+    expect(css).toMatch(/textarea[^{]*\{[^}]*border-radius: var\(--radius-md\)/);
+    expect(css.match(/^\.composer textarea \{([^}]*)\}/m)?.[1] ?? "").toMatch(/border-radius:\s*0;/);
+  });
+});
+
 describe("the sidebar's closing", () => {
   it("keeps the pane's border while its width narrows, so the border follows the edge in, and lets it go at the end", () => {
     // Without these, taking away `expanded` fades the border out on its own clock, while the pane is still wide.
