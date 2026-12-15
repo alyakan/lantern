@@ -530,6 +530,8 @@ private struct WorkingLine: View {
 }
 
 private func putKeyboardAway() {
+    // A double-tap that selects words in a message is a tap too: it mustn't take away the selection it just made.
+    if ChatTextView.tapIsOnSelection { return }
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 

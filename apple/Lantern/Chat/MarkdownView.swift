@@ -22,17 +22,296 @@ enum FileLink {
 struct MarkdownView: View, Equatable {
     let text: String
     var font: Font = .lantern(.reply)
+    /// Set in the chat: the words can be selected where they are (see SelectableText), and the selection's Copy Message
+    /// copies this, the message as it was written. Drawn in the reply's own size (`font` is for the rest).
+    var message: String?
 
-    static func == (a: Self, b: Self) -> Bool { a.text == b.text }
+    static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.message == b.message }
 
     var body: some View {
         let blocks = parseMarkdown(text)
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                BlockView(block: block, font: font)
+        Group {
+            if let message {
+                SelectableMarkdown(blocks: blocks, message: message)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                        BlockView(block: block, font: font)
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A message's blocks, selectable where they are. Each run of prose (headings, paragraphs, lists) is one text, so a selection
+/// can cross from one paragraph or list item into the next; a quote and a fenced block of code are texts of their own (code
+/// scrolls sideways); a table's cells copy whole, and a rule is a rule.
+private struct SelectableMarkdown: View {
+    let blocks: [Block]
+    let message: String
+    @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let style = ProseStyle(theme: theme, size: size)
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(segments(blocks).enumerated()), id: \.offset) { _, segment in
+                switch segment {
+                case let .prose(blocks):
+                    prose(style.prose(blocks))
+                case let .quote(spans):
+                    prose(style.quote(spans))
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 1.5).fill(theme.line).frame(width: 3)
+                        }
+                case let .code(code):
+                    CodeBlockView(code: code, message: message)
+                case let .table(table):
+                    TableView(table: table).textSelection(.enabled)
+                case .rule:
+                    Rectangle().fill(theme.line).frame(height: 1).padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    private func prose(_ text: NSAttributedString) -> some View {
+        #if DEBUG
+            // `-fixture chat -at select`: a few of the summary's words are shown selected, with the menu up.
+            let select = Fixture.at == "select" && message.hasPrefix("Home is in") ? "lists chats as Pinned" : nil
+            return SelectableText(text: text, message: message, debugSelect: select)
+        #else
+            return SelectableText(text: text, message: message)
+        #endif
+    }
+}
+
+private enum Segment {
+    case prose([Block])
+    case quote([Span])
+    case code(CodeBlock)
+    case table(TableBlock)
+    case rule
+}
+
+/// Blocks as the runs SelectableMarkdown draws: headings, paragraphs and lists next to each other go together.
+private func segments(_ blocks: [Block]) -> [Segment] {
+    var out: [Segment] = []
+    var run: [Block] = []
+    func flush() {
+        if !run.isEmpty { out.append(.prose(run)) }
+        run = []
+    }
+    for block in blocks {
+        switch block {
+        case .heading, .paragraph, .list:
+            run.append(block)
+        case let .quote(spans):
+            flush()
+            out.append(.quote(spans))
+        case let .code(code):
+            flush()
+            out.append(.code(code))
+        case let .table(table):
+            flush()
+            out.append(.table(table))
+        case .rule:
+            flush()
+            out.append(.rule)
+        }
+    }
+    flush()
+    return out
+}
+
+/// Markdown's blocks as UIKit's attributed text, drawn as BlockView draws them: the same type (on Dynamic Type), colours,
+/// spacing between blocks, and list markers hanging in their own column.
+struct ProseStyle {
+    let theme: Theme
+    let traits: UITraitCollection
+
+    init(theme: Theme, size: DynamicTypeSize) {
+        self.theme = theme
+        traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+    }
+
+    func font(_ style: UIFont.TextStyle) -> UIFont {
+        UIFont.preferredFont(forTextStyle: style, compatibleWith: traits)
+    }
+
+    var body: UIFont { font(.body) }
+    var mono: UIFont { UIFont.monospacedSystemFont(ofSize: font(.footnote).pointSize, weight: .regular) }
+
+    /// Words with no marks: a bubble's.
+    func plain(_ text: String) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: body, .foregroundColor: UIColor(theme.ink)])
+    }
+
+    /// A fenced block's code, in mono.
+    func code(_ text: String) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [.font: mono, .foregroundColor: UIColor(theme.ink)])
+    }
+
+    func quote(_ spans: [Span]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        append(spans, font: body, color: UIColor(theme.ink2), to: out)
+        return out
+    }
+
+    /// A run of headings, paragraphs and lists as one text: 12 points between blocks (16 over a heading), 6 between items.
+    func prose(_ blocks: [Block]) -> NSAttributedString {
+        var paragraphs: [(text: NSAttributedString, style: NSParagraphStyle)] = []
+        for block in blocks {
+            let first = paragraphs.isEmpty
+            switch block {
+            case let .heading(level, spans):
+                let base = level <= 1 ? bold(font(.title2)) : level == 2 ? bold(font(.title3)) : font(.headline)
+                let text = NSMutableAttributedString()
+                append(spans, font: base, color: UIColor(theme.ink), to: text)
+                paragraphs.append((text, spacing(first ? 0 : 16)))
+            case let .paragraph(spans):
+                let text = NSMutableAttributedString()
+                append(spans, font: body, color: UIColor(theme.ink), to: text)
+                paragraphs.append((text, spacing(first ? 0 : 12)))
+            case let .list(list):
+                for (i, spans) in list.items.enumerated() {
+                    let meta = list.meta[i]
+                    let (text, style) = item(spans, meta: meta, ordered: list.ordered)
+                    style.paragraphSpacingBefore = paragraphs.isEmpty ? 0 : i == 0 ? 12 : 6
+                    paragraphs.append((text, style))
+                }
+            default:
+                break
+            }
+        }
+        let out = NSMutableAttributedString()
+        for (i, p) in paragraphs.enumerated() {
+            let piece = NSMutableAttributedString(attributedString: p.text)
+            if i < paragraphs.count - 1 {
+                piece.append(NSAttributedString(string: "\n", attributes: [.font: body]))
+            }
+            piece.addAttribute(.paragraphStyle, value: p.style, range: NSRange(location: 0, length: piece.length))
+            out.append(piece)
+        }
+        return out
+    }
+
+    private func spacing(_ before: CGFloat) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.paragraphSpacingBefore = before
+        return style
+    }
+
+    /// A list item: its marker right-aligned in a column of its own, the words hanging after it.
+    private func item(_ spans: [Span], meta: ListMeta, ordered: Bool) -> (NSAttributedString, NSMutableParagraphStyle) {
+        let indent = CGFloat(meta.depth) * 18
+        let markerWidth: CGFloat = meta.checked != nil ? 20 : ordered ? 22 : 12
+        let gap: CGFloat = 8
+        let style = NSMutableParagraphStyle()
+        style.tabStops = [
+            NSTextTab(textAlignment: .right, location: indent + markerWidth),
+            NSTextTab(textAlignment: .left, location: indent + markerWidth + gap),
+        ]
+        style.headIndent = indent + markerWidth + gap
+        let out = NSMutableAttributedString(string: "\t", attributes: [.font: body, .copyAs: ""])
+        if let checked = meta.checked {
+            let color = UIColor(checked ? theme.done : theme.muted)
+            let config = UIImage.SymbolConfiguration(font: body)
+            if let image = UIImage(systemName: checked ? "checkmark.square.fill" : "square", withConfiguration: config)?
+                .withTintColor(color, renderingMode: .alwaysOriginal)
+            {
+                let attachment = NSTextAttachment(image: image)
+                attachment.bounds = CGRect(x: 0, y: (body.capHeight - image.size.height) / 2, width: image.size.width, height: image.size.height)
+                let mark = NSMutableAttributedString(attachment: attachment)
+                mark.addAttribute(.copyAs, value: checked ? "☑" : "☐", range: NSRange(location: 0, length: mark.length))
+                out.append(mark)
+            }
+        } else {
+            out.append(NSAttributedString(string: meta.marker, attributes: [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: body.pointSize, weight: .regular),
+                .foregroundColor: UIColor(theme.muted),
+            ]))
+        }
+        out.append(NSAttributedString(string: "\t", attributes: [.font: body, .copyAs: " "]))
+        append(spans, font: body, color: UIColor(theme.ink), to: out)
+        return (out, style)
+    }
+
+    private struct Marks {
+        var bold = false
+        var italic = false
+        var strike = false
+        var link: URL?
+        var underline = false
+        var color: UIColor?
+    }
+
+    private func append(_ spans: [Span], font: UIFont, color: UIColor, to out: NSMutableAttributedString, marks: Marks = Marks()) {
+        for span in spans {
+            var m = marks
+            switch span {
+            case let .text(t):
+                out.append(run(t, font: font, color: color, marks: m))
+            case let .code(t):
+                var attrs = attributes(font: UIFont.monospacedSystemFont(ofSize: font.pointSize, weight: m.bold ? .semibold : .regular), color: UIColor(theme.ink), marks: m)
+                attrs[.backgroundColor] = UIColor(theme.codeBackground)
+                let code = NSMutableAttributedString(string: "\u{2009}\(t)\u{2009}", attributes: attrs)
+                code.addAttribute(.copyAs, value: "", range: NSRange(location: 0, length: 1))
+                code.addAttribute(.copyAs, value: "", range: NSRange(location: code.length - 1, length: 1))
+                out.append(code)
+            case let .bold(t, inner):
+                m.bold = true
+                nest(t, inner, font: font, color: color, to: out, marks: m)
+            case let .italic(t, inner):
+                m.italic = true
+                nest(t, inner, font: font, color: color, to: out, marks: m)
+            case let .strike(t, inner):
+                m.strike = true
+                nest(t, inner, font: font, color: color, to: out, marks: m)
+            case let .link(t, url, inner):
+                m.link = URL(string: url)
+                // A link is underlined in the text's own colour: saffron is for what you act on.
+                m.underline = true
+                nest(t, inner, font: font, color: color, to: out, marks: m)
+            case let .file(t, path, line, inner):
+                m.link = FileLink.url(path: path, line: line)
+                // A file reads as code, in grey.
+                m.color = UIColor(theme.ink2)
+                nest(t, inner, font: font, color: color, to: out, marks: m)
+            }
+        }
+    }
+
+    private func nest(_ t: String, _ inner: [Span]?, font: UIFont, color: UIColor, to out: NSMutableAttributedString, marks: Marks) {
+        if let inner {
+            append(inner, font: font, color: color, to: out, marks: marks)
+        } else {
+            out.append(run(t, font: font, color: color, marks: marks))
+        }
+    }
+
+    /// Words with their marks. A line break inside a paragraph stays inside it (no space between blocks under it).
+    private func run(_ t: String, font: UIFont, color: UIColor, marks: Marks) -> NSAttributedString {
+        NSAttributedString(string: t.replacingOccurrences(of: "\n", with: "\u{2028}"), attributes: attributes(font: font, color: color, marks: marks))
+    }
+
+    private func attributes(font: UIFont, color: UIColor, marks: Marks) -> [NSAttributedString.Key: Any] {
+        var traits = font.fontDescriptor.symbolicTraits
+        if marks.bold { traits.insert(.traitBold) }
+        if marks.italic { traits.insert(.traitItalic) }
+        let marked = font.fontDescriptor.withSymbolicTraits(traits).map { UIFont(descriptor: $0, size: font.pointSize) } ?? font
+        var attrs: [NSAttributedString.Key: Any] = [.font: marked, .foregroundColor: marks.color ?? color]
+        if marks.strike { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if marks.underline { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if let link = marks.link { attrs[.link] = link }
+        return attrs
+    }
+
+    private func bold(_ font: UIFont) -> UIFont {
+        font.fontDescriptor.withSymbolicTraits(.traitBold).map { UIFont(descriptor: $0, size: font.pointSize) } ?? font
     }
 }
 
@@ -144,7 +423,10 @@ private func piece(_ span: Span, _ theme: Theme) -> AttributedString {
 /// A fenced block of code: the file it names over it, the code in mono, scrolling sideways rather than wrapping.
 struct CodeBlockView: View {
     let code: CodeBlock
+    /// Set in the chat: the code can be selected where it is (see MarkdownView.message).
+    var message: String?
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var size
     @State private var copied = false
 
     var body: some View {
@@ -179,11 +461,16 @@ struct CodeBlockView: View {
             .padding(.vertical, 4)
             Rectangle().fill(theme.line).frame(height: 1)
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(code.text)
-                    .font(.lantern(.mono))
-                    .foregroundStyle(theme.ink)
-                    .fixedSize(horizontal: true, vertical: true)
-                    .padding(12)
+                if let message {
+                    SelectableText(text: ProseStyle(theme: theme, size: size).code(code.text), message: message, noWrap: true)
+                        .padding(12)
+                } else {
+                    Text(code.text)
+                        .font(.lantern(.mono))
+                        .foregroundStyle(theme.ink)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .padding(12)
+                }
             }
         }
         .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))

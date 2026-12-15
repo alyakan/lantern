@@ -35,8 +35,7 @@ struct TimelineRowView: View {
         case let .user(item, showTime):
             UserBubble(item: item, showTime: showTime, now: now, retry: actions.retry)
         case let .assistant(item, _):
-            MarkdownView(text: item.streaming ? item.text + " ▍" : item.text)
-                .messageMenu(item.text)
+            MarkdownView(text: item.streaming ? item.text + " ▍" : item.text, message: item.text)
         case let .page(page):
             PageCard(row: page, send: actions.send)
         case let .deck(deck):
@@ -79,6 +78,7 @@ struct UserBubble: View {
     let now: Int
     let retry: (String) -> Void
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
@@ -109,14 +109,12 @@ struct UserBubble: View {
             if !item.text.isEmpty {
                 HStack {
                     Spacer(minLength: 48)
-                    Text(item.text)
-                        .font(.lantern(.reply))
-                        .foregroundStyle(theme.ink)
+                    // Selectable where it is, as a reply is (see SelectableText).
+                    SelectableText(text: ProseStyle(theme: theme, size: size).plain(item.text), message: item.text, hug: true)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .opacity(item.sending || item.held ? 0.6 : 1)
-                        .messageMenu(item.text, markdown: false)
                 }
             }
             if let failed = item.failed {
@@ -204,8 +202,7 @@ private struct SummaryCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MarkdownView(text: row.item.text)
-                .messageMenu(row.item.text)
+            MarkdownView(text: row.item.text, message: row.item.text)
             ResultPills(result: row.result, took: tookOf(row.durationMs)) { files(row.result.files.map(\.path)) }
         }
     }
@@ -277,8 +274,7 @@ private struct PageCard: View {
                 .font(.lantern(.heading))
                 .foregroundStyle(theme.ink)
             if !row.page.body.isEmpty {
-                MarkdownView(text: row.page.body)
-                    .messageMenu(row.page.body)
+                MarkdownView(text: row.page.body, message: row.page.body)
             }
             if row.live, !row.page.actions.isEmpty {
                 HStack(spacing: 10) {
