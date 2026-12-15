@@ -124,6 +124,18 @@ impl CloseCheck {
     }
 }
 
+/// Where a thread stands after being asked to follow its main agent to another Claude account (see `Orchestra::follow_account`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Followed {
+    /// Its claude was started again on the main agent's account.
+    Moved,
+    /// Nothing to do: it is on that account, or has no claude running (asleep, stopped, not started yet) and starts on it.
+    Following,
+    /// In the middle of something: it stays on its old account for now, and is to be asked again once it rests.
+    Busy,
+}
+
 /// The app, as the orchestra needs it.
 pub trait Host: Send + Sync + 'static {
     /// An event for one chat's slot in the UI.
@@ -156,6 +168,15 @@ pub trait Host: Send + Sync + 'static {
     fn stop<'a>(&'a self, slot: &'a str) -> Fut<'a, ()>;
     /// Starts a chat's claude again on the conversation it had when `stop` ended it.
     fn restart<'a>(&'a self, slot: &'a str) -> Fut<'a, Result<(), String>>;
+    /// The Claude account chat `slot` runs on: its folder, or None for the default login (and for a chat that isn't on one).
+    fn account(&self, _slot: &str) -> Option<PathBuf> {
+        None
+    }
+    /// Starts thread `slot`'s claude again, on the same conversation, on its main agent's Claude account when it is on another.
+    /// Only while it is at rest: a turn, a question to the user and background tasks are never cut off (`Followed::Busy`).
+    fn follow_account<'a>(&'a self, _slot: &'a str) -> Fut<'a, Result<Followed, String>> {
+        Box::pin(async { Ok(Followed::Following) })
+    }
     /// Has the window wake chat `slot`, which is asleep there (it has no claude and no chat in the app: see `register_asleep`),
     /// and waits until its claude is running again as a thread of its main agent.
     fn wake_chat<'a>(&'a self, _slot: &'a str) -> Fut<'a, Result<(), String>> {
@@ -353,9 +374,10 @@ struct Inner {
     /// Each main agent's slot, with the user's direct messages to its workers it hasn't been told of.
     mains: HashMap<String, Vec<String>>,
     next: u64,
-    /// The plan's five-hour window as a chat last reported it: how much is used (0 to 1), and when it resets.
-    plan: Option<(f64, Option<u64>)>,
-    week: Option<(f64, Option<u64>)>,
+    /// Each Claude account's five-hour window and week (None: the default login) as a chat on it last reported them: how much
+    /// is used (0 to 1), and when it resets.
+    plan: HashMap<Option<PathBuf>, (f64, Option<u64>)>,
+    week: HashMap<Option<PathBuf>, (f64, Option<u64>)>,
     provider_usage: HashMap<String, crate::ui_event::ProviderUsage>,
     /// Each main agent's suggested threads, oldest first, until the user starts or dismisses them.
     suggested: HashMap<String, Vec<Suggested>>,
@@ -599,12 +621,6 @@ impl Orchestra {
         inner.order.iter().filter(|id| inner.workers.get(*id).is_some_and(|w| w.parent == main)).cloned().collect()
     }
 
-    /// Whether a worker of this main agent is still running (one that ended or was stopped no longer holds its account).
-    pub fn has_live_workers(&self, main: &str) -> bool {
-        let inner = self.inner.lock().unwrap();
-        inner.workers.values().any(|w| w.parent == main && w.status.live())
-    }
-
     pub fn is_main(&self, slot: &str) -> bool {
         self.inner.lock().unwrap().mains.contains_key(slot)
     }
@@ -776,11 +792,12 @@ impl Orchestra {
         let provider = self.worker_provider(main, &args["provider"]).await?;
         let folder = self.host.main_folder(main)?;
         let limit = self.host.agent_limit();
+        let account = self.host.account(main);
         // The place is taken under the same lock that counts the others, so two calls can't both find room for the last one.
         // Its worktree is filled in once there is one.
         let id = {
             let mut inner = self.inner.lock().unwrap();
-            if let Some(full) = Self::no_room(&inner, main, limit, provider) {
+            if let Some(full) = Self::no_room(&inner, main, limit, provider, &account) {
                 return Err(full);
             }
             inner.next += 1;
@@ -892,10 +909,11 @@ impl Orchestra {
     }
 
     /// Why no worker can be started for `main` now, when none can: the plan is nearly used up, its team has all it may
-    /// have, or Lantern as a whole is running as many as the user allows.
-    fn no_room(inner: &Inner, main: &str, limit: usize, provider: ProviderId) -> Option<String> {
+    /// have, or Lantern as a whole is running as many as the user allows. `account`: the Claude account `main` is on, which
+    /// its workers start on (another account's plan says nothing about theirs).
+    fn no_room(inner: &Inner, main: &str, limit: usize, provider: ProviderId, account: &Option<PathBuf>) -> Option<String> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        let reading = if provider == ProviderId::Claude { [inner.plan, inner.week].into_iter().flatten().find(|(used, at)| *used >= PLAN_STOP && at.is_none_or(|at| at > now)) } else {
+        let reading = if provider == ProviderId::Claude { [inner.plan.get(account), inner.week.get(account)].into_iter().flatten().copied().find(|(used, at)| *used >= PLAN_STOP && at.is_none_or(|at| at > now)) } else {
             inner.provider_usage.get(provider.name()).and_then(|p| p.windows.iter().find(|w| w.used >= PLAN_STOP && w.resets_at.is_none_or(|at| at > now))).map(|w| (w.used, w.resets_at))
         };
         if let Some((used, resets)) = reading.filter(|(used, at)| *used >= PLAN_STOP && at.is_none_or(|at| at > now)) {
@@ -1248,6 +1266,27 @@ impl Orchestra {
         // Said whether or not its new claude had already told us it started: the window must not keep saying it sleeps.
         self.host.emit(slot, UiEvent::AgentAsleep { asleep: false });
         Ok(())
+    }
+
+    /// Has thread `slot` follow its main agent to the Claude account the main agent is on now. A thread at rest has its claude
+    /// started again there, on the same conversation, with its worktree, branch and place as they were; one that is asleep,
+    /// stopped or not started yet starts there when it does. One in the middle of a turn, waiting on the user, or with
+    /// background tasks is left alone and said to be busy: whoever asked asks again once it rests. On an error its claude goes
+    /// on as it was, on its old account.
+    pub async fn follow_account(self: &Arc<Self>, slot: &str) -> Result<Followed, String> {
+        // Not while it is being put to sleep or woken, which start and stop the same claude.
+        let _one = self.asleep.lock().await;
+        {
+            let inner = self.inner.lock().unwrap();
+            let w = inner.workers.get(slot).ok_or("That chat is no longer a thread.")?;
+            match w.status {
+                // Its setup is running or failed: it has no claude yet.
+                _ if w.pending.is_some() => return Ok(Followed::Following),
+                Status::Working | Status::Waiting => return Ok(Followed::Busy),
+                Status::Asleep | Status::Ended | Status::Stopped | Status::Idle => {}
+            }
+        }
+        self.host.follow_account(slot).await
     }
 
     fn is_asleep(&self, slot: &str) -> bool {
@@ -1787,6 +1826,8 @@ impl Orchestra {
     /// Every event of every chat passes through here: the ones that tell a worker's story update it, and the ones the
     /// main agent should hear of become wake-ups.
     pub fn observe(self: &Arc<Self>, slot: &str, ev: &UiEvent) {
+        // Asked of the app before the lock below is taken, which the app may be waiting for.
+        let account = matches!(ev, UiEvent::PlanUsage { .. } | UiEvent::WeekUsage { .. }).then(|| self.host.account(slot));
         let mut guard = self.inner.lock().unwrap();
         let inner = &mut *guard;
         if let UiEvent::ProviderUsage { usage } = ev {
@@ -1794,12 +1835,12 @@ impl Orchestra {
             return;
         }
         if let UiEvent::WeekUsage { used, resets_at } = ev {
-            inner.week = Some((*used, *resets_at));
+            inner.week.insert(account.flatten(), (*used, *resets_at));
             return;
         }
         // Legacy readings belong exclusively to Claude.
         if let UiEvent::PlanUsage { used, resets_at, .. } = ev {
-            inner.plan = Some((*used, *resets_at));
+            inner.plan.insert(account.flatten(), (*used, *resets_at));
             return;
         }
         // A main agent's turn is over (or its claude started again): what it saw of its threads is old by its next message.

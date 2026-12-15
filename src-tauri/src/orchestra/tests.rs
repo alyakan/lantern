@@ -26,6 +26,11 @@ struct FakeHost {
     /// The project's setup lines, and how long one may run.
     setup_lines: Mutex<Vec<String>>,
     setup_limit: Mutex<Option<Duration>>,
+    /// The Claude account a chat is on (missing: the default login).
+    accounts: Mutex<HashMap<String, PathBuf>>,
+    /// The threads asked to follow their main agent's account, and what came of it (None: it was moved).
+    followed: Mutex<Vec<String>>,
+    follow_says: Mutex<Option<Result<Followed, String>>>,
 }
 
 impl Host for FakeHost {
@@ -81,6 +86,15 @@ impl Host for FakeHost {
     }
     fn stop<'a>(&'a self, slot: &'a str) -> Fut<'a, ()> {
         Box::pin(async move { self.stopped.lock().unwrap().push(slot.to_string()) })
+    }
+    fn account(&self, slot: &str) -> Option<PathBuf> {
+        self.accounts.lock().unwrap().get(slot).cloned()
+    }
+    fn follow_account<'a>(&'a self, slot: &'a str) -> Fut<'a, Result<Followed, String>> {
+        Box::pin(async move {
+            self.followed.lock().unwrap().push(slot.to_string());
+            self.follow_says.lock().unwrap().clone().unwrap_or(Ok(Followed::Moved))
+        })
     }
     fn restart<'a>(&'a self, slot: &'a str) -> Fut<'a, Result<(), String>> {
         Box::pin(async move {
@@ -1934,6 +1948,42 @@ async fn no_worker_is_started_once_the_plan_is_nearly_used_up() {
     assert_eq!(err, "claude usage is at 96% (it resets in 30 min). Don't start more agents now: wait for it to reset, or ask the user.");
     o.observe("s7", &UiEvent::PlanUsage { used: 0.1, resets_at: None, status: "allowed".into() });
     assert!(call(&o, "start_thread", json!({"name": "after", "brief": "y"})).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_used_up_account_stops_only_the_chats_on_it_from_starting_threads() {
+    let (host, o, _r, _w) = setup();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let full = UiEvent::PlanUsage { used: 0.99, resets_at: Some(now + 1800), status: "allowed_warning".into() };
+    o.observe("s7", &full);
+    assert!(call(&o, "start_thread", json!({"name": "a", "brief": "y"})).await.is_err());
+    // The user moves the chat to another account: its threads start there, whatever the old one has used.
+    host.accounts.lock().unwrap().insert("s1".into(), "/accounts/work".into());
+    assert!(call(&o, "start_thread", json!({"name": "a", "brief": "y"})).await.is_ok());
+    host.accounts.lock().unwrap().insert("s8".into(), "/accounts/work".into());
+    o.observe("s8", &full);
+    assert!(call(&o, "start_thread", json!({"name": "b", "brief": "y"})).await.is_err());
+}
+
+#[tokio::test]
+async fn a_thread_follows_its_chats_account_only_at_rest() {
+    let (host, o, _r, _w) = setup();
+    let follow = |slot: &'static str| { let o = o.clone(); async move { o.follow_account(slot).await } };
+    spawn(&o, "a").await;
+    // In the middle of its first turn, and while it waits on the user: not touched.
+    assert_eq!(follow("w1").await, Ok(Followed::Busy));
+    assert!(host.followed.lock().unwrap().is_empty());
+    o.observe("w1", &done("Done."));
+    assert_eq!(follow("w1").await, Ok(Followed::Moved));
+    assert_eq!(*host.followed.lock().unwrap(), ["w1"]);
+    // Where it stands in the list is as it was.
+    assert!(o.is_worker("w1") && o.parent_of("w1").as_deref() == Some("s1"));
+    // The app found it busy after all (a message got in first), or its claude didn't start: passed on as it is.
+    *host.follow_says.lock().unwrap() = Some(Ok(Followed::Busy));
+    assert_eq!(follow("w1").await, Ok(Followed::Busy));
+    *host.follow_says.lock().unwrap() = Some(Err("not signed in".into()));
+    assert_eq!(follow("w1").await, Err("not signed in".into()));
+    assert!(follow("s1").await.is_err(), "a chat that is no thread has nobody to follow");
 }
 
 #[tokio::test]

@@ -137,10 +137,22 @@ struct ChatSettingsSheetTests {
         #expect(s.accountOff == "The agent is busy in this chat. Change it once it has finished.")
     }
 
-    @Test func aTeamKeepsItsWorkflowAndAccountOnTheMac() {
+    @Test func aChatMovesToAnAccountWithItsThreadsButAThreadDoesNotMoveAlone() {
+        let me = chat()
+        var thread = chat()
+        thread.slot = "t"
+        thread.lead = me.slot
+        let on = controls(accounts: [RemoteAccount(id: "p", name: "Personal")])
+        let withThreads = all.union(["threadaccounts"])
+        #expect(chatSettingsSheet(chat: me, chats: [me, thread], controls: on, configuration: config(), features: withThreads).accountOff == nil)
+        #expect(chatSettingsSheet(chat: thread, chats: [me, thread], controls: on, configuration: config(), features: withThreads).accountOff == "A thread runs on its coordinator's account. Change it in the coordinator's chat.")
+        // An older Mac refuses a chat with threads.
+        #expect(chatSettingsSheet(chat: me, chats: [me, thread], controls: on, configuration: config(), features: all).accountOff == "This chat has threads on the same account. Update Lantern on your Mac to move them together.")
+    }
+
+    @Test func aTeamKeepsItsWorkflowOnTheMac() {
         let s = chatSettingsSheet(chat: chat(workflow: .team), controls: controls(accounts: [RemoteAccount(id: "p", name: "Personal")]), configuration: config(), features: all)
         #expect(s.workflows.isEmpty)
-        #expect(s.accountOff == "Threads run on the account of the chat that started them. Change it on your Mac.")
         #expect(s.canClose)
         let older = chatSettingsSheet(chat: chat(workflow: .team), controls: controls(), configuration: config(), features: all.subtracting(["teamclose"]))
         #expect(!older.canClose)

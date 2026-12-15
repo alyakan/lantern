@@ -191,6 +191,8 @@ export const api = {
   closeWorker: (worker: string, agreed?: CloseAgreed) => invoke<void>("orchestra_close_worker", { worker, agreed: agreed ?? null }),
   /** Starts a worker for the main agent `main`, as the user's own doing (the main agent is told). Resolves to the worker's id. */
   /** Moves the open chat `slot` under the Lead `main` as a thread (starting a coordinator moves its project's chats). */
+  /** A thread goes to the account its coordinator is on now: "moved" (its claude was started again), "following" (nothing to do: it starts there), or "busy" (it is in the middle of something; ask again once it rests). */
+  followAccount: (slot: string) => invoke<"moved" | "following" | "busy">("orchestra_follow_account", { slot }),
   adoptChat: (main: string, slot: string, name: string) => invoke<void>("orchestra_adopt_chat", { main, slot, name }),
   /**
    * Lists the asleep chat `slot` (it has no claude) as a thread of the Lead `main`, without waking it: the Lead sees it asleep

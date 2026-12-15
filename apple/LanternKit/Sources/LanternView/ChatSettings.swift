@@ -32,8 +32,11 @@ public let workflowChoices = [
 /// Why Auto can't be chosen: the Mac's setting (Settings › Remote control) is the Mac's to turn on.
 public let autoOffNote = "Turn on “Let paired phones use Auto” in Lantern's Settings, under Remote control."
 
-/// Why a chat in threads has no choice of account: a thread runs on the account of the chat that started it.
-public let teamAccountNote = "Threads run on the account of the chat that started them. Change it on your Mac."
+/// Why a thread has no choice of account: it goes where the chat that started it goes.
+public let threadAccountNote = "A thread runs on its coordinator's account. Change it in the coordinator's chat."
+
+/// Why a chat with threads can't be moved from here: this Mac is too old to take its threads along ("threadaccounts").
+public let oldMacThreadsAccountNote = "This chat has threads on the same account. Update Lantern on your Mac to move them together."
 
 /// What the account row says about a move.
 public let accountMoveNote = "Moving it restarts the chat on the same conversation. The other account reads the whole history again, so its next reply uses more of its limit."
@@ -135,7 +138,8 @@ public func chatSettingsSheet(chat: RemoteChat, chats: [RemoteChat] = [], contro
     let working = chat.status == .working || chat.status == .needsYou
     let asksWhen = features.contains("switchbusy") && working
     let off = asksWhen ? nil : whyNotNow(chat)
-    let team = teamKindOf(chat, in: chats) != nil
+    let kind = teamKindOf(chat, in: chats)
+    let team = kind != nil
     let provider = chat.provider
 
     let autoOff: String? = if let configuration {
@@ -171,7 +175,7 @@ public func chatSettingsSheet(chat: RemoteChat, chats: [RemoteChat] = [], contro
         workflows: flows ? workflowChoices.map { var w = $0; w.off = off; return w } : [],
         presets: presets,
         accounts: accounts,
-        accountOff: team ? teamAccountNote : whyNotNow(chat),
+        accountOff: kind == .agent ? threadAccountNote : kind == .lead && !features.contains("threadaccounts") ? oldMacThreadsAccountNote : whyNotNow(chat),
         providers: providersOf(controls).map { SettingChoice(value: $0.id, label: $0.name, off: off) },
         models: models,
         efforts: efforts,

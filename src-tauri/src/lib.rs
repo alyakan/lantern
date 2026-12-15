@@ -1562,6 +1562,45 @@ impl orchestra::Host for AppHost {
         })
     }
 
+    fn account(&self, slot: &str) -> Option<std::path::PathBuf> {
+        let s = self.app.state::<AppState>().slots.get(slot).ok()?;
+        let cfg = s.config.lock().unwrap();
+        cfg.as_ref().and_then(|c| c.config_dir.clone())
+    }
+
+    fn follow_account<'a>(&'a self, slot: &'a str) -> orchestra::Fut<'a, Result<orchestra::Followed, String>> {
+        use orchestra::Followed;
+        Box::pin(async move {
+            let state = self.app.state::<AppState>();
+            // No chat here: it is asleep in the window, and starts on its coordinator's account when it wakes.
+            let Ok(s) = state.slots.get(slot) else { return Ok(Followed::Following) };
+            let _control = s.control.lock().await;
+            let (running, mut cfg) = {
+                // Held while the config is read: a start that is under way has written what it runs with by the time this has it.
+                let session = s.session.lock().await;
+                let Some(now) = s.config.lock().unwrap().clone() else { return Ok(Followed::Following) };
+                let mut then = now.clone();
+                on_leads_account(&state, slot, &mut then);
+                if then.config_dir == now.config_dir {
+                    return Ok(Followed::Following);
+                }
+                let Some(claude) = session.as_ref() else {
+                    // No claude to move. Its next one starts there (see `launch`), and the account it was on is free to be removed.
+                    if let Some(c) = s.config.lock().unwrap().as_mut() {
+                        c.config_dir = then.config_dir;
+                    }
+                    return Ok(Followed::Following);
+                };
+                (claude.session_id(), then)
+            };
+            cfg.resume = running.or(cfg.resume);
+            cfg.helper = helper_again(&s, &cfg, cfg.helper.role.clone())?;
+            cfg.path_env = login_path(&state).await;
+            let resting = || at_rest(s.checkpoints.in_turn(), state.remote.hub.chat(slot).map(|c| c.status), state.remote.hub.has_background(slot));
+            Ok(if launch_when(&self.app, slot, &s, cfg, false, resting).await? { Followed::Moved } else { Followed::Busy })
+        })
+    }
+
     fn transcript(&self, folder: &std::path::Path, session_id: &str) -> Result<Vec<ui_event::UiEvent>, String> {
         let path = history::transcript_path(&projects_root()?, folder, session_id)?;
         Ok(history::replay(&path).events)
@@ -2024,13 +2063,50 @@ fn read_git_scope(cfg: &SessionConfig) -> Option<read_git::Scope> {
     matches!(cfg.helper.role, Role::Worker { read_only: true, .. }).then(|| read_git::Scope { folder: cfg.folder.clone(), path_env: cfg.path_env.clone() })
 }
 
+/// The Claude account a thread starts on: its coordinator's (`lead`: what that chat runs on), however the thread is started.
+/// None leaves the thread as it is: it isn't on Claude Code, or its coordinator isn't.
+fn thread_account(provider: ProviderId, lead: Option<(ProviderId, Option<std::path::PathBuf>)>) -> Option<Option<std::path::PathBuf>> {
+    match lead {
+        Some((ProviderId::Claude, account)) if provider == ProviderId::Claude => Some(account),
+        _ => None,
+    }
+}
+
+/// Puts `cfg`, what chat `slot` is about to start with, on its coordinator's account when the chat is a thread. Nothing else moves
+/// a thread to an account, so a message that wakes it, a change of its Permissions or a restart after a crash all end there too.
+fn on_leads_account(state: &AppState, slot: &str, cfg: &mut SessionConfig) {
+    let lead = state.orchestra.parent_of(slot).and_then(|main| state.slots.get(&main).ok()).and_then(|s| s.config.lock().unwrap().as_ref().map(|c| (c.provider, c.config_dir.clone())));
+    if let Some(account) = thread_account(cfg.provider, lead) {
+        cfg.config_dir = account;
+    }
+}
+
+/// Whether a chat's claude can be started again without cutting anything off: no turn going (`turn`: a message went in and its
+/// turn hasn't ended, known the moment it goes), nothing the hub has seen it do or ask the user, and no background tasks.
+fn at_rest(turn: bool, status: Option<remote::hub::ChatStatus>, background: bool) -> bool {
+    use remote::hub::ChatStatus as S;
+    !turn && !background && !matches!(status, Some(S::Working | S::NeedsYou))
+}
+
 /// Stops the slot's running session (denying its pending prompts) and starts `cfg` in it.
-async fn launch(app: &AppHandle, id: &str, slot: &Slot, mut cfg: SessionConfig, clear_changes: bool) -> Result<(), String> {
+async fn launch(app: &AppHandle, id: &str, slot: &Slot, cfg: SessionConfig, clear_changes: bool) -> Result<(), String> {
+    launch_when(app, id, slot, cfg, clear_changes, || true).await.map(|_| ())
+}
+
+/// `launch`, unless `ready` says no once the chat's session is held: from then on no message reaches its claude until the new one
+/// is up, so what `ready` saw stays true. Resolves to whether it was started.
+async fn launch_when(app: &AppHandle, id: &str, slot: &Slot, mut cfg: SessionConfig, clear_changes: bool, ready: impl Fn() -> bool + Send) -> Result<bool, String> {
     // Told to the main agent as it starts (and again whenever it restarts, which is when a CLI installed since shows up).
     if cfg.helper.role == Role::Main {
         cfg.helper.providers = available_providers(cfg.provider).await;
     }
     let mut session = slot.session.lock().await;
+    if !ready() {
+        return Ok(false);
+    }
+    if let Some(state) = app.try_state::<AppState>() {
+        on_leads_account(&state, id, &mut cfg);
+    }
     let changes = slot.changes.clone();
     let on_edit: EditHook = Arc::new(move |path: &str, original: Option<String>| changes.lock().unwrap().record(path, original));
     // Startup events are committed only after the replacement is ready. A failed
@@ -2100,7 +2176,7 @@ async fn launch(app: &AppHandle, id: &str, slot: &Slot, mut cfg: SessionConfig, 
         state.remote.hub.set_off_claude(id, cfg.provider != ProviderId::Claude);
     }
     *slot.config.lock().unwrap() = Some(cfg);
-    Ok(())
+    Ok(true)
 }
 
 /// How a chat's claude runs: permission mode, model and effort (None = Claude Code's default for either).
@@ -2743,6 +2819,7 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             chat.provider = provider;
             chat.endpoint = cfg.endpoint.as_ref().map(|e| e.id.clone());
             state.conversations.attach(slot, chat);
+            on_leads_account(&state, slot, &mut cfg);
             if let Err(e) = launch(app, slot, &s, cfg.clone(), false).await { state.conversations.attach(slot, previous_chat); return Err(e); }
         }
         if let Some(model) = change.get("model").filter(|_|!switching_provider) {
@@ -2756,6 +2833,7 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             let in_band = s.session.lock().await.as_mut().ok_or("The agent stopped")?.set_effort(cfg.effort.as_deref());
             if !in_band && capabilities_of(cfg.provider).supports_effort {
                 cfg.resume = s.session.lock().await.as_ref().and_then(|s| s.session_id());
+                on_leads_account(&state, slot, &mut cfg);
                 launch(app, slot, &s, cfg.clone(), false).await?;
             }
         }
@@ -2823,6 +2901,7 @@ async fn continue_fresh(app: AppHandle, state: State<'_, AppState>, slot: String
     cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(&handoff));
     chat.handoff = Some(handoff);
     state.conversations.attach(&slot, chat);
+    on_leads_account(&state, &slot, &mut cfg);
     if let Err(e) = launch(&app, &slot, &s, cfg.clone(), false).await {
         state.conversations.attach(&slot, previous_chat);
         return Err(e);
@@ -2954,7 +3033,8 @@ async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: Strin
 /// Moves a started Claude chat to another account (`account`: its id; None is the default login): its claude restarts on the
 /// same session (`--resume`) with that account's folder. The conversation carries over because every account shares the user's
 /// `projects/` folder (see accounts.rs); what the new account reads is the whole history again, from scratch in its cache.
-/// A worker is on its Lead's account and a Lead with workers has them running on its own: neither moves alone.
+/// A thread isn't moved by itself: it runs on its coordinator's account, and the window has each one follow once the coordinator
+/// is there (see `orchestra_follow_account`).
 #[tauri::command]
 async fn set_account(app: AppHandle, state: State<'_, AppState>, slot: String, account: Option<String>) -> Result<(), String> {
     let s = state.slots.get(&slot)?;
@@ -2963,11 +3043,8 @@ async fn set_account(app: AppHandle, state: State<'_, AppState>, slot: String, a
     if cfg.provider != ProviderId::Claude {
         return Err("Only a chat on Claude Code has an account.".into());
     }
-    if matches!(cfg.helper.role, Role::Worker { .. }) {
-        return Err("An agent runs on its Lead's account. Move the Lead's chat instead.".into());
-    }
-    if state.orchestra.has_live_workers(&slot) {
-        return Err("This chat leads a team whose agents run on its account. Stop them first, then move it.".into());
+    if state.orchestra.is_worker(&slot) {
+        return Err("A thread runs on its coordinator's account. Change the account in the coordinator's chat instead.".into());
     }
     // The account is looked up here, from the id the window sent (never a path); one that is gone is an error.
     cfg.config_dir = match account.as_deref() {
@@ -3261,6 +3338,13 @@ async fn orchestra_approve_merge(state: State<'_, AppState>, worker: String) -> 
 #[tauri::command]
 async fn orchestra_sleep_agent(state: State<'_, AppState>, slot: String) -> Result<(), String> {
     state.orchestra.sleep_agent(&slot).await
+}
+
+/// Has a thread follow its coordinator to the Claude account the coordinator is on now (see Orchestra::follow_account): "moved",
+/// "following" (nothing to do) or "busy" (it is in the middle of something: the window asks again once it rests).
+#[tauri::command]
+async fn orchestra_follow_account(state: State<'_, AppState>, slot: String) -> Result<orchestra::Followed, String> {
+    state.orchestra.follow_account(&slot).await
 }
 
 #[tauri::command]
@@ -5253,6 +5337,7 @@ pub fn run() {
             set_account,
             close_session,
             orchestra_sleep_agent,
+            orchestra_follow_account,
             earlier_events,
             send_message,
             aside_ask,
@@ -5594,6 +5679,28 @@ mod hooks_flow_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thread_starts_on_its_coordinators_account_when_both_are_on_claude() {
+        let work = Some(std::path::PathBuf::from("/accounts/work"));
+        assert_eq!(thread_account(ProviderId::Claude, Some((ProviderId::Claude, work.clone()))), Some(work.clone()));
+        // Back on the default login too, which is a place to go like any other.
+        assert_eq!(thread_account(ProviderId::Claude, Some((ProviderId::Claude, None))), Some(None));
+        assert_eq!(thread_account(ProviderId::Codex, Some((ProviderId::Claude, work.clone()))), None);
+        assert_eq!(thread_account(ProviderId::Claude, Some((ProviderId::Codex, None))), None);
+        assert_eq!(thread_account(ProviderId::Claude, None), None);
+    }
+
+    #[test]
+    fn a_thread_is_moved_only_with_nothing_going() {
+        use remote::hub::ChatStatus as S;
+        assert!(at_rest(false, Some(S::Idle), false));
+        assert!(at_rest(false, None, false));
+        assert!(!at_rest(true, Some(S::Idle), false), "a message went in a moment ago");
+        assert!(!at_rest(false, Some(S::Working), false));
+        assert!(!at_rest(false, Some(S::NeedsYou), false));
+        assert!(!at_rest(false, Some(S::Idle), true), "background tasks would die with its claude");
+    }
 
     /// The window tells a lost race from a failure by these exact words, so its copy must say the same.
     #[test]

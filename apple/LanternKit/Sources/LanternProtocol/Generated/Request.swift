@@ -70,8 +70,10 @@ public enum Request: Codable, Sendable, Hashable {
     /// Puts a chat on one of Controls' presets (its claude restarts on the same session), under the same conditions.
     case setPreset(SetPreset)
     /// Moves a chat to one of Controls' `accounts` (`account` null: the default login). Its claude restarts on the same conversation,
-    /// which the other account reads again from the start. Only while the chat is idle (never held for later), never a team's Lead or
-    /// agent, and never a chat on another provider than Claude Code. Only sent to a Mac whose Welcome lists "accounts".
+    /// which the other account reads again from the start. Only while the chat is idle (never held for later), and never
+    /// a thread (it runs on its coordinator's account) or a chat on another provider than Claude Code. A chat with threads takes
+    /// them along: one that is busy follows once it rests. Only sent to a Mac whose Welcome lists "accounts", and for a chat with
+    /// threads "threadaccounts".
     case setAccount(SetAccount)
     /// Puts a chat on Chat or Step by step (its claude restarts on the same session), under the same conditions. Not a team's
     /// Lead, and not onto Team: a team is started and left on the Mac. Only sent to a Mac whose Welcome lists "workflow".

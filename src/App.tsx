@@ -131,6 +131,7 @@ import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, l
 import { SplitPane } from "./components/SplitPane";
 import { TopBar } from "./components/TopBar";
 import { ThreadsBar } from "./components/ThreadsBar";
+import { lineOf, useThreadAccounts } from "./lib/threadAccounts";
 import { hasThreads, parentOf, threadQuestion, threadsOf } from "./lib/threads";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
@@ -240,8 +241,8 @@ export default function App() {
   // The usage events are heard by a listener made once: it reads each chat's account from here.
   const accountBySlotRef = useRef(accountBySlot);
   accountBySlotRef.current = accountBySlot;
-  // A team's agent runs on its Lead's account (the backend starts it on the Lead's, and won't move it on its own): its usage and what a
-  // phone is told are the Lead's. Each agent's Lead, read by the listener above too.
+  // A thread runs on its coordinator's account (the backend starts it there, and won't move it on its own), but for one that hasn't
+  // followed it to another yet (`threadAccounts`). Each thread's coordinator, read by the listener above too.
   const leadOfRef = useRef<Record<string, string>>({});
   const accountSlot = (slot: string) => leadOfRef.current[slot] ?? slot;
   useEffect(() => setAccountNames(accounts), [accounts]);
@@ -284,6 +285,22 @@ export default function App() {
   const latestChats = useRef(chats);
   latestChats.current = chats;
   leadOfRef.current = Object.fromEntries(Object.entries(chats.agents).map(([slot, a]) => [slot, a.parent]));
+  const accountName = (id: string) => (id ? (accounts.find((a) => a.id === id)?.name ?? "another account") : "the default login");
+  // The threads that haven't followed their coordinator to another account yet: busy ones, until they are done.
+  const threadAccounts = useThreadAccounts({
+    chats,
+    latestChats,
+    leadAccount: (thread) => accountBySlotRef.current[accountSlot(thread)] ?? "",
+    name: accountName,
+    onMoved: (slot) => dispatchChats({ type: "in", slot, action: { type: "claude_replaced" } }),
+    say: (lead, words) => dispatchChats({ type: "in", slot: lead, action: { type: words.failed ? "failed" : "notice", text: words.text } }),
+  });
+  /** The account a chat's claude is on: "" for the default login, undefined when it isn't known (a chat not opened since launch, on none saved). */
+  const accountOf = (slot: string): string | undefined => {
+    const on = accountSlot(slot);
+    const sid = chats.slots[on]?.sessionId;
+    return threadAccounts.behind[slot]?.on ?? accountBySlot[on] ?? (sid ? accountBySession[sid] : undefined);
+  };
   const active = chats.active;
   const state = chats.slots[active];
   // Every project's chats, as a paired phone's Desk feed and Your work see them (lib/desks.ts); the Mac has no Desk of its own.
@@ -420,7 +437,7 @@ export default function App() {
     const unlisten = api.onUiEvent((slot, event) => {
       // The plan's usage is the account's, not the chat's: kept once per Claude account (the chat's own, see `claudeKey`), for
       // the top bar and the canvas.
-      const key = claudeKey(accountBySlotRef.current[accountSlot(slot)]);
+      const key = claudeKey(threadAccounts.behindRef.current[slot]?.on ?? accountBySlotRef.current[accountSlot(slot)]);
       if (event.kind === "provider_usage") setProviderUsage(event.usage.provider === "claude" ? { ...event.usage, provider: key } : event.usage);
       else if (event.kind === "plan_usage") setPlanUsage({ used: event.used, resetsAt: event.resets_at }, key);
       else if (event.kind === "week_usage") setWeekUsage({ used: event.used, resetsAt: event.resets_at }, key);
@@ -835,7 +852,13 @@ export default function App() {
     afterStart.current[slot] = () => {
       const adoptNow = (m: CoordinatorMove) =>
         api.adoptChat(slot, m.slot, m.name).then(
-          () => adopted(m),
+          () => {
+            // Its claude, and those of its own threads, are still on the account the chat was on: they follow the coordinator to its.
+            const [was, now] = [m.slot, slot].map((s) => accountBySlotRef.current[s] ?? "");
+            const own = Object.entries(latestChats.current.agents).filter(([, meta]) => meta.parent === m.slot).map(([kid]) => kid);
+            adopted(m);
+            if (was !== now) threadAccounts.follow(slot, [m.slot, ...own], was, false);
+          },
           (e) => to(slot)({ type: "notice", text: `“${m.name}” stayed a chat of its own: ${errText(e)}` }),
         );
       for (const m of moving.awake) adoptNow(m);
@@ -924,24 +947,33 @@ export default function App() {
     const news = Object.values(chats.slots).filter((s) => s.sessionId && providerBySession[s.sessionId] !== providerIdOf(s.provider));
     if (news.length) setProviderBySession({ ...providerBySession, ...Object.fromEntries(news.map((s) => [s.sessionId!, providerIdOf(s.provider)])) });
   }, [chats.slots]);
-  // Likewise a session on another Claude account, so reopening it from History starts claude on that login.
+  // Likewise a session on another Claude account, so reopening it from History starts claude on that login. (A thread's is its
+  // coordinator's, asleep ones' too: they wake there.)
   useEffect(() => {
-    const news = Object.entries(chats.slots).filter(([slot, s]) => s.sessionId && slot in accountBySlot && (accountBySession[s.sessionId] ?? "") !== accountBySlot[slot]);
-    if (news.length) setAccountBySession({ ...accountBySession, ...Object.fromEntries(news.map(([slot, s]) => [s.sessionId!, accountBySlot[slot]])) });
-  }, [chats.slots, accountBySlot]);
+    const news = Object.entries(chats.slots).flatMap(([slot, s]): [string, string][] => {
+      const on = s.sessionId && providerIdOf(s.provider) === CLAUDE ? accountOf(slot) : undefined;
+      return on !== undefined && (accountBySession[s.sessionId!] ?? "") !== on ? [[s.sessionId!, on]] : [];
+    });
+    if (news.length) setAccountBySession({ ...accountBySession, ...Object.fromEntries(news) });
+  }, [chats.slots, chats.agents, accountBySlot, threadAccounts.behind]);
   /**
    * A Claude chat is moved to another account. An empty one starts again on that login with nothing said yet, and it is the
    * project's new choice too. A started one restarts on the same conversation (the accounts share the history) when it is idle:
-   * only that chat moves, not the project's choice.
+   * only that chat moves, not the project's choice. A chat with threads takes them along (see lib/threadAccounts.ts).
    */
   // A started chat (idle, the checks made) restarts on the same conversation with this account's login. Any chat, not only the open
-  // one: a phone moves its own.
-  const moveToAccount = (slot: string, id: string) => {
+  // one: a phone moves its own. Its threads follow once it is there; if it can't go, they stay where they are, with it.
+  const moveToAccount = (slot: string, id: string, moved?: () => void) => {
+    const was = accountBySlotRef.current[slot] ?? "";
     to(slot)({ type: "restarting" });
     api.setAccount(slot, id || null).then(
       () => {
         setAccountBySlot((all) => ({ ...all, [slot]: id }));
+        // (At once: what follows reads where the chat is now.)
+        accountBySlotRef.current = { ...accountBySlotRef.current, [slot]: id };
         to(slot)({ type: "session_ready" });
+        moved?.();
+        threadAccounts.follow(slot, Object.entries(latestChats.current.agents).filter(([, a]) => a.parent === slot).map(([thread]) => thread), was, true);
       },
       (e) => {
         to(slot)({ type: "session_ready" });
@@ -949,13 +981,17 @@ export default function App() {
       },
     );
   };
+  /** Whether a chat's threads are still being moved to the account it was moved to last: until then it isn't moved again. */
+  const threadsMoving = (lead: string) => Object.entries(chats.agents).some(([slot, a]) => a.parent === lead && threadAccounts.behind[slot]?.why === "moving");
   const chooseAccount = (id: string) => {
     const folder = state.folder;
     if (!folder || chats.agents[active]) return;
-    if (state.items.length > 0) {
-      if (isBusy(state) || state.status !== "idle") return;
+    // (A chat with threads is moved as a started one is even with nothing said in it: started afresh, it would lose them.)
+    const leads = hasThreads(chats, active);
+    if (state.items.length > 0 || leads) {
+      if (isBusy(state) || state.status !== "idle" || threadsMoving(active)) return;
       if (state.backgroundTasks.length > 0) return dispatch({ type: "failed", text: "Stop this chat's background tasks before switching accounts." });
-      moveToAccount(active, id);
+      moveToAccount(active, id, state.items.length > 0 ? undefined : () => setAccountByFolder({ ...accountByFolder, [folder]: id }));
       return;
     }
     setAccountByFolder({ ...accountByFolder, [folder]: id });
@@ -1313,7 +1349,7 @@ export default function App() {
   remoteAccountRef.current = (slot, account) => {
     const s = chats.slots[slot];
     remoteContext().then((ctx) => {
-      const target = { known: !!s, team: !!s && (hasThreads(chats, slot) || !!chats.agents[slot]), onClaude: !s?.provider || providerIdOf(s.provider) === CLAUDE, idle: s?.status === "idle", asleep: s?.status === "asleep", background: s?.backgroundTasks.length ?? 0 };
+      const target = { known: !!s, thread: !!chats.agents[slot], moving: threadsMoving(slot), onClaude: !s?.provider || providerIdOf(s.provider) === CLAUDE, idle: s?.status === "idle", asleep: s?.status === "asleep", background: s?.backgroundTasks.length ?? 0 };
       if (checkRemoteSetAccount(account, target, ctx)) return;
       if ((accountBySlotRef.current[slot] ?? "") === (account ?? "")) return;
       moveToAccount(slot, account ?? "");
@@ -2654,7 +2690,11 @@ export default function App() {
 
   // The chat's threads, for the line over its box; a thread's way back to the chat that started it; and the New Thread form,
   // open for one chat (it closes when another is on screen).
-  const threads = threadsOf(chats, active);
+  const threads = threadsOf(
+    chats,
+    active,
+    Object.fromEntries(Object.entries(threadAccounts.behind).flatMap(([slot, b]) => (chats.agents[slot]?.parent === active ? [[slot, lineOf(b, accountOf(active) ?? "", accountName)]] : []))),
+  );
   const threadParent = parentOf(chats, active, (slot) => chatTitle(chats.slots[slot], titles));
   const canThread = !!state.orchestrator && !chats.agents[active] && !!state.folder;
   const [newThreadFor, setNewThreadFor] = useState<string | null>(null);
@@ -3023,9 +3063,7 @@ export default function App() {
   // (A chat restored and not opened yet has no slot entry: it is on the account saved for its session.)
   const accountLabel = (slot: string) => {
     if (providerLabel(slot) !== null) return null;
-    const on = accountSlot(slot);
-    const sid = chats.slots[on]?.sessionId;
-    return (accountBySlot[on] ?? (sid ? accountBySession[sid] : "")) || null;
+    return accountOf(slot) || null;
   };
   const hubList = windowChats(chats, openByProject, presetBySlot, projectColors, providerLabel, pendingOf, accountLabel);
   const hubKey = JSON.stringify(hubList);
@@ -3352,13 +3390,13 @@ export default function App() {
     <MessageInput
       key={`input-${active}-${composerEpoch}`}
       todos={state.todos}
-      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onShowPane={coordinator ? showThreads : undefined} />}
+      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} />}
       status={state.status}
       waiting={state.status === "running" && hasPendingPrompt(state.items)}
       provider={state.provider}
       // (Not for a main agent that already has workers: starting it again on another provider would pull it out from under them.)
       providers={providers.multi && state.folder && !Object.values(chats.agents).some((a) => a.parent === active) ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
-      accounts={accounts.length > 0 && activeProvider === CLAUDE && state.folder && !chats.agents[active] ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0 } : undefined}
+      accounts={accounts.length > 0 && activeProvider === CLAUDE && state.folder && !chats.agents[active] ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0, threads: threadAccounts.threadsOn(active).length, moving: threadsMoving(active) } : undefined}
       onSend={(text, draft, images) => {
         if (!images && addTodoFromBox(text)) return;
         // Starting something new instead: the chats from last time aren't offered any more.
@@ -3488,7 +3526,7 @@ export default function App() {
           onStopTask={(id) => api.stopTask(active, id)}
           onClearFailures={() => setClearedFailures({ ...clearedFailures, [active]: failedKey })}
           onShowFailure={showFailure}
-          usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountBySlot[accountSlot(active)] ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !holdsAgents(active) && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
+          usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountOf(active) ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !holdsAgents(active) && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
           back={goBack && { run: goBack, label: "Back to the previous chat" }}
           inset={sidebarHidden ? 0 : sidebarCompact ? SIDEBAR_BAR : sidebarWidth}
           sidebar={sidebarHidden ? { needs: needsYou(openByProject), onShow: () => setSidebarHidden(false) } : undefined}
@@ -3647,7 +3685,7 @@ export default function App() {
                 findings={reviewSteps && pageFindings?.slot === active ? pageFindings.findings : null}
                 coordinator={
                   coordinator
-                    ? { lead: active, view: threads, suggestions: state.suggestions ?? [], docked: threadAsk?.slot ?? null, onOpen: switchTo, onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), openKey: threadsKey || undefined }
+                    ? { lead: active, view: threads, suggestions: state.suggestions ?? [], docked: threadAsk?.slot ?? null, onOpen: switchTo, onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, openKey: threadsKey || undefined }
                     : undefined
                 }
                 revert={{

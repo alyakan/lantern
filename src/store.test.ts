@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerFailed, hasPendingPrompt, initialState, NOT_PENDING, reducer, type State, type ToolItem } from "./store";
+import { answerFailed, hasPendingPrompt, initialState, NOT_PENDING, reducer, totalCost, type State, type ToolItem } from "./store";
 import { chatState, firstPrompt, isBusy } from "./sessions";
 import type { UiEvent } from "./types";
 
@@ -477,6 +477,13 @@ describe("reducer", () => {
     s = ev(s, { kind: "session_started", session_id: "x", model: "m", cwd: "/p", permission_mode: "auto", claude_version: "2" });
     expect(s.status).toBe("idle");
     expect(s.model).toBe("m");
+  });
+
+  it("a claude replaced behind the scenes keeps what the chat has cost, and leaves the chat as it was", () => {
+    const before: State = { ...running, status: "idle", costBase: 1, costSeen: 2, tokenBase: 10, sessionTokens: 20 };
+    const s = reducer(before, { type: "claude_replaced" });
+    expect(s).toEqual({ ...before, costBase: 3, costSeen: 0, tokenBase: 30, sessionTokens: 0 });
+    expect(totalCost(s)).toBe(totalCost(before));
   });
 
   it("folder_opened resets the conversation", () => {

@@ -10,6 +10,8 @@ interface Props {
   onChoose: (id: string) => void;
   /** The chat has been going: moving it restarts it on the same conversation, which the new account reads again from the start. */
   started?: boolean;
+  /** How many threads the chat has: they go with it. */
+  threads?: number;
   disabled?: boolean;
 }
 
@@ -26,7 +28,7 @@ function AccountIcon() {
 // In the chat box of a Claude chat, once accounts have been added: whose login the chat runs on (the default one, or one from
 // Settings → Accounts). Changing it starts an empty chat again on the other account, and restarts a started one on the same
 // conversation.
-export function AccountPicker({ accounts, chosen, onChoose, started, disabled }: Props) {
+export function AccountPicker({ accounts, chosen, onChoose, started, threads = 0, disabled }: Props) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const { ref: menu, style: menuStyle } = useMenuShift(open);
@@ -56,7 +58,13 @@ export function AccountPicker({ accounts, chosen, onChoose, started, disabled }:
       {open && (
         <div className="menu model-menu" ref={menu} style={menuStyle} role="menu" aria-label="Claude account" onKeyDown={keys.onKeyDown}>
           <div className="menu-heading">Which Claude account runs this chat</div>
-          {started && <div className="menu-note">Moving it restarts the chat on the same conversation. The other account reads the whole history again, so the next reply uses more of its limit.</div>}
+          {threads > 0 ? (
+            <div className="menu-note">
+              {threads === 1 ? "Its thread moves with it" : `Its ${threads} threads move with it`}, each on the same conversation. One that is busy moves as soon as it's done. The other account reads each history again, so the next replies use more of its limit.
+            </div>
+          ) : (
+            started && <div className="menu-note">Moving it restarts the chat on the same conversation. The other account reads the whole history again, so the next reply uses more of its limit.</div>
+          )}
           {options.map((o) => (
             <button
               key={o.id || "default"}

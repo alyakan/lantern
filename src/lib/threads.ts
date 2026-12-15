@@ -2,6 +2,7 @@ import type { Chats } from "../sessions";
 import type { ChatItem, MergeProposal, ToolItem } from "../store";
 import { describeStep, stepLabel } from "./activity";
 import { QUESTION_TOOL } from "./questions";
+import type { AccountLine } from "./threadAccounts";
 import { nodeStatus, statusLabel, summaryLine, type NodeStatus } from "./orchestraView";
 
 /**
@@ -31,6 +32,8 @@ export interface ThreadRow {
   step: { text: string; count: number } | null;
   /** Ready to merge: the lead's open proposal for its branch. */
   proposal: MergeProposal | null;
+  /** It isn't on its coordinator's Claude account (yet): which it is on, and when it moves or why it couldn't. */
+  account?: AccountLine;
 }
 
 export interface ThreadGroup {
@@ -69,8 +72,11 @@ const groupOf = (status: NodeStatus, readyToMerge: boolean, resolved: boolean): 
 /** Whether chat `slot` has threads open: a chat that can start them (any chat on Claude Code) but hasn't is a plain chat. */
 export const hasThreads = (chats: Chats, slot: string): boolean => Object.entries(chats.agents).some(([thread, a]) => a.parent === slot && !!chats.slots[thread]);
 
-/** The threads of chat `lead`, grouped; null when it has none open (or is a thread itself, which has none). */
-export function threadsOf(chats: Chats, lead: string): ThreadsView | null {
+/**
+ * The threads of chat `lead`, grouped; null when it has none open (or is a thread itself, which has none). `accounts`: what to
+ * say of each one that isn't on its coordinator's Claude account.
+ */
+export function threadsOf(chats: Chats, lead: string, accounts: Record<string, AccountLine> = {}): ThreadsView | null {
   const owner = chats.slots[lead];
   if (!owner || chats.agents[lead]) return null;
   const open = new Map((owner.proposals ?? []).filter((p) => p.status === "open").map((p) => [p.worker, p]));
@@ -96,6 +102,7 @@ export function threadsOf(chats: Chats, lead: string): ThreadsView | null {
       asks: status === "waiting" ? asksOf(s.items) : null,
       step: status === "working" || status === "starting" ? stepOf(s.items, s.folder) : null,
       proposal,
+      ...(accounts[slot] ? { account: accounts[slot] } : {}),
     });
   }
   const groups = [...rows].filter(([, list]) => list.length > 0).map(([key, list]) => ({ key, title: TITLES[key], rows: list }));

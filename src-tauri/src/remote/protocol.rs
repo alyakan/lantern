@@ -15,7 +15,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// since a Mac that doesn't know a request ends the connection.
 /// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
 pub const FILES: &str = "files";
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR];
 
 /// A phone's messages go in a line of their own on the Mac (gateway::send_line): one sent while the link drops still goes, and
 /// sent again it waits for the first and is told how that went. A phone may send again what was lost with the link.
@@ -144,6 +144,9 @@ pub const NEW_CHAT_START: &str = "newchatstart";
 /// A phone may choose which Claude account a chat runs on (Request::NewChat's `account`, Request::SetAccount, from Controls'
 /// `accounts`), and sees the one each chat is on (RemoteChat's `account`).
 pub const ACCOUNTS: &str = "accounts";
+/// A phone may move a chat that has threads to another account: its threads go with it. An older Mac refuses such a chat, so a
+/// phone says it is done on the Mac.
+pub const THREAD_ACCOUNTS: &str = "threadaccounts";
 
 /// A phone that shows Your work (the Work tab): it is pushed ServerMessage::Work, may ask for it (Request::Work), run one of its steps
 /// (Request::WorkStep) and ask the Mac to look again (Request::WorkRefresh).
@@ -1543,8 +1546,10 @@ pub enum Request {
         when: Option<RemoteWhen>,
     },
     /// Moves a chat to one of Controls' `accounts` (`account` null: the default login). Its claude restarts on the same conversation,
-    /// which the other account reads again from the start. Only while the chat is idle (never held for later), never a team's Lead or
-    /// agent, and never a chat on another provider than Claude Code. Only sent to a Mac whose Welcome lists "accounts".
+    /// which the other account reads again from the start. Only while the chat is idle (never held for later), and never
+    /// a thread (it runs on its coordinator's account) or a chat on another provider than Claude Code. A chat with threads takes
+    /// them along: one that is busy follows once it rests. Only sent to a Mac whose Welcome lists "accounts", and for a chat with
+    /// threads "threadaccounts".
     SetAccount { slot: String, account: Option<String> },
     /// Puts a chat on Chat or Step by step (its claude restarts on the same session), under the same conditions. Not a team's
     /// Lead, and not onto Team: a team is started and left on the Mac. Only sent to a Mac whose Welcome lists "workflow".

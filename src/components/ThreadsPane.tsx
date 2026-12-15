@@ -11,7 +11,7 @@ import { ReviewMenu } from "./ReviewMenu";
  * A coordinator's Threads tab, as Claude's projects show threads: grouped Waiting on you, Working, Ready to merge and Idle,
  * each a card with what it needs and the one thing to do about it, and the resolved ones folded at the bottom.
  */
-export function ThreadsTab({ lead, view, docked, onOpen, onResolve }: { lead: string; view: ThreadsView | null; docked: string | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void }) {
+export function ThreadsTab({ lead, view, docked, onOpen, onResolve, onRetryAccount }: { lead: string; view: ThreadsView | null; docked: string | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void }) {
   const [resolvedOpen, setResolvedOpen] = useState(false);
   if (!view)
     return (
@@ -34,7 +34,7 @@ export function ThreadsTab({ lead, view, docked, onOpen, onResolve }: { lead: st
               <span className="tp-count">{g.rows.length}</span>
             </h3>
             {g.rows.map((r) => (
-              <Card key={r.slot} row={r} group={g} now={now} docked={docked === r.slot} onOpen={onOpen} onResolve={onResolve} />
+              <Card key={r.slot} row={r} group={g} now={now} docked={docked === r.slot} onOpen={onOpen} onResolve={onResolve} onRetryAccount={onRetryAccount} />
             ))}
           </section>
         ))}
@@ -62,6 +62,7 @@ export function ThreadsTab({ lead, view, docked, onOpen, onResolve }: { lead: st
                   <button type="button" className="tp-quiet" onClick={() => onResolve(r.slot, false)}>
                     Reopen
                   </button>
+                  <ThreadAccount row={r} onRetry={onRetryAccount} />
                 </li>
               ))}
             </ul>
@@ -77,7 +78,7 @@ export function ThreadsTab({ lead, view, docked, onOpen, onResolve }: { lead: st
 }
 
 /** One thread: its name and age, what it needs, and its buttons. The card itself opens the thread. */
-function Card({ row, group, now, docked, onOpen, onResolve }: { row: ThreadRow; group: ThreadGroup; now: number; docked: boolean; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void }) {
+function Card({ row, group, now, docked, onOpen, onResolve, onRetryAccount }: { row: ThreadRow; group: ThreadGroup; now: number; docked: boolean; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void }) {
   const age = row.since ? elapsed(now - row.since) : null;
   const open = () => onOpen(row.slot);
   return (
@@ -96,6 +97,7 @@ function Card({ row, group, now, docked, onOpen, onResolve }: { row: ThreadRow; 
         )}
         {group.key === "idle" && <span className="tp-card-line tp-clip2">{row.line}</span>}
       </button>
+      <ThreadAccount row={row} onRetry={onRetryAccount} />
       {group.key === "ready" && row.proposal && <Ready proposal={row.proposal} onResolve={() => onResolve(row.slot, true)} />}
       {group.key === "waiting" && !docked && (
         <div className="tp-actions">
@@ -112,6 +114,21 @@ function Card({ row, group, now, docked, onOpen, onResolve }: { row: ThreadRow; 
         </div>
       )}
     </article>
+  );
+}
+
+/** A thread that isn't on its coordinator's Claude account: which it is on, and when it moves, or why it couldn't and Try again. */
+export function ThreadAccount({ row, onRetry }: { row: ThreadRow; onRetry?: (slot: string) => void }) {
+  if (!row.account) return null;
+  return (
+    <div className={`thread-account${row.account.failed ? " failed" : ""}`}>
+      <span>{row.account.text}</span>
+      {row.account.failed && onRetry && (
+        <button type="button" aria-label={`Try moving ${row.name} again`} onClick={() => onRetry(row.slot)}>
+          Try again
+        </button>
+      )}
+    </div>
   );
 }
 

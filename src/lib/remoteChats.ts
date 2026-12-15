@@ -276,8 +276,10 @@ export interface RemoteSetAccount {
 export interface AccountTarget {
   /** The window has this chat. */
   known: boolean;
-  /** A team's Lead or one of its agents: its account is a decision about the whole team, made at the Mac. */
-  team: boolean;
+  /** A thread: it runs on its coordinator's account, and goes where that chat goes. */
+  thread: boolean;
+  /** Its threads are still on their way to the account it was moved to last. */
+  moving?: boolean;
   /** Whether the chat runs on Claude Code (an account is Claude Code's login). */
   onClaude: boolean;
   idle: boolean;
@@ -288,17 +290,18 @@ export interface AccountTarget {
 
 /**
  * Whether the window moves a chat to an account for a phone, and why not (the backend checked the same; any window can emit what
- * this one listens for): only one of the window's own accounts, only an idle chat on Claude Code that isn't a team's, and never
- * over background tasks.
+ * this one listens for): only one of the window's own accounts, only an idle chat on Claude Code that isn't a thread, and never
+ * over background tasks. A chat with threads takes them along, as at the Mac.
  */
 export function checkRemoteSetAccount(account: unknown, target: AccountTarget, ctx: RemoteContext): string | null {
   const why = checkRemoteAccount(account, target.onClaude ? CLAUDE : "other", ctx);
   if (why) return why;
   if (!target.known) return "That chat isn't open on your Mac.";
-  if (target.team) return "That chat is part of a team: move it on your Mac.";
+  if (target.thread) return "A thread runs on its coordinator's account. Change the account in the coordinator's chat instead.";
   if (!target.onClaude) return "An account is for a chat on Claude Code.";
   if (target.asleep) return "This chat is asleep. Wake it first.";
   if (!target.idle) return "Claude is busy in this chat. Move it once it has finished.";
+  if (target.moving) return "This chat's threads are still moving. Try again in a moment.";
   if (target.background > 0) return "This chat has background tasks running, which moving it would stop.";
   return null;
 }

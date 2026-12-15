@@ -28,7 +28,7 @@ struct ChatSettingsView: View {
 
     /// How long "Switching…" waits for the chat to say it changed before it gives up and says so.
     private static let switchWait: Duration = .seconds(20)
-    private static let featureNames = ["conversation", "close", "teamclose", "workflow", "switchbusy", "accounts", "rename"]
+    private static let featureNames = ["conversation", "close", "teamclose", "workflow", "switchbusy", "accounts", "threadaccounts", "rename"]
 
     struct Asked {
         let go: (RemoteWhen?) -> Void

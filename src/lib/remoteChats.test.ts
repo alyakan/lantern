@@ -280,7 +280,7 @@ describe("the models a phone may start a chat on", () => {
 
 describe("a phone's Claude account", () => {
   const ctx: RemoteContext = { allowAuto: false, presetIds: [], accounts: [{ id: "work", name: "Work" }] };
-  const target = (over: Partial<AccountTarget> = {}): AccountTarget => ({ known: true, team: false, onClaude: true, idle: true, asleep: false, background: 0, ...over });
+  const target = (over: Partial<AccountTarget> = {}): AccountTarget => ({ known: true, thread: false, onClaude: true, idle: true, asleep: false, background: 0, ...over });
 
   it("tells the hub which account each Claude chat runs on, and nothing for the default login", () => {
     const chats: Chats = { active: "a", agents: {}, slots: { a: chat({ status: "idle" }), b: chat({ status: "idle" }) } };
@@ -304,7 +304,8 @@ describe("a phone's Claude account", () => {
     expect(checkRemoteSetAccount(null, target(), ctx)).toBeNull();
     expect(checkRemoteSetAccount("made-up", target(), ctx)).toBe("That isn't one of your accounts.");
     expect(checkRemoteSetAccount("work", target({ known: false }), ctx)).toBe("That chat isn't open on your Mac.");
-    expect(checkRemoteSetAccount("work", target({ team: true }), ctx)).toBe("That chat is part of a team: move it on your Mac.");
+    expect(checkRemoteSetAccount("work", target({ thread: true }), ctx)).toBe("A thread runs on its coordinator's account. Change the account in the coordinator's chat instead.");
+    expect(checkRemoteSetAccount("work", target({ moving: true }), ctx)).toBe("This chat's threads are still moving. Try again in a moment.");
     expect(checkRemoteSetAccount("work", target({ onClaude: false }), ctx)).toBe("An account is for a chat on Claude Code.");
     expect(checkRemoteSetAccount("work", target({ asleep: true, idle: false }), ctx)).toBe("This chat is asleep. Wake it first.");
     expect(checkRemoteSetAccount("work", target({ idle: false }), ctx)).toBe("Claude is busy in this chat. Move it once it has finished.");

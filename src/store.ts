@@ -451,6 +451,8 @@ export type Action =
   | { type: "earlier_loaded"; sessionId: string; events: UiEvent[]; expected: number; hidden: number }
   | { type: "earlier_failed"; text: string }
   | { type: "session_ready" }
+  /** Its claude was started again behind the scenes (a thread that followed its coordinator's account): the chat goes on as it is. */
+  | { type: "claude_replaced" }
   /** The chat goes to sleep (see Status): its history is dropped, and `title` is what it is called until it wakes. */
   | { type: "sleep"; folder: string; sessionId: string; title: string; saved?: SavedChat }
   /** The chat started with the project's notes: what it was told (after the chat opened, so the open doesn't clear it). */
@@ -1035,6 +1037,9 @@ export function reducer(state: State, action: Action): State {
         // messages before it stay on screen, so it doesn't look like a new conversation (see startsAfresh).
         ...(action.fresh ? { contextUsed: null, firstCall: null } : {}),
       };
+    // As for "restarting": the new claude counts from nothing.
+    case "claude_replaced":
+      return { ...state, costBase: state.costBase + state.costSeen, costSeen: 0, tokenBase: state.tokenBase + state.sessionTokens, sessionTokens: 0 };
     case "select_file":
       return { ...state, selectedFile: action.path, follow: false };
     case "follow_latest":

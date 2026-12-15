@@ -1878,8 +1878,8 @@ impl<'a> Session<'a> {
                 if let Some(name) = &chat.provider {
                     return Err(format!("{name} has no Claude account: an account is for a chat on Claude Code."));
                 }
-                if chat.workflow.as_deref() == Some("team") {
-                    return Err("This chat leads a team: move it on your Mac.".into());
+                if chat.team.is_some() {
+                    return Err("A thread runs on its coordinator's account. Change the account in the coordinator's chat instead.".into());
                 }
                 // What it already is is not asked again: each move restarts claude and makes the other account read it all.
                 if chat.account == account {
@@ -3920,7 +3920,17 @@ pub(crate) mod tests {
         assert!(err.is_some_and(|e| e.contains("background tasks")));
         let (_, err, _) = p.ask(set("nowhere", Some("work"))).await;
         assert!(err.is_some_and(|e| e.contains("isn't open")));
+        // A thread goes where its coordinator goes, and is never moved by itself.
+        r.hub.opened("thread", "/p");
+        r.hub.teamed("thread", Some("leads"), None, None);
+        let (_, err, _) = p.ask(set("thread", Some("work"))).await;
+        assert!(err.is_some_and(|e| e.contains("coordinator's account")));
         assert!(r.host.switched.lock().unwrap().is_empty(), "nothing reached the app");
+        // Its coordinator is moved like any chat (the window takes the threads along).
+        r.hub.opened("leads", "/p");
+        r.hub.flow("leads", "team");
+        assert!(p.ask(set("leads", Some("work"))).await.1.is_none());
+        assert_eq!(std::mem::take(&mut *r.host.switched.lock().unwrap()), vec!["leads:account:work".to_string()]);
         // A move is asked of the app; what the chat already is isn't (each move restarts claude and makes the other account read it all).
         assert!(p.ask(set("idle", Some("work"))).await.1.is_none());
         assert!(p.ask(set("on-work", Some("work"))).await.1.is_none());

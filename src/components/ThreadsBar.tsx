@@ -6,6 +6,7 @@ import type { ThreadSuggestion } from "../types";
 import { MergeCard } from "./MergeCard";
 import { NewAgent } from "./NewAgent";
 import { ReviewMenu } from "./ReviewMenu";
+import { ThreadAccount } from "./ThreadsPane";
 
 interface Props {
   /** The chat on screen. */
@@ -23,6 +24,8 @@ interface Props {
   onNewOpen: (open: boolean) => void;
   /** Marks a thread resolved (it folds away under Resolved), or reopens it. */
   onResolve: (slot: string, resolved: boolean) => void;
+  /** Has a thread that couldn't move to its coordinator's Claude account try again. */
+  onRetryAccount?: (slot: string) => void;
   /**
    * On a project's coordinator, whose threads live in the side pane's Threads tab: the line brings that tab up instead of
    * opening upward, and the merges are on the threads' cards there.
@@ -35,7 +38,7 @@ interface Props {
  * line ("3 threads · 1 needs you · 2 working") that opens upward into the threads grouped Waiting on you, Working and Idle.
  * A thread has the way back to the chat that started it instead.
  */
-export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNewOpen, onResolve, onShowPane }: Props) {
+export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNewOpen, onResolve, onRetryAccount, onShowPane }: Props) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [resolvedOpen, setResolvedOpen] = useState(false);
@@ -102,7 +105,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
                   {g.title}
                   <span className="threads-group-count">{g.rows.length}</span>
                 </button>
-                {resolvedOpen && <Rows group={g} onOpen={onOpen} onResolve={onResolve} />}
+                {resolvedOpen && <Rows group={g} onOpen={onOpen} onResolve={onResolve} onRetryAccount={onRetryAccount} />}
               </div>
             ) : (
               <div key={g.key} className={`threads-group ${g.key}`}>
@@ -110,7 +113,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
                   {g.title}
                   <span className="threads-group-count">{g.rows.length}</span>
                 </h3>
-                <Rows group={g} onOpen={onOpen} onResolve={onResolve} />
+                <Rows group={g} onOpen={onOpen} onResolve={onResolve} onRetryAccount={onRetryAccount} />
               </div>
             ),
           )}
@@ -154,7 +157,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
 }
 
 /** A group's threads: each opens its chat, and is marked resolved (or reopened) with the button at its end. */
-function Rows({ group, onOpen, onResolve }: { group: ThreadGroup; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void }) {
+function Rows({ group, onOpen, onResolve, onRetryAccount }: { group: ThreadGroup; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void }) {
   return (
     <ul>
       {group.rows.map((r) => (
@@ -174,6 +177,7 @@ function Rows({ group, onOpen, onResolve }: { group: ThreadGroup; onOpen: (slot:
               {r.resolved ? "Reopen" : "Resolve"}
             </button>
           )}
+          <ThreadAccount row={r} onRetry={onRetryAccount} />
         </li>
       ))}
     </ul>

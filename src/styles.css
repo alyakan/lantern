@@ -803,7 +803,7 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 .effort-row { align-items: center; }
 .effort-bars { flex: none; }
 .chev.back { transform: rotate(135deg); }
-.menu-note { padding: 4px 8px 6px; font-size: calc(11.5px * var(--font-scale)); line-height: 1.4; color: var(--muted); }
+.menu-note { white-space: normal; padding: 4px 8px 6px; font-size: calc(11.5px * var(--font-scale)); line-height: 1.4; color: var(--muted); }
 .customize-menu .menu-row { align-items: center; }
 .model-menu .menu-row-meta { flex: 1 1 auto; min-width: 0; justify-content: flex-end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; text-align: right; }
 .send { width: 26px; height: 26px; flex: none; padding: 0; border-radius: 50%; border: none; background: none; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
@@ -3979,6 +3979,13 @@ button.permission-quiet { color: var(--text-2); }
 .tp-quiet:hover:not(:disabled) { background: var(--fill-hover); }
 .tp-primary:disabled, .tp-quiet:disabled { opacity: 0.55; cursor: default; }
 .tp-problem { margin: 0; font-size: calc(12.5px * var(--font-scale)); color: var(--del); }
+/* A thread that isn't on its coordinator's Claude account: which it is on, and Try again when the move failed. */
+.thread-account { display: flex; align-items: baseline; gap: 8px; font-size: calc(12px * var(--font-scale)); line-height: 1.45; color: var(--muted-text); }
+.thread-account.failed { color: var(--del); }
+.thread-account span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.thread-account button { flex: none; height: 24px; padding: 0 10px; border: none; border-radius: var(--radius-pill); background: var(--fill-tertiary); color: var(--text); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.thread-account button:hover { background: var(--fill-hover); }
+.threads-row-wrap .thread-account { padding: 0 10px 6px 26px; }
 .tp-confirm { display: flex; flex-direction: column; gap: 6px; }
 .tp-resolved { display: flex; flex-direction: column; gap: 4px; }
 .tp-resolved-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 14px; border: none; border-radius: var(--radius-card); background: var(--fill-tertiary); color: var(--muted-text); font-size: calc(13px * var(--font-scale)); text-align: left; cursor: pointer; }
@@ -3987,9 +3994,10 @@ button.permission-quiet { color: var(--text-2); }
 .tp-fold { transition: transform 0.15s; }
 .tp-fold.open { transform: rotate(90deg); }
 .tp-resolved-list { margin: 0; padding: 0 4px; list-style: none; display: flex; flex-direction: column; }
-.tp-resolved-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.tp-resolved-list li { flex-wrap: wrap; display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .tp-resolved-name { flex: 1; min-width: 0; border: none; background: none; padding: 4px 10px; border-radius: var(--radius); color: var(--text); font-size: calc(13px * var(--font-scale)); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .tp-resolved-name:hover { background: var(--bg-hover); }
+.tp-resolved-list .thread-account { flex: 1 0 100%; padding: 0 10px 4px; }
 .tp-resolved-list .tp-quiet { height: 26px; padding: 0 10px; font-size: calc(12px * var(--font-scale)); }
 .tp-note, .tp-lede { margin: 0; padding: 0 4px; font-size: calc(12px * var(--font-scale)); line-height: 1.45; color: var(--faint); }
 .tp-lede { color: var(--muted-text); }

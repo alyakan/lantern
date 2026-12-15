@@ -571,8 +571,13 @@ impl Checkpoints {
         self.running.store(false, Ordering::SeqCst);
     }
 
+    /// Whether a message's turn is going: from the moment it is sent until the turn ends.
+    pub fn in_turn(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
     fn check_idle(&self) -> Result<(), String> {
-        if self.running.load(Ordering::SeqCst) {
+        if self.in_turn() {
             return Err("Claude is still working in this chat. Wait for it to finish, then try again.".into());
         }
         Ok(())

@@ -702,7 +702,8 @@ async function playOrchestraTurn(slot: string) {
       mode: slotMode[slot] === "auto" ? "auto" : "ask",
     });
     await send({ kind: "tool_finished", parent: null, tool_use_id: id, is_error: false, output: w.branch ? `Started thread ${w.id} ("${w.name}") on branch ${w.branch} in its own worktree. It runs on its own; you'll get a note when it finishes a turn.` : `Started thread ${w.id} ("${w.name}"). It runs on its own; you'll get a note when it finishes a turn.` });
-    void playWorker(slot, w);
+    mockBusy.add(w.id);
+    void playWorker(slot, w).finally(() => mockBusy.delete(w.id));
   }
   await streamText(send, "o:1", "All three are running. I'll check each one as it reports back.");
   if (mockCoordinators.has(slot)) {
@@ -726,6 +727,10 @@ async function playOrchestraTurn(slot: string) {
 const QUIET = typeof location !== "undefined" && new URLSearchParams(location.search).has("quiet");
 const THREAD_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("threadask");
 const pendingInterrupt: Record<string, () => void> = {};
+/** The threads in the middle of a turn, which don't follow their coordinator to another account until it ends. */
+const mockBusy = new Set<string>();
+/** ?movefails=w1: that thread's claude doesn't start on the other account the first time (its name or id, or part of one). */
+const mockMoveFails = new Set(typeof location === "undefined" ? [] : new URLSearchParams(location.search).getAll("movefails"));
 
 async function playWorker(main: string, w: (typeof MOCK_WORKERS)[number]) {
   const send = sendTo(w.id);
@@ -1933,9 +1938,16 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return null;
         }
         case "apply_preset":
-        case "set_account":
         case "continue_fresh":
           return null;
+        case "set_account":
+          return sleep(300).then(() => null);
+        // ?mock&accounts=1 with a coordinator: its threads follow it one by one, a busy one once it is done.
+        case "orchestra_follow_account": {
+          const slot = String(a.slot);
+          if (mockBusy.has(slot)) return "busy";
+          return sleep(500).then(() => (mockMoveFails.delete(slot) ? Promise.reject("Claude Code isn't signed in to that account. Sign in under Settings → Accounts.") : "moved"));
+        }
         case "close_session":
           delete slotMode[String(a.slot)];
           delete slotProvider[String(a.slot)];
@@ -2143,7 +2155,8 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
             return turnCount[slot];
           }
           if (MOCK_WORKERS.some((w) => w.id === slot)) {
-            void playWorkerReply(slot);
+            mockBusy.add(slot);
+            void playWorkerReply(slot).finally(() => mockBusy.delete(slot));
             turnCount[slot] = (turnCount[slot] ?? -1) + 1;
             return turnCount[slot];
           }
