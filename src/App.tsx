@@ -3554,7 +3554,7 @@ export default function App() {
                         <StepsView key={`steps-${active}`} state={state} {...streamHandlers} onNext={(message) => sendIn(active, message ?? "Next")} onSend={(text, switchTo) => sendIn(active, text, undefined, false, switchTo ? { flavour: switchTo, explain: false } : undefined)} flavour={flavour} explain={explain} onPickFlavour={pickFlavourNow} onPage={setPageRange} onShown={(page) => setShownPage({ slot: active, page })} onReviewFile={(paths) => setReviewFiles((now) => (now.join("\n") === paths.join("\n") ? now : paths))} jump={pageJump?.slot === active ? pageJump : null} handoff={handoff} onFindings={(findings) => setPageFindings({ slot: active, findings })} reviewNotes={{ items: diffComments[active] ?? [], remove: (ids) => updateComments((all) => all.filter((c) => !ids.includes(c.id))) }} />
                         </ReviewDiffsProvider>
                       ) : (
-                        <ChatView key={`chat-${active}`} front state={state} {...streamHandlers} resend={resendHandlers} restore={restoreEvents} loadEarlier={() => loadEarlier(active)} />
+                        <ChatView key={`chat-${active}`} front state={state} {...streamHandlers} resend={resendHandlers} restore={restoreEvents} loadEarlier={() => loadEarlier(active)} onSendDeck={(text) => sendIn(active, text)} />
                       )}
                     </FileLinksProvider>
                     </ArchitecturePane.Provider>

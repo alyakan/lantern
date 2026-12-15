@@ -13,6 +13,8 @@ import { ActivityGroup } from "./ActivityGroup";
 import { PermissionCard } from "./PermissionCard";
 import { ShellBlock } from "./ShellBlock";
 import { TurnNote } from "./TurnNote";
+import { ChatDeck, isDeckMessage, type ChatDecks } from "./ChatDeck";
+import { isDeckAnswers } from "../lib/deck";
 
 type UserRow = Extract<ChatItem, { type: "user" }>;
 
@@ -152,13 +154,15 @@ interface Props extends StreamHandlers {
   /** Edit, Retry and Regenerate, where the chat can send again (not while a turn runs, not in Step by step). */
   resend?: ResendHandlers;
   restore?: RestoreHandlers;
+  /** The chat's own stream (not a page's or a step's): a deck Claude writes in it is drawn as a deck and answered here. */
+  decks?: ChatDecks;
 }
 
 // Resending runs the work again, so the tooltip says so.
 const RESTORE_TITLE = "Put the project's files back to how they were just before this message";
 const REGENERATE_TITLE = "Sends the last prompt again. Files it changes and commands it runs happen again.";
 
-export function ChatStream({ items, folder, sections, live = false, resend, restore, ...handlers }: Props) {
+export function ChatStream({ items, folder, sections, live = false, resend, restore, decks, ...handlers }: Props) {
   const turns = useRef<TurnCache>(new WeakMap());
   const rows = groupTurns(items, live, turns.current);
   // Each turn's word ("Pondering…") comes from its prompt, so the live line and the thinking line agree.
@@ -181,9 +185,26 @@ export function ChatStream({ items, folder, sections, live = false, resend, rest
   // The reply still coming in: the last row, while the chat runs. It has nothing to copy or regenerate yet.
   const last = rows[rows.length - 1];
   const streaming = live && last?.type === "assistant" ? last.id : null;
+  // Decks: each one's answers (the first "Deck answers" you sent after it, before another deck), and the newest, which is the
+  // one that can be marked while it is unsent and Claude isn't working.
+  const deckSent = new Map<string, string | null>();
+  let newestDeck: string | null = null;
+  if (decks) {
+    let open: string | null = null;
+    for (const row of rows) {
+      if (row.type === "assistant" && isDeckMessage(row.text)) {
+        deckSent.set(row.id, null);
+        open = newestDeck = row.id;
+      } else if (open && row.type === "user" && !row.auto && isDeckAnswers(row.text)) {
+        deckSent.set(open, row.text);
+        open = null;
+      }
+    }
+  }
+  const deckOpen = (id: string) => !!decks?.idle && id === newestDeck && deckSent.get(id) === null && id !== streaming;
   // Each row gets what it shows, not closures made here, so one that hasn't changed isn't drawn again while another streams.
   const render = (row: Row): ReactNode => (
-    <RowView key={row.id} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} {...handlers} />
+    <RowView key={row.id} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} {...(decks && deckSent.has(row.id) ? { deckSent: deckSent.get(row.id) ?? null, deckOpen: deckOpen(row.id), onSendDeck: decks.onSend } : {})} {...handlers} />
   );
 
   if (!sections) return <>{rows.map(render)}</>;
@@ -220,6 +241,10 @@ interface RowProps extends StreamHandlers {
   answers?: UserRow | null;
   resend?: ResendHandlers;
   restore?: RestoreHandlers;
+  /** A deck in the chat's own stream: the answers that sent it (null: not sent), whether it can be marked, how it is sent. */
+  deckSent?: string | null;
+  deckOpen?: boolean;
+  onSendDeck?: (text: string) => void;
 }
 
 /** The same row as before, with the same everything else: nothing to draw again. */
@@ -239,7 +264,7 @@ function CompactLine({ state }: { state: "running" | "done" | "ended" }) {
 }
 
 /** One row of the stream. A message streaming in redraws its own row; the hundreds before it stay as they are. */
-const RowView = memo(function RowView({ row, folder, verb, latest, streaming = false, answers, resend, restore, ...handlers }: RowProps) {
+const RowView = memo(function RowView({ row, folder, verb, latest, streaming = false, answers, resend, restore, deckSent, deckOpen = false, onSendDeck, ...handlers }: RowProps) {
   const resendOf = (p: UserRow | null | undefined) => (resend && p ? () => resend.onResend({ text: p.text, draft: p.draft }) : undefined);
   switch (row.type) {
     case "user": {
@@ -280,6 +305,8 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
       );
     }
     case "assistant": {
+      if (onSendDeck && deckSent !== undefined)
+        return <ChatDeck id={row.id} text={row.text} prompt={answers?.text ?? null} sent={deckSent} canMark={deckOpen} live={streaming} onSend={onSendDeck} folder={folder} {...handlers} />;
       const regen = latest ? resendOf(answers) : undefined;
       const actions: MessageAction[] = regen ? [{ label: "Regenerate", title: REGENERATE_TITLE, onClick: regen }] : [];
       return (

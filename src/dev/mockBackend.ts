@@ -1059,7 +1059,9 @@ async function playTurn(slot: string) {
     });
   }
   const markup = new URLSearchParams(location.search).has("markup");
-  await streamText(send, "m2:0", markup ? MARKUP_REPLY : new URLSearchParams(location.search).has("rich") ? RICH_REPLY : allowed ? "Done. `fetchJson` now retries 429 and 5xx gateway errors up to 3 times with backoff, and the retry tests pass." : "Done. I didn't run the tests since you denied it.");
+  // ?chatdeck: a Chat chat's reply is a deck (a coordinator or a thread asked for flash cards), drawn as a deck in the chat.
+  const chatDeck = new URLSearchParams(location.search).has("chatdeck");
+  await streamText(send, "m2:0", chatDeck ? MOCK_PLAN(false) : markup ? MARKUP_REPLY : new URLSearchParams(location.search).has("rich") ? RICH_REPLY : allowed ? "Done. `fetchJson` now retries 429 and 5xx gateway errors up to 3 times with backoff, and the retry tests pass." : "Done. I didn't run the tests since you denied it.");
   await send({ kind: "context_used", tokens: 61_480 });
   // The dev server and a watcher keep running after the turn, like run_in_background commands.
   const dev = { id: "bdev1", task_type: "local_bash", description: "npm run dev -- --port 5173" };

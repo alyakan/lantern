@@ -24,8 +24,8 @@ import { ReviewFileHeader, ReviewFileView, ReviewGroupHeader, ReviewSummaryTable
 import { ArchitecturePartView } from "./ArchitecturePages";
 import { parseArchitecturePart, type ArchitecturePart } from "../lib/architecture";
 import { phasesFor, phasesOf } from "../lib/phases";
-import { DeckView, type CardAsk } from "./DeckView";
-import { allMarked, askedAbout, askText, changesOf, deckAnswers, isDeckAnswers, isFinding, marksFromAnswers, parseDeck, recallMarks, rememberMarks, type BuildPace, type Deck, type DeckCard, type Mark, type Marks } from "../lib/deck";
+import { DeckButtons, DeckView, deckSendLabel, type CardAsk } from "./DeckView";
+import { askedAbout, askText, deckAnswers, isDeckAnswers, isFinding, marksFromAnswers, parseDeck, recallMarks, rememberMarks, type BuildPace, type Deck, type DeckCard, type Mark, type Marks } from "../lib/deck";
 import { DoneHandoff, type Handoff } from "./DoneHandoff";
 
 /** What "Update the step with this" sends. */
@@ -433,9 +433,8 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
     const anywhere = deck.cards.findIndex((x) => !after[x.key]);
     setUi(at, { at: ahead >= 0 ? ahead : anywhere >= 0 ? anywhere : deck.cards.length, flipped: null, editing: null });
   };
-  const changeCount = deck ? changesOf(deck, marks).length : 0;
   const sendDeck = () => deck && ui && onNext(deckAnswers(deck, marks, { pace: ui.pace, note: ui.note }));
-  const sendLabel = !deck ? "" : changeCount ? `Send ${changeCount} change${changeCount === 1 ? "" : "s"} →` : deck.name.toLowerCase() === "plan" ? "Lock plan & build →" : "Send the deck →";
+  const sendLabel = deck ? deckSendLabel(deck, marks) : "";
   keys.current = (e) => {
     if (e.key === "ArrowLeft") return deck ? goCard(-1) : go(at - 1);
     if (e.key === "ArrowRight") return deck ? goCard(1) : go(at + 1);
@@ -715,56 +714,6 @@ function DeckPage({ page, deck, first, live, ui, onUi, marks, sent, canMark, onM
         </div>
       )}
     </div>
-  );
-}
-
-/** The steps bar's buttons on a deck you can mark: the card's marks, or at the end of the deck, sending it. */
-function DeckButtons({ deck, card, marks, onMark, onChange, onNextCard, onSend, sendLabel }: { deck: Deck; card: DeckCard | null; marks: Marks; onMark: (card: DeckCard, mark: Mark) => void; onChange: (card: DeckCard) => void; onNextCard: () => void; onSend: () => void; sendLabel: string }) {
-  if (!card) {
-    const left = deck.cards.filter((c) => !marks[c.key]).length;
-    return (
-      <>
-        {left > 0 && (
-          <span className="steps-answered" aria-live="polite">
-            {left} card{left === 1 ? "" : "s"} still to mark
-          </span>
-        )}
-        <button className="primary" disabled={!allMarked(deck, marks) || deck.cards.length === 0} title="Send your marks back to Claude in one message" onClick={onSend}>
-          {sendLabel}
-        </button>
-      </>
-    );
-  }
-  const m = marks[card.key];
-  if (card.kind === "check")
-    return (
-      <>
-        {!m && <span className="steps-hint">Pick an answer</span>}
-        <button className={m ? "primary" : "ghost"} onClick={onNextCard}>
-          Next card →
-        </button>
-      </>
-    );
-  if (isFinding(card))
-    return (
-      <>
-        <button className={`ghost${m?.kind === "reject" ? " chosen" : ""}`} title="Drop this finding (R)" onClick={() => onMark(card, { kind: "reject" })}>
-          Reject
-        </button>
-        <button className="primary" title="Agree: Claude fixes it (A)" onClick={() => onMark(card, { kind: "agree" })}>
-          Agree →
-        </button>
-      </>
-    );
-  return (
-    <>
-      <button className={`ghost${m?.kind === "change" ? " chosen" : ""}`} title="Say what should change (C)" onClick={() => onChange(card)}>
-        Change…
-      </button>
-      <button className="primary" title="This card is right (Y)" onClick={() => onMark(card, { kind: "got" })}>
-        Got it →
-      </button>
-    </>
   );
 }
 

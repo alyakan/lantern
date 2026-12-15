@@ -7,6 +7,7 @@ import { hasPendingPrompt, type State } from "../store";
 import { workingVerb } from "../lib/verbs";
 import { agentName } from "../lib/provider";
 import { ChatStream, type ResendHandlers, type StreamHandlers } from "./ChatStream";
+import type { ChatDecks } from "./ChatDeck";
 import { RestoreDialog } from "./RestoreDialog";
 import { api, type RestoreResult } from "../api";
 import { restoredFiles, restoreSummary, undoRestoreSummary, useRestorePoints } from "../lib/restorePoint";
@@ -35,8 +36,11 @@ function lastOf(items: State["items"], wanted: (it: State["items"][number]) => b
 /** Loads the turns before the first one shown ("Show earlier messages"); resolves when they are in the chat. */
 export type LoadEarlier = () => Promise<void>;
 
-/** `front`: the chat in front of the window (not a card on the canvas): Escape answers its waiting card. */
-export function ChatView({ state, resend, restore, loadEarlier, front = false, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; loadEarlier?: LoadEarlier; front?: boolean } & StreamHandlers) {
+/**
+ * `front`: the chat in front of the window (not a card on the canvas): Escape answers its waiting card. `onSendDeck`: how a
+ * deck Claude wrote in this chat is answered (its marks, a question about a card); without it a deck stays markdown.
+ */
+export function ChatView({ state, resend, restore, loadEarlier, front = false, onSendDeck, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; loadEarlier?: LoadEarlier; front?: boolean; onSendDeck?: (text: string) => void } & StreamHandlers) {
   const scroller = useRef<HTMLDivElement>(null);
   // Back in this chat: where you left it; at the end if you were there (or it's new). Kept as a place in the chat, not
   // pixels, since the same chat shows at other widths (its card on the canvas, the chat itself, a resized pane).
@@ -48,6 +52,13 @@ export function ChatView({ state, resend, restore, loadEarlier, front = false, .
   const blocked = state.status === "running" ? "Wait for Claude to finish before restoring files." : state.status === "starting" ? "Claude isn't ready yet." : null;
   // The same object while nothing in it changes, so the messages that offer it aren't drawn again for every word streamed.
   const canRestore = !!restore;
+  // Decks are answered while Claude isn't working and nothing waits for an answer. The same object while that holds, so a
+  // deck isn't drawn again for every word streamed; the latest send function is called through a ref.
+  const sendDeck = useRef(onSendDeck);
+  sendDeck.current = onSendDeck;
+  const deckIdle = state.status === "idle" && !hasPendingPrompt(state.items);
+  const canSendDecks = !!onSendDeck;
+  const decks = useMemo<ChatDecks | undefined>(() => (canSendDecks ? { idle: deckIdle, onSend: (text) => sendDeck.current?.(text) } : undefined), [canSendDecks, deckIdle]);
   const restoreRows = useMemo(() => (canRestore ? { points, blocked, onRestore: setConfirming } : undefined), [canRestore, points, blocked]);
   const undoRestore = () => {
     const undo = state.restoreUndo;
@@ -281,7 +292,7 @@ export function ChatView({ state, resend, restore, loadEarlier, front = false, .
           </button>
         )}
         {state.items.length === 0 && !state.thinking && <div className="empty">{`What should ${agentName(state.provider)} work on?`}</div>}
-        <ChatStream items={state.items} folder={state.folder} sections live={state.status === "running"} resend={resend} restore={restoreRows} {...handlers} />
+        <ChatStream items={state.items} folder={state.folder} sections live={state.status === "running"} resend={resend} restore={restoreRows} decks={decks} {...handlers} />
         {waiting ? (
           <div className="activity waiting-line" role="status">
             <span className="activity-line">

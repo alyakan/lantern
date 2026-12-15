@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Md } from "./Md";
 import { ChatStream, type StreamHandlers } from "./ChatStream";
 import type { ChatItem } from "../store";
-import { changesOf, isFinding, tally, type BuildPace, type Deck, type DeckCard, type Mark, type Marks } from "../lib/deck";
+import { allMarked, changesOf, isFinding, tally, type BuildPace, type Deck, type DeckCard, type Mark, type Marks } from "../lib/deck";
 
 /** A question asked about one card and Claude's answer, shown on that card's back. */
 export interface CardAsk {
@@ -463,5 +463,61 @@ function Recap({ deck, marks, sent, canMark, pace, onPace, note, onNote, onAt }:
         <textarea className="deck-recap-note" rows={2} value={note} placeholder="Anything else for Claude with this deck? (optional)" aria-label="A note with the deck" onChange={(e) => onNote(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
       )}
     </article>
+  );
+}
+
+/** What the button that sends a deck says: the changes asked for, a plan to lock, or the deck. */
+export const deckSendLabel = (deck: Deck, marks: Marks) => {
+  const n = changesOf(deck, marks).length;
+  return n ? `Send ${n} change${n === 1 ? "" : "s"} →` : deck.name.toLowerCase() === "plan" ? "Lock plan & build →" : "Send the deck →";
+};
+
+/** The steps bar's buttons on a deck you can mark: the card's marks, or at the end of the deck, sending it. */
+export function DeckButtons({ deck, card, marks, onMark, onChange, onNextCard, onSend, sendLabel }: { deck: Deck; card: DeckCard | null; marks: Marks; onMark: (card: DeckCard, mark: Mark) => void; onChange: (card: DeckCard) => void; onNextCard: () => void; onSend: () => void; sendLabel: string }) {
+  if (!card) {
+    const left = deck.cards.filter((c) => !marks[c.key]).length;
+    return (
+      <>
+        {left > 0 && (
+          <span className="steps-answered" aria-live="polite">
+            {left} card{left === 1 ? "" : "s"} still to mark
+          </span>
+        )}
+        <button className="primary" disabled={!allMarked(deck, marks) || deck.cards.length === 0} title="Send your marks back to Claude in one message" onClick={onSend}>
+          {sendLabel}
+        </button>
+      </>
+    );
+  }
+  const m = marks[card.key];
+  if (card.kind === "check")
+    return (
+      <>
+        {!m && <span className="steps-hint">Pick an answer</span>}
+        <button className={m ? "primary" : "ghost"} onClick={onNextCard}>
+          Next card →
+        </button>
+      </>
+    );
+  if (isFinding(card))
+    return (
+      <>
+        <button className={`ghost${m?.kind === "reject" ? " chosen" : ""}`} title="Drop this finding (R)" onClick={() => onMark(card, { kind: "reject" })}>
+          Reject
+        </button>
+        <button className="primary" title="Agree: Claude fixes it (A)" onClick={() => onMark(card, { kind: "agree" })}>
+          Agree →
+        </button>
+      </>
+    );
+  return (
+    <>
+      <button className={`ghost${m?.kind === "change" ? " chosen" : ""}`} title="Say what should change (C)" onClick={() => onChange(card)}>
+        Change…
+      </button>
+      <button className="primary" title="This card is right (Y)" onClick={() => onMark(card, { kind: "got" })}>
+        Got it →
+      </button>
+    </>
   );
 }
