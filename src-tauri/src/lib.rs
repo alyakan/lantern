@@ -499,7 +499,7 @@ fn told_ask(app: &AppHandle, slot: &str) {
 /// How the worker `worker` runs once its main agent's mode allows no more than `ceiling`: lowered (its claude restarted on
 /// the same conversation, since the mode is a launch flag) when it was running with more freedom than that.
 async fn lower_worker(app: &AppHandle, state: &AppState, worker: &str, ceiling: Mode) {
-    let _ = lower_worker_checked(app, state, worker, ceiling).await;
+    let _ = lower_worker_checked(app, state, worker, ceiling, false).await;
 }
 
 /// Whether the worker `worker` runs with more freedom than `ceiling` allows.
@@ -528,31 +528,82 @@ fn threads_moving(provider: ProviderId, account: Option<&std::path::Path>, threa
     provider == ProviderId::Claude && threads.iter().any(|(p, dir)| *p == ProviderId::Claude && dir.as_deref() != account)
 }
 
-/// `lower_worker`, saying why when the worker couldn't be restarted on its lower mode.
-async fn lower_worker_checked(app: &AppHandle, state: &AppState, worker: &str, ceiling: Mode) -> Result<(), String> {
+/// Why a thread wasn't lowered.
+#[derive(Debug, PartialEq)]
+enum NotLowered {
+    /// A turn of it started before its restart could: restarting would have cut it off.
+    Busy,
+    /// Its agent couldn't be restarted on the lower mode: why.
+    Failed(String),
+}
+
+/// Runs `relaunch` holding `lock` (a chat's session), if `at_rest` is still true once it is held. A message to that chat waits for
+/// the same lock, so from the check until its new agent is up no turn can start: a turn either started before (Busy, and
+/// nothing is stopped) or starts on the new agent.
+async fn lower_held<'a, T, Fut>(lock: &'a tokio::sync::Mutex<T>, at_rest: impl FnOnce() -> bool, relaunch: impl FnOnce(tokio::sync::MutexGuard<'a, T>) -> Fut) -> Result<(), NotLowered>
+where
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let held = lock.lock().await;
+    if !at_rest() {
+        return Err(NotLowered::Busy);
+    }
+    relaunch(held).await.map_err(NotLowered::Failed)
+}
+
+/// `lower_worker`, saying why when the worker wasn't restarted on its lower mode. `wait_for_rest`: a turn it is in isn't cut off,
+/// and it isn't lowered (Busy); checked under its own session, right before its agent would be stopped, and held through its
+/// restart. A thread with no agent running (asleep, stopped) is only given the lower mode, and starts on it.
+async fn lower_worker_checked(app: &AppHandle, state: &AppState, worker: &str, ceiling: Mode, wait_for_rest: bool) -> Result<(), NotLowered> {
     let Ok(s) = state.slots.get(worker) else { return Ok(()) };
-    let Some(mut cfg) = s.config.lock().unwrap().clone() else { return Ok(()) };
-    let (mode, auto) = args::capped_mode(cfg.mode, cfg.auto_approve, ceiling, &capabilities_of(cfg.provider));
-    if (mode, auto) == (cfg.mode, cfg.auto_approve) {
-        return Ok(());
+    let s: &Slot = &s;
+    let path_env = login_path(state).await;
+    let hub = &state.remote.hub;
+    lower_held(&s.session, || !wait_for_rest || resting(hub, worker, s), |session| async move {
+        // Read under its session: a restart of it by anything else has written its config before letting the session go.
+        let Some(mut cfg) = s.config.lock().unwrap().clone() else { return Ok(()) };
+        let (mode, auto) = args::capped_mode(cfg.mode, cfg.auto_approve, ceiling, &capabilities_of(cfg.provider));
+        if (mode, auto) == (cfg.mode, cfg.auto_approve) {
+            return Ok(());
+        }
+        cfg.mode = mode;
+        cfg.auto_approve = auto;
+        if session.is_none() {
+            // Nothing running to restart: it starts on this (and its wake caps it to its coordinator's ceiling again).
+            *s.config.lock().unwrap() = Some(cfg);
+            return Ok(());
+        }
+        cfg.resume = session.as_ref().and_then(|x| x.session_id()).or(cfg.resume);
+        cfg.path_env = path_env;
+        if let Ok(helper) = helper_again(s, &cfg, cfg.helper.role.clone()) {
+            cfg.helper = helper;
+        }
+        // Its claude restarts on Ask: it hears so with its next message, as a chat whose user switched does.
+        let note = args::settings_note(cfg.mode, cfg.auto_approve, &cfg.helper);
+        let claude = cfg.provider == ProviderId::Claude;
+        launch_held(app, worker, s, session, cfg, false).await?;
+        if claude {
+            *s.settings_note.lock().unwrap() = Some(note);
+        }
+        told_ask(app, worker);
+        Ok(())
+    })
+    .await
+}
+
+/// Why a coordinator's provider wasn't changed when thread `name` wasn't lowered (`why`), saying which threads were lowered
+/// before it (`lowered`): they stay so, which is safe, since it is never more than their coordinator allows.
+fn switch_refused(name: &str, why: NotLowered, lowered: &[String]) -> String {
+    let mut text = match why {
+        NotLowered::Busy => format!("The provider wasn't changed: thread \"{name}\" started working with more freedom than the coordinator would have on it, and changing now would cut it off. Try again once it finishes."),
+        NotLowered::Failed(e) => format!("The provider wasn't changed: thread \"{name}\" couldn't be restarted with less freedom ({e}), and it can't have more than its coordinator."),
+    };
+    if !lowered.is_empty() {
+        let names = lowered.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
+        let (thread, was) = if lowered.len() == 1 { ("Thread", "was") } else { ("Threads", "were") };
+        text.push_str(&format!(" {thread} {names} {was} already restarted with less freedom, and stay{} that way.", if lowered.len() == 1 { "s" } else { "" }));
     }
-    let running = s.session.lock().await.as_ref().and_then(|x| x.session_id());
-    cfg.mode = mode;
-    cfg.auto_approve = auto;
-    cfg.resume = running.or(cfg.resume);
-    cfg.path_env = login_path(state).await;
-    if let Ok(helper) = helper_again(&s, &cfg, cfg.helper.role.clone()) {
-        cfg.helper = helper;
-    }
-    // Its claude restarts on Ask: it hears so with its next message, as a chat whose user switched does.
-    let note = args::settings_note(cfg.mode, cfg.auto_approve, &cfg.helper);
-    let claude = cfg.provider == ProviderId::Claude;
-    launch(app, worker, &s, cfg, false).await?;
-    if claude {
-        *s.settings_note.lock().unwrap() = Some(note);
-    }
-    told_ask(app, worker);
-    Ok(())
+    text
 }
 
 /// What the web Claude connector reads of the Mac (see webclaude/mcp.rs): the projects a phone may start a chat in, and the
@@ -2982,11 +3033,15 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
                     let above = above_ceiling(&state, &t, ceiling);
                     (t, name, above, rest)
                 }).collect();
+                // Each one is checked again under its own session, right before it is restarted (a message may have reached it
+                // since, or while the ones before it restarted), and held through its restart.
+                let name_of = |thread: &str| threads.iter().find(|(t, ..)| t == thread).map_or_else(|| thread.to_string(), |(_, n, ..)| n.clone());
+                let mut lowered = Vec::new();
                 for thread in threads_to_lower(&threads)? {
-                    if let Err(e) = lower_worker_checked(app, &state, &thread, ceiling).await {
-                        let name = threads.iter().find(|(t, ..)| *t == thread).map(|(_, n, ..)| n.clone()).unwrap_or(thread);
-                        return Err(format!("The provider wasn't changed: thread \"{name}\" couldn't be restarted with less freedom ({e}), and it can't have more than its coordinator."));
+                    if let Err(why) = lower_worker_checked(app, &state, &thread, ceiling, true).await {
+                        return Err(switch_refused(&name_of(&thread), why, &lowered));
                     }
+                    lowered.push(name_of(&thread));
                 }
             }
             state.conversations.attach(slot, chat);
@@ -5999,6 +6054,92 @@ mod tests {
         assert!(why.contains("\"Login\", \"Docs\" are working"), "{why}");
         // Mid-turn but no freer than it will be: nothing to lower, so nothing waits on it.
         assert!(threads_to_lower(&[t("w1", "Login", false, false)]).unwrap().is_empty());
+    }
+
+    /// A thread lowered for its coordinator's switch is checked under its own session, and held through its restart: a message
+    /// that reaches it meanwhile waits for the new agent, and a turn that started first stops the switch, never cut off.
+    #[tokio::test]
+    async fn a_thread_is_lowered_only_at_rest_and_a_message_meanwhile_waits_for_its_new_agent() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let session = Arc::new(tokio::sync::Mutex::new("old agent"));
+        let in_turn = Arc::new(AtomicBool::new(false));
+        // A message to the thread, sent while it restarts: as send_text does, it takes the thread's session, then starts a turn.
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let message = {
+            let (session, in_turn, gate) = (session.clone(), in_turn.clone(), gate.clone());
+            tokio::spawn(async move {
+                gate.notified().await;
+                let agent = session.lock().await;
+                in_turn.store(true, Ordering::SeqCst);
+                agent.to_string()
+            })
+        };
+        let lowered = lower_held(&session, || !in_turn.load(Ordering::SeqCst), |mut agent| {
+            let gate = gate.clone();
+            async move {
+                // The message is sent while the new agent starts (spawn and ready take seconds).
+                gate.notify_one();
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                *agent = "new agent";
+                Ok(())
+            }
+        })
+        .await;
+        assert_eq!(lowered, Ok(()));
+        assert_eq!(message.await.unwrap(), "new agent", "the message went to the agent it started");
+
+        // A message holding the thread's session as the switch comes to it (its turn not marked yet): the check waits for it,
+        // and sees its turn, instead of passing before it and stopping the agent under it.
+        in_turn.store(false, Ordering::SeqCst);
+        let holding = Arc::new(tokio::sync::Notify::new());
+        let sending = {
+            let (session, in_turn, holding) = (session.clone(), in_turn.clone(), holding.clone());
+            tokio::spawn(async move {
+                let _agent = session.lock().await;
+                holding.notify_one();
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                in_turn.store(true, Ordering::SeqCst);
+            })
+        };
+        holding.notified().await;
+        let cut = AtomicBool::new(false);
+        let mid_turn = lower_held(&session, || !in_turn.load(Ordering::SeqCst), |_| async { cut.store(true, Ordering::SeqCst); Ok(()) }).await;
+        sending.await.unwrap();
+        assert_eq!(mid_turn, Err(NotLowered::Busy));
+        assert!(!cut.load(Ordering::SeqCst), "its turn was cut off");
+
+        // A turn already going when the thread's session is taken: nothing is restarted, and the switch is told why.
+        let restarted = AtomicBool::new(false);
+        let busy = lower_held(&session, || !in_turn.load(Ordering::SeqCst), |_| async { restarted.store(true, Ordering::SeqCst); Ok(()) }).await;
+        assert_eq!(busy, Err(NotLowered::Busy));
+        assert!(!restarted.load(Ordering::SeqCst));
+        in_turn.store(false, Ordering::SeqCst);
+        let failed = lower_held(&session, || true, |_| async { Err("it didn't start".to_string()) }).await;
+        assert_eq!(failed, Err(NotLowered::Failed("it didn't start".into())));
+    }
+
+    #[test]
+    fn a_switch_refused_after_some_threads_were_lowered_says_they_stay_lowered() {
+        let why = switch_refused("Docs", NotLowered::Busy, &[]);
+        assert!(why.contains("wasn't changed") && why.contains("\"Docs\" started working") && !why.contains("already"), "{why}");
+        let why = switch_refused("Docs", NotLowered::Failed("no binary".into()), &["Login".into()]);
+        assert!(why.contains("(no binary)") && why.ends_with("Thread \"Login\" was already restarted with less freedom, and stays that way."), "{why}");
+        let why = switch_refused("Docs", NotLowered::Busy, &["Login".into(), "API".into()]);
+        assert!(why.ends_with("Threads \"Login\", \"API\" were already restarted with less freedom, and stay that way."), "{why}");
+    }
+
+    /// A thread asleep while its coordinator moves to a provider with no Auto isn't restarted by the switch: it wakes (the
+    /// orchestra's restart, or the window opening it) capped to its coordinator's ceiling as it is then, on the new provider.
+    #[test]
+    fn a_thread_asleep_through_its_coordinators_switch_wakes_no_freer_than_the_new_provider_allows() {
+        let before = ceiling_of(Some((Mode::Auto, false, ProviderId::Claude)));
+        assert_eq!(before, Mode::Auto);
+        let mut asleep = config(Mode::Auto, false);
+        assert!(!cap_mode(&mut asleep, Some(before)), "free under its coordinator on Claude");
+        let after = ceiling_of(Some((Mode::Auto, false, ProviderId::Gateway)));
+        assert_eq!(after, Mode::Ask);
+        assert!(cap_mode(&mut asleep, Some(after)));
+        assert_eq!((asleep.mode, asleep.auto_approve), (Mode::Ask, false));
     }
 
     #[test]
