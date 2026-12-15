@@ -146,7 +146,7 @@ struct ChatScreen: View {
                         } else {
                             VStack(spacing: 0) {
                                 // Paused after its cap of automatic turns: Continue sends its threads' notes (writing to it does too).
-                                if let line = autoPausedLine(chat, features: Set(model.sync.features)) {
+                                if let line = autoPausedLine(chat, features: pausable) {
                                     AutoPausedBar(slot: slot, text: line)
                                         .transition(.opacity)
                                 }
@@ -252,6 +252,14 @@ struct ChatScreen: View {
             if Fixture.requested != nil { return true }
         #endif
         return model.sync.has("artifacts")
+    }
+
+    /// What the paused bar asks of the Mac: a fixture has no Mac, so it names the feature itself.
+    private var pausable: Set<String> {
+        #if DEBUG
+            if Fixture.requested != nil { return ["autoturns"] }
+        #endif
+        return Set(model.sync.features)
     }
 
     private var canFiles: Bool {

@@ -12,7 +12,7 @@ struct InboxButton: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     #if DEBUG
-        @State private var open = Fixture.at == "inbox"
+        @State private var open = Fixture.at == "inbox" || Fixture.at == "paused-inbox"
     #else
         @State private var open = false
     #endif

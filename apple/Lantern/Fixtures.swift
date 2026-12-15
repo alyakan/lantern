@@ -311,7 +311,7 @@
         @MainActor
         func model(appVersion: String) -> AppModel {
             let m = AppModel(transport: Nowhere(), store: Kept(), secrets: Memory(), deviceName: "Preview", appVersion: appVersion)
-            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "newchatmodel", "conversation", "close", "workflow", "switchbusy", "accounts", "work", "coordinator"], macName: "Aly's MacBook Pro", protocol: 1)
+            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "newchatmodel", "conversation", "close", "workflow", "switchbusy", "accounts", "work", "coordinator", "autoturns"], macName: "Aly's MacBook Pro", protocol: 1)
             switch self {
             case .pair:
                 m.pretend(.unpaired)
@@ -424,11 +424,19 @@
                     RemoteThreadSuggestion(id: "s2", name: "Fixture for offline drafts", why: "Once Drafts offline lands"),
                 ]
             }
+            // `-fixture chat -at paused`: coordinator "b" paused after its 30 automatic turns, with its bar over the box.
+            // `-fixture chat -at paused-inbox`: chat "d" paused, Continue on its row in the inbox sheet that opens.
+            if Fixture.at == "paused" {
+                coordinator.status = .idle
+                coordinator.autoPaused = true
+            }
+            var release = chat("d", "Release 0.1.170", "lantern", .idle, ago: 35 * min, color: "#e0a100", preview: "Published the draft. Ready to install.")
+            if Fixture.at == "paused-inbox" { release.autoPaused = true }
             let chats = threads + [
                 chat("a", "Phone reconnect after sleep", "lantern", calm ? .idle : .needsYou, ago: 2 * min, color: "#e0a100", preview: "Run npm test in mobile/?"),
                 coordinator,
                 chat("c", "Meal plan sync", "fuelfox", .working, ago: 3 * min, color: "#2f9e6e", preview: "Running the migration tests"),
-                chat("d", "Release 0.1.170", "lantern", .idle, ago: 35 * min, color: "#e0a100", preview: "Published the draft. Ready to install."),
+                release,
                 chat("e", "Weight chart polish", "fuelfox", .idle, ago: 26 * 60 * min, color: "#2f9e6e", preview: "The chart now eases between weeks."),
                 chat("f", "Storage audit", "network-monitor", .asleep, ago: 4 * 24 * 60 * min, color: "#5b5bd6", preview: "Cleared 38 GB of build output."),
                 chat("g", "Form field truncation", "ios-app", .idle, ago: 9 * 24 * 60 * min, preview: "The description wraps now."),
@@ -615,7 +623,8 @@
                 : .prompt(PromptItem(id: "q1", toolName: "Bash", input: .object(["command": .string("npm test -- mobile"), "description": .string("Run the phone's tests")]), state: .open, by: nil)),
         ]
         // `-at thread-ask`: nothing of its own open, so its thread's question docks where the box is.
-        if Fixture.at == "thread-ask" {
+        // `-at paused`: nothing open either, so the paused bar shows over the box.
+        if Fixture.at == "thread-ask" || Fixture.at == "paused" {
             v.items.removeLast()
         }
         // `-at plan` (or `plan-open`): no question open, and the plan card over the message box.
