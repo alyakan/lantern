@@ -3,9 +3,9 @@
 //! unwatched for as long as they keep reporting. After `LIMIT` in a row the chat pauses: what Lantern would send waits, in order,
 //! until the user says Continue (at the Mac or on a phone) or writes to it.
 //!
-//! The count and the notes that wait are the conversation's own (`Conversation::auto`), saved with it: a window reload, a
-//! restart of Lantern or a chat put to sleep finds them again when the chat reopens (lib::open_session gives them back to the
-//! window). A new conversation starts at none. Every send goes through lib::send_message or lib::send_user_message, which
+//! The count and the notes that wait are the conversation's own (`Conversation::auto`), saved beside it in a small file of their
+//! own (never by rewriting its events): a window reload, a restart of Lantern or a chat put to sleep finds them again when the
+//! chat reopens (lib::open_session gives them back to the window). A new conversation starts at none. Every send goes through lib::send_message or lib::send_user_message, which
 //! count here: the window can't send an automatic turn past the cap, whatever it believes.
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,9 @@ pub const LIMIT: u32 = 30;
 
 /// What the window is told when it sends Lantern's own message to a chat that has had its `LIMIT` (the message waits).
 pub const PAUSED: &str = "Paused after 30 turns on its own. Continue?";
+
+/// The most notes kept waiting: more are counted, not kept, and the chat is told how many didn't fit (see `shown`).
+pub const WAITING_MAX: usize = 50;
 
 /// Whether an automatic message may start a turn now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +40,19 @@ pub struct AutoState {
     /// same ones and sends them when the chat is idle and not paused.
     #[serde(default)]
     pub waiting: Vec<String>,
+    /// Notes that came once `WAITING_MAX` waited already: not kept, but said (see `shown`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub skipped: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// What a chat is told in place of the notes that didn't fit while it waited.
+pub fn skipped_note(skipped: u32) -> String {
+    let (notes, were) = if skipped == 1 { ("note", "was") } else { ("notes", "were") };
+    format!("[Lantern: {skipped} more {notes} from your threads came while this chat waited and {were} not kept, so as not to grow without end. list_threads shows where each thread is now.]")
 }
 
 impl AutoState {
@@ -70,22 +86,43 @@ impl AutoState {
         was
     }
 
-    /// A note came for the chat: it waits until it is sent.
+    /// A note came for the chat: it waits until it is sent (once `WAITING_MAX` wait, it is only counted).
     pub fn wait(&mut self, note: &str) {
-        self.waiting.push(note.to_string());
-    }
-
-    /// A message of Lantern's the cap kept back (`text`): it waits in front of the notes, as the window keeps it.
-    pub fn wait_first(&mut self, text: &str) {
-        if !self.waiting.iter().any(|w| w == text) {
-            self.waiting.insert(0, text.to_string());
+        if self.waiting.len() < WAITING_MAX {
+            self.waiting.push(note.to_string());
+        } else {
+            self.skipped += 1;
         }
     }
 
+    /// A message of Lantern's the cap kept back (`text`): it waits in front of the notes, as the window keeps it (the newest
+    /// note is counted instead when that makes too many).
+    pub fn wait_first(&mut self, text: &str) {
+        if !self.waiting.iter().any(|w| w == text) {
+            self.waiting.insert(0, text.to_string());
+            if self.waiting.len() > WAITING_MAX {
+                self.waiting.pop();
+                self.skipped += 1;
+            }
+        }
+    }
+
+    /// What waits, as the window is given it back: the notes kept, then what is said of those that didn't fit.
+    pub fn shown(&self) -> Vec<String> {
+        let mut out = self.waiting.clone();
+        if self.skipped > 0 {
+            out.push(skipped_note(self.skipped));
+        }
+        out
+    }
+
     /// `text` went to the agent: the notes in it don't wait any more (the window joins what waits into one message, with
-    /// Lantern's own notes around it).
+    /// Lantern's own notes around it). Once none waits, neither does what was said of those that didn't fit.
     pub fn sent(&mut self, text: &str) {
         self.waiting.retain(|w| !text.contains(w.as_str()));
+        if self.waiting.is_empty() {
+            self.skipped = 0;
+        }
     }
 }
 
@@ -149,5 +186,27 @@ mod tests {
         let saved = serde_json::to_value(&t).unwrap();
         assert_eq!(serde_json::from_value::<AutoState>(saved).unwrap(), t);
         assert!(AutoState::default().is_empty());
+    }
+
+    #[test]
+    fn notes_past_the_most_kept_are_counted_and_said_never_dropped_unsaid() {
+        let mut t = AutoState::default();
+        for n in 0..WAITING_MAX + 3 {
+            t.wait(&format!("[w{n} done]"));
+        }
+        assert_eq!(t.waiting.len(), WAITING_MAX, "kept to a bound");
+        assert_eq!(t.waiting.last().unwrap(), &format!("[w{} done]", WAITING_MAX - 1), "the oldest are kept, in order");
+        let shown = t.shown();
+        assert_eq!(shown.len(), WAITING_MAX + 1);
+        assert!(shown.last().unwrap().contains("3 more notes") && shown.last().unwrap().contains("list_threads"), "{shown:?}");
+        // Lantern's own message kept back goes first, and the newest note makes room for it, counted.
+        t.wait_first("Continue where you left off.");
+        assert_eq!(t.waiting.len(), WAITING_MAX);
+        assert_eq!(t.waiting[0], "Continue where you left off.");
+        assert_eq!(t.skipped, 4);
+        assert_eq!(skipped_note(1), "[Lantern: 1 more note from your threads came while this chat waited and was not kept, so as not to grow without end. list_threads shows where each thread is now.]");
+        // All of it sent: nothing waits, and nothing more is said.
+        t.sent(&t.shown().join("\n\n"));
+        assert!(t.waiting.is_empty() && t.skipped == 0 && t.shown().is_empty());
     }
 }

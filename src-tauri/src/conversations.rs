@@ -45,9 +45,9 @@ pub struct Conversation {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
-    /// Its run of automatic turns and the notes that wait for it (see auto_turns.rs): kept with it, so a reload or a restart
-    /// finds them again.
-    #[serde(default, skip_serializing_if = "crate::auto_turns::AutoState::is_empty")]
+    /// Its run of automatic turns and the notes that wait for it (see auto_turns.rs): kept beside it in a file of their own
+    /// (`<id>.auto.json`, see `Store::auto`), so a reload or a restart finds them again without its events being rewritten.
+    #[serde(skip)]
     pub auto: crate::auto_turns::AutoState,
     pub updated_ms: u64,
     pub events: Vec<Value>,
@@ -86,15 +86,26 @@ impl Conversation {
     }
 }
 #[derive(Default)]
-struct Data { chats: HashMap<String, Arc<Conversation>>, slots: HashMap<String, Conversation> }
+struct Data {
+    chats: HashMap<String, Arc<Conversation>>,
+    slots: HashMap<String, Conversation>,
+    /// Each saved conversation's run of automatic turns, by its id: what `chats` has of it may be older.
+    autos: HashMap<String, crate::auto_turns::AutoState>,
+}
 pub struct Store { writer: Option<mpsc::Sender<Job>>, data: Mutex<Data>, on_switch: Mutex<Option<OnSwitch>> }
 
 /// Told a chat's slot now holds another conversation (or a new one), so whoever tied something to the conversation in that
 /// slot (web Claude's canvas link) lets go of it.
 pub type OnSwitch = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// What the writer thread is asked: to save a conversation, or to say when everything asked before is on disk.
-enum Job { Save(Arc<Conversation>), Flush(mpsc::Sender<()>) }
+/// What the writer thread is asked: to save a conversation, or its run of automatic turns, or to say when everything asked
+/// before is on disk.
+enum Job { Save(Arc<Conversation>), SaveAuto(String, crate::auto_turns::AutoState), Flush(mpsc::Sender<()>) }
+
+/// Where conversation `id`'s run of automatic turns is kept, beside the conversation's own file.
+fn auto_path(root: &std::path::Path, id: &str) -> PathBuf {
+    root.join(format!("{id}.auto.json"))
+}
 
 /// Saves conversations on a thread of their own. Writing one (all its events as JSON, synced to disk) took long in a long
 /// chat, and it was done on the event path under the store's lock, at the end of every turn, every message and every
@@ -104,14 +115,16 @@ fn writer(root: PathBuf) -> mpsc::Sender<Job> {
     let (tx, rx) = mpsc::channel::<Job>();
     let spawned = std::thread::Builder::new().name("conversations".into()).spawn(move || {
         while let Ok(first) = rx.recv() {
-            let (mut due, mut flushed) = (HashMap::<String, Arc<Conversation>>::new(), Vec::new());
+            let (mut due, mut autos, mut flushed) = (HashMap::<String, Arc<Conversation>>::new(), HashMap::new(), Vec::new());
             for job in std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
                 match job {
                     Job::Save(c) => { due.insert(c.id.clone(), c); },
+                    Job::SaveAuto(id, auto) => { autos.insert(id, auto); },
                     Job::Flush(done) => flushed.push(done),
                 }
             }
             for c in due.values() { write(&root, c); }
+            for (id, auto) in &autos { write_auto(&root, id, auto); }
             for done in flushed { let _ = done.send(()); }
         }
     });
@@ -137,21 +150,51 @@ fn write(root: &std::path::Path, c: &Conversation) {
     if let Err(e) = saved { eprintln!("Saving conversation {}: {e}", c.id); }
 }
 
+/// Saves conversation `id`'s run of automatic turns (none: its file goes), as a conversation is saved: whole or not at all.
+fn write_auto(root: &std::path::Path, id: &str, auto: &crate::auto_turns::AutoState) {
+    if !crate::history::valid_id(id) { return; }
+    let path = auto_path(root, id);
+    if auto.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    let saved = (|| -> Result<(), Box<dyn std::error::Error>> {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        std::fs::create_dir_all(root)?;
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+        let tmp = path.with_extension("json.tmp");
+        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        file.write_all(&serde_json::to_vec(auto)?)?;
+        file.sync_all()?;
+        std::fs::rename(tmp, &path)?;
+        Ok(())
+    })();
+    if let Err(e) = saved { eprintln!("Saving conversation {id}'s automatic turns: {e}"); }
+}
+
 impl Store {
     pub fn load(root: Option<PathBuf>) -> Self {
         let mut data = Data::default();
         if let Some(root) = &root {
             if let Ok(files) = std::fs::read_dir(root) {
                 for file in files.flatten().filter(|f| f.path().extension().is_some_and(|x| x == "json")) {
-                    if let Ok(bytes) = std::fs::read(file.path()) {
-                        if let Ok(c) = serde_json::from_slice::<Conversation>(&bytes) { data.chats.insert(c.id.clone(), Arc::new(c)); }
+                    let Ok(bytes) = std::fs::read(file.path()) else { continue };
+                    let name = file.file_name().to_string_lossy().into_owned();
+                    if let Some(id) = name.strip_suffix(".auto.json") {
+                        if let Ok(auto) = serde_json::from_slice::<crate::auto_turns::AutoState>(&bytes) { data.autos.insert(id.to_string(), auto); }
+                    } else if let Ok(c) = serde_json::from_slice::<Conversation>(&bytes) {
+                        data.chats.insert(c.id.clone(), Arc::new(c));
                     }
                 }
             }
         }
         Self { writer: root.map(writer), data: Mutex::new(data), on_switch: Mutex::new(None) }
     }
-    pub fn get(&self, id: &str) -> Option<Conversation> { self.data.lock().unwrap().chats.get(id).map(|c| (**c).clone()) }
+    pub fn get(&self, id: &str) -> Option<Conversation> {
+        let d = self.data.lock().unwrap();
+        d.chats.get(id).map(|c| Conversation { auto: d.autos.get(id).cloned().unwrap_or_default(), ..(**c).clone() })
+    }
     pub fn all(&self) -> Vec<Conversation> { self.data.lock().unwrap().chats.values().map(|c| (**c).clone()).collect() }
     /// Waits (a few seconds at most) until every save asked for so far is on disk: at quit, so the last turn isn't lost.
     pub fn flush(&self) {
@@ -182,6 +225,8 @@ impl Store {
     pub fn attach(&self, slot: &str, mut chat: Conversation) {
         chat.updated_ms = crate::remote::now_ms();
         let mut d = self.data.lock().unwrap();
+        // A saved conversation's run of automatic turns is the one kept for it, whatever copy of it this is.
+        if let Some(auto) = d.autos.get(&chat.id) { chat.auto = auto.clone(); }
         if !chat.id.is_empty() { self.keep(&mut d, chat.clone()); }
         // A switch puts another conversation in the slot: not the same one again (a restart, a provider switch, Continue fresh),
         // and not a new chat's own setup (it attaches none with an id). A past conversation opened into a chat that had no
@@ -193,14 +238,17 @@ impl Store {
     }
     /// The run of automatic turns of the conversation open in `slot` (see auto_turns.rs), changed by `f` and saved when it
     /// changed. A chat with no conversation yet has none, and keeps no change.
+    /// Changes the run of automatic turns of the conversation in `slot` by `f`, and saves it (when it has an id) in its own
+    /// small file: the conversation itself, events and all, is neither copied nor written again for it.
     pub fn auto<R>(&self, slot: &str, f: impl FnOnce(&mut crate::auto_turns::AutoState) -> R) -> R {
         let mut d = self.data.lock().unwrap();
-        let Some(c) = d.slots.get_mut(slot) else { return f(&mut Default::default()) };
+        let Data { slots, autos, .. } = &mut *d;
+        let Some(c) = slots.get_mut(slot) else { return f(&mut Default::default()) };
         let before = c.auto.clone();
         let out = f(&mut c.auto);
         if c.auto != before && !c.id.is_empty() {
-            let c = c.clone();
-            self.keep(&mut d, c);
+            autos.insert(c.id.clone(), c.auto.clone());
+            if let Some(writer) = &self.writer { let _ = writer.send(Job::SaveAuto(c.id.clone(), c.auto.clone())); }
         }
         out
     }
@@ -318,6 +366,34 @@ mod tests {
         again.detach("s7");
         again.attach("s7", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(again.auto("s7", |a| a.take()), Take::Go);
+    }
+
+    /// Every automatic turn and every note saves the conversation's run: in a small file of its own, never by copying the
+    /// conversation and writing its events again (a chatty thread on a long chat stalled every chat).
+    #[test]
+    fn a_run_of_automatic_turns_is_saved_on_its_own_without_writing_the_conversation_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(Some(dir.path().into()));
+        let events = (0..200).map(|n| serde_json::json!({"kind":"user_text","text":format!("message {n}")})).collect();
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events });
+        store.flush();
+        let file = dir.path().join("aaaa-bbbb.json");
+        let before = std::fs::read(&file).unwrap();
+        let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        store.auto("s1", |a| a.take());
+        store.auto("s1", |a| a.wait("[thread w1 finished]"));
+        store.flush();
+        assert_eq!(std::fs::read(&file).unwrap(), before, "the conversation's file wasn't written again");
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), written);
+        let auto: crate::auto_turns::AutoState = serde_json::from_slice(&std::fs::read(dir.path().join("aaaa-bbbb.auto.json")).unwrap()).unwrap();
+        assert_eq!((auto.turns, auto.waiting.as_slice()), (1, ["[thread w1 finished]".to_string()].as_slice()));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(dir.path().join("aaaa-bbbb.auto.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        // A run back at nothing leaves no file.
+        store.auto("s1", |a| { a.by_user(); a.sent("[thread w1 finished]"); });
+        store.flush();
+        assert!(!dir.path().join("aaaa-bbbb.auto.json").exists());
     }
 
     #[test]

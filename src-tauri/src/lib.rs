@@ -5337,7 +5337,7 @@ async fn open_session(
         if auto.paused() {
             publish(&app, &slot, ui_event::UiEvent::AutoPaused { paused: true });
         }
-        return Ok(OpenedSession { events: page.events, earlier: page.hidden, moved_from: None, read_only: None, provider, auto_paused: auto.paused(), waiting: auto.waiting });
+        return Ok(OpenedSession { events: page.events, earlier: page.hidden, moved_from: None, read_only: None, provider, auto_paused: auto.paused(), waiting: auto.shown() });
     }
     if cfg.provider.reads_transcript_from_agent() {
         launch(&app, &slot, &s, cfg, true).await?;
