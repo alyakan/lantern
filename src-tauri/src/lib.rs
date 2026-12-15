@@ -453,8 +453,47 @@ async fn available_providers(own: ProviderId) -> Vec<ProviderId> {
 
 /// The most freedom the workers of main agent `main` may have, from its mode as it is now (Ask when it isn't open).
 fn main_ceiling(state: &AppState, main: &str) -> Mode {
-    let cfg = state.slots.get(main).ok().and_then(|s| s.config.lock().unwrap().clone());
-    ceiling_of(cfg.map(|c| (c.mode, c.auto_approve, c.provider)))
+    state.slots.get(main).map_or(Mode::Ask, |s| ceiling_in(&s.config))
+}
+
+/// The ceiling a main agent whose chat's config is `config` puts on its workers (see `ceiling_of`).
+fn ceiling_in(config: &std::sync::Mutex<Option<SessionConfig>>) -> Mode {
+    ceiling_of(config.lock().unwrap().as_ref().map(|c| (c.mode, c.auto_approve, c.provider)))
+}
+
+/// A coordinator's config showing, while it changes provider, the mode and provider it is moving to: from then on every thread
+/// that starts or wakes is capped to what the coordinator will allow (see `main_ceiling`), not to what it allowed before.
+/// Put back as it was when dropped, unless `keep` (its new agent is up, and has written its whole config).
+struct CeilingAhead<'a> {
+    config: &'a std::sync::Mutex<Option<SessionConfig>>,
+    before: Option<SessionConfig>,
+    kept: bool,
+}
+
+impl<'a> CeilingAhead<'a> {
+    fn show(config: &'a std::sync::Mutex<Option<SessionConfig>>, next: &SessionConfig) -> Self {
+        let mut held = config.lock().unwrap();
+        let before = held.clone();
+        if let Some(cfg) = held.as_mut() {
+            cfg.mode = next.mode;
+            cfg.auto_approve = next.auto_approve;
+            cfg.provider = next.provider;
+        }
+        drop(held);
+        CeilingAhead { config, before, kept: false }
+    }
+
+    fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for CeilingAhead<'_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            *self.config.lock().unwrap() = self.before.take();
+        }
+    }
 }
 
 /// The most freedom workers may have under a main agent running `(mode, auto_approve, provider)`: Ask when it isn't open.
@@ -563,7 +602,14 @@ where
 /// and it isn't lowered (Busy); checked under its own session, right before its agent would be stopped, and held through its
 /// restart. A thread with no agent running (asleep, stopped) is only given the lower mode, and starts on it.
 async fn lower_worker_checked(app: &AppHandle, state: &AppState, worker: &str, ceiling: Mode, wait_for_rest: bool) -> Result<(), NotLowered> {
-    let Ok(s) = state.slots.get(worker) else { return Ok(()) };
+    let Ok(s) = state.slots.get(worker) else {
+        // Asleep in the window: it has no config here, only what the window keeps for it, which it lowers when told (and its
+        // wake is capped to its coordinator's ceiling as it is then, whatever it asks for).
+        if ceiling == Mode::Ask && state.orchestra.is_dormant(worker) {
+            told_ask(app, worker);
+        }
+        return Ok(());
+    };
     let s: &Slot = &s;
     let path_env = login_path(state).await;
     let hub = &state.remote.hub;
@@ -3067,6 +3113,9 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             // Its threads stay on their own providers, but never freer than it now allows (its new provider may have no Auto):
             // lowered first, while it is held, so none is ever above it. One mid-turn isn't cut off, and one that can't be
             // restarted lower stops the switch: either way it is said, and nothing has changed.
+            // From here a thread that starts or wakes (asleep in the window, or started after the list below was taken) is capped
+            // to what the coordinator will allow on its new provider; put back if the switch doesn't happen.
+            let ahead = leads.then(|| CeilingAhead::show(&s.config, &cfg));
             if leads {
                 let ceiling = args::worker_mode(cfg.mode, cfg.auto_approve, &chat_capabilities(&cfg));
                 let threads: Vec<(String, String, bool, bool)> = state.orchestra.workers_of(slot).into_iter().map(|t| {
@@ -3089,6 +3138,15 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             state.conversations.attach(slot, chat);
             on_leads_account(&state, slot, &mut cfg);
             if let Err(e) = launch_held(app, slot, &s, session, cfg.clone(), false).await { state.conversations.attach(slot, previous_chat); return Err(e); }
+            if let Some(ahead) = ahead {
+                ahead.keep();
+                // Once more, over every thread it has now: one that started or woke while it switched, or that the list above
+                // missed, is no freer than it.
+                let ceiling = main_ceiling(&state, slot);
+                for thread in state.orchestra.workers_of(slot) {
+                    lower_worker(app, &state, &thread, ceiling).await;
+                }
+            }
         }
         if let Some(model) = change.get("model").filter(|_|!switching_provider) {
             let model = checked_model(model.as_str().map(str::to_string))?;
@@ -6186,6 +6244,36 @@ mod tests {
         in_turn.store(false, Ordering::SeqCst);
         let failed = lower_held(&session, || true, |_| async { Err("it didn't start".to_string()) }).await;
         assert_eq!(failed, Err(NotLowered::Failed("it didn't start".into())));
+    }
+
+    /// While a coordinator moves to a provider with no Auto, a thread started meanwhile (after its list of threads was taken),
+    /// or one asleep in the window and opened then or after, is capped to what it will allow there, never what it allowed
+    /// before; a switch that doesn't happen puts the old ceiling back.
+    #[test]
+    fn threads_started_or_opened_during_or_after_a_switch_get_the_new_ceiling() {
+        let coordinator = std::sync::Mutex::new(Some(SessionConfig { provider: ProviderId::Claude, ..config(Mode::Auto, false) }));
+        assert_eq!(ceiling_in(&coordinator), Mode::Auto);
+        let next = SessionConfig { provider: ProviderId::Gateway, ..config(Mode::Auto, false) };
+        let woken = |ceiling: Mode| {
+            let mut thread = config(Mode::Auto, false);
+            cap_mode(&mut thread, Some(ceiling));
+            (thread.mode, thread.auto_approve)
+        };
+        let ahead = CeilingAhead::show(&coordinator, &next);
+        // A thread started during the switch (new_config caps with main_ceiling), or one woken then (restart caps the same way).
+        assert_eq!(woken(ceiling_in(&coordinator)), (Mode::Ask, false), "capped to the new provider's ceiling at once");
+        ahead.keep();
+        // Its new agent is up (launch_held wrote its whole config): a thread asleep in the window opened after is capped too.
+        *coordinator.lock().unwrap() = Some(next.clone());
+        assert_eq!(woken(ceiling_in(&coordinator)), (Mode::Ask, false));
+        // A switch that doesn't happen leaves the coordinator as it was.
+        let back = std::sync::Mutex::new(Some(SessionConfig { provider: ProviderId::Claude, ..config(Mode::Auto, false) }));
+        {
+            let _ahead = CeilingAhead::show(&back, &next);
+            assert_eq!(ceiling_in(&back), Mode::Ask);
+        }
+        assert_eq!(ceiling_in(&back), Mode::Auto);
+        assert_eq!(back.lock().unwrap().as_ref().map(|c| c.provider), Some(ProviderId::Claude));
     }
 
     #[test]

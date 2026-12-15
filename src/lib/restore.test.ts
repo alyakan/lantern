@@ -242,6 +242,20 @@ describe("sessionModesToSave", () => {
     const slots = { ...team().slots, s2: chat({ folder: "/p", mode: "auto" }) };
     expect(sessionModesToSave(slots, { "main-1": "auto", "worker-1": "auto" })).toBeNull();
   });
+
+  // Its coordinator moved to a provider with no Auto while it slept in the window: the backend says so to its chat, and the
+  // mode saved for it comes down too, so it isn't asked for again when it is opened (the backend caps that wake as well).
+  it("lowers what is saved for a thread asleep in the window when its coordinator allows no more than Ask", () => {
+    const asleep = (sessionId: string): State => chat({ folder: "/wt", sessionId, status: "asleep" });
+    let c = initialChats({ ...talked("main-1"), mode: "ask", orchestrator: true });
+    c = { ...c, slots: { ...c.slots, w1: asleep("free-1"), w2: asleep("steps-1"), w3: asleep("plain-1"), w4: asleep("quiet-1") } };
+    for (const slot of ["w1", "w2", "w3"]) c = chatsReducer(c, { type: "in", slot, action: { type: "ui_event", event: { kind: "agent_mode", mode: "ask" } } });
+    expect(c.slots.w1.status).toBe("asleep");
+    const before = { "main-1": "ask", "free-1": "auto", "steps-1": "steps:auto", "plain-1": "steps", "quiet-1": "auto" };
+    // Auto and self-approving Step by step come down; plain Step by step is no freer than Ask, and a thread not told keeps its own.
+    expect(sessionModesToSave(c.slots, before)).toEqual({ ...before, "free-1": "ask", "steps-1": "ask" });
+    expect(sessionModesToSave(c.slots, { ...before, "free-1": "ask", "steps-1": "ask" })).toBeNull();
+  });
 });
 
 describe("chatsToSave, a team's review setting", () => {

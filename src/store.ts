@@ -300,6 +300,9 @@ export interface State {
   asleepTitle: string | null;
   /** A team's agent whose claude was stopped to save memory: it is idle, and a message wakes it (see the orchestra's `sleep_agent`). */
   agentAsleep: boolean;
+  /** Asleep in the window, and its coordinator now allows no more than Ask: the mode saved for it is lowered (see
+   * `sessionModesToSave`), and its wake is capped by the backend whatever it asks for. */
+  asleepCapped: boolean;
   /** What an asleep chat is, as it is saved for the next launch: for a team's Lead or agent, the part it had in the team. */
   asleepSaved: SavedChat | null;
   /** How many turns before the first message shown are on disk and not loaded: a long session opens with its last turns. */
@@ -412,6 +415,7 @@ export const initialState: State = {
   asleepTitle: null,
   asleepSaved: null,
   agentAsleep: false,
+  asleepCapped: false,
   earlierTurns: 0,
   provider: null,
 };
@@ -594,7 +598,7 @@ function withoutTimes(items: ChatItem[]): ChatItem[] {
 
 // An empty conversation for `folder`, as after opening it.
 function freshSession(state: State, folder: string | null): State {
-  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, earlierTurns: 0 };
+  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, asleepCapped: false, earlierTurns: 0 };
 }
 
 // Claude replying with no prompt from here (a background task ended and it reports back) is a turn like any other,
@@ -918,8 +922,9 @@ function applyEvent(state: State, ev: UiEvent): State {
 export function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "ui_event": {
-      // Nothing is running behind an asleep chat: whatever arrives late (its process ending) is not its news.
-      if (state.status === "asleep") return state;
+      // Nothing is running behind an asleep chat: whatever arrives late (its process ending) is not its news. Only its
+      // coordinator lowering what it may run is (see `asleepCapped`).
+      if (state.status === "asleep") return action.event.kind === "agent_mode" ? { ...state, asleepCapped: true } : state;
       // An event it doesn't know leaves the chat as it is (and isn't counted as Claude doing something).
       const next = applyEvent(state, action.event);
       // A dev server's output and a setup command's progress aren't Claude doing something, nor is a claude that has just

@@ -634,6 +634,11 @@ impl Orchestra {
         self.inner.lock().unwrap().mains.contains_key(slot)
     }
 
+    /// Whether thread `slot` is asleep in the window: on its main agent's list, with no chat in the app (see `register_asleep`).
+    pub fn is_dormant(&self, slot: &str) -> bool {
+        self.inner.lock().unwrap().workers.get(slot).is_some_and(|w| w.dormant)
+    }
+
     pub fn is_worker(&self, slot: &str) -> bool {
         self.inner.lock().unwrap().workers.contains_key(slot)
     }

@@ -930,7 +930,7 @@ export default function App() {
     if (phoneFlow.current[active] !== workflow && workflowBy[state.folder] !== workflow) setWorkflowBy({ ...workflowBy, [state.folder]: workflow });
   }, [state.mode, state.autoApprove, state.orchestrator, state.folder]);
   // Every open chat's, not just the one on screen: a worker's mode is set in the background (and may be lowered there).
-  const modesKey = Object.values(chats.slots).map((s) => `${s.sessionId}:${savedModeOf(s)}`).join(" ");
+  const modesKey = Object.values(chats.slots).map((s) => `${s.sessionId}:${savedModeOf(s)}:${s.asleepCapped}`).join(" ");
   useEffect(() => {
     const next = sessionModesToSave(chats.slots, sessionModes);
     if (next) setSessionModes(next);

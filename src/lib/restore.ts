@@ -2,7 +2,7 @@ import { chatTitle, type AgentMeta } from "../sessions";
 import type { ReviewSetting } from "./reviewChain";
 import type { State } from "../store";
 import type { RelocationEntry } from "../types";
-import { savedModeOf } from "./workflow";
+import { savedModeOf, STEPS_AUTO } from "./workflow";
 
 /**
  * What a saved chat was in an orchestra. A worker names its main agent by that chat's session, which is still the same
@@ -93,7 +93,11 @@ export function chatsToSave(slots: Record<string, State>, active: string, drafts
  */
 export function sessionModesToSave(slots: Record<string, State>, saved: Record<string, string>): Record<string, string> | null {
   // Not an asleep chat's: its state is only a name, with the mode of whichever chat was open when it was made, and it wakes on what was saved.
-  const now = Object.values(slots).flatMap((s) => (s.sessionId && s.status !== "asleep" ? [[s.sessionId, savedModeOf(s)] as const] : []));
+  const awake = Object.values(slots).flatMap((s) => (s.sessionId && s.status !== "asleep" ? [[s.sessionId, savedModeOf(s)] as const] : []));
+  // Unless its coordinator now allows no more than Ask: a free mode saved for it (Auto, or Step by step that approves itself)
+  // is lowered to Ask, as the backend lowers a thread that runs.
+  const capped = Object.values(slots).flatMap((s) => (s.sessionId && s.status === "asleep" && s.asleepCapped && (saved[s.sessionId] === "auto" || saved[s.sessionId] === STEPS_AUTO) ? [[s.sessionId, "ask"] as const] : []));
+  const now = [...awake, ...capped];
   if (now.every(([id, mode]) => saved[id] === mode)) return null;
   return { ...saved, ...Object.fromEntries(now) };
 }
