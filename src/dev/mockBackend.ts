@@ -104,6 +104,12 @@ const mockAutoTurns: Record<string, number> = {};
 export function mockAutoTurnsUsed(slot: string) {
   mockAutoTurns[slot] = AUTO_TURN_LIMIT;
 }
+/** What the Mac kept with a conversation (auto_turns.rs): it reopens paused, with these notes not sent. */
+const mockAutoSaved: Record<string, { paused: boolean; waiting: string[] }> = {};
+export function mockAutoTurnsSaved(sessionId: string, saved: { paused: boolean; waiting: string[] } | undefined) {
+  if (saved) mockAutoSaved[sessionId] = saved;
+  else delete mockAutoSaved[sessionId];
+}
 const sendTo = (slot: string) => (event: UiEvent) => emit("ui-event", { slot, event }).catch(() => {});
 type Send = ReturnType<typeof sendTo>;
 
@@ -2154,9 +2160,10 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "send_message": {
           const slot = String(a.slot);
           const mode = slotMode[slot];
-          // The cap on automatic turns, as the Mac counts it (auto_turns.rs): notes take one, or are refused at the cap; a
-          // person's message (not auto) starts it again.
-          if (a.notes) {
+          // The cap on automatic turns, as the Mac counts it (lib::automatic): notes and every message of Lantern's own take
+          // one, or are refused at the cap; a person's message (typed, or a click's) starts it again, and the window hears
+          // it isn't paused only after that message went.
+          if (a.notes || (a.auto && !a.byUser)) {
             const n = mockAutoTurns[slot] ?? 0;
             if (n >= AUTO_TURN_LIMIT) {
               void sendTo(slot)({ kind: "auto_paused", paused: true });
@@ -2164,9 +2171,10 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
             }
             mockAutoTurns[slot] = n + 1;
             if (n + 1 === AUTO_TURN_LIMIT) void sendTo(slot)({ kind: "auto_paused", paused: true });
-          } else if (!a.auto) {
-            if ((mockAutoTurns[slot] ?? 0) >= AUTO_TURN_LIMIT) void sendTo(slot)({ kind: "auto_paused", paused: false });
+          } else {
+            const was = (mockAutoTurns[slot] ?? 0) >= AUTO_TURN_LIMIT;
             mockAutoTurns[slot] = 0;
+            if (was) setTimeout(() => void sendTo(slot)({ kind: "auto_paused", paused: false }), 0);
           }
           // A note from a thread (sent by the app when its chat is idle), or a message asking for threads: the scripted threads
           // start, once. Any other message to a chat that can start threads is an ordinary turn, as Claude is told to keep it.
@@ -2485,8 +2493,13 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return REPLAY;
         case "open_session":
           slotProvider[String(a.slot)] = (a.settings as { provider?: string } | undefined)?.provider ?? "claude";
-          // ?earlier opens it as a long session would: its last turns, with one earlier turn still on disk.
-          return { events: REPLAY, earlier: new URLSearchParams(location.search).has("earlier") ? 1 : 0, moved_from: null, read_only: null, provider: providerInfo(slotProvider[String(a.slot)]) };
+          {
+            // As it was left (auto_turns.rs): its count, and the notes the Mac kept for it.
+            const kept = mockAutoSaved[String(a.sessionId)];
+            if (kept?.paused) mockAutoTurns[String(a.slot)] = AUTO_TURN_LIMIT;
+            // ?earlier opens it as a long session would: its last turns, with one earlier turn still on disk.
+            return { events: REPLAY, earlier: new URLSearchParams(location.search).has("earlier") ? 1 : 0, moved_from: null, read_only: null, provider: providerInfo(slotProvider[String(a.slot)]), ...(kept ? { auto_paused: kept.paused, waiting: kept.waiting } : {}) };
+          }
         case "earlier_events":
           return {
             events: [

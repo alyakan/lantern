@@ -37,6 +37,8 @@ describe("which chats may go to sleep", () => {
   it("keeps awake a chat with something still to do: queued messages, notes, background tasks, a question for the user", () => {
     expect(canSleep({ ...resting, queued: ["and then?"] }, own)).toBe(false);
     expect(canSleep({ ...resting, wakes: ["a worker finished"] }, own)).toBe(false);
+    // Paused after its automatic turns: what waits is kept with its conversation, and comes back when it wakes.
+    expect(canSleep({ ...resting, wakes: ["a worker finished"], autoPaused: true }, own)).toBe(true);
     expect(canSleep({ ...resting, backgroundTasks: [{ id: "b1", taskType: "local_bash", description: "tests", since: 1 }] }, own)).toBe(false);
     const asking = { ...resting, items: [...resting.items, { type: "permission" as const, id: "p1", toolName: "Bash", input: {}, decision: null, at: 2 }] };
     expect(canSleep(asking, own)).toBe(false);

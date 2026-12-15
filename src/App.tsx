@@ -1168,6 +1168,8 @@ export default function App() {
         delete relaunch.current[slot];
         if (as?.role === "main") startReview(slot, as.review);
         to(slot)({ type: "history_loaded", sessionId, events: opened.events, movedFrom: opened.moved_from, earlier: opened.earlier });
+        // Paused, or with notes not sent, as it was left: the backend kept them with the conversation.
+        if (opened.auto_paused || opened.waiting?.length) to(slot)({ type: "waits_restored", paused: !!opened.auto_paused, notes: opened.waiting ?? [] });
         if (notes) to(slot)({ type: "notes_applied", text: notes });
         to(slot)({ type: "session_ready" });
         return true;
@@ -1674,7 +1676,9 @@ export default function App() {
   // `auto`: sent by Lantern from agents' notes, not typed by the user.
   // `switchTo`: a flavour this message switches to itself (a page's button, the badge mid-chat), over any pick.
   const mapNoted = useRef<Record<string, string>>({});
-  const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, images?: PastedImage[], notes = false) => {
+  // `auto`: Lantern sends it, not the user: an automatic turn, which counts toward the cap of them, unless `byUser` (a person's
+  // click sent it). `notes`: the notes that waited for it.
+  const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, images?: PastedImage[], notes = false, byUser = false) => {
     const pick = switchTo?.flavour ?? chats.slots[slot]?.flavourPick ?? null;
     const explain = pick !== null && canExplain(pick) && (switchTo ? switchTo.explain : !!chats.slots[slot]?.explainPick);
     const chat = chats.slots[slot];
@@ -1693,10 +1697,10 @@ export default function App() {
     const reverted = withRevertNote(withPageNote([unread, broken].filter(Boolean).join("\n\n") || null, pick ? withFlavourNote(pick, noted, { guide: guides[pick]?.text, explain, explainGuide: guides.explain?.text }) : noted), chats.slots[slot]?.revertNotes ?? []);
     // A chat opened from a place the folder moved from: Claude is told once that the paths in earlier messages are old.
     const moved = withMovedNote(reverted, chats.slots[slot]?.movedFrom ?? null, chats.slots[slot]?.folder ?? null);
-    api.sendMessage(slot, withShellContext(items, moved), auto, images, notes).then(
+    api.sendMessage(slot, withShellContext(items, moved), auto, images, notes, byUser).then(
       (turn) => typeof turn === "number" && to(slot)({ type: "turn_numbered", turn }),
-      // Notes the Mac refused (the chat had its cap of automatic turns) wait again, in front of any that came since.
-      (e) => to(slot)(notes && errText(e) === PAUSED_REFUSAL ? { type: "notes_refused", text } : { type: "turn_failed", text: errText(e) }),
+      // An automatic message the Mac refused (the chat had its cap of them) waits, in front of any notes that came since.
+      (e) => to(slot)((notes || (auto && !byUser)) && errText(e) === PAUSED_REFUSAL ? { type: "notes_refused", text } : { type: "turn_failed", text: errText(e) }),
     );
   };
 
@@ -1721,6 +1725,7 @@ export default function App() {
   // below starts a turn by itself).
   const guards = useTeamGuards(chats, {
     stop: (slot) => stopIn(slot),
+    // Only the Resume button sends (after the plan's limit), with what the user queued: the user's own message.
     send: (slot, text) => sendIn(slot, text),
     queue: (slot, items) => to(slot)({ type: "queue_set", items }),
     warn: (text) => setHud({ key: Date.now(), kind: "warning", body: text }),
@@ -3167,7 +3172,9 @@ export default function App() {
     chats: Object.entries(chats.slots).flatMap(([slot, s]) => (s.folder ? [{ slot, folder: s.folder, work: workBySlot[slot] ?? s.folder, live: liveSlot(s), busy: isBusy(s) }] : [])),
     active,
     settings: prSettings,
-    send: (slot, text) => sendIn(slot, text),
+    // CI's failures, sent by Lantern (an automatic turn) or by the user's button (theirs): with no hooks of the user's either way,
+    // since CI's output is untrusted.
+    send: (slot, text, byUser) => sendIn(slot, text, undefined, true, undefined, undefined, false, !!byUser),
     start: (folder, text) => {
       if (!agentReady) return null;
       const slot = `s${++slotSeq.current}`;
@@ -3244,7 +3251,7 @@ export default function App() {
     if (target.kind === "busy") return fail(`Its chat ${target.why}: try again when it's idle.`);
     const text = stepMessage(item, target);
     if (target.kind === "chat") {
-      sendIn(target.slot, text, undefined, true);
+      sendIn(target.slot, text, undefined, true, undefined, undefined, false, true);
       markStepSent(item.key, item.sig, `"${target.title}"`);
       return void api.remoteWorkStepDone(r.id, "sent", target.title, null).catch(() => {});
     }
@@ -3281,7 +3288,7 @@ export default function App() {
     // it with request_approval). A queued message would go as typed, so a working chat isn't given one.
     if (target.kind === "chat") {
       if (chats.slots[target.slot]?.status !== "idle") return `"${target.title}" is working. Send it again once its turn ends.`;
-      sendIn(target.slot, text, undefined, true);
+      sendIn(target.slot, text, undefined, true, undefined, undefined, false, true);
       return `Sent to "${target.title}".`;
     }
     if (!agentReady) return "No agent provider is set up yet.";

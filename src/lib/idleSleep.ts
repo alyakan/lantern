@@ -68,7 +68,9 @@ export function canSleep(s: State, own: { active: boolean; agent: boolean; routi
   // A merge card still open would be gone when its Lead wakes: it is the user's to answer first.
   if (s.proposals.some((p) => p.status === "open")) return false;
   if (s.status !== "idle" || s.thinking || !s.folder || !s.sessionId || s.items.length === 0) return false;
-  if (s.queued.length > 0 || s.wakes.length > 0 || s.backgroundTasks.length > 0 || s.setup || hasPendingPrompt(s.items)) return false;
+  // Notes that wait while it is paused after its automatic turns are kept with its conversation (see auto_turns.rs): it may
+  // sleep, and has them again when it wakes. Notes that would go as soon as it is idle keep it awake.
+  if (s.queued.length > 0 || (s.wakes.length > 0 && !s.autoPaused) || s.backgroundTasks.length > 0 || s.setup || hasPendingPrompt(s.items)) return false;
   // A step still running (a build, an upload) means Claude is at work, whatever the chat's status says: asleep, its process and the step would be stopped.
   if (runningTools(s.items, now, true).length > 0) return false;
   // A command the user started from the box, or the project's Run command: asleep, its process would be stopped.

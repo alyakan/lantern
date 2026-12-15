@@ -467,6 +467,8 @@ export type Action =
   /** `auto`: sent by Lantern from agents' notes, not typed by the user. */
   | { type: "user_sent"; text: string; switchedTo?: Flavour; explained?: boolean; draft?: string; auto?: boolean; images?: number }
   | { type: "wakes_taken" }
+  /** It reopened (a reload, a restart, a wake from sleep) paused, or with notes that hadn't been sent: the backend kept them. */
+  | { type: "waits_restored"; paused: boolean; notes: string[] }
   // The Mac refused these notes (the chat had its cap of automatic turns): they wait again, ahead of any that came since.
   | { type: "notes_refused"; text: string }
   | { type: "orchestrator_set"; on: boolean }
@@ -1002,6 +1004,9 @@ export function reducer(state: State, action: Action): State {
     }
     case "wakes_taken":
       return { ...state, wakes: [] };
+    // What the backend kept is what waits: the notes it has are the ones this window had (see auto_turns.rs).
+    case "waits_restored":
+      return { ...state, autoPaused: action.paused, wakes: [...action.notes] };
     case "notes_refused": {
       // The message it showed for them never went: taken back, and the chat is idle as it was.
       const last = state.items[state.items.length - 1];

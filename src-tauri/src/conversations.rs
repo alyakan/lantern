@@ -45,6 +45,10 @@ pub struct Conversation {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// Its run of automatic turns and the notes that wait for it (see auto_turns.rs): kept with it, so a reload or a restart
+    /// finds them again.
+    #[serde(default, skip_serializing_if = "crate::auto_turns::AutoState::is_empty")]
+    pub auto: crate::auto_turns::AutoState,
     pub updated_ms: u64,
     pub events: Vec<Value>,
 }
@@ -187,6 +191,19 @@ impl Store {
         drop(d);
         if other { self.switched(slot); }
     }
+    /// The run of automatic turns of the conversation open in `slot` (see auto_turns.rs), changed by `f` and saved when it
+    /// changed. A chat with no conversation yet has none, and keeps no change.
+    pub fn auto<R>(&self, slot: &str, f: impl FnOnce(&mut crate::auto_turns::AutoState) -> R) -> R {
+        let mut d = self.data.lock().unwrap();
+        let Some(c) = d.slots.get_mut(slot) else { return f(&mut Default::default()) };
+        let before = c.auto.clone();
+        let out = f(&mut c.auto);
+        if c.auto != before && !c.id.is_empty() {
+            let c = c.clone();
+            self.keep(&mut d, c);
+        }
+        out
+    }
     /// The slot's conversation now goes on with `handoff` (None: none, as after a /clear).
     pub fn set_handoff(&self, slot: &str, handoff: Option<String>) {
         let mut d = self.data.lock().unwrap();
@@ -199,7 +216,7 @@ impl Store {
     }
     pub fn configure(&self, slot: &str, cfg: &SessionConfig) {
         let mut d = self.data.lock().unwrap();
-        let c = d.slots.entry(slot.into()).or_insert_with(|| Conversation { id: String::new(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: None, native_id: String::new(), model: None, effort: None, handoff: None, updated_ms: 0, events: vec![] });
+        let c = d.slots.entry(slot.into()).or_insert_with(|| Conversation { id: String::new(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: None, native_id: String::new(), model: None, effort: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         c.provider = cfg.provider;
         c.endpoint = cfg.endpoint.as_ref().map(|e| e.id.clone());
         c.folder = cfg.folder.display().to_string();
@@ -246,7 +263,7 @@ mod tests {
     fn switching_preserves_identity_native_session_and_history_across_reload() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, updated_ms: 0, events: vec![serde_json::json!({"kind":"user_text","text":"Fix the bug"})] };
+        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind":"user_text","text":"Fix the bug"})] };
         store.attach("s1", c);
         store.observe("s1", &mut UiEvent::SessionStarted { session_id: "cccc-dddd".into(), model: "gpt".into(), cwd: "/p".into(), permission_mode: "ask".into(), claude_version: "".into() });
         store.flush();
@@ -260,11 +277,11 @@ mod tests {
         let again = store.get("aaaa-bbbb").unwrap();
         store.attach("s1", again);
         assert!(switched.lock().unwrap().is_empty());
-        store.attach("s1", Conversation { id: "eeee".into(), native_id: "eeee".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, updated_ms: 0, events: vec![] });
+        store.attach("s1", Conversation { id: "eeee".into(), native_id: "eeee".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         store.detach("s1");
         assert_eq!(*switched.lock().unwrap(), ["s1", "s1"]);
         // A chat with no session yet, given a past conversation: a switch too.
-        store.attach("s2", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, updated_ms: 0, events: vec![] });
+        store.attach("s2", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(switched.lock().unwrap().len(), 2, "a new chat's own setup is no switch");
         store.attach("s2", store.get("aaaa-bbbb").unwrap());
         assert_eq!(switched.lock().unwrap().len(), 3);
@@ -272,17 +289,42 @@ mod tests {
         store.observe("s2", &mut UiEvent::ConversationReset);
         assert_eq!(switched.lock().unwrap().len(), 4);
         store.observe("s3", &mut UiEvent::ConversationReset);
-        store.attach("s3", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, updated_ms: 0, events: vec![] });
+        store.attach("s3", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(switched.lock().unwrap().len(), 4, "a new chat starting is no switch");
         assert_eq!(restored.events.last().unwrap()["session_id"], "aaaa-bbbb");
     }
 
     /// Saves go to disk off the event path, the latest of each conversation winning, and all of them by a flush (at quit).
     #[test]
+    fn a_paused_run_and_the_notes_waiting_for_it_come_back_after_a_restart_and_a_new_conversation_starts_at_none() {
+        use crate::auto_turns::{Take, LIMIT};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(Some(dir.path().into()));
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        for _ in 0..LIMIT {
+            store.auto("s1", |a| a.take());
+        }
+        store.auto("s1", |a| a.wait("[thread w1 finished]"));
+        assert_eq!(store.auto("s1", |a| a.take()), Take::Paused);
+        store.flush();
+        // Lantern restarts (or the window reloads): the chat reopens in another slot, from what was saved.
+        let again = Store::load(Some(dir.path().into()));
+        let saved = again.get("aaaa-bbbb").unwrap();
+        assert!(saved.auto.paused(), "it was paused when it was left");
+        assert_eq!(saved.auto.waiting, ["[thread w1 finished]"]);
+        again.attach("s7", saved);
+        assert_eq!(again.auto("s7", |a| a.take()), Take::Paused, "a reload doesn't give it 30 more");
+        // A new conversation in that chat has a run of its own.
+        again.detach("s7");
+        again.attach("s7", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        assert_eq!(again.auto("s7", |a| a.take()), Take::Go);
+    }
+
+    #[test]
     fn saves_reach_disk_by_a_flush_and_the_latest_one_wins() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, updated_ms: 0, events: vec![] };
+        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
         store.attach("s1", c);
         for n in 0..50 {
             store.observe("s1", &mut UiEvent::UserText { text: format!("message {n}"), at: None, sent_by: Some("desktop".into()), images: 0 });
@@ -325,7 +367,7 @@ impl Store {
                     let (Some(id), Some(folder)) = (payload["id"].as_str(), payload["cwd"].as_str()) else { break };
                     if !crate::history::valid_id(id) { break; }
                     if self.data.lock().unwrap().chats.values().any(|c| c.id == id || c.native_id == id) { break; }
-                    chat = Some(Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: folder.into(), provider: ProviderId::Codex, endpoint: None, handoff: None, updated_ms: crate::history::modified_ms(&path), events: vec![] });
+                    chat = Some(Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: folder.into(), provider: ProviderId::Codex, endpoint: None, handoff: None, auto: Default::default(), updated_ms: crate::history::modified_ms(&path), events: vec![] });
                 } else if v["type"] == "turn_context" {
                     if let Some(c) = chat.as_mut() {
                         c.model = payload["model"].as_str().map(str::to_string);
@@ -395,7 +437,7 @@ pub fn encode(event: &UiEvent) -> Value {
 mod regression_tests {
     use super::*;
     use serde_json::json;
-    fn chat(id: &str) -> Conversation { Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Codex, endpoint: None, handoff: None, updated_ms: 0, events: vec![] } }
+    fn chat(id: &str) -> Conversation { Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Codex, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] } }
 
     #[test]
     fn the_first_user_message_is_kept_when_the_native_id_arrives_later() {

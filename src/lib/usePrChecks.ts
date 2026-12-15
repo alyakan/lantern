@@ -24,8 +24,9 @@ export interface PrChecksOptions {
   active: string | null;
   /** Each project's saved setting (see settingFor). */
   settings: Record<string, Partial<PrSetting> | undefined>;
-  /** Sends a message to a chat, as Lantern's own (the chat shows it like any other message). */
-  send: (slot: string, text: string) => void;
+  /** Sends a message to a chat, as Lantern's own (the chat shows it like any other message). `byUser`: the user's button sent
+   * it; without it, Lantern did on its own (Fix it myself), an automatic turn that counts toward the chat's cap of them. */
+  send: (slot: string, text: string, byUser?: boolean) => void;
   /** Starts a chat in the project's `folder` with `text` as its first message; its slot, or null when none could start. */
   start: (folder: string, text: string) => string | null;
   /** Checks finished failed and nothing is dealing with them: the user should hear of it. */
@@ -332,7 +333,7 @@ export function usePrChecks(opts: PrChecksOptions) {
     const failures = await collectFailures(place, snap.checks);
     if (!alive.current) return;
     commit(folder, snap.pr.number, sentByUser(loopOf(folder, snap.pr.number), failureSig(snap)));
-    o.current.send(slot, buildFailureMessage(snap.pr, failures));
+    o.current.send(slot, buildFailureMessage(snap.pr, failures), true);
   };
 
   const refresh = (place: string) => {

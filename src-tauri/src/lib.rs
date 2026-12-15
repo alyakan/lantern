@@ -79,8 +79,6 @@ use tauri_plugin_dialog::DialogExt;
 
 pub struct AppState {
     conversations: Arc<conversations::Store>,
-    /// Each chat's automatic turns in a row (see auto_turns.rs).
-    auto_turns: auto_turns::AutoTurns,
     slots: Slots,
     /// The main agents and workers of every orchestra (see orchestra.rs).
     orchestra: Arc<orchestra::Orchestra>,
@@ -735,8 +733,8 @@ async fn run_web_request(app: &AppHandle, id: &str, run: bool, folder: Option<St
         _ => None,
     };
     let result = match (&action.target, holding) {
-        (_, Some(slot)) => send_user_message(app, &state, &slot, &action.text, SENT_BY_WEB_CLAUDE, &[], true).await.map(|_| slot),
-        (webclaude::store::Target::Chat(slot), None) if open(slot) => send_user_message(app, &state, slot, &action.text, SENT_BY_WEB_CLAUDE, &[], true).await.map(|_| slot.clone()),
+        (_, Some(slot)) => send_user_message(app, &state, &slot, &action.text, SENT_BY_WEB_CLAUDE, &[], Sender::Person).await.map(|_| slot),
+        (webclaude::store::Target::Chat(slot), None) if open(slot) => send_user_message(app, &state, slot, &action.text, SENT_BY_WEB_CLAUDE, &[], Sender::Person).await.map(|_| slot.clone()),
         // The canvas's chat was closed since (or wouldn't wake): a new chat in its project takes it.
         (target, None) => {
             let folder = match target {
@@ -822,7 +820,7 @@ impl remote::gateway::Host for RemoteHost {
             let state = app.state::<AppState>();
             // A chat this phone just started: its first message waits for the agent instead of finding none.
             agent_up(&state, &slot).await?;
-            send_user_message(&app, &state, &slot, &text, &by, &images, true).await.map(|_| ())
+            send_user_message(&app, &state, &slot, &text, &by, &images, Sender::Person).await.map(|_| ())
         })
     }
 
@@ -1427,6 +1425,11 @@ struct AppHost {
 
 impl orchestra::Host for AppHost {
     fn emit(&self, slot: &str, event: ui_event::UiEvent) {
+        // A note for the main agent waits with its conversation until it is sent (see auto_turns.rs): a reload or a restart
+        // finds it there.
+        if let ui_event::UiEvent::AgentWake { text } = &event {
+            self.app.state::<AppState>().conversations.auto(slot, |a| a.wait(text));
+        }
         publish(&self.app, slot, event);
     }
 
@@ -2824,8 +2827,8 @@ async fn fetch_endpoint_models(state: State<'_, AppState>, url: String, key_env:
 
 #[tauri::command]
 async fn start_session(app: AppHandle, state: State<'_, AppState>, slot: String, claude_path: String, folder: String, settings: Settings) -> Result<ProviderInfo, String> {
-    // A new conversation in the chat counts its automatic turns afresh (the window forgets a pause with it too).
-    state.auto_turns.reset(&slot);
+    // A new conversation in the chat counts its automatic turns afresh: its run is the conversation's (see auto_turns.rs), and
+    // the one it leaves keeps its own (after a window reload this slot may have held another chat's conversation).
     let started = start_agent(&app, &state, &slot, claude_path, folder, settings).await;
     // Up or not, a message sent to it no longer waits for it (see agent_up).
     state.remote.started(&slot);
@@ -2988,7 +2991,7 @@ async fn conversation_in(state: &AppState, session: &mut Option<Session>, cfg: &
         let path = history::transcript_path_with_aliases(&root, &cfg.folder, &aliases_for(state, &cfg.folder.to_string_lossy()), &native)?;
         history::replay(&path).events
     };
-    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), handoff: None, updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
+    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
 }
 
 /// Continues a long chat in a fresh session of the same provider, with only the words of the conversation carried over (as a
@@ -3311,33 +3314,65 @@ async fn set_model(state: State<'_, AppState>, slot: String, model: Option<Strin
 /// Returns the turn's number, which the Changes pane can ask about later (a Step-by-step page's changes).
 /// `auto`: Lantern sends it, not the user (an agents' note to a Lead): the user's hooks aren't run for it.
 /// `images`: pictures pasted into the box, checked as a phone's are (see remote::protocol::check_images).
-/// `notes`: its threads' notes, an automatic turn: refused once the chat has had its cap of them in a row (see auto_turns.rs).
-async fn send_message(app: AppHandle, state: State<'_, AppState>, slot: String, text: String, auto: Option<bool>, images: Option<Vec<remote::protocol::RemoteImage>>, notes: Option<bool>) -> Result<usize, String> {
+/// `notes`: the notes waiting for it (its threads'), joined: they stop waiting once sent.
+/// `by_user`: an `auto` message a person sent with a click (a pull request's button, a phone's work step): it is theirs, not
+/// one of Lantern's own. Every other `auto` message, and the notes, is an automatic turn and counts toward the cap.
+#[allow(clippy::too_many_arguments)]
+async fn send_message(app: AppHandle, state: State<'_, AppState>, slot: String, text: String, auto: Option<bool>, images: Option<Vec<remote::protocol::RemoteImage>>, notes: Option<bool>, by_user: Option<bool>) -> Result<usize, String> {
     let images = images.unwrap_or_default();
     remote::protocol::check_images(&images)?;
-    if notes == Some(true) {
-        return send_notes(&app, &state, &slot, &text).await;
+    if automatic(auto, notes, by_user) {
+        return send_auto(&app, &state, &slot, &text, notes == Some(true)).await;
     }
-    send_user_message(&app, &state, &slot, &text, remote::SENT_BY_DESKTOP, &images, auto != Some(true)).await
+    let sender = if auto == Some(true) { Sender::PersonsClick } else { Sender::Person };
+    send_user_message(&app, &state, &slot, &text, remote::SENT_BY_DESKTOP, &images, sender).await
 }
 
-/// Sends chat `slot` its threads' notes, as one automatic turn, unless it has had its cap of them in a row: then it says so to
-/// the window and every phone, and the notes wait in the window until the user says Continue or writes to it.
-async fn send_notes(app: &AppHandle, state: &AppState, slot: &str, text: &str) -> Result<usize, String> {
-    let take = state.auto_turns.take(slot);
+/// Who a message to a chat is from, which decides whether the user's hooks run for it and how it counts toward the cap on
+/// automatic turns (see auto_turns.rs).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sender {
+    /// Typed at the Mac or on a phone, or web Claude's work the user ran: the user's hooks apply, and it ends a run of
+    /// automatic turns.
+    Person,
+    /// Lantern's text, sent by a person's click (a pull request's button, a phone's work step): theirs, so it ends a run of
+    /// automatic turns, but no hooks run for it.
+    PersonsClick,
+    /// Lantern's own (its threads' notes, a carry-on note, CI's failures): an automatic turn, counted by `send_auto`.
+    Lantern,
+}
+
+/// Whether the window's message is an automatic turn, which counts toward the cap (see auto_turns.rs): its threads' notes,
+/// and every message of Lantern's own that no person sent.
+fn automatic(auto: Option<bool>, notes: Option<bool>, by_user: Option<bool>) -> bool {
+    notes == Some(true) || (auto == Some(true) && by_user != Some(true))
+}
+
+/// Sends chat `slot` a message of Lantern's own (its threads' notes when `notes`), as one automatic turn, unless it has had its
+/// cap of them in a row: then it says so to the window and every phone, and the message waits with the conversation until the
+/// user says Continue or writes to it.
+async fn send_auto(app: &AppHandle, state: &AppState, slot: &str, text: &str, notes: bool) -> Result<usize, String> {
+    let take = state.conversations.auto(slot, |a| {
+        let take = a.take();
+        if take == auto_turns::Take::Paused && !notes {
+            a.wait_first(text);
+        }
+        take
+    });
     if take == auto_turns::Take::Paused {
         publish(app, slot, ui_event::UiEvent::AutoPaused { paused: true });
         return Err(auto_turns::PAUSED.into());
     }
-    match send_user_message(app, state, slot, text, remote::SENT_BY_DESKTOP, &[], false).await {
+    match send_user_message(app, state, slot, text, remote::SENT_BY_DESKTOP, &[], Sender::Lantern).await {
         Ok(turn) => {
+            state.conversations.auto(slot, |a| a.sent(text));
             if take == auto_turns::Take::Last {
                 publish(app, slot, ui_event::UiEvent::AutoPaused { paused: true });
             }
             Ok(turn)
         }
         Err(e) => {
-            state.auto_turns.give_back(slot);
+            state.conversations.auto(slot, |a| a.give_back());
             Err(e)
         }
     }
@@ -3346,7 +3381,7 @@ async fn send_notes(app: &AppHandle, state: &AppState, slot: &str, text: &str) -
 /// The user said Continue to a chat paused after its cap of automatic turns (at the Mac or on a phone): it counts again, and
 /// the window sends what waited.
 fn continue_turns(app: &AppHandle, state: &AppState, slot: &str) {
-    state.auto_turns.reset(slot);
+    state.conversations.auto(slot, |a| a.by_user());
     publish(app, slot, ui_event::UiEvent::AutoPaused { paused: false });
 }
 
@@ -3358,17 +3393,18 @@ fn continue_auto_turns(app: AppHandle, state: State<'_, AppState>, slot: String)
 /// Sends what the user typed (in the window, or on a paired phone: `sent_by`, with the `images` it attached) to chat `slot`.
 /// Every client is told of it first, so it comes before Claude's answer; the window, which shows its own messages already,
 /// isn't. The pictures go to Claude and nowhere else: clients are told only how many there were. `hooks`: the user's hooks
-/// apply to it (not to what Lantern sends in their place).
-async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: &str, sent_by: &str, images: &[remote::protocol::RemoteImage], hooks: bool) -> Result<usize, String> {
+/// apply to it (not to what Lantern sends in their place) only when a `Sender::Person` sent it.
+async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: &str, sent_by: &str, images: &[remote::protocol::RemoteImage], sender: Sender) -> Result<usize, String> {
+    let hooks = sender == Sender::Person;
     if images.is_empty() && matches!(text.trim(), "/clear" | "/compact") {
         conversation_action_inner(app, slot, text.trim().trim_start_matches('/'), Some(sent_by)).await?;
         return Ok(0);
     }
     let s = state.slots.get(slot)?;
     // A person's own message (typed at the Mac or on a phone, or web Claude's work the user ran) ends a run of automatic turns.
-    if state.auto_turns.sent(slot, hooks) {
-        publish(app, slot, ui_event::UiEvent::AutoPaused { paused: false });
-    }
+    // The window hears that it isn't paused only once this message has gone (below): until then it sends none of the notes
+    // that wait, which go after this message, in a turn of their own.
+    let was_paused = sender != Sender::Lantern && state.conversations.auto(slot, |a| a.by_user());
     let _control = s.control.lock().await;
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
@@ -3398,6 +3434,10 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     let turn = match send_text(app, slot, &s, &sent, blocks).await {
         Ok(turn) => turn,
         Err(e) => {
+            // Not sent: it is still paused.
+            if was_paused {
+                state.conversations.auto(slot, |a| a.turns = a.turns.max(auto_turns::LIMIT));
+            }
             if sent != text {
                 s.hooks.arm_pre();
             }
@@ -3407,6 +3447,9 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
             return Err(e);
         }
     };
+    if was_paused {
+        publish(app, slot, ui_event::UiEvent::AutoPaused { paused: false });
+    }
     // Said to a worker by the user themselves: its main agent hears of it with its next wake-up.
     state.orchestra.note_user_message(slot, text);
     Ok(turn)
@@ -4353,7 +4396,7 @@ async fn request_new_chat(app: &AppHandle, folder: String, text: String, by: Str
     if !images.is_empty() {
         // An older phone's first message with pictures: it goes from here, once the chat's agent is running.
         agent_up(&state, &slot).await.map_err(|_| "The chat started, but your message and photos didn't go. Open the chat and send them again.".to_string())?;
-        send_user_message(app, &state, &slot, &text, &format!("{by}:first"), &images, true).await?;
+        send_user_message(app, &state, &slot, &text, &format!("{by}:first"), &images, Sender::Person).await?;
     }
     Ok(slot)
 }
@@ -5044,6 +5087,10 @@ pub struct OpenedSession {
     moved_from: Option<String>,
     read_only: Option<String>,
     provider: ProviderInfo,
+    /// It had had its cap of automatic turns when it was last open (see auto_turns.rs): it opens paused.
+    auto_paused: bool,
+    /// Its threads' notes that hadn't been sent, oldest first: the window holds them again and sends them when it may.
+    waiting: Vec<String>,
 }
 
 /// Replays a past session into a chat, refills its change tracker from the session's edits, and continues it with `--resume`.
@@ -5059,7 +5106,6 @@ async fn open_session(
     session_id: String,
 ) -> Result<OpenedSession, String> {
     let s = slot_for(&app, &state, &slot)?;
-    state.auto_turns.reset(&slot);
     let archived = state.conversations.get(&session_id);
     if let Some(chat) = &archived { settings.provider = chat.provider; settings.endpoint = chat.endpoint.clone(); settings.model = chat.model.clone(); settings.effort = chat.effort.clone(); }
     // A worker of a main agent that isn't open (it was closed, or restored on its own) reopens as an ordinary chat.
@@ -5107,12 +5153,17 @@ async fn open_session(
         if lowered { told_ask(&app, &slot); }
         if let Some(parent) = &parent_slot { lower_worker(&app, &state, &slot, main_ceiling(&state, parent)).await; }
         s.changes.lock().unwrap().restore(edits, before_last);
-        return Ok(OpenedSession { events: page.events, earlier: page.hidden, moved_from: None, read_only: None, provider });
+        // Paused and waiting as it was left (a reload, a restart, a chat put to sleep): every phone hears it is paused too.
+        let auto = state.conversations.auto(&slot, |a| a.clone());
+        if auto.paused() {
+            publish(&app, &slot, ui_event::UiEvent::AutoPaused { paused: true });
+        }
+        return Ok(OpenedSession { events: page.events, earlier: page.hidden, moved_from: None, read_only: None, provider, auto_paused: auto.paused(), waiting: auto.waiting });
     }
     if cfg.provider.reads_transcript_from_agent() {
         launch(&app, &slot, &s, cfg, true).await?;
         let events = s.session.lock().await.as_mut().ok_or("The session did not start")?.transcript().await?;
-        return Ok(OpenedSession { events, earlier: 0, moved_from: None, read_only: None, provider });
+        return Ok(OpenedSession { events, earlier: 0, moved_from: None, read_only: None, provider, auto_paused: false, waiting: vec![] });
     }
     let root = projects_root()?;
     let folder = cfg.folder.clone();
@@ -5130,12 +5181,12 @@ async fn open_session(
     match ready {
         relocate::Ready::ReadOnly { source, reason } => {
             let page = tauri::async_runtime::spawn_blocking(move || history::page(history::replay(&source).events, None, history::PAGE_TURNS)).await.map_err(|e| e.to_string())?;
-            Ok(OpenedSession { events: page.events, earlier: page.hidden, moved_from: None, read_only: Some(reason), provider })
+            Ok(OpenedSession { events: page.events, earlier: page.hidden, moved_from: None, read_only: Some(reason), provider, auto_paused: false, waiting: vec![] })
         }
         relocate::Ready::Resumable(path) => {
             let mut replayed = tauri::async_runtime::spawn_blocking(move || history::replay(&path)).await.map_err(|e| e.to_string())?;
             // The window gets the last turns; the change tracker below is filled from every edit of the session, shown or not.
-            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), handoff: None, updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
+            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
             let page = history::page(std::mem::take(&mut replayed.events), None, history::PAGE_TURNS);
             // Registered before it starts, so its first events are seen, and unregistered if it never does.
             if let Some(w) = worker {
@@ -5160,7 +5211,7 @@ async fn open_session(
             s.changes.lock().unwrap().restore(replayed.edits, replayed.edits_before_last_turn);
             // Its messages are numbered afresh from here, so an earlier numbering's restore points can't be asked for.
             s.checkpoints.forget();
-            Ok(OpenedSession { events: page.events, earlier: page.hidden, moved_from, read_only: None, provider })
+            Ok(OpenedSession { events: page.events, earlier: page.hidden, moved_from, read_only: None, provider, auto_paused: false, waiting: vec![] })
         }
     }
 }
@@ -5391,7 +5442,7 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 following.tick();
             });
-            app.manage(AppState { auto_turns: Default::default(), conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: Arc::new(OnceLock::new()), titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
+            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: Arc::new(OnceLock::new()), titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
             // Web Claude: its cards and Settings follow what changes, it follows the turns it started, and if it was left on it
             // listens again from launch.
             start_web_claude_wiring(app.handle());
@@ -5879,6 +5930,22 @@ mod tests {
         let with = |notes| SessionConfig { helper: HelperConfig { project_notes: conversations::notes_with(notes, Some(&handoff)), ..thread_config().helper }, ..thread_config() };
         assert_eq!(notes_for_thread(&with(Some("Use pnpm."))).as_deref(), Some("Use pnpm."));
         assert_eq!(notes_for_thread(&with(None)), None);
+    }
+
+    #[test]
+    fn every_message_no_person_sent_is_an_automatic_turn() {
+        // Typed at the Mac.
+        assert!(!automatic(None, None, None));
+        assert!(!automatic(Some(false), None, None));
+        // Its threads' notes, and every other message of Lantern's own: a carry-on note, a resume after a plan-limit pause,
+        // CI's failures. They used to pass as the user's when they came without the notes flag.
+        assert!(automatic(None, Some(true), None));
+        assert!(automatic(Some(true), None, None));
+        assert!(automatic(Some(true), Some(false), None));
+        // A person's click (a pull request's button, a phone's work step): theirs, though no hooks run for it.
+        assert!(!automatic(Some(true), None, Some(true)));
+        // The notes are Lantern's whatever else is said.
+        assert!(automatic(Some(true), Some(true), Some(true)));
     }
 
     fn thread_config() -> SessionConfig {

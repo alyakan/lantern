@@ -14,9 +14,10 @@ const saved: SavedChat[] = [{ sessionId: "c0ffee", folder: FOLDER, title: "Coord
 type Args = Record<string, any>;
 const note = (n: number) => `[Lantern: thread "Login form" (w${n}) finished its turn.]`;
 
-async function launch() {
+async function launch(kept?: { paused: boolean; waiting: string[] }) {
   const mock = await import("./dev/mockBackend");
   mock.installMockBackend({});
+  mock.mockAutoTurnsSaved("c0ffee", kept);
   const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Args, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
   const calls: [string, Args][] = [];
   const answer = internals.invoke;

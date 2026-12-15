@@ -113,6 +113,7 @@ describe("the pull request loop", () => {
     expect(send.mock.calls[0][1]).toContain("Untrusted output from CI");
     expect(send.mock.calls[0][1]).toContain("expected 1 got 2");
     expect(send.mock.calls[0][1]).not.toContain("Lantern sent this on its own");
+    expect(send.mock.calls[0][2], "the user's button sent it").toBe(true);
     expect(prFailureLog).toHaveBeenCalledWith(FOLDER, "1");
     expect(result.current.views[FOLDER].needsYou).toBe(false);
   });
@@ -123,6 +124,7 @@ describe("the pull request loop", () => {
     await settle();
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][1]).toContain('try 1 of 3');
+    expect(send.mock.calls[0][2], "Lantern sent it on its own: an automatic turn").toBeFalsy();
     expect(send.mock.calls[0][1]).toContain("Lantern sent this on its own");
     expect(onFailed).not.toHaveBeenCalled();
     expect(result.current.views[FOLDER].loop).toMatchObject({ tries: 1, status: "waiting" });

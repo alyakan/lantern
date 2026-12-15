@@ -343,6 +343,10 @@ export interface OpenedSession {
   read_only: string | null;
   /** The CLI the chat runs on, and what it can do. */
   provider?: ProviderInfo;
+  /** It had had its cap of automatic turns when last open: it opens paused (see auto_turns.rs). */
+  auto_paused?: boolean;
+  /** Its threads' notes not sent yet, oldest first. */
+  waiting?: string[];
 }
 
 /** A run of a session's turns read from its transcript, and how many turns come before them. */

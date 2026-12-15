@@ -146,7 +146,8 @@ export const api = {
   /** `auto`: Lantern sends it, not the user (an agents' note to a Lead): the user's hooks aren't run for it. */
   /** `images`: pictures pasted into the box (see lib/images.ts), sent to Claude with the text. */
   /** `notes`: its threads' notes, an automatic turn, which the Mac refuses once the chat has had its cap of them (lib/autoTurns.ts). */
-  sendMessage: (slot: string, text: string, auto?: boolean, images?: PastedImage[], notes?: boolean) => invoke<number>("send_message", { slot, text, ...(auto ? { auto } : {}), ...(images?.length ? { images } : {}), ...(notes ? { notes } : {}) }),
+  /** `byUser`: an `auto` message a person sent with a click; every other `auto` one is an automatic turn (see auto_turns.rs). */
+  sendMessage: (slot: string, text: string, auto?: boolean, images?: PastedImage[], notes?: boolean, byUser?: boolean) => invoke<number>("send_message", { slot, text, ...(auto ? { auto } : {}), ...(images?.length ? { images } : {}), ...(notes ? { notes } : {}), ...(byUser ? { byUser } : {}) }),
   /** Continue for a chat paused after its cap of automatic turns: it counts again, and its waiting notes go. */
   continueAutoTurns: (slot: string) => invoke<void>("continue_auto_turns", { slot }),
   /**
