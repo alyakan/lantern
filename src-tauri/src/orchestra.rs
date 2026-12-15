@@ -260,6 +260,9 @@ struct Worker {
     waiting_since: Option<Instant>,
     /// Bumped whenever it stops waiting, so a notice timer set for an earlier wait finds out it is stale.
     wait_seq: u64,
+    /// Bumped as a stop begins: a move to another account that was starting its claude meanwhile stops what it left running.
+    /// (Not its status: the new claude's start makes a stopped thread idle again, as a restart from its window should.)
+    stops: u64,
     merge: Merge,
     /// The merge as it was last proposed: approving merges that and nothing else.
     proposed: Option<Proposed>,
@@ -468,6 +471,7 @@ impl Orchestra {
                 waiting_on: None,
                 waiting_since: None,
                 wait_seq: 0,
+                stops: 0,
                 merge: Merge::None,
                 tests: TestsState::default(),
                 proposed: None,
@@ -831,6 +835,7 @@ impl Orchestra {
                     waiting_on: None,
                     waiting_since: None,
                     wait_seq: 0,
+                stops: 0,
                     merge: Merge::None,
                     tests: TestsState::default(),
                     proposed: None,
@@ -1318,12 +1323,20 @@ impl Orchestra {
                 Status::Asleep | Status::Ended | Status::Stopped | Status::Idle => {}
             }
         }
+        let stops = |o: &Self| o.inner.lock().unwrap().workers.get(slot).map(|w| w.stops);
+        let before = stops(self);
         let how = self.host.follow_account(slot).await;
         // Stopped while its claude was being started: the stop doesn't wait for a start for long, so one of the two claudes may be
-        // left running. A stopped thread has none.
-        let stopped = self.inner.lock().unwrap().workers.get(slot).is_some_and(|w| w.status == Status::Stopped);
-        if stopped {
+        // left running, whether the start worked or not. A stopped thread has none.
+        if stops(self) != before {
             self.host.stop(slot).await;
+            // And it says so again: the new claude's start had made it idle, in the window too.
+            if let Some(w) = self.inner.lock().unwrap().workers.get_mut(slot) {
+                w.status = Status::Stopped;
+                w.waiting_on = None;
+                w.wait_seq += 1;
+            }
+            self.host.emit(slot, UiEvent::AgentStopped { reason: None });
             return Ok(Followed::Following);
         }
         how
@@ -1381,6 +1394,10 @@ impl Orchestra {
             // Not started yet: only its setup can be stopped, and the user says what happens to it then.
             self.end_setup(&id).await;
             return Ok(format!("Stopped the setup of {id}; it hasn't started. The user decides whether to start it anyway, run setup again or close it."));
+        }
+        // Counted before its claude is stopped, which can take a while: a move that ends meanwhile knows to stop what it started.
+        if let Some(w) = self.inner.lock().unwrap().workers.get_mut(&id) {
+            w.stops += 1;
         }
         self.host.stop(&id).await;
         let worktree = {
@@ -1579,6 +1596,9 @@ impl Orchestra {
         }
         self.cancel_merge_tests(worker);
         self.end_setup(worker).await;
+        if let Some(w) = self.inner.lock().unwrap().workers.get_mut(worker) {
+            w.stops += 1;
+        }
         self.host.stop(worker).await;
         // A branch Lantern didn't make (an older save names what the worktree had checked out) stays, whatever happens.
         let (branch, e) = (wt.branch.clone(), env);

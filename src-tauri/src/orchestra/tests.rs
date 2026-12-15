@@ -33,6 +33,8 @@ struct FakeHost {
     follow_says: Mutex<Option<Result<Followed, String>>>,
     /// Set: a thread that follows is in the middle of its new claude's start until this is told it is up.
     follow_waits: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Set: stopping a claude takes until this is notified (the app waits up to 2 s for a start that holds the chat).
+    stop_waits: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// Each chat's control, as the app has it (see Slot::control).
     controls: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -89,7 +91,13 @@ impl Host for FakeHost {
         })
     }
     fn stop<'a>(&'a self, slot: &'a str) -> Fut<'a, ()> {
-        Box::pin(async move { self.stopped.lock().unwrap().push(slot.to_string()) })
+        Box::pin(async move {
+            self.stopped.lock().unwrap().push(slot.to_string());
+            let waits = self.stop_waits.lock().unwrap().take();
+            if let Some(up) = waits {
+                up.notified().await;
+            }
+        })
     }
     fn control<'a>(&'a self, slot: &'a str) -> Fut<'a, Option<tokio::sync::OwnedMutexGuard<()>>> {
         let control = self.controls.lock().unwrap().entry(slot.to_string()).or_default().clone();
@@ -2060,9 +2068,40 @@ async fn a_thread_stopped_while_it_follows_stays_stopped() {
     }
     call(&o, "stop_thread", json!({"id": "w1"})).await.unwrap();
     assert_eq!(*host.stopped.lock().unwrap(), ["w1"]);
+    // The new claude comes up on the other account, which on its own would make a stopped thread idle again.
+    o.observe("w1", &UiEvent::SessionStarted { session_id: "moved".into(), model: "m".into(), cwd: "/".into(), permission_mode: "auto".into(), claude_version: "1".into() });
     up.notify_one();
     // Whichever claude the start left running is stopped too.
     assert_eq!(follows.await.unwrap(), Ok(Followed::Following));
+    assert_eq!(*host.stopped.lock().unwrap(), ["w1", "w1"]);
+    assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("stopped"));
+}
+
+#[tokio::test]
+async fn a_thread_whose_move_fails_while_it_is_being_stopped_is_stopped_all_the_same() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.observe("w1", &done("Done."));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let stopping = Arc::new(tokio::sync::Notify::new());
+    *host.follow_waits.lock().unwrap() = Some(started.clone());
+    *host.follow_says.lock().unwrap() = Some(Err("It didn't start.".into()));
+    *host.stop_waits.lock().unwrap() = Some(stopping.clone());
+    let follows = tokio::spawn({ let o = o.clone(); async move { o.follow_account("w1").await } });
+    while host.followed.lock().unwrap().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    // The stop has begun (its claude is being stopped) when the move's start fails, leaving the old claude running.
+    let stops = tokio::spawn({ let o = o.clone(); async move { call(&o, "stop_thread", json!({"id": "w1"})).await } });
+    while host.stopped.lock().unwrap().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    started.notify_one();
+    let followed = follows.await.unwrap();
+    stopping.notify_one();
+    stops.await.unwrap().unwrap();
+    // The claude the failed start left running is stopped too.
+    assert_eq!(followed, Ok(Followed::Following));
     assert_eq!(*host.stopped.lock().unwrap(), ["w1", "w1"]);
     assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("stopped"));
 }
