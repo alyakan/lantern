@@ -542,6 +542,12 @@
                 ```svg
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 60"><circle cx="30" cy="30" r="18" fill="#0b6e8f"/><circle cx="90" cy="30" r="18" fill="#f2b705"/><circle cx="150" cy="30" r="18" fill="#17703a"/><text x="190" y="36" font-family="-apple-system" font-size="16" fill="#8c877d">…</text></svg>
                 ```
+
+                And one with no size of its own (its handler never runs):
+
+                ```svg
+                <svg xmlns="http://www.w3.org/2000/svg" onload="document.body.innerHTML='ran'"><rect x="10" y="10" width="160" height="60" rx="14" fill="#5b3fa8"/></svg>
+                ```
                 """),
                 .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 6_000)),
                 you("u2", "How does the phone reach the Mac? Draw it.", at: now - 4 * min),
