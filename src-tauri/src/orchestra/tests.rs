@@ -31,6 +31,10 @@ struct FakeHost {
     /// The threads asked to follow their main agent's account, and what came of it (None: it was moved).
     followed: Mutex<Vec<String>>,
     follow_says: Mutex<Option<Result<Followed, String>>>,
+    /// Set: a thread that follows is in the middle of its new claude's start until this is told it is up.
+    follow_waits: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Each chat's control, as the app has it (see Slot::control).
+    controls: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Host for FakeHost {
@@ -87,12 +91,20 @@ impl Host for FakeHost {
     fn stop<'a>(&'a self, slot: &'a str) -> Fut<'a, ()> {
         Box::pin(async move { self.stopped.lock().unwrap().push(slot.to_string()) })
     }
+    fn control<'a>(&'a self, slot: &'a str) -> Fut<'a, Option<tokio::sync::OwnedMutexGuard<()>>> {
+        let control = self.controls.lock().unwrap().entry(slot.to_string()).or_default().clone();
+        Box::pin(async move { Some(control.lock_owned().await) })
+    }
     fn account(&self, slot: &str) -> Option<PathBuf> {
         self.accounts.lock().unwrap().get(slot).cloned()
     }
     fn follow_account<'a>(&'a self, slot: &'a str) -> Fut<'a, Result<Followed, String>> {
         Box::pin(async move {
             self.followed.lock().unwrap().push(slot.to_string());
+            let waits = self.follow_waits.lock().unwrap().clone();
+            if let Some(up) = waits {
+                up.notified().await;
+            }
             self.follow_says.lock().unwrap().clone().unwrap_or(Ok(Followed::Moved))
         })
     }
@@ -1984,6 +1996,44 @@ async fn a_thread_follows_its_chats_account_only_at_rest() {
     *host.follow_says.lock().unwrap() = Some(Err("not signed in".into()));
     assert_eq!(follow("w1").await, Err("not signed in".into()));
     assert!(follow("s1").await.is_err(), "a chat that is no thread has nobody to follow");
+}
+
+#[tokio::test]
+async fn a_thread_that_follows_never_locks_out_a_message_that_wakes_it() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.observe("w1", &done("Done."));
+    o.sleep_agent("w1").await.unwrap();
+    // The user's message to the asleep thread has its control, and is about to wake it; the coordinator's move asks meanwhile.
+    let message = host.control("w1").await;
+    let follows = tokio::spawn({ let o = o.clone(); async move { o.follow_account("w1").await } });
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    let woken = tokio::time::timeout(Duration::from_secs(2), o.wake_agent("w1")).await;
+    assert!(matches!(woken, Ok(Ok(()))), "the message and the move wait for each other: {woken:?}");
+    drop(message);
+    assert_eq!(tokio::time::timeout(Duration::from_secs(2), follows).await.expect("the move goes on after it").unwrap(), Ok(Followed::Moved));
+}
+
+#[tokio::test]
+async fn a_thread_stopped_while_it_follows_stays_stopped() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.observe("w1", &done("Done."));
+    let up = Arc::new(tokio::sync::Notify::new());
+    *host.follow_waits.lock().unwrap() = Some(up.clone());
+    let follows = tokio::spawn({ let o = o.clone(); async move { o.follow_account("w1").await } });
+    while host.followed.lock().unwrap().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    call(&o, "stop_thread", json!({"id": "w1"})).await.unwrap();
+    assert_eq!(*host.stopped.lock().unwrap(), ["w1"]);
+    up.notify_one();
+    // Whichever claude the start left running is stopped too.
+    assert_eq!(follows.await.unwrap(), Ok(Followed::Following));
+    assert_eq!(*host.stopped.lock().unwrap(), ["w1", "w1"]);
+    assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("stopped"));
 }
 
 #[tokio::test]

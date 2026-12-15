@@ -22,7 +22,9 @@ pub struct SlotEvent {
 pub type FileIndex = (std::path::PathBuf, std::time::Instant, Arc<Vec<String>>);
 
 pub struct Slot {
-    pub control: tokio::sync::Mutex<()>,
+    /// One message or change of settings at a time. Always taken before the orchestra's sleep lock and before `session`: a message
+    /// to an asleep thread holds it while it waits to wake the thread.
+    pub control: Arc<tokio::sync::Mutex<()>>,
     pub models: Mutex<Vec<crate::ui_event::ModelOption>>,
     /// Its own lock, so starting or stopping one chat never waits on another.
     pub session: tokio::sync::Mutex<Option<Session>>,

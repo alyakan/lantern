@@ -31,6 +31,8 @@ type Args = Record<string, any>;
 /** What the backend answers when a thread is asked to follow, by its name ("moved" unless the test says otherwise). */
 let answers: Record<string, () => unknown>;
 let setAccountFails: string | null;
+/** Set: the coordinator's restart takes until this is done. */
+let restart: Promise<void> | null;
 
 async function launch() {
   window.history.replaceState({}, "", "/?accounts=1");
@@ -43,6 +45,9 @@ async function launch() {
   internals.invoke = async (cmd, args = {}, options) => {
     calls.push([cmd, args]);
     if (cmd === "set_account" && setAccountFails) throw setAccountFails;
+    if (cmd === "set_account" && restart) await restart;
+    // (Not the mock's: the reply it plays would go on into the next test.)
+    if (cmd === "send_message") return 1;
     if (cmd === "orchestra_follow_account") {
       const name = args.slot === slotOf("9b7e01") ? "Login form" : "API docs";
       return (answers[name] ?? (() => "moved"))();
@@ -86,6 +91,7 @@ describe("a coordinator is moved to another Claude account", () => {
     localStorage.clear();
     answers = {};
     setAccountFails = null;
+    restart = null;
     localStorage.setItem("settings.lastFolder", JSON.stringify(FOLDER));
     localStorage.setItem("session.openChats", JSON.stringify(saved));
   });
@@ -144,6 +150,36 @@ describe("a coordinator is moved to another Claude account", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try moving API docs again" }));
     await screen.findByText("Moved to Work, with all 3 of its threads.");
     await waitFor(() => expect(savedAccounts()["5d2f44"]).toBe("work"));
+  });
+
+  it("gives a thread's note that comes during the coordinator's restart to its new claude, once", async () => {
+    let up = () => {};
+    restart = new Promise((r) => (up = r));
+    const { sent, slotOf, emit } = await launch();
+    await choose(/^Default login/, "Work");
+    await waitFor(() => expect(sent("set_account")).toHaveLength(1));
+    const notes = () => sent("send_message").filter((a) => a.slot === slotOf("c0ffee") && String(a.text).includes("Login form is done"));
+    await emit(slotOf("c0ffee"), { kind: "agent_wake", text: "[Lantern: Login form is done]" });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(notes()).toHaveLength(0);
+    up();
+    await waitFor(() => expect(notes()).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(notes()).toHaveLength(1);
+  });
+
+  it("still gives it the note when the move is refused", async () => {
+    let no = (_: string) => {};
+    restart = new Promise((_, reject) => (no = reject));
+    const { sent, slotOf, emit } = await launch();
+    await choose(/^Default login/, "Work");
+    await waitFor(() => expect(sent("set_account")).toHaveLength(1));
+    await emit(slotOf("c0ffee"), { kind: "agent_wake", text: "[Lantern: Login form is done]" });
+    no("This chat just started on something, so it wasn't moved. Try again once it's done.");
+    await screen.findByText(/^This chat just started on something/);
+    await waitFor(() => expect(sent("send_message").filter((a) => String(a.text).includes("Login form is done"))).toHaveLength(1));
+    expect(sent("orchestra_follow_account")).toEqual([]);
+    expect(savedAccounts().c0ffee ?? "").toBe("");
   });
 
   it("moves none of them when it can't move itself", async () => {

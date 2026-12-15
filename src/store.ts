@@ -451,6 +451,8 @@ export type Action =
   | { type: "earlier_loaded"; sessionId: string; events: UiEvent[]; expected: number; hidden: number }
   | { type: "earlier_failed"; text: string }
   | { type: "session_ready" }
+  /** A restart didn't happen and its claude goes on as it was, still counting from `seen` (what it had cost and used before "restarting"). */
+  | { type: "restart_refused"; seen: Pick<State, "costSeen" | "sessionTokens"> }
   /** Its claude was started again behind the scenes (a thread that followed its coordinator's account): the chat goes on as it is. */
   | { type: "claude_replaced" }
   /** The chat goes to sleep (see Status): its history is dropped, and `title` is what it is called until it wakes. */
@@ -1036,6 +1038,16 @@ export function reducer(state: State, action: Action): State {
         // Continue fresh: a new session, whose context is its own (none until it reports it). Its first call isn't known: the
         // messages before it stay on screen, so it doesn't look like a new conversation (see startsAfresh).
         ...(action.fresh ? { contextUsed: null, firstCall: null } : {}),
+      };
+    // What "restarting" put away is the running claude's own count again (or what it has reported since).
+    case "restart_refused":
+      return {
+        ...state,
+        status: state.status === "starting" ? "idle" : state.status,
+        costBase: state.costBase - action.seen.costSeen,
+        costSeen: state.costSeen || action.seen.costSeen,
+        tokenBase: state.tokenBase - action.seen.sessionTokens,
+        sessionTokens: state.sessionTokens || action.seen.sessionTokens,
       };
     // As for "restarting": the new claude counts from nothing.
     case "claude_replaced":

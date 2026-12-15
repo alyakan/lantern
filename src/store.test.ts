@@ -479,6 +479,17 @@ describe("reducer", () => {
     expect(s.model).toBe("m");
   });
 
+  it("a restart that was refused leaves the chat and what it has cost as they were", () => {
+    const before: State = { ...running, status: "idle", costBase: 1, costSeen: 2, tokenBase: 10, sessionTokens: 20 };
+    const seen = { costSeen: 2, sessionTokens: 20 };
+    const asked = reducer(before, { type: "restarting" });
+    expect(reducer(asked, { type: "restart_refused", seen })).toMatchObject({ status: "idle", costBase: 1, costSeen: 2, tokenBase: 10, sessionTokens: 20 });
+    // Its claude reported meanwhile (its total, as ever): nothing is counted twice.
+    const after = reducer({ ...asked, status: "running", costSeen: 2.5, sessionTokens: 25 }, { type: "restart_refused", seen });
+    expect(after).toMatchObject({ status: "running", costSeen: 2.5 });
+    expect(totalCost(after)).toBe(3.5);
+  });
+
   it("a claude replaced behind the scenes keeps what the chat has cost, and leaves the chat as it was", () => {
     const before: State = { ...running, status: "idle", costBase: 1, costSeen: 2, tokenBase: 10, sessionTokens: 20 };
     const s = reducer(before, { type: "claude_replaced" });

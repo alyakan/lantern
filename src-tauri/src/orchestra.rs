@@ -172,7 +172,12 @@ pub trait Host: Send + Sync + 'static {
     fn account(&self, _slot: &str) -> Option<PathBuf> {
         None
     }
+    /// Holds thread `slot`'s control (see `Slot::control`) for as long as what this gives is kept.
+    fn control<'a>(&'a self, _slot: &'a str) -> Fut<'a, Option<tokio::sync::OwnedMutexGuard<()>>> {
+        Box::pin(async { None })
+    }
     /// Starts thread `slot`'s claude again, on the same conversation, on its main agent's Claude account when it is on another.
+    /// Its `control` is held.
     /// Only while it is at rest: a turn, a question to the user and background tasks are never cut off (`Followed::Busy`).
     fn follow_account<'a>(&'a self, _slot: &'a str) -> Fut<'a, Result<Followed, String>> {
         Box::pin(async { Ok(Followed::Following) })
@@ -1274,6 +1279,9 @@ impl Orchestra {
     /// background tasks is left alone and said to be busy: whoever asked asks again once it rests. On an error its claude goes
     /// on as it was, on its old account.
     pub async fn follow_account(self: &Arc<Self>, slot: &str) -> Result<Followed, String> {
+        // First: a message to it holds this while it waits for the lock below, to wake it. The other way round each waits for the
+        // other for good, and every sleep and wake in the app behind them.
+        let _control = self.host.control(slot).await;
         // Not while it is being put to sleep or woken, which start and stop the same claude.
         let _one = self.asleep.lock().await;
         {
@@ -1286,7 +1294,15 @@ impl Orchestra {
                 Status::Asleep | Status::Ended | Status::Stopped | Status::Idle => {}
             }
         }
-        self.host.follow_account(slot).await
+        let how = self.host.follow_account(slot).await;
+        // Stopped while its claude was being started: the stop doesn't wait for a start for long, so one of the two claudes may be
+        // left running. A stopped thread has none.
+        let stopped = self.inner.lock().unwrap().workers.get(slot).is_some_and(|w| w.status == Status::Stopped);
+        if stopped {
+            self.host.stop(slot).await;
+            return Ok(Followed::Following);
+        }
+        how
     }
 
     fn is_asleep(&self, slot: &str) -> bool {

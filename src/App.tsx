@@ -965,6 +965,7 @@ export default function App() {
   // one: a phone moves its own. Its threads follow once it is there; if it can't go, they stay where they are, with it.
   const moveToAccount = (slot: string, id: string, moved?: () => void) => {
     const was = accountBySlotRef.current[slot] ?? "";
+    const { costSeen, sessionTokens } = latestChats.current.slots[slot];
     to(slot)({ type: "restarting" });
     api.setAccount(slot, id || null).then(
       () => {
@@ -976,7 +977,8 @@ export default function App() {
         threadAccounts.follow(slot, Object.entries(latestChats.current.agents).filter(([, a]) => a.parent === slot).map(([thread]) => thread), was, true);
       },
       (e) => {
-        to(slot)({ type: "session_ready" });
+        // Its claude goes on on the old account (also when a thread's note had just given it a turn, which the backend won't cut off).
+        to(slot)({ type: "restart_refused", seen: { costSeen, sessionTokens } });
         to(slot)({ type: "failed", text: errText(e) });
       },
     );
