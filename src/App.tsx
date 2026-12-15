@@ -2113,11 +2113,13 @@ export default function App() {
     }
   };
 
-  const stopIn = (slot: string) => {
+  // `byUser`: the user pressed Stop. Lantern's own stops (the plan pause, a switch made "now") are not theirs, and a
+  // thread's coordinator must not be told the user stopped it (see orchestra::note_user_stop).
+  const stopIn = (slot: string, byUser = false) => {
     to(slot)({ type: "stop_requested" });
-    api.interrupt(slot).catch((e) => to(slot)({ type: "stop_failed", text: errText(e) }));
+    api.interrupt(slot, byUser).catch((e) => to(slot)({ type: "stop_failed", text: errText(e) }));
   };
-  const stop = () => stopIn(active);
+  const stop = () => stopIn(active, true);
 
   // `note`: what the user wrote on a reproduce or approval card; it goes back to Claude with the answer.
   // `answered`: the tool's input with what the user chose in it (AskUserQuestion's answers).
@@ -2417,7 +2419,7 @@ export default function App() {
     send: sendIn,
     // The canvas asked the user already (its Clear is confirmed in the menu), so this doesn't ask again.
     clear: (slot: string) => sendIn(slot, "/clear"),
-    stop: stopIn,
+    stop: (slot: string) => stopIn(slot, true),
     queue: (slot: string, items: string[]) => to(slot)({ type: "queue_set", items }),
     decide: decideIn,
     openFile: (slot: string, path: string) => {

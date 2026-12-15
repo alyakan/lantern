@@ -238,7 +238,11 @@ export const api = {
   /** Types into a running command: a reply ending in "\r", or "\u0004" to end its input. */
   shellInput: (slot: string, id: string, text: string) => invoke<void>("shell_input", { slot, id, text }),
   stopShell: (slot: string, id: string) => invoke<void>("stop_shell", { slot, id }),
-  interrupt: (slot: string) => invoke<void>("interrupt", { slot }),
+  /**
+   * `byUser`: the user pressed Stop (in the window, on a thread's card or node). Lantern's own stops (a plan pause, a
+   * switch made "now") leave it false, so a thread's coordinator isn't told the user stopped it.
+   */
+  interrupt: (slot: string, byUser = false) => invoke<void>("interrupt", { slot, byUser }),
   /**
    * `autoApprove`: Permissions Auto on Step by step (null keeps the chat's current setting). `team`: Workflow Team, which
    * makes the chat the Lead of a team (true) or an ordinary chat again (false); null leaves its role alone.

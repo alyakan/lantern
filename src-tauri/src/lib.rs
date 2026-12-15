@@ -989,7 +989,8 @@ impl remote::gateway::Host for RemoteHost {
     fn interrupt(&self, slot: String) -> remote::gateway::BoxFut<Result<(), String>> {
         let app = self.app.clone();
         Box::pin(async move {
-            stop_turn(&app, &slot).await;
+            // A phone's Stop is the user's.
+            stop_turn(&app, &slot, true).await;
             Ok(())
         })
     }
@@ -1522,11 +1523,14 @@ impl remote::gateway::Host for RemoteHost {
 /// Stops what chat `slot`'s claude is doing (Stop in the window, or a phone's): the prompts it was waiting on can't be
 /// answered any more, and every client is told so. The stop itself is told first, so what the interrupt leaves behind (the
 /// step it was in the middle of, and the turn's end) reads as stopped rather than as the work failing.
-async fn stop_turn(app: &AppHandle, slot: &str) {
+/// `by_user`: the user pressed Stop (in the window or on a phone), not Lantern (a plan pause, a switch made "now"): if it
+/// is a thread, its coordinator hears that the user stopped it.
+async fn stop_turn(app: &AppHandle, slot: &str, by_user: bool) {
     let state = app.state::<AppState>();
     let Ok(s) = state.slots.get(slot) else { return };
-    // Only the user stops a turn here (Stop in the window or on the phone): if it is a thread, its coordinator hears so.
-    state.orchestra.note_user_stop(slot);
+    if by_user {
+        state.orchestra.note_user_stop(slot);
+    }
     publish_state(&state, slot, ui_event::UiEvent::TurnStopping);
     // A message on its way holds the session: it interrupts as soon as it's in (see slots::Sending), unless it was sent
     // just before this Stop could say so, and then it's done here.
@@ -4335,8 +4339,9 @@ async fn stop_task(state: State<'_, AppState>, slot: String, task_id: String) ->
 }
 
 #[tauri::command]
-async fn interrupt(app: AppHandle, slot: String) -> Result<(), String> {
-    stop_turn(&app, &slot).await;
+async fn interrupt(app: AppHandle, slot: String, by_user: Option<bool>) -> Result<(), String> {
+    stop_turn(&app, &slot, by_user.unwrap_or(false)).await;
+
     Ok(())
 }
 

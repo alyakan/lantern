@@ -80,6 +80,8 @@ describe("changing a working chat at the Mac", () => {
     expect(of(calls, "interrupt")).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply now" }));
     await waitFor(() => expect(of(calls, "interrupt")).toHaveLength(1));
+    // Lantern's stop, not the user's: a thread's coordinator mustn't hear "the user stopped it, don't restart it".
+    expect(of(calls, "interrupt")[0][1]).toMatchObject({ byUser: false });
     await waitFor(() => expect(of(calls, "restart_session")).toHaveLength(1));
     expect(of(calls, "restart_session")[0][1]).toMatchObject({ mode: "auto" });
     await waitFor(() => expect(sent(calls).some((t) => t.includes(CONTINUE_TEXT))).toBe(true));
@@ -120,6 +122,7 @@ describe("a phone's change to a working chat", () => {
     await say(calls, "keep going until done");
     await fromPhone({ slot: slotOf(calls), change: { permissions: "auto" }, when: "now" });
     await waitFor(() => expect(of(calls, "interrupt")).toHaveLength(1));
+    expect(of(calls, "interrupt")[0][1]).toMatchObject({ byUser: false });
     await waitFor(() => expect(of(calls, "restart_session")).toHaveLength(1));
     expect(of(calls, "restart_session")[0][1]).toMatchObject({ mode: "auto" });
     await waitFor(() => expect(sent(calls).some((t) => t.includes(CONTINUE_TEXT))).toBe(true));
@@ -150,6 +153,9 @@ describe("a phone's change to a working chat", () => {
     allow = false;
     // The turn ends (stopped here by hand): the change comes to be applied, and is refused.
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    // The Stop button is the user's own stop.
+    await waitFor(() => expect(of(calls, "interrupt")).toHaveLength(1));
+    expect(of(calls, "interrupt")[0][1]).toMatchObject({ byUser: true });
     expect(await screen.findByText(/Auto from a phone was turned off/)).toBeInTheDocument();
     expect(of(calls, "restart_session")).toHaveLength(0);
   });
@@ -159,6 +165,8 @@ describe("a phone's change to a working chat", () => {
     await say(calls, "keep going until done");
     await fromPhone({ slot: slotOf(calls), change: { conversation: { effort: "low" } }, when: "now" });
     await waitFor(() => expect(of(calls, "interrupt")).toHaveLength(1));
+    expect(of(calls, "interrupt")[0][1]).toMatchObject({ byUser: false });
+
     await waitFor(() => expect(of(calls, "conversation_settings").some(([, a]) => JSON.stringify(a?.change) === '{"effort":"low"}')).toBe(true));
     await waitFor(() => expect(sent(calls).filter((t) => t.includes(CONTINUE_TEXT))).toHaveLength(1));
   });

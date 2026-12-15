@@ -69,7 +69,8 @@ const wrappers: [string, () => unknown, unknown[]][] = [
   ["suggestSetup", () => api.suggestSetup("/repo"), ["suggest_setup", { folder: "/repo" }]],
   ["answerSetup", () => api.answerSetup("w1", "start"), ["orchestra_setup_answer", { worker: "w1", answer: "start" }]],
   ["runProject", () => api.runProject("s1", "run-1"), ["run_project", { slot: "s1", id: "run-1" }]],
-  ["interrupt", () => api.interrupt("s1"), ["interrupt", { slot: "s1" }]],
+  ["interrupt", () => api.interrupt("s1"), ["interrupt", { slot: "s1", byUser: false }]],
+  ["interrupt (the user's Stop)", () => api.interrupt("s1", true), ["interrupt", { slot: "s1", byUser: true }]],
   ["restartSession", () => api.restartSession("s1", "ask", null), ["restart_session", { slot: "s1", mode: "ask", effort: null, autoApprove: null, team: null }]],
   [
     "restartSession (Step by step on Auto)",

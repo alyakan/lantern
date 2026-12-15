@@ -468,7 +468,7 @@ async fn a_prompt_nobody_answers_wakes_the_main_agent_after_a_while_but_a_quick_
 }
 
 #[tokio::test]
-async fn a_threads_question_left_unanswered_wakes_the_main_agent_once_and_its_answer_rides_with_the_next_wake_up() {
+async fn a_threads_question_never_wakes_the_main_agent_and_its_answer_rides_with_the_next_wake_up() {
     let (host, o, _r, _w) = setup();
     spawn(&o, "a").await;
     let questions = json!({"questions": [{"question": "Which route?", "header": "Route", "options": [{"label": "A"}, {"label": "B"}]}]});
@@ -476,47 +476,41 @@ async fn a_threads_question_left_unanswered_wakes_the_main_agent_once_and_its_an
     let list = call(&o, "list_threads", json!({})).await.unwrap();
     assert!(list.contains("waiting on the user") && list.contains("to answer its question") && list.contains("Which route?"), "{list}");
     tokio::time::sleep(Duration::from_millis(150)).await;
-    // Still unanswered after the wait: one note, however long it goes on.
-    let wakes = host.wakes();
-    assert_eq!(wakes.len(), 1, "{wakes:?}");
-    assert!(wakes[0].starts_with("[Lantern: thread \"a\" (w1) asked the user a question ") && wakes[0].contains("still unanswered (quoted): \"Which route?") && wakes[0].contains("Its card is docked in your chat"), "{wakes:?}");
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert_eq!(host.wakes().len(), 1);
+    assert!(host.wakes().is_empty(), "a question woke the main agent: {:?}", host.wakes());
+    assert!(queued(&o, "s1").is_empty(), "an open question left a note: {:?}", queued(&o, "s1"));
     // Answered: no turn of its own, but the next wake-up carries what was asked and answered.
     let mut answered = questions.clone();
     answered["answers"] = json!({"Which route?": "B"});
     o.note_question_answered("w1", &answered);
     o.note_question_answered("s5", &answered);
     o.note_question_answered("w1", &questions);
-    assert_eq!(host.wakes().len(), 1);
+    assert!(host.wakes().is_empty());
     o.observe("w1", &done("Took route B."));
     let wakes = host.wakes();
-    assert_eq!(wakes.len(), 2, "{wakes:?}");
-    assert!(wakes[1].starts_with("[Lantern: thread \"a\" (w1) asked the user with a card") && wakes[1].contains("Which route? → B"), "{wakes:?}");
-    assert_eq!(wakes[1].matches("asked the user").count(), 1, "{wakes:?}");
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].starts_with("[Lantern: thread \"a\" (w1) asked the user with a card") && wakes[0].contains("Which route? → B"), "{wakes:?}");
+    assert_eq!(wakes[0].matches("asked the user").count(), 1, "{wakes:?}");
 }
 
 #[tokio::test]
-async fn a_second_prompt_in_the_same_turn_is_not_told_again_but_one_in_the_next_turn_is() {
+async fn every_prompt_left_unanswered_is_told_whoever_started_the_turn() {
     let (host, o, _r, _w) = setup();
     spawn(&o, "a").await;
     let ask = |id: &str| UiEvent::PermissionRequested { request_id: id.into(), tool_name: "Bash".into(), input: json!({"command": "npm test"}) };
     o.observe("w1", &ask("p1"));
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert_eq!(host.wakes_with("waiting on the user").len(), 1);
-    // Answered, then another in the same turn: the main agent already knows the thread needs the user now and then.
+    // Answered, then another in the same turn: told too, as it was before notes were trimmed.
     o.observe("w1", &UiEvent::ToolStarted { parent: None, tool_use_id: "t".into(), name: "Bash".into(), summary: "npm test".into() });
     o.observe("w1", &ask("p2"));
-    let question = json!({"questions": [{"question": "Which route?", "header": "Route", "options": [{"label": "A"}]}]});
-    o.observe("w1", &UiEvent::PermissionRequested { request_id: "q1".into(), tool_name: "AskUserQuestion".into(), input: question });
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert_eq!(host.wakes().len(), 1, "{:?}", host.wakes());
-    o.observe("w1", &done("Tests pass."));
-    assert_eq!(host.wakes_with("finished its turn").len(), 1);
-    call(&o, "message_thread", json!({"id": "w1", "text": "now the linter"})).await.unwrap();
-    o.observe("w1", &ask("p3"));
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert_eq!(host.wakes_with("waiting on the user").len(), 2, "{:?}", host.wakes());
+    o.observe("w1", &done("Tests pass."));
+    // In a turn the user started there, likewise.
+    o.note_user_message("w1", "fix the typo");
+    o.observe("w1", &ask("p3"));
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(host.wakes_with("waiting on the user").len(), 3, "{:?}", host.wakes());
 }
 
 #[tokio::test]
@@ -533,6 +527,7 @@ async fn the_user_stopping_a_thread_tells_the_main_agent_it_was_them_and_not_to_
     call(&o, "message_thread", json!({"id": "w1", "text": "carry on"})).await.unwrap();
     o.observe("w1", &done("Done."));
     assert!(host.wakes()[1].starts_with("[Lantern: thread \"a\" (w1) finished its turn."), "{:?}", host.wakes());
+    assert!(!host.wakes()[1].contains("user stopped"), "{:?}", host.wakes());
     // A stop that ends the claude says so too, never "stopped unexpectedly".
     spawn(&o, "b").await;
     o.note_user_stop("w2");
@@ -560,9 +555,6 @@ async fn a_turn_the_user_started_in_a_thread_waits_for_the_main_agents_next_wake
     let (host, o, _r, _w) = setup();
     spawn_idle(&o, "login").await;
     o.note_user_message("w1", "fix the typo");
-    // Its prompts are the user's to see: they are in that chat.
-    o.observe("w1", &UiEvent::PermissionRequested { request_id: "p1".into(), tool_name: "Bash".into(), input: json!({"command": "npm test"}) });
-    tokio::time::sleep(Duration::from_millis(120)).await;
     o.observe("w1", &done("Fixed it."));
     assert!(host.wakes().is_empty(), "the user's own turn woke the main agent: {:?}", host.wakes());
     let notes = queued(&o, "s1");
@@ -589,7 +581,7 @@ async fn a_turn_the_user_started_in_a_thread_waits_for_the_main_agents_next_wake
 
 #[tokio::test]
 async fn a_turn_that_ends_while_its_subagents_work_does_not_wake_the_main_agent() {
-    let (host, o, _r, _w) = setup();
+    let (host, o, _r, _w) = setup_with(|host| Orchestra::with_held_grace(host, Duration::from_millis(50)));
     spawn(&o, "a").await;
     let task = |kind: &str| crate::ui_event::BackgroundTask { id: kind.into(), task_type: kind.into(), description: "x".into() };
     o.observe("w1", &UiEvent::BackgroundTasks { tasks: vec![task("local_agent"), task("local_bash")] });
@@ -597,11 +589,96 @@ async fn a_turn_that_ends_while_its_subagents_work_does_not_wake_the_main_agent(
     assert!(host.wakes().is_empty(), "{:?}", host.wakes());
     // They report, and the turn that brings is the end of the work. A dev server left running doesn't hold it.
     o.observe("w1", &UiEvent::BackgroundTasks { tasks: vec![task("local_bash")] });
+    o.observe("w1", &UiEvent::TextDelta { parent: None, block_id: "b".into(), text: "They found".into() });
+    o.observe("w1", &done("All done."));
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let wakes = host.wakes();
+
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].ends_with("\"All done.\"]"), "{wakes:?}");
+}
+
+fn tasks(n: usize) -> UiEvent {
+    UiEvent::BackgroundTasks { tasks: (0..n).map(|i| crate::ui_event::BackgroundTask { id: format!("a{i}"), task_type: "local_agent".into(), description: "explore".into() }).collect() }
+}
+
+#[tokio::test]
+async fn a_finish_held_for_subagents_that_end_without_a_new_turn_is_told_when_they_end() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.observe("w1", &tasks(2));
+    o.observe("w1", &done("Waiting on the explorers."));
+    // A subagent's own work doesn't count as the thread's next turn.
+    o.observe("w1", &UiEvent::ToolStarted { parent: Some("t1".into()), tool_use_id: "s".into(), name: "Read".into(), summary: "x".into() });
+    o.observe("w1", &tasks(1));
+    assert!(host.wakes().is_empty(), "{:?}", host.wakes());
+    // The user stops the last one from the Tasks list: no turn follows, so the held finish is told now, once.
+    o.observe("w1", &tasks(0));
+    o.observe("w1", &tasks(0));
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].starts_with("[Lantern: thread \"a\" (w1) finished its turn.") && wakes[0].ends_with("\"Waiting on the explorers.\"]"), "{wakes:?}");
+    assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("idle"), "the thread still looks busy");
+    // Subagents with no held finish change nothing when they end.
+    o.observe("w1", &tasks(1));
+    o.observe("w1", &tasks(0));
+    assert_eq!(host.wakes().len(), 1, "{:?}", host.wakes());
+}
+
+#[tokio::test]
+async fn a_held_finish_of_a_turn_the_user_started_rides_along_as_news() {
+    let (host, o, _r, _w) = setup();
+    spawn_idle(&o, "a").await;
+    o.note_user_message("w1", "look around");
+    o.observe("w1", &tasks(1));
+    o.observe("w1", &done("Explorer is out."));
+    o.observe("w1", &tasks(0));
+    assert!(host.wakes().is_empty(), "the user's own turn woke the main agent: {:?}", host.wakes());
+    let notes = queued(&o, "s1");
+    assert!(notes.last().unwrap().starts_with("[Lantern: thread \"a\" (w1) finished a turn the user started there themselves."), "{notes:?}");
+}
+
+#[tokio::test]
+async fn a_held_finish_gives_way_to_the_turn_claude_starts_with_what_its_subagents_brought() {
+    let (host, o, _r, _w) = setup_with(|host| Orchestra::with_held_grace(host, Duration::from_millis(50)));
+    spawn(&o, "a").await;
+    o.observe("w1", &tasks(1));
+    o.observe("w1", &done("Waiting on the explorer."));
+    o.observe("w1", &tasks(0));
+    // claude goes on by itself with the report, inside the grace: that turn's end is the one told.
+    o.observe("w1", &UiEvent::Thinking { parent: None });
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(host.wakes().is_empty(), "the held finish was told though a turn followed: {:?}", host.wakes());
     o.observe("w1", &done("All done."));
     let wakes = host.wakes();
     assert_eq!(wakes.len(), 1, "{wakes:?}");
     assert!(wakes[0].ends_with("\"All done.\"]"), "{wakes:?}");
+    // With no turn after, the grace runs out and the held finish is told.
+    o.observe("w1", &tasks(1));
+    o.observe("w1", &done("Out again."));
+    o.observe("w1", &tasks(0));
+    assert_eq!(host.wakes().len(), 1);
+    until("the held finish", || host.wakes().len() == 2).await;
+    assert!(host.wakes()[1].ends_with("\"Out again.\"]"), "{:?}", host.wakes());
 }
+
+#[tokio::test]
+async fn a_turn_after_the_users_stop_finishes_as_any_other() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.note_user_stop("w1");
+    o.observe("w1", &failed(Some("Interrupted")));
+    assert_eq!(host.wakes_with("the user stopped").len(), 1);
+    // The lead writes to it again, and that turn finishes well: told as finished, never as the user's stop.
+    call(&o, "message_thread", json!({"id": "w1", "text": "carry on"})).await.unwrap();
+    o.observe("w1", &UiEvent::Thinking { parent: None });
+    o.observe("w1", &done("Done."));
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 2, "{wakes:?}");
+    assert!(wakes[1].starts_with("[Lantern: thread \"a\" (w1) finished its turn. Its closing message"), "{wakes:?}");
+    assert!(!wakes[1].contains("user stopped") && !wakes[1].contains("Don't restart"), "{wakes:?}");
+}
+
 
 #[tokio::test]
 async fn threads_finishing_close_together_wake_the_main_agent_once_and_the_same_note_goes_once() {
