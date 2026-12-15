@@ -194,8 +194,9 @@ public final class FileOutbox: OutboxStore {
     public private(set) var partlyRead = false
     /// False while a copy that couldn't be read couldn't be set aside either: it is never written over (each write tries again).
     private var writable = true
-    /// The Keychain's copy couldn't be read (not for the lock): it isn't let go of by a write, only on Unpair.
-    private var legacyUnread = false
+    /// The Keychain's copy was read in this run (or there was none): only then is it let go of by a write. One that couldn't be read,
+    /// or wasn't read because the file was there, is let go of on Unpair only.
+    private var legacyRead = false
 
     private let locked: @MainActor @Sendable () -> Bool
 
@@ -213,11 +214,12 @@ public final class FileOutbox: OutboxStore {
         // None yet: what an older build kept in the Keychain, if anything.
         guard FileManager.default.fileExists(atPath: url.path) else {
             do {
-                return try await legacy?.load() ?? Kept()
+                let kept = try await legacy?.load() ?? Kept()
+                legacyRead = true
+                return kept
             } catch {
                 if await locked() { throw OutboxLocked() }
                 // Not for want of an unlock: left in the Keychain (forget() still lets go of it), and the app goes on.
-                legacyUnread = true
                 partlyRead = true
                 return Kept()
             }
@@ -240,6 +242,11 @@ public final class FileOutbox: OutboxStore {
 
     /// Moves a copy that couldn't be read out of the way, under a name of its own; when it can't be moved, it is never written over.
     private func setAside() {
+        // Gone meanwhile: nothing is in the way.
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            writable = true
+            return
+        }
         let name = "unreadable-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8))"
         do {
             try FileManager.default.moveItem(at: url, to: url.appendingPathExtension(name))
@@ -272,7 +279,7 @@ public final class FileOutbox: OutboxStore {
             return false
         }
         // In the file now: the Keychain's copy is an older build's (one that couldn't be read is left for Unpair).
-        if let legacy, !legacyUnread {
+        if let legacy, legacyRead {
             legacy.forget()
             self.legacy = nil
         }

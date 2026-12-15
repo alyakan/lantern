@@ -179,6 +179,7 @@ public final class Sync {
     /// What Home says when what waits couldn't be written down.
     public static let notKept = "Lantern couldn't save the messages waiting for your Mac on this phone. Keep the app open until they have gone."
     /// What a start says that was asked of a Mac that restarted before it answered.
+    public static let unpaired = "This phone isn't paired with that Mac any more."
     public static let notReadYet = "Unlock your phone to read back the messages kept for your Mac. Until then nothing new is kept."
     public static let notRead = "Some messages kept on this phone for your Mac couldn't be read back. Check your chats for what you sent."
     public static let startMaybe = "The connection to your Mac closed before it said whether it started this chat. Check the chats on your Mac before you try again."
@@ -1036,14 +1037,16 @@ public final class Sync {
     /// under Not sent), or that the phone couldn't keep it.
     public func sendReply(_ slot: String, _ text: String) async throws -> Bool {
         // Started for the Reply, what was kept may not be read back yet (it was locked): it is now, before anything is kept.
+        let era = era
         await restoreHeld()
+        // Unpaired meanwhile: it was for that Mac.
+        guard era == self.era else { throw SyncError(Self.unpaired) }
         let clientId = newId()
         let at = now()
         guard enqueue(slot, text, clientId: clientId, at: at) != nil else { throw SyncError(Self.tooMany) }
         defer { claimed.remove(clientId) }
         if session != nil, restored.isOpen {
             claimed.insert(clientId)
-            let era = era
             do {
                 _ = try await ask(.send(.init(clientId: clientId, slot: slot, text: text)))
                 drop(clientId)

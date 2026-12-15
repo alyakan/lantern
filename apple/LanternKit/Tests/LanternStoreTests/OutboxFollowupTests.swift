@@ -137,4 +137,60 @@ struct OutboxFollowupTests {
         #expect(mine(sync, "a").first?.failed != nil)
         #expect(sync.notSent.isEmpty)
     }
+
+    // MARK: The review's last notes
+
+    /// The copy that couldn't be set aside went meanwhile: nothing is in the way, so writing goes on.
+    @Test func aCopyThatCouldntBeSetAsideAndIsGoneIsNoLongerInTheWay() async throws {
+        let url = place()
+        let folder = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try Data("not json".utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        let box = FileOutbox(url: url, locked: { false })
+        _ = try await box.load()
+        let kept = Kept(held: [Held(slot: "a", text: "x", clientId: "m-1", epoch: 7, at: 5, project: nil)])
+        #expect(await box.save(kept) == false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        try FileManager.default.removeItem(at: url)
+        #expect(await box.save(kept))
+        #expect(try await FileOutbox(url: url).load() == kept)
+    }
+
+    /// An old Keychain copy that couldn't be read is never let go of by a write, in a later run of the app either: only on Unpair.
+    @Test func anOldKeychainCopyNeverReadIsntLetGoOfInALaterRun() async throws {
+        let url = place()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let secrets = BrokenSecrets()
+        let kept = Kept(held: [Held(slot: "a", text: "x", clientId: "m-1", epoch: 7, at: 5, project: nil)])
+        let first = FileOutbox(url: url, legacy: KeychainOutbox(store: secrets), locked: { false })
+        _ = try await first.load()
+        #expect(await first.save(kept))
+        let next = FileOutbox(url: url, legacy: KeychainOutbox(store: secrets), locked: { false })
+        #expect(try await next.load() == kept)
+        #expect(await next.save(kept))
+        #expect(secrets.deleted.isEmpty)
+        next.forget()
+        #expect(secrets.deleted == ["lantern.outbox"])
+    }
+
+    /// Unpaired while the Reply waited for what was kept to be read back: it was for that Mac, and isn't kept for the next.
+    @Test func aReplyWaitingForTheReadWhenThePhoneIsUnpairedIsDropped() async {
+        let store = MemoryOutbox()
+        store.slow = true
+        let sync = sync(store)
+        let reply = Task { try await sync.sendReply("a", "yes, merge it") }
+        await settle()
+        await sync.forgetKept()
+        store.read()
+        let result = await reply.result
+        #expect(throws: SyncError(Sync.unpaired)) { try result.get() }
+        _ = await sync.outboxKept()
+        #expect(sync.notSent.isEmpty)
+        #expect(store.kept == Kept())
+    }
 }
