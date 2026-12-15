@@ -499,11 +499,36 @@ fn told_ask(app: &AppHandle, slot: &str) {
 /// How the worker `worker` runs once its main agent's mode allows no more than `ceiling`: lowered (its claude restarted on
 /// the same conversation, since the mode is a launch flag) when it was running with more freedom than that.
 async fn lower_worker(app: &AppHandle, state: &AppState, worker: &str, ceiling: Mode) {
-    let Ok(s) = state.slots.get(worker) else { return };
-    let Some(mut cfg) = s.config.lock().unwrap().clone() else { return };
+    let _ = lower_worker_checked(app, state, worker, ceiling).await;
+}
+
+/// Whether the worker `worker` runs with more freedom than `ceiling` allows.
+fn above_ceiling(state: &AppState, worker: &str, ceiling: Mode) -> bool {
+    let Ok(s) = state.slots.get(worker) else { return false };
+    let Some(cfg) = s.config.lock().unwrap().clone() else { return false };
+    args::capped_mode(cfg.mode, cfg.auto_approve, ceiling, &capabilities_of(cfg.provider)) != (cfg.mode, cfg.auto_approve)
+}
+
+/// The threads a coordinator's change to `ceiling` must lower first, or why it can't be made now: a thread that would be
+/// freer than its coordinator and is in the middle of a turn isn't cut off (its restart would end the turn). `threads`: each
+/// one's slot, name, whether it is above the ceiling and whether it is at rest.
+fn threads_to_lower(threads: &[(String, String, bool, bool)]) -> Result<Vec<String>, String> {
+    let busy: Vec<&str> = threads.iter().filter(|(_, _, above, rest)| *above && !*rest).map(|(_, name, _, _)| name.as_str()).collect();
+    if !busy.is_empty() {
+        let names = busy.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
+        let (them, is) = if busy.len() == 1 { ("it", "is") } else { ("they", "are") };
+        return Err(format!("The provider wasn't changed: thread {names} {is} working with more freedom than the coordinator would have on it, and changing now would cut {them} off. Try again once {them} finish."));
+    }
+    Ok(threads.iter().filter(|(_, _, above, _)| *above).map(|(slot, ..)| slot.clone()).collect())
+}
+
+/// `lower_worker`, saying why when the worker couldn't be restarted on its lower mode.
+async fn lower_worker_checked(app: &AppHandle, state: &AppState, worker: &str, ceiling: Mode) -> Result<(), String> {
+    let Ok(s) = state.slots.get(worker) else { return Ok(()) };
+    let Some(mut cfg) = s.config.lock().unwrap().clone() else { return Ok(()) };
     let (mode, auto) = args::capped_mode(cfg.mode, cfg.auto_approve, ceiling, &capabilities_of(cfg.provider));
     if (mode, auto) == (cfg.mode, cfg.auto_approve) {
-        return;
+        return Ok(());
     }
     let running = s.session.lock().await.as_ref().and_then(|x| x.session_id());
     cfg.mode = mode;
@@ -516,12 +541,12 @@ async fn lower_worker(app: &AppHandle, state: &AppState, worker: &str, ceiling: 
     // Its claude restarts on Ask: it hears so with its next message, as a chat whose user switched does.
     let note = args::settings_note(cfg.mode, cfg.auto_approve, &cfg.helper);
     let claude = cfg.provider == ProviderId::Claude;
-    if launch(app, worker, &s, cfg, false).await.is_ok() {
-        if claude {
-            *s.settings_note.lock().unwrap() = Some(note);
-        }
-        told_ask(app, worker);
+    launch(app, worker, &s, cfg, false).await?;
+    if claude {
+        *s.settings_note.lock().unwrap() = Some(note);
     }
+    told_ask(app, worker);
+    Ok(())
 }
 
 /// What the web Claude connector reads of the Mac (see webclaude/mcp.rs): the projects a phone may start a chat in, and the
@@ -2928,16 +2953,27 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             chat.handoff = Some(handoff);
             chat.provider = provider;
             chat.endpoint = cfg.endpoint.as_ref().map(|e| e.id.clone());
+            // Its threads stay on their own providers, but never freer than it now allows (its new provider may have no Auto):
+            // lowered first, while it is held, so none is ever above it. One mid-turn isn't cut off, and one that can't be
+            // restarted lower stops the switch: either way it is said, and nothing has changed.
+            if leads {
+                let ceiling = args::worker_mode(cfg.mode, cfg.auto_approve, &chat_capabilities(&cfg));
+                let threads: Vec<(String, String, bool, bool)> = state.orchestra.workers_of(slot).into_iter().map(|t| {
+                    let name = state.remote.hub.chat(&t).and_then(|c| c.title).unwrap_or_else(|| t.clone());
+                    let rest = state.slots.get(&t).map(|ts| resting(&state.remote.hub, &t, &ts)).unwrap_or(true);
+                    let above = above_ceiling(&state, &t, ceiling);
+                    (t, name, above, rest)
+                }).collect();
+                for thread in threads_to_lower(&threads)? {
+                    if let Err(e) = lower_worker_checked(app, &state, &thread, ceiling).await {
+                        let name = threads.iter().find(|(t, ..)| *t == thread).map(|(_, n, ..)| n.clone()).unwrap_or(thread);
+                        return Err(format!("The provider wasn't changed: thread \"{name}\" couldn't be restarted with less freedom ({e}), and it can't have more than its coordinator."));
+                    }
+                }
+            }
             state.conversations.attach(slot, chat);
             on_leads_account(&state, slot, &mut cfg);
             if let Err(e) = launch_held(app, slot, &s, session, cfg.clone(), false).await { state.conversations.attach(slot, previous_chat); return Err(e); }
-            // Its threads stay on their own providers, but never freer than it now allows (its new provider may have no Auto).
-            if leads {
-                let ceiling = args::worker_mode(cfg.mode, cfg.auto_approve, &chat_capabilities(&cfg));
-                for thread in state.orchestra.workers_of(slot) {
-                    lower_worker(app, &state, &thread, ceiling).await;
-                }
-            }
         }
         if let Some(model) = change.get("model").filter(|_|!switching_provider) {
             let model = checked_model(model.as_str().map(str::to_string))?;
@@ -5930,6 +5966,21 @@ mod tests {
         let with = |notes| SessionConfig { helper: HelperConfig { project_notes: conversations::notes_with(notes, Some(&handoff)), ..thread_config().helper }, ..thread_config() };
         assert_eq!(notes_for_thread(&with(Some("Use pnpm."))).as_deref(), Some("Use pnpm."));
         assert_eq!(notes_for_thread(&with(None)), None);
+    }
+
+    #[test]
+    fn a_coordinator_changing_provider_lowers_its_freer_threads_first_and_never_cuts_one_off() {
+        let t = |slot: &str, name: &str, above: bool, rest: bool| (slot.to_string(), name.to_string(), above, rest);
+        // Only the threads that would be freer than it are restarted, before its new agent starts.
+        assert_eq!(threads_to_lower(&[t("w1", "Login", true, true), t("w2", "Docs", false, false), t("w3", "API", true, true)]).unwrap(), ["w1", "w3"]);
+        assert!(threads_to_lower(&[]).unwrap().is_empty());
+        // One that is mid-turn and would be freer stops the switch, by name: a restart would end its turn.
+        let why = threads_to_lower(&[t("w1", "Login", true, true), t("w2", "Docs", true, false)]).unwrap_err();
+        assert!(why.contains("\"Docs\" is working") && why.contains("wasn't changed") && why.contains("once it finish"), "{why}");
+        let why = threads_to_lower(&[t("w1", "Login", true, false), t("w2", "Docs", true, false)]).unwrap_err();
+        assert!(why.contains("\"Login\", \"Docs\" are working"), "{why}");
+        // Mid-turn but no freer than it will be: nothing to lower, so nothing waits on it.
+        assert!(threads_to_lower(&[t("w1", "Login", false, false)]).unwrap().is_empty());
     }
 
     #[test]
