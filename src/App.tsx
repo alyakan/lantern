@@ -31,6 +31,7 @@ import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionAct
 import { chatsReducer, chatState, chatTitle, displayTitles, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type AgentMeta, type Chats } from "./sessions";
 import type { Account, Capabilities, Mode, ProjectPulls, ProviderInfo, ProviderListing, UiEvent } from "./types";
 import { choiceName, modelLabel, modelOptionsFor } from "./lib/models";
+import { providerRefusal } from "./lib/providerRefusal";
 import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesOf, choicesOf, isGateway, modeOn, providerIdOf, providerName, wireProvider } from "./lib/provider";
 import { batchPerFrame } from "./lib/frameBatch";
 import { useSteady } from "./lib/steady";
@@ -891,7 +892,9 @@ export default function App() {
     const folder = state.folder;
     if (!folder || id === activeProvider || !isAvailable(id)) return;
     if (state.items.length > 0) {
-      if (isBusy(state) || state.status !== "idle" || chats.agents[active] || threadsMoving(active)) return;
+      // Said, not just ignored: what keeps it from changing now (the Mac says the same to a phone).
+      const why = providerRefusal(state, !!chats.agents[active], threadsMoving(active));
+      if (why) return setHud({ key: Date.now(), kind: "warning", body: why });
       if (state.backgroundTasks.length > 0) return dispatch({ type: "failed", text: "Stop this chat's background tasks before switching providers." });
       {
         dispatch({ type: "restarting" });

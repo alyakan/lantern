@@ -522,6 +522,12 @@ fn threads_to_lower(threads: &[(String, String, bool, bool)]) -> Result<Vec<Stri
     Ok(threads.iter().filter(|(_, _, above, _)| *above).map(|(slot, ..)| slot.clone()).collect())
 }
 
+/// Whether a coordinator on `provider` with account `account` has threads still on their way to its account: on Claude, a
+/// thread of it on Claude runs on its account once it has followed it there (see `on_leads_account`).
+fn threads_moving(provider: ProviderId, account: Option<&std::path::Path>, threads: &[(ProviderId, Option<std::path::PathBuf>)]) -> bool {
+    provider == ProviderId::Claude && threads.iter().any(|(p, dir)| *p == ProviderId::Claude && dir.as_deref() != account)
+}
+
 /// `lower_worker`, saying why when the worker couldn't be restarted on its lower mode.
 async fn lower_worker_checked(app: &AppHandle, state: &AppState, worker: &str, ceiling: Mode) -> Result<(), String> {
     let Ok(s) = state.slots.get(worker) else { return Ok(()) };
@@ -2911,6 +2917,18 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             let leads = cfg.helper.role == Role::Main;
             if leads {
                 lead_provider(provider)?;
+                // Its threads still following it to another Claude account (a thread under a Claude coordinator is on its
+                // account once it has moved): as the window says, so a phone is told and not let through.
+                // Only one that runs: an asleep or stopped one starts on the account when it does, whatever it was last on.
+                let running = |ts: &Slot| ts.session.try_lock().map(|g| g.as_ref().is_some_and(|x| x.is_running())).unwrap_or(true);
+                let threads: Vec<(ProviderId, Option<std::path::PathBuf>)> = state.orchestra.workers_of(slot).iter().filter_map(|t| {
+                    let ts = state.slots.get(t).ok().filter(|ts| running(ts))?;
+                    let cfg = ts.config.lock().unwrap().as_ref().map(|c| (c.provider, c.config_dir.clone()));
+                    cfg
+                }).collect();
+                if threads_moving(cfg.provider, cfg.config_dir.as_deref(), &threads) {
+                    return Err("This chat's threads are still moving to its account. Change its provider once they've moved.".into());
+                }
             }
             let binary = if provider == ProviderId::Gateway { ProviderId::Claude } else { provider }.provider().locate(None)?;
             let conversation_id = info.session_id.clone().ok_or("Send a message before switching this chat")?;
@@ -5981,6 +5999,18 @@ mod tests {
         assert!(why.contains("\"Login\", \"Docs\" are working"), "{why}");
         // Mid-turn but no freer than it will be: nothing to lower, so nothing waits on it.
         assert!(threads_to_lower(&[t("w1", "Login", false, false)]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_coordinators_threads_are_moving_while_one_of_them_on_claude_is_on_another_account() {
+        use std::path::PathBuf;
+        let work = Some(PathBuf::from("/accounts/work"));
+        let t = |p: ProviderId, dir: Option<&str>| (p, dir.map(PathBuf::from));
+        assert!(!threads_moving(ProviderId::Claude, work.as_deref(), &[t(ProviderId::Claude, Some("/accounts/work")), t(ProviderId::Codex, None)]));
+        assert!(threads_moving(ProviderId::Claude, work.as_deref(), &[t(ProviderId::Claude, None)]), "still on the default login");
+        assert!(threads_moving(ProviderId::Claude, None, &[t(ProviderId::Claude, Some("/accounts/work"))]));
+        // A coordinator on another provider: its Claude threads keep accounts of their own, and nothing is moving.
+        assert!(!threads_moving(ProviderId::Codex, None, &[t(ProviderId::Claude, Some("/accounts/work"))]));
     }
 
     #[test]
