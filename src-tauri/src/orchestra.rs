@@ -1094,6 +1094,23 @@ impl Orchestra {
         }
     }
 
+    /// Main agent `main`'s threads, a line each: id, name, status, and branch (or that it shares the folder). Only what Lantern
+    /// keeps of them, none of their own words: what a coordinator that changed provider is told (see lib.rs handoff_lead).
+    pub fn roster(&self, main: &str) -> String {
+        let inner = self.inner.lock().unwrap();
+        let mut lines = Vec::new();
+        for id in &inner.order {
+            let Some(w) = inner.workers.get(id).filter(|w| w.parent == main) else { continue };
+            let place = match &w.worktree {
+                Some(wt) if wt.detached() => "a copy of one commit, no branch".to_string(),
+                Some(wt) => format!("branch {}", wt.branch),
+                None => "shared folder".to_string(),
+            };
+            lines.push(format!("- {id} \"{}\": {} · {place}", w.name, w.status.label()));
+        }
+        lines.join("\n")
+    }
+
     fn list(&self, main: &str) -> String {
         let inner = self.inner.lock().unwrap();
         let mut lines = Vec::new();

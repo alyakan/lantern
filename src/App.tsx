@@ -3396,8 +3396,8 @@ export default function App() {
       status={state.status}
       waiting={state.status === "running" && hasPendingPrompt(state.items)}
       provider={state.provider}
-      // (Not for a main agent that already has workers: starting it again on another provider would pull it out from under them.)
-      providers={providers.multi && state.folder && !Object.values(chats.agents).some((a) => a.parent === active) ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
+      // A coordinator can change provider with its threads open (they stay on theirs); a thread stays on the one it was started on.
+      providers={providers.multi && state.folder && !chats.agents[active] ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
       accounts={accounts.length > 0 && activeProvider === CLAUDE && state.folder && !chats.agents[active] ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0, threads: threadAccounts.threadsOn(active).length, moving: threadsMoving(active) } : undefined}
       onSend={(text, draft, images) => {
         if (!images && addTodoFromBox(text)) return;

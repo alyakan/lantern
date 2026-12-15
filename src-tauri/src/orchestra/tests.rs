@@ -281,6 +281,21 @@ async fn the_main_agents_own_provider_is_always_available_without_looking_for_it
     assert!(err.contains("Available: fake."), "{err}");
 }
 
+/// What a coordinator that changes provider is told of its threads: who they are, where, and how they are, a line each.
+#[tokio::test]
+async fn a_roster_names_each_thread_with_its_status_and_branch_and_nothing_else() {
+    let (_host, o, _repo, _wt) = setup();
+    assert_eq!(o.roster("s1"), "");
+    spawn(&o, "Login form").await;
+    call(&o, "start_thread", json!({"name": "Research", "brief": "Read the code", "isolation": "shared"})).await.unwrap();
+    let roster = o.roster("s1");
+    let lines: Vec<&str> = roster.lines().collect();
+    assert_eq!(lines.len(), 2, "{roster}");
+    assert!(lines[0].starts_with("- w1 \"Login form\": ") && lines[0].contains("· branch "), "{roster}");
+    assert!(lines[1].starts_with("- w2 \"Research\": ") && lines[1].ends_with("· shared folder"), "{roster}");
+    assert_eq!(o.roster("someone else"), "");
+}
+
 /// A coordinator on Antigravity starts threads there by default: a read-only one can't be (Antigravity has no mode that keeps
 /// it from writing), and the coordinator is told to name another provider for it, or give it a worktree.
 #[tokio::test]
