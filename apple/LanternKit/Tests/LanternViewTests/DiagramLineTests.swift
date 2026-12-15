@@ -24,6 +24,36 @@ struct DiagramLineTests {
         #expect(diagramTooLarge(String(repeating: "é", count: diagramMaxSource / 2 + 1)))
     }
 
+    @Test func onlyTheSourceItselfFailsForGood() {
+        for retried in [false, true] {
+            #expect(diagramFailure(.source, retried: retried) == DiagramFailure(retry: .never, kept: true))
+        }
+    }
+
+    @Test func aDiagramTooHeavyToDrawOffersTryAgainAndIsntDrawnAgainByItself() {
+        // Kept, so scrolling back to it doesn't stall the page another 20 seconds; Try again still can.
+        for retried in [false, true] {
+            #expect(diagramFailure(.timedOut(away: false), retried: retried) == DiagramFailure(retry: .onTap, kept: true))
+        }
+    }
+
+    @Test func aDrawThatRanOutOfTimeWhileTheAppWasAwayIsTriedAgain() {
+        // The clock ran on while the app was in the background, so it says nothing about the diagram.
+        #expect(diagramFailure(.timedOut(away: true), retried: false) == DiagramFailure(retry: .now, kept: false))
+        #expect(diagramFailure(.timedOut(away: true), retried: true) == DiagramFailure(retry: .onTap, kept: false))
+    }
+
+    @Test func aCrashIsTriedAgainOnceThenKeptWithTryAgain() {
+        // Once may be the system closing the page; twice, the diagram is what crashes it, so it isn't tried each time it scrolls by.
+        #expect(diagramFailure(.crashed, retried: false) == DiagramFailure(retry: .now, kept: false))
+        #expect(diagramFailure(.crashed, retried: true) == DiagramFailure(retry: .onTap, kept: true))
+    }
+
+    @Test func aRendererThatCantDrawIsntHeldAgainstTheDiagram() {
+        #expect(diagramFailure(.renderer, retried: false) == DiagramFailure(retry: .now, kept: false))
+        #expect(diagramFailure(.renderer, retried: true) == DiagramFailure(retry: .onTap, kept: false))
+    }
+
     @Test func workThatReportsInTimeGivesItsResult() async throws {
         let value: Int = try await timed(limit: .seconds(5)) { finish in
             Task { @MainActor in finish(.success(7)) }

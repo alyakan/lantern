@@ -25,6 +25,51 @@ public let diagramDrawLimit: Duration = .seconds(20)
 /// How long the renderer's page (mermaid is 3.5 MB of script) may take to load.
 public let diagramLoadLimit: Duration = .seconds(60)
 
+/// Why a diagram wasn't drawn, as far as the phone can tell.
+public enum DiagramFault: Sendable, Equatable {
+    /// Mermaid said the source is wrong, or it is over diagramMaxSource: no number of tries draws it.
+    case source
+    /// It ran past diagramDrawLimit. `away`: the app left the foreground meanwhile, so the clock ran on while nothing drew.
+    case timedOut(away: Bool)
+    /// The page's process died while it was drawing this one.
+    case crashed
+    /// The page couldn't draw anything (it didn't load, or mermaid isn't in it): nothing to do with this diagram.
+    case renderer
+}
+
+/// What a block does after a failure.
+public enum DiagramRetry: Sendable, Equatable {
+    /// Nothing: it shows its code under the failure line.
+    case never
+    /// It is tried again at once, on a fresh page.
+    case now
+    /// It shows Try again.
+    case onTap
+}
+
+public struct DiagramFailure: Sendable, Equatable {
+    public let retry: DiagramRetry
+    /// Kept for the session, so a block scrolled back to shows it at once instead of drawing (and failing) again.
+    public let kept: Bool
+
+    public init(retry: DiagramRetry, kept: Bool) {
+        self.retry = retry
+        self.kept = kept
+    }
+}
+
+/// How a failure is handled. `retried`: this was already a second try (the block's own, or Try again). Only the source itself
+/// fails for good; a diagram that is too heavy, or that crashes the page twice, is kept with Try again, so it doesn't stall or
+/// crash the page again each time it scrolls into view; the rest are tried again once by themselves, and then offer Try again.
+public func diagramFailure(_ fault: DiagramFault, retried: Bool) -> DiagramFailure {
+    switch fault {
+    case .source: DiagramFailure(retry: .never, kept: true)
+    case .timedOut(away: false): DiagramFailure(retry: .onTap, kept: true)
+    case .crashed: retried ? DiagramFailure(retry: .onTap, kept: true) : DiagramFailure(retry: .now, kept: false)
+    case .timedOut(away: true), .renderer: DiagramFailure(retry: retried ? .onTap : .now, kept: false)
+    }
+}
+
 /// A job that took longer than it was given.
 public struct TimedOut: Error, Equatable, Sendable {
     public init() {}

@@ -7,12 +7,22 @@ import WebKit
 /// the version the Mac draws with, MIT). Each drawing comes back as a picture for the chat and as SVG for full screen, and is
 /// kept, so a diagram scrolled past and back is shown at once rather than drawn again.
 ///
-/// Drawings go one at a time (SerialLine), each given diagramDrawLimit: one that takes longer is remembered as too heavy, and the
-/// page is thrown away (with its queue), so the next diagram gets a fresh one. If the page's process dies, what was being drawn
-/// fails without being remembered, and is drawn again on the next page.
+/// Drawings go one at a time (SerialLine), each given diagramDrawLimit: when one takes longer the page is thrown away (with its
+/// queue), so the next diagram gets a fresh one. What happens to a diagram that failed is diagramFailure's to say: only mermaid's
+/// own error, or a source too large, fails for good.
 @MainActor
 final class DiagramRenderer: NSObject, WKNavigationDelegate {
     static let shared = DiagramRenderer()
+
+    /// Bumped each time the app goes to the background, so a draw can tell whether its clock ran on while nothing drew.
+    private var away = 0
+
+    override private init() {
+        super.init()
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.away += 1 }
+        }
+    }
 
     struct Drawn {
         let key: String
@@ -23,9 +33,19 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
 
     enum Outcome {
         case drawn(Drawn)
-        /// `lasting`: the source itself can't be drawn (mermaid's error, too large, too heavy), so it is remembered. Otherwise the
-        /// renderer failed, and the diagram can be tried again.
-        case failed(String, lasting: Bool)
+        /// With what the block does next (see diagramFailure).
+        case failed(String, retry: DiagramRetry)
+    }
+
+    /// A draw that failed, and why.
+    private struct Failed: Error {
+        let fault: DiagramFault
+        let message: String
+    }
+
+    private struct Kept {
+        let message: String
+        let retry: DiagramRetry
     }
 
     private final class Box {
@@ -55,8 +75,9 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
         return cache
     }()
 
-    /// What couldn't be drawn, and each drawing's size (kept after its picture goes, so its place in the chat keeps its height).
-    private var failures: [String: String] = [:]
+    /// What couldn't be drawn (and is kept: see diagramFailure), and each drawing's size (kept after its picture goes, so its
+    /// place in the chat keeps its height).
+    private var failures: [String: Kept] = [:]
     private var sizes: [String: CGSize] = [:]
     private var drawing: [String: Task<Outcome, Never>] = [:]
     private let line = SerialLine()
@@ -71,17 +92,23 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
 
     func cached(_ key: String) -> Outcome? {
         if let box = pictures.object(forKey: key as NSString) { return .drawn(box.drawn) }
-        return failures[key].map { .failed($0, lasting: true) }
+        return failures[key].map { .failed($0.message, retry: $0.retry) }
+    }
+
+    /// Try again: a failure kept with Try again is let go of, so the next draw really draws.
+    func forget(_ key: String) {
+        if failures[key]?.retry == .onTap { failures[key] = nil }
     }
 
     func knownSize(_ key: String) -> CGSize? { sizes[key] }
 
-    /// Draws a diagram (or gives back what was kept from before), its picture at `scale` pixels to a point.
-    func draw(_ kind: DiagramKind, _ source: String, palette: Palette, scale: CGFloat) async -> Outcome {
+    /// Draws a diagram (or gives back what was kept from before), its picture at `scale` pixels to a point. `retried`: a second
+    /// try, the block's own or Try again.
+    func draw(_ kind: DiagramKind, _ source: String, palette: Palette, scale: CGFloat, retried: Bool) async -> Outcome {
         let key = Self.key(kind, source, palette)
         if let hit = cached(key) { return hit }
         if let running = drawing[key] { return await running.value }
-        let task = Task { await self.render(kind, source, palette: palette, scale: scale, key: key) }
+        let task = Task { await self.render(kind, source, palette: palette, scale: scale, key: key, retried: retried) }
         drawing[key] = task
         let outcome = await task.value
         drawing[key] = nil
@@ -94,21 +121,23 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
         table[key] = value
     }
 
-    private func lasting(_ message: String, _ key: String) -> Outcome {
-        keep(message, for: key, in: &failures)
-        return .failed(message, lasting: true)
+    private func failed(_ fault: DiagramFault, _ message: String, _ key: String, retried: Bool) -> Outcome {
+        let failure = diagramFailure(fault, retried: retried)
+        if failure.kept { keep(Kept(message: message, retry: failure.retry), for: key, in: &failures) }
+        return .failed(message, retry: failure.retry)
     }
 
-    private func render(_ kind: DiagramKind, _ source: String, palette: Palette, scale: CGFloat, key: String) async -> Outcome {
-        if diagramTooLarge(source) { return lasting("It's too large to draw.", key) }
+    private func render(_ kind: DiagramKind, _ source: String, palette: Palette, scale: CGFloat, key: String, retried: Bool) async -> Outcome {
+        if diagramTooLarge(source) { return failed(.source, "It's too large to draw.", key, retried: retried) }
         do {
             let raw: Raw = try await line.run {
                 let page = try await self.page()
+                let awayBefore = self.away
                 do {
                     var script = "return await lanternDraw(kind, source, vars, dark, maxPoints, scale, maxPixels)"
                     #if DEBUG
                         // `-fixture chat -at diagram-stall`: a block marked `%% stall` hangs the page, as a very heavy one would.
-                        if Fixture.at == "diagram-stall", source.contains("%% stall") { script = "while (true) {}" }
+                        if Fixture.at?.hasPrefix("diagram-stall") == true, source.contains("%% stall") { script = "while (true) {}" }
                     #endif
                     return try await timed(limit: diagramDrawLimit) { finish in
                         self.calling[ObjectIdentifier(page.web)] = finish
@@ -130,8 +159,14 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
                     }
                 } catch is TimedOut {
                     // Still drawing: the page is stuck on it, so a fresh one takes the next diagram.
-                    self.drop(page.web, because: "The diagram renderer was restarted.")
-                    throw TimedOut()
+                    self.drop(page.web, .renderer, because: "The diagram renderer was restarted.")
+                    throw Failed(fault: .timedOut(away: self.away != awayBefore), message: "It took too long to draw.")
+                } catch let error as WKError where error.code == .javaScriptExceptionOccurred
+                    && Self.message(error).contains("Mermaid isn't loaded")
+                {
+                    // The page came up without its script: no diagram draws on it, so a fresh one is loaded.
+                    self.drop(page.web, .renderer, because: "The diagram renderer didn't load.")
+                    throw Failed(fault: .renderer, message: "The diagram renderer didn't load.")
                 }
             }
             guard let comma = raw.png.firstIndex(of: ","),
@@ -145,13 +180,12 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
             keep(size, for: key, in: &sizes)
             pictures.setObject(Box(drawn), forKey: key as NSString, cost: picture.width * picture.height * 4)
             return .drawn(drawn)
-        } catch is TimedOut {
-            return lasting("It took too long to draw.", key)
+        } catch let failure as Failed {
+            return failed(failure.fault, failure.message, key, retried: retried)
         } catch {
-            let message = Self.message(error)
-            // Mermaid saying the source is wrong is kept; the renderer failing is tried again.
-            if (error as? WKError)?.code == .javaScriptExceptionOccurred { return lasting(message, key) }
-            return .failed(message, lasting: false)
+            // Mermaid saying the source is wrong; anything else is the renderer's.
+            let fault: DiagramFault = (error as? WKError)?.code == .javaScriptExceptionOccurred ? .source : .renderer
+            return failed(fault, Self.message(error), key, retried: retried)
         }
     }
 
@@ -176,23 +210,16 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
 
     /// The hidden page, with mermaid loaded: made the first time a diagram is drawn, and again after one was thrown away. Only
     /// what is still the current page is ever cleared, so a page that failed can't take a newer one with it.
+    /// Whatever goes wrong here is the renderer's, never the diagram's.
     private func page() async throws -> Page {
         if let page = current {
-            do {
-                try await page.ready?.value
-                return page
-            } catch is TimedOut {
-                drop(page.web, because: "The diagram renderer took too long to start.")
-                throw DiagramError.message("The diagram renderer took too long to start.")
-            } catch {
-                drop(page.web, because: Self.message(error))
-                throw error
-            }
+            try await whenReady(page)
+            return page
         }
         guard let folder = Bundle.main.url(forResource: "Diagram", withExtension: nil),
               case let url = folder.appending(path: "diagram-renderer.html"),
               FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
-        else { throw DiagramError.message("The diagram renderer isn't in the app.") }
+        else { throw Failed(fault: .renderer, message: "The diagram renderer isn't in the app.") }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.suppressesIncrementalRendering = true
@@ -208,25 +235,28 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
             }
         }
         page.ready = ready
-        do {
-            try await ready.value
-        } catch is TimedOut {
-            // A page slow to load isn't the diagram's fault: it's tried again, not kept as too long to draw.
-            drop(web, because: "The diagram renderer took too long to start.")
-            throw DiagramError.message("The diagram renderer took too long to start.")
-        } catch {
-            drop(web, because: Self.message(error))
-            throw error
-        }
+        try await whenReady(page)
         return page
     }
 
-    /// Lets a page go: it stops being the current one (if it still is), and what waits on it fails, to be tried again.
-    private func drop(_ web: WKWebView, because reason: String) {
+    private func whenReady(_ page: Page) async throws {
+        do {
+            try await page.ready?.value
+        } catch {
+            // A page slow to load isn't the diagram's fault: it's tried again, not kept as too long to draw.
+            let message = error is TimedOut ? "The diagram renderer took too long to start." : Self.message(error)
+            drop(page.web, .renderer, because: message)
+            throw Failed(fault: .renderer, message: message)
+        }
+    }
+
+    /// Lets a page go: it stops being the current one (if it still is), and what waits on it fails, to be tried again. A draw
+    /// waiting on it fails with `fault`; its loading is only ever the renderer's.
+    private func drop(_ web: WKWebView, _ fault: DiagramFault, because reason: String) {
         if current?.web === web { current = nil }
         let id = ObjectIdentifier(web)
-        loading.removeValue(forKey: id)?(.failure(DiagramError.message(reason)))
-        calling.removeValue(forKey: id)?(.failure(DiagramError.message(reason)))
+        loading.removeValue(forKey: id)?(.failure(Failed(fault: .renderer, message: reason)))
+        calling.removeValue(forKey: id)?(.failure(Failed(fault: fault, message: reason)))
         web.navigationDelegate = nil
         web.stopLoading()
     }
@@ -236,11 +266,11 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ web: WKWebView, didFail _: WKNavigation!, withError error: Error) {
-        drop(web, because: Self.message(error))
+        drop(web, .renderer, because: Self.message(error))
     }
 
     func webView(_ web: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
-        drop(web, because: Self.message(error))
+        drop(web, .renderer, because: Self.message(error))
     }
 
     /// Only the renderer's own page loads in it.
@@ -249,8 +279,9 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
         return .allow
     }
 
+    /// The page's process died: the diagram it was drawing, if any, is the likely cause (see diagramFailure).
     func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
-        drop(web, because: "The diagram renderer stopped.")
+        drop(web, .crashed, because: "The diagram renderer stopped.")
     }
 }
 
@@ -268,7 +299,7 @@ struct DiagramBlockView: View {
     @State private var showSource = false
     @State private var expanded: DiagramRenderer.Drawn?
     @State private var copied = false
-    /// Bumped by Try again, after the renderer itself failed.
+    /// Bumped by Try again (shown for any failure but the source's own).
     @State private var attempt = 0
 
     private var key: String { DiagramRenderer.key(kind, code.text, theme.palette) }
@@ -292,10 +323,10 @@ struct DiagramBlockView: View {
             // A diagram still being written is drawn once it stops changing, so half a diagram isn't a failure.
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
-            var result = await DiagramRenderer.shared.draw(kind, code.text, palette: theme.palette, scale: displayScale)
+            var result = await DiagramRenderer.shared.draw(kind, code.text, palette: theme.palette, scale: displayScale, retried: attempt > 0)
             // The renderer failed (its page died, or was thrown away for another diagram): once more, on a fresh page.
-            if case .failed(_, lasting: false) = result, !Task.isCancelled {
-                result = await DiagramRenderer.shared.draw(kind, code.text, palette: theme.palette, scale: displayScale)
+            if case .failed(_, retry: .now) = result, !Task.isCancelled {
+                result = await DiagramRenderer.shared.draw(kind, code.text, palette: theme.palette, scale: displayScale, retried: true)
             }
             guard !Task.isCancelled else { return }
             outcome = (key, result)
@@ -372,15 +403,18 @@ struct DiagramBlockView: View {
             .onTapGesture { expanded = drawn }
         case .drawn:
             source
-        case let .failed(_, lasting):
+        case let .failed(_, retry):
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Label(diagramFailedNote, systemImage: "exclamationmark.triangle")
                         .font(.lantern(.caption))
                         .foregroundStyle(theme.muted)
-                    if !lasting {
-                        // Not the diagram's fault: it may draw next time.
-                        Button("Try again") { attempt += 1 }
+                    if retry != .never {
+                        // Not plainly the source's fault: it may draw next time.
+                        Button("Try again") {
+                            DiagramRenderer.shared.forget(key)
+                            attempt += 1
+                        }
                             .font(.lantern(.caption).weight(.semibold))
                             .foregroundStyle(theme.accentInk)
                             .buttonStyle(.plain)

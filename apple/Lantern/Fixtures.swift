@@ -559,8 +559,13 @@
             if Fixture.at == "diagram-broken" { v.items = Array(v.items[3...] + v.items[..<3]) }
             // `-at diagram-stall`: a diagram that hangs the renderer (see DiagramRenderer) comes before the others, which are
             // drawn on a fresh page once it times out.
+            let stall = "This one is too heavy:\n\n```mermaid\nflowchart LR\n  %% stall\n  A --> B\n```\n\n"
             if Fixture.at == "diagram-stall" {
-                v.items[4] = said("a2", "This one is too heavy:\n\n```mermaid\nflowchart LR\n  %% stall\n  A --> B\n```\n\n" + Fixture.sampleDiagrams)
+                v.items[4] = said("a2", stall + Fixture.sampleDiagrams)
+            }
+            // `-at diagram-stall-end`: the same one last, in view, to see what it shows once it times out (Try again).
+            if Fixture.at == "diagram-stall-end" {
+                v.items[4] = said("a2", Fixture.sampleDiagrams + "\n\n" + stall)
             }
             return v
         }
