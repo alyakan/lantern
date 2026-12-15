@@ -88,8 +88,8 @@ func delta(_ seq: Int, _ text: String, slot: String = "a") -> ServerMessage {
     .event(.init(event: .textDelta(.init(blockId: "b", text: text)), seq: seq, slot: slot))
 }
 
-func chat(_ slot: String, project: String? = nil, status: ChatStatus = .idle, lastSeq: Int = 1) -> RemoteChat {
-    RemoteChat(activeAt: 1, lastSeq: lastSeq, project: project, slot: slot, status: status)
+func chat(_ slot: String, project: String? = nil, status: ChatStatus = .idle, lastSeq: Int = 1, session: String? = nil) -> RemoteChat {
+    RemoteChat(activeAt: 1, lastSeq: lastSeq, project: project, session: session, slot: slot, status: status)
 }
 
 func photo(_ n: Int) -> PickedImage {

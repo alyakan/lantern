@@ -125,7 +125,10 @@ public protocol ActionHost: AnyObject {
     /// True once there is a working connection to the Mac, or false after waiting `withinMs` for one.
     func connected(withinMs: Int) async -> Bool
     func answer(slot: String, requestId: String, allow: Bool) async throws
-    func send(slot: String, text: String) async throws
+    /// Sends a reply: true once it went, false when it waits on this phone for the Mac (the link went with it).
+    func send(slot: String, text: String) async throws -> Bool
+    /// Keeps a reply on this phone, shown in its chat, to go once the Mac can be reached.
+    func hold(slot: String, text: String) async
     func todoEdit(project: String, edit: RemoteTodoEdit) async throws
     /// A notification of the phone's own, for what didn't work (the success is the notification going away).
     func tell(title: String, body: String) async
@@ -135,6 +138,8 @@ public enum ActionResult: Equatable, Sendable {
     case ignored
     case answered(allow: Bool)
     case sent
+    /// A reply the Mac couldn't be reached for: it waits on this phone and goes once the Mac is back.
+    case waits
     case todo(String)
     case failed(String)
 }
@@ -181,11 +186,21 @@ public final class ButtonRunner {
         guard let slot, reply || requestId != nil else { return await fail("That notification doesn't say which chat or prompt it was for. Open Lantern.") }
         if reply, text.isEmpty { return .ignored }
         if reply || allow, (try? await host.lockOn()) ?? true { return await fail("Lantern is locked. Open Lantern to do it.") }
-        guard await host.connected(withinMs: connectWaitMs) else { return await fail("Lantern couldn't reach your Mac. Open Lantern to do it.") }
+        // A reply is what the user wrote: it isn't lost for want of the Mac, it waits for it.
+        func waits() async -> ActionResult {
+            await host.tell(title: "Your reply will go when Lantern reaches your Mac", body: "Lantern couldn't reach your Mac, so your reply waits in its chat on this phone.")
+            return .waits
+        }
+        guard await host.connected(withinMs: connectWaitMs) else {
+            if reply {
+                await host.hold(slot: slot, text: text)
+                return await waits()
+            }
+            return await fail("Lantern couldn't reach your Mac. Open Lantern to do it.")
+        }
         do {
             if reply {
-                try await host.send(slot: slot, text: text)
-                return .sent
+                return try await host.send(slot: slot, text: text) ? .sent : await waits()
             }
             try await host.answer(slot: slot, requestId: requestId!, allow: allow)
             return .answered(allow: allow)

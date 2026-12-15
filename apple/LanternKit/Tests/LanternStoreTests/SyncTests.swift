@@ -757,10 +757,11 @@ struct StartTests {
         sync.queueStart("start-1", "two")
         await settle()
         sync.flush()
-        // Said for what it is, not as a failure to deal with.
-        #expect((sync.state.views["s9"]?.items ?? []).map { user($0)?.failed } == [Sync.lostSend, Sync.lostSend])
+        // Said for what it is, not as a failure to deal with: they wait for the Mac.
+        #expect((sync.state.views["s9"]?.items ?? []).map { user($0)?.held } == [true, true])
         let s = FakeSession(epoch: 1, features: ["newchatstart", "sendline"])
         sync.onSession(s)
+        sync.onPushed(.chats(.init(chats: [chat("s9", project: "web")])))
         await settle()
         sync.flush()
         // Under their own ids, in order: the Mac sent each once, whatever became of the link.
@@ -915,6 +916,184 @@ struct HeldTests {
         let kept = await box.load()
         #expect(kept.epoch == 7)
         #expect(kept.held == [Held(slot: "a", text: "hi", clientId: "m-1", epoch: 7, at: 5, project: nil), Held(slot: "b", text: "old", clientId: "m-2", epoch: nil, at: 6, project: nil, projectKnown: false)])
+        await box.save(kept)
+        #expect(await box.load() == kept)
+    }
+}
+
+/// Every way a message the user sent could be lost on the way to the Mac: each is delivered once the Mac is back, or stays in its
+/// chat saying why, with what can be done.
+@MainActor
+@Suite("A message the user sent is never lost")
+struct NeverLostTests {
+    private let closed = LinkError.linkLost("The connection to your Mac closed.")
+
+    private func sync(_ store: MemoryOutbox, ids: [String] = ["m-1", "m-2", "m-3", "m-4"]) -> Sync {
+        var left = ids
+        return Sync(schedule: { $0() }, now: { 100 }, newId: { left.isEmpty ? "m-x" : left.removeFirst() }, outbox: store)
+    }
+
+    /// A connection as the Mac makes one: welcome, then its chat list first.
+    private func connect(_ sync: Sync, _ epoch: Int, _ chats: [RemoteChat], features: [String] = ["sendline"], fail: [String: any Error] = [:]) async -> FakeSession {
+        let s = FakeSession(epoch: epoch, features: features)
+        s.fail = fail
+        sync.onSession(s)
+        sync.onPushed(.chats(.init(chats: chats)))
+        await settle()
+        return s
+    }
+
+    private func mine(_ sync: Sync, _ slot: String = "a") -> [UserItem] {
+        (sync.state.views[slot]?.items ?? []).compactMap(user)
+    }
+
+    /// Typed before the app has reached the Mac (it was just opened on the train): it waits, and goes once the Mac is there.
+    @Test func writtenBeforeTheMacCouldBeReachedWaitsAndGoesOnceItIs() async {
+        let store = MemoryOutbox([], epoch: 7)
+        let sync = sync(store)
+        await sync.restoreHeld()
+        await sync.send("a", "on the train")
+        #expect(mine(sync).first?.held == true && mine(sync).first?.failed == nil)
+        await settle()
+        #expect(store.kept.held.map(\.text) == ["on the train"])
+        let back = await connect(sync, 7, [chat("a")])
+        #expect(back.ops("send") == [send("a", "on the train", "m-1")])
+        #expect(mine(sync).first?.held == false && mine(sync).first?.failed == nil)
+        #expect(store.kept.held.isEmpty)
+    }
+
+    /// Sent as the link dropped: no answer came, so it waits, kept on the phone, and goes again by the same id once the Mac is back,
+    /// even if the app was closed meanwhile (the Mac takes it once).
+    @Test func lostWithTheLinkIsKeptOnThePhoneAndGoesAgainAfterTheAppClosed() async {
+        let store = MemoryOutbox()
+        let first = sync(store)
+        _ = await connect(first, 7, [chat("a", session: "conv-1")], fail: ["send": closed])
+        await first.send("a", "ship it")
+        #expect(mine(first).first?.held == true && mine(first).first?.failed == nil)
+        await settle()
+        #expect(store.kept.held.map(\.clientId) == ["m-1"])
+        // The app is closed, and opened again.
+        let again = sync(store, ids: ["m-9"])
+        await again.restoreHeld()
+        #expect(mine(again).first?.held == true && mine(again).first?.text == "ship it")
+        let back = await connect(again, 7, [chat("a", session: "conv-1")])
+        #expect(back.asked.filter { $0.op == "send" } == [send("a", "ship it", "m-1")])
+        #expect(store.kept.held.isEmpty)
+    }
+
+    /// Still going when the app was closed (no answer yet): kept, and asked again by the same id.
+    @Test func stillGoingWhenTheAppClosedGoesAgainByTheSameId() async {
+        let store = MemoryOutbox()
+        let first = sync(store)
+        let s = await connect(first, 7, [chat("a")])
+        s.gated = ["send"]
+        Task { await first.send("a", "deploy") }
+        await settle()
+        #expect(store.kept.held.map(\.clientId) == ["m-1"])
+        let again = sync(store, ids: ["m-9"])
+        await again.restoreHeld()
+        let back = await connect(again, 7, [chat("a")])
+        #expect(back.ops("send") == [send("a", "deploy", "m-1")])
+        s.letGo()
+    }
+
+    /// Lantern restarted (or updated) on the Mac while it waited: the chat came back under another name, with the same
+    /// conversation. It goes to that chat, and shows there.
+    @Test func thatWaitedGoesToItsChatAfterLanternRestartedFoundByItsConversation() async {
+        let store = MemoryOutbox()
+        let sync = sync(store)
+        _ = await connect(sync, 7, [chat("s3", project: "web", session: "conv-1"), chat("s4", project: "web")])
+        sync.hold("s3", "for the release chat")
+        sync.hold("s4", "for a chat that never answered")
+        await settle()
+        #expect(store.kept.held.map(\.session) == ["conv-1", nil])
+        let restarted = await connect(sync, 8, [chat("s1", project: "web", session: "conv-1"), chat("s3", project: "web", session: "conv-2")])
+        #expect(restarted.ops("send") == [send("s1", "for the release chat", "m-1")])
+        #expect(mine(sync, "s1").map(\.text) == ["for the release chat"])
+        #expect(!mine(sync, "s3").contains { $0.text == "for the release chat" })
+        // One whose chat can't be told is not sent to whatever has its old name: it stays, saying why.
+        #expect(mine(sync, "s4").first?.stale == true && mine(sync, "s4").first?.failed == Sync.restarted)
+        #expect(store.kept.held.isEmpty)
+    }
+
+    /// Written for a chat that hadn't answered anything yet: the Mac names its conversation later, and that is kept with it.
+    @Test func learnsItsChatsConversationOnceTheMacNamesItAndFindsItAfterARestart() async {
+        let store = MemoryOutbox()
+        let sync = sync(store)
+        _ = await connect(sync, 7, [chat("s2", project: "web")])
+        sync.hold("s2", "and add tests")
+        sync.onPushed(.chats(.init(chats: [chat("s2", project: "web", session: "conv-7")])))
+        await settle()
+        #expect(store.kept.held.first?.session == "conv-7")
+        let restarted = await connect(sync, 8, [chat("s5", project: "web", session: "conv-7")])
+        #expect(restarted.ops("send") == [send("s5", "and add tests", "m-1")])
+    }
+
+    /// Sent while what waited is still going: it goes after them, in the order written.
+    @Test func sentWhileOthersWaitGoesAfterThem() async {
+        let store = MemoryOutbox()
+        let sync = sync(store)
+        _ = await connect(sync, 7, [chat("a")])
+        sync.hold("a", "first")
+        let back = FakeSession(epoch: 7, features: ["sendline"])
+        back.gated = ["send"]
+        sync.onSession(back)
+        sync.onPushed(.chats(.init(chats: [chat("a")])))
+        await settle()
+        Task { await sync.send("a", "second") }
+        await settle()
+        #expect(back.sentTexts == ["first"])
+        #expect(mine(sync).map(\.held) == [false, true])
+        back.letGo()
+        await settle()
+        back.letGo()
+        await settle()
+        #expect(back.sentTexts == ["first", "second"])
+        #expect(store.kept.held.isEmpty)
+    }
+
+    /// Photos are kept while the app runs only: one whose photos went with the app doesn't go without them, and says so.
+    @Test func withPhotosTheAppDidntKeepSaysSoInsteadOfGoingWithout() async {
+        let store = MemoryOutbox([Held(slot: "a", text: "what is this?", clientId: "m-5", epoch: 7, at: 50, project: nil, images: 2)], epoch: 7)
+        let sync = sync(store)
+        await sync.restoreHeld()
+        let back = await connect(sync, 7, [chat("a")], features: ["sendline", "images"])
+        #expect(back.ops("send").isEmpty)
+        #expect(mine(sync).first?.failed == Sync.photosLost && mine(sync).first?.stale == false)
+    }
+
+    /// A Mac that keeps no line can't tell a message sent twice: one that may have reached it isn't sent again by itself.
+    @Test func thatMayHaveReachedAnOlderMacIsLeftForTryAgain() async {
+        let store = MemoryOutbox([Held(slot: "a", text: "rm the cache", clientId: "m-5", epoch: 7, at: 50, project: nil, tried: true)], epoch: 7)
+        let sync = sync(store)
+        await sync.restoreHeld()
+        let back = await connect(sync, 7, [chat("a")], features: [])
+        #expect(back.ops("send").isEmpty)
+        #expect(mine(sync).first?.failed == Sync.maybeSent)
+    }
+
+    /// A notification's Reply with no link waits like any message, and goes once the Mac is back.
+    @Test func aRepliedNotificationWaitsForTheMacAndGoesOnceItIsBack() async throws {
+        let store = MemoryOutbox([], epoch: 7)
+        let sync = sync(store)
+        await sync.restoreHeld()
+        #expect(try await sync.sendReply("a", "yes, merge it") == false)
+        #expect(store.kept.held.map(\.text) == ["yes, merge it"])
+        let back = await connect(sync, 7, [chat("a")])
+        #expect(back.ops("send") == [send("a", "yes, merge it", "m-1")])
+        // With a link, it goes; refused, it says why.
+        #expect(try await sync.sendReply("a", "and tag it"))
+        let refusing = await connect(sync, 7, [chat("a")], fail: ["send": LinkError.mac("That chat isn't open on your Mac.")])
+        await #expect(throws: LinkError.mac("That chat isn't open on your Mac.")) { try await sync.sendReply("a", "hello?") }
+        _ = refusing
+        #expect(store.kept.held.isEmpty)
+    }
+
+    /// The Keychain keeps a long message whole: cut short, it would go cut short.
+    @Test func theKeychainKeepsALongMessageWhole() async {
+        let box = KeychainOutbox(store: MemorySecrets())
+        let long = String(repeating: "word ", count: 3000)
+        let kept = Kept(held: [Held(slot: "a", text: long, clientId: "m-1", epoch: 7, at: 5, project: "web", session: "conv-1", images: 1, tried: true)], epoch: 7)
         await box.save(kept)
         #expect(await box.load() == kept)
     }

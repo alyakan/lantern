@@ -2,8 +2,9 @@ import Foundation
 import LanternLink
 import LanternProtocol
 
-/// A message written while the Mac couldn't be reached, kept on this phone until it goes. `epoch`: the Mac's run it was written
-/// for (its chats are named afresh each run, so a slot is only that run's).
+/// A message the user sent that the Mac hasn't said it took: kept on this phone until it went (or the Mac refused it), so one
+/// written while the Mac couldn't be reached, or lost with the link, or still going when the app closed, goes once the Mac is
+/// back. `epoch`: the Mac's run it was written for (its chats are named afresh each run, so a slot is only that run's).
 public struct Held: Equatable, Sendable, Codable {
     public var slot: String
     public var text: String
@@ -14,8 +15,16 @@ public struct Held: Equatable, Sendable, Codable {
     public var project: String?
     /// Whether the chat was in the list when it was written: when not (or in what an older build kept), the project isn't checked.
     public var projectKnown: Bool
+    /// The chat's conversation (RemoteChat's `session`) when it was written: after Lantern restarted, the chat it is for is the one
+    /// with this conversation, whatever its slot is now (nil: not known, so it can only go to the run it was written for).
+    public var session: String?
+    /// How many photos went with it: they are kept while the app runs only (they are big), so one whose photos weren't kept doesn't go
+    /// without them.
+    public var images: Int
+    /// It was asked of the Mac: a Mac that doesn't keep a line (and so can't tell a message sent twice) isn't sent it again.
+    public var tried: Bool
 
-    public init(slot: String, text: String, clientId: String, epoch: Int?, at: Int, project: String?, projectKnown: Bool = true) {
+    public init(slot: String, text: String, clientId: String, epoch: Int?, at: Int, project: String?, projectKnown: Bool = true, session: String? = nil, images: Int = 0, tried: Bool = false) {
         self.slot = slot
         self.text = text
         self.clientId = clientId
@@ -23,10 +32,13 @@ public struct Held: Equatable, Sendable, Codable {
         self.at = at
         self.project = project
         self.projectKnown = projectKnown
+        self.session = session
+        self.images = images
+        self.tried = tried
     }
 
     enum CodingKeys: String, CodingKey {
-        case slot, text, clientId, epoch, at, project
+        case slot, text, clientId, epoch, at, project, session, images, tried
     }
 
     // As the React Native app kept it: `project` absent means unknown, null means none.
@@ -39,6 +51,9 @@ public struct Held: Equatable, Sendable, Codable {
         at = try c.decode(Int.self, forKey: .at)
         projectKnown = c.contains(.project)
         project = try c.decodeIfPresent(String.self, forKey: .project)
+        session = try c.decodeIfPresent(String.self, forKey: .session)
+        images = try c.decodeIfPresent(Int.self, forKey: .images) ?? 0
+        tried = try c.decodeIfPresent(Bool.self, forKey: .tried) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -49,6 +64,9 @@ public struct Held: Equatable, Sendable, Codable {
         try c.encode(epoch, forKey: .epoch)
         try c.encode(at, forKey: .at)
         if projectKnown { try c.encode(project, forKey: .project) }
+        try c.encodeIfPresent(session, forKey: .session)
+        if images > 0 { try c.encode(images, forKey: .images) }
+        if tried { try c.encode(tried, forKey: .tried) }
     }
 }
 
@@ -76,9 +94,9 @@ public final class NoOutbox: OutboxStore {
 
 /// The outbox in the Keychain, where the React Native app kept it ("lantern.outbox"), so what waited goes after the update.
 public final class KeychainOutbox: OutboxStore {
-    /// How many wait at most, and how much of each is kept (as a draft is).
-    public static let kept = 20
-    static let textMax = 4000
+    /// How many wait at most, and how much of each is kept: all the Mac takes, since a message cut short would go cut short.
+    public static let kept = 50
+    static let textMax = 100_000
     static let key = "lantern.outbox"
     private let store: any SecretStore
 

@@ -146,9 +146,15 @@ extension PushCenter: ActionHost {
         try await model.sync.answer(slot, requestId: requestId, allow: allow)
     }
 
-    func send(slot: String, text: String) async throws {
+    func send(slot: String, text: String) async throws -> Bool {
         guard let model else { throw CocoaError(.userCancelled) }
-        try await model.sync.sendQuiet(slot, text)
+        return try await model.sync.sendReply(slot, text)
+    }
+
+    func hold(slot: String, text: String) async {
+        guard let model else { return }
+        model.sync.hold(slot, text)
+        await model.sync.outboxKept()
     }
 
     func todoEdit(project: String, edit: RemoteTodoEdit) async throws {

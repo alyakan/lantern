@@ -10,6 +10,8 @@ private final class Host: ActionHost {
     var lock: () throws -> Bool = { false }
     var reach = true
     var refuse: String?
+    /// The link goes with a reply: it waits on the phone.
+    var lost = false
 
     func lockOn() async throws -> Bool { try lock() }
     func connected(withinMs _: Int) async -> Bool { reach }
@@ -18,7 +20,13 @@ private final class Host: ActionHost {
         calls.append("answer \(slot) \(requestId) \(allow)")
     }
 
-    func send(slot: String, text: String) async throws { calls.append("send \(slot) \(text)") }
+    func send(slot: String, text: String) async throws -> Bool {
+        if let refuse { throw Refused(message: refuse) }
+        calls.append("send \(slot) \(text)")
+        return !lost
+    }
+
+    func hold(slot: String, text: String) async { calls.append("hold \(slot) \(text)") }
     func todoEdit(project: String, edit: RemoteTodoEdit) async throws {
         switch edit {
         case let .snooze(s): calls.append("todo \(project) snooze \(s.id) \(s.until)")
@@ -121,10 +129,24 @@ private func button(_ id: String) -> NotificationButton {
         _ = await ButtonRunner().run(response(NotifyID.deny), host: away)
         #expect(away.calls.isEmpty)
         #expect(away.told == [["Couldn't deny that", "Lantern couldn't reach your Mac. Open Lantern to do it."]])
+    }
+
+    /// What was typed into a notification isn't lost for want of the Mac: it waits in its chat on the phone and goes once the Mac is
+    /// back, and the user is told so.
+    @Test func keepsAReplyItCantSendNowToGoOnceTheMacIsBack() async {
         let mute = Host()
         mute.reach = false
-        _ = await ButtonRunner().run(response(NotifyID.reply, ["slot": "a"], text: "hi"), host: mute)
-        #expect(mute.told.first?.first == "Couldn't send your reply")
+        #expect(await ButtonRunner().run(response(NotifyID.reply, ["slot": "a"], text: "hi"), host: mute) == .waits)
+        #expect(mute.calls == ["hold a hi"])
+        #expect(mute.told.first?.first == "Your reply will go when Lantern reaches your Mac")
+        let dropped = Host()
+        dropped.lost = true
+        #expect(await ButtonRunner().run(response(NotifyID.reply, ["slot": "a"], text: "ship it"), host: dropped) == .waits)
+        #expect(dropped.told.first?.first == "Your reply will go when Lantern reaches your Mac")
+        let refused = Host()
+        refused.refuse = "That chat isn't open on your Mac."
+        #expect(await ButtonRunner().run(response(NotifyID.reply, ["slot": "a"], text: "hi"), host: refused) == .failed("That chat isn't open on your Mac."))
+        #expect(refused.told.first?.first == "Couldn't send your reply")
     }
 
     @Test func wontAllowOrReplyWhileLanternsLockIsOnButStillDenies() async {
