@@ -247,6 +247,9 @@ fn command(cfg: &SessionConfig) -> Command {
     cmd
 }
 
+/// How long Codex waits for one of Lantern's tools: a day, so a card is never cut off while the user is away.
+const LANTERN_TOOL_TIMEOUT_SECS: u64 = 86_400;
+
 /// Codex's `-c` values are TOML. JSON string literals also quote these paths and
 /// socket values safely as TOML basic strings, including spaces and backslashes.
 fn lantern_mcp_settings(cfg: &SessionConfig) -> Vec<String> {
@@ -263,6 +266,9 @@ fn lantern_mcp_settings(cfg: &SessionConfig) -> Vec<String> {
         "mcp_servers.lantern.args=[\"--permission-helper\"]".into(),
         format!("mcp_servers.lantern.env={{ {} }}", env.join(", ")),
         "mcp_servers.lantern.enabled=true".into(),
+        // A card waits on the user as long as they take (request_approval, dashboard_run, reproduce). Codex gives up on an MCP
+        // call after 300 s otherwise, whatever progress the helper reports (seen with codex 0.166.0).
+        format!("mcp_servers.lantern.tool_timeout_sec={LANTERN_TOOL_TIMEOUT_SECS}"),
     ];
     // The tools that run without asking, one by one: any other of Lantern's still asks (see `mcp_card`).
     settings.extend(crate::args::allowed_tools(&cfg.helper.role, cfg.mode == Mode::Steps).iter().map(|t| format!("mcp_servers.lantern.tools.{t}.approval_mode=\"approve\"")));
@@ -931,6 +937,8 @@ mod fake_server_tests {
         }
         // Nothing allows the server as a whole, or any other.
         let all = lantern_mcp_settings(&config("/bin/codex".into(), Path::new("/tmp"), None)).join("\n");
+        // A card waits for the user: Codex's own 300 s limit would cut it off.
+        assert!(all.lines().any(|l| l == "mcp_servers.lantern.tool_timeout_sec=86400"), "{all}");
         assert!(!all.contains("default_tools_approval_mode") && all.lines().all(|l| l.starts_with("mcp_servers.lantern.")));
     }
 
