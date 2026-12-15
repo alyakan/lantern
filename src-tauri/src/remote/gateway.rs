@@ -467,6 +467,19 @@ impl SentBook {
         }
     }
 
+    /// Lets go of the ids of phones that aren't paired any more (removed now, or while Remote control was off).
+    pub(crate) fn keep_only(&self, paired: &std::collections::HashSet<String>) {
+        let mut ids = self.ids.lock().unwrap();
+        let before = ids.len();
+        ids.retain(|device, _| paired.contains(device));
+        if ids.len() == before {
+            return;
+        }
+        let snapshot = self.snapshot(&ids);
+        drop(ids);
+        self.save(snapshot);
+    }
+
     /// A message that was going has gone (`went`) or not: either way it isn't going any more, and one that didn't go is forgotten,
     /// so sending it again does.
     fn settle(&self, device: &str, client_id: &str, went: bool) {
@@ -590,6 +603,7 @@ pub enum Refused {
 impl Gateway {
     pub fn new(bus: Arc<EventBus>, hub: Arc<SessionHub>, store: Arc<RemoteStore>, host: Arc<dyn Host>, mac: Keypair, epoch: u64) -> Arc<Self> {
         let sent = Arc::new(SentBook::load(store.sent_path()));
+        sent.keep_only(&store.saved().devices.into_iter().map(|d| d.id).collect());
         Arc::new(Self {
             bus,
             hub,
@@ -1156,6 +1170,12 @@ impl Gateway {
     }
 
     /// Closes every connection of a device (it was removed).
+    /// A phone was removed: it is disconnected, and what it sent is let go.
+    pub fn forget_device(&self, device: &str) {
+        self.disconnect_device(device);
+        self.sent.keep_only(&self.store.saved().devices.into_iter().map(|d| d.id).filter(|id| id != device).collect());
+    }
+
     pub fn disconnect_device(&self, device: &str) {
         for c in self.conns.lock().unwrap().values().filter(|c| c.device == device) {
             let _ = c.kill.send(true);
@@ -2574,8 +2594,10 @@ pub(crate) mod tests {
         let r = rig();
         let (key, mut p) = paired(&r).await;
         let id = r.store.saved().devices[0].id.clone();
+        assert!(first_send(&r.gw.sent, &id, "m-1"));
         r.store.remove_device(&id).unwrap();
-        r.gw.disconnect_device(&id);
+        r.gw.forget_device(&id);
+        assert!(first_send(&r.gw.sent, &id, "m-1"), "what it sent is let go with it");
         let started = std::time::Instant::now();
         while p.next().await.is_some() {}
         assert!(started.elapsed() < Duration::from_secs(1));
@@ -2806,6 +2828,21 @@ pub(crate) mod tests {
         // Only the latest are kept, and a file that can't be read is a fresh start.
         std::fs::write(&path, "not json").unwrap();
         assert!(first_send(&Arc::new(SentBook::load(Some(path))), "phone-a", "went"));
+    }
+
+    #[test]
+    fn a_phone_no_longer_paired_has_its_sent_ids_let_go_from_the_file_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("remote-sent.json");
+        let book: SentIds = Arc::new(SentBook::load(Some(path.clone())));
+        for phone in ["phone-a", "phone-b"] {
+            assert!(first_send(&book, phone, "went"));
+            book.settle(phone, "went", true);
+        }
+        book.keep_only(&["phone-a".to_string()].into());
+        let after: SentIds = Arc::new(SentBook::load(Some(path)));
+        assert!(!first_send(&after, "phone-a", "went"));
+        assert!(first_send(&after, "phone-b", "went"), "removed, its ids aren't kept");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

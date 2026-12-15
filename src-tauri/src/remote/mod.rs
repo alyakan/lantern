@@ -264,10 +264,10 @@ impl Remote {
         self.awake.update(self.is_running(), self.store.saved().keep_awake);
     }
 
-    /// Closes a device's connections (it was removed).
+    /// Closes a device's connections and lets go of the ids of what it sent (it was removed).
     pub fn disconnect(&self, device: &str) {
         if let Some(r) = self.running.lock().unwrap().as_ref() {
-            r.gateway.disconnect_device(device);
+            r.gateway.forget_device(device);
         }
     }
 
