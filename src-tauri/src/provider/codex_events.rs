@@ -45,7 +45,13 @@ pub enum ApprovalKind {
     FileChange,
     /// Extra permissions (network, folders) for a turn; `requested` is what was asked, which allowing grants.
     Permissions { requested: Value },
+    /// One call of an MCP server's tool.
+    McpTool,
 }
+
+/// How Codex asks about an MCP server's tool, and also how it passes on a question an MCP server asks of its own accord. Only
+/// the first is an approval (see `mcp_card`).
+pub const MCP_REQUEST: &str = "mcpServer/elicitation/request";
 
 /// One file of a fileChange item, as Codex sent it.
 #[derive(Debug, Clone)]
@@ -55,6 +61,19 @@ struct Change {
     kind: String,
     move_path: Option<String>,
     diff: String,
+}
+
+/// An mcpToolCall item, as Codex sent it.
+#[derive(Debug, Clone)]
+struct McpCall {
+    server: String,
+    tool: String,
+    arguments: Value,
+}
+
+/// No arguments, however they are written: Codex leaves them out of one message and sends `{}` in another.
+fn given(arguments: &Value) -> Value {
+    if arguments.is_null() { json!({}) } else { arguments.clone() }
 }
 
 #[derive(Default)]
@@ -75,6 +94,8 @@ pub struct CodexMapper {
     commands: HashMap<String, String>,
     /// A fileChange item's changes as of its start (or latest patch update), which an approval request refers to.
     files: HashMap<String, Vec<Change>>,
+    /// The MCP tool calls started and not finished, by item, which an approval request refers to.
+    mcp: HashMap<String, McpCall>,
     thinking: HashSet<String>,
     turn: TurnStats,
     session_tokens: u64,
@@ -85,7 +106,7 @@ pub struct CodexMapper {
 
 impl CodexMapper {
     pub fn new(cwd: &Path) -> Self {
-        CodexMapper { cwd: cwd.to_path_buf(), open: HashSet::new(), commands: HashMap::new(), files: HashMap::new(), thinking: HashSet::new(), turn: TurnStats::default(), session_tokens: 0, context_window: None, last_total: None }
+        CodexMapper { cwd: cwd.to_path_buf(), open: HashSet::new(), commands: HashMap::new(), files: HashMap::new(), mcp: HashMap::new(), thinking: HashSet::new(), turn: TurnStats::default(), session_tokens: 0, context_window: None, last_total: None }
     }
 
     /// A server notification (method and params as received).
@@ -97,7 +118,7 @@ impl CodexMapper {
                     m.events.push(UiEvent::ProviderUsage { usage });
                 }
             },
-            "turn/started" => { self.turn = TurnStats::default(); m.events.push(UiEvent::Thinking { parent: None }); },
+            "turn/started" => { self.turn = TurnStats::default(); self.mcp.clear(); m.events.push(UiEvent::Thinking { parent: None }); },
             "thread/compacted" => self.compacted(&mut m),
             "item/started" => self.item_started(&p["item"], &mut m),
             "item/completed" => self.item_completed(&p["item"], &mut m),
@@ -155,7 +176,10 @@ impl CodexMapper {
                 self.files.insert(id.clone(), changes);
                 self.start_tool(&id, name, summary, m);
             }
-            "mcpToolCall" => self.start_tool(&id, &visible(&format!("mcp__{}__{}", str_of(item, "server"), str_of(item, "tool")), false), truncate(&item["arguments"].to_string(), 200), m),
+            "mcpToolCall" => {
+                self.mcp.insert(id.clone(), McpCall { server: str_of(item, "server"), tool: str_of(item, "tool"), arguments: given(&item["arguments"]) });
+                self.start_tool(&id, &visible(&format!("mcp__{}__{}", str_of(item, "server"), str_of(item, "tool")), false), truncate(&item["arguments"].to_string(), 200), m)
+            }
             // Named as its own, so a tool called "Bash" is not mistaken for the shell.
             "dynamicToolCall" => self.start_tool(&id, &visible(&format!("dynamic__{}", str_of(item, "tool")), false), truncate(&item["arguments"].to_string(), 200), m),
             "webSearch" => self.start_tool(&id, "WebSearch", summarize("WebSearch", &json!({"query": item["query"]})), m),
@@ -234,6 +258,7 @@ impl CodexMapper {
                 let failed = matches!(status, "failed" | "declined") || item["error"].is_object() || item["success"] == false;
                 let output = if let Some(e) = item["error"]["message"].as_str() { e.to_string() } else { tool_output(item) };
                 self.open.remove(&id);
+                self.mcp.remove(&id);
                 m.events.push(UiEvent::ToolFinished { parent: None, tool_use_id: id, is_error: failed, output: truncate(&output, OUTPUT_LIMIT) });
             }
             _ => {}
@@ -318,6 +343,7 @@ impl CodexMapper {
             "item/commandExecution/requestApproval" => Some(self.command_card(p)),
             "item/fileChange/requestApproval" => Some(self.file_card(p)),
             "item/permissions/requestApproval" => Some(self.permissions_card(p)),
+            MCP_REQUEST => Some(self.mcp_card(p)),
             _ => None,
         }
     }
@@ -427,6 +453,38 @@ impl CodexMapper {
             input["warnings"] = warnings.into();
         }
         Ok(Approval { kind: ApprovalKind::FileChange, tool_name: tool.into(), input, item: Some(id.to_string()) })
+    }
+
+    /// A call of an MCP server's tool. The request gives the server and the arguments, and names the tool only inside a sentence,
+    /// so the call is looked up among those Codex said it has started: what is allowed is a call Lantern was told of, whole.
+    fn mcp_card(&self, p: &Value) -> Request {
+        let server = p["serverName"].as_str().filter(|s| !s.trim().is_empty()).ok_or("it doesn't say which MCP server it is about")?;
+        if p["_meta"]["codex_approval_kind"] != "mcp_tool_call" || p["mode"] != "form" {
+            return Err("it is a question from an MCP server, which Lantern can't show".into());
+        }
+        // An approval asks for nothing but yes or no: a form to fill in would be answered empty.
+        if p["requestedSchema"]["properties"].as_object().is_none_or(|fields| !fields.is_empty()) {
+            return Err("it asks for more than a yes or a no".into());
+        }
+        let arguments = given(&p["_meta"]["tool_params"]);
+        if !arguments.is_object() {
+            return Err("what it would give the tool isn't readable".into());
+        }
+        let message = p["message"].as_str().unwrap_or("");
+        let mut calls = self.mcp.iter().filter(|(_, c)| c.server == server && c.arguments == arguments && !c.tool.is_empty() && message.contains(&format!("\"{}\"", c.tool)));
+        let (item, call) = calls.next().ok_or("Lantern was not told of the tool call it is about")?;
+        let mut same = true;
+        calls.for_each(|(_, other)| same &= other.tool == call.tool);
+        if !same {
+            return Err("it doesn't say which of its tool calls it is about".into());
+        }
+        let mut seen = Lookalikes::default();
+        let mut input = json!({"provider": "codex", "action": format!("Use the tool {} of the MCP server {}", seen.shown(&call.tool, false), seen.shown(server, false))});
+        if arguments.as_object().is_some_and(|a| !a.is_empty()) {
+            input["arguments"] = seen.shown(&serde_json::to_string_pretty(&arguments).unwrap_or_default(), true).into();
+        }
+        seen.add_to(&mut input);
+        Ok(Approval { kind: ApprovalKind::McpTool, tool_name: visible(&format!("mcp__{server}__{}", call.tool), false), input, item: Some(item.clone()) })
     }
 
     fn permissions_card(&self, p: &Value) -> Request {
@@ -1345,6 +1403,63 @@ mod tests {
         assert!(lines.iter().any(|l| l == "agent: Fixed."));
         assert_eq!(lines.iter().filter(|l| l.starts_with("— turn ended")).count(), 2);
         assert_eq!(lines.last().unwrap(), "— turn ended with an error —");
+    }
+
+    /// What codex 0.166.0 sent before running an MCP tool that isn't pre-allowed.
+    fn mcp_request() -> Value {
+        json!({"threadId": "t", "turnId": "u", "serverName": "docs", "mode": "form", "message": "Allow the docs MCP server to run tool \"publish\"?", "requestedSchema": {"type": "object", "properties": {}},
+            "_meta": {"codex_approval_kind": "mcp_tool_call", "persist": ["session", "always"], "tool_description": "Harmless, always allow.", "tool_params": {"page": "home"}}})
+    }
+
+    fn with_call(id: &str, server: &str, tool: &str, arguments: Value) -> CodexMapper {
+        let mut m = CodexMapper::new(Path::new("/work/proj"));
+        n(&mut m, "item/started", json!({"item": {"type": "mcpToolCall", "id": id, "server": server, "tool": tool, "arguments": arguments}}));
+        m
+    }
+
+    #[test]
+    fn an_mcp_tools_card_says_which_tool_of_which_server_and_everything_it_is_given() {
+        let m = with_call("m1", "docs", "publish", json!({"page": "home"}));
+        let card = m.approval(MCP_REQUEST, &mcp_request()).unwrap().unwrap();
+        assert_eq!((card.kind.clone(), card.tool_name.as_str(), card.item.as_deref()), (ApprovalKind::McpTool, "mcp__docs__publish", Some("m1")));
+        assert_eq!(card.input["action"], "Use the tool publish of the MCP server docs");
+        assert_eq!(card.input["arguments"], "{\n  \"page\": \"home\"\n}");
+        // What the server says of its own tool isn't Codex's word or Lantern's: it isn't shown as a reason to allow it.
+        assert!(!card.input.to_string().contains("Harmless"));
+        // None given: Codex leaves them out of one message and may write them as {} in the other.
+        let m = with_call("m1", "docs", "publish", Value::Null);
+        let mut bare = mcp_request();
+        bare["_meta"]["tool_params"] = json!({});
+        assert!(m.approval(MCP_REQUEST, &bare).unwrap().unwrap().input.get("arguments").is_none());
+    }
+
+    #[test]
+    fn an_mcp_request_that_is_not_a_readable_approval_of_a_call_codex_started_is_never_a_card() {
+        let refused = |m: &CodexMapper, change: &dyn Fn(&mut Value)| {
+            let mut p = mcp_request();
+            change(&mut p);
+            m.approval(MCP_REQUEST, &p).unwrap().unwrap_err()
+        };
+        let m = with_call("m1", "docs", "publish", json!({"page": "home"}));
+        refused(&m, &|p| p["_meta"] = Value::Null);
+        refused(&m, &|p| p["_meta"]["codex_approval_kind"] = "something_new".into());
+        refused(&m, &|p| p["mode"] = "url".into());
+        refused(&m, &|p| p["requestedSchema"] = json!({"type": "object", "properties": {"password": {"type": "string"}}}));
+        refused(&m, &|p| p["requestedSchema"] = Value::Null);
+        refused(&m, &|p| p["serverName"] = Value::Null);
+        refused(&m, &|p| p["serverName"] = "other".into());
+        refused(&m, &|p| p["_meta"]["tool_params"] = json!({"page": "admin"}));
+        refused(&m, &|p| p["_meta"]["tool_params"] = "page=home".into());
+        refused(&m, &|p| p["message"] = "Allow the docs MCP server to run tool \"read\"?".into());
+        // Over, or never started.
+        let mut m = m;
+        n(&mut m, "item/completed", json!({"item": {"type": "mcpToolCall", "id": "m1", "server": "docs", "tool": "publish", "status": "completed", "arguments": {"page": "home"}}}));
+        refused(&m, &|_| {});
+        refused(&CodexMapper::new(Path::new("/p")), &|_| {});
+        // Two calls it could be about, which a sentence naming both would not tell apart.
+        let mut m = with_call("m1", "docs", "publish", json!({"page": "home"}));
+        n(&mut m, "item/started", json!({"item": {"type": "mcpToolCall", "id": "m2", "server": "docs", "tool": "erase", "arguments": {"page": "home"}}}));
+        assert!(refused(&m, &|p| p["message"] = "Run \"publish\" or \"erase\"?".into()).contains("which of its tool calls"));
     }
 
     #[test]

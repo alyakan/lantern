@@ -8,7 +8,7 @@
 
 use super::claude_session::{next_line, push_tail, signal_group, write_line, STDERR_TAIL_BYTES};
 use super::codex::{parse_version, version_supported, MIN_VERSION};
-use super::codex_events::{model_options, thread_events, Approval, ApprovalKind, CodexMapper};
+use super::codex_events::{model_options, thread_events, Approval, ApprovalKind, CodexMapper, MCP_REQUEST};
 use super::codex_prompt;
 use crate::args::{Mode, Role};
 use crate::session::{EditHook, SessionConfig};
@@ -561,6 +561,8 @@ fn decision(kind: &ApprovalKind, allow: bool, cancel: bool) -> Value {
             };
             json!({"permissions": granted, "scope": "turn"})
         }
+        ApprovalKind::McpTool if allow => json!({"action": "accept", "content": {}}),
+        ApprovalKind::McpTool => json!({"action": if cancel { "cancel" } else { "decline" }, "content": null}),
     }
 }
 
@@ -705,6 +707,7 @@ fn refuse_later(ctx: &Ctx, id: &Value, message: String) {
 fn declined(method: &str) -> Value {
     match method {
         "item/permissions/requestApproval" => json!({"permissions": {}, "scope": "turn"}),
+        MCP_REQUEST => json!({"action": "decline", "content": null}),
         _ => json!({"decision": "decline"}),
     }
 }
@@ -799,7 +802,7 @@ fn notification(ctx: &Ctx, sink: &Sink, on_edit: &EditHook, mapper: &mut CodexMa
         "item/fileChange/patchUpdated" => patch_updated(ctx, sink, mapper, params["itemId"].as_str().unwrap_or("")),
         "item/started" if file_item(&params["item"]) => patch_updated(ctx, sink, mapper, params["item"]["id"].as_str().unwrap_or("")),
         // Over: Codex has its answer, and the files are no longer known, so there is nothing left to ask.
-        "item/completed" if file_item(&params["item"]) => {
+        "item/completed" if file_item(&params["item"]) || params["item"]["type"] == "mcpToolCall" => {
             let item = params["item"]["id"].as_str().unwrap_or("");
             let gone: Vec<String> = {
                 let mut s = ctx.state.lock().unwrap();
@@ -1343,6 +1346,51 @@ done
         let turn = &requests(dir.path(), "turn/start")[0];
         assert_eq!(turn["params"]["sandboxPolicy"]["type"], "readOnly");
         s.stop().await;
+    }
+
+    #[tokio::test]
+    async fn an_mcp_tool_runs_only_once_the_user_allows_it_and_what_is_not_an_approval_is_declined() {
+        let dir = tempfile::tempdir().unwrap();
+        let ask = |id: u32, meta: &str| format!(r#"printf '%s\n' '{{"id":{id},"method":"mcpServer/elicitation/request","params":{{"threadId":"thr-1","turnId":"turn-1","serverName":"docs","mode":"form","message":"Allow the docs MCP server to run tool \"publish\"?","requestedSchema":{{"type":"object","properties":{{}}}},"_meta":{meta}}}}}'"#);
+        let read = r#"read -r answer; printf '%s\n' "$answer" >> "$LOG""#.to_string();
+        let approval = r#"{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_params":{"page":"home"}}"#;
+        let on_turn = [
+            TURN_STARTED.to_string(),
+            r#"printf '%s\n' '{"method":"item/started","params":{"threadId":"thr-1","turnId":"turn-1","item":{"type":"mcpToolCall","id":"m1","server":"docs","tool":"publish","status":"inProgress","arguments":{"page":"home"}}}}'"#.to_string(),
+            ask(900, approval),
+            read.clone(),
+            ask(901, approval),
+            read.clone(),
+            ask(902, "null"),
+            read,
+            TURN_DONE.to_string(),
+        ]
+        .join("\n");
+        let (mut s, mut rx) = open(&Fake::new(&on_turn), dir.path(), None).await;
+        s.send("go").await.unwrap();
+        for allow in [true, false] {
+            let ev = next_matching(&mut rx, |e| matches!(e, UiEvent::PermissionRequested { .. })).await;
+            let UiEvent::PermissionRequested { request_id, tool_name, .. } = ev else { unreachable!() };
+            assert_eq!(tool_name, "mcp__docs__publish");
+            assert!(s.respond_permission(&request_id, allow, None).await);
+        }
+        assert!(!until_turn_done(&mut rx).await.iter().any(|e| matches!(e, UiEvent::PermissionRequested { .. })));
+        wait_for_answers(dir.path(), 3).await;
+        let got = answers(dir.path());
+        assert_eq!(got[0], json!({"id": 900, "result": {"action": "accept", "content": {}}}), "this one call, never for the session");
+        assert_eq!(got[1], json!({"id": 901, "result": {"action": "decline", "content": null}}));
+        assert_eq!(got[2], json!({"id": 902, "result": {"action": "decline", "content": null}}));
+        s.stop().await;
+    }
+
+    async fn wait_for_answers(dir: &Path, enough: usize) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while answers(dir).len() < enough {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("timed out waiting for Lantern's answers");
     }
 
     #[tokio::test]
