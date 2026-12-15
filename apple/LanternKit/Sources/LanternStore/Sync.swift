@@ -179,6 +179,7 @@ public final class Sync {
     /// What Home says when what waits couldn't be written down.
     public static let notKept = "Lantern couldn't save the messages waiting for your Mac on this phone. Keep the app open until they have gone."
     /// What a start says that was asked of a Mac that restarted before it answered.
+    public static let notReadYet = "Unlock your phone to read back the messages kept for your Mac. Until then nothing new is kept."
     public static let notRead = "Some messages kept on this phone for your Mac couldn't be read back. Check your chats for what you sent."
     public static let startMaybe = "The connection to your Mac closed before it said whether it started this chat. Check the chats on your Mac before you try again."
     public static let startUnsure = "Your Mac restarted before it said whether it started this chat. Check the chats on your Mac before you try again."
@@ -260,6 +261,8 @@ public final class Sync {
     @ObservationIgnored private var delivered: Set<String> = []
     /// The Mac run whose chat list has been seen, and whether it has had time to list the chats it restores (see `settleWait`).
     @ObservationIgnored private var listedEpoch: Int?
+    /// The chats in the last list, and the run it was of (see `leftTheList`).
+    @ObservationIgnored private var listedSlots: (epoch: Int?, slots: Set<String>) = (nil, [])
     @ObservationIgnored private var runSettled = false
     @ObservationIgnored private var restoring = false
     /// The Mac run this phone last spoke to, kept between launches.
@@ -385,6 +388,7 @@ public final class Sync {
             if !freshChats.isOpen || hasWaiting { flush() }
             freshChats.open()
             listed()
+            leftTheList(c.chats)
             // A list that moved on may have the chat one waits for (a restarted Mac lists the chats it restores as it goes).
             if hasWaiting { Task { await self.sendHeld() } }
             return
@@ -402,6 +406,7 @@ public final class Sync {
     /// Forgets everything (the phone was unpaired): the next Mac starts from nothing.
     public func reset() {
         era += 1
+        listedSlots = (nil, [])
         queue = []
         outbox = []
         starting = [:]
@@ -425,12 +430,19 @@ public final class Sync {
     /// Forgets the Mac (unpaired): what waits for it is let go, and nothing written before then lands after it is wiped.
     public func forgetKept() async {
         reset()
-        _ = await lastKeep?.value
+        // A write going now lands before the wipe. One waiting for what was kept to be read back never will (era), so it isn't
+        // waited for.
+        if restored.isOpen { _ = await lastKeep?.value }
         store.forget()
+        // Nothing is left to read back: what is kept from now on is the next Mac's.
+        restoring = true
+        readProblem = nil
+        restored.open()
     }
 
     /// A connection came up (Connection's onSession): follow the same chats from where they were, and send what waited for it.
     public func onSession(_ session: any MacSession) {
+        retryRestore()
         self.session = session
         apply(.welcome(epoch: session.welcome.epoch))
         flush()
@@ -490,10 +502,11 @@ public final class Sync {
     /// The app went to the back (true) or came to the front. The Mac doesn't push about a chat a phone follows, since it is being
     /// looked at: the chats are let go of while it is away, and followed again, from where they were, when it is back.
     public func setAway(_ away: Bool) {
+        // What was kept couldn't be read when the app started (the phone was locked): it is tried again in front, whether or not
+        // the app was known to be away before (started in the background, it may never have been told).
+        if !away { retryRestore() }
         guard away != self.away else { return }
         self.away = away
-        // What was kept couldn't be read when the app started (the phone was locked): it is tried again in front.
-        if !away, !restored.isOpen, !restoring { Task { await self.restoreHeld() } }
         // Back in front, the link may have died meanwhile: the chats are followed again once it is known to work (`onStillUp`),
         // or by the connection dialled in its place (`onSession`).
         guard away, session != nil else { return }
@@ -588,6 +601,7 @@ public final class Sync {
     /// False when the phone can't keep it (too many wait).
     @discardableResult
     public func hold(_ slot: String, _ text: String) -> Bool {
+        retryRestore()
         guard let held = enqueue(slot, text, clientId: newId(), at: now()) else { return false }
         apply(.held(slot: slot, clientId: held.clientId, text: text, at: held.at))
         return true
@@ -663,6 +677,18 @@ public final class Sync {
         !outbox.isEmpty || parked.contains { $0.why == nil }
     }
 
+    /// A chat this run listed is gone from its list (closed on the Mac): what didn't go in it leaves it for Not sent, where the
+    /// user picks another chat, instead of staying in a chat that can't be found.
+    private func leftTheList(_ chats: [RemoteChat]) {
+        let slots = Set(chats.map(\.slot))
+        if listedSlots.epoch == state.epoch {
+            for held in parked where listedSlots.slots.contains(held.slot) && !slots.contains(held.slot) && shownInChat(held) {
+                apply(.letGo(slot: held.slot, clientId: held.clientId))
+            }
+        }
+        listedSlots = (state.epoch, slots)
+    }
+
     /// The first list of a Mac run: the chats it restores have a while to be listed before what waits for one gives up on it.
     private func listed() {
         guard let epoch = state.epoch, listedEpoch != epoch else { return }
@@ -711,6 +737,11 @@ public final class Sync {
 
     /// Once what waits is written down (the app may be put to sleep as soon as a notification's reply is handed over): whether it was.
     @discardableResult
+    /// Reads back what was kept, when it couldn't be before (locked) and isn't being now.
+    private func retryRestore() {
+        if !restored.isOpen, !restoring { Task { await self.restoreHeld() } }
+    }
+
     public func outboxKept() async -> Bool {
         // What was kept before couldn't be read yet, so nothing is written until it can be.
         if !restored.isOpen, !restoring { return false }
@@ -720,18 +751,24 @@ public final class Sync {
     /// At launch: what waited when the app last closed shows again, waiting as it was, before anything written since; what didn't
     /// go is under Not sent (the chats it was shown in were the app's last run's); and the new chats not made yet are back.
     public func restoreHeld() async {
-        guard !restoring else { return }
+        // Read back once: read again, a copy older than what is in memory would bring back what went or was let go.
+        guard !restoring, !restored.isOpen else { return }
         restoring = true
+        let era = era
         let kept: Kept
         do {
             kept = try await store.load()
         } catch {
-            // There but not readable yet (the phone hasn't been unlocked since it started): nothing is written over it, and it is
-            // read again when the app is back in front (or the phone is unlocked).
+            // There but not readable yet (the phone hasn't been unlocked since it started): nothing is written over it, Home says
+            // so, and it is read again at the next chance (the app in front, the Mac connecting, a message sent, the unlock).
+            guard era == self.era else { return }
             restoring = false
+            readProblem = Self.notReadYet
             return
         }
-        if store.partlyRead { readProblem = Self.notRead }
+        // Unpaired meanwhile: what was read was that Mac's.
+        guard era == self.era else { return }
+        readProblem = store.partlyRead ? Self.notRead : nil
         if lastEpoch == nil { lastEpoch = kept.epoch }
         let back = kept.held.filter { h in !outbox.contains { $0.clientId == h.clientId } }
         for h in back { apply(.held(slot: h.slot, clientId: h.clientId, text: h.text, at: h.at)) }
@@ -787,8 +824,8 @@ public final class Sync {
     }
 
     private func sendHeldOnce() async {
-        await restored.wait(within: .seconds(3600))
-        guard session != nil else { return }
+        // Not read back yet: it goes once it is (restoreHeld sends what waits then).
+        guard restored.isOpen, session != nil else { return }
         flush()
         // In Not sent for want of its chat, and the chat is listed now: it goes after all.
         for held in parked where held.why == nil {
@@ -846,6 +883,7 @@ public final class Sync {
     /// says why (its photos are kept for Try again). In a chat whose first message is still going, it goes after that one. `wait`:
     /// how long the Mac has to answer.
     public func send(_ slot: String, _ text: String, images: [PickedImage] = [], clientId: String? = nil, wait: Duration? = nil) async {
+        retryRestore()
         let clientId = clientId ?? newId()
         let at = now()
         unpark(clientId)
@@ -981,12 +1019,15 @@ public final class Sync {
         defer { claimed.remove(clientId) }
         if session != nil, restored.isOpen {
             claimed.insert(clientId)
+            let era = era
             do {
                 _ = try await ask(.send(.init(clientId: clientId, slot: slot, text: text)))
                 drop(clientId)
                 await outboxKept()
                 return true
             } catch {
+                // The phone was unpaired meanwhile: it was for that Mac, and is let go with the rest.
+                guard era == self.era else { throw error }
                 if delivered.contains(clientId) { return true }
                 guard has("sendline"), lostWithLink(error) else {
                     park(outbox.first { $0.clientId == clientId } ?? unsentHeld(slot, text, clientId, at: at), why: words(error))

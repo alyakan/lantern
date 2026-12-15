@@ -1169,13 +1169,13 @@ impl Gateway {
         ids
     }
 
-    /// Closes every connection of a device (it was removed).
     /// A phone was removed: it is disconnected, and what it sent is let go.
     pub fn forget_device(&self, device: &str) {
         self.disconnect_device(device);
         self.sent.keep_only(&self.store.saved().devices.into_iter().map(|d| d.id).filter(|id| id != device).collect());
     }
 
+    /// Closes every connection of a device (it was removed).
     pub fn disconnect_device(&self, device: &str) {
         for c in self.conns.lock().unwrap().values().filter(|c| c.device == device) {
             let _ = c.kill.send(true);

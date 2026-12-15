@@ -112,7 +112,8 @@ struct OutboxSecondReviewTests {
         let before = Held(slot: "a", text: "from before", clientId: "old-1", epoch: 7, at: 50, project: "web")
         #expect(await FileOutbox(url: url).save(Kept(held: [before], epoch: 7)))
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
-        let sync = sync(FileOutbox(url: url))
+        // Locked: the phone hasn't been unlocked since it started.
+        let sync = sync(FileOutbox(url: url, locked: { true }))
         await sync.restoreHeld()
         #expect(sync.hold("a", "written meanwhile"))
         await settle()

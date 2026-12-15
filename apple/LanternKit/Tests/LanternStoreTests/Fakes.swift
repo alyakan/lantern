@@ -126,8 +126,17 @@ final class MemoryOutbox: OutboxStore {
         kept = Kept(held: held, epoch: epoch)
     }
 
+    /// Reads that fail as on a phone not yet unlocked since it started.
+    var lockedLoads = 0
+    var loads = 0
+
     func load() async throws -> Kept {
+        loads += 1
         if slow { await withCheckedContinuation { waiting = $0 } }
+        if lockedLoads > 0 {
+            lockedLoads -= 1
+            throw OutboxLocked()
+        }
         return kept
     }
 

@@ -149,6 +149,12 @@ public struct Kept: Equatable, Sendable, Codable {
     }
 }
 
+/// What was kept can't be read now: the phone hasn't been unlocked since it started. It is read again later; nothing is written over
+/// it meanwhile.
+public struct OutboxLocked: Error {
+    public init() {}
+}
+
 public protocol OutboxStore: AnyObject {
     /// What was kept. Throws when it is there but can't be read now (the phone hasn't been unlocked since it started): then nothing
     /// may be written over it until it has been read.
@@ -186,25 +192,62 @@ public final class FileOutbox: OutboxStore {
     private let url: URL
     private var legacy: KeychainOutbox?
     public private(set) var partlyRead = false
+    /// False once a copy that couldn't be read couldn't be set aside either: it is never written over.
+    private var writable = true
 
-    public init(url: URL, legacy: KeychainOutbox? = nil) {
+    private let locked: @MainActor @Sendable () -> Bool
+
+    /// `locked`: whether the phone hasn't been unlocked since it started (its files can't be read then).
+    public init(url: URL, legacy: KeychainOutbox? = nil, locked: @escaping @MainActor @Sendable () -> Bool = { false }) {
         self.url = url
         self.legacy = legacy
+        self.locked = locked
     }
 
+    /// Throws OutboxLocked only when the phone hasn't been unlocked since it started. Any other read that fails is set aside (or,
+    /// when it can't be, never written over), said (`partlyRead`), and the app goes on without it.
     public func load() async throws -> Kept {
+        partlyRead = false
         // None yet: what an older build kept in the Keychain, if anything.
-        guard FileManager.default.fileExists(atPath: url.path) else { return try await legacy?.load() ?? Kept() }
-        // There, but locked (before the first unlock): thrown, so nothing is written over it.
-        let data = try Data(contentsOf: url)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            do {
+                return try await legacy?.load() ?? Kept()
+            } catch {
+                if await locked() { throw OutboxLocked() }
+                // Not for want of an unlock: left in the Keychain (not let go of), and the app goes on.
+                legacy = nil
+                partlyRead = true
+                return Kept()
+            }
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            if await locked() { throw OutboxLocked() }
+            partlyRead = true
+            setAside()
+            return Kept()
+        }
         if let kept = try? JSONDecoder().decode(Kept.self, from: data) { return kept }
-        // Read, but not all of it makes sense: what does is kept, and the copy is put aside (not written over) for what doesn't.
+        // Read, but not all of it makes sense: what does is kept, and the copy is set aside for what doesn't.
         partlyRead = true
-        try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))"))
+        setAside()
         return Kept.salvage(data)
     }
 
+    /// Moves a copy that couldn't be read out of the way, under a name of its own; when it can't be moved, it is never written over.
+    private func setAside() {
+        let name = "unreadable-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8))"
+        do {
+            try FileManager.default.moveItem(at: url, to: url.appendingPathExtension(name))
+        } catch {
+            writable = false
+        }
+    }
+
     public func save(_ kept: Kept) async -> Bool {
+        guard writable else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(kept)
@@ -240,6 +283,7 @@ public final class FileOutbox: OutboxStore {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
         legacy?.forget()
+        writable = true
     }
 }
 
