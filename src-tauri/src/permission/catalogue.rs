@@ -69,7 +69,7 @@ pub fn instructions(offer: Offer) -> String {
 - message_thread, stop_thread: instruct a thread, or stop it (its worktree and branch are kept).
 - propose_merge: ask the user to merge a thread's branch; only they can approve it.
 - suggest_thread: offer the user a thread you think is worth starting but they didn't ask for; it waits in the chat until they start or dismiss it.
-None of them waits: when a thread finishes a turn, stops, or waits on the user, a \"[Lantern: \" note reaches you.",
+None of them waits: when a thread finishes its work, stops, or has been waiting on the user a while, a \"[Lantern: \" note reaches you.",
         );
     }
     text

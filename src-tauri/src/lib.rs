@@ -1525,6 +1525,8 @@ impl remote::gateway::Host for RemoteHost {
 async fn stop_turn(app: &AppHandle, slot: &str) {
     let state = app.state::<AppState>();
     let Ok(s) = state.slots.get(slot) else { return };
+    // Only the user stops a turn here (Stop in the window or on the phone): if it is a thread, its coordinator hears so.
+    state.orchestra.note_user_stop(slot);
     publish_state(&state, slot, ui_event::UiEvent::TurnStopping);
     // A message on its way holds the session: it interrupts as soon as it's in (see slots::Sending), unless it was sent
     // just before this Stop could say so, and then it's done here.

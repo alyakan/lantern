@@ -143,9 +143,18 @@ impl FakeHost {
     fn wakes(&self) -> Vec<String> {
         self.events.lock().unwrap().iter().filter_map(|(_, e)| if let UiEvent::AgentWake { text } = e { Some(text.clone()) } else { None }).collect()
     }
+    /// The wake-ups whose text has `needle` in it.
+    fn wakes_with(&self, needle: &str) -> Vec<String> {
+        self.wakes().into_iter().filter(|w| w.contains(needle)).collect()
+    }
     fn events_for(&self, slot: &str) -> Vec<UiEvent> {
         self.events.lock().unwrap().iter().filter(|(s, _)| s == slot).map(|(_, e)| e.clone()).collect()
     }
+}
+
+/// The news waiting for main agent `main`'s next wake-up (see Orchestra::queue).
+fn queued(o: &Orchestra, main: &str) -> Vec<String> {
+    o.inner.lock().unwrap().mains.get(main).cloned().unwrap_or_default()
 }
 
 fn git(dir: &Path, args: &[&str]) {
@@ -155,6 +164,11 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// A host over a real repository with one commit, and an orchestra with `main` registered.
 fn setup() -> (Arc<FakeHost>, Arc<Orchestra>, tempfile::TempDir, tempfile::TempDir) {
+    setup_with(|host| Orchestra::with_wait_notice(host, Duration::from_millis(50)))
+}
+
+/// As `setup`, with the orchestra `make` builds over the host.
+fn setup_with(make: impl FnOnce(Arc<FakeHost>) -> Arc<Orchestra>) -> (Arc<FakeHost>, Arc<Orchestra>, tempfile::TempDir, tempfile::TempDir) {
     let repo = tempfile::tempdir().unwrap();
     let worktrees = tempfile::tempdir().unwrap();
     git(repo.path(), &["init", "-q", "-b", "main"]);
@@ -167,7 +181,7 @@ fn setup() -> (Arc<FakeHost>, Arc<Orchestra>, tempfile::TempDir, tempfile::TempD
     let host = Arc::new(FakeHost::default());
     *host.folder.lock().unwrap() = repo.path().to_path_buf();
     *host.worktrees.lock().unwrap() = worktrees.path().to_path_buf();
-    let orchestra = Orchestra::with_wait_notice(host.clone(), Duration::from_millis(50));
+    let orchestra = make(host.clone());
     orchestra.register_main("s1");
     (host, orchestra, repo, worktrees)
 }
@@ -454,7 +468,7 @@ async fn a_prompt_nobody_answers_wakes_the_main_agent_after_a_while_but_a_quick_
 }
 
 #[tokio::test]
-async fn a_threads_question_never_wakes_the_main_agent_and_its_answer_rides_with_the_next_wake_up() {
+async fn a_threads_question_left_unanswered_wakes_the_main_agent_once_and_its_answer_rides_with_the_next_wake_up() {
     let (host, o, _r, _w) = setup();
     spawn(&o, "a").await;
     let questions = json!({"questions": [{"question": "Which route?", "header": "Route", "options": [{"label": "A"}, {"label": "B"}]}]});
@@ -462,23 +476,171 @@ async fn a_threads_question_never_wakes_the_main_agent_and_its_answer_rides_with
     let list = call(&o, "list_threads", json!({})).await.unwrap();
     assert!(list.contains("waiting on the user") && list.contains("to answer its question") && list.contains("Which route?"), "{list}");
     tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(host.wakes().is_empty(), "a question woke the main agent: {:?}", host.wakes());
+    // Still unanswered after the wait: one note, however long it goes on.
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].starts_with("[Lantern: thread \"a\" (w1) asked the user a question ") && wakes[0].contains("still unanswered (quoted): \"Which route?") && wakes[0].contains("Its card is docked in your chat"), "{wakes:?}");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(host.wakes().len(), 1);
     // Answered: no turn of its own, but the next wake-up carries what was asked and answered.
     let mut answered = questions.clone();
     answered["answers"] = json!({"Which route?": "B"});
     o.note_question_answered("w1", &answered);
     o.note_question_answered("s5", &answered);
     o.note_question_answered("w1", &questions);
-    assert!(host.wakes().is_empty());
+    assert_eq!(host.wakes().len(), 1);
     o.observe("w1", &done("Took route B."));
     let wakes = host.wakes();
+    assert_eq!(wakes.len(), 2, "{wakes:?}");
+    assert!(wakes[1].starts_with("[Lantern: thread \"a\" (w1) asked the user with a card") && wakes[1].contains("Which route? → B"), "{wakes:?}");
+    assert_eq!(wakes[1].matches("asked the user").count(), 1, "{wakes:?}");
+}
+
+#[tokio::test]
+async fn a_second_prompt_in_the_same_turn_is_not_told_again_but_one_in_the_next_turn_is() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    let ask = |id: &str| UiEvent::PermissionRequested { request_id: id.into(), tool_name: "Bash".into(), input: json!({"command": "npm test"}) };
+    o.observe("w1", &ask("p1"));
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(host.wakes_with("waiting on the user").len(), 1);
+    // Answered, then another in the same turn: the main agent already knows the thread needs the user now and then.
+    o.observe("w1", &UiEvent::ToolStarted { parent: None, tool_use_id: "t".into(), name: "Bash".into(), summary: "npm test".into() });
+    o.observe("w1", &ask("p2"));
+    let question = json!({"questions": [{"question": "Which route?", "header": "Route", "options": [{"label": "A"}]}]});
+    o.observe("w1", &UiEvent::PermissionRequested { request_id: "q1".into(), tool_name: "AskUserQuestion".into(), input: question });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(host.wakes().len(), 1, "{:?}", host.wakes());
+    o.observe("w1", &done("Tests pass."));
+    assert_eq!(host.wakes_with("finished its turn").len(), 1);
+    call(&o, "message_thread", json!({"id": "w1", "text": "now the linter"})).await.unwrap();
+    o.observe("w1", &ask("p3"));
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(host.wakes_with("waiting on the user").len(), 2, "{:?}", host.wakes());
+}
+
+#[tokio::test]
+async fn the_user_stopping_a_thread_tells_the_main_agent_it_was_them_and_not_to_restart_it() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.note_user_stop("w1");
+    o.observe("w1", &failed(Some("Interrupted")));
+    let wakes = host.wakes();
     assert_eq!(wakes.len(), 1, "{wakes:?}");
-    assert!(wakes[0].starts_with("[Lantern: thread \"a\" (w1) asked the user") && wakes[0].contains("Which route? → B"), "{wakes:?}");
-    assert_eq!(wakes[0].matches("asked the user").count(), 1, "{wakes:?}");
+    assert!(wakes[0].starts_with("[Lantern: the user stopped thread \"a\" (w1) in the middle of its turn. Don't restart it"), "{wakes:?}");
+    assert!(!wakes[0].contains("error"), "a stop the user made reads as a failure: {wakes:?}");
+    // Its next turn, from the lead, ends as any other: the stop was that turn's only.
+    call(&o, "message_thread", json!({"id": "w1", "text": "carry on"})).await.unwrap();
+    o.observe("w1", &done("Done."));
+    assert!(host.wakes()[1].starts_with("[Lantern: thread \"a\" (w1) finished its turn."), "{:?}", host.wakes());
+    // A stop that ends the claude says so too, never "stopped unexpectedly".
+    spawn(&o, "b").await;
+    o.note_user_stop("w2");
+    o.observe("w2", &UiEvent::SessionEnded { code: None, stderr_tail: String::new() });
+    let last = host.wakes().last().unwrap().clone();
+    assert!(last.starts_with("[Lantern: the user stopped thread \"b\" (w2), and its claude ended. Don't restart it"), "{last}");
+    // Without the user's Stop, a claude that ends is a crash.
+    spawn(&o, "c").await;
+    o.observe("w3", &UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() });
+    assert_eq!(host.wakes().last().unwrap(), "[Lantern: thread \"c\" (w3) stopped unexpectedly.]");
+}
+
+#[tokio::test]
+async fn a_stop_pressed_on_a_thread_with_nothing_going_on_changes_nothing() {
+    let (host, o, _r, _w) = setup();
+    spawn_idle(&o, "a").await;
+    o.note_user_stop("w1");
+    call(&o, "message_thread", json!({"id": "w1", "text": "next step"})).await.unwrap();
+    o.observe("w1", &done("Done."));
+    assert!(host.wakes()[0].starts_with("[Lantern: thread \"a\" (w1) finished its turn."), "{:?}", host.wakes());
+}
+
+#[tokio::test]
+async fn a_turn_the_user_started_in_a_thread_waits_for_the_main_agents_next_wake_up() {
+    let (host, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    o.note_user_message("w1", "fix the typo");
+    // Its prompts are the user's to see: they are in that chat.
+    o.observe("w1", &UiEvent::PermissionRequested { request_id: "p1".into(), tool_name: "Bash".into(), input: json!({"command": "npm test"}) });
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    o.observe("w1", &done("Fixed it."));
+    assert!(host.wakes().is_empty(), "the user's own turn woke the main agent: {:?}", host.wakes());
+    let notes = queued(&o, "s1");
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].contains("the user messaged thread \"login\" (w1) directly"), "{notes:?}");
+    assert!(notes[1].starts_with("[Lantern: thread \"login\" (w1) finished a turn the user started there themselves. Its closing message, quoted"), "{notes:?}");
+    // The lead's next work there wakes it as usual, with the news in front.
+    call(&o, "message_thread", json!({"id": "w1", "text": "now the tests"})).await.unwrap();
+    o.observe("w1", &done("Tests added."));
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].contains("finished a turn the user started") && wakes[0].ends_with("\"Tests added.\"]"), "{wakes:?}");
+    // A user's turn that fails still wakes it: something may need doing.
+    o.note_user_message("w1", "and deploy");
+    o.observe("w1", &failed(Some("Deploy failed.")));
+    assert!(host.wakes()[1].contains("finished its turn with an error"), "{:?}", host.wakes());
+    // So does the user's Stop in a turn of theirs? No: they know, and it rides along.
+    o.note_user_message("w1", "try again");
+    o.note_user_stop("w1");
+    o.observe("w1", &failed(None));
+    assert_eq!(host.wakes().len(), 2, "{:?}", host.wakes());
+    assert!(queued(&o, "s1").last().unwrap().starts_with("[Lantern: the user stopped thread \"login\" (w1)"), "{:?}", queued(&o, "s1"));
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_while_its_subagents_work_does_not_wake_the_main_agent() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    let task = |kind: &str| crate::ui_event::BackgroundTask { id: kind.into(), task_type: kind.into(), description: "x".into() };
+    o.observe("w1", &UiEvent::BackgroundTasks { tasks: vec![task("local_agent"), task("local_bash")] });
+    o.observe("w1", &done("Waiting on the explorers."));
+    assert!(host.wakes().is_empty(), "{:?}", host.wakes());
+    // They report, and the turn that brings is the end of the work. A dev server left running doesn't hold it.
+    o.observe("w1", &UiEvent::BackgroundTasks { tasks: vec![task("local_bash")] });
+    o.observe("w1", &done("All done."));
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].ends_with("\"All done.\"]"), "{wakes:?}");
+}
+
+#[tokio::test]
+async fn threads_finishing_close_together_wake_the_main_agent_once_and_the_same_note_goes_once() {
+    let (host, o, _r, _w) = setup_with(|host| Orchestra::with_batch(host, Duration::from_millis(100)));
+    spawn(&o, "a").await;
+    spawn(&o, "b").await;
+    o.note_user_message("w1", "hi");
+    o.observe("w1", &done("A done."));
+    o.observe("w2", &done("B done."));
+    o.notify("s1", "[Lantern: same]".into());
+    o.notify("s1", "[Lantern: same]".into());
+    assert!(host.wakes().is_empty(), "woke before the batch was in");
+    until("the batch to go", || !host.wakes().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    let parts: Vec<&str> = wakes[0].split("\n\n").collect();
+    assert_eq!(parts.len(), 4, "{parts:?}");
+    assert!(parts[0].contains("messaged thread \"a\""), "{parts:?}");
+    assert!(parts[1].contains("thread \"a\" (w1) finished its turn") && parts[2].contains("thread \"b\" (w2) finished its turn"), "{parts:?}");
+    assert_eq!(parts[3], "[Lantern: same]");
+    // The next note starts a batch of its own.
+    o.observe("w2", &done("B again."));
+    until("the second batch", || host.wakes().len() == 2).await;
+}
+
+/// A turn that ended with an error (or was cut short), with `text` as its result.
+fn failed(text: Option<&str>) -> UiEvent {
+    let mut ev = done("");
+    if let UiEvent::TurnDone { is_error, result, .. } = &mut ev {
+        *is_error = true;
+        *result = text.map(str::to_string);
+    }
+    ev
 }
 
 #[tokio::test]
 async fn the_users_direct_messages_to_workers_ride_with_the_next_wake_up_instead_of_causing_one() {
+
     let (host, o, _r, _w) = setup();
     spawn(&o, "login").await;
     o.note_user_message("w1", "use the new design tokens");
@@ -1165,13 +1327,15 @@ async fn a_dirty_main_checkout_fails_the_approval_with_the_reason_and_wakes_no_o
 }
 
 #[tokio::test]
-async fn declining_a_merge_tells_the_main_agent() {
+async fn declining_a_merge_tells_the_main_agent_with_its_next_wake_up() {
     let (host, o, _repo, _wt) = setup();
     spawn_idle(&o, "login").await;
     commit_in_worktree(&o, "w1", "b.txt", "b\n");
     call(&o, "propose_merge", json!({"id": "w1", "summary": "x"})).await.unwrap();
     o.decline_merge("w1").unwrap();
-    assert_eq!(host.wakes().last().unwrap(), "[Lantern: the user declined to merge lantern/login for now.]");
+    let before = host.wakes().len();
+    assert_eq!(queued(&o, "s1").last().unwrap(), "[Lantern: the user declined to merge lantern/login for now.]");
+    assert_eq!(host.wakes().len(), before, "a decline woke the main agent");
     assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("merge declined"));
 }
 
@@ -1612,16 +1776,18 @@ async fn closing_with_nothing_to_lose_removes_the_worktree_and_branch_and_the_wo
     assert_eq!(branches_like(repo.path(), "lantern/login"), "", "the branch is still there");
     assert!(host.stopped.lock().unwrap().contains(&"w1".to_string()));
     assert!(host.events_for("w1").iter().any(|e| matches!(e, UiEvent::AgentStopped { reason: None })));
-    assert_eq!(host.wakes(), vec!["[Lantern: the user closed thread \"login\" (w1) and cleaned up its worktree and branch lantern/login; nothing was lost.]"]);
+    assert!(host.wakes().is_empty(), "closing woke the main agent");
+    assert_eq!(queued(&o, "s1"), vec!["[Lantern: the user closed thread \"login\" (w1) and cleaned up its worktree and branch lantern/login; nothing was lost.]"]);
     assert!(!o.is_worker("w1") && o.workers_of("s1").is_empty());
     // Nothing it does afterwards is reported, and the user's messages to it are not carried to the main agent.
     o.observe("w1", &done("late"));
     o.observe("w1", &UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() });
     o.note_user_message("w1", "anyone there?");
-    assert_eq!(host.wakes().len(), 1);
+    assert!(host.wakes().is_empty());
+    assert_eq!(queued(&o, "s1").len(), 1);
     // Closed again (a second window click, a phone): nothing left to do, and the Lead isn't told twice.
     o.close_worker("w1", None).await.unwrap();
-    assert_eq!(host.wakes().len(), 1);
+    assert_eq!(queued(&o, "s1").len(), 1);
 }
 
 #[tokio::test]
@@ -1635,11 +1801,11 @@ async fn closing_a_worker_with_work_to_lose_needs_force_and_until_then_nothing_i
     assert!(err.contains("1 uncommitted file and 1 commit that isn't merged"), "{err}");
     assert!(wt.root.exists() && o.is_worker("w1"));
     assert!(host.stopped.lock().unwrap().is_empty(), "stopped before the user said yes");
-    assert!(host.wakes().is_empty());
+    assert!(queued(&o, "s1").is_empty());
     o.close_worker("w1", Some(Agreed { uncommitted: 1, unmerged_commits: 1 })).await.unwrap();
     assert!(!wt.root.exists());
     assert_eq!(branches_like(repo.path(), "lantern/login"), "");
-    assert_eq!(host.wakes(), vec!["[Lantern: the user closed thread \"login\" (w1) and cleaned up its worktree and branch lantern/login, throwing away 1 uncommitted file and 1 commit that isn't merged.]"]);
+    assert_eq!(queued(&o, "s1"), vec!["[Lantern: the user closed thread \"login\" (w1) and cleaned up its worktree and branch lantern/login, throwing away 1 uncommitted file and 1 commit that isn't merged.]"]);
 }
 
 #[tokio::test]
@@ -1678,7 +1844,7 @@ async fn work_that_grew_while_the_user_read_the_question_is_not_thrown_away_on_t
 
 #[tokio::test]
 async fn a_worker_whose_worktree_was_already_removed_is_not_said_to_have_shared_the_folder() {
-    let (host, o, _r, _w) = setup();
+    let (_host, o, _r, _w) = setup();
     spawn_idle(&o, "login").await;
     commit_in_worktree(&o, "w1", "b.txt", "b\n");
     call(&o, "propose_merge", json!({"id": "w1", "summary": "x"})).await.unwrap();
@@ -1686,7 +1852,7 @@ async fn a_worker_whose_worktree_was_already_removed_is_not_said_to_have_shared_
     o.discard("w1", false).await.unwrap();
     assert!(!o.close_check("w1").await.unwrap().worktree);
     o.close_worker("w1", None).await.unwrap();
-    assert_eq!(host.wakes().last().unwrap(), "[Lantern: the user closed thread \"login\" (w1) and stopped it; its worktree was already removed.]");
+    assert_eq!(queued(&o, "s1").last().unwrap(), "[Lantern: the user closed thread \"login\" (w1) and stopped it; its worktree was already removed.]");
     assert!(!o.is_worker("w1"));
 }
 
@@ -1729,19 +1895,19 @@ async fn closing_a_worker_whose_worktree_folder_is_gone_clears_git_s_record_and_
     assert_eq!(branches_like(repo.path(), "lantern/login"), "");
     assert!(host.stopped.lock().unwrap().contains(&"w1".to_string()));
     assert!(host.events_for("w1").iter().any(|e| matches!(e, UiEvent::AgentStopped { reason: None })));
-    assert_eq!(host.wakes(), vec!["[Lantern: the user closed thread \"login\" (w1) and cleaned up what was left of it (its worktree folder was already gone) and its branch lantern/login, throwing away 1 commit that isn't merged.]"]);
+    assert_eq!(queued(&o, "s1"), vec!["[Lantern: the user closed thread \"login\" (w1) and cleaned up what was left of it (its worktree folder was already gone) and its branch lantern/login, throwing away 1 commit that isn't merged.]"]);
     assert!(!o.is_worker("w1") && o.workers_of("s1").is_empty());
 }
 
 #[tokio::test]
 async fn closing_a_worker_whose_worktree_and_branch_are_both_gone_just_closes() {
-    let (host, o, repo, _w) = setup();
+    let (_host, o, repo, _w) = setup();
     spawn_idle(&o, "login").await;
     let (_, _, wt) = o.worktree_of("w1").unwrap();
     git(repo.path(), &["worktree", "remove", "--force", wt.root.to_str().unwrap()]);
     git(repo.path(), &["branch", "-D", "lantern/login"]);
     o.close_worker("w1", None).await.unwrap();
-    assert_eq!(host.wakes(), vec!["[Lantern: the user closed thread \"login\" (w1) and cleaned up what was left of it (its worktree folder and branch were already gone); nothing was lost.]"]);
+    assert_eq!(queued(&o, "s1"), vec!["[Lantern: the user closed thread \"login\" (w1) and cleaned up what was left of it (its worktree folder and branch were already gone); nothing was lost.]"]);
     assert!(!o.is_worker("w1"));
 }
 
@@ -1763,7 +1929,7 @@ async fn closing_a_worker_in_the_shared_folder_only_stops_it() {
     o.close_worker("w1", None).await.unwrap();
     assert!(repo.path().join("a.txt").is_file(), "the shared folder was touched");
     assert!(host.stopped.lock().unwrap().contains(&"w1".to_string()));
-    assert_eq!(host.wakes(), vec!["[Lantern: the user closed thread \"research\" (w1) and stopped it; it shared your folder, so nothing was removed.]"]);
+    assert_eq!(queued(&o, "s1"), vec!["[Lantern: the user closed thread \"research\" (w1) and stopped it; it shared your folder, so nothing was removed.]"]);
     assert!(!o.is_worker("w1"));
 }
 
@@ -1803,8 +1969,9 @@ async fn a_worker_the_user_starts_is_started_like_any_other_and_the_main_agent_i
     assert_eq!(brief, "Add dark mode to the settings page, please\nwith a toggle");
     let spawned = host.spawned.lock().unwrap().clone();
     assert_eq!((spawned[0].parent.as_str(), spawned[0].model.as_deref()), ("s1", Some("opus")));
+    assert!(host.wakes().is_empty(), "starting a thread woke the main agent");
     assert_eq!(
-        host.wakes(),
+        queued(&o, "s1"),
         vec!["[Lantern: the user started thread \"Add dark mode to the\" (w1) themselves, in its own worktree on branch lantern/add-dark-mode-to-the; you didn't start it. Its task, in the user's words (quoted): \"Add dark mode to the settings page, please with a toggle\"]"]
     );
     // The worker is the team's like any other.
@@ -1840,7 +2007,7 @@ async fn a_name_given_by_the_user_is_used_and_a_shared_worker_says_so() {
     assert_eq!(host.spawned.lock().unwrap()[0].folder, repo.path());
     // No model asked for: it runs on what a chat in the project runs on (its Lead's preset), not a model of its own.
     assert_eq!(host.spawned.lock().unwrap()[0].model, None);
-    assert_eq!(host.wakes(), vec!["[Lantern: the user started thread \"Research\" (w1) themselves, in your folder; you didn't start it. Its task, in the user's words (quoted): \"Read the code\"]"]);
+    assert_eq!(queued(&o, "s1"), vec!["[Lantern: the user started thread \"Research\" (w1) themselves, in your folder; you didn't start it. Its task, in the user's words (quoted): \"Read the code\"]"]);
 }
 
 #[tokio::test]
@@ -1938,7 +2105,7 @@ async fn a_worktree_whose_git_file_was_redirected_is_refused_before_git_runs_in_
 
 #[tokio::test]
 async fn a_restored_worker_whose_worktree_is_on_the_users_branch_never_deletes_it() {
-    let (host, o, repo, _wt) = setup();
+    let (_host, o, repo, _wt) = setup();
     spawn_idle(&o, "login").await;
     let (_, _, wt) = o.worktree_of("w1").unwrap();
     git(&wt.folder, &["checkout", "-q", "-b", "users-work"]);
@@ -1952,7 +2119,7 @@ async fn a_restored_worker_whose_worktree_is_on_the_users_branch_never_deletes_i
     o.close_worker("w1", None).await.unwrap();
     assert!(!wt.root.exists());
     assert_eq!(branches_like(repo.path(), "users-work"), "users-work");
-    assert!(host.wakes().last().unwrap().contains("isn't one Lantern made, so it was kept"), "{:?}", host.wakes());
+    assert!(queued(&o, "s1").last().unwrap().contains("isn't one Lantern made, so it was kept"), "{:?}", queued(&o, "s1"));
 }
 
 #[tokio::test]
@@ -2273,7 +2440,7 @@ async fn start_anyway_starts_the_agent_and_run_again_runs_the_setup_from_the_top
     assert_eq!(host.spawned.lock().unwrap().len(), 2);
     assert_eq!(host.spawned.lock().unwrap()[1].slot, "w2");
     assert_eq!(setup_phases(&host, "w2").last().map(String::as_str), Some("done"));
-    assert!(host.wakes().iter().any(|w| w.contains("without finishing its setup")));
+    assert!(queued(&o, "s1").iter().any(|w| w.contains("without finishing its setup")));
 }
 
 #[tokio::test]
@@ -2348,7 +2515,8 @@ async fn a_suggested_thread_waits_for_the_user_and_starts_with_the_leads_brief()
     assert_eq!((spawned[0].brief.as_str(), spawned[0].parent.as_str()), ("Add tests for the lockout.", "s1"));
     assert!(o.suggested("s1").is_empty());
     assert_eq!(suggestions_shown(&host).last().unwrap(), &Vec::<String>::new());
-    assert_eq!(host.wakes(), vec!["[Lantern: the user started your suggested thread \"Tests for login\" (s1) as thread w1, with your brief.]".to_string()]);
+    assert_eq!(queued(&o, "s1"), vec!["[Lantern: the user started your suggested thread \"Tests for login\" (s1) as thread w1, with your brief.]".to_string()]);
+
     assert!(o.start_suggested("s1", "s1").await.unwrap_err().contains("gone"));
 }
 
