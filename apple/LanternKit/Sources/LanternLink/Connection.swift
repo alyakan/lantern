@@ -108,6 +108,8 @@ public final class Connection {
     public var onSession: ((Session) -> Void)?
     /// The app came back to the foreground and the connection it had still works (see `resume`).
     public var onStillUp: ((Session) -> Void)?
+    /// Told each time the Mac answers the check made now and then while in front (see `watch`).
+    public var onHeartbeat: ((Session) -> Void)?
     public var wait: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     public var newKey: () -> Keypair = Keypair.generate
     /// Tests only: replays a recorded handshake.
@@ -286,8 +288,10 @@ public final class Connection {
             while true {
                 await self.wait(self.heartbeat)
                 guard my == self.watchGen else { return }
-                if let session = self.session, session.isOpen { _ = await self.probe(session) }
+                guard let session = self.session, session.isOpen else { continue }
+                let up = await self.probe(session)
                 guard my == self.watchGen else { return }
+                if up, self.session === session, session.isOpen { self.onHeartbeat?(session) }
             }
         }
     }

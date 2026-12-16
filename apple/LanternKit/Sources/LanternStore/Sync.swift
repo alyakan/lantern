@@ -263,6 +263,8 @@ public final class Sync {
     @ObservationIgnored private var waitingRequest = 0
     @ObservationIgnored private var session: (any MacSession)?
     @ObservationIgnored private var followed: [String] = []
+    /// How many screens show each followed chat (see `follow`).
+    @ObservationIgnored private var screens: [String: Int] = [:]
     @ObservationIgnored private var away = false
     /// Chats closed, the latest first (see `unfollow`).
     @ObservationIgnored private var closed: [String] = []
@@ -411,7 +413,11 @@ public final class Sync {
         case let .chats(c):
             learnSessions(c.chats)
             let statuses = { (cs: [RemoteChat]) in cs.map { "\($0.slot):\($0.status)" } }
-            if statuses(c.chats) != statuses(state.chats) { Task { await self.refreshWaiting() } }
+            // A prompt that comes right after another was answered leaves the status as it was: while a chat needs the user, every
+            // list asks.
+            if statuses(c.chats) != statuses(state.chats) || c.chats.contains(where: { $0.status == .needsYou }) {
+                Task { await self.refreshWaiting() }
+            }
             // Messages that waited for the Mac are checked against it: in the state before they are looked at.
             apply(.pushed(msg))
             if !freshChats.isOpen || hasWaiting { flush() }
@@ -449,6 +455,7 @@ public final class Sync {
         lastEpoch = nil
         session = nil
         followed = []
+        screens = [:]
         closed = []
         catchingUp = [:]
         loadingEarlier = []
@@ -549,14 +556,38 @@ public final class Sync {
         for slot in followed { subscribe(slot) }
     }
 
-    /// Opens a chat: its events come from now on.
+    /// Now and then while in front, the Mac answered (Connection's onHeartbeat): what a push should have told and didn't is made up
+    /// for. The open chats are followed again from where they are (the Mac sends only what they missed, so nothing shows when
+    /// they missed nothing), and what waits is asked for.
+    public func onHeartbeat(_ session: any MacSession) {
+        guard !away, session === self.session else { return }
+        flush()
+        for slot in followed {
+            // One still coming (or that couldn't be loaded) has no place to go on from: asking would send all of it again.
+            guard let view = state.views[slot], view.seq > 0, !view.resetting, catchingUp[slot] == nil else { continue }
+            let request = Request.subscribe(.init(after: view.seq, epoch: state.epoch ?? 0, slot: slot))
+            Task {
+                // Closed since: following it now would leave the Mac thinking it is looked at.
+                guard !self.away, self.followed.contains(slot) else { return }
+                _ = try? await self.ask(request)
+            }
+        }
+        Task { await self.refreshWaiting() }
+    }
+
+    /// Opens a chat: its events come from now on, until the last screen that shows it closes (`unfollow`). A screen that takes
+    /// another's place comes before the other goes, so they are counted.
     public func follow(_ slot: String) {
+        screens[slot, default: 0] += 1
         guard !followed.contains(slot) else { return }
         followed.append(slot)
         if !away { subscribe(slot) }
     }
 
     public func unfollow(_ slot: String) {
+        let left = (screens[slot] ?? 1) - 1
+        screens[slot] = left > 0 ? left : nil
+        guard left <= 0 else { return }
         followed.removeAll { $0 == slot }
         Task { _ = try? await self.ask(.unsubscribe(.init(slot: slot))) }
         // The last few chats closed keep their messages, so going back to one is instant; older ones are let go.

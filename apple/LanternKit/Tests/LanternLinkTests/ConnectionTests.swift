@@ -349,11 +349,14 @@ struct ConnectionTroubleTests {
         r.store.mac = paired(r.k)
         r.conn.probeWait = .milliseconds(20)
         r.conn.heartbeat = .milliseconds(5)
+        var beats = 0
+        r.conn.onHeartbeat = { _ in beats += 1 }
         r.conn.wait = { try? await Task.sleep(for: $0) }
         await r.conn.start()
         #expect(await until { r.last?.kind == "connected" })
         r.conn.watch(inFront: true)
-        // While it answers the checks keep it.
+        // While it answers the checks keep it, and say so.
+        #expect(await until { beats > 0 })
         await sleep(60)
         #expect(r.mac.opened.count == 1)
         #expect(r.mac.requests.contains(.listWaiting))

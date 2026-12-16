@@ -119,6 +119,56 @@ struct SyncTests {
         #expect(away.asked.count == before)
     }
 
+    /// One screen of a chat can take another's place (a thread opened over its chat): the new one comes before the old one goes.
+    @Test func aChatStaysFollowedUntilItsLastScreenGoes() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7)
+        r.sync.onSession(s)
+        r.sync.follow("a")
+        r.sync.follow("a")
+        r.sync.unfollow("a")
+        await settle()
+        #expect(!s.asked.contains(.unsubscribe(.init(slot: "a"))))
+        r.sync.unfollow("a")
+        await settle()
+        #expect(s.asked.contains(.unsubscribe(.init(slot: "a"))))
+    }
+
+    @Test func aHeartbeatQuietlyFollowsAgainFromWhereItWasAndAsksWhatWaits() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, answers: ["list_waiting": .array([])])
+        r.sync.onSession(s)
+        r.sync.follow("a")
+        await settle()
+        r.sync.onPushed(delta(12, "hi"))
+        let before = s.asked.count
+        r.sync.onHeartbeat(s)
+        #expect(r.sync.catchingUp["a"] == nil)
+        await settle()
+        let asked = s.asked.dropFirst(before)
+        #expect(asked.contains(subscribe("a", after: 12, epoch: 7)))
+        #expect(asked.contains(.listWaiting))
+        r.sync.setAway(true)
+        await settle()
+        let then = s.asked.count
+        r.sync.onHeartbeat(s)
+        await settle()
+        #expect(s.asked.count == then)
+    }
+
+    /// A chat whose history hasn't come isn't asked for whole again on every beat.
+    @Test func aHeartbeatLeavesAChatThatHasntLoadedAlone() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7)
+        r.sync.onSession(s)
+        r.sync.follow("a")
+        await settle()
+        let before = s.asked.filter { $0 == subscribe("a", after: 0, epoch: 7) }.count
+        r.sync.onHeartbeat(s)
+        await settle()
+        #expect(s.asked.filter { $0 == subscribe("a", after: 0, epoch: 7) }.count == before)
+    }
+
     @Test func keepsTheLastFewClosedChatsAndLetsOlderOnesGo() async {
         let r = Rig()
         r.sync.onSession(FakeSession(epoch: 7))
@@ -314,6 +364,20 @@ struct SyncTests {
         await settle()
         #expect(s.asked.contains(.answer(.init(allow: true, answers: ["Which?": "Dark"], message: nil, requestId: "p1", slot: "a"))))
         #expect(s.ops("list_waiting").count == before + 2)
+    }
+
+    /// One approval answered and the next asked between two lists: the status reads the same, and the new one still shows.
+    @Test func asksWhatWaitsOnEveryListWhileAChatNeedsTheUser() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, answers: ["list_waiting": .array([])])
+        r.sync.onSession(s)
+        r.sync.onPushed(.chats(.init(chats: [chat("a", status: .needsYou)])))
+        r.frame()
+        await settle()
+        let before = s.ops("list_waiting").count
+        r.sync.onPushed(.chats(.init(chats: [chat("a", status: .needsYou)])))
+        await settle()
+        #expect(s.ops("list_waiting").count == before + 1)
     }
 
     @Test func knowsWhatWaitsOnceTheMacHasAnsweredAndStillWhenItCouldntAnswer() async {

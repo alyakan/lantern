@@ -49,6 +49,7 @@ public final class AppModel {
             self?.onSessionReady?()
         }
         connection.onStillUp = { [weak self] in self?.sync.onStillUp($0) }
+        connection.onHeartbeat = { [weak self] in self?.sync.onHeartbeat($0) }
         connection.onState = { [weak self] in self?.state = $0 }
         sync.onChange = { [weak self] in self?.settleMarks() }
         // What was written offline and hadn't gone when the app last closed waits again: first, since nothing is sent or kept until then.
