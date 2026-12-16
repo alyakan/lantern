@@ -214,7 +214,7 @@ export function EndpointsSettings({ onSaved }: EndpointsSettingsProps) {
                   <input type="checkbox" checked={r.threads ?? false} onChange={(e) => change(r.key, { threads: e.target.checked })} />
                   <span>Other chats can start threads here</span>
                 </label>
-                <span className="settings-row-sub wide">Chats on Claude, Codex or anything else can then run a thread on this endpoint when you ask for it by name. That sends this server the task and the project's code the thread reads. They see the endpoint's name and models, never its address or key. A chat that is already open is told when you reopen it.</span>
+                <span className="settings-row-sub wide">Chats on Claude, Codex or anything else can then run a thread on this endpoint when you ask for it by name. That sends this server the task and the project's code the thread reads. They see the endpoint's name and models, never its address or key. A chat that is already open is told when you reopen it. Turned off, no new thread starts here, but one that is already running carries on until you stop it.</span>
                 <div className="endpoint-actions">
                   <button type="button" disabled={!r.url.trim() || r.fetching} onClick={() => fetchModels(r)} title="Ask the endpoint which models it serves">
                     {r.fetching ? "Fetching…" : "Fetch models"}

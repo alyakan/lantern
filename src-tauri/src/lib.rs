@@ -1622,10 +1622,14 @@ impl orchestra::Host for AppHost {
         state.endpoints.thread_endpoints(own.as_deref())
     }
 
-    fn private_words(&self, main: &str) -> Vec<(String, String)> {
+    fn endpoints_called(&self, asked: &str) -> Vec<String> {
+        self.app.state::<AppState>().endpoints.called(asked)
+    }
+
+    fn private_words(&self, main: &str) -> Vec<endpoints::Private> {
         let state = self.app.state::<AppState>();
-        let on = |slot: &String| state.slots.get(slot).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(|c| c.endpoint.clone()));
-        state.orchestra.workers_of(main).iter().filter_map(on).flat_map(|e| e.private_words(&endpoint_name(&state, &e.id))).collect()
+        let configs = state.orchestra.workers_of(main).into_iter().filter_map(|slot| state.slots.get(&slot).ok().and_then(|s| s.config.lock().unwrap().clone()));
+        threads_words(&state.endpoints, configs)
     }
 
     fn worker_mode(&self, main: &str, provider: ProviderId, endpoint: Option<&endpoints::ThreadEndpoint>) -> Mode {
@@ -1657,10 +1661,9 @@ impl orchestra::Host for AppHost {
             let parent = state.slots.get(&req.parent)?;
             // The worker runs on its main agent's provider unless another was asked for: it is cloned with the rest of the config.
             let mut cfg = parent.config.lock().unwrap().clone().ok_or("The Lead has no folder open.")?;
-            let other = other_endpoint(&cfg, req.endpoint.as_deref());
+            // Asked again here: its worktree's setup can have taken minutes since start_thread looked.
+            let other = spawn_target(&state.endpoints, &cfg, req.provider, req.endpoint.as_deref())?;
             if let Some(id) = &other {
-                // Asked again here: its worktree's setup can have taken minutes since start_thread looked.
-                state.endpoints.thread_target(id)?;
                 let (launch, model) = gateway_for(&state, Some(id), req.model.clone(), &req.folder).await.map_err(|e| endpoints::hide(e, &endpoint_words(&state, id)))?;
                 // An endpoint is run by Claude Code: the one the coordinator runs, when it does.
                 let binary = match cfg.provider {
@@ -1692,7 +1695,7 @@ impl orchestra::Host for AppHost {
                 // Auto was switched off for the endpoint, or for the coordinator, since the thread was asked for.
                 told_ask(&self.app, &req.slot);
             }
-            let words = cfg.endpoint.as_ref().map(|e| e.private_words(&endpoint_name(&state, &e.id))).unwrap_or_default();
+            let words = threads_words(&state.endpoints, [cfg.clone()]);
             launch(&self.app, &req.slot, &s, cfg, true).await.map_err(|e| endpoints::hide(e, &words))?;
             // The main agent's mode may have been lowered while this one started (the mode it was given was read before):
             // checked again now that it runs, so a restart that missed it can't leave it freer than its main agent.
@@ -2285,11 +2288,35 @@ fn other_endpoint(lead: &SessionConfig, asked: Option<&str>) -> Option<String> {
     asked.filter(|id| lead.endpoint.as_ref().map(|e| e.id.as_str()) != Some(*id)).map(String::from)
 }
 
+/// Where a thread asked for on `provider` (on endpoint `asked`) starts: None when that is where its coordinator runs (`lead`), else
+/// the other endpoint. An error when the user removed it, or hasn't switched it on and it isn't the coordinator's own.
+fn spawn_target(store: &endpoints::EndpointStore, lead: &SessionConfig, provider: ProviderId, asked: Option<&str>) -> Result<Option<String>, String> {
+    let other = other_endpoint(lead, asked);
+    match asked {
+        Some(id) => store.thread_target(id, other.is_none())?,
+        None if provider == ProviderId::Gateway => return Err(endpoints::GONE.into()),
+        None => {}
+    }
+    Ok(other)
+}
+
+/// What the coordinator of the threads running as `configs` must not read of the endpoints they are on.
+fn threads_words(store: &endpoints::EndpointStore, configs: impl IntoIterator<Item = SessionConfig>) -> Vec<endpoints::Private> {
+    configs.into_iter().filter_map(|c| c.endpoint).flat_map(|e| e.private_words(&store.get(&e.id).map_or_else(|| e.id.clone(), |saved| saved.name))).collect()
+}
+
 /// Whether a thread of `main` may start again on endpoint `id`: as when it was started, so a switch turned off since holds. A chat
 /// the user started there themselves and moved under `main` (it runs as the ordinary chat it was) needs no switch.
 fn may_wake_there(state: &AppState, main: &str, role: &Role, id: &str) -> Result<(), String> {
     let lead = state.slots.get(main).ok().and_then(|s| s.config.lock().unwrap().clone());
-    if wake_needs_switch(lead.as_ref(), role, id) { state.endpoints.thread_target(id) } else { Ok(()) }
+    wake_target(&state.endpoints, lead.as_ref(), role, id)
+}
+
+fn wake_target(store: &endpoints::EndpointStore, lead: Option<&SessionConfig>, role: &Role, id: &str) -> Result<(), String> {
+    match role {
+        Role::Worker { .. } => store.thread_target(id, !wake_needs_switch(lead, role, id)),
+        _ => Ok(()),
+    }
 }
 
 fn wake_needs_switch(lead: Option<&SessionConfig>, role: &Role, id: &str) -> bool {
@@ -2306,13 +2333,8 @@ fn on_endpoint(cfg: &mut SessionConfig, launch: GatewayLaunch, model: String, bi
 }
 
 /// What the coordinator must not read of endpoint `id` in an error made before there is a launch: its address (those never have the key).
-fn endpoint_words(state: &AppState, id: &str) -> Vec<(String, String)> {
+fn endpoint_words(state: &AppState, id: &str) -> Vec<endpoints::Private> {
     state.endpoints.get(id).map(|e| endpoints::address_words(&e.url, &e.name)).unwrap_or_default()
-}
-
-/// What the user calls endpoint `id` (its id, when it is gone).
-fn endpoint_name(state: &AppState, id: &str) -> String {
-    state.endpoints.get(id).map_or_else(|| id.to_string(), |e| e.name)
 }
 
 /// Why a chat's provider, model and effort can't be changed from its settings, if they can't: a thread's are its coordinator's
@@ -2440,6 +2462,11 @@ async fn launch(app: &AppHandle, id: &str, slot: &Slot, mut cfg: SessionConfig, 
     launch_held(app, id, slot, session, cfg, clear_changes).await
 }
 
+/// Whether a chat has an agent running: not one that exited by itself, though a crash leaves its session in the slot.
+fn is_running(session: Option<&Session>) -> bool {
+    session.is_some_and(Session::is_running)
+}
+
 /// `launch`, by a caller that holds the chat's `session` already: from when it took it, no message reaches the chat's claude until
 /// the new one is up (it waits, and goes to that one), so what the caller saw under it is still true. A main agent's `cfg` has its
 /// `helper.providers`.
@@ -2447,7 +2474,7 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
     if let Some(state) = app.try_state::<AppState>() {
         // Every start of a thread that isn't running, whoever asks for it, needs its endpoint's switch. One that is running is
         // only started again (to lower its mode, say), which must never fail for this and leave the old claude going.
-        if let (None, Some(e), Some(main)) = (session.as_ref(), &cfg.endpoint, state.orchestra.parent_of(id)) {
+        if let (false, Some(e), Some(main)) = (is_running(session.as_ref()), &cfg.endpoint, state.orchestra.parent_of(id)) {
             may_wake_there(&state, &main, &cfg.helper.role, &e.id)?;
         }
         on_leads_account(&state, id, &mut cfg);
@@ -6140,6 +6167,23 @@ mod hooks_flow_tests {
         (slot, rx)
     }
 
+    /// What decides whether a thread's endpoint is checked as it starts: one whose claude crashed isn't running.
+    #[tokio::test]
+    async fn a_chat_whose_agent_exited_by_itself_is_not_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let (slot, _rx) = chat_with_fake_claude(dir.path()).await;
+        let session = slot.session.lock().await;
+        assert!(!is_running(None) && is_running(session.as_ref()));
+        unsafe { libc::kill(session.as_ref().unwrap().pid() as libc::pid_t, libc::SIGKILL) };
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while is_running(session.as_ref()) {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("a claude that was killed still counts as running");
+    }
+
     async fn until_turn_done(rx: &mut mpsc::UnboundedReceiver<UiEvent>) -> Vec<UiEvent> {
         tokio::time::timeout(std::time::Duration::from_secs(15), async {
             let mut seen = vec![];
@@ -6536,6 +6580,46 @@ mod tests {
         let lead = SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.test".into(), key: None, auto_mode: false, context_tokens: None, lean: false }), ..thread_config() };
         assert!(wake_needs_switch(Some(&lead), &worker, "llama-cpp") && wake_needs_switch(Some(&thread_config()), &worker, "llama-cpp") && wake_needs_switch(None, &worker, "llama-cpp"));
         assert!(!wake_needs_switch(Some(&lead), &worker, "deepseek") && !wake_needs_switch(Some(&thread_config()), &Role::Normal, "llama-cpp"));
+    }
+
+    /// The checks made as a thread starts or wakes, on the endpoints as they are saved then.
+    #[test]
+    fn a_thread_starts_and_wakes_only_on_an_endpoint_that_is_there_and_on_or_its_coordinators_own() {
+        let saved = |id: &str, threads| endpoints::Endpoint { id: id.into(), name: format!("{id} name"), url: format!("https://{id}.test"), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("endpoints.json");
+        let store = |all: &[endpoints::Endpoint]| {
+            std::fs::write(&path, serde_json::to_vec(all).unwrap()).unwrap();
+            endpoints::EndpointStore::load(Some(path.clone()))
+        };
+        let on = |id: &str| SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: id.into(), url: format!("https://{id}.test"), key: Some(endpoints::Secret::new(format!("{id}-key"))), auto_mode: false, context_tokens: None, lean: false }), ..thread_config() };
+        let worker = Role::Worker { name: "w".into(), read_only: false };
+        let gateway = ProviderId::Gateway;
+
+        let now = store(&[saved("pc", true), saved("deepseek", false)]);
+        assert_eq!(spawn_target(&now, &thread_config(), gateway, Some("pc")), Ok(Some("pc".into())));
+        assert_eq!(spawn_target(&now, &on("deepseek"), gateway, Some("deepseek")), Ok(None));
+        assert_eq!(spawn_target(&now, &thread_config(), ProviderId::Codex, None), Ok(None));
+        for lead in [thread_config(), on("pc")] {
+            assert!(spawn_target(&now, &lead, gateway, Some("deepseek")).unwrap_err().contains("hasn't let other chats"));
+            assert!(wake_target(&now, Some(&lead), &worker, "deepseek").is_err());
+        }
+        assert!(wake_target(&now, None, &worker, "deepseek").is_err() && wake_target(&now, None, &worker, "pc").is_ok());
+        assert!(wake_target(&now, Some(&on("deepseek")), &worker, "deepseek").is_ok());
+        // A chat the user moved under a coordinator is not its thread.
+        assert!(wake_target(&now, Some(&thread_config()), &Role::Normal, "deepseek").is_ok());
+
+        // Removed: not from what the coordinator still has of it either.
+        let gone = store(&[]);
+        for asked in [Some("deepseek"), None] {
+            assert_eq!(spawn_target(&gone, &on("deepseek"), gateway, asked), Err(endpoints::GONE.into()));
+        }
+        assert!(wake_target(&gone, Some(&on("deepseek")), &worker, "deepseek").is_err());
+
+        // Each thread's address and key are hidden, by its endpoint's name, or its id once that is removed.
+        let said = || "https://pc.test with pc-key, deepseek.test with deepseek-key".to_string();
+        assert_eq!(endpoints::hide(said(), &threads_words(&now, [on("pc"), thread_config(), on("deepseek")])), "pc name with (its key), deepseek name with (its key)");
+        assert_eq!(endpoints::hide(said(), &threads_words(&gone, [on("pc"), on("deepseek")])), "pc with (its key), deepseek with (its key)");
     }
 
     /// Auto on an endpoint only where its own setting and the coordinator both allow it.

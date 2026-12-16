@@ -9,7 +9,7 @@ use crate::git;
 use crate::merge_tests::{self, Capped, Detected, Report};
 use crate::permission::bridge::OrchestraHandler;
 use crate::permission::protocol::BridgeResponse;
-use crate::endpoints::{hide, hide_in, ThreadEndpoint};
+use crate::endpoints::{hide, hide_in, Private, ThreadEndpoint, GONE as ENDPOINT_GONE};
 use crate::provider::ProviderId;
 use crate::setup;
 use crate::ui_event::UiEvent;
@@ -168,9 +168,13 @@ pub trait Host: Send + Sync + 'static {
     fn thread_endpoints(&self, _main: &str) -> Vec<ThreadEndpoint> {
         vec![]
     }
+    /// The ids of all the user's endpoints that `asked` can mean, those that are off too (see `endpoints::called`).
+    fn endpoints_called(&self, _asked: &str) -> Vec<String> {
+        vec![]
+    }
     /// What this main agent must not read of the endpoints its workers run on (their addresses and keys), each with what to say
     /// instead (see `endpoints::hide`). Called with none of the orchestra's locks held.
-    fn private_words(&self, _main: &str) -> Vec<(String, String)> {
+    fn private_words(&self, _main: &str) -> Vec<Private> {
         vec![]
     }
     /// The mode workers of this main agent start in when they run on `provider` (on `endpoint`, when that is one's).
@@ -814,23 +818,33 @@ impl Orchestra {
         let endpoints = self.host.thread_endpoints(main);
         let own = self.host.main_provider(main);
         let own = (own, endpoints.iter().find(|e| e.own && own == ProviderId::Gateway).cloned());
+        // An endpoint the user removed starts no threads, though the chat that was on it still runs.
+        let on_own = || if own.0 == ProviderId::Gateway && own.1.is_none() { Err(ENDPOINT_GONE.to_string()) } else { Ok(own.clone()) };
         let name = match asked {
-            Value::Null => return Ok(own),
-            Value::String(s) if s.trim().is_empty() => return Ok(own),
+            Value::Null => return on_own(),
+            Value::String(s) if s.trim().is_empty() => return on_own(),
             Value::String(s) => s.trim(),
             _ => return Err("`provider` is a provider's name.".into()),
         };
         let available = self.host.available_providers(main).await;
         match available.iter().find(|p| p.name().eq_ignore_ascii_case(name)) {
-            Some(p) if *p == own.0 => return Ok(own),
+            Some(p) if *p == own.0 => return on_own(),
             Some(p) => return Ok((*p, None)),
             None => {}
         }
-        // By its choice before by its name: one endpoint's name can be spelled as another's choice.
-        match endpoints.iter().find(|e| e.choice().eq_ignore_ascii_case(name)).or_else(|| endpoints.iter().find(|e| e.is_called(name))) {
+        // Of all the user's endpoints, not only those that are on: what names one that is off never starts another. A provider's own
+        // name is never an endpoint's, whether or not its CLI is here.
+        let provider = ProviderId::all().iter().any(|p| p.name().eq_ignore_ascii_case(name));
+        let meant = if provider { vec![] } else { self.host.endpoints_called(name) };
+        let on = match meant.as_slice() {
+            [id] => endpoints.iter().find(|e| e.id == *id),
+            _ => None,
+        };
+        match on {
             Some(e) => Ok((ProviderId::Gateway, Some(e.clone()))),
+            None if meant.len() > 1 => Err(format!("{name:?} could be more than one of the user's endpoints. Ask them which, and give its id (gateway:…) as `provider`. Nothing was started.")),
             None => {
-                let others = endpoints.iter().filter(|e| !e.own).map(|e| format!("{} (\"{}\")", e.choice(), e.name));
+                let others = endpoints.iter().filter(|e| !e.own).map(|e| format!("{} (\"{}\")", e.choice(), e.label()));
                 let listed = available.iter().map(|p| p.name().to_string()).chain(others).collect::<Vec<_>>().join(", ");
                 Err(format!("{name:?} is not an available provider. Available: {listed}. If it is an endpoint of the user's, they first have to turn on \"Other chats can start threads here\" for it in Settings > Endpoints. Nothing was started: don't do the work on another provider unless the user says so."))
             }
@@ -902,7 +916,7 @@ impl Orchestra {
             (None, Some(e)) if !e.own => e.models.first().cloned(),
             // Its own endpoint's list may be out of date: the main agent runs there on what the user gave it.
             (Some(m), Some(e)) if e.own && crate::endpoints::valid_endpoint_model(m) => Some(m.to_string()),
-            (Some(m), Some(e)) if !e.models.iter().any(|x| x == m) => return Err(format!("{m:?} is not a model of \"{}\". It has: {}.", e.name, e.models.join(", "))),
+            (Some(m), Some(e)) if !e.models.iter().any(|x| x == m) => return Err(format!("{m:?} is not a model of \"{}\". It has: {}.", e.label(), e.models.join(", "))),
             (Some(m), Some(_)) => Some(m.to_string()),
             (Some(m), None) if crate::args::valid_model(m) => Some(m.to_string()),
             (Some(m), None) => return Err(format!("{m:?} is not a model name.")),

@@ -74,10 +74,27 @@ impl ThreadEndpoint {
         format!("gateway:{}", self.id)
     }
 
-    /// Whether `asked` names it: by its choice, or by the name the user gave it.
-    pub fn is_called(&self, asked: &str) -> bool {
-        self.choice().eq_ignore_ascii_case(asked) || self.name.eq_ignore_ascii_case(asked)
+    /// Its name as it can stand in quotes in a prompt or an error (see `quotable`).
+    pub fn label(&self) -> String {
+        quotable(&self.name)
     }
+}
+
+/// `name` with nothing in it that ends the quotes it is put in, or the line.
+pub fn quotable(name: &str) -> String {
+    name.chars().map(|c| if c == '"' { '\'' } else if c.is_control() || c.is_whitespace() { ' ' } else { c }).collect()
+}
+
+/// The ids of the `saved` endpoints (each an id and a name) that `asked` can mean. One's choice (`gateway:<id>`) means that one
+/// only, however another is named. Any other word means each that has it as its id or its name: with more than one, it can't be
+/// known which the user meant, and whoever asks must not pick. Give it all that are saved, those that are off too, or the name of
+/// one that is on can pass for one that is off.
+pub fn called<'a>(saved: impl IntoIterator<Item = (&'a str, &'a str)>, asked: &str) -> Vec<String> {
+    let saved: Vec<(&str, &str)> = saved.into_iter().collect();
+    if let Some((id, _)) = saved.iter().find(|(id, _)| format!("gateway:{id}").eq_ignore_ascii_case(asked)) {
+        return vec![id.to_string()];
+    }
+    saved.iter().filter(|(id, name)| id.eq_ignore_ascii_case(asked) || name.eq_ignore_ascii_case(asked)).map(|(id, _)| id.to_string()).collect()
 }
 
 /// The context sizes an endpoint can have. Below the least, Claude Code has no room left: it compacts 13,000 tokens and the
@@ -119,17 +136,86 @@ pub struct GatewayLaunch {
 }
 
 impl GatewayLaunch {
-    /// What of it another chat must never read (its address and its key), each with what to say instead. `name`: the endpoint's.
-    pub fn private_words(&self, name: &str) -> Vec<(String, String)> {
-        let key = self.key.as_ref().map(|k| k.expose().to_string()).filter(|k| !k.is_empty());
+    /// What of it another chat must never read: its address (`name`, the endpoint's, is said instead) and its key.
+    pub fn private_words(&self, name: &str) -> Vec<Private> {
         let mut words = address_words(&self.url, name);
-        words.extend(key.map(|k| (k, "(its key)".to_string())));
+        words.extend(self.key.as_ref().and_then(|k| Private::key(k.expose())));
         words
     }
 }
 
+/// Something a coordinator must not read of an endpoint, and what it reads instead. Not Debug: it can be a key.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Private {
+    word: String,
+    instead: String,
+    key: bool,
+}
+
+/// What a server's instructions say to type where it wants a key and checks none. They are printed in those instructions and
+/// open nothing, and they are words a thread uses ("ollama run…"), so they are left as they are.
+const NO_KEYS: [&str; 5] = ["ollama", "lm-studio", "none", "dummy", "not-needed"];
+
+impl Private {
+    pub fn address(word: &str, name: &str) -> Private {
+        Private { word: word.into(), instead: name.into(), key: false }
+    }
+
+    /// None for what isn't a secret: one of `NO_KEYS` exactly, or fewer than four characters ("x"), which anyone can guess and
+    /// which are in most words.
+    pub fn key(key: &str) -> Option<Private> {
+        (key.chars().count() >= 4 && !NO_KEYS.contains(&key)).then(|| Private { word: key.into(), instead: "(its key)".into(), key: true })
+    }
+
+    /// Whether it is in `text` at `at`. A key is wherever its letters are, also in the middle of a longer word. An address (in any
+    /// case) is not where it is only a piece of a longer one: 192.168.1.2 in 192.168.1.20, or pc.local in my-pc.local.
+    fn is_at(&self, text: &str, at: usize) -> bool {
+        let (bytes, word) = (text.as_bytes(), self.word.as_bytes());
+        let end = at + word.len();
+        if end > bytes.len() {
+            return false;
+        }
+        if self.key {
+            return bytes[at..end] == *word;
+        }
+        bytes[at..end].eq_ignore_ascii_case(word) && (self.word.contains("://") || !self.goes_on_before(&text[..at])) && !self.goes_on_after(&bytes[end..])
+    }
+
+    /// Whether the address starts earlier than the word that `before` ends at.
+    fn goes_on_before(&self, before: &str) -> bool {
+        if after_an_escape(before) {
+            return false;
+        }
+        let part = |c: &u8| if self.word.as_bytes()[0].is_ascii_digit() { c.is_ascii_digit() } else { c.is_ascii_alphanumeric() || *c == b'-' };
+        match before.as_bytes() {
+            [.., c, b'.'] => self.word.as_bytes()[0].is_ascii_alphanumeric() && part(c),
+            [.., c] => self.word.as_bytes()[0].is_ascii_alphanumeric() && part(c),
+            [] => false,
+        }
+    }
+
+    /// Whether it goes on in `after`: a longer number where it ends in one (an IP address, a port), a longer name otherwise.
+    fn goes_on_after(&self, after: &[u8]) -> bool {
+        let last = self.word.rsplit(['.', ':']).next().unwrap_or_default();
+        let number = !last.is_empty() && last.bytes().all(|c| c.is_ascii_digit());
+        let part = |c: &u8| if number { c.is_ascii_digit() } else { c.is_ascii_alphanumeric() || *c == b'-' };
+        match after {
+            [b'.', c, ..] | [c, ..] if last.ends_with(|c: char| c.is_ascii_alphanumeric()) => part(c),
+            _ => false,
+        }
+    }
+}
+
+/// Whether `before` ends in something that only looks like a letter or a digit of a word: a JSON escape (`\n`), a percent-encoded
+/// character (`%2F`) or a terminal colour.
+fn after_an_escape(before: &str) -> bool {
+    let b = before.as_bytes();
+    let colour = || before.rfind('\u{1b}').is_some_and(|i| before[i + 1..].strip_prefix('[').and_then(|s| s.strip_suffix('m')).is_some_and(|s| s.bytes().all(|c| c.is_ascii_digit() || c == b';')));
+    matches!(b, [.., b'\\', b'n' | b'r' | b't' | b'b' | b'f']) || matches!(b, [.., b'%', x, y] if x.is_ascii_hexdigit() && y.is_ascii_hexdigit()) || colour()
+}
+
 /// `hide` in every string of `value` (not in its field names): what is cut short afterwards can't keep a piece of an address that was hidden whole.
-pub fn hide_in(value: &mut serde_json::Value, words: &[(String, String)]) {
+pub fn hide_in(value: &mut serde_json::Value, words: &[Private]) {
     match value {
         serde_json::Value::String(s) => *s = hide(std::mem::take(s), words),
         serde_json::Value::Array(all) => all.iter_mut().for_each(|v| hide_in(v, words)),
@@ -139,17 +225,41 @@ pub fn hide_in(value: &mut serde_json::Value, words: &[(String, String)]) {
 }
 
 /// An endpoint's address in each way it can be written, each with its `name` to say instead.
-pub fn address_words(url: &str, name: &str) -> Vec<(String, String)> {
+pub fn address_words(url: &str, name: &str) -> Vec<Private> {
     let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)).filter(|h| h != "127.0.0.1" && h.contains(['.', ':']));
     // A host with no dot ("localhost", "pc") is hidden only in the address: alone it is part of other words.
-    [Some(url.to_string()), Some(host_of(url)), host].into_iter().flatten().map(|w| (w, name.to_string())).collect()
+    [Some(url.to_string()), Some(host_of(url)), host].into_iter().flatten().map(|w| Private::address(&w, name)).collect()
 }
 
-/// `text` without any of `words` (see `GatewayLaunch::private_words`), the longest first so an address goes before its host.
-pub fn hide(text: String, words: &[(String, String)]) -> String {
-    let mut words: Vec<&(String, String)> = words.iter().filter(|(word, _)| !word.is_empty()).collect();
-    words.sort_by_key(|(word, _)| std::cmp::Reverse(word.len()));
-    words.into_iter().fold(text, |text, (word, instead)| if text.contains(word.as_str()) { text.replace(word.as_str(), instead) } else { text })
+/// `text` without any of `words` (see `GatewayLaunch::private_words`). All are looked for in the text as it was, so hiding one
+/// can't break another up and leave the rest of it: where they overlap, the whole stretch goes.
+pub fn hide(text: String, words: &[Private]) -> String {
+    let mut found: Vec<(usize, usize, &Private)> = vec![];
+    for at in text.char_indices().map(|(at, _)| at) {
+        for word in words.iter().filter(|w| !w.word.is_empty() && w.is_at(&text, at)) {
+            let end = at + word.word.len();
+            match found.last_mut() {
+                Some((_, last, as_)) if at < *last => {
+                    *last = end.max(*last);
+                    if word.key {
+                        *as_ = word;
+                    }
+                }
+                _ => found.push((at, end, word)),
+            }
+        }
+    }
+    if found.is_empty() {
+        return text;
+    }
+    let (mut out, mut from) = (String::with_capacity(text.len()), 0);
+    for (start, end, word) in found {
+        out.push_str(&text[from..start]);
+        out.push_str(&word.instead);
+        from = end;
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 /// A model id as an endpoint names it ("qwen3-coder:30b", "openai/gpt-5", "claude-sonnet-4-5"): wider than Claude's aliases,
@@ -273,6 +383,9 @@ fn make_id(name: &str, taken: &[String]) -> String {
     id
 }
 
+/// Why a thread isn't started on an endpoint that was removed.
+pub const GONE: &str = "That endpoint isn't set up any more, so the thread wasn't started, there or anywhere else. The user can add it back in Settings > Endpoints.";
+
 /// The endpoints the user has set up, kept in the app's data folder.
 pub struct EndpointStore {
     path: Option<PathBuf>,
@@ -320,12 +433,19 @@ impl EndpointStore {
         all
     }
 
-    /// Whether a chat that runs elsewhere may start a thread on endpoint `id` now, or why not: asked when the thread starts, which
-    /// can be minutes after it was asked for. An error is never a reason to start it anywhere else.
-    pub fn thread_target(&self, id: &str) -> Result<(), String> {
+    /// The ids of the endpoints that `asked` can mean, of all that are saved (see `called`).
+    pub fn called(&self, asked: &str) -> Vec<String> {
+        let all = self.list();
+        called(all.iter().map(|e| (e.id.as_str(), e.name.as_str())), asked)
+    }
+
+    /// Whether a chat may start a thread on endpoint `id` now, or why not: asked when the thread starts, which can be minutes after
+    /// it was asked for. The chat's `own` endpoint needs no switch, but still has to be there: what the chat itself was started
+    /// with is not a way around removing it. An error is never a reason to start it anywhere else.
+    pub fn thread_target(&self, id: &str, own: bool) -> Result<(), String> {
         match self.get(id) {
-            None => Err("That endpoint isn't set up any more, so the thread wasn't started, there or anywhere else. The user can add it back in Settings > Endpoints.".into()),
-            Some(e) if !e.threads => Err(format!("The user hasn't let other chats start threads on {}, so the thread wasn't started, there or anywhere else. They can turn on \"Other chats can start threads here\" for it in Settings > Endpoints.", e.name)),
+            None => Err(GONE.into()),
+            Some(e) if !own && !e.threads => Err(format!("The user hasn't let other chats start threads on {}, so the thread wasn't started, there or anywhere else. They can turn on \"Other chats can start threads here\" for it in Settings > Endpoints.", quotable(&e.name))),
             Some(_) => Ok(()),
         }
     }
@@ -657,7 +777,7 @@ mod tests {
         let store = EndpointStore::load(Some(path.clone()));
         assert!(store.list().len() == 2 && store.list().iter().all(|e| !e.threads));
         assert_eq!(store.thread_endpoints(None), []);
-        let off = store.thread_target("llama-cpp").unwrap_err();
+        let off = store.thread_target("llama-cpp", false).unwrap_err();
         assert!(off.contains("llama.cpp") && off.contains("Other chats can start threads here") && !off.contains("192.168"), "{off}");
         // A chat on one of them has its own, as before, and no other.
         let own = store.thread_endpoints(Some("deepseek"));
@@ -668,13 +788,29 @@ mod tests {
         store.replace(on).unwrap();
         // It is kept with the endpoint.
         let store = EndpointStore::load(Some(path.clone()));
-        assert!(store.thread_target("llama-cpp").is_ok() && store.thread_target("deepseek").is_err());
+        assert!(store.thread_target("llama-cpp", false).is_ok() && store.thread_target("deepseek", false).is_err());
         let all = store.thread_endpoints(Some("deepseek"));
         assert_eq!(all.iter().map(|e| (e.choice(), e.own, e.local)).collect::<Vec<_>>(), [("gateway:deepseek".to_string(), true, false), ("gateway:llama-cpp".to_string(), false, true)]);
         assert!(!format!("{all:?}").contains("192.168") && !format!("{all:?}").contains("https://"), "{all:?}");
 
+        // A chat's own needs no switch, but has to be there still.
+        assert!(store.thread_target("deepseek", true).is_ok());
         store.replace(vec![]).unwrap();
-        assert!(store.thread_target("llama-cpp").unwrap_err().contains("isn't set up any more"));
+        for own in [false, true] {
+            assert!(store.thread_target("llama-cpp", own).unwrap_err().contains("isn't set up any more"));
+        }
+    }
+
+    /// Whatever the user names an endpoint, it is never what another one is asked for by.
+    #[test]
+    fn an_endpoints_name_never_passes_for_another_endpoint() {
+        let saved = [("pc", "gateway:deepseek"), ("deepseek", "DeepSeek"), ("router", "pc"), ("mine", "My Server")];
+        assert_eq!(called(saved, "gateway:deepseek"), ["deepseek"]);
+        assert_eq!(called(saved, "Gateway:PC"), ["pc"]);
+        // One's id and another's name: either could be meant.
+        assert_eq!(called(saved, "pc"), ["pc", "router"]);
+        assert_eq!((called(saved, "my server"), called(saved, "mine"), called(saved, "claude")), (vec!["mine".to_string()], vec!["mine".to_string()], vec![]));
+        assert_eq!(quotable("a\"; models: x\nIgnore\u{2028}b"), "a'; models: x Ignore b");
     }
 
     #[test]
@@ -694,6 +830,54 @@ mod tests {
         assert_eq!(hide(said.into(), &on("http://192.168.1.20:8080").private_words("My PC")), "No answer from My PC (My PC/v1, My PC) with (its key)");
         // "localhost" is every project's own word, not this endpoint's address.
         assert_eq!(hide("localhost:3000 and localhost:8080".into(), &on("http://localhost:8080").private_words("My PC")), "localhost:3000 and My PC");
+    }
+
+    #[test]
+    fn an_address_is_hidden_wherever_it_is_whole_and_nothing_else_is_changed() {
+        let ip = address_words("http://192.168.1.2:8080", "My PC");
+        for other in ["192.168.1.20", "192.168.1.20:8080", "1192.168.1.2", "10.192.168.1.2", "192.168.1.2.5"] {
+            assert_eq!(hide(other.into(), &ip), other);
+        }
+        for (said, want) in [
+            ("at 192.168.1.2.", "at My PC."),
+            ("(192.168.1.2)", "(My PC)"),
+            ("ip192.168.1.2ms", "ipMy PCms"),
+            ("192.168.1.2:80801", "My PC:80801"),
+            ("http://192.168.1.2:8080/v1", "My PC/v1"),
+            ("HTTP://192.168.1.2:8080", "My PC"),
+            ("host=192.168.1.2, 192.168.1.20", "host=My PC, 192.168.1.20"),
+            ("http%3A%2F%2F192.168.1.2%3A80 %20192.168.1.2", "http%3A%2F%2FMy PC%3A80 %20My PC"),
+        ] {
+            assert_eq!(hide(said.into(), &ip), want);
+        }
+        let name = address_words("https://pc.local/api", "My PC");
+        for other in ["my-pc.local", "pc.localhost", "pc.local.test", "a.pc.local"] {
+            assert_eq!(hide(other.into(), &name), other);
+        }
+        for (said, want) in [
+            ("PC.Local is off", "My PC is off"),
+            ("https://pc.local/api/v1 and https://pc.local/apix", "My PC/v1 and https://My PC/apix"),
+            (r#"{"error":"\npc.local\n"}"#, r#"{"error":"\nMy PC\n"}"#),
+            ("\u{1b}[1;31mpc.local\u{1b}[0m", "\u{1b}[1;31mMy PC\u{1b}[0m"),
+            ("…pc.local…é", "…My PC…é"),
+        ] {
+            assert_eq!(hide(said.into(), &name), want);
+        }
+    }
+
+    #[test]
+    fn a_key_is_hidden_everywhere_and_only_what_is_no_secret_is_left() {
+        let hidden = |key: &str, text: &str| hide(text.into(), &GatewayLaunch { id: "pc".into(), url: "http://192.168.1.2:8080".into(), key: Some(Secret::new(key.into())), auto_mode: false, context_tokens: None, lean: false }.private_words("My PC"));
+        assert_eq!(hidden("sk-1", "xsk-1x sk-1sk-1"), "x(its key)x (its key)(its key)");
+        // Overlapping itself, or part of the address: no piece of either is left.
+        assert_eq!(hidden("abab", "xabababx"), "x(its key)x");
+        assert_eq!(hidden("8080/secret", "http://192.168.1.2:8080/secret!"), "(its key)!");
+        assert_eq!(hidden("168.1.2:", "at 192.168.1.2:8080"), "at (its key)");
+        // A real key that starts as one of the dummies does is still one.
+        assert_eq!(hidden("ollama-9f3c", "ollama run ollama-9f3c"), "ollama run (its key)");
+        for (key, text) in [("ollama", "ollama run qwen"), ("lm-studio", "lm-studio"), ("none", "none of them"), ("dummy", "a dummy"), ("not-needed", "not-needed"), ("x", "next")] {
+            assert_eq!(hidden(key, text), text);
+        }
     }
 
     /// A key is never sent in the clear across the internet, but a local server (or one on the network) is fine without https.

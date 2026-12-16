@@ -23,7 +23,9 @@ struct FakeHost {
     installed: Mutex<Vec<ProviderId>>,
     /// The user's endpoints it may start threads on, and what of them it must not read.
     endpoints: Mutex<Vec<ThreadEndpoint>>,
-    private: Mutex<Vec<(String, String)>>,
+    /// More of the user's endpoints (an id and a name), which are off.
+    endpoints_off: Mutex<Vec<(&'static str, &'static str)>>,
+    private: Mutex<Vec<crate::endpoints::Private>>,
     /// The user's limit on agents running at once across Lantern (None: as many as a team may have).
     limit: Mutex<Option<usize>>,
     /// The project's setup lines, and how long one may run.
@@ -67,7 +69,12 @@ impl Host for FakeHost {
     fn thread_endpoints(&self, _: &str) -> Vec<ThreadEndpoint> {
         self.endpoints.lock().unwrap().clone()
     }
-    fn private_words(&self, _: &str) -> Vec<(String, String)> {
+    fn endpoints_called(&self, asked: &str) -> Vec<String> {
+        let on = self.endpoints.lock().unwrap().clone();
+        let off = self.endpoints_off.lock().unwrap().clone();
+        crate::endpoints::called(on.iter().map(|e| (e.id.as_str(), e.name.as_str())).chain(off), asked)
+    }
+    fn private_words(&self, _: &str) -> Vec<crate::endpoints::Private> {
         self.private.lock().unwrap().clone()
     }
     fn worker_mode(&self, _: &str, provider: ProviderId, endpoint: Option<&ThreadEndpoint>) -> crate::args::Mode {
@@ -389,6 +396,33 @@ async fn an_endpoint_named_as_a_provider_is_started_by_its_choice_only() {
     assert_eq!(spawned.iter().map(|r| (r.provider, r.endpoint.as_deref())).collect::<Vec<_>>(), [(ProviderId::Claude, None), (ProviderId::Gateway, Some("claude")), (ProviderId::Gateway, Some("claude-2"))]);
 }
 
+/// The name of an endpoint that is on can be spelled as one that is off: what is asked for is never swapped for it.
+#[tokio::test]
+async fn an_endpoint_that_is_off_is_never_swapped_for_one_named_like_it() {
+    let (host, o, _repo, _wt) = setup();
+    *host.endpoints.lock().unwrap() = vec![endpoint("pc", "gateway:deepseek", &["qwen4"], false), endpoint("router", "router-x", &["a"], false), endpoint("nas", "codex", &["b"], false)];
+    *host.endpoints_off.lock().unwrap() = vec![("deepseek", "DeepSeek"), ("router-x", "Kimi"), ("glm", "router")];
+    for (asked, why) in [("gateway:deepseek", "is not an available provider"), ("DeepSeek", "is not an available provider"), ("router-x", "more than one"), ("router", "more than one"), ("Codex", "is not an available provider")] {
+        let err = call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": asked})).await.unwrap_err();
+        assert!(err.contains(why) && err.contains("Nothing was started") && !err.contains("Kimi") && !err.contains("glm"), "{asked}: {err}");
+    }
+    assert!(host.spawned.lock().unwrap().is_empty());
+    call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "gateway:pc"})).await.unwrap();
+    assert_eq!(host.spawned.lock().unwrap()[0].endpoint.as_deref(), Some("pc"));
+}
+
+/// A chat whose own endpoint was removed has none to start a thread on.
+#[tokio::test]
+async fn a_coordinator_whose_endpoint_was_removed_starts_no_thread_there() {
+    let (host, o, _repo, _wt) = setup();
+    *host.main_provider.lock().unwrap() = ProviderId::Gateway;
+    for provider in [json!(null), json!(""), json!("gateway")] {
+        let err = call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": provider})).await.unwrap_err();
+        assert!(err.contains("isn't set up any more"), "{err}");
+    }
+    assert!(host.spawned.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_thread_on_an_endpoint_gets_auto_only_where_both_allow_it() {
     for (auto_mode, main, want) in [(true, crate::args::Mode::Auto, crate::args::Mode::Auto), (false, crate::args::Mode::Auto, crate::args::Mode::Ask), (true, crate::args::Mode::Ask, crate::args::Mode::Ask)] {
@@ -405,7 +439,7 @@ async fn a_thread_on_an_endpoint_gets_auto_only_where_both_allow_it() {
 async fn a_coordinator_never_reads_an_endpoints_address_or_key() {
     let (host, o, _repo, _wt) = setup();
     *host.endpoints.lock().unwrap() = vec![endpoint("pc", "My PC", &["qwen4"], false)];
-    *host.private.lock().unwrap() = vec![("192.168.1.20:8080".into(), "My PC".into()), ("sk-secret".into(), "(its key)".into())];
+    *host.private.lock().unwrap() = vec![Private::address("192.168.1.20:8080", "My PC"), Private::key("sk-secret").unwrap()];
     call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "My PC"})).await.unwrap();
     let said = "No answer from 192.168.1.20:8080 with sk-secret";
     *host.transcript.lock().unwrap() = vec![UiEvent::AssistantText { parent: None, block_id: "b".into(), text: said.into() }];
@@ -416,7 +450,7 @@ async fn a_coordinator_never_reads_an_endpoints_address_or_key() {
     assert!(read[0].contains("No answer from My PC with (its key)"), "{read:?}");
     read.push(call(&o, "list_threads", json!({})).await.unwrap());
     // A key that is also a word of Lantern's own event format hides in the text all the same.
-    host.private.lock().unwrap().push(("assistant_text".into(), "(its key)".into()));
+    host.private.lock().unwrap().push(Private::key("assistant_text").unwrap());
     read.push(call(&o, "read_thread", json!({"id": "w1"})).await.unwrap());
     *host.spawn_fails.lock().unwrap() = Some(said.into());
     read.push(call(&o, "start_thread", json!({"name": "z", "brief": "y", "provider": "My PC"})).await.unwrap_err());
@@ -430,7 +464,7 @@ async fn a_coordinator_never_reads_an_endpoints_address_or_key() {
 #[tokio::test]
 async fn an_address_cut_in_half_by_a_quote_is_hidden_too() {
     let (host, o, _repo, _wt) = setup();
-    *host.private.lock().unwrap() = vec![("http://192.168.1.20:8080".into(), "My PC".into())];
+    *host.private.lock().unwrap() = vec![Private::address("http://192.168.1.20:8080", "My PC")];
     spawn(&o, "x").await;
     for pad in PREVIEW - 24..PREVIEW {
         o.observe("w1", &done(&format!("{} http://192.168.1.20:8080 is off", "a".repeat(pad))));
