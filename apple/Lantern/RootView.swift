@@ -65,6 +65,14 @@ struct ChatsView: View {
         @State private var newChat: NewChatDraft?
     #endif
 
+    /// New chat's circle, apart from the tabs: iOS 27's prominent tab. iOS 26 has one separate circle, the search slot.
+    private static var newChatRole: TabRole {
+        #if compiler(>=6.4) // CI builds with Xcode 26, whose SDK doesn't have .prominent.
+            if #available(iOS 27.0, *) { return .prominent }
+        #endif
+        return .search
+    }
+
     var body: some View {
         TabView(selection: Binding(get: { tab }, set: { picked in
             // In a project, a new chat starts in it.
@@ -80,7 +88,7 @@ struct ChatsView: View {
                     tab = .chats
                 }
             }
-            Tab("New chat", systemImage: "plus", value: AppTab.new, role: .search) {
+            Tab("New chat", systemImage: "plus", value: AppTab.new, role: Self.newChatRole) {
                 Color.clear
             }
         }
