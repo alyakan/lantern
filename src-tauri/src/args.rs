@@ -657,15 +657,19 @@ pub fn lean_launch(a: &mut Vec<String>, plugins: &[String]) {
     without_plugins(a, plugins);
 }
 
-/// The `plugins` a lean chat can start without: never one that has a say in what runs (a PreToolUse or PermissionRequest
-/// hook), nor one whose hooks can't be read, so leaving plugins out never lets through what one of them would have stopped.
+/// The hook events a lean chat can start without: they only start, end or announce. Every other one (and one Claude Code adds
+/// later) can stop a tool, a prompt or a turn, or act on what a tool did.
+const IDLE_HOOKS: [&str; 3] = ["SessionStart", "SessionEnd", "Notification"];
+
+/// The `plugins` a lean chat can start without: never one with a hook outside IDLE_HOOKS, nor one whose hooks can't be read, so
+/// leaving plugins out never loses a check one of them makes (security-guidance's are on PostToolUse and Stop).
 pub fn lean_plugins(home: &std::path::Path, plugins: Vec<String>) -> Vec<String> {
     let installed = std::fs::read(home.join(".claude/plugins/installed_plugins.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
     let harmless = |name: &String| installed["plugins"][name].as_array().is_some_and(|copies| !copies.is_empty() && copies.iter().all(|c| c["entryDeclarations"]["hooks"].is_null() && c["installPath"].as_str().is_some_and(|p| !guards(std::path::Path::new(p)))));
     plugins.into_iter().filter(harmless).collect()
 }
 
-/// Whether the plugin in `dir` may decide what a tool call does: it has a hook that can, or its hooks can't be told.
+/// Whether the plugin in `dir` may check what the chat does: it has a hook that can, or its hooks can't be told.
 fn guards(dir: &std::path::Path) -> bool {
     let json = |file: &str| match std::fs::read(dir.join(file)) {
         Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|_| ()),
@@ -679,7 +683,7 @@ fn guards(dir: &std::path::Path) -> bool {
     match (json("hooks/hooks.json"), json(".claude-plugin/plugin.json")) {
         (Ok(hooks), Ok(manifest)) if manifest["hooks"].is_null() => match &hooks["hooks"] {
             serde_json::Value::Null => !hooks.is_null(),
-            serde_json::Value::Object(events) => events.keys().any(|e| matches!(e.as_str(), "PreToolUse" | "PermissionRequest")),
+            serde_json::Value::Object(events) => events.keys().any(|e| !IDLE_HOOKS.contains(&e.as_str())),
             _ => true,
         },
         _ => true,
@@ -799,7 +803,7 @@ mod tests {
         assert!(workflow_prompt(Mode::Steps, false, &HelperConfig { lean: true, ..helper() }).contains(STEPS_PROMPT));
     }
 
-    /// A plugin that has a say in what runs stays on in a lean chat, and so does one that can't be read.
+    /// A plugin with a hook that can stop or check something stays on in a lean chat, and so does one that can't be read.
     #[test]
     fn a_lean_chat_leaves_out_only_plugins_that_guard_nothing() {
         let home = tempfile::tempdir().unwrap();
@@ -821,6 +825,11 @@ mod tests {
         let none = serde_json::Value::Null;
         add("skills", &[(".claude-plugin/plugin.json", r#"{"name":"skills"}"#)], none.clone());
         add("greeter", &[("hooks/hooks.json", r#"{"hooks":{"SessionStart":[]}}"#)], none.clone());
+        add("ender", &[("hooks/hooks.json", r#"{"hooks":{"SessionEnd":[],"Notification":[]}}"#)], none.clone());
+        // security-guidance's events: none of them is asked before a tool runs, and it is a check all the same.
+        add("security", &[("hooks/hooks.json", r#"{"description":"d","hooks":{"SessionStart":[],"UserPromptSubmit":[],"PostToolUse":[],"Stop":[]}}"#)], none.clone());
+        add("prompts", &[("hooks/hooks.json", r#"{"hooks":{"UserPromptSubmit":[]}}"#)], none.clone());
+        add("new", &[("hooks/hooks.json", r#"{"hooks":{"SessionStart":[],"SomethingClaudeCodeAddsLater":[]}}"#)], none.clone());
         add("guard", &[("hooks/hooks.json", r#"{"hooks":{"SessionStart":[],"PreToolUse":[]}}"#)], none.clone());
         add("asker", &[("hooks/hooks.json", r#"{"hooks":{"PermissionRequest":[]}}"#)], none.clone());
         add("elsewhere", &[(".claude-plugin/plugin.json", r#"{"hooks":"./mine.json"}"#)], none.clone());
@@ -830,8 +839,8 @@ mod tests {
         installed["gone@m"] = serde_json::json!([{"installPath": root.join("cache/nowhere")}]);
         installed["nocopy@m"] = serde_json::json!([]);
         std::fs::write(root.join("installed_plugins.json"), serde_json::json!({"plugins": installed}).to_string()).unwrap();
-        let all: Vec<String> = ["skills", "greeter", "guard", "asker", "elsewhere", "broken", "odd", "declared", "gone", "nocopy", "unknown"].iter().map(|n| format!("{n}@m")).collect();
-        assert_eq!(lean_plugins(home.path(), all.clone()), ["skills@m", "greeter@m"]);
+        let all: Vec<String> = ["skills", "greeter", "ender", "security", "prompts", "new", "guard", "asker", "elsewhere", "broken", "odd", "declared", "gone", "nocopy", "unknown"].iter().map(|n| format!("{n}@m")).collect();
+        assert_eq!(lean_plugins(home.path(), all.clone()), ["skills@m", "greeter@m", "ender@m"]);
         std::fs::write(root.join("installed_plugins.json"), "{").unwrap();
         assert!(lean_plugins(home.path(), all).is_empty(), "nothing can be told, so nothing is left out");
     }

@@ -204,7 +204,7 @@ export function EndpointsSettings({ onSaved }: EndpointsSettingsProps) {
                   <input type="checkbox" checked={r.lean ?? false} onChange={(e) => change(r.key, { lean: e.target.checked })} />
                   <span>Lean start</span>
                 </label>
-                <span className="settings-row-sub wide">For a small context window: a chat starts with under 10,000 tokens loaded instead of 20,000 or more. It keeps the shell, file edits, permission cards, questions, the checklist, your hooks and the project's CLAUDE.md. It goes without plugins, other MCP servers, subagents, web search, Claude's own memory notes and starting threads. A chat that is already open picks up a change here when you reopen it.</span>
+                <span className="settings-row-sub wide">For a small context window: a chat starts with under 10,000 tokens loaded instead of 20,000 or more. It keeps the shell, file edits, permission cards, questions, the checklist, your hooks and the project's CLAUDE.md. Plugins whose hooks check what a chat does stay too. It goes without other plugins, other MCP servers, subagents, web search, Claude's own memory notes and starting threads. A chat that is already open picks up a change here when you reopen it.</span>
                 <label className="general-option wide">
                   <input type="checkbox" checked={r.auto_mode ?? false} onChange={(e) => change(r.key, { auto_mode: e.target.checked })} />
                   <span>Allow Auto mode</span>
