@@ -730,7 +730,7 @@ mod tests {
         // A new name, model list or switch: not moved.
         let renamed = Endpoint { name: "My Ollama".into(), models: vec!["qwen3".into()], auto_mode: true, ..a.clone() };
         assert!(moved_endpoints(&[a.clone()], &[renamed]).is_empty());
-        // One removed from the list is gone, not moved: its threads go with it.
+        // One removed from the list is gone, not moved.
         assert!(moved_endpoints(&[a.clone()], &[]).is_empty());
     }
 

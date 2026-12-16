@@ -33,8 +33,10 @@ struct FakeHost {
     setup_limit: Mutex<Option<Duration>>,
     /// The Claude account a chat is on (missing: the default login).
     accounts: Mutex<HashMap<String, PathBuf>>,
-    /// The endpoint id each chat runs on (missing: it runs on Claude), as the app's config has it.
+    /// The endpoint id each chat runs on (missing: it isn't on an endpoint), the one it was started with.
     on_endpoints: Mutex<HashMap<String, String>>,
+    /// The chats that are not at rest: a turn going, a question to the user or background tasks.
+    not_at_rest: Mutex<std::collections::HashSet<String>>,
     /// The threads asked to follow their main agent's account, and what came of it (None: it was moved).
     followed: Mutex<Vec<String>>,
     follow_says: Mutex<Option<Result<Followed, String>>>,
@@ -130,6 +132,9 @@ impl Host for FakeHost {
     }
     fn endpoint_of(&self, slot: &str) -> Option<String> {
         self.on_endpoints.lock().unwrap().get(slot).cloned()
+    }
+    fn at_rest(&self, slot: &str) -> bool {
+        !self.not_at_rest.lock().unwrap().contains(slot)
     }
     fn follow_account<'a>(&'a self, slot: &'a str) -> Fut<'a, Result<Followed, String>> {
         Box::pin(async move {
@@ -1155,6 +1160,26 @@ async fn an_idle_thread_on_another_endpoint_is_left_alone() {
     o.sleep_idle_on("ep1").await;
     assert!(host.stopped.lock().unwrap().is_empty());
     assert!(matches!(o.inner.lock().unwrap().workers.get("w1").unwrap().status, Status::Idle));
+}
+
+#[tokio::test]
+async fn an_idle_thread_not_at_rest_keeps_running_while_another_on_the_same_endpoint_sleeps() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    spawn(&o, "b").await;
+    o.observe("w1", &done("first pass"));
+    o.observe("w2", &done("first pass"));
+    *host.on_endpoints.lock().unwrap() = HashMap::from([
+        ("w1".to_string(), "ep1".to_string()),
+        ("w2".to_string(), "ep1".to_string()),
+    ]);
+    // w1 has background tasks: stopping its claude would cut them off, so it is left running.
+    *host.not_at_rest.lock().unwrap() = std::collections::HashSet::from(["w1".to_string()]);
+    o.sleep_idle_on("ep1").await;
+    assert!(matches!(o.inner.lock().unwrap().workers.get("w1").unwrap().status, Status::Idle));
+    // w2 is at rest: it sleeps, and its next message wakes it.
+    assert!(matches!(o.inner.lock().unwrap().workers.get("w2").unwrap().status, Status::Asleep));
+    assert_eq!(host.stopped.lock().unwrap().clone(), vec!["w2".to_string()]);
 }
 
 #[tokio::test]

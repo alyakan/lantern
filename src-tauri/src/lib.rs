@@ -1802,6 +1802,12 @@ impl orchestra::Host for AppHost {
         cfg.as_ref().and_then(|c| c.endpoint.as_ref().map(|e| e.id.clone()))
     }
 
+    fn at_rest(&self, slot: &str) -> bool {
+        let state = self.app.state::<AppState>();
+        let Ok(s) = state.slots.get(slot) else { return true };
+        resting(&state.remote.hub, slot, &s)
+    }
+
     fn control<'a>(&'a self, slot: &'a str) -> orchestra::Fut<'a, Option<tokio::sync::OwnedMutexGuard<()>>> {
         Box::pin(async move {
             let control = self.app.state::<AppState>().slots.get(slot).ok()?.control.clone();
