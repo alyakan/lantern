@@ -48,6 +48,36 @@ pub struct Endpoint {
     /// Its chats start with far less loaded, for a model with a small window (see `args::lean_launch`).
     #[serde(default)]
     pub lean: bool,
+    /// Chats that run elsewhere may start threads here, which sends this server the project's code and the task. Off unless the
+    /// user turns it on (so for every endpoint saved before there was a switch): an endpoint that is only set up is never one a
+    /// chat may hand work to by itself. The endpoint's own chats don't need it (see `EndpointStore::thread_target`).
+    #[serde(default)]
+    pub threads: bool,
+}
+
+/// An endpoint a chat may start threads on, as the chat is told of it: never its address or its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadEndpoint {
+    pub id: String,
+    pub name: String,
+    pub models: Vec<String>,
+    pub auto_mode: bool,
+    /// Its server is on this Mac or its network, where it may take one request at a time.
+    pub local: bool,
+    /// It is the one the chat itself runs on.
+    pub own: bool,
+}
+
+impl ThreadEndpoint {
+    /// What start_thread's `provider` calls it, as the window does: a name can be another provider's ("claude"), an id here can't.
+    pub fn choice(&self) -> String {
+        format!("gateway:{}", self.id)
+    }
+
+    /// Whether `asked` names it: by its choice, or by the name the user gave it.
+    pub fn is_called(&self, asked: &str) -> bool {
+        self.choice().eq_ignore_ascii_case(asked) || self.name.eq_ignore_ascii_case(asked)
+    }
 }
 
 /// The context sizes an endpoint can have. Below the least, Claude Code has no room left: it compacts 13,000 tokens and the
@@ -86,6 +116,29 @@ pub struct GatewayLaunch {
     pub context_tokens: Option<u32>,
     /// It starts on lean (see `Endpoint::lean`).
     pub lean: bool,
+}
+
+impl GatewayLaunch {
+    /// What of it another chat must never read (its address and its key), each with what to say instead. `name`: the endpoint's.
+    pub fn private_words(&self, name: &str) -> Vec<(String, String)> {
+        let key = self.key.as_ref().map(|k| k.expose().to_string()).filter(|k| !k.is_empty());
+        let mut words = address_words(&self.url, name);
+        words.extend(key.map(|k| (k, "[its key]".to_string())));
+        words
+    }
+}
+
+/// An endpoint's address in each way it can be written, each with its `name` to say instead.
+pub fn address_words(url: &str, name: &str) -> Vec<(String, String)> {
+    let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)).filter(|h| h != "localhost" && h != "127.0.0.1");
+    [Some(url.to_string()), Some(host_of(url)), host].into_iter().flatten().map(|w| (w, name.to_string())).collect()
+}
+
+/// `text` without any of `words` (see `GatewayLaunch::private_words`), the longest first so an address goes before its host.
+pub fn hide(text: String, words: &[(String, String)]) -> String {
+    let mut words: Vec<&(String, String)> = words.iter().filter(|(word, _)| !word.is_empty()).collect();
+    words.sort_by_key(|(word, _)| std::cmp::Reverse(word.len()));
+    words.into_iter().fold(text, |text, (word, instead)| if text.contains(word.as_str()) { text.replace(word.as_str(), instead) } else { text })
 }
 
 /// A model id as an endpoint names it ("qwen3-coder:30b", "openai/gpt-5", "claude-sonnet-4-5"): wider than Claude's aliases,
@@ -179,7 +232,7 @@ pub fn clean(e: Endpoint) -> Result<Endpoint, String> {
     if let Some(n) = e.context_tokens.filter(|n| !CONTEXT_TOKENS.contains(n)) {
         return Err(format!("A context size of {n} tokens won't work: Claude Code needs at least {} (and Lantern takes up to {}).", CONTEXT_TOKENS.start(), CONTEXT_TOKENS.end()));
     }
-    Ok(Endpoint { id: e.id, name, url: parsed.as_str().trim_end_matches('/').to_string(), key_env, models, auto_mode: e.auto_mode, context_tokens: e.context_tokens, lean: e.lean })
+    Ok(Endpoint { id: e.id, name, url: parsed.as_str().trim_end_matches('/').to_string(), key_env, models, auto_mode: e.auto_mode, context_tokens: e.context_tokens, lean: e.lean, threads: e.threads })
 }
 
 /// An id from a name: lower-case letters and digits with '-', and made unique among `taken` by a number.
@@ -230,6 +283,30 @@ impl EndpointStore {
 
     pub fn get(&self, id: &str) -> Option<Endpoint> {
         self.items.lock().unwrap().iter().find(|e| e.id == id).cloned()
+    }
+
+    /// The endpoints a chat may start threads on: its own (`own`, when it runs on one) first, then those the user switched on for
+    /// other chats that have a model to run.
+    pub fn thread_endpoints(&self, own: Option<&str>) -> Vec<ThreadEndpoint> {
+        let host_is_local = |url: &str| reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(loopback_or_local)).unwrap_or(false);
+        let mut all: Vec<ThreadEndpoint> = self
+            .list()
+            .into_iter()
+            .filter(|e| own == Some(e.id.as_str()) || (e.threads && !e.models.is_empty()))
+            .map(|e| ThreadEndpoint { own: own == Some(e.id.as_str()), local: host_is_local(&e.url), id: e.id, name: e.name, models: e.models, auto_mode: e.auto_mode })
+            .collect();
+        all.sort_by_key(|e| !e.own);
+        all
+    }
+
+    /// Whether a chat that runs elsewhere may start a thread on endpoint `id` now, or why not: asked when the thread starts, which
+    /// can be minutes after it was asked for. An error is never a reason to start it anywhere else.
+    pub fn thread_target(&self, id: &str) -> Result<(), String> {
+        match self.get(id) {
+            None => Err("That endpoint isn't set up any more, so the thread wasn't started, there or anywhere else. The user can add it back in Settings > Endpoints.".into()),
+            Some(e) if !e.threads => Err(format!("The user hasn't let other chats start threads on {}, so the thread wasn't started, there or anywhere else. They can turn on \"Other chats can start threads here\" for it in Settings > Endpoints.", e.name)),
+            Some(_) => Ok(()),
+        }
     }
 
     /// Replaces them all with `wanted`: one that names an id we have keeps it, any other is new and gets one.
@@ -495,7 +572,7 @@ mod tests {
     use super::*;
 
     fn ep(name: &str, url: &str) -> Endpoint {
-        Endpoint { id: String::new(), name: name.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false, context_tokens: None, lean: false }
+        Endpoint { id: String::new(), name: name.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false, context_tokens: None, lean: false, threads: false }
     }
 
     #[test]
@@ -549,10 +626,49 @@ mod tests {
         }
     }
 
+    /// Handing an endpoint to other chats sends it the project's code, so it is the user's to switch on, one by one.
+    #[test]
+    fn other_chats_can_use_an_endpoint_only_once_the_user_switched_it_on() {
+        let dir = tempfile::tempdir().unwrap();
+        // As a Lantern before the switch saved them.
+        let path = dir.path().join("endpoints.json");
+        std::fs::write(&path, r#"[{"id":"llama-cpp","name":"llama.cpp","url":"http://192.168.1.20:8080","models":["qwen4"]},{"id":"deepseek","name":"DeepSeek","url":"https://api.deepseek.test/anthropic","models":["deepseek-chat"]}]"#).unwrap();
+        let store = EndpointStore::load(Some(path.clone()));
+        assert!(store.list().len() == 2 && store.list().iter().all(|e| !e.threads));
+        assert_eq!(store.thread_endpoints(None), []);
+        let off = store.thread_target("llama-cpp").unwrap_err();
+        assert!(off.contains("llama.cpp") && off.contains("Other chats can start threads here") && !off.contains("192.168"), "{off}");
+        // A chat on one of them has its own, as before, and no other.
+        let own = store.thread_endpoints(Some("deepseek"));
+        assert_eq!(own.iter().map(|e| (e.id.as_str(), e.own)).collect::<Vec<_>>(), [("deepseek", true)]);
+
+        let mut on = store.list();
+        on[0].threads = true;
+        store.replace(on).unwrap();
+        // It is kept with the endpoint.
+        let store = EndpointStore::load(Some(path.clone()));
+        assert!(store.thread_target("llama-cpp").is_ok() && store.thread_target("deepseek").is_err());
+        let all = store.thread_endpoints(Some("deepseek"));
+        assert_eq!(all.iter().map(|e| (e.choice(), e.own, e.local)).collect::<Vec<_>>(), [("gateway:deepseek".to_string(), true, false), ("gateway:llama-cpp".to_string(), false, true)]);
+        assert!(!format!("{all:?}").contains("192.168") && !format!("{all:?}").contains("https://"), "{all:?}");
+
+        store.replace(vec![]).unwrap();
+        assert!(store.thread_target("llama-cpp").unwrap_err().contains("isn't set up any more"));
+    }
+
+    #[test]
+    fn an_endpoints_address_and_key_are_hidden_from_what_a_coordinator_reads() {
+        let on = |url: &str| GatewayLaunch { id: "pc".into(), url: url.into(), key: Some(Secret::new("sk-secret".into())), auto_mode: false, context_tokens: None, lean: false };
+        let said = "No answer from 192.168.1.20:8080 (http://192.168.1.20:8080/v1, 192.168.1.20) with sk-secret";
+        assert_eq!(hide(said.into(), &on("http://192.168.1.20:8080").private_words("My PC")), "No answer from My PC (My PC/v1, My PC) with [its key]");
+        // "localhost" is every project's own word, not this endpoint's address.
+        assert_eq!(hide("localhost:3000 and localhost:8080".into(), &on("http://localhost:8080").private_words("My PC")), "localhost:3000 and My PC");
+    }
+
     /// A key is never sent in the clear across the internet, but a local server (or one on the network) is fine without https.
     #[test]
     fn a_key_is_dropped_when_its_endpoint_moves_to_another_address_and_only_then() {
-        let ep = |id: &str, url: &str| Endpoint { id: id.into(), name: id.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false, context_tokens: None, lean: false };
+        let ep = |id: &str, url: &str| Endpoint { id: id.into(), name: id.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false, context_tokens: None, lean: false, threads: false };
         let (old, new) = (vec![ep("a", "https://one.test"), ep("b", "https://two.test"), ep("c", "https://three.test")], vec![ep("a", "https://elsewhere.test"), ep("b", "https://two.test")]);
         let keyed = vec!["a".to_string(), "b".to_string(), "c".to_string()];
         // a moved; b stayed; c is gone altogether (its key is forgotten with it, elsewhere).

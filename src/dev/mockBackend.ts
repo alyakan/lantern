@@ -29,7 +29,7 @@ const providerInfo = (id: unknown) => (id === "codex" ? CODEX_INFO : id === "gat
 /** Which provider each chat runs on (absent: Claude). */
 const slotProvider: Record<string, string> = {};
 /** The endpoints saved (with `endpoints`: one to begin with, as Settings → Endpoints lists them). */
-type MockEndpoint = { id: string; name: string; url: string; key_env: string | null; models: string[]; context_tokens?: number | null; lean?: boolean };
+type MockEndpoint = { id: string; name: string; url: string; key_env: string | null; models: string[]; context_tokens?: number | null; lean?: boolean; threads?: boolean };
 const mockAccounts: { id: string; name: string }[] = typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "1" ? [{ id: "work", name: "Work" }] : [];
 let mockEndpoints: MockEndpoint[] = [];
 const MOCK_DEEPSEEK = { url: "https://api.deepseek.com/anthropic", models: ["deepseek-v4-pro", "deepseek-flash"] };

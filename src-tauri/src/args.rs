@@ -1,3 +1,4 @@
+use crate::endpoints::ThreadEndpoint;
 use crate::provider::{Capabilities, ProviderId};
 use serde::{Deserialize, Serialize};
 
@@ -231,6 +232,9 @@ pub fn thread_prompts(helper: &HelperConfig, claude_code: bool) -> String {
     if !helper.providers.is_empty() {
         parts.push(providers_note(&helper.providers));
     }
+    if let Some(note) = endpoints_note(&helper.endpoints) {
+        parts.push(note);
+    }
     let text = parts.join("\n\n");
     if claude_code {
         text
@@ -262,6 +266,31 @@ pub fn providers_note(providers: &[ProviderId]) -> String {
         note.push_str(" A thread runs on yours unless start_thread's `provider` names another; its `model` is then one of that provider's. Choose by what the task needs.");
     }
     note
+}
+
+/// The most models of one endpoint a chat is told of; start_thread's refusal of another names them all.
+const ENDPOINT_MODELS_TOLD: usize = 5;
+
+/// What a chat is told of the user's endpoints it can start threads on besides its own, after providers_note: None when the user
+/// switched none on, and no chat pays for a word of it. Their names and models only. It is the one exception to "a review is
+/// never a thread": what a chat runs inside itself is on its own provider, so it can't do a job the user wants done by one of these.
+pub fn endpoints_note(endpoints: &[ThreadEndpoint]) -> Option<String> {
+    let listed: Vec<String> = endpoints
+        .iter()
+        .filter(|e| !e.own)
+        .map(|e| {
+            let more = e.models.len().saturating_sub(ENDPOINT_MODELS_TOLD);
+            let models = e.models.iter().take(ENDPOINT_MODELS_TOLD).cloned().collect::<Vec<_>>().join(", ");
+            format!("{} (\"{}\"; models: {models}{}{})", e.choice(), e.name, if more > 0 { format!(" and {more} more") } else { String::new() }, if e.local { "; a home server: one thread at a time" } else { "" })
+        })
+        .collect();
+    if listed.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "The user's own endpoints, for a thread when they ask for one of these or its model by name: {}. Give that id as start_thread's `provider`; without `model` it runs on the first listed. A review, or any other job, that they want done by one of these is a thread there, whatever is said above: nothing else can run on it. Give a review isolation \"shared\", which only reads. If it can't start or fails, tell the user; never have another provider do it instead unless they say so.",
+        listed.join(", ")
+    ))
 }
 
 /// The mode a worker starts in: Auto when the Lead's Permissions are Auto (in any workflow), otherwise Ask. A worker never
@@ -313,6 +342,8 @@ pub struct HelperConfig {
     pub role: Role,
     /// On the main agent: the providers it may start workers on, its own first (see providers_note). Empty tells it nothing.
     pub providers: Vec<ProviderId>,
+    /// On the main agent: the user's endpoints it may start workers on besides its own (see endpoints_note). Filled in as it starts.
+    pub endpoints: Vec<ThreadEndpoint>,
     /// The user's notes for the project, as the chat started with them (see `project_notes_block`). A restart keeps them: the
     /// conversation it resumes was started with these, whatever the notes say by then.
     pub project_notes: Option<String>,
@@ -760,7 +791,7 @@ mod tests {
     }
 
     fn helper() -> HelperConfig {
-        HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false }
+        HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Normal, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false }
     }
 
     /// A lean chat's command line keeps what guards it (Lantern's permission prompt, the user's settings files with their rules
@@ -960,6 +991,41 @@ mod tests {
         for kept in ["Keep one thread per area", "Coordinator:", "Review before merging", "git diff <base>...<branch>", "Reviews and tests are never threads", "Providers you can start threads on", "Trust:"] {
             assert!(other.contains(kept), "{kept}");
         }
+    }
+
+    fn thread_endpoint(id: &str, name: &str, models: &[&str], local: bool, own: bool) -> ThreadEndpoint {
+        ThreadEndpoint { id: id.into(), name: name.into(), models: models.iter().map(|m| m.to_string()).collect(), auto_mode: false, local, own }
+    }
+
+    /// Whatever the chat runs on, it is told which of the user's endpoints it can start a thread on, and that a job the user wants
+    /// done by one of them is a thread there (a review too). With none, not a word of it.
+    #[test]
+    fn every_kind_of_coordinator_is_told_the_users_endpoints_and_nothing_when_there_are_none() {
+        let llama = thread_endpoint("llama-cpp", "llama.cpp", &["qwen4"], true, false);
+        for provider in [ProviderId::Claude, ProviderId::Codex, ProviderId::Gemini, ProviderId::Antigravity, ProviderId::Gateway] {
+            assert!(provider.provider().capabilities().can_lead_team, "{provider:?}");
+            let on = |endpoints| HelperConfig { role: Role::Main, providers: vec![provider], endpoints, ..helper() };
+            let claude_code = matches!(provider, ProviderId::Claude | ProviderId::Gateway);
+            let told = thread_prompts(&on(vec![llama.clone()]), claude_code);
+            assert!(told.contains("gateway:llama-cpp (\"llama.cpp\"; models: qwen4; a home server: one thread at a time)"), "{told}");
+            assert!(told.contains("is a thread there") && told.contains("never have another provider do it instead"), "{told}");
+            assert!(claude_code || !told.contains("subagent"), "{told}");
+            // None switched on; and its own, which it is told of as its provider already.
+            let quiet = thread_prompts(&on(vec![]), claude_code);
+            assert!(!quiet.contains("The user's own endpoints") && !quiet.contains("gateway:"), "{quiet}");
+            assert_eq!(thread_prompts(&on(vec![thread_endpoint("deepseek", "DeepSeek", &["deepseek-chat"], false, true)]), claude_code), quiet);
+        }
+        // Both Claude Code's prompt and Codex's are made of it.
+        let main = HelperConfig { role: Role::Main, endpoints: vec![llama], ..helper() };
+        assert!(workflow_prompt(Mode::Ask, false, &main).contains("gateway:llama-cpp"));
+        assert!(!workflow_prompt(Mode::Ask, false, &HelperConfig { role: Role::Normal, ..main }).contains("gateway:llama-cpp"));
+    }
+
+    #[test]
+    fn a_chat_is_told_a_few_of_an_endpoints_many_models_and_one_at_a_time_only_of_a_home_server() {
+        let note = endpoints_note(&[thread_endpoint("router", "Router", &["a", "b", "c", "d", "e", "f", "g"], false, false)]).unwrap();
+        assert!(note.contains("(\"Router\"; models: a, b, c, d, e and 2 more)"), "{note}");
+        assert!(!note.contains("one thread at a time"), "{note}");
     }
 
     /// A project's coordinator hands the work to threads after the usual thread rules; no other chat is told to.

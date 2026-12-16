@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { EndpointsSettings } from "./EndpointsSettings";
 
-type Saved = { id: string; name: string; url: string; key_env: string | null; models: string[]; auto_mode?: boolean; context_tokens?: number | null; lean?: boolean };
+type Saved = { id: string; name: string; url: string; key_env: string | null; models: string[]; auto_mode?: boolean; context_tokens?: number | null; lean?: boolean; threads?: boolean };
 let calls: [string, Record<string, unknown>][] = [];
 let listed: (Saved & { key_set: boolean | null; saved_key?: boolean })[] = [];
 let answers: Record<string, unknown> = {};
@@ -136,7 +136,7 @@ describe("Settings → Endpoints", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     // The id is the backend's to make; the key is a variable's NAME, and nothing else about a key goes.
-    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "OpenRouter", url: "https://openrouter.ai/api", key_env: "OPENROUTER_API_KEY", models: ["openai/gpt-5", "anthropic/claude-sonnet-4-5"], auto_mode: false, context_tokens: null, lean: false }] }]);
+    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "OpenRouter", url: "https://openrouter.ai/api", key_env: "OPENROUTER_API_KEY", models: ["openai/gpt-5", "anthropic/claude-sonnet-4-5"], auto_mode: false, context_tokens: null, lean: false, threads: false }] }]);
   });
 
   it("has Auto off for an endpoint until it is allowed, says its model approves its own actions, and saves the choice", async () => {
@@ -150,7 +150,7 @@ describe("Settings → Endpoints", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "ollama", name: "Ollama", url: "http://localhost:11434", key_env: "OLLAMA_API_KEY", models: ["qwen3:8b"], auto_mode: true, context_tokens: null, lean: false }] }]);
+    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "ollama", name: "Ollama", url: "http://localhost:11434", key_env: "OLLAMA_API_KEY", models: ["qwen3:8b"], auto_mode: true, context_tokens: null, lean: false, threads: false }] }]);
   });
 
   it("shows why saving was refused, in the backend's words, and doesn't tell the window", async () => {
@@ -204,7 +204,18 @@ describe("Settings → Endpoints", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fetch models" }));
     expect(await screen.findByDisplayValue("98304")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "llama.cpp", url: "http://192.168.1.20:8080", key_env: null, models: ["qwen4"], auto_mode: false, context_tokens: 98304, lean: true }] }]));
+    await waitFor(() => expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "llama.cpp", url: "http://192.168.1.20:8080", key_env: null, models: ["qwen4"], auto_mode: false, context_tokens: 98304, lean: true, threads: false }] }]));
+  });
+
+  it("lets other chats start threads on an endpoint only once it is switched on, and says what that sends where", async () => {
+    backend();
+    render(<EndpointsSettings onSaved={() => {}} />);
+    const box = await screen.findByRole("checkbox", { name: "Other chats can start threads here" });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText(/sends this server the task and the project's code/)).toBeInTheDocument();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect((sent("save_endpoints")[0].endpoints as Saved[])[0]).toMatchObject({ id: "ollama", threads: true, auto_mode: false }));
   });
 
   it("keeps a typed context size when the server reports none, takes 96k for 98304, and says when a size is too small or no number", async () => {

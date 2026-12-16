@@ -50,7 +50,7 @@ const LEAST_CONTEXT = 32_768;
 let nextKey = 0;
 
 const rowOf = (e: Endpoint, keySet: boolean | null, savedKey = false): Row => ({ ...e, key: `row-${nextKey++}`, modelsText: e.models.join("\n"), contextText: e.context_tokens ? String(e.context_tokens) : "", keySet, savedKey, savedUrl: e.url, keyDraft: "", keyError: null, fetchError: null, fetching: false });
-const endpointOf = (r: Row): Endpoint => ({ id: r.id, name: r.name, url: r.url, key_env: r.key_env?.trim() ? r.key_env.trim() : null, models: parseModels(r.modelsText), auto_mode: r.auto_mode ?? false, context_tokens: parseContext(r.contextText), lean: r.lean ?? false });
+const endpointOf = (r: Row): Endpoint => ({ id: r.id, name: r.name, url: r.url, key_env: r.key_env?.trim() ? r.key_env.trim() : null, models: parseModels(r.modelsText), auto_mode: r.auto_mode ?? false, context_tokens: parseContext(r.contextText), lean: r.lean ?? false, threads: r.threads ?? false });
 
 /**
  * Settings → Endpoints: where a chat can run besides Anthropic's. Claude Code is sent to the endpoint (a LiteLLM or OpenRouter
@@ -210,6 +210,11 @@ export function EndpointsSettings({ onSaved }: EndpointsSettingsProps) {
                   <span>Allow Auto mode</span>
                 </label>
                 <span className="settings-row-sub wide">Auto's safety check runs on this endpoint's model, so that model approves its own actions: each request it isn't sure of still comes to you as a card, and the chat shows what it allowed or denied and why. A chat that is already open picks up a change when you reopen it.</span>
+                <label className="general-option wide">
+                  <input type="checkbox" checked={r.threads ?? false} onChange={(e) => change(r.key, { threads: e.target.checked })} />
+                  <span>Other chats can start threads here</span>
+                </label>
+                <span className="settings-row-sub wide">Chats on Claude, Codex or anything else can then run a thread on this endpoint when you ask for it by name. That sends this server the task and the project's code the thread reads. They see the endpoint's name and models, never its address or key. A chat that is already open is told when you reopen it.</span>
                 <div className="endpoint-actions">
                   <button type="button" disabled={!r.url.trim() || r.fetching} onClick={() => fetchModels(r)} title="Ask the endpoint which models it serves">
                     {r.fetching ? "Fetching…" : "Fetch models"}

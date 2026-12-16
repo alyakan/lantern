@@ -95,6 +95,8 @@ export interface Endpoint {
   context_tokens?: number | null;
   /** Its chats start with only what they need loaded, for a model with a small window. */
   lean?: boolean;
+  /** Chats that run elsewhere may start threads on it, which sends it the project's code. Missing (an older backend) is off. */
+  threads?: boolean;
 }
 
 /** What an endpoint's model list says of it. */
@@ -193,7 +195,7 @@ export type UiEvent =
   | { kind: "shell_done"; id: string; code: number | null; stopped: boolean }
   | { kind: "shell_secret"; id: string; secret: boolean }
   /** On the main agent's chat: it started a worker, whose chat is the slot `worker` (open before its first event). */
-  | { kind: "agent_spawned"; worker: string; name: string; brief: string; folder: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; mode: Mode; provider?: ProviderInfo; model?: string }
+  | { kind: "agent_spawned"; worker: string; name: string; brief: string; folder: string; branch: string | null; base: string | null; isolation: "worktree" | "shared"; mode: Mode; provider?: ProviderInfo; /** On an endpoint: its id (`provider` is then the one "gateway" all of them share). */ endpoint?: string; model?: string }
   /** On the main agent's chat: a note from Lantern for it (a worker finished, crashed or waits on the user). */
   | { kind: "agent_wake"; text: string }
   // The chat has had its cap of automatic turns in a row (its notes wait), or counts again (see lib/autoTurns.ts).

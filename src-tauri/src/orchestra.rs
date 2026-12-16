@@ -9,6 +9,7 @@ use crate::git;
 use crate::merge_tests::{self, Capped, Detected, Report};
 use crate::permission::bridge::OrchestraHandler;
 use crate::permission::protocol::BridgeResponse;
+use crate::endpoints::{hide, ThreadEndpoint};
 use crate::provider::ProviderId;
 use crate::setup;
 use crate::ui_event::UiEvent;
@@ -89,6 +90,9 @@ pub struct SpawnRequest {
     pub folder: PathBuf,
     /// The provider it runs on: its main agent's unless start_thread named another. `model` is that provider's.
     pub provider: ProviderId,
+    /// On `ProviderId::Gateway`: the id of the endpoint it runs on, its main agent's own or another the user switched on for
+    /// threads. The host checks the switch again as it starts (see `EndpointStore::thread_target`).
+    pub endpoint: Option<String>,
     pub model: Option<String>,
     /// The mode it starts in (see args::worker_mode): never more autonomous than the main agent.
     pub mode: crate::args::Mode,
@@ -159,8 +163,18 @@ pub trait Host: Send + Sync + 'static {
     }
     /// The providers a worker of this main agent may run on: the main agent's own, and every other whose CLI is installed.
     fn available_providers(&self, main: &str) -> Fut<'_, Vec<ProviderId>>;
-    /// The mode workers of this main agent start in when they run on `provider`.
-    fn worker_mode(&self, main: &str, provider: ProviderId) -> crate::args::Mode;
+    /// The endpoints this main agent may start workers on, its own first when it runs on one: names and models, never an
+    /// address or a key.
+    fn thread_endpoints(&self, _main: &str) -> Vec<ThreadEndpoint> {
+        vec![]
+    }
+    /// What this main agent must not read of the endpoints its workers run on (their addresses and keys), each with what to say
+    /// instead (see `endpoints::hide`). Called with none of the orchestra's locks held.
+    fn private_words(&self, _main: &str) -> Vec<(String, String)> {
+        vec![]
+    }
+    /// The mode workers of this main agent start in when they run on `provider` (on `endpoint`, when that is one's).
+    fn worker_mode(&self, main: &str, provider: ProviderId, endpoint: Option<&ThreadEndpoint>) -> crate::args::Mode;
     /// Where workers' worktrees go (outside the project, so they don't show up in it).
     fn worktree_root(&self) -> PathBuf;
     /// How many workers may run at once across all of Lantern, every team and project (the user's setting).
@@ -731,6 +745,20 @@ impl Orchestra {
         if !self.is_main(main) {
             return Err("This chat is not a Team's lead.".into());
         }
+        let done = self.call_tool(main, tool, args).await;
+        // What a thread said, and why one failed, can name its endpoint's address: the coordinator knows it by name only.
+        match done {
+            Ok(text) => Ok(self.hidden(main, text)),
+            Err(text) => Err(self.hidden(main, text)),
+        }
+    }
+
+    /// `text` as main agent `main` may read it (see `Host::private_words`).
+    fn hidden(&self, main: &str, text: String) -> String {
+        hide(text, &self.host.private_words(main))
+    }
+
+    async fn call_tool(self: &Arc<Self>, main: &str, tool: &str, args: &Value) -> Result<String, String> {
         match tool {
             "start_thread" => self.start_thread(main, args).await,
             "list_threads" => {
@@ -760,10 +788,13 @@ impl Orchestra {
         }
     }
 
-    /// The provider a worker runs on: the one `asked` names, else the main agent's own (which is always available, so it is
-    /// never looked for). One that is unknown, or whose CLI isn't installed, is an error that says which there are.
-    async fn worker_provider(&self, main: &str, asked: &Value) -> Result<ProviderId, String> {
+    /// The provider a worker runs on, and which endpoint when that is one of the user's: the one `asked` names, else the main
+    /// agent's own (which is always available, so it is never looked for). One that is unknown, whose CLI isn't installed, or that
+    /// the user hasn't switched on for threads, is an error that says which there are: never another one in its place.
+    async fn worker_provider(&self, main: &str, asked: &Value) -> Result<(ProviderId, Option<ThreadEndpoint>), String> {
+        let endpoints = self.host.thread_endpoints(main);
         let own = self.host.main_provider(main);
+        let own = (own, endpoints.iter().find(|e| e.own && own == ProviderId::Gateway).cloned());
         let name = match asked {
             Value::Null => return Ok(own),
             Value::String(s) if s.trim().is_empty() => return Ok(own),
@@ -772,8 +803,18 @@ impl Orchestra {
         };
         let available = self.host.available_providers(main).await;
         match available.iter().find(|p| p.name().eq_ignore_ascii_case(name)) {
-            Some(p) => Ok(*p),
-            None => Err(format!("{name:?} is not an available provider. Available: {}.", available.iter().map(|p| p.name()).collect::<Vec<_>>().join(", "))),
+            Some(p) if *p == own.0 => return Ok(own),
+            Some(p) => return Ok((*p, None)),
+            None => {}
+        }
+        // By its choice before by its name: one endpoint's name can be spelled as another's choice.
+        match endpoints.iter().find(|e| e.choice().eq_ignore_ascii_case(name)).or_else(|| endpoints.iter().find(|e| e.is_called(name))) {
+            Some(e) => Ok((ProviderId::Gateway, Some(e.clone()))),
+            None => {
+                let others = endpoints.iter().filter(|e| !e.own).map(|e| format!("{} (\"{}\")", e.choice(), e.name));
+                let listed = available.iter().map(|p| p.name().to_string()).chain(others).collect::<Vec<_>>().join(", ");
+                Err(format!("{name:?} is not an available provider. Available: {listed}. If it is an endpoint of the user's, they first have to turn on \"Other chats can start threads here\" for it in Settings > Endpoints. Nothing was started: don't do the work on another provider unless the user says so."))
+            }
         }
     }
 
@@ -835,12 +876,19 @@ impl Orchestra {
         if !["worktree", "shared"].contains(&isolation) {
             return Err("`isolation` is \"worktree\" or \"shared\".".into());
         }
-        let model = match args["model"].as_str().map(str::trim).filter(|m| !m.is_empty()) {
-            Some(m) if crate::args::valid_model(m) => Some(m.to_string()),
-            Some(m) => return Err(format!("{m:?} is not a model name.")),
-            None => None,
+        let (provider, endpoint) = self.worker_provider(main, &args["provider"]).await?;
+        let asked = args["model"].as_str().map(str::trim).filter(|m| !m.is_empty());
+        let model = match (asked, &endpoint) {
+            // Another endpoint's thread always says its model: its own, never one the main agent runs on.
+            (None, Some(e)) if !e.own => e.models.first().cloned(),
+            // Its own endpoint's list may be out of date: the main agent runs there on what the user gave it.
+            (Some(m), Some(e)) if e.own && crate::endpoints::valid_endpoint_model(m) => Some(m.to_string()),
+            (Some(m), Some(e)) if !e.models.iter().any(|x| x == m) => return Err(format!("{m:?} is not a model of \"{}\". It has: {}.", e.name, e.models.join(", "))),
+            (Some(m), Some(_)) => Some(m.to_string()),
+            (Some(m), None) if crate::args::valid_model(m) => Some(m.to_string()),
+            (Some(m), None) => return Err(format!("{m:?} is not a model name.")),
+            (None, _) => None,
         };
-        let provider = self.worker_provider(main, &args["provider"]).await?;
         // A thread in shared mode is read-only, which Antigravity can't promise (see GeminiSession::spawn): refused here, with what
         // the coordinator can do instead, before anything is made for it.
         if isolation == "shared" && provider == ProviderId::Antigravity {
@@ -925,7 +973,11 @@ impl Orchestra {
                 w.worktree = worktree.clone();
             }
         }
-        let mode = self.host.worker_mode(main, provider);
+        let mode = self.host.worker_mode(main, provider, endpoint.as_ref());
+        let mut info = provider.info();
+        if let Some(e) = &endpoint {
+            info.capabilities.supports_auto_mode = e.auto_mode;
+        }
         // Told to the UI first: the worker's own events carry its slot, and the UI drops events for a chat it doesn't know.
         self.host.emit(
             main,
@@ -938,12 +990,16 @@ impl Orchestra {
                 base: worktree.as_ref().and_then(|w| w.base.clone()),
                 isolation: isolation.to_string(),
                 mode: if mode == crate::args::Mode::Auto { "auto".into() } else { "ask".into() },
-                provider: Some(provider.info()),
+                provider: Some(info),
+                endpoint: endpoint.as_ref().map(|e| e.id.clone()),
                 model: model.clone(),
             },
         );
         let read_only = worktree.is_none();
-        let req = SpawnRequest { parent: main.to_string(), slot: id.clone(), name: name.clone(), brief, folder: run_folder.clone(), provider, model, mode, read_only };
+        if let Some(e) = endpoint.as_ref().filter(|e| !e.own) {
+            note.push_str(&format!(" It runs on the user's endpoint \"{}\", on {}.", e.name, model.as_deref().unwrap_or("its model")));
+        }
+        let req = SpawnRequest { parent: main.to_string(), slot: id.clone(), name: name.clone(), brief, folder: run_folder.clone(), provider, endpoint: endpoint.as_ref().map(|e| e.id.clone()), model, mode, read_only };
         // The user's setup for the project runs in a new worktree first (npm ci…), which can take minutes: it goes on by itself,
         // the agent starts when it is done, and the main agent is told if it fails.
         // One in a copy of a single commit that only reads (an older save's) has no use for installed dependencies.
@@ -957,7 +1013,7 @@ impl Orchestra {
             return Ok((id, reply));
         }
         self.start_worker(&id, req, worktree.clone(), folder, path_env).await?;
-        if provider != self.host.main_provider(main) {
+        if endpoint.is_none() && provider != self.host.main_provider(main) {
             note.push_str(&format!(" It runs on {}.", provider.name()));
         }
         let reply = match &worktree {
@@ -1933,12 +1989,14 @@ impl Orchestra {
 
     /// News for main agent `main` that needs nothing of it now: it rides along with its next wake-up.
     fn queue(&self, main: &str, text: String) {
+        let text = self.hidden(main, text);
         push_note(&mut self.inner.lock().unwrap(), main, text);
     }
 
     /// A note that wakes main agent `main`, as it has something to do. It waits `batch_delay` for others (threads finishing
     /// close together), and they go as one wake-up; the same note twice goes once.
     fn notify(self: &Arc<Self>, main: &str, text: String) {
+        let text = self.hidden(main, text);
         let runtime = tokio::runtime::Handle::try_current().ok().filter(|_| !self.batch_delay.is_zero());
         let Some(runtime) = runtime else { return self.wake(main, text) };
         let first = {
@@ -1967,7 +2025,7 @@ impl Orchestra {
         let notes = self.inner.lock().unwrap().mains.get_mut(main).map(std::mem::take).unwrap_or_default();
         let mut parts = notes;
         parts.push(text);
-        self.host.emit(main, UiEvent::AgentWake { text: parts.join("\n\n") });
+        self.host.emit(main, UiEvent::AgentWake { text: self.hidden(main, parts.join("\n\n")) });
     }
 
     /// Every event of every chat passes through here: the ones that tell a worker's story update it, and the ones the

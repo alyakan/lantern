@@ -227,6 +227,9 @@ pub enum UiEvent {
         mode: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         provider: Option<crate::provider::ProviderInfo>,
+        /// On an endpoint of the user's: its id, which says which one `provider` (a gateway) is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<String>,
         /// The model it was started on when one was asked for (start_thread's `model`, or the user's pick in New thread); None
         /// runs it on its project's preset, as any new chat there. Kept with it, so it comes back on the same model.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -282,7 +285,7 @@ mod tests {
 
     #[test]
     fn a_spawned_worker_carries_its_provider_when_it_is_known_and_the_field_is_absent_otherwise() {
-        let ev = |provider| UiEvent::AgentSpawned { worker: "w1".into(), name: "n".into(), brief: "b".into(), folder: "/f".into(), branch: None, base: None, isolation: "shared".into(), mode: "ask".into(), provider, model: None };
+        let ev = |provider| UiEvent::AgentSpawned { worker: "w1".into(), name: "n".into(), brief: "b".into(), folder: "/f".into(), branch: None, base: None, isolation: "shared".into(), mode: "ask".into(), provider, endpoint: None, model: None };
         let with = serde_json::to_value(ev(Some(crate::provider::ProviderId::Claude.info()))).unwrap();
         assert_eq!(with["provider"]["id"], "claude");
         assert_eq!(with["provider"]["capabilities"]["supports_auto_mode"], true);

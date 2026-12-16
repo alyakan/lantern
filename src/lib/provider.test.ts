@@ -122,6 +122,16 @@ describe("a chat's provider in its state", () => {
 });
 
 describe("an endpoint the user set up", () => {
+  it("is what a thread started on it runs on, by its own name, whatever its coordinator runs on", () => {
+    const spawned: UiEvent = { kind: "agent_spawned", worker: "w1", name: "Review", brief: "b", folder: "/p", branch: null, base: null, isolation: "shared", mode: "ask", provider: { ...PLAIN, id: "gateway" }, endpoint: "ollama", model: "qwen3:8b" };
+    const chats = chatsReducer(initialChats({ ...initialState, status: "idle", folder: "/p", provider: CLAUDE_INFO }), { type: "in", slot: "s1", action: { type: "ui_event", event: spawned } });
+    choicesOf([gateway]);
+    expect(chats.slots.w1.provider?.id).toBe("gateway:ollama");
+    expect(agentName(chats.slots.w1.provider)).toBe("Ollama");
+    expect(chats.agents.w1.model).toBe("qwen3:8b");
+    expect(chats.slots.s1.provider).toEqual(CLAUDE_INFO);
+  });
+
   const gateway = { ...PLAIN_LISTING, id: "gateway", models: ["qwen3:8b"], binary: null, endpoint: { id: "ollama", name: "Ollama" } };
 
   it("is a provider of its own, keyed by its endpoint and named as the user named it", () => {

@@ -1,3 +1,4 @@
+import { endpointChoice } from "./lib/provider";
 import { hasPendingPrompt, initialState, reducer, type Action, type State, type Status } from "./store";
 import type { UiEvent } from "./types";
 
@@ -77,7 +78,8 @@ function spawnWorker(chats: Chats, main: string, ev: Extract<UiEvent, { kind: "a
     ...initialState,
     claudePath: parent.claudePath,
     mode: ev.mode,
-    provider: ev.provider ?? null,
+    // An endpoint is a provider of its own here, as it is for a chat started on one: it names the thread, and it wakes there.
+    provider: ev.provider ? (ev.endpoint ? { ...ev.provider, id: endpointChoice(ev.endpoint) } : ev.provider) : null,
     folder: ev.folder,
     status: "running",
     thinking: true,

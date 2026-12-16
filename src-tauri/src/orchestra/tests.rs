@@ -21,6 +21,9 @@ struct FakeHost {
     /// The provider the main agent runs on (Claude by default) and the others whose CLI is installed.
     main_provider: Mutex<ProviderId>,
     installed: Mutex<Vec<ProviderId>>,
+    /// The user's endpoints it may start threads on, and what of them it must not read.
+    endpoints: Mutex<Vec<ThreadEndpoint>>,
+    private: Mutex<Vec<(String, String)>>,
     /// The user's limit on agents running at once across Lantern (None: as many as a team may have).
     limit: Mutex<Option<usize>>,
     /// The project's setup lines, and how long one may run.
@@ -61,10 +64,17 @@ impl Host for FakeHost {
         all.extend(self.installed.lock().unwrap().iter().filter(|p| **p != own));
         Box::pin(async move { all })
     }
-    fn worker_mode(&self, _: &str, provider: ProviderId) -> crate::args::Mode {
+    fn thread_endpoints(&self, _: &str) -> Vec<ThreadEndpoint> {
+        self.endpoints.lock().unwrap().clone()
+    }
+    fn private_words(&self, _: &str) -> Vec<(String, String)> {
+        self.private.lock().unwrap().clone()
+    }
+    fn worker_mode(&self, _: &str, provider: ProviderId, endpoint: Option<&ThreadEndpoint>) -> crate::args::Mode {
         // As the app does it: what the main agent allows, then what the worker's provider can run.
         let ceiling = crate::args::worker_mode(self.main_mode.lock().unwrap().unwrap_or(crate::args::Mode::Auto), false, &self.main_provider.lock().unwrap().provider().capabilities());
-        crate::args::capped_mode(ceiling, false, ceiling, &provider.provider().capabilities()).0
+        let caps = endpoint.map_or_else(|| provider.provider().capabilities(), |e| crate::endpoint_capabilities(e.auto_mode));
+        crate::args::capped_mode(ceiling, false, ceiling, &caps).0
     }
     fn worktree_root(&self) -> PathBuf {
         self.worktrees.lock().unwrap().clone()
@@ -278,7 +288,7 @@ async fn a_provider_that_is_unknown_or_not_installed_is_refused_with_the_ones_th
     let (host, o, _repo, _wt) = setup();
     for asked in ["codex", "fake"] {
         let err = call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": asked})).await.unwrap_err();
-        assert_eq!(err, format!("{asked:?} is not an available provider. Available: claude."));
+        assert!(err.starts_with(&format!("{asked:?} is not an available provider. Available: claude. ")), "{err}");
     }
     assert!(call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": 7})).await.unwrap_err().contains("`provider`"));
     // Nothing was started, nor left behind: no worker, no worktree.
@@ -287,7 +297,7 @@ async fn a_provider_that_is_unknown_or_not_installed_is_refused_with_the_ones_th
     // Once its CLI is installed it is there, and listed after the main agent's own.
     *host.installed.lock().unwrap() = vec![ProviderId::Fake];
     let err = call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "codex"})).await.unwrap_err();
-    assert_eq!(err, "\"codex\" is not an available provider. Available: claude, fake.");
+    assert!(err.starts_with("\"codex\" is not an available provider. Available: claude, fake. "), "{err}");
     assert!(call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "fake"})).await.is_ok());
 }
 
@@ -301,6 +311,117 @@ async fn the_main_agents_own_provider_is_always_available_without_looking_for_it
     // And Claude is then another provider: not there until it is installed.
     let err = call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "claude"})).await.unwrap_err();
     assert!(err.contains("Available: fake."), "{err}");
+}
+
+fn endpoint(id: &str, name: &str, models: &[&str], own: bool) -> ThreadEndpoint {
+    ThreadEndpoint { id: id.into(), name: name.into(), models: models.iter().map(|m| m.to_string()).collect(), auto_mode: false, local: true, own }
+}
+
+/// Whatever the coordinator runs on, a thread can be started on an endpoint the user switched on, by its choice or its name: on
+/// that endpoint and its first model, on Ask, and never on the coordinator's own.
+#[tokio::test]
+async fn every_kind_of_coordinator_can_start_a_thread_on_a_switched_on_endpoint() {
+    for provider in [ProviderId::Claude, ProviderId::Codex, ProviderId::Gemini, ProviderId::Antigravity, ProviderId::Gateway] {
+        let (host, o, _repo, _wt) = setup();
+        *host.main_provider.lock().unwrap() = provider;
+        let mut all = vec![endpoint("llama-cpp", "llama.cpp", &["qwen4", "qwen4-large"], false)];
+        if provider == ProviderId::Gateway {
+            all.insert(0, endpoint("deepseek", "DeepSeek", &["deepseek-chat"], true));
+        }
+        *host.endpoints.lock().unwrap() = all;
+        let reply = call(&o, "start_thread", json!({"name": "review", "brief": "y", "isolation": "shared", "provider": "gateway:llama-cpp"})).await.unwrap();
+        assert!(reply.contains("It runs on the user's endpoint \"llama.cpp\", on qwen4."), "{provider:?}: {reply}");
+        call(&o, "start_thread", json!({"name": "by name", "brief": "y", "provider": "Llama.CPP", "model": "qwen4-large"})).await.unwrap();
+        let spawned = host.spawned.lock().unwrap().clone();
+        let on = |r: &SpawnRequest| (r.provider, r.endpoint.clone(), r.model.clone(), r.mode, r.read_only);
+        let llama = Some("llama-cpp".to_string());
+        assert_eq!(on(&spawned[0]), (ProviderId::Gateway, llama.clone(), Some("qwen4".into()), crate::args::Mode::Ask, true), "{provider:?}");
+        assert_eq!(on(&spawned[1]), (ProviderId::Gateway, llama.clone(), Some("qwen4-large".into()), crate::args::Mode::Ask, false), "{provider:?}");
+        // The window is told which endpoint and model, so the thread is named for them.
+        let told = host.events_for("s1").into_iter().find_map(|e| if let UiEvent::AgentSpawned { endpoint, model, .. } = e { Some((endpoint, model)) } else { None });
+        assert_eq!(told, Some((llama, Some("qwen4".into()))));
+    }
+}
+
+/// A chat on an endpoint still starts its threads there when it names none, on its own model.
+#[tokio::test]
+async fn an_endpoints_own_chat_starts_threads_on_it_as_before() {
+    let (host, o, _repo, _wt) = setup();
+    *host.main_provider.lock().unwrap() = ProviderId::Gateway;
+    *host.endpoints.lock().unwrap() = vec![endpoint("deepseek", "DeepSeek", &["deepseek-chat"], true)];
+    for (name, provider) in [("a", ""), ("b", "gateway"), ("c", "deepseek")] {
+        let reply = call(&o, "start_thread", json!({"name": name, "brief": "y", "provider": provider})).await.unwrap();
+        assert!(!reply.contains("It runs on the user's endpoint"), "{reply}");
+    }
+    // A model its saved list doesn't have yet is the user's to name, as it is for the chat itself.
+    call(&o, "start_thread", json!({"name": "d", "brief": "y", "model": "org/new:30b"})).await.unwrap();
+    let spawned = host.spawned.lock().unwrap().clone();
+    assert!(spawned.iter().all(|r| r.provider == ProviderId::Gateway && r.endpoint.as_deref() == Some("deepseek")));
+    assert_eq!(spawned.iter().map(|r| r.model.as_deref()).collect::<Vec<_>>(), [None, None, None, Some("org/new:30b")]);
+}
+
+/// Not switched on (so not offered), or a model it doesn't have: refused in plain words, and nothing starts anywhere else.
+#[tokio::test]
+async fn an_endpoint_that_is_off_or_lacks_the_model_is_refused_and_nothing_starts_instead() {
+    let (host, o, _repo, _wt) = setup();
+    for asked in ["llama.cpp", "gateway:llama-cpp", "gateway"] {
+        let err = call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": asked})).await.unwrap_err();
+        assert!(err.contains("Available: claude.") && err.contains("\"Other chats can start threads here\"") && err.contains("Nothing was started"), "{err}");
+    }
+    *host.endpoints.lock().unwrap() = vec![endpoint("llama-cpp", "llama.cpp", &["qwen4"], false)];
+    let err = call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "llama.cpp", "model": "opus"})).await.unwrap_err();
+    assert_eq!(err, "\"opus\" is not a model of \"llama.cpp\". It has: qwen4.");
+    // Turned off or removed while the thread was being set up: the app refuses the start (see EndpointStore::thread_target).
+    *host.spawn_fails.lock().unwrap() = Some("That endpoint isn't set up any more".into());
+    assert!(call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "llama.cpp"})).await.unwrap_err().contains("isn't set up any more"));
+    assert!(host.spawned.lock().unwrap().is_empty());
+}
+
+/// An endpoint can be called what a provider is: its name then means the provider, and its choice still means the endpoint.
+#[tokio::test]
+async fn an_endpoint_named_as_a_provider_is_started_by_its_choice_only() {
+    let (host, o, _repo, _wt) = setup();
+    *host.endpoints.lock().unwrap() = vec![endpoint("claude", "Claude", &["qwen4"], false), endpoint("claude-2", "gateway:claude", &["other"], false)];
+    for asked in ["Claude", "gateway:claude", "gateway:claude-2"] {
+        call(&o, "start_thread", json!({"name": asked, "brief": "y", "provider": asked})).await.unwrap();
+    }
+    let spawned = host.spawned.lock().unwrap().clone();
+    assert_eq!(spawned.iter().map(|r| (r.provider, r.endpoint.as_deref())).collect::<Vec<_>>(), [(ProviderId::Claude, None), (ProviderId::Gateway, Some("claude")), (ProviderId::Gateway, Some("claude-2"))]);
+}
+
+#[tokio::test]
+async fn a_thread_on_an_endpoint_gets_auto_only_where_both_allow_it() {
+    for (auto_mode, main, want) in [(true, crate::args::Mode::Auto, crate::args::Mode::Auto), (false, crate::args::Mode::Auto, crate::args::Mode::Ask), (true, crate::args::Mode::Ask, crate::args::Mode::Ask)] {
+        let (host, o, _repo, _wt) = setup();
+        *host.main_mode.lock().unwrap() = Some(main);
+        *host.endpoints.lock().unwrap() = vec![ThreadEndpoint { auto_mode, ..endpoint("pc", "My PC", &["qwen4"], false) }];
+        call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "My PC"})).await.unwrap();
+        assert_eq!(host.spawned.lock().unwrap()[0].mode, want, "{auto_mode} {main:?}");
+    }
+}
+
+/// What an endpoint's thread says, or fails with, can have its address in it: the coordinator reads its name.
+#[tokio::test]
+async fn a_coordinator_never_reads_an_endpoints_address_or_key() {
+    let (host, o, _repo, _wt) = setup();
+    *host.endpoints.lock().unwrap() = vec![endpoint("pc", "My PC", &["qwen4"], false)];
+    *host.private.lock().unwrap() = vec![("192.168.1.20:8080".into(), "My PC".into()), ("sk-secret".into(), "[its key]".into())];
+    call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "My PC"})).await.unwrap();
+    let said = "No answer from 192.168.1.20:8080 with sk-secret";
+    *host.transcript.lock().unwrap() = vec![UiEvent::AssistantText { parent: None, block_id: "b".into(), text: said.into() }];
+    o.observe("w1", &UiEvent::SessionStarted { session_id: "sess-1".into(), model: "m".into(), cwd: "/".into(), permission_mode: "auto".into(), claude_version: "1".into() });
+    o.observe("w1", &UiEvent::AssistantText { parent: None, block_id: "b".into(), text: said.into() });
+    o.observe("w1", &done(said));
+    let mut read = host.wakes();
+    assert!(read[0].contains("No answer from My PC with [its key]"), "{read:?}");
+    read.push(call(&o, "list_threads", json!({})).await.unwrap());
+    read.push(call(&o, "read_thread", json!({"id": "w1"})).await.unwrap());
+    *host.spawn_fails.lock().unwrap() = Some(said.into());
+    read.push(call(&o, "start_thread", json!({"name": "z", "brief": "y", "provider": "My PC"})).await.unwrap_err());
+    for text in &read {
+        assert!(!text.contains("192.168") && !text.contains("sk-secret"), "{text}");
+    }
+    assert!(read[3].contains("No answer from My PC"), "{}", read[3]);
 }
 
 /// What a coordinator that changes provider is told of its threads: who they are, where, and how they are, a line each.
@@ -2876,7 +2997,7 @@ async fn live_coordinator_on_another_provider_starts_a_thread_through_lanterns_t
         advisor: None,
         subagent_model: None,
         plugins_off: true,
-        helper: crate::args::HelperConfig { exe: exe.display().to_string(), socket: sock.display().to_string(), role: crate::args::Role::Main, providers: vec![provider], project_notes: None, publish_artifacts: false, coordinator: true, review_threads: false, lean: false },
+        helper: crate::args::HelperConfig { exe: exe.display().to_string(), socket: sock.display().to_string(), role: crate::args::Role::Main, endpoints: vec![], providers: vec![provider], project_notes: None, publish_artifacts: false, coordinator: true, review_threads: false, lean: false },
         path_env: std::env::var("PATH").ok(),
         endpoint,
         config_dir: None,

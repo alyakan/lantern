@@ -1616,9 +1616,22 @@ impl orchestra::Host for AppHost {
         Box::pin(available_providers(own))
     }
 
-    fn worker_mode(&self, main: &str, provider: ProviderId) -> Mode {
+    fn thread_endpoints(&self, main: &str) -> Vec<endpoints::ThreadEndpoint> {
+        let state = self.app.state::<AppState>();
+        let own = state.slots.get(main).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(|c| c.endpoint.as_ref().map(|e| e.id.clone())));
+        state.endpoints.thread_endpoints(own.as_deref())
+    }
+
+    fn private_words(&self, main: &str) -> Vec<(String, String)> {
+        let state = self.app.state::<AppState>();
+        let on = |slot: &String| state.slots.get(slot).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(|c| c.endpoint.clone()));
+        state.orchestra.workers_of(main).iter().filter_map(on).flat_map(|e| e.private_words(&endpoint_name(&state, &e.id))).collect()
+    }
+
+    fn worker_mode(&self, main: &str, provider: ProviderId, endpoint: Option<&endpoints::ThreadEndpoint>) -> Mode {
         let ceiling = main_ceiling(&self.app.state::<AppState>(), main);
-        args::capped_mode(ceiling, false, ceiling, &capabilities_of(provider)).0
+        let caps = endpoint.map_or_else(|| capabilities_of(provider), |e| endpoint_capabilities(e.auto_mode));
+        args::capped_mode(ceiling, false, ceiling, &caps).0
     }
 
     fn agent_limit(&self) -> usize {
@@ -1644,7 +1657,18 @@ impl orchestra::Host for AppHost {
             let parent = state.slots.get(&req.parent)?;
             // The worker runs on its main agent's provider unless another was asked for: it is cloned with the rest of the config.
             let mut cfg = parent.config.lock().unwrap().clone().ok_or("The Lead has no folder open.")?;
-            if req.provider != cfg.provider {
+            let other = other_endpoint(&cfg, req.endpoint.as_deref());
+            if let Some(id) = &other {
+                // Asked again here: its worktree's setup can have taken minutes since start_thread looked.
+                state.endpoints.thread_target(id)?;
+                let (launch, model) = gateway_for(&state, Some(id), req.model.clone(), &req.folder).await.map_err(|e| endpoints::hide(e, &endpoint_words(&state, id)))?;
+                // An endpoint is run by Claude Code: the one the coordinator runs, when it does.
+                let binary = match cfg.provider {
+                    ProviderId::Claude | ProviderId::Gateway => cfg.binary.clone(),
+                    _ => tauri::async_runtime::spawn_blocking(|| ProviderId::Claude.provider().locate(None)).await.map_err(|e| e.to_string())??,
+                };
+                on_endpoint(&mut cfg, launch, model, binary);
+            } else if req.provider != cfg.provider {
                 let id = req.provider;
                 let binary = tauri::async_runtime::spawn_blocking(move || id.provider().locate(None)).await.map_err(|e| e.to_string())??;
                 on_other_provider(&mut cfg, id, binary);
@@ -1664,7 +1688,12 @@ impl orchestra::Host for AppHost {
             let notes = notes_for_thread(&cfg);
             cfg.helper = helper_config(&s, cfg.provider, Role::Worker { name: req.name, read_only: req.read_only }, notes)?;
             cfg.path_env = login_path(&state).await;
-            launch(&self.app, &req.slot, &s, cfg, true).await?;
+            if other.is_some() && cap_mode(&mut cfg, Some(main_ceiling(&state, &parent_slot))) {
+                // Auto was switched off for the endpoint, or for the coordinator, since the thread was asked for.
+                told_ask(&self.app, &req.slot);
+            }
+            let words = cfg.endpoint.as_ref().map(|e| e.private_words(&endpoint_name(&state, &e.id))).unwrap_or_default();
+            launch(&self.app, &req.slot, &s, cfg, true).await.map_err(|e| endpoints::hide(e, &words))?;
             // The main agent's mode may have been lowered while this one started (the mode it was given was read before):
             // checked again now that it runs, so a restart that missed it can't leave it freer than its main agent.
             lower_worker(&self.app, &state, &req.slot, main_ceiling(&state, &parent_slot)).await;
@@ -1724,6 +1753,12 @@ impl orchestra::Host for AppHost {
             cfg.resume = cfg.resume.or_else(|| state.orchestra.session_of(slot));
             if cfg.resume.is_none() {
                 return Err("It has no conversation to carry on.".into());
+            }
+            // Its endpoint as it is saved now: one that was removed doesn't start again, here or on Claude.
+            if let Some(id) = cfg.endpoint.as_ref().map(|e| e.id.clone()) {
+                let (launch, model) = gateway_for(&state, Some(&id), cfg.model.clone(), &cfg.folder).await.map_err(|e| endpoints::hide(e, &endpoint_words(&state, &id)))?;
+                cfg.endpoint = Some(launch);
+                cfg.model = Some(model);
             }
             cfg.path_env = login_path(&state).await;
             // No freer than its main agent is now.
@@ -2240,6 +2275,31 @@ fn on_other_provider(cfg: &mut SessionConfig, id: ProviderId, binary: std::path:
     cfg.subagent_model = None;
 }
 
+/// The endpoint `asked` that a thread of the chat running as `lead` runs on, when that isn't the one the chat itself runs on (a
+/// thread there is cloned from it, as on any provider of its own).
+fn other_endpoint(lead: &SessionConfig, asked: Option<&str>) -> Option<String> {
+    asked.filter(|id| lead.endpoint.as_ref().map(|e| e.id.as_str()) != Some(*id)).map(String::from)
+}
+
+/// A thread's `cfg`, cloned from its coordinator's, moved to the user's endpoint in `launch`, on `model`: as a chat started there,
+/// with nothing of what the coordinator runs on (another provider, or an endpoint with a key and an address of its own).
+fn on_endpoint(cfg: &mut SessionConfig, launch: GatewayLaunch, model: String, binary: std::path::PathBuf) {
+    on_other_provider(cfg, ProviderId::Gateway, binary);
+    cfg.endpoint = Some(launch);
+    cfg.model = Some(model);
+    cfg.plugins_off = false;
+}
+
+/// What the coordinator must not read of endpoint `id` in an error made before there is a launch: its address (those never have the key).
+fn endpoint_words(state: &AppState, id: &str) -> Vec<(String, String)> {
+    state.endpoints.get(id).map(|e| endpoints::address_words(&e.url, &e.name)).unwrap_or_default()
+}
+
+/// What the user calls endpoint `id` (its id, when it is gone).
+fn endpoint_name(state: &AppState, id: &str) -> String {
+    state.endpoints.get(id).map_or_else(|| id.to_string(), |e| e.name)
+}
+
 /// Why a chat's provider, model and effort can't be changed from its settings, if they can't: a thread's are its coordinator's
 /// to choose (it started it on them), and it stays on them. A coordinator's can, threads and all (see `handoff_lead`).
 fn settings_refused(role: &Role) -> Option<&'static str> {
@@ -2274,7 +2334,7 @@ fn notes_for_thread(cfg: &SessionConfig) -> Option<String> {
 fn helper_config(slot: &Slot, provider: ProviderId, role: Role, project_notes: Option<String>) -> Result<HelperConfig, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let publish_artifacts = capabilities_of(provider).publishes_artifacts;
-    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts, coordinator: false, review_threads: false, lean: false })
+    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, endpoints: vec![], providers: vec![], project_notes, publish_artifacts, coordinator: false, review_threads: false, lean: false })
 }
 
 /// A running chat's helper config made again for a restart in `role`: what was given it at its start that the role still
@@ -2371,6 +2431,10 @@ async fn launch(app: &AppHandle, id: &str, slot: &Slot, mut cfg: SessionConfig, 
 async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio::sync::MutexGuard<'_, Option<Session>>, mut cfg: SessionConfig, clear_changes: bool) -> Result<(), String> {
     if let Some(state) = app.try_state::<AppState>() {
         on_leads_account(&state, id, &mut cfg);
+        // Told to a main agent whenever it starts, as its providers are: those switched on now.
+        if cfg.helper.role == Role::Main {
+            cfg.helper.endpoints = state.endpoints.thread_endpoints(cfg.endpoint.as_ref().map(|e| e.id.as_str()));
+        }
     }
     let changes = slot.changes.clone();
     let on_edit: EditHook = Arc::new(move |path: &str, original: Option<String>| changes.lock().unwrap().record(path, original));
@@ -2979,7 +3043,7 @@ async fn hosted_provider_disconnect(state: State<'_, AppState>, id: String) -> R
 #[tauri::command]
 async fn fetch_endpoint_models(state: State<'_, AppState>, url: String, key_env: Option<String>, endpoint_id: Option<String>) -> Result<endpoints::Served, String> {
     // The same checks as saving it: only an http or https URL, and a key only over https or a local network.
-    let probe = endpoints::clean(endpoints::Endpoint { id: String::new(), name: "probe".into(), url, key_env, models: vec![], auto_mode: false, context_tokens: None, lean: false })?;
+    let probe = endpoints::clean(endpoints::Endpoint { id: String::new(), name: "probe".into(), url, key_env, models: vec![], auto_mode: false, context_tokens: None, lean: false, threads: false })?;
     // A key saved for the endpoint (by its id) wins over a named variable, as it does when a chat starts.
     let saved = match endpoint_id.as_deref() {
         Some(id) => state.provider_keys.endpoint_key(id)?,
@@ -6030,7 +6094,7 @@ mod hooks_flow_tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -6379,7 +6443,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -6419,6 +6483,39 @@ mod tests {
         on_other_provider(&mut cfg, ProviderId::Claude, "/bin/claude".into());
         assert_eq!((cfg.provider, cfg.binary.to_str(), cfg.model, cfg.config_dir), (ProviderId::Claude, Some("/bin/claude"), None, None));
         assert!(cfg.endpoint.is_none());
+    }
+
+    /// A thread on an endpoint, from a chat on another one or on any provider: the target's address, key, model, context size and
+    /// lean start, and nothing the coordinator runs on.
+    #[test]
+    fn a_thread_on_an_endpoint_runs_as_a_chat_there_with_nothing_of_its_coordinators() {
+        let launch = |id: &str, url: &str, key: &str, context_tokens, lean| endpoints::GatewayLaunch { id: id.into(), url: url.into(), key: Some(endpoints::Secret::new(key.into())), auto_mode: false, context_tokens, lean };
+        let deepseek = || Some(launch("deepseek", "https://api.deepseek.test/anthropic", "lead-key", Some(64_000), false));
+        for (provider, endpoint) in [(ProviderId::Claude, None), (ProviderId::Codex, None), (ProviderId::Gemini, None), (ProviderId::Antigravity, None), (ProviderId::Gateway, deepseek())] {
+            let mut cfg = SessionConfig { provider, endpoint, model: Some("leads-model".into()), config_dir: Some("/accounts/work".into()), effort: Some("high".into()), advisor: Some("opus".into()), subagent_model: Some("haiku".into()), plugins_off: true, ..thread_config() };
+            assert_eq!(other_endpoint(&cfg, Some("llama-cpp")).as_deref(), Some("llama-cpp"), "{provider:?}");
+            on_endpoint(&mut cfg, launch("llama-cpp", "http://192.168.1.20:8080", "target-key", Some(98_304), true), "qwen4".into(), "/bin/claude".into());
+            let e = cfg.endpoint.as_ref().unwrap();
+            assert_eq!((cfg.provider, cfg.model.as_deref(), cfg.binary.to_str()), (ProviderId::Gateway, Some("qwen4"), Some("/bin/claude")));
+            assert_eq!((e.id.as_str(), e.url.as_str(), e.key.as_ref().unwrap().expose(), e.context_tokens, e.lean), ("llama-cpp", "http://192.168.1.20:8080", "target-key", Some(98_304), true));
+            assert_eq!((&cfg.config_dir, &cfg.effort, &cfg.advisor, &cfg.subagent_model, cfg.plugins_off), (&None, &None, &None, &None, false));
+        }
+        // The endpoint a chat runs on itself is not another one: a thread there is cloned from it, switch or no switch.
+        let own = SessionConfig { provider: ProviderId::Gateway, endpoint: deepseek(), ..thread_config() };
+        assert_eq!((other_endpoint(&own, Some("deepseek")), other_endpoint(&own, None)), (None, None));
+    }
+
+    /// Auto on an endpoint only where its own setting and the coordinator both allow it.
+    #[test]
+    fn a_thread_on_an_endpoint_is_on_auto_only_where_both_it_and_its_coordinator_allow_it() {
+        let start = |auto_mode, ceiling| {
+            let mut cfg = SessionConfig { mode: Mode::Auto, ..thread_config() };
+            on_endpoint(&mut cfg, endpoints::GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode, context_tokens: None, lean: true }, "qwen4".into(), "/bin/claude".into());
+            let lowered = cap_mode(&mut cfg, Some(ceiling));
+            (cfg.mode, lowered)
+        };
+        assert_eq!(start(true, Mode::Auto), (Mode::Auto, false));
+        assert_eq!([start(false, Mode::Auto), start(true, Mode::Ask), start(false, Mode::Ask)], [(Mode::Ask, true); 3]);
     }
 
     #[test]
@@ -6581,7 +6678,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
+            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -6764,7 +6861,7 @@ mod tests {
 
     #[test]
     fn a_chat_on_an_endpoint_that_is_gone_or_has_no_model_never_starts_on_claude() {
-        let ep = |models: &[&str]| endpoints::Endpoint { id: "o".into(), name: "Ollama".into(), url: "http://localhost:11434".into(), key_env: None, models: models.iter().map(|m| m.to_string()).collect(), auto_mode: false, context_tokens: None, lean: false };
+        let ep = |models: &[&str]| endpoints::Endpoint { id: "o".into(), name: "Ollama".into(), url: "http://localhost:11434".into(), key_env: None, models: models.iter().map(|m| m.to_string()).collect(), auto_mode: false, context_tokens: None, lean: false, threads: false };
         assert!(pick_endpoint(None, Some("opus".into())).unwrap_err().contains("won't start on Claude instead"));
         assert!(pick_endpoint(Some(ep(&[])), None).unwrap_err().contains("has no models yet"));
         assert!(pick_endpoint(Some(ep(&["qwen3:8b"])), Some("--bare".into())).unwrap_err().contains("not a model id"));
