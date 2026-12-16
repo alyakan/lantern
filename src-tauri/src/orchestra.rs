@@ -1006,6 +1006,8 @@ impl Orchestra {
                 w.worktree = worktree.clone();
             }
         }
+        // A read-only thread is on Ask on an endpoint, whatever it allows (see `chat_capabilities`).
+        let endpoint = endpoint.map(|e| ThreadEndpoint { auto_mode: e.auto_mode && isolation != "shared", ..e });
         let mode = self.host.worker_mode(main, provider, endpoint.as_ref());
         let mut info = provider.info();
         if let Some(e) = &endpoint {

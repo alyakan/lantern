@@ -79,7 +79,10 @@ impl Host for FakeHost {
     }
     fn worker_mode(&self, _: &str, provider: ProviderId, endpoint: Option<&ThreadEndpoint>) -> crate::args::Mode {
         // As the app does it: what the main agent allows, then what the worker's provider can run.
-        let ceiling = crate::args::worker_mode(self.main_mode.lock().unwrap().unwrap_or(crate::args::Mode::Auto), false, &self.main_provider.lock().unwrap().provider().capabilities());
+        let lead = *self.main_provider.lock().unwrap();
+        let own_auto = self.endpoints.lock().unwrap().iter().any(|e| e.own && e.auto_mode);
+        let lead = if lead == ProviderId::Gateway { crate::endpoint_capabilities(own_auto) } else { lead.provider().capabilities() };
+        let ceiling = crate::args::worker_mode(self.main_mode.lock().unwrap().unwrap_or(crate::args::Mode::Auto), false, &lead);
         let caps = endpoint.map_or_else(|| provider.provider().capabilities(), |e| crate::endpoint_capabilities(e.auto_mode));
         crate::args::capped_mode(ceiling, false, ceiling, &caps).0
     }
@@ -431,6 +434,12 @@ async fn a_thread_on_an_endpoint_gets_auto_only_where_both_allow_it() {
         *host.endpoints.lock().unwrap() = vec![ThreadEndpoint { auto_mode, ..endpoint("pc", "My PC", &["qwen4"], false) }];
         call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "My PC"})).await.unwrap();
         assert_eq!(host.spawned.lock().unwrap()[0].mode, want, "{auto_mode} {main:?}");
+        // A read-only one is on Ask, and the window is told it has no Auto.
+        call(&o, "start_thread", json!({"name": "r", "brief": "y", "provider": "My PC", "isolation": "shared", "why_new": "a review"})).await.unwrap();
+        let reader = host.spawned.lock().unwrap()[1].clone();
+        assert_eq!((reader.mode, reader.read_only), (crate::args::Mode::Ask, true));
+        let told: Vec<bool> = host.events_for("s1").into_iter().filter_map(|e| if let UiEvent::AgentSpawned { provider, .. } = e { provider.map(|p| p.capabilities.supports_auto_mode) } else { None }).collect();
+        assert_eq!(told, [auto_mode, false]);
     }
 }
 

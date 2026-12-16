@@ -419,12 +419,29 @@ fn endpoint_capabilities(auto_mode: bool) -> provider::Capabilities {
     provider::Capabilities { supports_auto_mode: auto_mode, ..capabilities_of(ProviderId::Gateway) }
 }
 
-/// What chat `cfg` can do: its provider's, and on an endpoint what the user allowed there.
+/// What chat `cfg` can do: its provider's, and on an endpoint what the user allowed there. A read-only thread has no Auto on one:
+/// its model would have nothing to allow itself but reading outside the project.
 fn chat_capabilities(cfg: &SessionConfig) -> provider::Capabilities {
     match &cfg.endpoint {
-        Some(e) if cfg.provider == ProviderId::Gateway => endpoint_capabilities(e.auto_mode),
+        Some(e) if cfg.provider == ProviderId::Gateway => endpoint_capabilities(e.auto_mode && !cfg.helper.role.reads_only()),
         _ => capabilities_of(cfg.provider),
     }
+}
+
+/// `chat_capabilities` as the user has its endpoint now, not as the chat was started with: without Auto once that is switched off
+/// in Settings, or the endpoint removed.
+fn capabilities_now(store: &endpoints::EndpointStore, cfg: &SessionConfig) -> provider::Capabilities {
+    match &cfg.endpoint {
+        Some(e) if cfg.provider == ProviderId::Gateway => endpoint_capabilities(store.get(&e.id).is_some_and(|saved| saved.auto_mode) && !cfg.helper.role.reads_only()),
+        _ => capabilities_of(cfg.provider),
+    }
+}
+
+/// The mode and auto-approve a thread running as `cfg` must be lowered to under `ceiling`, None when it has no more freedom than it
+/// may. Never one with more than it has.
+fn lowered_to(store: &endpoints::EndpointStore, cfg: &SessionConfig, ceiling: Mode) -> Option<(Mode, bool)> {
+    let capped = args::capped_mode(cfg.mode, cfg.auto_approve, ceiling, &capabilities_now(store, cfg));
+    (capped != (cfg.mode, cfg.auto_approve)).then_some(capped)
 }
 
 /// Chat `cfg`'s provider and what it can do, as the window is told.
@@ -445,15 +462,15 @@ async fn available_providers(own: ProviderId) -> Vec<ProviderId> {
 
 /// The most freedom the workers of main agent `main` may have, from its mode as it is now (Ask when it isn't open).
 fn main_ceiling(state: &AppState, main: &str) -> Mode {
-    state.slots.get(main).map_or(Mode::Ask, |s| ceiling_in(&s.config))
+    state.slots.get(main).map_or(Mode::Ask, |s| ceiling_in(&state.endpoints, &s.config))
 }
 
 /// The ceiling a main agent whose chat's config is `config` puts on its workers (see `ceiling_of`).
-fn ceiling_in(config: &std::sync::Mutex<Option<SessionConfig>>) -> Mode {
-    ceiling_of(config.lock().unwrap().as_ref().map(|c| (c.mode, c.auto_approve, c.provider)))
+fn ceiling_in(store: &endpoints::EndpointStore, config: &std::sync::Mutex<Option<SessionConfig>>) -> Mode {
+    ceiling_of(config.lock().unwrap().as_ref().map(|c| (c.mode, c.auto_approve, capabilities_now(store, c))))
 }
 
-/// A coordinator's config showing, while it changes provider, the mode and provider it is moving to: from then on every thread
+/// A coordinator's config showing, while it changes provider, the mode, provider and endpoint it is moving to: from then on every thread
 /// that starts or wakes is capped to what the coordinator will allow (see `main_ceiling`), not to what it allowed before.
 /// Put back as it was when dropped, unless `keep` (its new agent is up, and has written its whole config).
 struct CeilingAhead<'a> {
@@ -470,6 +487,7 @@ impl<'a> CeilingAhead<'a> {
             cfg.mode = next.mode;
             cfg.auto_approve = next.auto_approve;
             cfg.provider = next.provider;
+            cfg.endpoint = next.endpoint.clone();
         }
         drop(held);
         CeilingAhead { config, before, kept: false }
@@ -488,9 +506,10 @@ impl Drop for CeilingAhead<'_> {
     }
 }
 
-/// The most freedom workers may have under a main agent running `(mode, auto_approve, provider)`: Ask when it isn't open.
-fn ceiling_of(main: Option<(Mode, bool, ProviderId)>) -> Mode {
-    main.map_or(Mode::Ask, |(mode, auto, provider)| args::worker_mode(mode, auto, &capabilities_of(provider)))
+/// The most freedom workers may have under a main agent running `(mode, auto_approve)` that can do `capabilities`: Ask when it isn't
+/// open.
+fn ceiling_of(main: Option<(Mode, bool, provider::Capabilities)>) -> Mode {
+    main.map_or(Mode::Ask, |(mode, auto, caps)| args::worker_mode(mode, auto, &caps))
 }
 
 /// Whether a restart into `cfg` changes what Claude was told about its Permissions or Workflow (`before`: the mode,
@@ -545,7 +564,7 @@ async fn lower_worker(app: &AppHandle, state: &AppState, worker: &str, ceiling: 
 fn above_ceiling(state: &AppState, worker: &str, ceiling: Mode) -> bool {
     let Ok(s) = state.slots.get(worker) else { return false };
     let Some(cfg) = s.config.lock().unwrap().clone() else { return false };
-    args::capped_mode(cfg.mode, cfg.auto_approve, ceiling, &capabilities_of(cfg.provider)) != (cfg.mode, cfg.auto_approve)
+    lowered_to(&state.endpoints, &cfg, ceiling).is_some()
 }
 
 /// The threads a coordinator's change to `ceiling` must lower first, or why it can't be made now: a thread that would be
@@ -608,10 +627,7 @@ async fn lower_worker_checked(app: &AppHandle, state: &AppState, worker: &str, c
     lower_held(&s.session, || !wait_for_rest || resting(hub, worker, s), |session| async move {
         // Read under its session: a restart of it by anything else has written its config before letting the session go.
         let Some(mut cfg) = s.config.lock().unwrap().clone() else { return Ok(()) };
-        let (mode, auto) = args::capped_mode(cfg.mode, cfg.auto_approve, ceiling, &capabilities_of(cfg.provider));
-        if (mode, auto) == (cfg.mode, cfg.auto_approve) {
-            return Ok(());
-        }
+        let Some((mode, auto)) = lowered_to(&state.endpoints, &cfg, ceiling) else { return Ok(()) };
         cfg.mode = mode;
         cfg.auto_approve = auto;
         cfg.resume = session.as_ref().and_then(|x| x.session_id()).or(cfg.resume);
@@ -3503,7 +3519,8 @@ async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: Strin
     }
     // A worker asked for more freedom than its main agent allows gets what it allows (the window is told).
     let lowered = cap_mode(&mut cfg, worker_ceiling(&state, &slot));
-    let (new_mode, new_auto, provider) = (cfg.mode, cfg.auto_approve, cfg.provider);
+    // What its threads may have under it (with its endpoint's Auto as it is saved, read above).
+    let ceiling = args::worker_mode(cfg.mode, cfg.auto_approve, &chat_capabilities(&cfg));
     // What it ran with before, to tell Claude when that changed (see args::settings_note).
     let before = s.config.lock().unwrap().as_ref().map(|c| (c.mode, args::is_auto(c.mode, c.auto_approve), c.helper.role.clone()));
     let note = settings_changed(before, &cfg).then(|| args::settings_note(cfg.mode, cfg.auto_approve, &cfg.launch_helper()));
@@ -3520,7 +3537,6 @@ async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: Strin
     }
     // A worker never has more freedom than its main agent: when the main agent's mode is lowered, so are its workers'.
     if state.orchestra.is_main(&slot) {
-        let ceiling = args::worker_mode(new_mode, new_auto, &capabilities_of(provider));
         for worker in state.orchestra.workers_of(&slot) {
             lower_worker(&app, &state, &worker, ceiling).await;
         }
@@ -5516,21 +5532,15 @@ async fn open_session(
     if settings.worker.as_ref().is_some_and(|w| !state.orchestra.is_main(&w.parent)) {
         settings.worker = None;
     }
-    // Whatever it was saved with, a worker comes back no freer than its main agent is now (a main agent reopened on Ask must
-    // not get workers on Auto).
+    // Whatever it was saved with, a worker comes back no freer than its main agent is now, or than its endpoint allows now
+    // (new_config caps it: a main agent reopened on Ask must not get workers on Auto).
     let parent_slot = settings.worker.as_ref().map(|w| w.parent.clone());
-    let mut lowered = false;
-    if let Some(parent) = &parent_slot {
-        let ceiling = main_ceiling(&state, parent);
-        let (mode, auto) = args::capped_mode(settings.mode, settings.auto_approve, ceiling, &capabilities_of(settings.provider));
-        lowered = (mode, auto) != (settings.mode, settings.auto_approve);
-        settings.mode = mode;
-        settings.auto_approve = auto;
-    }
+    let asked = (settings.mode, settings.auto_approve);
     let worker = settings.worker.clone();
     let native_id = archived.as_ref().map(|c| c.native_id.clone()).unwrap_or_else(||session_id.clone());
     let binary = if archived.is_some() { settings.provider.provider().locate(None).map(|p|p.display().to_string()).unwrap_or(claude_path) } else { claude_path };
     let mut cfg = new_config(&state, &s, binary, folder, settings, Some(native_id)).await?;
+    let lowered = parent_slot.is_some() && (cfg.mode, cfg.auto_approve) != asked;
     // A conversation that went on from a handoff (a provider switch, Continue fresh) needs it again: its session started from it.
     if let Some(handoff) = archived.as_ref().and_then(|c| c.handoff.as_deref()) {
         cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(handoff));
@@ -6446,8 +6456,9 @@ mod tests {
     /// before; a switch that doesn't happen puts the old ceiling back.
     #[test]
     fn threads_started_or_opened_during_or_after_a_switch_get_the_new_ceiling() {
+        let none = endpoints::EndpointStore::load(None);
         let coordinator = std::sync::Mutex::new(Some(SessionConfig { provider: ProviderId::Claude, ..config(Mode::Auto, false) }));
-        assert_eq!(ceiling_in(&coordinator), Mode::Auto);
+        assert_eq!(ceiling_in(&none, &coordinator), Mode::Auto);
         let next = SessionConfig { provider: ProviderId::Gateway, ..config(Mode::Auto, false) };
         let woken = |ceiling: Mode| {
             let mut thread = config(Mode::Auto, false);
@@ -6456,18 +6467,18 @@ mod tests {
         };
         let ahead = CeilingAhead::show(&coordinator, &next);
         // A thread started during the switch (new_config caps with main_ceiling), or one woken then (restart caps the same way).
-        assert_eq!(woken(ceiling_in(&coordinator)), (Mode::Ask, false), "capped to the new provider's ceiling at once");
+        assert_eq!(woken(ceiling_in(&none, &coordinator)), (Mode::Ask, false), "capped to the new provider's ceiling at once");
         ahead.keep();
         // Its new agent is up (launch_held wrote its whole config): a thread asleep in the window opened after is capped too.
         *coordinator.lock().unwrap() = Some(next.clone());
-        assert_eq!(woken(ceiling_in(&coordinator)), (Mode::Ask, false));
+        assert_eq!(woken(ceiling_in(&none, &coordinator)), (Mode::Ask, false));
         // A switch that doesn't happen leaves the coordinator as it was.
         let back = std::sync::Mutex::new(Some(SessionConfig { provider: ProviderId::Claude, ..config(Mode::Auto, false) }));
         {
             let _ahead = CeilingAhead::show(&back, &next);
-            assert_eq!(ceiling_in(&back), Mode::Ask);
+            assert_eq!(ceiling_in(&none, &back), Mode::Ask);
         }
-        assert_eq!(ceiling_in(&back), Mode::Auto);
+        assert_eq!(ceiling_in(&none, &back), Mode::Auto);
         assert_eq!(back.lock().unwrap().as_ref().map(|c| c.provider), Some(ProviderId::Claude));
     }
 
@@ -6485,11 +6496,11 @@ mod tests {
     /// orchestra's restart, or the window opening it) capped to its coordinator's ceiling as it is then, on the new provider.
     #[test]
     fn a_thread_asleep_through_its_coordinators_switch_wakes_no_freer_than_the_new_provider_allows() {
-        let before = ceiling_of(Some((Mode::Auto, false, ProviderId::Claude)));
+        let before = ceiling_of(Some((Mode::Auto, false, capabilities_of(ProviderId::Claude))));
         assert_eq!(before, Mode::Auto);
         let mut asleep = config(Mode::Auto, false);
         assert!(!cap_mode(&mut asleep, Some(before)), "free under its coordinator on Claude");
-        let after = ceiling_of(Some((Mode::Auto, false, ProviderId::Gateway)));
+        let after = ceiling_of(Some((Mode::Auto, false, capabilities_of(ProviderId::Gateway))));
         assert_eq!(after, Mode::Ask);
         assert!(cap_mode(&mut asleep, Some(after)));
         assert_eq!((asleep.mode, asleep.auto_approve), (Mode::Ask, false));
@@ -6696,6 +6707,74 @@ mod tests {
         assert!(endpoint_thread(&store, &keys, dir.path(), &mut lead.clone(), &id, None, dir.path()).await.is_err());
     }
 
+    /// What decides whether a thread on an endpoint is lowered, whoever asks (its coordinator's Permissions or provider changed, or it
+    /// just started, opened or was moved there): the endpoint's Auto as it is saved, and what its coordinator allows.
+    #[test]
+    fn a_thread_on_an_endpoint_stays_on_auto_while_that_endpoint_and_its_coordinator_both_allow_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        let saved = |name: &str, id: &str, auto_mode| endpoints::Endpoint { id: id.into(), name: name.into(), url: format!("https://{name}.test"), key_env: None, models: vec!["m".into()], auto_mode, context_tokens: None, lean: false, threads: true };
+        store.replace(vec![saved("pc", "", true), saved("other", "", true)]).unwrap();
+        // `auto_mode` here is what the chat was started with: only what is saved counts.
+        let on = |id: &str, auto_mode, mode| SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: id.into(), url: format!("https://{id}.test"), key: None, auto_mode, context_tokens: None, lean: false }), mode, ..thread_config() };
+        let thread = |read_only, mode| {
+            let mut cfg = on("pc", true, mode);
+            cfg.helper.role = Role::Worker { name: "w".into(), read_only };
+            cfg
+        };
+        let ask = Some((Mode::Ask, false));
+
+        assert_eq!(lowered_to(&store, &thread(false, Mode::Auto), Mode::Auto), None, "both allow it");
+        // A coordinator on an endpoint allows it as one on Claude does, and only while its own endpoint does.
+        let ceiling = |cfg: SessionConfig| ceiling_in(&store, &std::sync::Mutex::new(Some(cfg)));
+        assert_eq!(ceiling(on("other", false, Mode::Auto)), Mode::Auto);
+        assert_eq!(ceiling(on("other", true, Mode::Ask)), Mode::Ask);
+        assert_eq!(ceiling(on("gone", true, Mode::Auto)), Mode::Ask);
+        // Its coordinator is on Ask, or was lowered to it.
+        assert_eq!(lowered_to(&store, &thread(false, Mode::Auto), Mode::Ask), ask);
+        assert_eq!(lowered_to(&store, &SessionConfig { auto_approve: true, ..thread(false, Mode::Steps) }, Mode::Ask), ask);
+        // Nothing raises one.
+        for ceiling in [Mode::Auto, Mode::Ask] {
+            assert_eq!(lowered_to(&store, &thread(false, Mode::Ask), ceiling), None);
+        }
+        // A read-only one is on Ask there whatever is allowed, where it starts and everywhere after.
+        assert_eq!(lowered_to(&store, &thread(true, Mode::Auto), Mode::Auto), ask);
+        let mut reader = thread(true, Mode::Auto);
+        assert!(cap_mode(&mut reader, Some(Mode::Auto)) && reader.mode == Mode::Ask && !chat_info(&reader).capabilities.supports_auto_mode);
+
+        // Switched off since it started, or removed.
+        let mut now = store.list();
+        now[0].auto_mode = false;
+        store.replace(now).unwrap();
+        assert_eq!(lowered_to(&store, &thread(false, Mode::Auto), Mode::Auto), ask);
+        store.replace(vec![]).unwrap();
+        assert_eq!(lowered_to(&store, &thread(false, Mode::Auto), Mode::Auto), ask);
+        // Other providers go by what they can do, read-only or not.
+        for (provider, want) in [(ProviderId::Claude, None), (ProviderId::Codex, None), (ProviderId::Antigravity, None), (ProviderId::Gemini, ask)] {
+            for read_only in [false, true] {
+                let mut cfg = SessionConfig { provider, mode: Mode::Auto, ..thread_config() };
+                cfg.helper.role = Role::Worker { name: "w".into(), read_only };
+                assert_eq!(lowered_to(&store, &cfg, Mode::Auto), want, "{provider:?}");
+                assert_eq!(lowered_to(&store, &cfg, Mode::Ask), ask, "{provider:?}");
+            }
+        }
+    }
+
+    /// A coordinator moving to an endpoint that allows Auto: its threads keep it while it moves and after.
+    #[test]
+    fn a_coordinator_moving_to_an_endpoint_shows_what_that_endpoint_allows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        let id = store.replace(vec![endpoints::Endpoint { id: String::new(), name: "pc".into(), url: "https://pc.test".into(), key_env: None, models: vec!["m".into()], auto_mode: true, context_tokens: None, lean: false, threads: false }]).unwrap()[0].id.clone();
+        let next = SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id, url: "https://pc.test".into(), key: None, auto_mode: true, context_tokens: None, lean: false }), mode: Mode::Auto, ..thread_config() };
+        let lead = std::sync::Mutex::new(Some(SessionConfig { mode: Mode::Auto, ..thread_config() }));
+        {
+            let _ahead = CeilingAhead::show(&lead, &next);
+            assert_eq!(ceiling_in(&store, &lead), Mode::Auto);
+        }
+        assert!(lead.lock().unwrap().as_ref().unwrap().endpoint.is_none(), "put back when the move doesn't happen");
+    }
+
     /// Auto on an endpoint only where its own setting and the coordinator both allow it.
     #[test]
     fn a_thread_on_an_endpoint_is_on_auto_only_where_both_it_and_its_coordinator_allow_it() {
@@ -6841,7 +6920,7 @@ mod tests {
     fn a_restored_worker_keeps_its_mode_under_an_auto_main_agent_and_is_lowered_under_one_that_asks() {
         let claude = ProviderId::Claude;
         let caps = capabilities_of(claude);
-        let reopened = |main: Option<(Mode, bool, ProviderId)>, saved: Mode| args::capped_mode(saved, false, ceiling_of(main), &caps);
+        let reopened = |main: Option<(Mode, bool, ProviderId)>, saved: Mode| args::capped_mode(saved, false, ceiling_of(main.map(|(mode, auto, on)| (mode, auto, capabilities_of(on)))), &caps);
         assert_eq!(reopened(Some((Mode::Auto, false, claude)), Mode::Auto), (Mode::Auto, false));
         assert_eq!(reopened(Some((Mode::Steps, true, claude)), Mode::Auto), (Mode::Auto, false));
         assert_eq!(reopened(Some((Mode::Auto, false, claude)), Mode::Ask), (Mode::Ask, false));
@@ -7026,7 +7105,7 @@ mod tests {
     fn a_leads_permissions_cap_its_agents_the_same_in_every_workflow() {
         let claude = ProviderId::Claude;
         for (mode, auto, agents) in [(Mode::Auto, false, Mode::Auto), (Mode::Steps, true, Mode::Auto), (Mode::Ask, false, Mode::Ask), (Mode::Steps, false, Mode::Ask)] {
-            assert_eq!(ceiling_of(Some((mode, auto, claude))), agents, "{mode:?} {auto}");
+            assert_eq!(ceiling_of(Some((mode, auto, capabilities_of(claude)))), agents, "{mode:?} {auto}");
         }
     }
 
