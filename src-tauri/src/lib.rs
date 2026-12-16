@@ -1796,6 +1796,12 @@ impl orchestra::Host for AppHost {
         cfg.as_ref().and_then(|c| c.config_dir.clone())
     }
 
+    fn endpoint_of(&self, slot: &str) -> Option<String> {
+        let s = self.app.state::<AppState>().slots.get(slot).ok()?;
+        let cfg = s.config.lock().unwrap();
+        cfg.as_ref().and_then(|c| c.endpoint.as_ref().map(|e| e.id.clone()))
+    }
+
     fn control<'a>(&'a self, slot: &'a str) -> orchestra::Fut<'a, Option<tokio::sync::OwnedMutexGuard<()>>> {
         Box::pin(async move {
             let control = self.app.state::<AppState>().slots.get(slot).ok()?.control.clone();
@@ -3039,6 +3045,10 @@ async fn save_endpoints(state: State<'_, AppState>, endpoints: Vec<endpoints::En
     })
     .await
     .map_err(|e| e.to_string())?;
+    // Threads on an endpoint whose address changed sleep, so their next message wakes on the address and key saved now.
+    for id in endpoints::moved_endpoints(&before, &saved) {
+        state.orchestra.sleep_idle_on(&id).await;
+    }
     Ok(saved)
 }
 
@@ -3093,14 +3103,19 @@ async fn endpoint_key_set(state: State<'_, AppState>, id: String, key: String) -
     let endpoint = state.endpoints.get(&id).ok_or("Save the endpoint first, then its key.")?;
     endpoints::key_allowed_for(&endpoint.url)?;
     let keys = state.provider_keys.clone();
+    let sleep = id.clone();
     tauri::async_runtime::spawn_blocking(move || keys.set_endpoint_key(&id, &key)).await.map_err(|e| e.to_string())??;
+    // Idle threads on it sleep, so their next message wakes on this key: a running agent keeps the one it started with.
+    state.orchestra.sleep_idle_on(&sleep).await;
     Ok(state.provider_keys.state())
 }
 
 #[tauri::command]
 async fn endpoint_key_clear(state: State<'_, AppState>, id: String) -> Result<provider_keys::AuthState, String> {
     let keys = state.provider_keys.clone();
+    let sleep = id.clone();
     tauri::async_runtime::spawn_blocking(move || keys.clear_endpoint_key(&id)).await.map_err(|e| e.to_string())??;
+    state.orchestra.sleep_idle_on(&sleep).await;
     Ok(state.provider_keys.state())
 }
 
@@ -3120,7 +3135,9 @@ async fn hosted_provider_connect(state: State<'_, AppState>, id: String, key: St
     endpoints::key_allowed_for(&endpoint.url)?;
     let keys = state.provider_keys.clone();
     let endpoint_id = endpoint.id;
+    let sleep = endpoint_id.clone();
     tauri::async_runtime::spawn_blocking(move || keys.set_endpoint_key(&endpoint_id, &key)).await.map_err(|e| e.to_string())??;
+    state.orchestra.sleep_idle_on(&sleep).await;
     Ok(hosted_provider_list(state))
 }
 
@@ -3130,7 +3147,9 @@ async fn hosted_provider_disconnect(state: State<'_, AppState>, id: String) -> R
     let provider = hosted_providers::find(&id).ok_or("That provider isn't one Lantern knows.")?;
     if let Some(endpoint) = provider.existing(&state.endpoints) {
         let keys = state.provider_keys.clone();
+        let sleep = endpoint.id.clone();
         tauri::async_runtime::spawn_blocking(move || keys.clear_endpoint_key(&endpoint.id)).await.map_err(|e| e.to_string())??;
+        state.orchestra.sleep_idle_on(&sleep).await;
     }
     Ok(hosted_provider_list(state))
 }

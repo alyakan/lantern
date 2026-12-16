@@ -276,6 +276,12 @@ pub fn keys_to_drop(old: &[Endpoint], new: &[Endpoint], keyed: &[String]) -> Vec
     keyed.iter().filter(|id| old.iter().find(|e| &e.id == *id).zip(new.iter().find(|e| &e.id == *id)).is_some_and(|(was, now)| was.url != now.url)).cloned().collect()
 }
 
+/// The ids whose address changed between two saved lists: threads on one go to sleep, since a running agent keeps the address
+/// and key it started with. A new name, model list or switch changes nothing.
+pub fn moved_endpoints(old: &[Endpoint], new: &[Endpoint]) -> Vec<String> {
+    old.iter().filter(|was| new.iter().find(|e| e.id == was.id).is_some_and(|now| now.url != was.url)).map(|e| e.id.clone()).collect()
+}
+
 /// A saved key is only ever sent to the address it was saved for: `stored` is the endpoint's saved address (None: it has none, or
 /// isn't saved), `requested` the one a request is about to go to (an address typed in the form and not saved yet is not it).
 pub fn saved_key_address_ok(stored: Option<&str>, requested: &str) -> Result<(), String> {
@@ -712,6 +718,20 @@ mod tests {
         }
         // Claude's own rule stays narrower: it is what a Claude chat's model is checked with.
         assert!(!crate::args::valid_model("qwen3-coder:30b"));
+    }
+
+    #[test]
+    fn only_a_changed_address_counts_as_a_moved_endpoint() {
+        let mut a = ep("Ollama", "http://localhost:11434");
+        a.id = "ollama".into();
+        // A new address: moved.
+        let moved = Endpoint { url: "http://192.168.1.5:11434".into(), ..a.clone() };
+        assert_eq!(moved_endpoints(&[a.clone()], &[moved]), ["ollama"]);
+        // A new name, model list or switch: not moved.
+        let renamed = Endpoint { name: "My Ollama".into(), models: vec!["qwen3".into()], auto_mode: true, ..a.clone() };
+        assert!(moved_endpoints(&[a.clone()], &[renamed]).is_empty());
+        // One removed from the list is gone, not moved: its threads go with it.
+        assert!(moved_endpoints(&[a.clone()], &[]).is_empty());
     }
 
     #[test]

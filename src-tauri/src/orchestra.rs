@@ -196,6 +196,10 @@ pub trait Host: Send + Sync + 'static {
     fn account(&self, _slot: &str) -> Option<PathBuf> {
         None
     }
+    /// The endpoint id chat `slot` runs on (None: it runs on Claude, not on an endpoint), as it is saved now.
+    fn endpoint_of(&self, _slot: &str) -> Option<String> {
+        None
+    }
     /// Holds thread `slot`'s control (see `Slot::control`) for as long as what this gives is kept.
     fn control<'a>(&'a self, _slot: &'a str) -> Fut<'a, Option<tokio::sync::OwnedMutexGuard<()>>> {
         Box::pin(async { None })
@@ -1403,6 +1407,18 @@ impl Orchestra {
             self.host.emit(slot, UiEvent::AgentAsleep { asleep: true });
         }
         Ok(())
+    }
+
+    /// Puts every idle thread on endpoint `id` to sleep, so its next message wakes it on the address and key saved now: a
+    /// running agent keeps what it started with, and a changed key would fail every message. Threads that are working, waiting,
+    /// in the middle of something or already asleep are left alone — `sleep_agent` refuses them, and the next one is tried.
+    pub async fn sleep_idle_on(self: &Arc<Self>, id: &str) {
+        let slots: Vec<String> = self.inner.lock().unwrap().order.clone();
+        for slot in slots {
+            if self.host.endpoint_of(&slot).as_deref() == Some(id) {
+                let _ = self.sleep_agent(&slot).await;
+            }
+        }
     }
 
     /// Wakes an agent that is asleep: its claude is started again on its conversation, and it is idle, as it was. Nothing

@@ -33,6 +33,8 @@ struct FakeHost {
     setup_limit: Mutex<Option<Duration>>,
     /// The Claude account a chat is on (missing: the default login).
     accounts: Mutex<HashMap<String, PathBuf>>,
+    /// The endpoint id each chat runs on (missing: it runs on Claude), as the app's config has it.
+    on_endpoints: Mutex<HashMap<String, String>>,
     /// The threads asked to follow their main agent's account, and what came of it (None: it was moved).
     followed: Mutex<Vec<String>>,
     follow_says: Mutex<Option<Result<Followed, String>>>,
@@ -125,6 +127,9 @@ impl Host for FakeHost {
     }
     fn account(&self, slot: &str) -> Option<PathBuf> {
         self.accounts.lock().unwrap().get(slot).cloned()
+    }
+    fn endpoint_of(&self, slot: &str) -> Option<String> {
+        self.on_endpoints.lock().unwrap().get(slot).cloned()
     }
     fn follow_account<'a>(&'a self, slot: &'a str) -> Fut<'a, Result<Followed, String>> {
         Box::pin(async move {
@@ -1114,6 +1119,42 @@ async fn an_agent_that_cant_be_woken_tells_the_lead_and_is_not_sent_the_message(
     assert!(host.sent.lock().unwrap().is_empty());
     // Still asleep, so it can be tried again.
     assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("asleep"));
+}
+
+#[tokio::test]
+async fn an_idle_thread_on_an_endpoint_whose_key_changed_is_put_to_sleep_and_a_message_wakes_it() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "login").await;
+    o.observe("w1", &done("first pass"));
+    *host.on_endpoints.lock().unwrap() = HashMap::from([("w1".to_string(), "ep1".to_string())]);
+    o.sleep_idle_on("ep1").await;
+    assert!(matches!(o.inner.lock().unwrap().workers.get("w1").unwrap().status, Status::Asleep));
+    assert_eq!(host.stopped.lock().unwrap().clone(), vec!["w1".to_string()]);
+    // The next message wakes it, on the address and key saved now.
+    call(&o, "message_thread", json!({"id": "w1", "text": "again"})).await.unwrap();
+    assert_eq!(host.restarted.lock().unwrap().clone(), vec!["w1".to_string()]);
+    assert!(matches!(o.inner.lock().unwrap().workers.get("w1").unwrap().status, Status::Working));
+}
+
+#[tokio::test]
+async fn a_working_thread_on_the_changed_endpoint_is_left_alone() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "login").await;
+    *host.on_endpoints.lock().unwrap() = HashMap::from([("w1".to_string(), "ep1".to_string())]);
+    o.sleep_idle_on("ep1").await;
+    assert!(host.stopped.lock().unwrap().is_empty());
+    assert!(matches!(o.inner.lock().unwrap().workers.get("w1").unwrap().status, Status::Working));
+}
+
+#[tokio::test]
+async fn an_idle_thread_on_another_endpoint_is_left_alone() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "login").await;
+    o.observe("w1", &done("first pass"));
+    *host.on_endpoints.lock().unwrap() = HashMap::from([("w1".to_string(), "ep2".to_string())]);
+    o.sleep_idle_on("ep1").await;
+    assert!(host.stopped.lock().unwrap().is_empty());
+    assert!(matches!(o.inner.lock().unwrap().workers.get("w1").unwrap().status, Status::Idle));
 }
 
 #[tokio::test]
