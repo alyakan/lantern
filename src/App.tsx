@@ -138,7 +138,7 @@ import { AutoPausedBar } from "./components/AutoPausedBar";
 import { hasThreads, parentOf, threadQuestion, threadsOf } from "./lib/threads";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
-import { windowOf } from "./lib/contextShare";
+import { windowOf, withEndpointWindows } from "./lib/contextShare";
 import { lostText, teamMain } from "./lib/orchestraView";
 import { ProjectSetupContext, pushProjectSetups, runCommandOf, type ProjectSetup, type SetupByFolder } from "./lib/projectSetup";
 import { NO_HOOKS, readHooks, type HookTable, type ProjectHooks } from "./lib/chatHooks";
@@ -516,6 +516,10 @@ export default function App() {
   useEffect(() => {
     api.listProviders().then(setProviderList, () => setProviderList([]));
   }, []);
+  useEffect(() => {
+    const known = withEndpointWindows(windows, providerList ?? []);
+    if (known !== windows) setWindows(known);
+  }, [providerList]);
   const providers = useMemo(() => choicesOf(providerList && state.claudePath && !providerList.some((p) => p.id === CLAUDE) ? [{ id: CLAUDE, capabilities: CLAUDE_CAPABILITIES, binary: state.claudePath, models: ["opus", "sonnet", "haiku"] }, ...providerList] : providerList), [providerList, state.claudePath]);
   /** A provider the chat can start on: Claude Code always (the window has found it), another only while its CLI is installed. */
   const listingOf = (id: string) => providers.list.find((p) => p.id === id);

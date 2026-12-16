@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { EndpointsSettings } from "./EndpointsSettings";
 
-type Saved = { id: string; name: string; url: string; key_env: string | null; models: string[]; auto_mode?: boolean };
+type Saved = { id: string; name: string; url: string; key_env: string | null; models: string[]; auto_mode?: boolean; context_tokens?: number | null; lean?: boolean };
 let calls: [string, Record<string, unknown>][] = [];
 let listed: (Saved & { key_set: boolean | null; saved_key?: boolean })[] = [];
 let answers: Record<string, unknown> = {};
@@ -78,7 +78,7 @@ describe("Settings → Endpoints: a saved key", () => {
   });
 
   it("doesn't name the endpoint for Fetch once its address was edited: the saved key is only for the address it was saved with", async () => {
-    answers.fetch = ["qwen3:8b"];
+    answers.fetch = { models: ["qwen3:8b"], context_tokens: null };
     backend();
     render(<EndpointsSettings onSaved={() => {}} />);
     await screen.findByLabelText("API key for Ollama");
@@ -88,7 +88,7 @@ describe("Settings → Endpoints: a saved key", () => {
   });
 
   it("asks Fetch to use the endpoint's saved key by its id", async () => {
-    answers.fetch = ["qwen3:8b"];
+    answers.fetch = { models: ["qwen3:8b"], context_tokens: null };
     backend();
     render(<EndpointsSettings onSaved={() => {}} />);
     await screen.findByLabelText("API key for Ollama");
@@ -136,7 +136,7 @@ describe("Settings → Endpoints", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     // The id is the backend's to make; the key is a variable's NAME, and nothing else about a key goes.
-    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "OpenRouter", url: "https://openrouter.ai/api", key_env: "OPENROUTER_API_KEY", models: ["openai/gpt-5", "anthropic/claude-sonnet-4-5"], auto_mode: false }] }]);
+    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "OpenRouter", url: "https://openrouter.ai/api", key_env: "OPENROUTER_API_KEY", models: ["openai/gpt-5", "anthropic/claude-sonnet-4-5"], auto_mode: false, context_tokens: null, lean: false }] }]);
   });
 
   it("has Auto off for an endpoint until it is allowed, says its model approves its own actions, and saves the choice", async () => {
@@ -150,7 +150,7 @@ describe("Settings → Endpoints", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "ollama", name: "Ollama", url: "http://localhost:11434", key_env: "OLLAMA_API_KEY", models: ["qwen3:8b"], auto_mode: true }] }]);
+    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "ollama", name: "Ollama", url: "http://localhost:11434", key_env: "OLLAMA_API_KEY", models: ["qwen3:8b"], auto_mode: true, context_tokens: null, lean: false }] }]);
   });
 
   it("shows why saving was refused, in the backend's words, and doesn't tell the window", async () => {
@@ -167,7 +167,7 @@ describe("Settings → Endpoints", () => {
 
   it("fills the models in from the endpoint, and says why when it can't", async () => {
     backend();
-    answers.fetch = ["qwen3:8b", "gpt-oss:20b"];
+    answers.fetch = { models: ["qwen3:8b", "gpt-oss:20b"], context_tokens: null };
     render(<EndpointsSettings onSaved={() => {}} />);
     await screen.findByDisplayValue("Ollama");
     fireEvent.click(screen.getByRole("button", { name: "Fetch models" }));
@@ -190,5 +190,40 @@ describe("Settings → Endpoints", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(sent("save_endpoints")).toEqual([{ endpoints: [] }]);
+  });
+
+  it("sets up llama.cpp on another computer: a lean start, and the context size and model its server reports", async () => {
+    listed = [];
+    backend();
+    answers.fetch = { models: ["qwen4"], context_tokens: 98304 };
+    render(<EndpointsSettings onSaved={() => {}} />);
+    await screen.findByText(/No endpoints yet/);
+    fireEvent.click(screen.getByRole("button", { name: "llama.cpp" }));
+    fireEvent.change(screen.getByDisplayValue("http://localhost:8080"), { target: { value: "http://192.168.1.20:8080" } });
+    expect(screen.getByRole("checkbox", { name: "Lean start" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Fetch models" }));
+    expect(await screen.findByDisplayValue("98304")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "llama.cpp", url: "http://192.168.1.20:8080", key_env: null, models: ["qwen4"], auto_mode: false, context_tokens: 98304, lean: true }] }]));
+  });
+
+  it("keeps a typed context size when the server reports none, takes 96k for 98304, and says when a size is too small or no number", async () => {
+    backend();
+    answers.fetch = { models: ["qwen3:8b"], context_tokens: null };
+    render(<EndpointsSettings onSaved={() => {}} />);
+    const size = await screen.findByLabelText(/^Context size/);
+    fireEvent.change(size, { target: { value: "8000" } });
+    expect(screen.getByText("Claude Code needs at least 32,768 tokens.")).toBeInTheDocument();
+    fireEvent.change(size, { target: { value: "lots" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ollama's context size isn't a number of tokens");
+    expect(sent("save_endpoints")).toEqual([]);
+    fireEvent.change(size, { target: { value: "96k" } });
+    fireEvent.click(screen.getByRole("button", { name: "Fetch models" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Fetch models" })).toBeEnabled());
+    expect(size).toHaveValue("96k");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent("save_endpoints")).toHaveLength(1));
+    expect((sent("save_endpoints")[0].endpoints as Saved[])[0]).toMatchObject({ context_tokens: 98304, lean: false });
   });
 });

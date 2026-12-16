@@ -9,9 +9,10 @@ export interface EndpointsSettingsProps {
 }
 
 /** A starting point for each common server: where it listens, and the variable its key is usually in. */
-const PRESETS: { label: string; url: string; keyEnv: string | null }[] = [
+const PRESETS: { label: string; url: string; keyEnv: string | null; lean?: boolean }[] = [
   { label: "Ollama", url: "http://localhost:11434", keyEnv: null },
   { label: "LM Studio", url: "http://localhost:1234", keyEnv: null },
+  { label: "llama.cpp", url: "http://localhost:8080", keyEnv: null, lean: true },
   { label: "LiteLLM", url: "http://localhost:4000", keyEnv: "LITELLM_API_KEY" },
   { label: "OpenRouter", url: "https://openrouter.ai/api", keyEnv: "OPENROUTER_API_KEY" },
 ];
@@ -21,6 +22,8 @@ interface Row extends Endpoint {
   key: string;
   /** The models as typed (one per line, or separated by commas or spaces). */
   modelsText: string;
+  /** The context size as typed. */
+  contextText: string;
   keySet: boolean | null;
   /** A key is saved for it in the Keychain (it wins over the variable). */
   savedKey: boolean;
@@ -36,10 +39,18 @@ interface Row extends Endpoint {
 
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e));
 const parseModels = (text: string) => [...new Set(text.split(/[\s,]+/).filter(Boolean))];
+/** "98304", "98,304" or "96k" as tokens; null for nothing typed, NaN for what isn't a size. */
+const parseContext = (text: string): number | null => {
+  const t = text.trim().toLowerCase().replace(/[,\s_]/g, "");
+  if (!t) return null;
+  return /^\d+k?$/.test(t) ? parseInt(t, 10) * (t.endsWith("k") ? 1024 : 1) : NaN;
+};
+/** The least Claude Code can work in (the backend's CONTEXT_TOKENS). */
+const LEAST_CONTEXT = 32_768;
 let nextKey = 0;
 
-const rowOf = (e: Endpoint, keySet: boolean | null, savedKey = false): Row => ({ ...e, key: `row-${nextKey++}`, modelsText: e.models.join("\n"), keySet, savedKey, savedUrl: e.url, keyDraft: "", keyError: null, fetchError: null, fetching: false });
-const endpointOf = (r: Row): Endpoint => ({ id: r.id, name: r.name, url: r.url, key_env: r.key_env?.trim() ? r.key_env.trim() : null, models: parseModels(r.modelsText), auto_mode: r.auto_mode ?? false });
+const rowOf = (e: Endpoint, keySet: boolean | null, savedKey = false): Row => ({ ...e, key: `row-${nextKey++}`, modelsText: e.models.join("\n"), contextText: e.context_tokens ? String(e.context_tokens) : "", keySet, savedKey, savedUrl: e.url, keyDraft: "", keyError: null, fetchError: null, fetching: false });
+const endpointOf = (r: Row): Endpoint => ({ id: r.id, name: r.name, url: r.url, key_env: r.key_env?.trim() ? r.key_env.trim() : null, models: parseModels(r.modelsText), auto_mode: r.auto_mode ?? false, context_tokens: parseContext(r.contextText), lean: r.lean ?? false });
 
 /**
  * Settings → Endpoints: where a chat can run besides Anthropic's. Claude Code is sent to the endpoint (a LiteLLM or OpenRouter
@@ -73,17 +84,18 @@ export function EndpointsSettings({ onSaved }: EndpointsSettingsProps) {
   }, [rows?.length]);
 
   if (!rows) return <div className="settings-loading">Loading…</div>;
-  const dirty = JSON.stringify(rows.map(endpointOf)) !== saved;
+  // What isn't a size is NaN, which JSON writes as it does none at all.
+  const dirty = JSON.stringify(rows.map(endpointOf)) !== saved || rows.some((r) => Number.isNaN(parseContext(r.contextText)));
   const change = (key: string, patch: Partial<Row>) => setRows((all) => (all ?? []).map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const add = (preset?: (typeof PRESETS)[number]) => {
-    const row = rowOf({ id: "", name: preset?.label ?? "", url: preset?.url ?? "", key_env: preset?.keyEnv ?? null, models: [] }, null);
+    const row = rowOf({ id: "", name: preset?.label ?? "", url: preset?.url ?? "", key_env: preset?.keyEnv ?? null, models: [], lean: preset?.lean ?? false }, null);
     fresh.current = `endpoint-name-${row.key}`;
     setRows((all) => [...(all ?? []), row]);
   };
   const fetchModels = (r: Row) => {
     change(r.key, { fetching: true, fetchError: null });
     api.fetchEndpointModels(r.url, r.key_env?.trim() ? r.key_env.trim() : null, r.id && r.url.trim() === r.savedUrl ? r.id : null).then(
-      (models) => change(r.key, { fetching: false, modelsText: models.join("\n") }),
+      (served) => change(r.key, { fetching: false, modelsText: served.models.join("\n"), ...(served.context_tokens ? { contextText: String(served.context_tokens) } : {}) }),
       (e) => change(r.key, { fetching: false, fetchError: errText(e) }),
     );
   };
@@ -102,6 +114,8 @@ export function EndpointsSettings({ onSaved }: EndpointsSettingsProps) {
     );
   };
   const save = () => {
+    const wrong = rows.find((r) => Number.isNaN(parseContext(r.contextText)));
+    if (wrong) return setError(`${wrong.name || "An endpoint"}'s context size isn't a number of tokens (98304, say).`);
     setSaving(true);
     setError(null);
     api.saveEndpoints(rows.map(endpointOf)).then(
@@ -123,11 +137,12 @@ export function EndpointsSettings({ onSaved }: EndpointsSettingsProps) {
         <div>
           <h2 className="mode-guide-title">Endpoints</h2>
           <p className="mode-guide-summary">
-            Run a chat on a model that isn't Anthropic's: Claude Code is sent to an endpoint that speaks Anthropic's Messages API (/v1/messages), such as LiteLLM, OpenRouter, Ollama or LM Studio. A chat on an endpoint sends its messages to the endpoint, not to Anthropic, and has no advisor, effort level or price, and no Auto mode unless you allow it below; skills and Lantern's tools stay. Anthropic doesn't support non-Claude models in Claude Code, so some things may not work on every model.
+            Run a chat on a model that isn't Anthropic's: Claude Code is sent to an endpoint that speaks Anthropic's Messages API (/v1/messages), such as LiteLLM, OpenRouter, Ollama, LM Studio or llama.cpp. A chat on an endpoint sends its messages to the endpoint, not to Anthropic, and has no advisor, effort level or price, and no Auto mode unless you allow it below; skills and Lantern's tools stay. Anthropic doesn't support non-Claude models in Claude Code, so some things may not work on every model.
           </p>
         </div>
       </div>
       <SettingsHint>A key goes either in a field here, kept in your Mac's Keychain and sent only to this endpoint (over https, or to this Mac's own network), or in an environment variable you name and set in your shell (~/.zshrc or ~/.zprofile). A saved key wins over the variable.</SettingsHint>
+      <SettingsHint>A model on your own computer (llama.cpp, say): add it with its button below. If the server is another computer on your network, put that computer's address in the URL (http://192.168.1.20:8080) and save. If it was started with --api-key, save the same key in the key field. Then press Fetch models, which also fills in the context size when the server says it, and leave Lean start on.</SettingsHint>
       {error && (
         <div className="settings-error" role="alert">
           {error}
@@ -177,7 +192,19 @@ export function EndpointsSettings({ onSaved }: EndpointsSettingsProps) {
                   Models <span className="settings-row-sub">(one per line; the first is a new chat's)</span>
                   <textarea rows={3} value={r.modelsText} placeholder={"qwen3-coder:30b\nopenai/gpt-5"} spellCheck={false} onChange={(e) => change(r.key, { modelsText: e.target.value })} />
                 </label>
+                <label>
+                  Context size <span className="settings-row-sub">(tokens, optional)</span>
+                  <input value={r.contextText} placeholder="98304" inputMode="numeric" spellCheck={false} onChange={(e) => change(r.key, { contextText: e.target.value })} />
+                </label>
+                <span className={`settings-row-sub endpoint-context${(parseContext(r.contextText) ?? LEAST_CONTEXT) >= LEAST_CONTEXT ? "" : " endpoint-fetch-error"}`}>
+                  {(parseContext(r.contextText) ?? LEAST_CONTEXT) >= LEAST_CONTEXT ? "What the server holds in one conversation (llama.cpp's --ctx-size, with -np 1). The chat is compacted before it fills. Empty: Claude Code assumes a million." : `Claude Code needs at least ${LEAST_CONTEXT.toLocaleString("en-US")} tokens.`}
+                </span>
                 {r.fetchError && <span className="settings-row-sub endpoint-fetch-error">{r.fetchError}</span>}
+                <label className="general-option wide">
+                  <input type="checkbox" checked={r.lean ?? false} onChange={(e) => change(r.key, { lean: e.target.checked })} />
+                  <span>Lean start</span>
+                </label>
+                <span className="settings-row-sub wide">For a small context window: a chat starts with under 10,000 tokens loaded instead of 20,000 or more. It keeps the shell, file edits, permission cards, questions, the checklist, your hooks and the project's CLAUDE.md. It goes without plugins, other MCP servers, subagents, web search, Claude's own memory notes and starting threads. A chat that is already open picks up a change here when you reopen it.</span>
                 <label className="general-option wide">
                   <input type="checkbox" checked={r.auto_mode ?? false} onChange={(e) => change(r.key, { auto_mode: e.target.checked })} />
                   <span>Allow Auto mode</span>

@@ -2747,6 +2747,7 @@ a.pulls-title:hover { color: var(--accent-ink); }
 /* Settings → Endpoints: one form per endpoint, on the MCP form's grid; what spans it is the models, the notes and the buttons. */
 .endpoint-row { border: none; background: none; }
 .endpoint-fields > label.wide, .endpoint-fields > .settings-row-sub, .endpoint-actions { grid-column: 1 / -1; }
+.endpoint-fields > label.general-option { flex-direction: row; align-items: center; }
 .endpoint-fetch-error { color: var(--text); }
 .endpoint-actions, .endpoint-add { display: flex; align-items: center; gap: 8px; }
 .endpoint-add { padding-top: 4px; }

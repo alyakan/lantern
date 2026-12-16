@@ -13,7 +13,7 @@ import type { PastedImage } from "./lib/images";
 import type { TodoCount, TodoEdit, TodoListing, TodoReminder } from "./lib/todos";
 import type { WindowDesk } from "./lib/desk";
 import type { WindowWork } from "./lib/phoneWork";
-import type { AsideEvent, AuthState, CaptureStatus, ChatSearchResults, HermesStatus, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, FileDiff, FolderSessions, HistoryPage, FoundFile, GhAccess, HostedProvider, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, Account, Endpoint, EndpointStatus, OldLocation, OpenedSession, OpenPr, ProjectPulls, ProviderInfo, RepoStatus, LinearWork, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RuleEntry, SessionSummary, Settings, SetupSuggestion, ShipInfo, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, UiEvent, UpdateInfo, UpdateState } from "./types";
+import type { Account, AsideEvent, AuthState, CaptureStatus, ChatSearchResults, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, Endpoint, EndpointStatus, FileDiff, FolderSessions, FoundFile, GhAccess, HermesStatus, HistoryPage, HostedProvider, LinearWork, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, OldLocation, OpenedSession, OpenPr, ProjectPulls, ProviderInfo, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RepoStatus, RuleEntry, Served, SessionSummary, Settings, SetupSuggestion, ShipInfo, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, UiEvent, UpdateInfo, UpdateState } from "./types";
 
 /** What the Changes pane compares against: the chat's start, the last message sent, or git's last commit. */
 export type ChangeScope = "session" | "turn" | "git" | "pr" | "branch" | "commit";
@@ -109,7 +109,7 @@ export const api = {
   /** Saves the whole list; rejects, in words, with what to fix. Resolves to what was kept (ids made for new ones). */
   saveEndpoints: (endpoints: Endpoint[]) => invoke<Endpoint[]>("save_endpoints", { endpoints }),
   /** Asks an endpoint what models it serves; rejects, in words, when it can't say (then they are typed). */
-  fetchEndpointModels: (url: string, keyEnv: string | null, endpointId: string | null = null) => invoke<string[]>("fetch_endpoint_models", { url, keyEnv, endpointId }),
+  fetchEndpointModels: (url: string, keyEnv: string | null, endpointId: string | null = null) => invoke<Served>("fetch_endpoint_models", { url, keyEnv, endpointId }),
   /** Which providers run on an API key and which keys are saved. Never a key. */
   providerAuthState: () => invoke<AuthState>("provider_auth_state"),
   /** Hermes Agent: installed, and running on the Claude subscription plugin (see hermes.rs). */

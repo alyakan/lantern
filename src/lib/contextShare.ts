@@ -1,6 +1,7 @@
 import { isBusy } from "../sessions";
 import type { State } from "../store";
 import { FULL_AT, WARN_AT } from "../components/ContextMeter";
+import type { ProviderListing } from "../types";
 import { nodeStatus } from "./orchestraView";
 
 /**
@@ -13,6 +14,12 @@ export function windowOf(s: Pick<State, "model" | "contextWindow" | "contextUsed
   const model = s.model;
   const window = (model && known[model]) || s.contextWindow || (model && /\[1m\]/i.test(model) ? 1_000_000 : null) || null;
   return window !== null && s.contextUsed !== null && s.contextUsed > window ? null : window;
+}
+
+/** `known` with the context size the user gave each endpoint, for its models: the meter is right from a chat's first reply, not after its first turn. The same object when nothing changed. */
+export function withEndpointWindows(known: Record<string, number>, list: Pick<ProviderListing, "models" | "endpoint">[]): Record<string, number> {
+  const said = list.flatMap((l) => (l.endpoint?.context_tokens ? l.models.map((m) => [m, l.endpoint!.context_tokens!] as const) : []));
+  return said.every(([m, n]) => known[m] === n) ? known : { ...known, ...Object.fromEntries(said) };
 }
 
 /** "Compact all" compacts the agents using more of their context than this. */

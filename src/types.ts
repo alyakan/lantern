@@ -71,7 +71,7 @@ export interface ProviderListing extends ProviderInfo {
   /** Its program, for starting a chat on it. Null for Claude Code when the window already found it. */
   binary: string | null;
   /** For an endpoint the user set up (run by Claude Code): which one. Null for every CLI. Its `id` here is "gateway:<endpoint id>". */
-  endpoint?: { id: string; name: string } | null;
+  endpoint?: { id: string; name: string; context_tokens?: number | null } | null;
 }
 
 /** A Claude account added in Settings → Accounts (the backend's `Account`): a login of its own, besides the default one. */
@@ -91,6 +91,17 @@ export interface Endpoint {
   models: string[];
   /** Its chats may run on Auto, where the endpoint's own model approves their actions. Missing (an older backend) is off. */
   auto_mode?: boolean;
+  /** How many tokens its server holds in one conversation; null or missing leaves it to Claude Code (which takes it for a million). */
+  context_tokens?: number | null;
+  /** Its chats start with only what they need loaded, for a model with a small window. */
+  lean?: boolean;
+}
+
+/** What an endpoint's model list says of it. */
+export interface Served {
+  models: string[];
+  /** What its server holds in one conversation, when it says (llama.cpp does). */
+  context_tokens: number | null;
 }
 
 /** An endpoint with whether its key variable is set in the login shell (null: it has none). */

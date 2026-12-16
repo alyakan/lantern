@@ -29,7 +29,7 @@ const providerInfo = (id: unknown) => (id === "codex" ? CODEX_INFO : id === "gat
 /** Which provider each chat runs on (absent: Claude). */
 const slotProvider: Record<string, string> = {};
 /** The endpoints saved (with `endpoints`: one to begin with, as Settings → Endpoints lists them). */
-type MockEndpoint = { id: string; name: string; url: string; key_env: string | null; models: string[] };
+type MockEndpoint = { id: string; name: string; url: string; key_env: string | null; models: string[]; context_tokens?: number | null; lean?: boolean };
 const mockAccounts: { id: string; name: string }[] = typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "1" ? [{ id: "work", name: "Work" }] : [];
 let mockEndpoints: MockEndpoint[] = [];
 const MOCK_DEEPSEEK = { url: "https://api.deepseek.com/anthropic", models: ["deepseek-v4-pro", "deepseek-flash"] };
@@ -1795,7 +1795,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return [
             ...(new URLSearchParams(location.search).get("claude") === "missing" ? [] : [{ ...CLAUDE_INFO, models: ["opus", "sonnet", "haiku"], binary: null }]),
             ...(SECOND_PROVIDER ? [{ ...CODEX_INFO, models: CODEX_MODELS, binary: "/Users/you/.local/bin/codex" }] : []),
-            ...mockEndpoints.map((e) => ({ ...GATEWAY_INFO, models: e.models, binary: null, endpoint: { id: e.id, name: e.name } })),
+            ...mockEndpoints.map((e) => ({ ...GATEWAY_INFO, models: e.models, binary: null, endpoint: { id: e.id, name: e.name, context_tokens: e.context_tokens ?? null } })),
           ];
         case "list_endpoints":
           return mockEndpoints.map((e) => ({ ...e, key_set: e.key_env ? e.key_env === "OLLAMA_API_KEY" : null, saved_key: mockAuth.endpoint_keys.includes(e.id) }));
@@ -1842,7 +1842,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return mockEndpoints;
         }
         case "fetch_endpoint_models":
-          return String(a.url).includes("11434") ? ["qwen3:8b", "llama3", "gpt-oss:20b"] : Promise.reject("Couldn't reach it. Is it running?");
+          return String(a.url).includes("11434") ? { models: ["qwen3:8b", "llama3", "gpt-oss:20b"], context_tokens: null } : String(a.url).includes(":8080") ? { models: ["qwen4"], context_tokens: 98304 } : Promise.reject("Couldn't reach it. Is it running?");
         case "user_name":
           return "Sam Rivera";
         case "work_folder":

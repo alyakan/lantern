@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState, type State } from "../store";
-import { contextShare, windowOf } from "./contextShare";
+import { contextShare, windowOf, withEndpointWindows } from "./contextShare";
 
 const chat = (over: Partial<State>): State => ({ ...initialState, ...over });
 
@@ -47,5 +47,16 @@ describe("contextShare", () => {
 
   it("has only the tokens, no percent and no warning, when nothing says what the window is", () => {
     expect(contextShare(chat({ model: "claude-sonnet-5-5", contextUsed: 312_000, contextWindow: null }))).toEqual({ used: 312_000, window: null, percent: null, level: null });
+  });
+});
+
+describe("withEndpointWindows", () => {
+  const pc = { models: ["qwen4"], endpoint: { id: "pc", name: "PC", context_tokens: 98_304 } };
+  it("has an endpoint's models at the size the user gave it, in place of what was known", () => {
+    expect(withEndpointWindows({ qwen4: 1_000_000, "claude-opus-5-5": 1_000_000 }, [pc])).toEqual({ qwen4: 98_304, "claude-opus-5-5": 1_000_000 });
+  });
+  it("is the same object when there is nothing to say", () => {
+    const known = { qwen4: 98_304 };
+    expect(withEndpointWindows(known, [pc, { models: ["claude-opus-5-5"] }, { models: ["gpt-5"], endpoint: { id: "o", name: "O", context_tokens: null } }])).toBe(known);
   });
 });
