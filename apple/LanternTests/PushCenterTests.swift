@@ -2,9 +2,9 @@ import Testing
 import UserNotifications
 @testable import Lantern
 
-/// The tap itself needs a real phone, so a UNNotificationResponse can't be made here. These check the two delegate methods
-/// still have the signatures UIKit looks for: a wrong one (an `async` form, or `@Sendable` on the handler) silently stops
-/// matching, and the tap crashes instead of opening the chat.
+/// A UNNotificationResponse can't be made in a test, so a tap itself needs a real phone. This checks that the two delegate
+/// methods still have the signatures the system looks for. It can't tell them from the `async` forms, which answer to the same
+/// selectors but call the handler off the main thread (see PushCenter).
 @Suite("The push center's delegate methods")
 struct PushCenterTests {
     @Test func respondsToTheDelegateSelectors() {
