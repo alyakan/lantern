@@ -9,7 +9,7 @@ use crate::git;
 use crate::merge_tests::{self, Capped, Detected, Report};
 use crate::permission::bridge::OrchestraHandler;
 use crate::permission::protocol::BridgeResponse;
-use crate::endpoints::{hide, ThreadEndpoint};
+use crate::endpoints::{hide, hide_in, ThreadEndpoint};
 use crate::provider::ProviderId;
 use crate::setup;
 use crate::ui_event::UiEvent;
@@ -758,6 +758,17 @@ impl Orchestra {
         hide(text, &self.host.private_words(main))
     }
 
+    /// The same, for what thread `slot` says or asks, before any of it is cut short to be quoted.
+    fn hidden_event(&self, slot: &str, ev: &UiEvent) -> Option<UiEvent> {
+        let words = self.host.private_words(&self.parent_of(slot)?);
+        if words.is_empty() {
+            return None;
+        }
+        let mut value = serde_json::to_value(ev).ok()?;
+        hide_in(&mut value, &words);
+        serde_json::from_value(value).ok()
+    }
+
     async fn call_tool(self: &Arc<Self>, main: &str, tool: &str, args: &Value) -> Result<String, String> {
         match tool {
             "start_thread" => self.start_thread(main, args).await,
@@ -1294,6 +1305,7 @@ impl Orchestra {
                 }
             }
         };
+        let events: Vec<UiEvent> = events.into_iter().map(|e| self.hidden_event(&id, &e).unwrap_or(e)).collect();
         let entries = condense(&events);
         if entries.is_empty() {
             return Ok("Nothing recorded yet.".into());
@@ -1979,9 +1991,11 @@ impl Orchestra {
     /// The user answered a worker's question card (in its chat or the lead's): the main agent hears the question and the
     /// answer with its next wake-up, not in a turn of its own. `answered` is AskUserQuestion's input with the answers in.
     pub fn note_question_answered(&self, slot: &str, answered: &Value) {
+        let mut answered = answered.clone();
+        hide_in(&mut answered, &self.parent_of(slot).map(|main| self.host.private_words(&main)).unwrap_or_default());
         let mut inner = self.inner.lock().unwrap();
         let Some(w) = inner.workers.get(slot) else { return };
-        let Some(answers) = answers_summary(answered) else { return };
+        let Some(answers) = answers_summary(&answered) else { return };
         let main = w.parent.clone();
         let text = format!("[Lantern: thread \"{}\" ({slot}) asked the user with a card, and the user answered it; the answer went straight to the thread. Question → answer (quoted): \"{answers}\"]", w.name);
         push_note(&mut inner, &main, text);
@@ -2032,6 +2046,8 @@ impl Orchestra {
     /// main agent should hear of become wake-ups.
     pub fn observe(self: &Arc<Self>, slot: &str, ev: &UiEvent) {
         // Asked of the app before the lock below is taken, which the app may be waiting for.
+        let clean = matches!(ev, UiEvent::AssistantText { parent: None, .. } | UiEvent::TurnDone { .. } | UiEvent::PermissionRequested { .. }).then(|| self.hidden_event(slot, ev)).flatten();
+        let ev = clean.as_ref().unwrap_or(ev);
         let account = matches!(ev, UiEvent::PlanUsage { .. } | UiEvent::WeekUsage { .. }).then(|| self.host.account(slot));
         let mut guard = self.inner.lock().unwrap();
         let inner = &mut *guard;

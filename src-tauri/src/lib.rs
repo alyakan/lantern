@@ -1754,8 +1754,12 @@ impl orchestra::Host for AppHost {
             if cfg.resume.is_none() {
                 return Err("It has no conversation to carry on.".into());
             }
-            // Its endpoint as it is saved now: one that was removed doesn't start again, here or on Claude.
+            // Its endpoint as it is saved now: one that was removed, or switched off for other chats, doesn't start again, here or
+            // on Claude.
             if let Some(id) = cfg.endpoint.as_ref().map(|e| e.id.clone()) {
+                if let Some(main) = state.orchestra.parent_of(slot) {
+                    may_wake_there(&state, &main, &cfg.helper.role, &id)?;
+                }
                 let (launch, model) = gateway_for(&state, Some(&id), cfg.model.clone(), &cfg.folder).await.map_err(|e| endpoints::hide(e, &endpoint_words(&state, &id)))?;
                 cfg.endpoint = Some(launch);
                 cfg.model = Some(model);
@@ -2281,6 +2285,17 @@ fn other_endpoint(lead: &SessionConfig, asked: Option<&str>) -> Option<String> {
     asked.filter(|id| lead.endpoint.as_ref().map(|e| e.id.as_str()) != Some(*id)).map(String::from)
 }
 
+/// Whether a thread of `main` may start again on endpoint `id`: as when it was started, so a switch turned off since holds. A chat
+/// the user started there themselves and moved under `main` (it runs as the ordinary chat it was) needs no switch.
+fn may_wake_there(state: &AppState, main: &str, role: &Role, id: &str) -> Result<(), String> {
+    let lead = state.slots.get(main).ok().and_then(|s| s.config.lock().unwrap().clone());
+    if wake_needs_switch(lead.as_ref(), role, id) { state.endpoints.thread_target(id) } else { Ok(()) }
+}
+
+fn wake_needs_switch(lead: Option<&SessionConfig>, role: &Role, id: &str) -> bool {
+    matches!(role, Role::Worker { .. }) && lead.is_none_or(|lead| other_endpoint(lead, Some(id)).is_some())
+}
+
 /// A thread's `cfg`, cloned from its coordinator's, moved to the user's endpoint in `launch`, on `model`: as a chat started there,
 /// with nothing of what the coordinator runs on (another provider, or an endpoint with a key and an address of its own).
 fn on_endpoint(cfg: &mut SessionConfig, launch: GatewayLaunch, model: String, binary: std::path::PathBuf) {
@@ -2664,6 +2679,7 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         }
     };
     let ceiling = settings.worker.as_ref().map(|w| main_ceiling(state, &w.parent));
+    let woken_by = settings.worker.as_ref().map(|w| w.parent.clone());
     // A thread's folder is a worktree of its coordinator's project, so it gets the notes that one started with.
     let notes = match &settings.worker {
         Some(w) => state.slots.get(&w.parent).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(notes_for_thread)),
@@ -2698,6 +2714,9 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         endpoint,
         config_dir,
     };
+    if let (Some(main), Some(e)) = (&woken_by, &cfg.endpoint) {
+        may_wake_there(state, main, &cfg.helper.role, &e.id)?;
+    }
     cfg.helper.coordinator = cfg.helper.role == Role::Main && settings.coordinator;
     cfg.helper.review_threads = cfg.helper.role == Role::Main && settings.review_threads;
     cap_mode(&mut cfg, ceiling);
@@ -6503,6 +6522,15 @@ mod tests {
         // The endpoint a chat runs on itself is not another one: a thread there is cloned from it, switch or no switch.
         let own = SessionConfig { provider: ProviderId::Gateway, endpoint: deepseek(), ..thread_config() };
         assert_eq!((other_endpoint(&own, Some("deepseek")), other_endpoint(&own, None)), (None, None));
+    }
+
+    /// A sleeping thread wakes on an endpoint by the same rule it was started by.
+    #[test]
+    fn a_thread_needs_the_endpoints_switch_to_wake_there_unless_its_coordinator_runs_there_or_the_user_started_it() {
+        let worker = Role::Worker { name: "w".into(), read_only: false };
+        let lead = SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.test".into(), key: None, auto_mode: false, context_tokens: None, lean: false }), ..thread_config() };
+        assert!(wake_needs_switch(Some(&lead), &worker, "llama-cpp") && wake_needs_switch(Some(&thread_config()), &worker, "llama-cpp") && wake_needs_switch(None, &worker, "llama-cpp"));
+        assert!(!wake_needs_switch(Some(&lead), &worker, "deepseek") && !wake_needs_switch(Some(&thread_config()), &Role::Normal, "llama-cpp"));
     }
 
     /// Auto on an endpoint only where its own setting and the coordinator both allow it.

@@ -405,7 +405,7 @@ async fn a_thread_on_an_endpoint_gets_auto_only_where_both_allow_it() {
 async fn a_coordinator_never_reads_an_endpoints_address_or_key() {
     let (host, o, _repo, _wt) = setup();
     *host.endpoints.lock().unwrap() = vec![endpoint("pc", "My PC", &["qwen4"], false)];
-    *host.private.lock().unwrap() = vec![("192.168.1.20:8080".into(), "My PC".into()), ("sk-secret".into(), "[its key]".into())];
+    *host.private.lock().unwrap() = vec![("192.168.1.20:8080".into(), "My PC".into()), ("sk-secret".into(), "(its key)".into())];
     call(&o, "start_thread", json!({"name": "x", "brief": "y", "provider": "My PC"})).await.unwrap();
     let said = "No answer from 192.168.1.20:8080 with sk-secret";
     *host.transcript.lock().unwrap() = vec![UiEvent::AssistantText { parent: None, block_id: "b".into(), text: said.into() }];
@@ -413,7 +413,7 @@ async fn a_coordinator_never_reads_an_endpoints_address_or_key() {
     o.observe("w1", &UiEvent::AssistantText { parent: None, block_id: "b".into(), text: said.into() });
     o.observe("w1", &done(said));
     let mut read = host.wakes();
-    assert!(read[0].contains("No answer from My PC with [its key]"), "{read:?}");
+    assert!(read[0].contains("No answer from My PC with (its key)"), "{read:?}");
     read.push(call(&o, "list_threads", json!({})).await.unwrap());
     read.push(call(&o, "read_thread", json!({"id": "w1"})).await.unwrap());
     *host.spawn_fails.lock().unwrap() = Some(said.into());
@@ -422,6 +422,20 @@ async fn a_coordinator_never_reads_an_endpoints_address_or_key() {
         assert!(!text.contains("192.168") && !text.contains("sk-secret"), "{text}");
     }
     assert!(read[3].contains("No answer from My PC"), "{}", read[3]);
+}
+
+/// What is cut short to be quoted can't end in the first half of an address: it is hidden before, not after.
+#[tokio::test]
+async fn an_address_cut_in_half_by_a_quote_is_hidden_too() {
+    let (host, o, _repo, _wt) = setup();
+    *host.private.lock().unwrap() = vec![("http://192.168.1.20:8080".into(), "My PC".into())];
+    spawn(&o, "x").await;
+    for pad in PREVIEW - 24..PREVIEW {
+        o.observe("w1", &done(&format!("{} http://192.168.1.20:8080 is off", "a".repeat(pad))));
+    }
+    o.observe("w1", &UiEvent::PermissionRequested { request_id: "p".into(), tool_name: "Bash".into(), input: json!({"command": "curl http://192.168.1.20:8080"}) });
+    let list = call(&o, "list_threads", json!({})).await.unwrap();
+    assert!(!host.wakes().join("\n").contains("192.") && list.contains("My PC") && !list.contains("192."), "{list}");
 }
 
 /// What a coordinator that changes provider is told of its threads: who they are, where, and how they are, a line each.

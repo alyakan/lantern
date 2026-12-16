@@ -123,8 +123,18 @@ impl GatewayLaunch {
     pub fn private_words(&self, name: &str) -> Vec<(String, String)> {
         let key = self.key.as_ref().map(|k| k.expose().to_string()).filter(|k| !k.is_empty());
         let mut words = address_words(&self.url, name);
-        words.extend(key.map(|k| (k, "[its key]".to_string())));
+        words.extend(key.map(|k| (k, "(its key)".to_string())));
         words
+    }
+}
+
+/// `hide` in every string of `value`: what is cut short afterwards can't keep a piece of an address that was hidden whole.
+pub fn hide_in(value: &mut serde_json::Value, words: &[(String, String)]) {
+    match value {
+        serde_json::Value::String(s) => *s = hide(std::mem::take(s), words),
+        serde_json::Value::Array(all) => all.iter_mut().for_each(|v| hide_in(v, words)),
+        serde_json::Value::Object(all) => all.values_mut().for_each(|v| hide_in(v, words)),
+        _ => {}
     }
 }
 
@@ -177,6 +187,16 @@ pub fn saved_key_address_ok(stored: Option<&str>, requested: &str) -> Result<(),
     } else {
         Err("Save the endpoint's new address first: its saved key is only sent to the address it was saved for.".into())
     }
+}
+
+/// Whether `url` is another computer on this Mac's network: what macOS asks the user about before an app may reach it, which it
+/// doesn't for this Mac itself or the internet.
+pub fn on_local_network(url: &str) -> bool {
+    let Some(host) = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)) else { return false };
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let this_mac = bare == "localhost" || bare.ends_with(".localhost") || bare.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    // A name with no dot ("gaming-pc") is one the router gave.
+    !this_mac && (loopback_or_local(&host) || !host.contains(['.', ':']))
 }
 
 fn loopback_or_local(host: &str) -> bool {
@@ -657,10 +677,20 @@ mod tests {
     }
 
     #[test]
+    fn another_computer_on_the_network_is_told_from_this_mac_and_the_internet() {
+        for url in ["http://192.168.1.20:8080", "http://10.0.0.5", "http://pc.local:8080", "http://gaming-pc:8080"] {
+            assert!(on_local_network(url), "{url}");
+        }
+        for url in ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080", "https://api.deepseek.test", "nonsense"] {
+            assert!(!on_local_network(url), "{url}");
+        }
+    }
+
+    #[test]
     fn an_endpoints_address_and_key_are_hidden_from_what_a_coordinator_reads() {
         let on = |url: &str| GatewayLaunch { id: "pc".into(), url: url.into(), key: Some(Secret::new("sk-secret".into())), auto_mode: false, context_tokens: None, lean: false };
         let said = "No answer from 192.168.1.20:8080 (http://192.168.1.20:8080/v1, 192.168.1.20) with sk-secret";
-        assert_eq!(hide(said.into(), &on("http://192.168.1.20:8080").private_words("My PC")), "No answer from My PC (My PC/v1, My PC) with [its key]");
+        assert_eq!(hide(said.into(), &on("http://192.168.1.20:8080").private_words("My PC")), "No answer from My PC (My PC/v1, My PC) with (its key)");
         // "localhost" is every project's own word, not this endpoint's address.
         assert_eq!(hide("localhost:3000 and localhost:8080".into(), &on("http://localhost:8080").private_words("My PC")), "localhost:3000 and My PC");
     }
