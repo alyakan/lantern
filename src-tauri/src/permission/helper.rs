@@ -90,6 +90,15 @@ impl Server {
     fn call(&self, params: &Value, ask: &dyn Fn(BridgeRequest) -> BridgeResponse) -> Value {
         let tool = params["name"].as_str().unwrap_or("");
         let args = &params["arguments"];
+        let unknown = || {
+            let listed: Vec<String> = catalogue::tool_list(self.offer, self.version).iter().filter_map(|t| t["name"].as_str()).filter(|n| *n != "approve").map(String::from).collect();
+            result_json(format!("Lantern has no tool \"{tool}\". Its tools here are: {}.", listed.join(", ")), true)
+        };
+        // A lean chat has only the tools it lists, also when it calls one by a name it knows from elsewhere. The permission
+        // prompt is never among the refused.
+        if self.offer.lean && tool != "approve" && !catalogue::lean_lists(tool, self.offer.steps) {
+            return unknown();
+        }
         match tool {
             // The CLI's permission prompt: the one call whose arguments are a request to the user.
             "approve" => {
@@ -169,10 +178,7 @@ impl Server {
                 json!({"content": [{"type": "text", "text": text}]})
             }
             "reproduce" => result_json("reproduce only works in Cards' Debug flavour. Ask the user to reproduce it in your message and end your turn.".into(), true),
-            other => {
-                let listed: Vec<String> = catalogue::tool_list(self.offer, self.version).iter().filter_map(|t| t["name"].as_str()).filter(|n| *n != "approve").map(String::from).collect();
-                result_json(format!("Lantern has no tool \"{other}\". Its tools here are: {}.", listed.join(", ")), true)
-            }
+            _ => unknown(),
         }
     }
 }
@@ -1145,6 +1151,30 @@ mod tests {
             BridgeResponse { allow: true, message: None, updated_input: None, failed: false }
         }, LEAD);
         assert!(!seen.borrow().clone().unwrap().orchestra);
+    }
+
+    #[test]
+    fn a_lean_chat_is_refused_every_tool_it_does_not_list_and_keeps_its_permission_prompt() {
+        use std::cell::Cell;
+        const LEAN: Offer = Offer { orchestrator: false, steps: false, git: false, lean: true };
+        let asked = Cell::new(0);
+        let call = |tool: &str, offer: Offer| {
+            handle_message_as(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {}}}), &|r| { asked.set(asked.get() + 1); allow_all(r) }, offer).unwrap()["result"].clone()
+        };
+        let every = catalogue::tool_list(Offer { orchestrator: true, steps: true, git: true, lean: false }, "2025-11-25");
+        for offer in [LEAN, Offer { steps: true, ..LEAN }] {
+            let lean = catalogue::tool_list(offer, "2025-11-25");
+            for tool in every.iter().map(|t| t["name"].as_str().unwrap()).filter(|n| !lean.iter().any(|t| t["name"] == *n)) {
+                assert_eq!(call(tool, offer)["isError"], true, "{tool}");
+            }
+        }
+        assert_eq!(asked.get(), 0, "none of them reached the app");
+        let prompt = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "approve", "arguments": {"tool_name": "Bash", "input": {"command": "ls"}}}});
+        let reply = handle_message_as(&prompt, &allow_all, LEAN).unwrap();
+        assert_eq!(decision(&reply)["behavior"], "allow");
+        let reply = handle_message_as(&prompt, &|_| BridgeResponse { allow: false, updated_input: None, message: None, failed: false }, LEAN).unwrap();
+        assert_eq!(decision(&reply)["behavior"], "deny");
+        assert_ne!(call("todo_list", Offer::default())["isError"], true, "a usual chat has it");
     }
 
     #[test]
