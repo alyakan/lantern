@@ -285,7 +285,7 @@ fn lantern_mcp_settings(cfg: &SessionConfig) -> Vec<String> {
 
 /// Every tool Lantern's helper can list, whatever the chat's role and workflow.
 fn lantern_tool_names() -> Vec<String> {
-    let every = crate::permission::catalogue::Offer { orchestrator: true, steps: true, git: true };
+    let every = crate::permission::catalogue::Offer { orchestrator: true, steps: true, git: true, lean: false };
     crate::permission::catalogue::tool_list(every, "1").iter().filter_map(|t| t["name"].as_str().map(String::from)).collect()
 }
 
@@ -1057,7 +1057,7 @@ done
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,

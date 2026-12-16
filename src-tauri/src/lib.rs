@@ -625,7 +625,7 @@ async fn lower_worker_checked(app: &AppHandle, state: &AppState, worker: &str, c
             cfg.helper = helper;
         }
         // Its claude restarts on Ask: it hears so with its next message, as a chat whose user switched does.
-        let note = args::settings_note(cfg.mode, cfg.auto_approve, &cfg.helper);
+        let note = args::settings_note(cfg.mode, cfg.auto_approve, &cfg.launch_helper());
         let claude = cfg.provider == ProviderId::Claude;
         launch_held(app, worker, s, session, cfg, false).await?;
         if claude {
@@ -1774,7 +1774,7 @@ impl orchestra::Host for AppHost {
                 FollowStep::Start { mut cfg, lowered } => {
                     cfg.helper = helper_again(&s, &cfg, cfg.helper.role.clone())?;
                     cfg.path_env = path_env;
-                    let note = lowered.then(|| args::settings_note(cfg.mode, cfg.auto_approve, &cfg.helper));
+                    let note = lowered.then(|| args::settings_note(cfg.mode, cfg.auto_approve, &cfg.launch_helper()));
                     launch_held(&self.app, slot, &s, session, *cfg, false).await?;
                     if let Some(note) = note {
                         *s.settings_note.lock().unwrap() = Some(note);
@@ -2257,6 +2257,13 @@ fn handoff_lead(roster: &str) -> String {
     }
 }
 
+/// The most characters of the earlier conversation a chat started as `cfg` is given. It stays in its instructions for good, so
+/// on an endpoint with a small window it is at most about an eighth of that.
+fn handoff_room(cfg: &SessionConfig) -> usize {
+    const MOST: usize = 80_000;
+    cfg.endpoint.as_ref().and_then(|e| e.context_tokens).map_or(MOST, |tokens| (tokens as usize / 2).min(MOST))
+}
+
 /// What a thread of the chat running as `cfg` starts with: the project's notes, and not the conversation the chat itself went on
 /// from, which is the coordinator's own (its brief says what the thread needs).
 fn notes_for_thread(cfg: &SessionConfig) -> Option<String> {
@@ -2267,7 +2274,7 @@ fn notes_for_thread(cfg: &SessionConfig) -> Option<String> {
 fn helper_config(slot: &Slot, provider: ProviderId, role: Role, project_notes: Option<String>) -> Result<HelperConfig, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let publish_artifacts = capabilities_of(provider).publishes_artifacts;
-    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts, coordinator: false, review_threads: false })
+    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, providers: vec![], project_notes, publish_artifacts, coordinator: false, review_threads: false, lean: false })
 }
 
 /// A running chat's helper config made again for a restart in `role`: what was given it at its start that the role still
@@ -2559,7 +2566,7 @@ async fn gateway_for(state: &AppState, id: Option<&str>, model: Option<String>, 
             Some(endpoints::Secret::new(value.ok_or_else(|| format!("{} needs {name}, which isn't set in your login shell. Set it in ~/.zshrc or ~/.zprofile, then start the chat again.", endpoint.name))?))
         }
     };
-    Ok((GatewayLaunch { id: endpoint.id, url: endpoint.url, key, auto_mode: endpoint.auto_mode }, model))
+    Ok((GatewayLaunch { id: endpoint.id, url: endpoint.url, key, auto_mode: endpoint.auto_mode, context_tokens: endpoint.context_tokens, lean: endpoint.lean }, model))
 }
 
 /// A chat's config from what the window sent. A worker's mode is no freer than its main agent allows now, whatever the
@@ -2789,6 +2796,8 @@ struct ProviderListing {
 struct EndpointRef {
     id: String,
     name: String,
+    /// What its server holds in one conversation, for the window's meter before a turn has said.
+    context_tokens: Option<u32>,
 }
 
 /// Every provider the window may start a chat on: Claude Code, then each other whose CLI is installed, then each endpoint the
@@ -2809,7 +2818,7 @@ async fn list_providers(state: State<'_, AppState>) -> Result<Vec<ProviderListin
             })
             .collect();
         if all.iter().any(|p| p.info.id == ProviderId::Claude) {
-            all.extend(endpoints.into_iter().map(|e| ProviderListing { info: ProviderInfo { id: ProviderId::Gateway, capabilities: endpoint_capabilities(e.auto_mode) }, models: e.models, binary: None, endpoint: Some(EndpointRef { id: e.id, name: e.name }) }));
+            all.extend(endpoints.into_iter().map(|e| ProviderListing { info: ProviderInfo { id: ProviderId::Gateway, capabilities: endpoint_capabilities(e.auto_mode) }, models: e.models, binary: None, endpoint: Some(EndpointRef { id: e.id, name: e.name, context_tokens: e.context_tokens }) }));
         }
         all
     })
@@ -2968,9 +2977,9 @@ async fn hosted_provider_disconnect(state: State<'_, AppState>, id: String) -> R
 
 /// Asks an endpoint what models it serves, for the Fetch button: with its key if it names one that is set.
 #[tauri::command]
-async fn fetch_endpoint_models(state: State<'_, AppState>, url: String, key_env: Option<String>, endpoint_id: Option<String>) -> Result<Vec<String>, String> {
+async fn fetch_endpoint_models(state: State<'_, AppState>, url: String, key_env: Option<String>, endpoint_id: Option<String>) -> Result<endpoints::Served, String> {
     // The same checks as saving it: only an http or https URL, and a key only over https or a local network.
-    let probe = endpoints::clean(endpoints::Endpoint { id: String::new(), name: "probe".into(), url, key_env, models: vec![], auto_mode: false })?;
+    let probe = endpoints::clean(endpoints::Endpoint { id: String::new(), name: "probe".into(), url, key_env, models: vec![], auto_mode: false, context_tokens: None, lean: false })?;
     // A key saved for the endpoint (by its id) wins over a named variable, as it does when a chat starts.
     let saved = match endpoint_id.as_deref() {
         Some(id) => state.provider_keys.endpoint_key(id)?,
@@ -3080,7 +3089,6 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             }
             let mut chat = conversation_in(&state, &mut session, &cfg, conversation_id).await?;
             let previous_chat = chat.clone();
-            let context = chat.handoff(80_000);
             cfg.provider = provider;
             // An account is Claude Code's own: a chat moved to Codex or an endpoint leaves it behind.
             cfg.config_dir = None;
@@ -3103,7 +3111,7 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
                 cfg.helper.providers = providers;
             }
             // Context is data from the earlier conversation, not a new user instruction.
-            let handoff = conversations::handoff_note(&handoff_lead(&state.orchestra.roster(slot)), &context);
+            let handoff = conversations::handoff_note(&handoff_lead(&state.orchestra.roster(slot)), &chat.handoff(handoff_room(&cfg)));
             cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(&handoff));
             chat.handoff = Some(handoff);
             chat.provider = provider;
@@ -3226,7 +3234,7 @@ async fn continue_fresh(app: AppHandle, state: State<'_, AppState>, slot: String
     // not the tool calls that told Claude where it was.
     let worktree = { let s = s.clone(); tauri::async_runtime::spawn_blocking(move || s.work_folder()).await.ok().flatten() };
     let lead = format!("Conversation continued in a fresh session, with only its words carried over.{}", worktree.map(|w| format!(" {}", workdir::handoff_line(&w))).unwrap_or_default());
-    let handoff = conversations::handoff_note(&lead, &chat.handoff(80_000));
+    let handoff = conversations::handoff_note(&lead, &chat.handoff(handoff_room(&cfg)));
     cfg.resume = None;
     cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(&handoff));
     chat.handoff = Some(handoff);
@@ -3329,16 +3337,21 @@ async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: Strin
     cfg.resume = running_id.or(cfg.resume);
     cfg.helper = helper_again(&s, &cfg, role.clone())?;
     cfg.path_env = login_path(&state).await;
-    // An endpoint's Auto as it is saved now: switched off in Settings since the chat started, a restart doesn't keep it.
+    // An endpoint's Auto as it is saved now: switched off in Settings since the chat started, a restart doesn't keep it. Its
+    // context size and lean the same, while it is still there.
     if let Some(e) = cfg.endpoint.as_mut() {
-        e.auto_mode = state.endpoints.get(&e.id).is_some_and(|saved| saved.auto_mode);
+        let saved = state.endpoints.get(&e.id);
+        e.auto_mode = saved.as_ref().is_some_and(|saved| saved.auto_mode);
+        if let Some(saved) = saved {
+            (e.context_tokens, e.lean) = (saved.context_tokens, saved.lean);
+        }
     }
     // A worker asked for more freedom than its main agent allows gets what it allows (the window is told).
     let lowered = cap_mode(&mut cfg, worker_ceiling(&state, &slot));
     let (new_mode, new_auto, provider) = (cfg.mode, cfg.auto_approve, cfg.provider);
     // What it ran with before, to tell Claude when that changed (see args::settings_note).
     let before = s.config.lock().unwrap().as_ref().map(|c| (c.mode, args::is_auto(c.mode, c.auto_approve), c.helper.role.clone()));
-    let note = settings_changed(before, &cfg).then(|| args::settings_note(cfg.mode, cfg.auto_approve, &cfg.helper));
+    let note = settings_changed(before, &cfg).then(|| args::settings_note(cfg.mode, cfg.auto_approve, &cfg.launch_helper()));
     launch(&app, &slot, &s, cfg, false).await?;
     if note.is_some() {
         *s.settings_note.lock().unwrap() = note;
@@ -3937,7 +3950,7 @@ fn review_changed(cfg: &mut SessionConfig, on: bool) -> Result<Option<String>, S
         return Ok(None);
     }
     cfg.helper.review_threads = on;
-    Ok(Some(args::settings_note(cfg.mode, cfg.auto_approve, &cfg.helper)))
+    Ok(Some(args::settings_note(cfg.mode, cfg.auto_approve, &cfg.launch_helper())))
 }
 
 /// The control requests Settings may send to a chat's claude: MCP servers' status and actions, and reloading plugins
@@ -6017,7 +6030,7 @@ mod hooks_flow_tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -6366,7 +6379,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -6390,10 +6403,19 @@ mod tests {
         assert!(lead.contains("w3 \"Login form\" — working · branch lantern/login-form") && lead.contains("their own providers"), "{lead}");
     }
 
+    /// What another provider's chat is handed over as must leave a small window room to work in.
+    #[test]
+    fn a_handoff_to_a_small_window_is_kept_small() {
+        let on = |context_tokens| SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode: false, context_tokens, lean: true }), ..thread_config() };
+        assert_eq!(handoff_room(&thread_config()), 80_000);
+        assert_eq!(handoff_room(&on(None)), 80_000);
+        assert_eq!(handoff_room(&on(Some(98_304))), 49_152);
+    }
+
     /// A coordinator on an endpoint that starts a thread on Claude: the thread is Claude's, not the endpoint's under Claude's name.
     #[test]
     fn a_thread_on_another_provider_than_its_coordinators_keeps_nothing_of_its_endpoint_or_account() {
-        let mut cfg = SessionConfig { provider: ProviderId::Gateway, model: Some("deepseek-chat".into()), config_dir: Some("/accounts/work".into()), endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: true }), ..thread_config() };
+        let mut cfg = SessionConfig { provider: ProviderId::Gateway, model: Some("deepseek-chat".into()), config_dir: Some("/accounts/work".into()), endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: true, context_tokens: None, lean: false }), ..thread_config() };
         on_other_provider(&mut cfg, ProviderId::Claude, "/bin/claude".into());
         assert_eq!((cfg.provider, cfg.binary.to_str(), cfg.model, cfg.config_dir), (ProviderId::Claude, Some("/bin/claude"), None, None));
         assert!(cfg.endpoint.is_none());
@@ -6559,7 +6581,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false },
+            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -6652,7 +6674,7 @@ mod tests {
     fn a_chat_on_an_endpoint_runs_auto_only_where_the_user_allowed_it() {
         let on = |auto_mode: bool, mode: Mode, auto_approve: bool| SessionConfig {
             provider: ProviderId::Gateway,
-            endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode }),
+            endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode, context_tokens: None, lean: false }),
             ..config(mode, auto_approve)
         };
         let mut allowed = on(true, Mode::Auto, false);
@@ -6742,7 +6764,7 @@ mod tests {
 
     #[test]
     fn a_chat_on_an_endpoint_that_is_gone_or_has_no_model_never_starts_on_claude() {
-        let ep = |models: &[&str]| endpoints::Endpoint { id: "o".into(), name: "Ollama".into(), url: "http://localhost:11434".into(), key_env: None, models: models.iter().map(|m| m.to_string()).collect(), auto_mode: false };
+        let ep = |models: &[&str]| endpoints::Endpoint { id: "o".into(), name: "Ollama".into(), url: "http://localhost:11434".into(), key_env: None, models: models.iter().map(|m| m.to_string()).collect(), auto_mode: false, context_tokens: None, lean: false };
         assert!(pick_endpoint(None, Some("opus".into())).unwrap_err().contains("won't start on Claude instead"));
         assert!(pick_endpoint(Some(ep(&[])), None).unwrap_err().contains("has no models yet"));
         assert!(pick_endpoint(Some(ep(&["qwen3:8b"])), Some("--bare".into())).unwrap_err().contains("not a model id"));
@@ -6754,7 +6776,7 @@ mod tests {
     /// An endpoint is its own choice in the window: a gateway with the endpoint's id and name, its models, and no program.
     #[test]
     fn an_endpoint_is_listed_as_a_gateway_with_its_models_and_what_it_cannot_do() {
-        let listing = ProviderListing { info: ProviderId::Gateway.info(), models: vec!["qwen3:8b".into()], binary: None, endpoint: Some(EndpointRef { id: "ollama".into(), name: "Ollama".into() }) };
+        let listing = ProviderListing { info: ProviderId::Gateway.info(), models: vec!["qwen3:8b".into()], binary: None, endpoint: Some(EndpointRef { id: "ollama".into(), name: "Ollama".into(), context_tokens: None }) };
         let v = serde_json::to_value(listing).unwrap();
         assert_eq!((v["id"].as_str(), v["endpoint"]["id"].as_str(), v["endpoint"]["name"].as_str()), (Some("gateway"), Some("ollama"), Some("Ollama")));
         assert_eq!(v["models"], serde_json::json!(["qwen3:8b"]));

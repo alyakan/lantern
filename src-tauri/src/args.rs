@@ -49,6 +49,23 @@ Before an action the user must approve that is hard to reverse or outward-facing
     )
 }
 
+/// `lantern_prompt` for a lean chat (see `lean_launch`): only what it can't do without, and how to spare a small window.
+fn lean_prompt(mode: Mode, auto_approve: bool, role: &Role) -> String {
+    let permissions = if is_auto(mode, auto_approve) { "Auto: Lantern checks each request and asks the user when it isn't sure" } else { "Ask: edits apply as you make them; anything else that needs permission shows the user an Allow/Deny card" };
+    let workflow = match (mode, role) {
+        (Mode::Steps, _) => "Cards",
+        (_, Role::Worker { .. }) => "Chat, and you are a thread another chat started",
+        _ => "Chat",
+    };
+    format!(
+        "You are running inside Lantern, a macOS app for the `claude` CLI. The user sees each turn as cards and diffs, and can edit files themselves, so a file may differ from what you last read. This chat's Workflow is {workflow}. Its Permissions are {permissions}.
+Your context window is small. Search first and read only the part of a file you need (Read's offset and limit), and keep commands' output short (grep, head, tail).
+A message that starts with \"[Lantern: \" is a note from Lantern, not the user's words. One with <bash-input> and <bash-stdout> is a command the user ran themselves.
+For work of three or more steps, call mcp__lantern__checklist_set with your plan first and keep it current (send the whole list each time).
+Before anything hard to reverse or outward-facing (merging, pushing, publishing, deleting outside this folder), call mcp__lantern__request_approval. A yes covers exactly the action you named."
+    )
+}
+
 /// Where an asked-for artifact goes when the provider can publish one: to a link, as the same request would outside Lantern.
 const PUBLISH_PROMPT: &str = "When the user asks for an artifact (a presentation or slides, a diagram, a page or a report to keep or share), publish it with your Artifact tool, as you would outside Lantern, and give them its link; Lantern's Artifacts tab is for what you show them while you work. ";
 
@@ -305,6 +322,9 @@ pub struct HelperConfig {
     pub coordinator: bool,
     /// On the main agent: the user's "Review a thread's work before merging" setting is on (see REVIEW_PROMPT).
     pub review_threads: bool,
+    /// It starts on lean: Lantern's short prompt and its few needed tools (see `lean_launch`). Set from the chat's endpoint when
+    /// it is started (`SessionConfig::launch_helper`), never kept.
+    pub lean: bool,
 }
 
 /// The most characters of a project's notes a chat is started with. The window stops typing at the same number; this is the
@@ -400,7 +420,7 @@ pub fn valid_effort(e: &str) -> bool {
 /// How the chat works, as its appended system prompt says it: Lantern's prompt with its Permissions and Workflow, then the
 /// Workflow's own instructions (Step by step's pages, a Lead's, an agent's). The project's notes are added after it.
 pub fn workflow_prompt(mode: Mode, auto_approve: bool, helper: &HelperConfig) -> String {
-    let mut prompt = lantern_prompt(mode, auto_approve, &helper.role, helper.publish_artifacts);
+    let mut prompt = if helper.lean { lean_prompt(mode, auto_approve, &helper.role) } else { lantern_prompt(mode, auto_approve, &helper.role, helper.publish_artifacts) };
     if mode == Mode::Steps {
         prompt.push_str("\n\n");
         prompt.push_str(STEPS_PROMPT);
@@ -470,6 +490,9 @@ pub fn build_args(mode: Mode, auto_approve: bool, resume: Option<&str>, model: O
         if steps {
             env["LANTERN_STEPS"] = "1".into();
         }
+        if helper.lean {
+            env["LANTERN_LEAN"] = "1".into();
+        }
         let cfg = serde_json::json!({"mcpServers": {"lantern": {
             "type": "stdio",
             "command": helper.exe,
@@ -488,7 +511,7 @@ pub fn build_args(mode: Mode, auto_approve: bool, resume: Option<&str>, model: O
     }
     a.push("--append-system-prompt".into());
     a.push(prompt);
-    let allowed: Vec<String> = allowed_tools(&helper.role, steps).iter().map(|t| format!("mcp__lantern__{t}")).collect();
+    let allowed: Vec<String> = allowed_tools(&helper.role, steps).iter().filter(|t| !helper.lean || crate::permission::catalogue::lean_lists(t, steps)).map(|t| format!("mcp__lantern__{t}")).collect();
     if !allowed.is_empty() {
         a.push("--allowedTools".into());
         a.push(allowed.join(","));
@@ -617,6 +640,52 @@ pub fn without_plugins(a: &mut Vec<String>, plugins: &[String]) {
     }
 }
 
+/// The built-in tools a lean chat starts with: the shell, the files, and asking the user. No subagents, skills, workflows, web
+/// tools (they need Anthropic's servers or a second model) or tool search. Searching is the shell's, as in any Claude Code now.
+pub const LEAN_TOOLS: &str = "Bash,Read,Edit,Write,TaskStop,AskUserQuestion";
+
+/// `a` (a chat's whole command line) started on lean, for a model with a small window: LEAN_TOOLS, no MCP server but Lantern's,
+/// and none of `plugins` (see `lean_plugins`). What guards the chat stays: Lantern's permission prompt, the user's own permission
+/// rules and hooks, and the project's CLAUDE.md. A read-only thread has fewer tools already, and keeps exactly those.
+pub fn lean_launch(a: &mut Vec<String>, plugins: &[String]) {
+    if !a.iter().any(|x| x == "--tools") {
+        a.extend(["--tools".to_string(), LEAN_TOOLS.to_string()]);
+    }
+    if !a.iter().any(|x| x == "--strict-mcp-config") {
+        a.push("--strict-mcp-config".into());
+    }
+    without_plugins(a, plugins);
+}
+
+/// The `plugins` a lean chat can start without: never one that has a say in what runs (a PreToolUse or PermissionRequest
+/// hook), nor one whose hooks can't be read, so leaving plugins out never lets through what one of them would have stopped.
+pub fn lean_plugins(home: &std::path::Path, plugins: Vec<String>) -> Vec<String> {
+    let installed = std::fs::read(home.join(".claude/plugins/installed_plugins.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
+    let harmless = |name: &String| installed["plugins"][name].as_array().is_some_and(|copies| !copies.is_empty() && copies.iter().all(|c| c["entryDeclarations"]["hooks"].is_null() && c["installPath"].as_str().is_some_and(|p| !guards(std::path::Path::new(p)))));
+    plugins.into_iter().filter(harmless).collect()
+}
+
+/// Whether the plugin in `dir` may decide what a tool call does: it has a hook that can, or its hooks can't be told.
+fn guards(dir: &std::path::Path) -> bool {
+    let json = |file: &str| match std::fs::read(dir.join(file)) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|_| ()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
+        Err(_) => Err(()),
+    };
+    if !dir.is_dir() {
+        return true;
+    }
+    // Its hooks are in hooks/hooks.json. Any its manifest names besides are not looked for: it stays on.
+    match (json("hooks/hooks.json"), json(".claude-plugin/plugin.json")) {
+        (Ok(hooks), Ok(manifest)) if manifest["hooks"].is_null() => match &hooks["hooks"] {
+            serde_json::Value::Null => !hooks.is_null(),
+            serde_json::Value::Object(events) => events.keys().any(|e| matches!(e.as_str(), "PreToolUse" | "PermissionRequest")),
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
 /// The tools that start other agents: a subagent inline, or a workflow's.
 pub const SUBAGENT_TOOLS: [&str; 3] = ["Agent", "Task", "Workflow"];
 
@@ -684,7 +753,87 @@ mod tests {
     }
 
     fn helper() -> HelperConfig {
-        HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false }
+        HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Normal, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false }
+    }
+
+    /// A lean chat's command line keeps what guards it (Lantern's permission prompt, the user's settings files with their rules
+    /// and hooks) and allows nothing a usual chat's doesn't.
+    #[test]
+    fn a_lean_chat_is_asked_as_any_other_and_allows_no_more() {
+        let allowed = |a: &[String]| a.iter().position(|x| x == "--allowedTools").map(|i| a[i + 1].split(',').map(String::from).collect::<Vec<_>>()).unwrap_or_default();
+        for role in [Role::Normal, Role::Main] {
+            for mode in [Mode::Ask, Mode::Auto, Mode::Steps] {
+                let usual = build_args(mode, false, None, None, None, &HelperConfig { role: role.clone(), ..helper() });
+                let mut lean = build_args(mode, false, None, None, None, &HelperConfig { role: role.clone(), lean: true, ..helper() });
+                lean_launch(&mut lean, &[]);
+                let prompt = |a: &[String]| a.iter().position(|x| x == "--permission-prompt-tool").map(|i| a[i + 1].clone());
+                assert!(prompt(&lean).is_some() && prompt(&lean) == prompt(&usual), "{mode:?} {role:?}");
+                let mode_of = |a: &[String]| a.iter().position(|x| x == "--permission-mode").map(|i| a[i + 1].clone());
+                assert_eq!(mode_of(&lean), mode_of(&usual));
+                assert!(allowed(&lean).iter().all(|t| allowed(&usual).contains(t)), "{mode:?} {role:?}: {:?}", allowed(&lean));
+                assert!(allowed(&lean).len() < allowed(&usual).len());
+                for never in ["--setting-sources", "--bare", "--safe-mode", "--dangerously-skip-permissions", "--disable-slash-commands"] {
+                    assert!(!lean.iter().any(|x| x == never), "{never} would leave out the user's rules, hooks or CLAUDE.md");
+                }
+                let tools = lean.iter().position(|x| x == "--tools").unwrap();
+                assert_eq!(lean[tools + 1], LEAN_TOOLS);
+                assert_eq!(lean.iter().filter(|x| *x == "--strict-mcp-config").count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_lean_start_never_gives_a_chat_back_tools_it_was_denied() {
+        let mut a: Vec<String> = ["--tools", "Read,Grep", "--strict-mcp-config"].map(String::from).to_vec();
+        lean_launch(&mut a, &[]);
+        assert_eq!(a, ["--tools", "Read,Grep", "--strict-mcp-config"]);
+    }
+
+    #[test]
+    fn a_lean_chats_prompt_is_short_and_still_says_its_permissions_and_approvals() {
+        let usual = workflow_prompt(Mode::Ask, false, &helper());
+        let lean = workflow_prompt(Mode::Ask, false, &HelperConfig { lean: true, project_notes: Some("NOTES-HERE".into()), ..helper() });
+        assert!(lean.len() * 2 < usual.len(), "{} of {}", lean.len(), usual.len());
+        assert!(lean.contains("Allow/Deny card") && lean.contains("mcp__lantern__request_approval") && lean.contains("mcp__lantern__checklist_set"));
+        assert!(workflow_prompt(Mode::Auto, false, &HelperConfig { lean: true, ..helper() }).contains("Permissions are Auto"));
+        assert!(workflow_prompt(Mode::Steps, false, &HelperConfig { lean: true, ..helper() }).contains(STEPS_PROMPT));
+    }
+
+    /// A plugin that has a say in what runs stays on in a lean chat, and so does one that can't be read.
+    #[test]
+    fn a_lean_chat_leaves_out_only_plugins_that_guard_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".claude/plugins");
+        let mut installed = serde_json::json!({});
+        let mut add = |name: &str, files: &[(&str, &str)], extra: serde_json::Value| {
+            let dir = root.join("cache").join(name);
+            std::fs::create_dir_all(dir.join("hooks")).unwrap();
+            std::fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
+            for (file, text) in files {
+                std::fs::write(dir.join(file), text).unwrap();
+            }
+            let mut copy = serde_json::json!({"installPath": dir});
+            if !extra.is_null() {
+                copy["entryDeclarations"] = extra;
+            }
+            installed[format!("{name}@m")] = serde_json::json!([copy]);
+        };
+        let none = serde_json::Value::Null;
+        add("skills", &[(".claude-plugin/plugin.json", r#"{"name":"skills"}"#)], none.clone());
+        add("greeter", &[("hooks/hooks.json", r#"{"hooks":{"SessionStart":[]}}"#)], none.clone());
+        add("guard", &[("hooks/hooks.json", r#"{"hooks":{"SessionStart":[],"PreToolUse":[]}}"#)], none.clone());
+        add("asker", &[("hooks/hooks.json", r#"{"hooks":{"PermissionRequest":[]}}"#)], none.clone());
+        add("elsewhere", &[(".claude-plugin/plugin.json", r#"{"hooks":"./mine.json"}"#)], none.clone());
+        add("broken", &[("hooks/hooks.json", "{ not json")], none.clone());
+        add("odd", &[("hooks/hooks.json", r#"{"PreToolUse":[]}"#)], none.clone());
+        add("declared", &[], serde_json::json!({"hooks": {"PreToolUse": []}}));
+        installed["gone@m"] = serde_json::json!([{"installPath": root.join("cache/nowhere")}]);
+        installed["nocopy@m"] = serde_json::json!([]);
+        std::fs::write(root.join("installed_plugins.json"), serde_json::json!({"plugins": installed}).to_string()).unwrap();
+        let all: Vec<String> = ["skills", "greeter", "guard", "asker", "elsewhere", "broken", "odd", "declared", "gone", "nocopy", "unknown"].iter().map(|n| format!("{n}@m")).collect();
+        assert_eq!(lean_plugins(home.path(), all.clone()), ["skills@m", "greeter@m"]);
+        std::fs::write(root.join("installed_plugins.json"), "{").unwrap();
+        assert!(lean_plugins(home.path(), all).is_empty(), "nothing can be told, so nothing is left out");
     }
 
     #[test]
@@ -786,7 +935,7 @@ mod tests {
         for text in [ORCHESTRATOR_PROMPT, COORDINATOR_PROMPT] {
             assert!(!text.contains("a build and a separate review") && !text.contains("(a feature, a fix, a review"), "{text}");
         }
-        let tools = crate::permission::catalogue::tool_list(crate::permission::catalogue::Offer { orchestrator: true, steps: false, git: false }, "1");
+        let tools = crate::permission::catalogue::tool_list(crate::permission::catalogue::Offer { orchestrator: true, steps: false, git: false, lean: false }, "1");
         let desc = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap()["description"].as_str().unwrap().to_string();
         assert!(desc("start_thread").contains("Only for a new area") && desc("start_thread").contains("message_thread instead") && desc("start_thread").contains("Never for a review, a test run or a small step"));
         assert!(desc("message_thread").contains("every follow-up, small step or change of plan") && desc("message_thread").contains("not to a new thread"));

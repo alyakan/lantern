@@ -1,7 +1,7 @@
 //! A chat's running agent, whichever provider it is: the config it is started from, and the handle the rest of the app
 //! drives it with. What a session does on the wire is its provider's own (see provider/).
 
-use crate::args::{HelperConfig, Mode};
+use crate::args::{HelperConfig, Mode, Role};
 use crate::endpoints::GatewayLaunch;
 use crate::provider::claude_session::ClaudeSession;
 use crate::provider::codex_session::CodexSession;
@@ -46,6 +46,19 @@ pub struct SessionConfig {
     pub endpoint: Option<GatewayLaunch>,
     /// A Claude chat's account: the Claude folder it runs on (`CLAUDE_CONFIG_DIR`, see accounts.rs); None is the default login.
     pub config_dir: Option<PathBuf>,
+}
+
+impl SessionConfig {
+    /// Its helper config as its agent is started (and told) with: on lean when its endpoint is. A lean chat that only may start
+    /// threads isn't given their tools and rules (about 2,500 tokens); one the user made the project's coordinator is.
+    pub fn launch_helper(&self) -> HelperConfig {
+        let mut helper = self.helper.clone();
+        helper.lean = self.endpoint.as_ref().is_some_and(|e| e.lean);
+        if helper.lean && helper.role == Role::Main && !helper.coordinator {
+            helper.role = Role::Normal;
+        }
+        helper
+    }
 }
 
 /// Image input shared by all clients. Wire encodings belong to each provider adapter.

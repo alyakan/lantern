@@ -542,9 +542,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const LEAD: Offer = Offer { orchestrator: true, steps: false, git: false };
-    const STEPS: Offer = Offer { orchestrator: false, steps: true, git: false };
-    const READER: Offer = Offer { orchestrator: false, steps: false, git: true };
+    const LEAD: Offer = Offer { orchestrator: true, steps: false, git: false, lean: false };
+    const STEPS: Offer = Offer { orchestrator: false, steps: true, git: false, lean: false };
+    const READER: Offer = Offer { orchestrator: false, steps: false, git: true, lean: false };
 
     fn allow_all(_: BridgeRequest) -> BridgeResponse {
         BridgeResponse { allow: true, message: None, updated_input: None, failed: false }

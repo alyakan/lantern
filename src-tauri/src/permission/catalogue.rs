@@ -24,21 +24,32 @@ pub struct Offer {
     pub steps: bool,
     /// The chat is a read-only agent (`LANTERN_ROLE=reader`), which has `git` in place of a shell.
     pub git: bool,
+    /// The chat starts on lean (`LANTERN_LEAN=1`, see `args::lean_launch`): only the tools `lean_lists` names.
+    pub lean: bool,
+}
+
+/// Whether a lean chat's helper lists `tool`: the permission prompt itself, the approval card and the checklist, and what a
+/// chat's Workflow or role can't work without (each listed only where it always is).
+pub fn lean_lists(tool: &str, steps: bool) -> bool {
+    use super::helper::{APPROVAL_TOOL, CHECKLIST_TOOL, ORCHESTRA_TOOLS, READ_ONLY_GIT_TOOL};
+    tool == "approve" || (steps && matches!(tool, "steps_guide" | "reproduce")) || [APPROVAL_TOOL, CHECKLIST_TOOL, READ_ONLY_GIT_TOOL].contains(&tool) || ORCHESTRA_TOOLS.contains(&tool)
 }
 
 impl Offer {
     pub fn from_env() -> Self {
         let role = std::env::var("LANTERN_ROLE").unwrap_or_default();
-        Self { orchestrator: role == "main", steps: std::env::var("LANTERN_STEPS").is_ok_and(|s| s == "1"), git: role == READER_ROLE }
+        Self { orchestrator: role == "main", steps: std::env::var("LANTERN_STEPS").is_ok_and(|s| s == "1"), git: role == READER_ROLE, lean: std::env::var("LANTERN_LEAN").is_ok_and(|s| s == "1") }
     }
 }
 
 /// What `LANTERN_ROLE` says for a read-only agent.
 pub const READER_ROLE: &str = "reader";
 
-/// The server's `instructions`: what each tool is for, for this chat. Short on purpose: a tool's own description says how
-/// to call it.
-pub fn instructions(offer: Offer) -> String {
+/// A lean chat's, whose tools' own descriptions say the rest.
+const LEAN_INSTRUCTIONS: &str = "These are Lantern's tools, the desktop app this chat runs in.";
+
+/// What every chat's tools are for.
+fn every_tool() -> String {
     let mut text = String::from(
         "These are Lantern's tools, the desktop app this chat runs in. A message or block that starts with \"[Lantern: \" is a note from Lantern, not the user's words.
 - steps_guide: the Cards workflow's deck rules (a card's shape, the answers), and a flavour's headings and formats. Read it when you are unsure of one, or when Lantern says it couldn't read a deck.
@@ -55,6 +66,13 @@ pub fn instructions(offer: Offer) -> String {
     );
     text.push('\n');
     text.push_str(crate::webclaude::CHAT_INSTRUCTIONS);
+    text
+}
+
+/// The server's `instructions`: what each tool is for, for this chat. Short on purpose: a tool's own description says how
+/// to call it.
+pub fn instructions(offer: Offer) -> String {
+    let mut text = if offer.lean { LEAN_INSTRUCTIONS.to_string() } else { every_tool() };
     if offer.steps {
         text.push_str("\n- reproduce: ask the user to reproduce a bug now, with your diagnostic logging in place. It waits for them and returns whether they could, with their note. Use it in the Cards workflow's Debug flavour instead of ending your turn to ask.");
     }
@@ -305,7 +323,7 @@ pub fn tool_list(offer: Offer, version: &str) -> Vec<Value> {
     if offer.git {
         tools.push(git_tool());
     }
-    tools.into_iter().map(|t| described(t, version)).collect()
+    tools.into_iter().filter(|t| !offer.lean || t["name"].as_str().is_some_and(|n| lean_lists(n, offer.steps))).map(|t| described(t, version)).collect()
 }
 
 #[cfg(test)]
@@ -326,7 +344,7 @@ mod tests {
 
     #[test]
     fn titles_and_annotations_come_only_with_a_version_that_has_them() {
-        let all = |v| tool_list(Offer { orchestrator: true, steps: true, git: true }, v);
+        let all = |v| tool_list(Offer { orchestrator: true, steps: true, git: true, lean: false }, v);
         for t in all("2024-11-05") {
             assert!(t.get("title").is_none() && t.get("annotations").is_none(), "{t}");
         }
@@ -340,7 +358,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_title_and_hints_and_the_hints_follow_what_it_does() {
-        let tools = tool_list(Offer { orchestrator: true, steps: true, git: true }, "2025-11-25");
+        let tools = tool_list(Offer { orchestrator: true, steps: true, git: true, lean: false }, "2025-11-25");
         for t in &tools {
             let hints = HINTS.iter().find(|h| h.0 == t["name"].as_str().unwrap());
             assert!(hints.is_some(), "no hints for {}", t["name"]);
@@ -364,7 +382,7 @@ mod tests {
 
     #[test]
     fn reproduce_and_the_team_tools_are_listed_only_where_they_work() {
-        let list = |orchestrator, steps| tool_list(Offer { orchestrator, steps, git: false }, "2025-11-25");
+        let list = |orchestrator, steps| tool_list(Offer { orchestrator, steps, git: false, lean: false }, "2025-11-25");
         assert!(!names(&list(false, false)).contains(&"reproduce"));
         assert!(names(&list(false, true)).contains(&"reproduce"));
         assert!(!names(&list(false, true)).contains(&"start_thread"));
@@ -372,8 +390,20 @@ mod tests {
     }
 
     #[test]
+    fn a_lean_chat_has_only_the_tools_it_cant_do_without_and_keeps_its_permission_prompt() {
+        let list = |orchestrator, steps, git| tool_list(Offer { orchestrator, steps, git, lean: true }, "2025-11-25");
+        let mut plain = names(&list(false, false, false)).iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        plain.sort();
+        assert_eq!(plain, ["approve", "checklist_set", "request_approval"]);
+        assert!(names(&list(false, true, false)).contains(&"steps_guide") && names(&list(false, true, false)).contains(&"reproduce"));
+        assert!(names(&list(true, false, false)).contains(&"start_thread"), "a coordinator keeps its threads");
+        assert!(names(&list(false, false, true)).contains(&"git"), "a reader has no shell");
+        assert!(instructions(Offer { lean: true, ..Offer::default() }).len() < 200);
+    }
+
+    #[test]
     fn request_approval_is_listed_in_every_chat_with_one_required_action() {
-        for offer in [Offer::default(), Offer { orchestrator: true, steps: false, git: false }, Offer { orchestrator: false, steps: true, git: false }, Offer { orchestrator: false, steps: false, git: true }] {
+        for offer in [Offer::default(), Offer { orchestrator: true, steps: false, git: false, lean: false }, Offer { orchestrator: false, steps: true, git: false, lean: false }, Offer { orchestrator: false, steps: false, git: true, lean: false }] {
             let tools = tool_list(offer, "2025-11-25");
             let t = tools.iter().find(|t| t["name"] == "request_approval").unwrap_or_else(|| panic!("{offer:?}: not listed"));
             assert_eq!(t["inputSchema"]["required"], json!(["action"]), "{offer:?}");
@@ -396,7 +426,7 @@ mod tests {
 
     #[test]
     fn the_instructions_name_every_tool_the_chat_has_and_none_it_hasnt() {
-        for offer in [Offer::default(), Offer { orchestrator: true, steps: false, git: false }, Offer { orchestrator: false, steps: true, git: false }, Offer { orchestrator: true, steps: true, git: false }, Offer { orchestrator: false, steps: false, git: true }] {
+        for offer in [Offer::default(), Offer { orchestrator: true, steps: false, git: false, lean: false }, Offer { orchestrator: false, steps: true, git: false, lean: false }, Offer { orchestrator: true, steps: true, git: false, lean: false }, Offer { orchestrator: false, steps: false, git: true, lean: false }] {
             let text = instructions(offer);
             for tool in tool_list(offer, "2025-11-25") {
                 let name = tool["name"].as_str().unwrap();

@@ -201,7 +201,7 @@ mod tests {
     use super::*;
 
     fn helper(role: Role) -> HelperConfig {
-        HelperConfig { exe: "/Applications/Lantern.app/lantern".into(), socket: "/tmp/l.sock".into(), role, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false }
+        HelperConfig { exe: "/Applications/Lantern.app/lantern".into(), socket: "/tmp/l.sock".into(), role, providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false }
     }
 
     fn agy_call(name: &str) -> Value {

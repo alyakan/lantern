@@ -1690,7 +1690,7 @@ async fn a_tool_call_travels_from_the_helper_over_the_bridge_to_the_orchestra_an
     let socket = sock.display().to_string();
     let out = tokio::task::spawn_blocking(move || {
         let mut out = Vec::new();
-        crate::permission::helper::run_helper_as(lines.as_bytes(), &mut out, Some(&socket), crate::permission::catalogue::Offer { orchestrator: true, steps: false, git: false }).unwrap();
+        crate::permission::helper::run_helper_as(lines.as_bytes(), &mut out, Some(&socket), crate::permission::catalogue::Offer { orchestrator: true, steps: false, git: false, lean: false }).unwrap();
         String::from_utf8(out).unwrap()
     })
     .await
@@ -2725,7 +2725,7 @@ async fn every_argument_the_new_thread_guard_asks_for_is_in_start_threads_publis
         asked.extend(text.split('`').skip(1).step_by(2).map(str::to_string));
     }
     assert!(said.iter().all(|t| t.contains("`why_new`")), "{said:?}");
-    let offer = crate::permission::catalogue::Offer { orchestrator: true, steps: false, git: false };
+    let offer = crate::permission::catalogue::Offer { orchestrator: true, steps: false, git: false, lean: false };
     let tools = crate::permission::catalogue::tool_list(offer, "1");
     let schema = &tools.iter().find(|t| t["name"] == "start_thread").expect("a coordinator has start_thread")["inputSchema"];
     let properties = schema["properties"].as_object().unwrap();
@@ -2861,6 +2861,8 @@ async fn live_coordinator_on_another_provider_starts_a_thread_through_lanterns_t
         url: std::env::var("LANTERN_LIVE_GATEWAY_URL").expect("LANTERN_LIVE_GATEWAY_URL"),
         key: std::env::var("LANTERN_LIVE_GATEWAY_KEY").ok().map(crate::endpoints::Secret::new),
         auto_mode: false,
+        context_tokens: None,
+        lean: false,
     });
     let cfg = crate::session::SessionConfig {
         provider,
@@ -2874,7 +2876,7 @@ async fn live_coordinator_on_another_provider_starts_a_thread_through_lanterns_t
         advisor: None,
         subagent_model: None,
         plugins_off: true,
-        helper: crate::args::HelperConfig { exe: exe.display().to_string(), socket: sock.display().to_string(), role: crate::args::Role::Main, providers: vec![provider], project_notes: None, publish_artifacts: false, coordinator: true, review_threads: false },
+        helper: crate::args::HelperConfig { exe: exe.display().to_string(), socket: sock.display().to_string(), role: crate::args::Role::Main, providers: vec![provider], project_notes: None, publish_artifacts: false, coordinator: true, review_threads: false, lean: false },
         path_env: std::env::var("PATH").ok(),
         endpoint,
         config_dir: None,

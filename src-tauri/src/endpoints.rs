@@ -41,7 +41,18 @@ pub struct Endpoint {
     /// its own actions, which is why it is off unless the user turns it on for this endpoint.
     #[serde(default)]
     pub auto_mode: bool,
+    /// How many tokens the server holds in one conversation (llama.cpp's `--ctx-size` for each slot). None (and every endpoint
+    /// saved before there was one) leaves it to Claude Code, which takes a model it doesn't know for one with a million.
+    #[serde(default)]
+    pub context_tokens: Option<u32>,
+    /// Its chats start with far less loaded, for a model with a small window (see `args::lean_launch`).
+    #[serde(default)]
+    pub lean: bool,
 }
+
+/// The context sizes an endpoint can have. Below the least, Claude Code has no room left: it compacts 13,000 tokens and the
+/// longest answer before the end (see `window_env`), and starts with about 10,000 even on lean.
+pub const CONTEXT_TOKENS: std::ops::RangeInclusive<u32> = 32_768..=2_000_000;
 
 /// A secret that never prints: `SessionConfig` is Debug, and a key in a log or a panic message is a leak.
 #[derive(Clone, PartialEq, Eq)]
@@ -71,6 +82,10 @@ pub struct GatewayLaunch {
     pub key: Option<Secret>,
     /// Its chats may run on Auto (see `Endpoint::auto_mode`), as the endpoint was saved when the chat started.
     pub auto_mode: bool,
+    /// What its server holds in one conversation (see `Endpoint::context_tokens`).
+    pub context_tokens: Option<u32>,
+    /// It starts on lean (see `Endpoint::lean`).
+    pub lean: bool,
 }
 
 /// A model id as an endpoint names it ("qwen3-coder:30b", "openai/gpt-5", "claude-sonnet-4-5"): wider than Claude's aliases,
@@ -161,7 +176,10 @@ pub fn clean(e: Endpoint) -> Result<Endpoint, String> {
     if models.len() > MAX_MODELS {
         return Err(format!("An endpoint lists up to {MAX_MODELS} models."));
     }
-    Ok(Endpoint { id: e.id, name, url: parsed.as_str().trim_end_matches('/').to_string(), key_env, models, auto_mode: e.auto_mode })
+    if let Some(n) = e.context_tokens.filter(|n| !CONTEXT_TOKENS.contains(n)) {
+        return Err(format!("A context size of {n} tokens won't work: Claude Code needs at least {} (and Lantern takes up to {}).", CONTEXT_TOKENS.start(), CONTEXT_TOKENS.end()));
+    }
+    Ok(Endpoint { id: e.id, name, url: parsed.as_str().trim_end_matches('/').to_string(), key_env, models, auto_mode: e.auto_mode, context_tokens: e.context_tokens, lean: e.lean })
 }
 
 /// An id from a name: lower-case letters and digits with '-', and made unique among `taken` by a number.
@@ -317,6 +335,55 @@ fn settings_env(url: &str, model: &str) -> serde_json::Value {
     env
 }
 
+/// How long Claude Code waits for a server that says nothing, in milliseconds: one that runs one request at a time makes a
+/// second chat wait for the first one's whole answer, and reads a long prompt before its first word.
+const LOCAL_WAIT_MS: &str = "900000";
+
+/// What makes Claude Code fit a server that holds `tokens`, added to the `--settings` env block of an endpoint with a context
+/// size. Measured on Claude Code 2.1.346 (a fake server that counts tokens): it compacts at the window less 13,000 less
+/// the longest answer (of which it counts at most 20,000). Its own limit of 32,000 would have a 98,304 window compact at
+/// 65,304; an eighth of the window has it at 73,016, and the answer still fits after it.
+fn window_env(tokens: u32) -> Vec<(&'static str, String)> {
+    let answer = (tokens / 8).clamp(4_096, 32_000);
+    vec![
+        // Without it an unknown model is taken to have a million tokens, and the server refuses the chat long before that.
+        ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", tokens.to_string()),
+        ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", answer.to_string()),
+        // One file read never takes more than an eighth either (Claude Code's own limit is 25,000).
+        ("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", (tokens / 8).min(25_000).to_string()),
+    ]
+}
+
+/// What a server of the user's own (on this Mac or its network) needs once its endpoint is set up for one (a context size, or
+/// lean): the model's own chat template reads the requests there, and takes less than a gateway does.
+const LOCAL_ENV: &[(&str, &str)] = &[
+    // Tool search answers with a kind of block the templates don't know (Qwen's raises an error on it, which fails the chat).
+    ("ENABLE_TOOL_SEARCH", "false"),
+    // They take some effort levels only ("medium" and "max" are errors in Qwen's): never the one in the user's settings.
+    ("CLAUDE_CODE_EFFORT_LEVEL", "high"),
+    // A line of Claude Code's own before its prompt, different in each chat: without it they share the server's cache.
+    ("CLAUDE_CODE_ATTRIBUTION_HEADER", "0"),
+    ("CLAUDE_STREAM_IDLE_TIMEOUT_MS", LOCAL_WAIT_MS),
+    ("API_TIMEOUT_MS", LOCAL_WAIT_MS),
+    // Enough for a server that restarts (about 20 seconds). Claude Code's own ten keep a chat waiting three minutes or more on
+    // a computer that is off, or on a wrong key.
+    ("CLAUDE_CODE_MAX_RETRIES", "5"),
+];
+
+/// Where an endpoint's server is, as the user knows it: "192.168.1.20:8080".
+pub fn host_of(url: &str) -> String {
+    let parsed = reqwest::Url::parse(url).ok();
+    parsed.and_then(|u| u.host_str().map(|h| u.port().map_or(h.to_string(), |p| format!("{h}:{p}")))).unwrap_or_else(|| url.to_string())
+}
+
+/// What a lean chat's Claude Code is told in the same block (its command line does the rest, see `args::lean_launch`).
+const LEAN_ENV: &[(&str, &str)] = &[
+    // The notes Claude Code keeps for itself about a project, and their instructions. The project's CLAUDE.md still loads.
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+    // Every tool it has is listed from the start, so there is nothing to search for.
+    ("ENABLE_TOOL_SEARCH", "false"),
+];
+
 /// What a gateway chat's Claude Code is started with, besides the usual: the `--settings` env block (no secret in it, as the
 /// command line is readable by every process of the user), and the environment to set and to remove (the token among them).
 pub struct GatewayEnv {
@@ -332,7 +399,15 @@ pub fn token_for(g: &GatewayLaunch) -> String {
 
 pub fn gateway_env(g: &GatewayLaunch, model: &str) -> GatewayEnv {
     let token = token_for(g);
-    GatewayEnv { settings: serde_json::json!({ "env": settings_env(&g.url, model) }), remove: REMOVED_ENV, set: vec![("ANTHROPIC_AUTH_TOKEN", token)] }
+    let mut env = settings_env(&g.url, model);
+    for (k, v) in g.context_tokens.map(window_env).unwrap_or_default() {
+        env[k] = v.into();
+    }
+    let local = reqwest::Url::parse(&g.url).ok().and_then(|u| u.host_str().map(loopback_or_local)).unwrap_or(false) && (g.lean || g.context_tokens.is_some());
+    for (k, v) in LOCAL_ENV.iter().filter(|_| local).chain(LEAN_ENV.iter().filter(|_| g.lean)) {
+        env[*k] = (*v).into();
+    }
+    GatewayEnv { settings: serde_json::json!({ "env": env }), remove: REMOVED_ENV, set: vec![("ANTHROPIC_AUTH_TOKEN", token)] }
 }
 
 /// The settings files that could put a credential or a place to send requests of their own over a gateway's token: the
@@ -367,9 +442,24 @@ pub fn parse_models(body: &[u8]) -> Vec<String> {
     out
 }
 
+/// What an endpoint's `/v1/models` says of itself: its models, and what its server holds in one conversation, if it says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Served {
+    pub models: Vec<String>,
+    pub context_tokens: Option<u32>,
+}
+
+/// The context size in a `/v1/models` reply: llama.cpp puts each model's in `meta.n_ctx` (what it was started with, for one
+/// conversation, not what the model was trained for). The smallest, when there are several; None when none says one that fits.
+pub fn parse_context(body: &[u8]) -> Option<u32> {
+    let v = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    let sizes = v["data"].as_array()?.iter().filter_map(|m| m["meta"]["n_ctx"].as_u64());
+    sizes.min().and_then(|n| u32::try_from(n).ok()).filter(|n| CONTEXT_TOKENS.contains(n))
+}
+
 /// Asks the endpoint what models it serves. Any failure is an error in words, and the user types them instead. Redirects
 /// aren't followed: the key is for this URL, not for wherever it might send the request.
-pub async fn fetch_models(url: &str, key: Option<&Secret>) -> Result<Vec<String>, String> {
+pub async fn fetch_models(url: &str, key: Option<&Secret>) -> Result<Served, String> {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
@@ -397,7 +487,7 @@ pub async fn fetch_models(url: &str, key: Option<&Secret>) -> Result<Vec<String>
     if models.is_empty() {
         return Err("It listed no models Lantern can use: type them instead.".into());
     }
-    Ok(models)
+    Ok(Served { models, context_tokens: parse_context(&body) })
 }
 
 #[cfg(test)]
@@ -405,7 +495,7 @@ mod tests {
     use super::*;
 
     fn ep(name: &str, url: &str) -> Endpoint {
-        Endpoint { id: String::new(), name: name.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false }
+        Endpoint { id: String::new(), name: name.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false, context_tokens: None, lean: false }
     }
 
     #[test]
@@ -462,7 +552,7 @@ mod tests {
     /// A key is never sent in the clear across the internet, but a local server (or one on the network) is fine without https.
     #[test]
     fn a_key_is_dropped_when_its_endpoint_moves_to_another_address_and_only_then() {
-        let ep = |id: &str, url: &str| Endpoint { id: id.into(), name: id.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false };
+        let ep = |id: &str, url: &str| Endpoint { id: id.into(), name: id.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false, context_tokens: None, lean: false };
         let (old, new) = (vec![ep("a", "https://one.test"), ep("b", "https://two.test"), ep("c", "https://three.test")], vec![ep("a", "https://elsewhere.test"), ep("b", "https://two.test")]);
         let keyed = vec!["a".to_string(), "b".to_string(), "c".to_string()];
         // a moved; b stayed; c is gone altogether (its key is forgotten with it, elsewhere).
@@ -540,7 +630,7 @@ mod tests {
 
     #[test]
     fn a_key_never_prints() {
-        let g = GatewayLaunch { id: "x".into(), url: "https://x.test".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false };
+        let g = GatewayLaunch { id: "x".into(), url: "https://x.test".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, context_tokens: None, lean: false };
         assert!(!format!("{g:?}").contains("sk-secret-value"));
     }
 
@@ -548,10 +638,10 @@ mod tests {
     /// `--settings` env block, which has no secret.
     #[test]
     fn a_gateway_launch_sets_the_token_in_the_environment_and_everything_else_in_settings() {
-        let keyed = gateway_env(&GatewayLaunch { id: "x".into(), url: "https://x.test".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false }, "gpt-5");
+        let keyed = gateway_env(&GatewayLaunch { id: "x".into(), url: "https://x.test".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, context_tokens: None, lean: false }, "gpt-5");
         assert_eq!(keyed.set, vec![("ANTHROPIC_AUTH_TOKEN", "sk-secret-value".to_string())]);
         assert!(!keyed.settings.to_string().contains("sk-secret-value"));
-        let local = gateway_env(&GatewayLaunch { id: "x".into(), url: "http://localhost:11434".into(), key: None, auto_mode: false }, "qwen3");
+        let local = gateway_env(&GatewayLaunch { id: "x".into(), url: "http://localhost:11434".into(), key: None, auto_mode: false, context_tokens: None, lean: false }, "qwen3");
         assert_eq!(local.set, vec![("ANTHROPIC_AUTH_TOKEN", PLACEHOLDER_TOKEN.to_string())], "never empty: an empty token falls back to the user's own login");
         let env = &local.settings["env"];
         assert_eq!(env["ANTHROPIC_BASE_URL"], "http://localhost:11434");
@@ -564,6 +654,62 @@ mod tests {
         }
         // What a shell may have set that would redirect or re-credential it is taken out, the token's own name included.
         assert!(local.remove.contains(&"ANTHROPIC_API_KEY") && local.remove.contains(&"CLAUDE_CODE_OAUTH_TOKEN") && local.remove.contains(&"ANTHROPIC_BASE_URL"));
+    }
+
+    /// What an endpoint saved by an older Lantern loads as: no context size, not lean, and a chat on it starts as it did.
+    #[test]
+    fn an_endpoint_saved_before_context_sizes_loads_and_starts_as_it_did() {
+        let old: Endpoint = serde_json::from_str(r#"{"id":"ollama","name":"Ollama","url":"http://localhost:11434","key_env":null,"models":["qwen3:8b"]}"#).unwrap();
+        assert!(old.context_tokens.is_none() && !old.lean);
+        let env = gateway_env(&GatewayLaunch { id: old.id, url: old.url, key: None, auto_mode: false, context_tokens: old.context_tokens, lean: old.lean }, "qwen3:8b").settings;
+        assert_eq!(env["env"], settings_env("http://localhost:11434", "qwen3:8b"), "nothing added");
+    }
+
+    #[test]
+    fn a_context_size_claude_code_cant_work_in_is_refused_and_none_is_fine() {
+        let sized = |n| clean(Endpoint { context_tokens: n, lean: true, ..ep("PC", "http://192.168.1.20:8080") });
+        assert_eq!(sized(Some(98_304)).unwrap().context_tokens, Some(98_304));
+        assert!(sized(Some(32_768)).is_ok() && sized(None).unwrap().lean);
+        for bad in [0, 32_767, 2_000_001] {
+            assert!(sized(Some(bad)).unwrap_err().contains("context size"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_context_size_sets_the_window_and_leaves_room_for_the_answer() {
+        let env = |url: &str, context_tokens, lean| gateway_env(&GatewayLaunch { id: "x".into(), url: url.into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, context_tokens, lean }, "qwen4").settings["env"].clone();
+        let pc = env("http://192.168.1.20:8080", Some(98_304), false);
+        assert_eq!(pc["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "98304");
+        assert_eq!(pc["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "12288");
+        assert_eq!(pc["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"], "12288");
+        // A server of the user's own: tool search and some effort levels fail in its model's template, and it can be slow.
+        assert_eq!((pc["ENABLE_TOOL_SEARCH"].as_str(), pc["CLAUDE_CODE_EFFORT_LEVEL"].as_str(), pc["API_TIMEOUT_MS"].as_str()), (Some("false"), Some("high"), Some("900000")));
+        assert!(pc["CLAUDE_CODE_DISABLE_AUTO_MEMORY"].is_null(), "not lean");
+        // A hosted gateway gets its window, and nothing meant for a local server.
+        let hosted = env("https://openrouter.ai/api", Some(1_000_000), false);
+        assert_eq!((hosted["CLAUDE_CODE_MAX_OUTPUT_TOKENS"].as_str(), hosted["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"].as_str()), (Some("32000"), Some("25000")));
+        assert!(hosted["CLAUDE_CODE_EFFORT_LEVEL"].is_null() && hosted["API_TIMEOUT_MS"].is_null() && hosted["ENABLE_TOOL_SEARCH"].is_null());
+        let lean = env("https://openrouter.ai/api", None, true);
+        assert!(lean["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" && lean["CLAUDE_CODE_MAX_CONTEXT_TOKENS"].is_null() && lean["API_TIMEOUT_MS"].is_null());
+        for e in [pc, hosted, lean] {
+            assert!(!e.to_string().contains("sk-secret-value"));
+        }
+    }
+
+    #[test]
+    fn the_context_size_is_read_from_what_llama_cpp_lists_and_from_nothing_else() {
+        // As llama-server b13019 answers (its other fields left out): n_ctx is what it was started with, n_ctx_train the model's.
+        assert_eq!(parse_context(br#"{"models":[{"name":"qwen4"}],"object":"list","data":[{"id":"qwen4","object":"model","meta":{"n_ctx_train":262144,"n_ctx":98304}}]}"#), Some(98_304));
+        assert_eq!(parse_context(br#"{"data":[{"id":"a","meta":{"n_ctx":98304}},{"id":"b","meta":{"n_ctx":65536}}]}"#), Some(65_536), "the smallest");
+        for none in [&br#"{"data":[{"id":"a"}]}"#[..], br#"{"data":[{"id":"a","meta":null}]}"#, br#"{"data":[{"id":"a","meta":{"n_ctx":4096}}]}"#, br#"{"data":[{"id":"a","meta":{"n_ctx":"98304"}}]}"#, b"{}", b"no"] {
+            assert_eq!(parse_context(none), None);
+        }
+    }
+
+    #[test]
+    fn a_server_is_named_by_its_host_and_port() {
+        assert_eq!(host_of("http://192.168.1.20:8080"), "192.168.1.20:8080");
+        assert_eq!(host_of("https://openrouter.ai/api"), "openrouter.ai");
     }
 
     #[test]
@@ -603,7 +749,7 @@ mod tests {
     async fn the_models_are_fetched_with_the_key_and_every_failure_says_why() {
         let list = http("200 OK", "", r#"{"data":[{"id":"gpt-oss:20b"},{"id":"qwen3:8b"}]}"#);
         let (url, seen) = serve(vec![list]).await;
-        let models = fetch_models(&url, Some(&Secret::new("sk-secret-value".into()))).await.unwrap();
+        let models = fetch_models(&url, Some(&Secret::new("sk-secret-value".into()))).await.unwrap().models;
         assert_eq!(models, ["gpt-oss:20b", "qwen3:8b"]);
         let request = seen.await.unwrap().remove(0).to_lowercase();
         assert!(request.starts_with("get /v1/models ") && request.contains("authorization: bearer sk-secret-value"), "{request}");

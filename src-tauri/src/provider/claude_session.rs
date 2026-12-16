@@ -167,9 +167,14 @@ fn command_with(cfg: &SessionConfig, prompt_file: Option<&std::path::Path>) -> R
     // read from their settings (see launch_args). Any other thread starts as a chat in its folder would.
     let worker = cfg.helper.role.reads_only();
     let plugins = if worker || cfg.plugins_off { std::env::var_os("HOME").map(|home| enabled_plugins(std::path::Path::new(&home), &cfg.folder)).unwrap_or_default() } else { vec![] };
-    let mut args = launch_args(cfg.mode, cfg.auto_approve, cfg.resume.as_deref(), cfg.model.as_deref(), cfg.effort.as_deref(), cfg.advisor.as_deref(), &cfg.helper, &plugins);
+    let mut args = launch_args(cfg.mode, cfg.auto_approve, cfg.resume.as_deref(), cfg.model.as_deref(), cfg.effort.as_deref(), cfg.advisor.as_deref(), &cfg.launch_helper(), &plugins);
     if !worker && cfg.plugins_off {
         crate::args::without_plugins(&mut args, &plugins);
+    }
+    // A lean endpoint's chat: the few tools it needs, and no plugin that isn't there to stop something.
+    if cfg.endpoint.as_ref().is_some_and(|e| e.lean) {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        crate::args::lean_launch(&mut args, &crate::args::lean_plugins(&home, enabled_plugins(&home, &cfg.folder)));
     }
     // A gateway chat: where to go and on what model in `--settings` (which outranks the user's settings files; the token can't
     // go there, a command line is readable by any process), and the token and what to take out in the environment.
@@ -587,7 +592,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -720,7 +725,7 @@ mod tests {
         let mut cfg = config("/bin/claude".into(), dir.path(), None);
         cfg.provider = crate::provider::ProviderId::Gateway;
         cfg.model = Some("qwen3-coder:30b".into());
-        cfg.endpoint = Some(GatewayLaunch { id: "ollama".into(), url: "http://localhost:11434".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false });
+        cfg.endpoint = Some(GatewayLaunch { id: "ollama".into(), url: "http://localhost:11434".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, context_tokens: None, lean: false });
         cfg.config_dir = Some("/accounts/work".into());
         let envs: std::collections::HashMap<String, Option<String>> = command(&cfg).as_std().get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
         assert_eq!(envs["ANTHROPIC_AUTH_TOKEN"].as_deref(), Some("sk-secret-value"));
@@ -746,7 +751,7 @@ mod tests {
 
         cfg.provider = ProviderId::Gateway;
         cfg.model = Some("deepseek-v4-pro".into());
-        cfg.endpoint = Some(GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: true });
+        cfg.endpoint = Some(GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: true, context_tokens: None, lean: false });
         assert_eq!(mode(&cfg), "acceptEdits");
         assert_eq!(ProviderId::Gateway.provider().auto_judge(&cfg).map(|j| j.name()).as_deref(), Some("deepseek-v4-pro"));
         // Step by step with Permissions Auto is Auto too.
@@ -759,7 +764,7 @@ mod tests {
         cfg.auto_approve = false;
         assert!(ProviderId::Gateway.provider().auto_judge(&cfg).is_none());
         cfg.mode = Mode::Auto;
-        cfg.endpoint = Some(GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: false });
+        cfg.endpoint = Some(GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: false, context_tokens: None, lean: false });
         assert!(ProviderId::Gateway.provider().auto_judge(&cfg).is_none());
     }
 
@@ -772,7 +777,7 @@ mod tests {
         let mut cfg = config("/bin/claude".into(), dir.path(), Some("sess-1"));
         cfg.provider = crate::provider::ProviderId::Gateway;
         cfg.model = Some("qwen3-coder:30b".into());
-        cfg.endpoint = Some(GatewayLaunch { id: "ollama".into(), url: "http://localhost:11434".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false });
+        cfg.endpoint = Some(GatewayLaunch { id: "ollama".into(), url: "http://localhost:11434".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, context_tokens: None, lean: false });
         let cmd = command(&cfg);
         let cmd = cmd.as_std();
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -813,7 +818,7 @@ mod tests {
         let mut cfg = config(claude.into(), dir.path(), None);
         cfg.provider = crate::provider::ProviderId::Gateway;
         cfg.model = Some(MODEL.into());
-        cfg.endpoint = Some(GatewayLaunch { id: "fake".into(), url, key: None, auto_mode: false });
+        cfg.endpoint = Some(GatewayLaunch { id: "fake".into(), url, key: None, auto_mode: false, context_tokens: None, lean: false });
         let (sink, mut rx) = channel_sink();
         let hook: EditHook = Arc::new(|_: &str, _: Option<String>| {});
         let mut s = Session::spawn(&cfg, sink, hook).unwrap();
@@ -839,6 +844,34 @@ mod tests {
             assert!(!r["auth"].to_string().contains("sk-ant"), "an Anthropic credential reached the endpoint: {r}");
         }
         eprintln!("{} requests, models {:?}, usage {tokens:?}", seen.len(), posts.iter().map(|r| r["model"].as_str().unwrap_or("-")).collect::<std::collections::BTreeSet<_>>());
+    }
+
+    /// A lean endpoint's chat starts on lean, one on a usual endpoint or on Claude as it always did; and only a coordinator
+    /// keeps the thread tools.
+    #[test]
+    fn only_a_lean_endpoints_chat_is_started_on_lean() {
+        use crate::args::Role;
+        use crate::endpoints::GatewayLaunch;
+        let dir = tempfile::tempdir().unwrap();
+        let args = |lean: Option<bool>, coordinator: bool| {
+            let mut cfg = config("/bin/claude".into(), dir.path(), None);
+            cfg.helper.role = Role::Main;
+            cfg.helper.coordinator = coordinator;
+            if let Some(lean) = lean {
+                cfg.provider = crate::provider::ProviderId::Gateway;
+                cfg.model = Some("qwen4".into());
+                cfg.endpoint = Some(GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode: false, context_tokens: lean.then_some(98_304), lean });
+            }
+            command(&cfg).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n")
+        };
+        for usual in [args(None, false), args(Some(false), false)] {
+            assert!(!usual.contains("LANTERN_LEAN") && !usual.contains(crate::args::LEAN_TOOLS) && !usual.contains("CLAUDE_CODE_MAX_CONTEXT_TOKENS"));
+            assert!(usual.contains("mcp__lantern__start_thread"));
+        }
+        let lean = args(Some(true), false);
+        assert!(lean.contains("LANTERN_LEAN") && lean.contains(crate::args::LEAN_TOOLS) && lean.contains(r#""CLAUDE_CODE_MAX_CONTEXT_TOKENS":"98304""#));
+        assert!(lean.contains("--permission-prompt-tool") && !lean.contains("mcp__lantern__start_thread"));
+        assert!(args(Some(true), true).contains("mcp__lantern__start_thread"));
     }
 
     /// The handoff a chat starts with after a provider switch (up to 80,000 characters of its conversation) and the project's notes

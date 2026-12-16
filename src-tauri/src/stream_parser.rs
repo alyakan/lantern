@@ -143,7 +143,8 @@ impl StreamParser {
             "api_retry" => vec![UiEvent::Retrying {
                 attempt: v["attempt"].as_u64().unwrap_or(0),
                 max_retries: v["max_retries"].as_u64().unwrap_or(0),
-                error: str_of(v, "error"),
+                // "unknown" with no status is a server that never answered.
+                error: if v["error"] == "unknown" && v["error_status"].is_null() { NO_ANSWER.into() } else { str_of(v, "error") },
             }],
             "background_tasks_changed" => vec![UiEvent::BackgroundTasks {
                 tasks: v["tasks"]
@@ -426,6 +427,11 @@ fn main_window(usage: &Value, main_model: Option<&str>) -> Option<u64> {
     }
     None
 }
+
+/// `UiEvent::Retrying`'s error when the server didn't answer at all.
+pub const NO_ANSWER: &str = "no answer from the server";
+/// And when it refused the key.
+pub const KEY_REFUSED: &str = "authentication_failed";
 
 fn result_event(v: &Value, turn: Option<&Turn>, session: &Totals, main_model: Option<&str>) -> UiEvent {
     let is_error = v["is_error"].as_bool().unwrap_or(false);
@@ -1046,6 +1052,13 @@ mod tests {
             is_error: false,
             output: "Found hello.txt".into(),
         }));
+    }
+
+    #[test]
+    fn a_retry_with_no_answer_at_all_is_told_from_one_the_server_refused() {
+        let retry = |status: &str| parse_all(&format!(r#"{{"type":"system","subtype":"api_retry","attempt":2,"max_retries":5,"retry_delay_ms":1000,"error_status":{status},"error":"unknown","session_id":"s"}}"#));
+        assert!(retry("null").contains(&UiEvent::Retrying { attempt: 2, max_retries: 5, error: NO_ANSWER.into() }));
+        assert!(retry("502").contains(&UiEvent::Retrying { attempt: 2, max_retries: 5, error: "unknown".into() }));
     }
 
     #[test]
