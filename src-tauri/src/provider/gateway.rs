@@ -5,7 +5,7 @@
 use super::claude_session::ClaudeSession;
 use super::gateway_auto::EndpointJudge;
 use super::{Capabilities, Provider, ProviderId};
-use crate::endpoints::host_of;
+use crate::endpoints::{host_of, on_local_network};
 use crate::permission::judge::Judge;
 use crate::session::{EditHook, Session, SessionConfig};
 use crate::stream_parser::{KEY_REFUSED, NO_ANSWER};
@@ -48,7 +48,7 @@ impl Provider for GatewayProvider {
         if cfg.endpoint.is_none() || cfg.model.is_none() {
             return Err("This chat runs on an endpoint that isn't set up any more, so it won't start on Claude instead.".into());
         }
-        let failure = Mutex::new(Failure::new(cfg.endpoint.as_ref().map(|e| host_of(&e.url)).unwrap_or_default()));
+        let failure = Mutex::new(Failure::new(cfg.endpoint.as_ref().map(|e| e.url.as_str()).unwrap_or_default()));
         let forward: Sink = std::sync::Arc::new(move |event| {
             if !matches!(event, UiEvent::PlanUsage { .. } | UiEvent::WeekUsage { .. }) {
                 let event = failure.lock().unwrap().told(event);
@@ -66,18 +66,46 @@ impl Provider for GatewayProvider {
     }
 }
 
+/// The connection errors that say there is no way to a computer, or that this Mac wouldn't let the connection out: what macOS gives
+/// an app it keeps off the local network, and also what a computer that is off gives.
+const NO_ROUTE: [&str; 4] = ["EHOSTUNREACH", "EHOSTDOWN", "EPERM", "EACCES"];
+
 /// Says what is wrong with an endpoint that can't be reached or refuses its key, in place of Claude Code's words, which are
 /// about Anthropic's service ("run /login") or its own settings ("set API_TIMEOUT_MS").
 struct Failure {
     /// The endpoint's host and port.
     host: String,
+    /// It is another computer on this Mac's network, which macOS lets an app reach only with the user's permission.
+    local_network: bool,
     /// What the last retry failed on, until the model says something.
     why: Option<String>,
 }
 
 impl Failure {
-    fn new(host: String) -> Failure {
-        Failure { host, why: None }
+    fn new(url: &str) -> Failure {
+        Failure { host: host_of(url), local_network: on_local_network(url), why: None }
+    }
+
+    /// Why there was no answer, from the words Claude Code gave up with: they end in the connection's error code, which its
+    /// retries don't have. A computer that is off and a Mac that keeps Lantern off the local network are both "no route", so
+    /// the user is told of both.
+    fn no_answer(&self, last_words: &str) -> String {
+        let host = &self.host;
+        if !NO_ROUTE.iter().any(|code| last_words.contains(&format!("({code})"))) {
+            return format!("No answer from {host}. Is that computer on and awake, and its server running?");
+        }
+        if !self.local_network {
+            return last_words.to_string();
+        }
+        format!("This Mac found no way to {host}. If that computer is on and on this network, macOS may be blocking Lantern from the local network: check that Lantern is on in System Settings > Privacy & Security > Local Network, then quit and reopen Lantern. Reopening can be needed even when it is already on.")
+    }
+
+    /// What to say in place of `last_words`, after a server that didn't answer or refused its key: None to leave them.
+    fn instead_of(&self, last_words: &str) -> Option<String> {
+        match self.why.as_deref()? {
+            NO_ANSWER => Some(self.no_answer(last_words)),
+            why => Some(why.to_string()),
+        }
     }
 
     fn key_refused(&self) -> String {
@@ -88,20 +116,23 @@ impl Failure {
         match event {
             UiEvent::Retrying { attempt, max_retries, error } => {
                 self.why = match error.as_str() {
-                    NO_ANSWER => Some(format!("No answer from {}. Is that computer on and awake, and its server running?", self.host)),
+                    NO_ANSWER => Some(error.clone()),
                     KEY_REFUSED => Some(self.key_refused()),
                     _ => None,
                 };
-                UiEvent::Retrying { attempt, max_retries, error: self.why.clone().unwrap_or(error) }
+                // A retry doesn't say why there was no answer, so neither does this: the turn's end does (see `no_answer`).
+                let error = if error == NO_ANSWER { format!("No answer from {} yet", self.host) } else { self.why.clone().unwrap_or(error) };
+                UiEvent::Retrying { attempt, max_retries, error }
             }
             UiEvent::TextDelta { .. } | UiEvent::Thinking { .. } | UiEvent::ToolStarted { .. } => {
                 self.why = None;
                 event
             }
             // Claude Code gives up with a message of its own, which it doesn't stream, then ends the turn with the same words.
-            UiEvent::AssistantText { parent: None, block_id, text } => UiEvent::AssistantText { parent: None, block_id, text: self.why.clone().unwrap_or(text) },
+            UiEvent::AssistantText { parent: None, block_id, text } => UiEvent::AssistantText { parent: None, block_id, text: self.instead_of(&text).unwrap_or(text) },
             UiEvent::TurnDone { is_error: true, result, cost_usd, tokens, session_cost_usd, session_tokens, duration_ms, auth_hint, denied, context_window } => {
-                let why = self.why.take().or_else(|| auth_hint.then(|| self.key_refused()));
+                let why = self.instead_of(result.as_deref().unwrap_or_default()).or_else(|| auth_hint.then(|| self.key_refused()));
+                self.why = None;
                 // Never the "isn't logged in" hint: an endpoint has a key, not a login.
                 UiEvent::TurnDone { is_error: true, result: why.or(result), cost_usd, tokens, session_cost_usd, session_tokens, duration_ms, auth_hint: false, denied, context_window }
             }
@@ -130,9 +161,9 @@ mod tests {
         let done = |result: &str, auth_hint| UiEvent::TurnDone { is_error: true, result: Some(result.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint, denied: 0, context_window: None };
         let retry = |error: &str| UiEvent::Retrying { attempt: 1, max_retries: 5, error: error.into() };
         let said = |text: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: text.into() };
-        let mut f = Failure::new(host_of("http://192.168.1.20:8080"));
+        let mut f = Failure::new("http://192.168.1.20:8080");
 
-        assert!(matches!(f.told(retry(NO_ANSWER)), UiEvent::Retrying { error, .. } if error.contains("No answer from 192.168.1.20:8080")));
+        assert!(matches!(f.told(retry(NO_ANSWER)), UiEvent::Retrying { error, .. } if error == "No answer from 192.168.1.20:8080 yet"));
         assert!(matches!(f.told(said("Request timed out. Set API_TIMEOUT_MS above 900000.")), UiEvent::AssistantText { text, .. } if text.starts_with("No answer from")));
         assert!(matches!(f.told(done("Request timed out.", false)), UiEvent::TurnDone { result: Some(r), .. } if r.starts_with("No answer from")));
 
@@ -146,6 +177,27 @@ mod tests {
         f.told(UiEvent::TextDelta { parent: None, block_id: "b".into(), text: "Hi".into() });
         assert_eq!(f.told(said("Hi")), said("Hi"));
         assert_eq!(f.told(done("boom", false)), done("boom", false));
+    }
+
+    /// The words are Claude Code's own (2.x, run against an address with no route and a closed port).
+    #[test]
+    fn no_route_to_a_computer_on_the_network_names_macos_local_network_permission_and_nothing_else_does() {
+        let end = |url: &str, words: &str| {
+            let mut f = Failure::new(url);
+            f.told(UiEvent::Retrying { attempt: 1, max_retries: 5, error: NO_ANSWER.into() });
+            let UiEvent::AssistantText { text, .. } = f.told(UiEvent::AssistantText { parent: None, block_id: "b".into(), text: words.into() }) else { panic!() };
+            let UiEvent::TurnDone { result, .. } = f.told(UiEvent::TurnDone { is_error: true, result: Some(words.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }) else { panic!() };
+            assert_eq!(result.as_deref(), Some(text.as_str()));
+            text
+        };
+        let no_route = "API Error: No internet route — check your connection or VPN (EHOSTUNREACH)";
+        let told = end("http://192.168.1.20:8080", no_route);
+        assert!(told.contains("192.168.1.20:8080") && told.contains("System Settings > Privacy & Security > Local Network") && told.contains("quit and reopen Lantern") && told.contains("If that computer is on"), "{told}");
+        for words in ["API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)", "Request timed out."] {
+            assert_eq!(end("http://192.168.1.20:8080", words), "No answer from 192.168.1.20:8080. Is that computer on and awake, and its server running?");
+        }
+        // A service on the internet isn't behind that permission: Claude Code's own words are right there.
+        assert_eq!(end("https://api.deepseek.test/anthropic", no_route), no_route);
     }
 
     #[test]
