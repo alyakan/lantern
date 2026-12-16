@@ -4,8 +4,8 @@ import LanternView
 
 /// What was typed in a chat's message box and not sent, kept on this phone (the Keychain, where the React Native app kept it:
 /// mobile/src/drafts.ts, same keys), so leaving the chat or the app closing loses nothing. The newest 12 chats only, and never
-/// a terminal command (it may hold a secret). Photos attached and not sent are held too, per chat, while the app runs only:
-/// they are big, and the Keychain is no place for them.
+/// a terminal command (it may hold a secret). Photos attached and long pastes taken out of the box are held too, per chat, while
+/// the app runs only: they are big, and the Keychain is no place for them.
 @MainActor
 public final class Drafts {
     static let indexKey = "lantern.drafts-index"
@@ -18,6 +18,7 @@ public final class Drafts {
     /// until the app closes.
     private var memory: [String: String] = [:]
     private var pictures: [String: [PickedImage]] = [:]
+    private var pasted: [String: [String]] = [:]
 
     public init(store: any SecretStore = ExpoKeychain.app) {
         self.store = store
@@ -79,11 +80,19 @@ public final class Drafts {
         pictures[slot] = images.isEmpty ? nil : Array(images.prefix(maxImages))
     }
 
+    /// The long pastes taken out of a chat's box and held above it, not sent yet.
+    public func held(_ slot: String) -> [String] { pasted[slot] ?? [] }
+
+    public func setHeld(_ slot: String, _ list: [String]) {
+        pasted[slot] = list.isEmpty ? nil : list
+    }
+
     /// Forgets every draft (this phone was unpaired: its drafts are not another Mac's).
     public func forget() {
         for slot in Set(index() + memory.keys) { try? store.delete(Self.key(slot)) }
         try? store.delete(Self.indexKey)
         memory = [:]
         pictures = [:]
+        pasted = [:]
     }
 }

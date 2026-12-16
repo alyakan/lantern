@@ -72,7 +72,7 @@ private func lineOf(_ sign: PreviewLine.Sign, _ raw: Substring) -> PreviewLine {
     PreviewLine(sign: sign, text: showUnseen(raw.count > previewMaxLineChars ? raw.prefix(previewMaxLineChars) + "…" : String(raw)))
 }
 
-private func linesOf(_ s: String) -> [Substring] {
+private func splitLines(_ s: String) -> [Substring] {
     if s.isEmpty { return [] }
     var t = s.replacingOccurrences(of: "\r\n", with: "\n")
     if t.hasSuffix("\n") { t.removeLast() }
@@ -81,8 +81,8 @@ private func linesOf(_ s: String) -> [Substring] {
 
 /// One replacement: the lines both share at the start and end as context, the rest as removed then added.
 public func editBlock(_ oldText: String, _ newText: String, title: String? = nil) -> (block: PreviewBlock, added: Int, removed: Int) {
-    let before = linesOf(oldText)
-    let after = linesOf(newText)
+    let before = splitLines(oldText)
+    let after = splitLines(newText)
     var head = 0
     while head < before.count, head < after.count, before[head] == after[head] { head += 1 }
     var tail = 0
@@ -143,7 +143,7 @@ public func diffPreviewOf(_ toolName: String, _ input: JSONValue?) -> DiffPrevie
         return edits.isEmpty && !partial ? nil : capped(.change, edits, partial: partial, replaceAll: replaceAll)
     case "Write", "NotebookEdit":
         guard let body = text(input[toolName == "Write" ? "content" : "new_source"]), !body.isEmpty else { return nil }
-        let lines = linesOf(uncut(body)).map { lineOf(.add, $0) }
+        let lines = splitLines(uncut(body)).map { lineOf(.add, $0) }
         return capped(.new, [(PreviewBlock(title: nil, lines: lines), lines.count, 0)], partial: isCut(body) || tooLong(body))
     default:
         return nil

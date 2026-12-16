@@ -53,13 +53,24 @@ struct DraftsTests {
         #expect(drafts.photos("c").isEmpty)
     }
 
+    @Test func pastedTextIsHeldPerChatWhileTheAppRuns() {
+        let drafts = Drafts(store: MemorySecrets())
+        drafts.setHeld("c", ["A long paste", "Another"])
+        #expect(drafts.held("c") == ["A long paste", "Another"])
+        #expect(drafts.held("other").isEmpty)
+        drafts.setHeld("c", [])
+        #expect(drafts.held("c").isEmpty)
+    }
+
     @Test func forgettingDropsEveryDraft() {
         let secrets = MemorySecrets()
         let drafts = Drafts(store: secrets)
         drafts.save("a", "one")
         drafts.save("b", "two")
+        drafts.setHeld("a", ["A paste"])
         drafts.forget()
         #expect(drafts.load("a") == "")
+        #expect(drafts.held("a").isEmpty)
         #expect(secrets.values.keys.filter { $0.hasPrefix("lantern.draft") }.isEmpty)
     }
 }
