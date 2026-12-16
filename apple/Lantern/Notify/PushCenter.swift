@@ -108,22 +108,35 @@ final class PushCenter: NSObject {
     }
 }
 
+/// The delegate methods below take completion handlers, not the `async` forms. An `async` method's result is handed to the
+/// system's handler where the body ends, on a background thread, and UIKit asserts the main thread there (a crash on a tap,
+/// read from a crash report). Keep the plain `@escaping` signatures too: with `@Sendable` or `@MainActor` on the handler the
+/// method silently stops being the delegate's method.
 extension PushCenter: UNUserNotificationCenterDelegate {
     /// While the app is open a chat that needs you already shows on screen: a banner on top would only repeat. A to-do's reminder
     /// shows nowhere else, so it still comes as a banner.
-    nonisolated func userNotificationCenter(_: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    nonisolated func userNotificationCenter(_: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let data = pushData(notification.request.content.userInfo)
-        return todoOfNotification(data) != nil ? [.banner, .list, .sound] : []
+        let options: UNNotificationPresentationOptions = todoOfNotification(data) != nil ? [.banner, .list, .sound] : []
+        nonisolated(unsafe) let done = completionHandler
+        Task { @MainActor in
+            done(options)
+        }
     }
 
-    nonisolated func userNotificationCenter(_: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    nonisolated func userNotificationCenter(_: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let press = NotificationPress(
             notification: response.notification.request.identifier,
             action: response.actionIdentifier,
             text: (response as? UNTextInputNotificationResponse)?.userText,
             data: pushData(response.notification.request.content.userInfo)
         )
-        await handle(press)
+        nonisolated(unsafe) let done = completionHandler
+        Task { @MainActor in
+            // The button's work finishes before the handler runs: iOS may suspend the app once it is called.
+            await handle(press)
+            done()
+        }
     }
 
     private func handle(_ press: NotificationPress) async {
