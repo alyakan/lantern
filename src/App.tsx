@@ -138,7 +138,7 @@ import { AutoPausedBar } from "./components/AutoPausedBar";
 import { hasThreads, parentOf, threadQuestion, threadsOf } from "./lib/threads";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
-import { windowOf, withEndpointWindows } from "./lib/contextShare";
+import { windowKey, windowOf, withEndpointWindows } from "./lib/contextShare";
 import { lostText, teamMain } from "./lib/orchestraView";
 import { ProjectSetupContext, pushProjectSetups, runCommandOf, type ProjectSetup, type SetupByFolder } from "./lib/projectSetup";
 import { NO_HOOKS, readHooks, type HookTable, type ProjectHooks } from "./lib/chatHooks";
@@ -2775,7 +2775,9 @@ export default function App() {
   // Recorded when a turn ends: the window it reported belongs to the model that ran it. (The next turn's init
   // changes the model before a new window arrives, so recording on every change could file it under the wrong one.)
   useEffect(() => {
-    if (state.model && state.contextWindow && windows[state.model] !== state.contextWindow) setWindows({ ...windows, [state.model]: state.contextWindow });
+    if (!state.model || !state.contextWindow) return;
+    const key = windowKey(state.provider?.id, state.model);
+    if (windows[key] !== state.contextWindow) setWindows({ ...windows, [key]: state.contextWindow });
   }, [lastTurn?.id]);
   // What the window is, or null when nothing says: the meter then shows the tokens, not a percent against a guess.
   const contextWindow = windowOf(state, windows);

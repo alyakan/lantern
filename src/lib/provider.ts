@@ -33,6 +33,8 @@ const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", gemini
 
 /** An endpoint the user set up is a provider of its own, named "gateway:<its id>" (the backend's id for all of them is "gateway"). */
 const GATEWAY = "gateway:";
+/** The choice an endpoint is, by its id. */
+export const endpointChoice = (endpoint: string): string => `${GATEWAY}${endpoint}`;
 export const isGateway = (id: string): boolean => id.startsWith(GATEWAY);
 
 /** What the backend takes to start (or reopen) a chat on provider `id`: its `provider`, and for an endpoint which one. Claude's says nothing. */
@@ -72,7 +74,7 @@ export const ONLY_CLAUDE: ProviderChoices = { list: [], multi: false };
  * with the endpoint beside it). Learns their names on the way, for `providerName`.
  */
 export const choicesOf = (list: ProviderListing[] | null): ProviderChoices => {
-  const all = (list ?? []).map((l) => (l.endpoint ? { ...l, id: `${GATEWAY}${l.endpoint.id}` } : l));
+  const all = (list ?? []).map((l) => (l.endpoint ? { ...l, id: endpointChoice(l.endpoint.id) } : l));
   for (const l of all) if (l.endpoint) endpointNames.set(l.id, l.endpoint.name);
   return { list: all, multi: all.length > 1 };
 };

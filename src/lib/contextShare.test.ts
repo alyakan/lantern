@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState, type State } from "../store";
+import { CLAUDE_CAPABILITIES } from "./provider";
 import { contextShare, windowOf, withEndpointWindows } from "./contextShare";
 
 const chat = (over: Partial<State>): State => ({ ...initialState, ...over });
@@ -52,11 +53,24 @@ describe("contextShare", () => {
 
 describe("withEndpointWindows", () => {
   const pc = { models: ["qwen4"], endpoint: { id: "pc", name: "PC", context_tokens: 98_304 } };
-  it("has an endpoint's models at the size the user gave it, in place of what was known", () => {
-    expect(withEndpointWindows({ qwen4: 1_000_000, "claude-opus-5-5": 1_000_000 }, [pc])).toEqual({ qwen4: 98_304, "claude-opus-5-5": 1_000_000 });
+  const on = (id: string, model: string) => chat({ model, contextUsed: 10_000, provider: { id, capabilities: CLAUDE_CAPABILITIES } });
+
+  it("has an endpoint's models at the size the user gave it, in place of what was known for that endpoint", () => {
+    const known = withEndpointWindows({ "gateway:pc qwen4": 1_000_000, "claude-opus-5-5": 1_000_000 }, [pc]);
+    expect(windowOf(on("gateway:pc", "qwen4"), known)).toBe(98_304);
+    expect(windowOf(on("claude", "claude-opus-5-5"), known)).toBe(1_000_000);
   });
+
+  it("keeps apart a name that Claude or another endpoint has too", () => {
+    const known = withEndpointWindows({ "claude-opus-5-5": 1_000_000 }, [{ ...pc, models: ["claude-opus-5-5"] }, { models: ["claude-opus-5-5"], endpoint: { id: "other", name: "Other", context_tokens: 200_000 } }]);
+    expect(windowOf(on("gateway:pc", "claude-opus-5-5"), known)).toBe(98_304);
+    expect(windowOf(on("gateway:other", "claude-opus-5-5"), known)).toBe(200_000);
+    expect(windowOf(on("claude", "claude-opus-5-5"), known)).toBe(1_000_000);
+    expect(windowOf(chat({ model: "claude-opus-5-5", contextUsed: 10_000 }), known)).toBe(1_000_000);
+  });
+
   it("is the same object when there is nothing to say", () => {
-    const known = { qwen4: 98_304 };
+    const known = { "gateway:pc qwen4": 98_304 };
     expect(withEndpointWindows(known, [pc, { models: ["claude-opus-5-5"] }, { models: ["gpt-5"], endpoint: { id: "o", name: "O", context_tokens: null } }])).toBe(known);
   });
 });
