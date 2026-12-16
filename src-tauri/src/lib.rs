@@ -2445,6 +2445,11 @@ async fn launch(app: &AppHandle, id: &str, slot: &Slot, mut cfg: SessionConfig, 
 /// `helper.providers`.
 async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio::sync::MutexGuard<'_, Option<Session>>, mut cfg: SessionConfig, clear_changes: bool) -> Result<(), String> {
     if let Some(state) = app.try_state::<AppState>() {
+        // Every start of a thread that isn't running, whoever asks for it, needs its endpoint's switch. One that is running is
+        // only started again (to lower its mode, say), which must never fail for this and leave the old claude going.
+        if let (None, Some(e), Some(main)) = (session.as_ref(), &cfg.endpoint, state.orchestra.parent_of(id)) {
+            may_wake_there(&state, &main, &cfg.helper.role, &e.id)?;
+        }
         on_leads_account(&state, id, &mut cfg);
         // Told to a main agent whenever it starts, as its providers are: those switched on now.
         if cfg.helper.role == Role::Main {

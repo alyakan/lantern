@@ -415,6 +415,8 @@ async fn a_coordinator_never_reads_an_endpoints_address_or_key() {
     let mut read = host.wakes();
     assert!(read[0].contains("No answer from My PC with (its key)"), "{read:?}");
     read.push(call(&o, "list_threads", json!({})).await.unwrap());
+    // A key that is also a word of Lantern's own event format hides in the text all the same.
+    host.private.lock().unwrap().push(("assistant_text".into(), "(its key)".into()));
     read.push(call(&o, "read_thread", json!({"id": "w1"})).await.unwrap());
     *host.spawn_fails.lock().unwrap() = Some(said.into());
     read.push(call(&o, "start_thread", json!({"name": "z", "brief": "y", "provider": "My PC"})).await.unwrap_err());
@@ -434,6 +436,13 @@ async fn an_address_cut_in_half_by_a_quote_is_hidden_too() {
         o.observe("w1", &done(&format!("{} http://192.168.1.20:8080 is off", "a".repeat(pad))));
     }
     o.observe("w1", &UiEvent::PermissionRequested { request_id: "p".into(), tool_name: "Bash".into(), input: json!({"command": "curl http://192.168.1.20:8080"}) });
+    // A question is the key its answer is filed under, and is cut too.
+    for pad in 376..400 {
+        let question = format!("{} http://192.168.1.20:8080?", "a".repeat(pad));
+        o.note_question_answered("w1", &json!({"answers": {question: "yes"}}));
+    }
+    let notes = queued(&o, "s1").join("\n");
+    assert!(notes.contains("aaa") && !notes.contains("192."), "{notes}");
     let list = call(&o, "list_threads", json!({})).await.unwrap();
     assert!(!host.wakes().join("\n").contains("192.") && list.contains("My PC") && !list.contains("192."), "{list}");
 }

@@ -128,7 +128,7 @@ impl GatewayLaunch {
     }
 }
 
-/// `hide` in every string of `value`: what is cut short afterwards can't keep a piece of an address that was hidden whole.
+/// `hide` in every string of `value` (not in its field names): what is cut short afterwards can't keep a piece of an address that was hidden whole.
 pub fn hide_in(value: &mut serde_json::Value, words: &[(String, String)]) {
     match value {
         serde_json::Value::String(s) => *s = hide(std::mem::take(s), words),
@@ -140,7 +140,8 @@ pub fn hide_in(value: &mut serde_json::Value, words: &[(String, String)]) {
 
 /// An endpoint's address in each way it can be written, each with its `name` to say instead.
 pub fn address_words(url: &str, name: &str) -> Vec<(String, String)> {
-    let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)).filter(|h| h != "localhost" && h != "127.0.0.1");
+    let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)).filter(|h| h != "127.0.0.1" && h.contains(['.', ':']));
+    // A host with no dot ("localhost", "pc") is hidden only in the address: alone it is part of other words.
     [Some(url.to_string()), Some(host_of(url)), host].into_iter().flatten().map(|w| (w, name.to_string())).collect()
 }
 

@@ -759,14 +759,22 @@ impl Orchestra {
     }
 
     /// The same, for what thread `slot` says or asks, before any of it is cut short to be quoted.
+    /// Every field a coordinator is shown (see `observe` and `condense`) is named here: nothing in it can fail and let the words
+    /// through as they were.
     fn hidden_event(&self, slot: &str, ev: &UiEvent) -> Option<UiEvent> {
         let words = self.host.private_words(&self.parent_of(slot)?);
         if words.is_empty() {
             return None;
         }
-        let mut value = serde_json::to_value(ev).ok()?;
-        hide_in(&mut value, &words);
-        serde_json::from_value(value).ok()
+        let mut ev = ev.clone();
+        match &mut ev {
+            UiEvent::UserText { text, .. } | UiEvent::AssistantText { text, .. } | UiEvent::TurnDone { result: Some(text), .. } | UiEvent::ToolStarted { summary: text, .. } | UiEvent::ToolFinished { output: text, .. } | UiEvent::EditApplied { path: text, .. } => {
+                *text = hide(std::mem::take(text), &words);
+            }
+            UiEvent::PermissionRequested { input, .. } => hide_in(input, &words),
+            _ => {}
+        }
+        Some(ev)
     }
 
     async fn call_tool(self: &Arc<Self>, main: &str, tool: &str, args: &Value) -> Result<String, String> {
@@ -1991,8 +1999,12 @@ impl Orchestra {
     /// The user answered a worker's question card (in its chat or the lead's): the main agent hears the question and the
     /// answer with its next wake-up, not in a turn of its own. `answered` is AskUserQuestion's input with the answers in.
     pub fn note_question_answered(&self, slot: &str, answered: &Value) {
+        let words = self.parent_of(slot).map(|main| self.host.private_words(&main)).unwrap_or_default();
         let mut answered = answered.clone();
-        hide_in(&mut answered, &self.parent_of(slot).map(|main| self.host.private_words(&main)).unwrap_or_default());
+        // The answers are keyed by the question, which is the thread's own words too.
+        if let Some(answers) = answered["answers"].as_object_mut() {
+            *answers = std::mem::take(answers).into_iter().map(|(q, mut a)| { hide_in(&mut a, &words); (hide(q, &words), a) }).collect();
+        }
         let mut inner = self.inner.lock().unwrap();
         let Some(w) = inner.workers.get(slot) else { return };
         let Some(answers) = answers_summary(&answered) else { return };
