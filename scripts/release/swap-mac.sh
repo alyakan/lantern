@@ -21,11 +21,15 @@ ditto "$STAGED" /Applications/Lantern.app || { mv /Applications/Lantern.app.old 
 xattr -dr com.apple.quarantine /Applications/Lantern.app
 # Read once by the new app at launch (ignored if older than 10 minutes): without it a script swap loses the open chats (0.1.59+).
 touch "$HOME/Library/Application Support/io.github.alyakan.lantern/restore-on-launch"
-# Opened without the Claude Code chat's variables this script ran in (open hands the app our environment): the chat's
-# CLAUDE_CONFIG_DIR would put every chat on the default login onto that chat's account. The new app drops them too.
+# Opened by Finder, as if the user double-clicked it: the app gets Finder's environment, not the one this script inherited
+# from the Claude Code chat that ran it (`open` hands the app our environment: CLAUDE_*, nvm, npm). A chat's CLAUDE_CONFIG_DIR
+# would put every chat on the default login onto that chat's account. The unset is a second guard.
 for v in $(compgen -e | grep '^CLAUDE'); do unset "$v"; done
-open -a /Applications/Lantern.app
+osascript -e 'tell application "Finder" to open POSIX file "/Applications/Lantern.app"' || open -a /Applications/Lantern.app
 sleep 5
 defaults read /Applications/Lantern.app/Contents/Info CFBundleShortVersionString
+# The app itself (launchd's child, no arguments); its helpers and claude children carry the same path.
+APP_PID=$(ps -axo pid=,ppid=,command= | awk '$2==1 && $3=="/Applications/Lantern.app/Contents/MacOS/lantern" && NF==3 {print $1}')
+[ -n "$APP_PID" ] && echo "CLAUDE vars in app env: $(ps eww -o command= -p "$APP_PID" | tr ' ' '\n' | grep -c '^CLAUDE')"
 rm -rf /Applications/Lantern.app.old
 echo done
