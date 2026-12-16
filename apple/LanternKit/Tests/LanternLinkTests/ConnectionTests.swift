@@ -400,15 +400,17 @@ struct ConnectionTroubleTests {
     @Test func comingBackOnALinkBusyCatchingUpWaitsWhileItKeepsComing() async {
         let r = Rig(.connect)
         r.store.mac = paired(r.k)
-        r.conn.probeWait = .milliseconds(30)
+        // The wait is far shorter than the frames together (14 × 50 ms = 700 ms > 500 ms), or the test proves nothing:
+        // a slow machine once let a gap between frames pass the wait and the probe wrongly called the Mac gone.
+        r.conn.probeWait = .milliseconds(500)
         await r.conn.start()
         #expect(await until { r.last?.kind == "connected" })
         // The answer is held up behind a catch-up, but the catch-up keeps coming: well past the wait, the link is kept.
         r.mac.silent = true
         r.conn.resume()
-        for _ in 0 ..< 8 {
+        for _ in 0 ..< 14 {
             r.mac.push(.chats(.init(chats: [])))
-            await sleep(10)
+            await sleep(50)
         }
         #expect(r.mac.opened.count == 1)
         r.conn.stop()
