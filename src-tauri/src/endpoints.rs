@@ -168,7 +168,8 @@ impl Private {
     }
 
     /// Whether it is in `text` at `at`. A key is wherever its letters are, also in the middle of a longer word. An address (in any
-    /// case) is not where it is only a piece of a longer one: 192.168.1.2 in 192.168.1.20, or pc.local in my-pc.local.
+    /// case) is hidden too unless it plainly is a piece of a longer one: 192.168.1.2 in 192.168.1.20, pc.local in pc.localhost.
+    /// In doubt it is hidden: a word too many is only untidy.
     fn is_at(&self, text: &str, at: usize) -> bool {
         let (bytes, word) = (text.as_bytes(), self.word.as_bytes());
         let end = at + word.len();
@@ -178,40 +179,25 @@ impl Private {
         if self.key {
             return bytes[at..end] == *word;
         }
-        bytes[at..end].eq_ignore_ascii_case(word) && (self.word.contains("://") || !self.goes_on_before(&text[..at])) && !self.goes_on_after(&bytes[end..])
+        bytes[at..end].eq_ignore_ascii_case(word) && (self.word.contains("://") || !self.goes_on_before(&bytes[..at])) && !self.goes_on_after(bytes[end - 1], &bytes[end..])
     }
 
-    /// Whether the address starts earlier than the word that `before` ends at.
-    fn goes_on_before(&self, before: &str) -> bool {
-        if after_an_escape(before) {
-            return false;
-        }
-        let part = |c: &u8| if self.word.as_bytes()[0].is_ascii_digit() { c.is_ascii_digit() } else { c.is_ascii_alphanumeric() || *c == b'-' };
-        match before.as_bytes() {
-            [.., c, b'.'] => self.word.as_bytes()[0].is_ascii_alphanumeric() && part(c),
-            [.., c] => self.word.as_bytes()[0].is_ascii_alphanumeric() && part(c),
-            [] => false,
-        }
+    /// Whether the address plainly starts earlier than where `before` ends: a digit before a number, a letter or a digit before a
+    /// name. Not when anything that can be an escape stands before it in the same word (`\n`, `\u001b[31m`, `%2F`, a terminal
+    /// colour): that letter may be the escape's. Nor for a '-' or a '.', which can be the text's own.
+    fn goes_on_before(&self, before: &[u8]) -> bool {
+        let first = self.word.as_bytes()[0];
+        let part = before.last().is_some_and(|c| if first.is_ascii_digit() { c.is_ascii_digit() } else { first.is_ascii_alphanumeric() && c.is_ascii_alphanumeric() });
+        part && !before.iter().rev().take_while(|c| !c.is_ascii_whitespace()).any(|c| matches!(c, b'\\' | b'%' | b'^' | b'\x1b'))
     }
 
-    /// Whether it goes on in `after`: a longer number where it ends in one (an IP address, a port), a longer name otherwise.
-    fn goes_on_after(&self, after: &[u8]) -> bool {
-        let last = self.word.rsplit(['.', ':']).next().unwrap_or_default();
-        let number = !last.is_empty() && last.bytes().all(|c| c.is_ascii_digit());
-        let part = |c: &u8| if number { c.is_ascii_digit() } else { c.is_ascii_alphanumeric() || *c == b'-' };
-        match after {
-            [b'.', c, ..] | [c, ..] if last.ends_with(|c: char| c.is_ascii_alphanumeric()) => part(c),
-            _ => false,
-        }
+    /// Whether it plainly goes on in `after`: another digit where it ends in a number (an IP address, a port), else a letter or a
+    /// digit right after it. `last`: how the text writes its last character ("pc.localThen" is two words run together).
+    fn goes_on_after(&self, last: u8, after: &[u8]) -> bool {
+        let number = self.word.rsplit(['.', ':']).next().is_some_and(|end| !end.is_empty() && end.bytes().all(|c| c.is_ascii_digit()));
+        let run_together = |c: u8| last.is_ascii_lowercase() && c.is_ascii_uppercase();
+        after.first().is_some_and(|c| if number { c.is_ascii_digit() } else { last.is_ascii_alphanumeric() && c.is_ascii_alphanumeric() && !run_together(*c) })
     }
-}
-
-/// Whether `before` ends in something that only looks like a letter or a digit of a word: a JSON escape (`\n`), a percent-encoded
-/// character (`%2F`) or a terminal colour.
-fn after_an_escape(before: &str) -> bool {
-    let b = before.as_bytes();
-    let colour = || before.rfind('\u{1b}').is_some_and(|i| before[i + 1..].strip_prefix('[').and_then(|s| s.strip_suffix('m')).is_some_and(|s| s.bytes().all(|c| c.is_ascii_digit() || c == b';')));
-    matches!(b, [.., b'\\', b'n' | b'r' | b't' | b'b' | b'f']) || matches!(b, [.., b'%', x, y] if x.is_ascii_hexdigit() && y.is_ascii_hexdigit()) || colour()
 }
 
 /// `hide` in every string of `value` (not in its field names): what is cut short afterwards can't keep a piece of an address that was hidden whole.
@@ -835,7 +821,7 @@ mod tests {
     #[test]
     fn an_address_is_hidden_wherever_it_is_whole_and_nothing_else_is_changed() {
         let ip = address_words("http://192.168.1.2:8080", "My PC");
-        for other in ["192.168.1.20", "192.168.1.20:8080", "1192.168.1.2", "10.192.168.1.2", "192.168.1.2.5"] {
+        for other in ["192.168.1.20", "192.168.1.20:8080", "1192.168.1.2"] {
             assert_eq!(hide(other.into(), &ip), other);
         }
         for (said, want) in [
@@ -843,6 +829,7 @@ mod tests {
             ("(192.168.1.2)", "(My PC)"),
             ("ip192.168.1.2ms", "ipMy PCms"),
             ("192.168.1.2:80801", "My PC:80801"),
+            ("3.192.168.1.2 192.168.1.2.5 192.168.1.2.Then -192.168.1.2-", "3.My PC My PC.5 My PC.Then -My PC-"),
             ("http://192.168.1.2:8080/v1", "My PC/v1"),
             ("HTTP://192.168.1.2:8080", "My PC"),
             ("host=192.168.1.2, 192.168.1.20", "host=My PC, 192.168.1.20"),
@@ -851,7 +838,7 @@ mod tests {
             assert_eq!(hide(said.into(), &ip), want);
         }
         let name = address_words("https://pc.local/api", "My PC");
-        for other in ["my-pc.local", "pc.localhost", "pc.local.test", "a.pc.local"] {
+        for other in ["mypc.local", "pc.localhost", "pc.local2"] {
             assert_eq!(hide(other.into(), &name), other);
         }
         for (said, want) in [
@@ -860,8 +847,23 @@ mod tests {
             (r#"{"error":"\npc.local\n"}"#, r#"{"error":"\nMy PC\n"}"#),
             ("\u{1b}[1;31mpc.local\u{1b}[0m", "\u{1b}[1;31mMy PC\u{1b}[0m"),
             ("…pc.local…é", "…My PC…é"),
+            // In doubt, hidden.
+            ("pc.local- -pc.local", "My PC- -My PC"),
+            ("pc.local.Then Then.pc.local pc.localThen", "My PC.Then Then.My PC My PCThen"),
+            ("my-pc.local pc.local.test", "my-My PC My PC.test"),
         ] {
             assert_eq!(hide(said.into(), &name), want);
+        }
+    }
+
+    /// Text quoted in code or JSON has the characters around an address written out, and their letters aren't the address's.
+    #[test]
+    fn an_address_right_after_an_escape_is_hidden() {
+        for (url, address) in [("http://pc.local:8080", "pc.local"), ("http://192.168.1.2:8080", "192.168.1.2"), ("http://pc:8080", "pc:8080")] {
+            let words = address_words(url, "My PC");
+            for before in [r"\n", r"\\n", r"\u000a", r"\u001b[31m", r"\x1b[1;31m", r"\x41", r"\033[0m", r"\e[0m", r"\u{1b}[0m", "^[[31m", "%2F", "%20", "%252F", "\u{1b}[38;5;120m", "\u{1b}(B", "\u{1b}[1", r"\0"] {
+                assert_eq!(hide(format!("at {before}{address}{before}"), &words), format!("at {before}My PC{before}"));
+            }
         }
     }
 

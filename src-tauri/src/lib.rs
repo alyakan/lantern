@@ -614,12 +614,16 @@ async fn lower_worker_checked(app: &AppHandle, state: &AppState, worker: &str, c
         }
         cfg.mode = mode;
         cfg.auto_approve = auto;
-        if session.is_none() {
-            // Nothing running to restart: it starts on this (and its wake caps it to its coordinator's ceiling again).
+        cfg.resume = session.as_ref().and_then(|x| x.session_id()).or(cfg.resume);
+        if !is_running(session.as_ref()) {
+            // Nothing running to restart (asleep, stopped or crashed): it starts on this (and its wake caps it to its
+            // coordinator's ceiling again).
             *s.config.lock().unwrap() = Some(cfg);
+            if session.is_some() {
+                told_ask(app, worker);
+            }
             return Ok(());
         }
-        cfg.resume = session.as_ref().and_then(|x| x.session_id()).or(cfg.resume);
         cfg.path_env = path_env;
         if let Ok(helper) = helper_again(s, &cfg, cfg.helper.role.clone()) {
             cfg.helper = helper;
@@ -1662,15 +1666,9 @@ impl orchestra::Host for AppHost {
             // The worker runs on its main agent's provider unless another was asked for: it is cloned with the rest of the config.
             let mut cfg = parent.config.lock().unwrap().clone().ok_or("The Lead has no folder open.")?;
             // Asked again here: its worktree's setup can have taken minutes since start_thread looked.
-            let other = spawn_target(&state.endpoints, &cfg, req.provider, req.endpoint.as_deref())?;
-            if let Some(id) = &other {
-                let (launch, model) = gateway_for(&state, Some(id), req.model.clone(), &req.folder).await.map_err(|e| endpoints::hide(e, &endpoint_words(&state, id)))?;
-                // An endpoint is run by Claude Code: the one the coordinator runs, when it does.
-                let binary = match cfg.provider {
-                    ProviderId::Claude | ProviderId::Gateway => cfg.binary.clone(),
-                    _ => tauri::async_runtime::spawn_blocking(|| ProviderId::Claude.provider().locate(None)).await.map_err(|e| e.to_string())??,
-                };
-                on_endpoint(&mut cfg, launch, model, binary);
+            let endpoint = spawn_target(&state.endpoints, &cfg, req.provider, req.endpoint.as_deref())?;
+            if let Some(id) = &endpoint {
+                endpoint_thread(&state.endpoints, &state.provider_keys, &home(), &mut cfg, id, req.model.clone(), &req.folder).await.map_err(|e| endpoints::hide(e, &endpoint_words(&state, id)))?;
             } else if req.provider != cfg.provider {
                 let id = req.provider;
                 let binary = tauri::async_runtime::spawn_blocking(move || id.provider().locate(None)).await.map_err(|e| e.to_string())??;
@@ -1691,7 +1689,7 @@ impl orchestra::Host for AppHost {
             let notes = notes_for_thread(&cfg);
             cfg.helper = helper_config(&s, cfg.provider, Role::Worker { name: req.name, read_only: req.read_only }, notes)?;
             cfg.path_env = login_path(&state).await;
-            if other.is_some() && cap_mode(&mut cfg, Some(main_ceiling(&state, &parent_slot))) {
+            if endpoint.is_some() && cap_mode(&mut cfg, Some(main_ceiling(&state, &parent_slot))) {
                 // Auto was switched off for the endpoint, or for the coordinator, since the thread was asked for.
                 told_ask(&self.app, &req.slot);
             }
@@ -1763,9 +1761,7 @@ impl orchestra::Host for AppHost {
                 if let Some(main) = state.orchestra.parent_of(slot) {
                     may_wake_there(&state, &main, &cfg.helper.role, &id)?;
                 }
-                let (launch, model) = gateway_for(&state, Some(&id), cfg.model.clone(), &cfg.folder).await.map_err(|e| endpoints::hide(e, &endpoint_words(&state, &id)))?;
-                cfg.endpoint = Some(launch);
-                cfg.model = Some(model);
+                on_saved_endpoint(&state, &mut cfg).await.map_err(|e| endpoints::hide(e, &endpoint_words(&state, &id)))?;
             }
             cfg.path_env = login_path(&state).await;
             // No freer than its main agent is now.
@@ -2288,16 +2284,41 @@ fn other_endpoint(lead: &SessionConfig, asked: Option<&str>) -> Option<String> {
     asked.filter(|id| lead.endpoint.as_ref().map(|e| e.id.as_str()) != Some(*id)).map(String::from)
 }
 
-/// Where a thread asked for on `provider` (on endpoint `asked`) starts: None when that is where its coordinator runs (`lead`), else
-/// the other endpoint. An error when the user removed it, or hasn't switched it on and it isn't the coordinator's own.
+/// The endpoint a thread asked for on `provider` (on endpoint `asked`) starts on, None when that is no endpoint. An error when the
+/// user removed it, or hasn't switched it on and it isn't the one its coordinator runs on (`lead`).
 fn spawn_target(store: &endpoints::EndpointStore, lead: &SessionConfig, provider: ProviderId, asked: Option<&str>) -> Result<Option<String>, String> {
-    let other = other_endpoint(lead, asked);
     match asked {
-        Some(id) => store.thread_target(id, other.is_none())?,
+        Some(id) => store.thread_target(id, other_endpoint(lead, asked).is_none())?,
         None if provider == ProviderId::Gateway => return Err(endpoints::GONE.into()),
         None => {}
     }
-    Ok(other)
+    Ok(asked.map(String::from))
+}
+
+/// A thread's `cfg`, cloned from its coordinator's, put on endpoint `id` as it is saved now: also when the coordinator runs there
+/// itself, on what it was started with, which the user may have changed since. On `model`, else the coordinator's when that is the
+/// endpoint's too.
+async fn endpoint_thread(store: &endpoints::EndpointStore, keys: &provider_keys::ProviderKeys, home: &std::path::Path, cfg: &mut SessionConfig, id: &str, model: Option<String>, folder: &std::path::Path) -> Result<(), String> {
+    let own = other_endpoint(cfg, Some(id)).is_none();
+    let model = model.or_else(|| cfg.model.clone().filter(|_| own));
+    let (launch, model) = endpoint_launch(store, keys, home, Some(id), model, folder).await?;
+    // An endpoint is run by Claude Code: the one the coordinator runs, when it does.
+    let binary = match cfg.provider {
+        ProviderId::Claude | ProviderId::Gateway => cfg.binary.clone(),
+        _ => tauri::async_runtime::spawn_blocking(|| ProviderId::Claude.provider().locate(None)).await.map_err(|e| e.to_string())??,
+    };
+    on_endpoint(cfg, launch, model, binary);
+    Ok(())
+}
+
+/// `cfg`, of a chat whose agent isn't running, on its endpoint as it is saved now: its address, key, Auto, context size and lean.
+async fn on_saved_endpoint(state: &AppState, cfg: &mut SessionConfig) -> Result<(), String> {
+    if let Some(id) = cfg.endpoint.as_ref().map(|e| e.id.clone()) {
+        let (launch, model) = gateway_for(state, Some(&id), cfg.model.clone(), &cfg.folder).await?;
+        cfg.endpoint = Some(launch);
+        cfg.model = Some(model);
+    }
+    Ok(())
 }
 
 /// What the coordinator of the threads running as `configs` must not read of the endpoints they are on.
@@ -2658,13 +2679,21 @@ fn pick_endpoint(endpoint: Option<endpoints::Endpoint>, model: Option<String>) -
 /// in the login shell, or a settings file with a credential of its own that would be sent in the key's place, each is an
 /// error in words.
 async fn gateway_for(state: &AppState, id: Option<&str>, model: Option<String>, folder: &std::path::Path) -> Result<(GatewayLaunch, String), String> {
-    let (endpoint, model) = pick_endpoint(id.and_then(|id| state.endpoints.get(id)), model)?;
-    let (home, project) = (std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default(), folder.to_path_buf());
-    if let Some(why) = endpoints::settings_conflict(&home, &project) {
+    endpoint_launch(&state.endpoints, &state.provider_keys, &home(), id, model, folder).await
+}
+
+fn home() -> std::path::PathBuf {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default()
+}
+
+/// `gateway_for`, from these `store`d endpoints and `keys`, with the user's own settings under `home`.
+async fn endpoint_launch(store: &endpoints::EndpointStore, keys: &provider_keys::ProviderKeys, home: &std::path::Path, id: Option<&str>, model: Option<String>, folder: &std::path::Path) -> Result<(GatewayLaunch, String), String> {
+    let (endpoint, model) = pick_endpoint(id.and_then(|id| store.get(id)), model)?;
+    if let Some(why) = endpoints::settings_conflict(home, folder) {
         return Err(why);
     }
     // A key saved in Settings wins over a variable named there; one that can't be read is an error, never a start without it.
-    let saved = state.provider_keys.endpoint_key(&endpoint.id)?;
+    let saved = keys.endpoint_key(&endpoint.id)?;
     if saved.is_some() {
         endpoints::key_allowed_for(&endpoint.url)?;
     }
@@ -3396,6 +3425,10 @@ async fn conversation_action_inner(app: &AppHandle, slot: &str, action: &str, ty
             let mut cfg = s.config.lock().unwrap().clone().ok_or("No chat is open")?;
             cfg.resume = None;
             cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), None);
+            let running = is_running(s.session.lock().await.as_ref());
+            if !running {
+                on_saved_endpoint(&state, &mut cfg).await?;
+            }
             launch(app, slot, &s, cfg, true).await?;
             state.conversations.set_handoff(slot, None);
             s.hooks.arm_pre();
@@ -3438,7 +3471,10 @@ fn role_after(role: &Role, team: Option<bool>, agents: usize, thread: bool) -> R
 #[tauri::command]
 async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: String, mode: Mode, effort: Option<String>, auto_approve: Option<bool>, team: Option<bool>) -> Result<(), String> {
     let s = state.slots.get(&slot)?;
-    let running_id = s.session.lock().await.as_ref().and_then(|x| x.session_id());
+    let (running, running_id) = {
+        let session = s.session.lock().await;
+        (is_running(session.as_ref()), session.as_ref().and_then(|x| x.session_id()))
+    };
     let mut cfg = s.config.lock().unwrap().clone().ok_or("No folder is open")?;
     let role = role_after(&cfg.helper.role, team, state.orchestra.workers_of(&slot).len(), state.orchestra.is_worker(&slot))?;
     if matches!(role, Role::Main) {
@@ -3452,6 +3488,10 @@ async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: Strin
     cfg.resume = running_id.or(cfg.resume);
     cfg.helper = helper_again(&s, &cfg, role.clone())?;
     cfg.path_env = login_path(&state).await;
+    // One that isn't running starts afresh: at its endpoint's address and key as they are now, too.
+    if !running {
+        on_saved_endpoint(&state, &mut cfg).await?;
+    }
     // An endpoint's Auto as it is saved now: switched off in Settings since the chat started, a restart doesn't keep it. Its
     // context size and lean the same, while it is still there.
     if let Some(e) = cfg.endpoint.as_mut() {
@@ -6598,7 +6638,7 @@ mod tests {
 
         let now = store(&[saved("pc", true), saved("deepseek", false)]);
         assert_eq!(spawn_target(&now, &thread_config(), gateway, Some("pc")), Ok(Some("pc".into())));
-        assert_eq!(spawn_target(&now, &on("deepseek"), gateway, Some("deepseek")), Ok(None));
+        assert_eq!(spawn_target(&now, &on("deepseek"), gateway, Some("deepseek")), Ok(Some("deepseek".into())));
         assert_eq!(spawn_target(&now, &thread_config(), ProviderId::Codex, None), Ok(None));
         for lead in [thread_config(), on("pc")] {
             assert!(spawn_target(&now, &lead, gateway, Some("deepseek")).unwrap_err().contains("hasn't let other chats"));
@@ -6620,6 +6660,40 @@ mod tests {
         let said = || "https://pc.test with pc-key, deepseek.test with deepseek-key".to_string();
         assert_eq!(endpoints::hide(said(), &threads_words(&now, [on("pc"), thread_config(), on("deepseek")])), "pc name with (its key), deepseek name with (its key)");
         assert_eq!(endpoints::hide(said(), &threads_words(&gone, [on("pc"), on("deepseek")])), "pc with (its key), deepseek with (its key)");
+    }
+
+    /// The user changed the endpoint while a chat was on it: that chat's new threads go to the new address with the new key.
+    #[tokio::test]
+    async fn a_thread_on_its_coordinators_own_endpoint_starts_on_it_as_it_is_saved_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        let keys = provider_keys::ProviderKeys::new(Arc::new(provider_keys::Memory::default()), None);
+        let saved = |url: &str, auto_mode| endpoints::Endpoint { id: String::new(), name: "pc".into(), url: url.into(), key_env: None, models: vec!["new-model".into()], auto_mode, context_tokens: Some(98_304), lean: true, threads: false };
+        let id = store.replace(vec![saved("https://new.test", false)]).unwrap()[0].id.clone();
+        keys.set_endpoint_key(&id, "new-placeholder-key").unwrap();
+        let old = endpoints::GatewayLaunch { id: id.clone(), url: "https://old.test".into(), key: Some(endpoints::Secret::new("old-placeholder-key".into())), auto_mode: true, context_tokens: None, lean: false };
+        let lead = SessionConfig { provider: ProviderId::Gateway, endpoint: Some(old), model: Some("leads/model:30b".into()), mode: Mode::Auto, ..thread_config() };
+
+        let mut cfg = lead.clone();
+        endpoint_thread(&store, &keys, dir.path(), &mut cfg, &id, None, dir.path()).await.unwrap();
+        let e = cfg.endpoint.as_ref().unwrap();
+        assert_eq!((e.url.as_str(), e.key.as_ref().map(|k| k.expose()), e.auto_mode, e.context_tokens, e.lean), ("https://new.test", Some("new-placeholder-key"), false, Some(98_304), true));
+        // The coordinator's own model and Claude Code, and Auto only while the endpoint still allows it.
+        assert_eq!((cfg.model.as_deref(), &cfg.binary), (Some("leads/model:30b"), &lead.binary));
+        assert!(cap_mode(&mut cfg, Some(Mode::Auto)) && cfg.mode == Mode::Ask);
+
+        // Its key was removed: none is sent, not the one the coordinator still has.
+        keys.clear_endpoint_key(&id).unwrap();
+        let mut cfg = lead.clone();
+        endpoint_thread(&store, &keys, dir.path(), &mut cfg, &id, Some("asked".into()), dir.path()).await.unwrap();
+        assert_eq!((cfg.endpoint.unwrap().key, cfg.model.as_deref()), (None, Some("asked")));
+        // A chat that runs elsewhere doesn't bring its model along.
+        let mut cfg = SessionConfig { model: Some("opus".into()), ..thread_config() };
+        endpoint_thread(&store, &keys, dir.path(), &mut cfg, &id, None, dir.path()).await.unwrap();
+        assert_eq!(cfg.model.as_deref(), Some("new-model"));
+        // Gone: an error, and nothing of the old one.
+        store.replace(vec![]).unwrap();
+        assert!(endpoint_thread(&store, &keys, dir.path(), &mut lead.clone(), &id, None, dir.path()).await.is_err());
     }
 
     /// Auto on an endpoint only where its own setting and the coordinator both allow it.
