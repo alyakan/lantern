@@ -633,9 +633,12 @@ pub fn launch_args(mode: Mode, auto_approve: bool, resume: Option<&str>, model: 
 }
 
 /// `a` with each of `plugins` (see `enabled_plugins`) turned off in its `--settings`, the one already there or a new one.
+/// Those it already turns off stay off: `add_settings` replaces a whole `enabledPlugins`, so they are carried over.
 pub fn without_plugins(a: &mut Vec<String>, plugins: &[String]) {
     if !plugins.is_empty() {
-        let off: serde_json::Map<String, serde_json::Value> = plugins.iter().map(|p| (p.clone(), false.into())).collect();
+        let settings = a.iter().position(|x| x == "--settings").and_then(|i| a.get(i + 1)).and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()).unwrap_or_default();
+        let mut off = settings["enabledPlugins"].as_object().cloned().unwrap_or_default();
+        off.extend(plugins.iter().map(|p| (p.clone(), false.into())));
         add_settings(a, serde_json::json!({ "enabledPlugins": off }));
     }
 }
@@ -843,6 +846,50 @@ mod tests {
         assert_eq!(lean_plugins(home.path(), all.clone()), ["skills@m", "greeter@m", "ender@m"]);
         std::fs::write(root.join("installed_plugins.json"), "{").unwrap();
         assert!(lean_plugins(home.path(), all).is_empty(), "nothing can be told, so nothing is left out");
+    }
+
+    /// A home with two plugins installed: `skills@m`, which guards nothing, and `guard@m`, which checks every tool.
+    fn home_with_a_harmless_and_a_checking_plugin() -> (tempfile::TempDir, Vec<String>) {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".claude/plugins");
+        for name in ["skills", "guard"] {
+            std::fs::create_dir_all(root.join(name).join("hooks")).unwrap();
+        }
+        std::fs::write(root.join("guard/hooks/hooks.json"), r#"{"hooks":{"PreToolUse":[]}}"#).unwrap();
+        let installed = serde_json::json!({"plugins": {"skills@m": [{"installPath": root.join("skills")}], "guard@m": [{"installPath": root.join("guard")}]}});
+        std::fs::write(root.join("installed_plugins.json"), installed.to_string()).unwrap();
+        (home, vec!["skills@m".into(), "guard@m".into()])
+    }
+
+    fn plugins_set(a: &[String]) -> serde_json::Value {
+        assert_eq!(a.iter().filter(|x| *x == "--settings").count(), 1, "Claude Code takes one --settings");
+        serde_json::from_str::<serde_json::Value>(value_after(a, "--settings").unwrap()).unwrap()["enabledPlugins"].clone()
+    }
+
+    #[test]
+    fn a_lean_start_keeps_every_plugin_off_in_a_read_only_thread() {
+        let (home, plugins) = home_with_a_harmless_and_a_checking_plugin();
+        let mut a = launch_args(Mode::Auto, false, None, None, None, None, &worker(true), &plugins);
+        lean_launch(&mut a, &lean_plugins(home.path(), plugins));
+        assert_eq!(plugins_set(&a), serde_json::json!({"skills@m": false, "guard@m": false}));
+        assert_eq!(value_after(&a, "--tools"), Some(READ_ONLY_TOOLS));
+    }
+
+    #[test]
+    fn a_lean_start_keeps_every_plugin_off_in_a_chat_with_plugins_off() {
+        let (home, plugins) = home_with_a_harmless_and_a_checking_plugin();
+        let mut a = launch_args(Mode::Auto, false, None, None, None, None, &helper(), &plugins);
+        without_plugins(&mut a, &plugins);
+        lean_launch(&mut a, &lean_plugins(home.path(), plugins));
+        assert_eq!(plugins_set(&a), serde_json::json!({"skills@m": false, "guard@m": false}));
+    }
+
+    #[test]
+    fn an_ordinary_lean_chat_turns_off_only_the_harmless_plugin() {
+        let (home, plugins) = home_with_a_harmless_and_a_checking_plugin();
+        let mut a = launch_args(Mode::Auto, false, None, None, None, None, &helper(), &plugins);
+        lean_launch(&mut a, &lean_plugins(home.path(), plugins));
+        assert_eq!(plugins_set(&a), serde_json::json!({"skills@m": false}));
     }
 
     #[test]
