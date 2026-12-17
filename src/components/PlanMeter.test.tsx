@@ -76,7 +76,7 @@ describe("the plan meter", () => {
     });
     const { rerender } = render(<PlanMeter usage={{ rows: () => [], onOpen: vi.fn(), account: "work" }} />);
     const button = screen.getByRole("button", { name: /^Usage by provider/ });
-    expect(button).toHaveTextContent("Claude (Work) 30%");
+    expect(button).toHaveTextContent("Claude (Work) 10% · wk 30%");
     expect(button).not.toHaveTextContent("Claude (default)");
     // The same readings, for a chat on the default login: its own account's number leads.
     rerender(<PlanMeter usage={{ rows: () => [], onOpen: vi.fn(), account: "" }} />);
@@ -118,6 +118,27 @@ describe("the plan meter", () => {
     act(() => setProviderUsage({ provider: "codex", updated_at: 1, windows: [{ label: "Session", used: 1, resets_at: 1, minutes: 300 }] }));
     render(<PlanMeter />);
     expect(screen.getByRole("button", { name: /^Usage by provider/ })).toHaveTextContent("Codex —");
+  });
+
+  it("names both windows on the bar, the session first, so the week cannot be mistaken for the session", () => {
+    act(() => {
+      setPlanUsage({ used: 0.1, resetsAt: null });
+      setWeekUsage({ used: 0.85, resetsAt: null });
+    });
+    render(<PlanMeter />);
+    const button = screen.getByRole("button", { name: /^Usage by provider/ });
+    expect(button).toHaveTextContent("Claude 10% · wk 85%");
+    expect(button).not.toHaveTextContent("Claude 85%");
+  });
+
+  it("labels the week when only the week is known", () => {
+    act(() => {
+      setAccountNames([{ id: "solo", name: "Solo" }]);
+      setWeekUsage({ used: 0.85, resetsAt: null }, claudeKey("solo"));
+    });
+    render(<PlanMeter usage={{ rows: () => [], onOpen: vi.fn(), account: "solo" }} />);
+    expect(screen.getByRole("button", { name: /^Usage by provider/ })).toHaveTextContent("Claude (Solo) wk 85%");
+    act(() => setAccountNames([]));
   });
 
 });

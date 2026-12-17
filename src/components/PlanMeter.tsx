@@ -33,17 +33,28 @@ export function PlanMeter({ usage }: Props) {
     const reading = providers[name];
     const windows = reading?.windows.filter(w => currentWindow(w, now)) ?? [];
     const used = windows.length ? Math.max(...windows.map(w => w.used)) : null;
-    return { name, reading, windows, used };
+    // Claude's two windows, by name: the session (5-hour) one and the week one. null when that window has not been reported.
+    const session = windows.find(w => w.minutes === 300 || w.label === "Session")?.used ?? null;
+    const week = windows.find(w => w.minutes === 10080)?.used ?? null;
+    return { name, reading, windows, used, session, week };
   });
   const inBar = summaries.filter(p => !isClaudeKey(p.name) || p.name === active);
   const nameOf = (key: string) => accountLabel(key) ?? providerName(key);
-  const label = summaries.map(p => `${nameOf(p.name)}: ${p.used === null ? "usage unavailable" : `${pct(p.used)}% used`}`).join(", ");
+  const label = summaries.map(p => `${nameOf(p.name)}: ${p.used === null ? "usage unavailable" : isClaudeKey(p.name) && p.session !== null && p.week !== null ? `session ${pct(p.session)}% used, week ${pct(p.week)}% used` : `${pct(p.used)}% used`}`).join(", ");
+  /** What the bar shows for a provider: Claude names both windows, so the session cannot be mistaken for the week; others keep the one number. */
+  const barNumber = (p: (typeof summaries)[number]) => {
+    if (p.used === null) return "—";
+    if (isClaudeKey(p.name) && p.session !== null && p.week !== null) return `${pct(p.session)}% · wk ${pct(p.week)}%`;
+    if (isClaudeKey(p.name) && p.session !== null) return `${pct(p.session)}%`;
+    if (isClaudeKey(p.name) && p.week !== null) return `wk ${pct(p.week)}%`;
+    return `${pct(p.used)}%`;
+  };
   return (
     <div className="plan-meter-box" ref={box}>
       <button
         ref={button}
         className="plan-meter"
-        title="Usage is separate for each provider and Claude account. Each number is its fullest reported window; the Claude one is the open chat's account."
+        title="Usage is separate for each provider and Claude account. Claude shows the session (5-hour) window first, then the week. The bar fills to the fuller of the two."
         aria-label={`Usage by provider and account. ${label}`}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -52,7 +63,7 @@ export function PlanMeter({ usage }: Props) {
       >
         {inBar.map(p => (
           <span key={p.name} className={`mini-meter ${usageLevel(p.used)}`}>
-            <span>{nameOf(p.name)} {p.used === null ? "—" : `${pct(p.used)}%`}</span>
+            <span>{nameOf(p.name)} {barNumber(p)}</span>
             <span className="mini-meter-track" aria-hidden>
               {p.used !== null && <span className="mini-meter-fill" style={{ width: `${pct(p.used)}%` }} />}
             </span>
