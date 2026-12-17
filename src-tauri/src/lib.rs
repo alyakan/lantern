@@ -44,6 +44,7 @@ pub mod skills;
 pub mod slots;
 pub mod offstream;
 pub mod outside;
+pub mod relaunch;
 pub mod relocate;
 pub mod remote;
 pub mod storage;
@@ -6194,6 +6195,17 @@ async fn restart_to_update(app: AppHandle, state: State<'_, AppState>, updates: 
     }
     // A restart doesn't pass through RunEvent::Exit: the chats' last saves go to disk here.
     state.conversations.flush();
+    // On the Mac the new version is opened through LaunchServices, as the Dock would, so it keeps the app's Local Network
+    // permission (Tauri's restart starts the binary directly, and macOS then blocks the local network). The window marked
+    // the chats to come back before asking for this, so they return the same either way.
+    #[cfg(target_os = "macos")]
+    match relaunch::spawn_relaunch() {
+        Ok(()) => {
+            app.exit(0);
+            return Ok(());
+        }
+        Err(e) => eprintln!("Couldn't relaunch Lantern through macOS, restarting it directly: {e}"),
+    }
     app.restart()
 }
 
