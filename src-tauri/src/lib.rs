@@ -1667,20 +1667,30 @@ impl orchestra::Host for AppHost {
         let state = self.app.state::<AppState>();
         let threads = state.orchestra.workers_of(main).into_iter().map(|slot| {
             let cfg = state.slots.get(&slot).ok().and_then(|s| s.config.lock().unwrap().clone());
-            (cfg.and_then(|c| c.endpoint), ran_on_by(&state, &slot))
+            (cfg.and_then(|c| c.endpoint), ran_on_by(&state.conversations, &state.orchestra, &slot))
         });
         threads_words(&state.endpoints, threads)
     }
 
-    fn unread_keys(&self, slot: &str) -> Option<String> {
+    fn unread_keys(&self, slot: &str) -> Option<orchestra::Withheld> {
         let state = self.app.state::<AppState>();
-        quoted_names(&state.endpoints.unread(&ran_on_by(&state, slot)))
+        let ids = ran_on_by(&state.conversations, &state.orchestra, slot);
+        let withheld = withheld_of(&state.endpoints, &ids);
+        // Nobody has looked them up yet (a path that ought to have, didn't): it is done now, off this call, which can't wait for it.
+        if withheld.as_ref().is_some_and(|w| !w.refused) {
+            let app = self.app.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app.state::<AppState>();
+                look_up_seen(&state.endpoints, &state.provider_keys, &ids, false).await;
+            });
+        }
+        withheld
     }
 
-    fn look_up_keys<'a>(&'a self, slot: &'a str) -> orchestra::Fut<'a, ()> {
+    fn look_up_keys<'a>(&'a self, slot: &'a str, again: bool) -> orchestra::Fut<'a, ()> {
         Box::pin(async move {
             let state = self.app.state::<AppState>();
-            look_up_seen(&state.endpoints, &state.provider_keys, &ran_on_by(&state, slot), true).await;
+            look_up_seen(&state.endpoints, &state.provider_keys, &ran_on_by(&state.conversations, &state.orchestra, slot), again).await;
         })
     }
 
@@ -2386,7 +2396,7 @@ async fn on_saved_endpoint(state: &AppState, cfg: &mut SessionConfig) -> Result<
 
 /// What the coordinator of `threads` must not read of their endpoints: the one each is on, as it was started there, and every one
 /// its conversation has run on (ids, see `Conversation::ran_on`).
-fn threads_words(store: &endpoints::EndpointStore, threads: impl IntoIterator<Item = (Option<GatewayLaunch>, Vec<String>)>) -> Vec<endpoints::Private> {
+pub(crate) fn threads_words(store: &endpoints::EndpointStore, threads: impl IntoIterator<Item = (Option<GatewayLaunch>, Vec<String>)>) -> Vec<endpoints::Private> {
     let mut words: Vec<endpoints::Private> = vec![];
     for (on, ran_on) in threads {
         let on = on.map(|e| e.private_words(&store.get(&e.id).map_or_else(|| e.id.clone(), |saved| saved.name))).unwrap_or_default();
@@ -2400,8 +2410,19 @@ fn threads_words(store: &endpoints::EndpointStore, threads: impl IntoIterator<It
 }
 
 /// The ids of the endpoints thread `slot`'s conversation has run on, asleep or not (see `conversations::Store::ran_on_in`).
-fn ran_on_by(state: &AppState, slot: &str) -> Vec<String> {
-    state.conversations.ran_on_in(slot, state.orchestra.session_of(slot).as_deref())
+/// `session_of` is the session id its claude last started with, which its saved conversation keeps as `native_id` (its `id` is the
+/// first one, which the window registers a sleeping thread with): either finds it.
+pub(crate) fn ran_on_by(chats: &conversations::Store, orchestra: &orchestra::Orchestra, slot: &str) -> Vec<String> {
+    chats.ran_on_in(slot, orchestra.session_of(slot).as_deref())
+}
+
+/// Why what a thread that ran on endpoints `ids` said is withheld from its coordinator (see `orchestra::Withheld`): a key the
+/// Keychain refused, first, else one nobody has looked up. None when every key is known (or there is none to know).
+pub(crate) fn withheld_of(store: &endpoints::EndpointStore, ids: &[String]) -> Option<orchestra::Withheld> {
+    if let Some(of) = quoted_names(&store.unread(ids)) {
+        return Some(orchestra::Withheld { of, refused: true });
+    }
+    quoted_names(&store.unchecked(ids)).map(|of| orchestra::Withheld { of, refused: false })
 }
 
 /// Each of `names` in quotes; None when there are none.
@@ -2413,12 +2434,15 @@ fn quoted_names(names: &[String]) -> Option<String> {
 /// on them earlier is hidden too (see `EndpointStore::private_words`). Before a conversation that ran on them can be read by another
 /// chat or handed on: hiding can't wait for the Keychain or a login shell. One that is gone has none.
 /// One whose key can't be had is kept as that (see `EndpointStore::unread`), and looked up once more only for who asks `again`.
-async fn look_up_seen(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, ids: &[String], again: bool) {
-    if !ids.iter().any(|id| store.to_look_up(id, again)) {
-        return;
-    }
-    let _one_at_a_time = store.looking_up.lock().await;
+/// Each endpoint is looked up under its own lock: whoever needs it waits for a look-up already going, and nobody waits on another's.
+pub(crate) async fn look_up_seen(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, ids: &[String], again: bool) {
     for id in ids.iter().filter(|id| store.to_look_up(id, again)) {
+        let lock = store.look_up_lock(id);
+        let _this_one = lock.lock().await;
+        // Done meanwhile by whoever held it.
+        if !store.to_look_up(id, again) {
+            continue;
+        }
         let Some(endpoint) = store.get(id) else { continue };
         let (keys, e) = (keys.clone(), endpoint.clone());
         // As `endpoint_launch` finds it: the key saved in Settings, else the variable named there.
@@ -4203,6 +4227,8 @@ async fn orchestra_spawn(state: State<'_, AppState>, main: String, task: String,
 #[tauri::command]
 async fn orchestra_adopt_chat(app: AppHandle, state: State<'_, AppState>, main: String, slot: String, name: String) -> Result<(), String> {
     let folder = state.slots.get(&slot)?.config.lock().unwrap().as_ref().map(|c| c.folder.clone()).ok_or("That chat hasn't started.")?;
+    // Before the Lead can read it (looked up when it opened, unless that was refused).
+    look_up_seen(&state.endpoints, &state.provider_keys, &state.conversations.ran_on(&slot), false).await;
     state.orchestra.adopt_chat(&main, &slot, &name, &folder).await?;
     // As any thread, it has no more freedom than its Lead allows.
     lower_worker(&app, &state, &slot, main_ceiling(&state, &main)).await;
@@ -4220,9 +4246,25 @@ async fn orchestra_adopt_asleep(state: State<'_, AppState>, main: String, slot: 
     if !history::valid_id(&session_id) {
         return Err("Not a session id.".into());
     }
+    let asleep = Asleep { main: &main, slot: &slot, name: &name, folder: std::path::Path::new(&folder), session_id: &session_id, branch: branch.as_deref(), user_chat };
+    adopt_asleep(&state.endpoints, &state.provider_keys, &state.conversations, &state.orchestra, asleep).await
+}
+
+/// A sleeping chat to put on a Lead's list (see `orchestra_adopt_asleep`).
+pub(crate) struct Asleep<'a> {
+    pub main: &'a str,
+    pub slot: &'a str,
+    pub name: &'a str,
+    pub folder: &'a std::path::Path,
+    pub session_id: &'a str,
+    pub branch: Option<&'a str>,
+    pub user_chat: bool,
+}
+
+pub(crate) async fn adopt_asleep(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, chats: &conversations::Store, orchestra: &Arc<orchestra::Orchestra>, a: Asleep<'_>) -> Result<(), String> {
     // Before the Lead can read it: what it said on an endpoint is in its saved conversation.
-    look_up_seen(&state.endpoints, &state.provider_keys, &state.conversations.ran_on_in(&slot, Some(&session_id)), false).await;
-    state.orchestra.register_asleep(&main, &slot, &name, std::path::Path::new(&folder), &session_id, branch.as_deref(), user_chat).await
+    look_up_seen(store, keys, &chats.ran_on_in(a.slot, Some(a.session_id)), false).await;
+    orchestra.register_asleep(a.main, a.slot, a.name, a.folder, a.session_id, a.branch, a.user_chat).await
 }
 
 /// The user started a thread the Lead `main` suggested (its id, `id`): the thread's slot.
@@ -7007,11 +7049,12 @@ mod tests {
         let keys = provider_keys::ProviderKeys::new(vault.clone(), auth);
         let said = || "https://first.test with made-up-key-of-first".to_string();
 
+        // Not looked up yet: not taken for one the Keychain refused.
+        assert!(store.unread(&ids).is_empty() && store.unchecked(&ids).len() == 3);
         // Many sleeping threads listed at once: each endpoint's key is asked for once, not once for each thread.
         tokio::join!(look_up_seen(&store, &keys, &ids[..1], false), look_up_seen(&store, &keys, &ids[..1], false), look_up_seen(&store, &keys, &ids[..1], false));
-        let asked = vault.reads.load(SeqCst);
         look_up_seen(&store, &keys, &ids[..1], false).await;
-        assert_eq!((asked <= 2, vault.reads.load(SeqCst)), (true, asked), "{asked}");
+        assert_eq!(vault.reads.load(SeqCst), 1);
         // Its address is hidden meanwhile, and whoever asks is told its key can't be.
         assert_eq!(endpoints::hide("https://first.test".into(), &threads_words(&store, [(None, ids.clone())])), "First");
         assert_eq!(store.unread(&ids[..1]), ["First"]);
@@ -7019,7 +7062,17 @@ mod tests {
         let why = private_of(&store, &keys, None, &ids).await.err().expect("stops");
         assert!(why.contains("\"First\"") && why.contains("Nothing was changed") && why.contains("try again") && !why.contains("first.test"), "{why}");
         assert!(private_of(&store, &keys, None, &ids[1..]).await.is_ok());
-        assert!(store.unread(&ids[1..]).is_empty());
+        assert!(store.unread(&ids[1..]).is_empty() && store.unchecked(&ids).is_empty());
+        // A variable that isn't set is remembered as that: the login shell isn't asked again at each move or read, only once its
+        // endpoint names another variable (or after a while).
+        assert!(!store.to_look_up(&ids[2], true) && !store.to_look_up(&ids[1], true) && store.to_look_up(&ids[0], true) && !store.to_look_up(&ids[0], false));
+        let mut renamed = store.list();
+        renamed[2].key_env = Some("LANTERN_TEST_OTHER_NEVER_SET".into());
+        store.replace(renamed).unwrap();
+        assert!(store.to_look_up(&ids[2], true));
+        let mut back = store.list();
+        back[2].key_env = Some("LANTERN_TEST_NEVER_SET".into());
+        store.replace(back).unwrap();
 
         // Read once it can be.
         vault.locked.store(false, SeqCst);

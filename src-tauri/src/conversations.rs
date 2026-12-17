@@ -766,9 +766,16 @@ mod regression_tests {
         store.attach("w1", c);
         store.attach("w2", chat("bbbb"));
         assert_eq!(store.ran_on_in("w1", None), ["a", "b"]);
+        // Resumed, its claude says another session id: the orchestra keeps that one (it sees the event as claude said it), the
+        // window the conversation's own, and the conversation keeps both.
+        let mut started = UiEvent::SessionStarted { session_id: "native-2".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "default".into(), claude_version: "1".into() };
+        store.observe("w1", &mut started);
+        assert!(matches!(&started, UiEvent::SessionStarted { session_id, .. } if session_id == "aaaa"));
+        let again = Store::load(Some(dir.path().into()));
+        assert!(again.ran_on_in("w1", Some("native-2")).is_empty(), "saved only once the writer is done");
         store.flush();
         let again = Store::load(Some(dir.path().into()));
-        for session in ["aaaa", "native-1"] {
+        for session in ["aaaa", "native-2"] {
             assert_eq!(again.ran_on_in("w1", Some(session)), ["a", "b"], "{session}");
         }
         assert!(again.ran_on_in("w1", Some("bbbb")).is_empty() && again.ran_on_in("w1", Some("no such")).is_empty() && again.ran_on_in("w1", None).is_empty());

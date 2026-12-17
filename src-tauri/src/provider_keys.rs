@@ -350,7 +350,7 @@ impl ProviderKeys {
         if !self.saved.lock().unwrap().endpoint_keys.iter().any(|e| e == id) {
             return Ok(None);
         }
-        self.ensure_loaded();
+        // Not all of them (as `ensure_loaded` would): this one alone, once.
         if let Some(key) = self.cache.lock().unwrap().endpoints.get(id) {
             return Ok(Some(key.clone()));
         }

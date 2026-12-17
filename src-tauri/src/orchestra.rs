@@ -177,13 +177,14 @@ pub trait Host: Send + Sync + 'static {
     fn private_words(&self, _main: &str) -> Vec<Private> {
         vec![]
     }
-    /// The names of the endpoints thread `slot` has run on whose key is saved but can't be read just now, so that it can't be hidden
-    /// in what the thread says. None when there are none. As `private_words`, with none of the orchestra's locks held.
-    fn unread_keys(&self, _slot: &str) -> Option<String> {
+    /// The endpoints thread `slot` has run on whose key isn't known, so that it can't be hidden in what the thread says: the
+    /// Keychain refused it, or nobody has looked it up yet (the app then looks it up). None when there are none. As
+    /// `private_words`, with none of the orchestra's locks held.
+    fn unread_keys(&self, _slot: &str) -> Option<Withheld> {
         None
     }
-    /// Looks those keys up again, as `slot` is about to be read.
-    fn look_up_keys<'a>(&'a self, _slot: &'a str) -> Fut<'a, ()> {
+    /// Looks up the keys of the endpoints thread `slot` has run on that nobody has, and (`again`) those the Keychain refused.
+    fn look_up_keys<'a>(&'a self, _slot: &'a str, _again: bool) -> Fut<'a, ()> {
         Box::pin(async {})
     }
     /// The mode workers of this main agent start in when they run on `provider` (on `endpoint`, when that is one's).
@@ -295,6 +296,8 @@ struct Worker {
     session_id: Option<String>,
     /// The last thing it said on its own thread, and (once a turn ends) the turn's closing message.
     last_text: String,
+    /// What it said, as it said it, while that is withheld from the main agent (see `Host::unread_keys`): never shown as it is.
+    raw: Raw,
     latest: String,
     /// `latest` is only the start of the closing message.
     latest_clipped: bool,
@@ -545,6 +548,7 @@ impl Orchestra {
                 status: Status::Idle,
                 session_id: None,
                 last_text: String::new(),
+                raw: Raw::default(),
                 latest: String::new(),
                 latest_clipped: false,
                 turns: 0,
@@ -789,9 +793,15 @@ impl Orchestra {
     /// through as they were.
     /// With a key that can't be read, and so not hidden either, all of it is withheld instead.
     fn hidden_event(&self, slot: &str, ev: &UiEvent) -> Option<UiEvent> {
-        let (withheld, words) = self.kept_from(&self.parent_of(slot)?, slot);
+        self.hidden_event_flagged(slot, ev).0
+    }
+
+    /// `hidden_event`, and whether its words were withheld.
+    fn hidden_event_flagged(&self, slot: &str, ev: &UiEvent) -> (Option<UiEvent>, bool) {
+        let Some(main) = self.parent_of(slot) else { return (None, false) };
+        let (withheld, words) = self.kept_from(&main, slot);
         if withheld.is_none() && words.is_empty() {
-            return None;
+            return (None, false);
         }
         let hide = |text: String, words: &[Private]| withheld.clone().unwrap_or_else(|| hide(text, words));
         let mut ev = ev.clone();
@@ -805,14 +815,38 @@ impl Orchestra {
             },
             _ => {}
         }
-        Some(ev)
+        let held = withheld.is_some();
+        (Some(ev), held)
     }
 
     /// What is said in place of thread `slot`'s words while they can't be passed on (see `Host::unread_keys`), and what to hide in
     /// them otherwise. Asked in this order: a key read in between is among the words.
     fn kept_from(&self, main: &str, slot: &str) -> (Option<String>, Vec<Private>) {
-        let withheld = self.host.unread_keys(slot).map(|of| format!("(withheld: the key of {of} can't be read right now, so it can't be hidden here; read_thread tries again)"));
+        let withheld = self.host.unread_keys(slot).map(|w| match w.refused {
+            true => format!("(withheld: the key of {} can't be read from the Keychain right now, so it can't be hidden here; read_thread tries again)", w.of),
+            false => format!("(withheld until Lantern has looked up the key of {}; list_threads and read_thread show it then)", w.of),
+        });
         (withheld, self.host.private_words(main))
+    }
+
+    /// Before main agent `main` is shown its threads: the keys of their endpoints are looked up if nobody has, and a closing message
+    /// that was withheld (see `Host::unread_keys`) is shown, hidden, once its key can be read.
+    async fn refresh_keys(&self, main: &str, threads: &[String]) {
+        for id in threads {
+            let held = self.inner.lock().unwrap().workers.get(id).and_then(|w| w.raw.latest.clone());
+            self.host.look_up_keys(id, held.is_some()).await;
+            let Some(raw) = held else { continue };
+            if self.host.unread_keys(id).is_some() {
+                continue;
+            }
+            let words = self.host.private_words(main);
+            let mut inner = self.inner.lock().unwrap();
+            // (Not if another turn has ended since: its own closing message is the one shown.)
+            if let Some(w) = inner.workers.get_mut(id).filter(|w| w.raw.latest.as_ref() == Some(&raw)) {
+                (w.latest, w.latest_clipped) = untrusted_flagged(&hide(raw, &words), PREVIEW);
+                w.raw.latest = None;
+            }
+        }
     }
 
     async fn call_tool(self: &Arc<Self>, main: &str, tool: &str, args: &Value) -> Result<String, String> {
@@ -820,6 +854,7 @@ impl Orchestra {
             "start_thread" => self.start_thread(main, args).await,
             "list_threads" => {
                 self.inner.lock().unwrap().listed.insert(main.to_string());
+                self.refresh_keys(main, &self.workers_of(main)).await;
                 Ok(self.list(main))
             }
             "read_thread" => self.read(main, args).await,
@@ -986,6 +1021,7 @@ impl Orchestra {
                     status: Status::Working,
                     session_id: None,
                     last_text: String::new(),
+                    raw: Raw::default(),
                     latest: String::new(),
                     latest_clipped: false,
                     turns: 0,
@@ -1351,10 +1387,11 @@ impl Orchestra {
             (w.folder.clone(), w.session_id.clone(), w.dormant)
         };
         let session = session.ok_or("It hasn't started working yet, so there is nothing to read.")?;
-        self.host.look_up_keys(&id).await;
-        if let Some(of) = self.host.unread_keys(&id) {
-            return Ok(format!("{id}'s conversation is withheld for now: the key of {of}, which it has run on, can't be read from the Keychain, so it can't be hidden in it. Nothing is wrong with the thread. Read it again once the user has unlocked the Keychain, or saved that key again in Settings → Endpoints."));
+        self.host.look_up_keys(&id, true).await;
+        if let Some(w) = self.host.unread_keys(&id) {
+            return Ok(format!("{id}'s conversation is withheld for now: the key of {}, which it has run on, can't be read from the Keychain, so it can't be hidden in it. Nothing is wrong with the thread. Read it again once the user has unlocked the Keychain, or saved that key again in Settings → Endpoints.", w.of));
         }
+        self.refresh_keys(main, std::slice::from_ref(&id)).await;
         let events = match self.host.live_transcript(&id) {
             Some(read) => read.await?,
             None => {
@@ -2162,7 +2199,8 @@ impl Orchestra {
     /// main agent should hear of become wake-ups.
     pub fn observe(self: &Arc<Self>, slot: &str, ev: &UiEvent) {
         // Asked of the app before the lock below is taken, which the app may be waiting for.
-        let clean = matches!(ev, UiEvent::AssistantText { parent: None, .. } | UiEvent::TurnDone { .. } | UiEvent::PermissionRequested { .. }).then(|| self.hidden_event(slot, ev)).flatten();
+        let (clean, withheld) = if matches!(ev, UiEvent::AssistantText { parent: None, .. } | UiEvent::TurnDone { .. } | UiEvent::PermissionRequested { .. }) { self.hidden_event_flagged(slot, ev) } else { (None, false) };
+        let said = ev;
         let ev = clean.as_ref().unwrap_or(ev);
         let account = matches!(ev, UiEvent::PlanUsage { .. } | UiEvent::WeekUsage { .. }).then(|| self.host.account(slot));
         let mut guard = self.inner.lock().unwrap();
@@ -2206,6 +2244,10 @@ impl Orchestra {
             }
             UiEvent::AssistantText { parent: None, text, .. } => {
                 w.last_text = text.clone();
+                if let UiEvent::AssistantText { text, .. } = said {
+                    w.raw.last = text.clone();
+                }
+                w.raw.last_withheld = withheld;
                 // The worker's own turn going on: a finish held from the last one is this turn's end to tell.
                 w.notice.finish_held = false;
                 resume(w);
@@ -2252,6 +2294,12 @@ impl Orchestra {
                 w.status = if w.status == Status::Stopped { Status::Stopped } else { Status::Idle };
                 let closing = result.as_deref().filter(|r| !r.trim().is_empty()).unwrap_or(&w.last_text).to_string();
                 (w.latest, w.latest_clipped) = untrusted_flagged(&closing, PREVIEW);
+                // Withheld (now, or when it was said): kept as it was said, to be shown once its key can be read.
+                let own = match said {
+                    UiEvent::TurnDone { result: Some(r), .. } if !r.trim().is_empty() => Some(r.clone()),
+                    _ => None,
+                };
+                w.raw.latest = (withheld || (own.is_none() && w.raw.last_withheld)).then(|| own.unwrap_or_else(|| w.raw.last.clone()));
                 w.waiting_on = None;
                 w.waiting_since = None;
                 w.wait_seq += 1;
@@ -2368,6 +2416,23 @@ fn finished(w: &mut Worker, id: &str, quoted: &str) -> (Option<String>, Option<S
     }
 }
 
+
+/// Why a thread's words are withheld from its main agent: the keys of endpoints it ran on (`of`, their names) aren't known, so
+/// they can't be hidden in them. `refused`: the Keychain wouldn't give one; else nobody has looked them up yet.
+pub struct Withheld {
+    pub of: String,
+    pub refused: bool,
+}
+
+/// A worker's words as it said them (see `Worker::raw`).
+#[derive(Default)]
+struct Raw {
+    last: String,
+    /// `last` was withheld when it was said.
+    last_withheld: bool,
+    /// The closing message `latest` stands for while it is withheld.
+    latest: Option<String>,
+}
 
 /// `said` in place of every string of `value`.
 fn replace_in(value: &mut Value, said: &str) {

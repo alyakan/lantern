@@ -29,6 +29,8 @@ struct FakeHost {
     /// The endpoint whose key can't be read, and whether a look-up finds it.
     unread: Mutex<Option<String>>,
     unlocked: Mutex<bool>,
+    /// The app's own hiding over these, in place of `private` and `unread` (see `real_hiding`).
+    real: Mutex<Option<RealHiding>>,
     /// The user's limit on agents running at once across Lantern (None: as many as a team may have).
     limit: Mutex<Option<usize>>,
     /// The project's setup lines, and how long one may run.
@@ -81,14 +83,27 @@ impl Host for FakeHost {
         let off = self.endpoints_off.lock().unwrap().clone();
         crate::endpoints::called(on.iter().map(|e| (e.id.as_str(), e.name.as_str())).chain(off), asked)
     }
-    fn private_words(&self, _: &str) -> Vec<crate::endpoints::Private> {
-        self.private.lock().unwrap().clone()
+    fn private_words(&self, main: &str) -> Vec<crate::endpoints::Private> {
+        let mut words = self.private.lock().unwrap().clone();
+        if let Some(r) = self.real.lock().unwrap().clone() {
+            let o = r.o.upgrade().unwrap();
+            words.extend(crate::threads_words(&r.store, o.workers_of(main).iter().map(|w| (None, crate::ran_on_by(&r.chats, &o, w)))));
+        }
+        words
     }
-    fn unread_keys(&self, _: &str) -> Option<String> {
-        self.unread.lock().unwrap().clone()
+    fn unread_keys(&self, slot: &str) -> Option<Withheld> {
+        if let Some(r) = self.real.lock().unwrap().clone() {
+            return crate::withheld_of(&r.store, &crate::ran_on_by(&r.chats, &r.o.upgrade().unwrap(), slot));
+        }
+        self.unread.lock().unwrap().clone().map(|of| Withheld { of, refused: true })
     }
-    fn look_up_keys<'a>(&'a self, _: &'a str) -> Fut<'a, ()> {
+    fn look_up_keys<'a>(&'a self, slot: &'a str, again: bool) -> Fut<'a, ()> {
         Box::pin(async move {
+            let real = self.real.lock().unwrap().clone();
+            if let Some(r) = real {
+                let ids = crate::ran_on_by(&r.chats, &r.o.upgrade().unwrap(), slot);
+                return crate::look_up_seen(&r.store, &r.keys, &ids, again).await;
+            }
             if *self.unlocked.lock().unwrap() {
                 *self.unread.lock().unwrap() = None;
                 self.private.lock().unwrap().push(Private::key("made-up-key").unwrap());
@@ -182,6 +197,41 @@ impl Host for FakeHost {
         Ok(self.transcript.lock().unwrap().clone())
     }
 }
+
+/// The app's endpoints, keys and saved conversations, which `FakeHost` hides with as the app does.
+#[derive(Clone)]
+struct RealHiding {
+    store: Arc<crate::endpoints::EndpointStore>,
+    keys: Arc<crate::provider_keys::ProviderKeys>,
+    chats: Arc<crate::conversations::Store>,
+    o: std::sync::Weak<Orchestra>,
+}
+
+/// Lantern opened again after a thread (`5e55-9`) ran on endpoint "First" (https://first.test, its key saved in the Keychain): its
+/// conversation is only on disk, and nothing of the endpoint has been looked up. `host` hides with these from now on. The vault
+/// is returned, to lock and unlock.
+fn real_hiding(host: &FakeHost, o: &Arc<Orchestra>, dir: &Path) -> (RealHiding, Arc<crate::provider_keys::Memory>) {
+    let path = dir.join("endpoints.json");
+    let saved = crate::endpoints::Endpoint { id: String::new(), name: "First".into(), url: "https://first.test".into(), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+    let a = crate::endpoints::EndpointStore::load(Some(path.clone())).replace(vec![saved]).unwrap()[0].id.clone();
+    let vault = Arc::new(crate::provider_keys::Memory::default());
+    let auth = Some(dir.join("auth.json"));
+    crate::provider_keys::ProviderKeys::new(vault.clone(), auth.clone()).set_endpoint_key(&a, "made-up-key-of-first").unwrap();
+    let before = crate::conversations::Store::load(Some(dir.join("chats")));
+    let c = crate::conversations::Conversation { id: "5e55-9".into(), native_id: "5e55-9".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Gateway, endpoint: Some(a), picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
+    before.attach("old", c);
+    before.flush();
+    let real = RealHiding {
+        store: Arc::new(crate::endpoints::EndpointStore::load(Some(path))),
+        keys: crate::provider_keys::ProviderKeys::new(vault.clone(), auth),
+        chats: Arc::new(crate::conversations::Store::load(Some(dir.join("chats")))),
+        o: Arc::downgrade(o),
+    };
+    *host.real.lock().unwrap() = Some(real.clone());
+    (real, vault)
+}
+
+const SAID_ON_FIRST: &str = "https://first.test answers to made-up-key-of-first";
 
 impl FakeHost {
     fn wakes(&self) -> Vec<String> {
@@ -525,12 +575,62 @@ async fn a_thread_whose_endpoints_key_cant_be_read_is_withheld_until_it_can() {
     let wakes = host.wakes().join("\n");
     assert!(wakes.contains("finished") && wakes.contains("the user answered it") && wakes.contains("the user messaged thread"), "{wakes}");
 
-    // The Keychain is unlocked: the next read shows it, with the key hidden, and so does what comes after.
+    // The Keychain is unlocked: the next read shows it, with the key hidden, and so does what comes after; its last closing
+    // message is shown in list_threads again.
     *host.unlocked.lock().unwrap() = true;
     let shown = call(&o, "read_thread", json!({"id": "w1"})).await.unwrap();
     assert!(shown.contains("It answers to (its key) now"), "{shown}");
+    let list = call(&o, "list_threads", json!({})).await.unwrap();
+    assert!(list.contains("latest: It answers to (its key) now") && !list.contains("withheld"), "{list}");
     o.observe("w1", &done(said));
     assert!(host.wakes().last().unwrap().contains("It answers to (its key) now"), "{:?}", host.wakes());
+}
+
+/// Through the app's own hiding: a thread asleep since before Lantern was opened, that ran on an endpoint whose key the Keychain
+/// won't give, is listed and read with nothing of it, and says why; once the key can be read, it is read and listed with the
+/// endpoint's name and "(its key)" instead.
+#[tokio::test]
+async fn a_sleeping_thread_whose_key_cant_be_read_is_withheld_then_shown_once_it_can() {
+    let (host, o, repo, _wt) = setup();
+    let dir = tempfile::tempdir().unwrap();
+    let (real, vault) = real_hiding(&host, &o, dir.path());
+    *vault.fail_reads.lock().unwrap() = true;
+    let asleep = crate::Asleep { main: "s1", slot: "w9", name: "Old", folder: repo.path(), session_id: "5e55-9", branch: None, user_chat: true };
+    crate::adopt_asleep(&real.store, &real.keys, &real.chats, &o, asleep).await.unwrap();
+    *host.transcript.lock().unwrap() = vec![UiEvent::AssistantText { parent: None, block_id: "b".into(), text: SAID_ON_FIRST.into() }];
+    let mut read = vec![call(&o, "list_threads", json!({})).await.unwrap(), call(&o, "read_thread", json!({"id": "w9"})).await.unwrap()];
+    assert!(read[0].contains("w9 \"Old\" — asleep") && read[1].contains("can't be read from the Keychain") && read[1].contains("\"First\""), "{read:?}");
+    // It wakes and finishes a turn: the note and its latest line are withheld too, and say why.
+    o.observe("w9", &UiEvent::SessionStarted { session_id: "5e55-9".into(), model: "m".into(), cwd: "/".into(), permission_mode: "auto".into(), claude_version: "1".into() });
+    o.observe("w9", &done(SAID_ON_FIRST));
+    read.extend(host.wakes());
+    read.push(call(&o, "list_threads", json!({})).await.unwrap());
+    for text in &read {
+        assert!(!text.contains("made-up") && !text.contains("first.test") && !text.contains("answers to"), "{text}");
+    }
+    assert!(read[2].contains("can't be read from the Keychain") && read[3].contains("latest: (withheld: the key of 'First' can't be read"), "{read:?}");
+
+    *vault.fail_reads.lock().unwrap() = false;
+    let shown = [call(&o, "list_threads", json!({})).await.unwrap(), call(&o, "read_thread", json!({"id": "w9"})).await.unwrap()];
+    for text in &shown {
+        assert!(text.contains("First answers to (its key)") && !text.contains("made-up") && !text.contains("first.test") && !text.contains("withheld"), "{text}");
+    }
+}
+
+/// A thread whose endpoint nobody has looked up (a path that ought to have, didn't): its words wait until it is, and are not said
+/// to have a key that can't be read; list_threads looks it up and shows them.
+#[tokio::test]
+async fn a_key_nobody_looked_up_is_not_said_to_be_unreadable_and_listing_looks_it_up() {
+    let (host, o, repo, _wt) = setup();
+    let dir = tempfile::tempdir().unwrap();
+    real_hiding(&host, &o, dir.path());
+    o.register_asleep("s1", "w9", "Old", repo.path(), "5e55-9", None, true).await.unwrap();
+    o.observe("w9", &UiEvent::SessionStarted { session_id: "5e55-9".into(), model: "m".into(), cwd: "/".into(), permission_mode: "auto".into(), claude_version: "1".into() });
+    o.observe("w9", &done(SAID_ON_FIRST));
+    let wakes = host.wakes().join("\n");
+    assert!(wakes.contains("withheld until Lantern has looked up the key of 'First'") && !wakes.contains("can't be read") && !wakes.contains("made-up"), "{wakes}");
+    let list = call(&o, "list_threads", json!({})).await.unwrap();
+    assert!(list.contains("latest: First answers to (its key)") && !list.contains("withheld") && !list.contains("made-up"), "{list}");
 }
 
 /// What the user writes to a thread is cut short for the note too: what must not be read goes before that.
@@ -1338,12 +1438,12 @@ async fn the_lead_sees_a_thread_whose_chat_is_asleep_with_its_name_and_branch() 
 async fn only_a_chat_of_the_leads_project_can_be_listed_as_asleep() {
     let (_host, o, _repo, _w) = setup();
     let elsewhere = tempfile::tempdir().unwrap();
-    let err = o.register_asleep("s1", "s9", "Other", elsewhere.path(), "sess-9", None, true).await.unwrap_err();
+    let err = o.register_asleep("s1", "s9", "Other", elsewhere.path(), "5e55-9", None, true).await.unwrap_err();
     assert!(err.contains("isn't in this project"), "{err}");
     assert!(!o.is_worker("s9"));
     assert!(o.register_asleep("s1", "s1", "self", elsewhere.path(), "sess", None, false).await.is_err());
     // Not under a chat that isn't a Lead either.
-    assert!(o.register_asleep("s5", "s9", "Other", elsewhere.path(), "sess-9", None, true).await.is_err());
+    assert!(o.register_asleep("s5", "s9", "Other", elsewhere.path(), "5e55-9", None, true).await.is_err());
 }
 
 #[tokio::test]

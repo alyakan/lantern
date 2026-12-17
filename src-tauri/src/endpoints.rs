@@ -15,7 +15,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub const MAX_ENDPOINTS: usize = 20;
 pub const MAX_MODELS: usize = 50;
@@ -391,6 +391,16 @@ pub enum NoKey {
     Unset,
 }
 
+/// How long a variable found unset in the login shell is taken as still unset, unless its endpoint names another one.
+const UNSET_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// An endpoint looked up without its key: why, when, and the variable it named then.
+struct Keyless {
+    why: NoKey,
+    at: std::time::Instant,
+    key_env: Option<String>,
+}
+
 /// The endpoints the user has set up, kept in the app's data folder.
 pub struct EndpointStore {
     path: Option<PathBuf>,
@@ -399,9 +409,10 @@ pub struct EndpointStore {
     /// is still in what was said on it. In memory only, never saved.
     seen: Mutex<Seen>,
     /// Those looked up without finding their key, until it is found.
-    keyless: Mutex<HashMap<String, NoKey>>,
-    /// Held through a look-up, so chats that need the same endpoint at once look it up once.
-    pub looking_up: tokio::sync::Mutex<()>,
+    keyless: Mutex<HashMap<String, Keyless>>,
+    /// One for each endpoint, held through its look-up: chats that need the same one at once look it up once, and nobody waits on
+    /// the look-up of another.
+    looking_up: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl EndpointStore {
@@ -420,7 +431,7 @@ impl EndpointStore {
                 clean(e).ok().map(|e| Endpoint { id, ..e })
             })
             .collect();
-        EndpointStore { path, items: Mutex::new(items), seen: Mutex::default(), keyless: Mutex::default(), looking_up: Default::default() }
+        EndpointStore { path, items: Mutex::new(items), seen: Mutex::default(), keyless: Mutex::default(), looking_up: Mutex::default() }
     }
 
     pub fn list(&self) -> Vec<Endpoint> {
@@ -439,7 +450,8 @@ impl EndpointStore {
 
     /// The same, but its key couldn't be had.
     pub fn note_keyless(&self, id: &str, url: &str, why: NoKey) {
-        self.keyless.lock().unwrap().insert(id.to_string(), why);
+        let key_env = self.get(id).and_then(|e| e.key_env);
+        self.keyless.lock().unwrap().insert(id.to_string(), Keyless { why, at: std::time::Instant::now(), key_env });
         self.add_seen(id, url, None);
     }
 
@@ -452,16 +464,39 @@ impl EndpointStore {
         }
     }
 
-    /// Whether `id` must be looked up before what was said on it is hidden. `again`: also when that was done and its key wasn't had.
+    /// Whether `id` must be looked up before what was said on it is hidden. `again`: also when that was done and the Keychain refused
+    /// its key. A variable found unset is asked for again only once its endpoint names another, or after a while.
     pub fn to_look_up(&self, id: &str, again: bool) -> bool {
-        !self.seen.lock().unwrap().contains_key(id) || (again && self.keyless.lock().unwrap().contains_key(id))
+        if !self.seen.lock().unwrap().contains_key(id) {
+            return true;
+        }
+        let key_env = || self.get(id).and_then(|e| e.key_env);
+        match self.keyless.lock().unwrap().get(id) {
+            Some(k) if k.why == NoKey::Unread => again,
+            Some(k) => k.at.elapsed() >= UNSET_FOR || k.key_env != key_env(),
+            None => false,
+        }
     }
 
-    /// The names of those of endpoints `ids` whose saved key couldn't be read (or that nobody has looked up yet): it may be in what
-    /// was said there, and can't be hidden. One the user removed, one with no key and one whose variable isn't set aren't among them.
+    /// Endpoint `id`'s own lock for looking it up (see `looking_up`).
+    pub fn look_up_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.looking_up.lock().unwrap().entry(id.to_string()).or_default().clone()
+    }
+
+    /// The names of those of endpoints `ids` whose saved key the Keychain wouldn't give: it may be in what was said there, and can't
+    /// be hidden. One the user removed, one with no key and one whose variable isn't set aren't among them.
     pub fn unread(&self, ids: &[String]) -> Vec<String> {
-        let missing = |id: &String| self.to_look_up(id, false) || self.keyless.lock().unwrap().get(id) == Some(&NoKey::Unread);
-        ids.iter().filter(|id| missing(id)).filter_map(|id| self.get(id)).map(|e| quotable(&e.name)).collect()
+        let refused = |id: &String| self.keyless.lock().unwrap().get(id).is_some_and(|k| k.why == NoKey::Unread);
+        self.names(ids.iter().filter(|id| refused(id)))
+    }
+
+    /// The names of those of endpoints `ids` nobody has looked up yet (see `to_look_up`), so their keys aren't known either.
+    pub fn unchecked(&self, ids: &[String]) -> Vec<String> {
+        self.names(ids.iter().filter(|id| !self.seen.lock().unwrap().contains_key(*id)))
+    }
+
+    fn names<'a>(&self, ids: impl Iterator<Item = &'a String>) -> Vec<String> {
+        ids.filter_map(|id| self.get(id)).map(|e| quotable(&e.name)).collect()
     }
 
     /// What another chat must never read of endpoint `id`: every address and key it has had while Lantern has been open, as far as a
