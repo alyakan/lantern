@@ -68,9 +68,9 @@ export function isExactable(command: string): boolean {
   return command.length >= 2 && new TextEncoder().encode(command).length <= MAX_COMMAND && !/[\u0000-\u001f\u007f-\u009f]/.test(command);
 }
 
-/** The host an ssh rule is for: "user@host" or "host", letters, digits and `. _ @ -`, not starting with a dash (see ssh_target in rules.rs). */
+/** The host an ssh rule is for: "user@host" or "host", letters, digits and `. _ @ -`, each side of the `@` starting with a letter or digit (ssh would take `a@-oFoo` for an option; see ssh_host in rules.rs). */
 function sshHost(word: string): boolean {
-  return word.length <= 255 && /^[A-Za-z0-9][A-Za-z0-9._@-]*$/.test(word) && word.split("@").length <= 2;
+  return word.length <= 255 && /^[A-Za-z0-9._@-]+$/.test(word) && word.split("@").length <= 2 && word.split("@").every((part) => /^[A-Za-z0-9]/.test(part));
 }
 
 /** The host of an ssh rule's text ("ssh user@host"), or null if the text isn't one. */

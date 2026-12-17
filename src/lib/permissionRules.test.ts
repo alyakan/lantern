@@ -184,7 +184,7 @@ describe("ssh commands", () => {
   it("a rule's host is user@host or host, nothing that ssh would take for an option or a second word", () => {
     expect(sshRuleHost("ssh user@host")).toBe("user@host");
     expect(sshRuleHost("ssh host.example.com")).toBe("host.example.com");
-    for (const text of ["ssh", "ssh ", "ssh -o", "ssh -host", "ssh a b", "ssh a@@b", "ssh a/b", "ssh a;b", "sh host", "ssh  host", "ssh host ", "scp host"]) expect(sshRuleHost(text), text).toBeNull();
+    for (const text of ["ssh", "ssh ", "ssh -o", "ssh -host", "ssh a b", "ssh a@@b", "ssh a@-oFoo", "ssh a@-o", "ssh a@", "ssh @a", "ssh -a@b", "ssh a/b", "ssh a;b", "sh host", "ssh  host", "ssh host ", "scp host"]) expect(sshRuleHost(text), text).toBeNull();
   });
 });
 

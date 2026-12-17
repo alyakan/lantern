@@ -458,10 +458,13 @@ impl GeminiMapper {
         // folder, or a call no rule can name.
         let hidden = seen.warning().is_some();
         let runs_elsewhere = tool_name == "Bash" && input.get("warnings").is_some();
-        if hidden || runs_elsewhere || !matches!(tool_name, "Bash" | "Edit" | "Write") || calls.iter().any(|(t, _)| t == "Delete") {
+        // A file in a place a write turns into access or code later (a protected name, a credential, a startup file), found
+        // through any link: its own path says nothing (see rules::sensitive_file). No rule and no judge answers for it.
+        let in_a_place_that_matters = calls.iter().any(|(t, call)| matches!(t.as_str(), "Edit" | "Write") && call["file_path"].as_str().is_none_or(|p| crate::permission::rules::sensitive_file(std::path::Path::new(p))));
+        if hidden || runs_elsewhere || in_a_place_that_matters || !matches!(tool_name, "Bash" | "Edit" | "Write") || calls.iter().any(|(t, _)| t == "Delete") {
             calls.clear();
         }
-        let judgeable = !hidden && !place_unknown && matches!(tool_name, "Bash" | "Edit" | "Write");
+        let judgeable = !hidden && !place_unknown && !in_a_place_that_matters && matches!(tool_name, "Bash" | "Edit" | "Write");
         // The card offers "Always allow" for these calls and no others: what a saved rule would be checked against.
         if !calls.is_empty() {
             input["rule_calls"] = calls.iter().map(|(tool, call)| json!({"tool": tool, "input": call})).collect::<Vec<_>>().into();
@@ -924,6 +927,59 @@ mod tests {
         assert_eq!(a.input["warnings"][0], "Outside this chat's folder: /etc/hosts");
         let only_new = m.approval(&request("edit", "Write", json!([{"type": "diff", "path": "/work/proj/n", "oldText": null, "newText": "z", "_meta": {"kind": "add"}}]))).unwrap();
         assert_eq!(only_new.tool_name, "Write");
+    }
+
+    #[test]
+    fn no_judge_or_rule_answers_for_a_file_that_is_or_links_to_one_that_matters() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh/authorized_keys"), "k\n").unwrap();
+        std::fs::create_dir_all(home.join("Library/LaunchAgents")).unwrap();
+        std::fs::create_dir_all(home.join("other/.git/hooks")).unwrap();
+        std::fs::create_dir_all(home.join("other/.claude")).unwrap();
+        std::fs::write(home.join("other/.git/hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+        std::fs::write(home.join("other/.claude/settings.json"), "{}").unwrap();
+        std::fs::create_dir_all(home.join("proj/docs")).unwrap();
+        std::fs::write(home.join("proj/docs/a.md"), "x").unwrap();
+        // Checked-in links whose own names are ordinary.
+        std::os::unix::fs::symlink(home.join(".ssh/authorized_keys"), home.join("proj/notes.md")).unwrap();
+        std::os::unix::fs::symlink(home.join("Library/LaunchAgents"), home.join("proj/agents")).unwrap();
+        std::os::unix::fs::symlink(home.join("other/.git/hooks/pre-commit"), home.join("proj/hook.sh")).unwrap();
+        std::os::unix::fs::symlink(home.join("other/.claude"), home.join("proj/cfg")).unwrap();
+        std::os::unix::fs::symlink(home.join("nowhere"), home.join("proj/dangling")).unwrap();
+        let m = mapper();
+        let diff = |path: std::path::PathBuf, kind: &str| json!([{"type": "diff", "path": path.display().to_string(), "oldText": "x", "newText": "y", "_meta": {"kind": kind}}]);
+        let plain = m.approval(&request("edit", "Edit", diff(home.join("proj/docs/a.md"), "modify"))).unwrap();
+        assert!(plain.judgeable && !plain.calls.is_empty() && plain.input.get("rule_calls").is_some());
+        let new_file = m.approval(&request("edit", "Write", diff(home.join("proj/docs/new.md"), "add"))).unwrap();
+        assert!(new_file.judgeable, "a file that doesn't exist yet in an ordinary folder is ordinary");
+        for path in [
+            home.join("proj/notes.md"),
+            home.join("proj/agents/x.plist"),
+            home.join("proj/hook.sh"),
+            home.join("proj/cfg/settings.json"),
+            home.join("proj/dangling"),
+            home.join(".ssh/authorized_keys"),
+            home.join(".zshrc"),
+            home.join("Library/LaunchAgents/com.x.plist"),
+            home.join("other/.git/hooks/pre-commit"),
+            home.join("other/.claude/settings.json"),
+            home.join("proj/.env.local"),
+            std::path::PathBuf::from("/etc/hosts"),
+        ] {
+            for (tool, kind) in [("Edit", "modify"), ("Write", "add")] {
+                let a = m.approval(&request("edit", tool, diff(path.clone(), kind))).unwrap();
+                assert!(!a.judgeable && a.calls.is_empty() && a.input.get("rule_calls").is_none(), "{path:?} {tool}");
+            }
+        }
+        // One such file among ordinary ones is enough.
+        let two = json!([
+            {"type": "diff", "path": home.join("proj/docs/a.md").display().to_string(), "oldText": "x", "newText": "y", "_meta": {"kind": "modify"}},
+            {"type": "diff", "path": home.join("proj/notes.md").display().to_string(), "oldText": "x", "newText": "y", "_meta": {"kind": "modify"}},
+        ]);
+        let a = m.approval(&request("edit", "Edit", two)).unwrap();
+        assert!(!a.judgeable && a.calls.is_empty());
     }
 
     #[test]

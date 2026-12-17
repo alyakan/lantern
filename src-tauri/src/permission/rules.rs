@@ -168,7 +168,11 @@ pub fn is_exactable(command: &str) -> bool {
 /// Whether a word is the host of an ssh rule: `user@host` or `host`, letters, digits and `. _ @ -`, not starting with a dash
 /// (ssh would take it for an option) and with at most one `@`.
 fn ssh_host(word: &str) -> bool {
-    word.len() <= 255 && word.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) && word.chars().all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c)) && word.matches('@').count() <= 1
+    // Each side of the `@` starts with a letter or digit: ssh would take `a@-oFoo` for the user `a` and the option `-oFoo`.
+    word.len() <= 255
+        && word.chars().all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
+        && word.matches('@').count() <= 1
+        && word.split('@').all(|part| part.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()))
 }
 
 /// The host of an ssh Prefix rule's text ("ssh user@host"), if it is one.
@@ -306,6 +310,23 @@ const PROTECTED_NAMES: &[&str] = &[
 /// filesystems are case-insensitive by default, so `.GIT` is `.git`.
 fn protected(path: &str) -> bool {
     Path::new(path).components().any(|c| matches!(c, Component::Normal(name) if name.to_str().is_some_and(|s| PROTECTED_NAMES.iter().any(|p| s.eq_ignore_ascii_case(p)))))
+}
+
+/// Names an agent's file change is never judged or ruled for, on top of PROTECTED_NAMES: where a write makes something run or
+/// hands over access later (ssh and cloud credentials, a shell's startup files, a launch agent, the keychain).
+const SENSITIVE_NAMES: &[&str] = &[".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".bash_login", ".profile", "LaunchAgents", "LaunchDaemons", "Keychains", "authorized_keys"];
+
+/// Whether a file change at `path` is one no Auto judge and no saved rule may answer: the file, with symlinks resolved (a
+/// checked-in link to `~/.ssh/authorized_keys` is that file), is in a protected place (PROTECTED_NAMES), a sensitive one
+/// (SENSITIVE_NAMES), an `.env` file or under a system folder; or it can't be resolved at all. Names match in any case.
+pub fn sensitive_file(path: &Path) -> bool {
+    let Some(real) = resolve(path) else { return true };
+    [path, real.as_path()].iter().any(|p| {
+        let text = p.display().to_string();
+        protected(&text)
+            || ["/etc", "/private/etc", "/System", "/Library", "/usr", "/bin", "/sbin", "/var/root"].iter().any(|dir| p.starts_with(dir))
+            || p.components().any(|c| matches!(c, Component::Normal(name) if name.to_str().is_some_and(|s| s.to_ascii_lowercase().starts_with(".env") || SENSITIVE_NAMES.iter().any(|n| s.eq_ignore_ascii_case(n)))))
+    })
 }
 
 /// A path that is absolute and has no `..` in it.
@@ -621,7 +642,7 @@ mod tests {
             assert!(!matches(&r, "Bash", &cmd(c)), "{c:?}");
         }
         // The rule's own text is one host and nothing more, and no other wrapper becomes a prefix.
-        for text in ["ssh", "ssh ", "ssh  host", "ssh host ", "ssh -o", "ssh -host", "ssh a b", "ssh a@@b", "ssh a/b", "ssh a;b", "ssh \"a\"", "scp host", "sh host", "sudo host", "env host"] {
+        for text in ["ssh", "ssh ", "ssh  host", "ssh host ", "ssh -o", "ssh -host", "ssh a b", "ssh a@@b", "ssh a@-oFoo", "ssh a@-o", "ssh a@", "ssh @a", "ssh -a@b", "ssh a/b", "ssh a;b", "ssh \"a\"", "scp host", "sh host", "sudo host", "env host"] {
             assert!(validate(&prefix(text)).is_err(), "{text:?}");
         }
         assert!(validate(&prefix("ssh host.example.com")).is_ok());

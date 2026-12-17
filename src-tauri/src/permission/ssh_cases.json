@@ -41,6 +41,11 @@
   {"command": "sshpass host ls", "host": null},
   {"command": "echo ssh host", "host": null},
   {"command": "ssh user@@host ls", "host": null},
+  {"command": "ssh a@-oFoo ls", "host": null},
+  {"command": "ssh -a@host ls", "host": null},
+  {"command": "ssh a@ ls", "host": null},
+  {"command": "ssh @host ls", "host": null},
+  {"command": "ssh a@-host", "host": null},
   {"command": "ssh host/evil ls", "host": null},
   {"command": "ssh", "host": null},
   {"command": "", "host": null}
