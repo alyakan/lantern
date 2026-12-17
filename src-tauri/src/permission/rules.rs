@@ -313,11 +313,27 @@ fn protected(path: &str) -> bool {
 }
 
 /// Names an agent's file change is never judged or ruled for, on top of PROTECTED_NAMES: where a write makes something run or
-/// hands over access later (ssh and cloud credentials, a shell's startup files, a launch agent, the keychain).
-const SENSITIVE_NAMES: &[&str] = &[".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".bash_login", ".profile", "LaunchAgents", "LaunchDaemons", "Keychains", "authorized_keys"];
+/// hands over access later (ssh and cloud credentials, a shell's startup files, a launch agent, the keychain, the config of
+/// the tools that run code for the user: `.config` as a whole tree, git's and the agents' own).
+const SENSITIVE_NAMES: &[&str] = &[
+    ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".config", ".gitconfig", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".tcshrc", ".cshrc", ".inputrc", ".gemini", ".codex", ".antigravity", ".claude", "LaunchAgents", "LaunchDaemons", "Keychains",
+    "authorized_keys",
+];
 
 /// Folders an agent's file change is never judged or ruled for, in lower case (see `sensitive_file`).
-const SYSTEM_FOLDERS: &[&str] = &["/etc", "/private/etc", "/system", "/library", "/usr", "/bin", "/sbin", "/var/root", "/private/var/root"];
+const SYSTEM_FOLDERS: &[&str] = &["/etc", "/private/etc", "/system", "/library", "/usr", "/bin", "/sbin", "/var/root", "/private/var/root", "/opt/homebrew", "/opt/local", "/applications"];
+
+/// Lantern's own data folder (its bundle identifier, under Application Support) holds its settings, saved rules, hooks and
+/// the agents' accounts: a write there changes what Lantern lets run. Only its `worktrees` folder, where threads work, is
+/// ordinary. Names in lower case.
+const LANTERN_DATA_FOLDER: [&str; 2] = ["application support", "io.github.alyakan.lantern"];
+const LANTERN_WORKTREES: &str = "worktrees";
+
+/// Whether `path`, as written, is in Lantern's data folder outside its worktrees folder (see LANTERN_DATA_FOLDER).
+fn in_lantern_data(path: &Path) -> bool {
+    let parts: Vec<String> = path.components().filter_map(|c| if let Component::Normal(n) = c { n.to_str().map(str::to_lowercase) } else { None }).collect();
+    parts.windows(2).position(|w| w[0] == LANTERN_DATA_FOLDER[0] && w[1] == LANTERN_DATA_FOLDER[1]).is_some_and(|i| parts.get(i + 2).is_none_or(|next| next != LANTERN_WORKTREES))
+}
 
 /// Whether `path`, as written, is in one of the SYSTEM_FOLDERS. Compared in lower case: the system volume is
 /// case-insensitive, so `/USR` and `/Library` are the same folders as `/usr` and `/library`.
@@ -328,7 +344,8 @@ fn in_a_system_folder(path: &Path) -> bool {
 
 /// Whether a file change at `path` is one no Auto judge and no saved rule may answer: the file, with symlinks resolved (a
 /// checked-in link to `~/.ssh/authorized_keys` is that file), is in a protected place (PROTECTED_NAMES), a sensitive one
-/// (SENSITIVE_NAMES), an `.env` file or under a system folder; or it can't be resolved at all. Names match in any case.
+/// (SENSITIVE_NAMES), an `.env` file, under a system folder or in Lantern's own data folder (outside its worktrees); or it
+/// can't be resolved at all. Names match in any case.
 pub fn sensitive_file(path: &Path) -> bool {
     // A `..` is taken at no one's word: past a folder that doesn't exist yet it would be walked through a link `resolve` never saw.
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
@@ -339,8 +356,19 @@ pub fn sensitive_file(path: &Path) -> bool {
         let text = p.display().to_string();
         protected(&text)
             || in_a_system_folder(p)
+            || in_lantern_data(p)
             || p.components().any(|c| matches!(c, Component::Normal(name) if name.to_str().is_some_and(|s| s.to_ascii_lowercase().starts_with(".env") || SENSITIVE_NAMES.iter().any(|n| s.eq_ignore_ascii_case(n)))))
     })
+}
+
+/// Whether a call to a file tool is for a file in a place that matters (see `sensitive_file`), or names none this can read:
+/// no judge and no saved rule answers for it. False for any other tool.
+pub fn sensitive_call(tool: &str, input: &Value) -> bool {
+    let Some((key, _)) = file_tool(tool) else { return false };
+    match input.get(key).and_then(Value::as_str) {
+        Some(p) if Path::new(p).is_absolute() => sensitive_file(Path::new(p)),
+        _ => true,
+    }
 }
 
 /// A path that is absolute and has no `..` in it.
@@ -426,14 +454,14 @@ pub fn matches(rule: &Rule, tool: &str, input: &Value) -> bool {
     }
     match &rule.matcher {
         Matcher::Any if tool == "Bash" => false,
-        Matcher::Any if file_tool(tool).is_some() => file_path(tool, input).is_some_and(|p| !protected(p)),
+        Matcher::Any if file_tool(tool).is_some() => file_path(tool, input).is_some_and(|p| !sensitive_file(Path::new(p))),
         Matcher::Any => true,
         Matcher::Exact { text } => bash_command(tool, input).is_some_and(|c| c == text.as_str() && is_exactable(text)),
         Matcher::Prefix { text } => bash_command(tool, input).is_some_and(|c| match ssh_target(text) {
             Some(host) => ssh_command_host(c).is_some_and(|goes_to| goes_to == host),
             None => prefix_matches(text, c),
         }),
-        Matcher::Dir { path } => file_path(tool, input).is_some_and(|p| Path::new(p).starts_with(path) && !protected(p)),
+        Matcher::Dir { path } => file_path(tool, input).is_some_and(|p| Path::new(p).starts_with(path) && !sensitive_file(Path::new(p))),
     }
 }
 
@@ -450,8 +478,8 @@ pub fn validate(rule: &Rule) -> Result<Rule, String> {
         Matcher::Prefix { text } if tool == "Bash" && (prefix_words(text).is_some() || ssh_target(text).is_some()) => rule.matcher.clone(),
         Matcher::Dir { path } if file_tool(tool).is_some() && plain_path(path) && path != "/" && path.len() <= 4096 => {
             let real = resolve(Path::new(path)).ok_or("That folder's path goes through a link that leads nowhere.")?.display().to_string();
-            if protected(&real) {
-                return Err("Lantern doesn't make folder rules over git, editor or Claude config folders (.git, .claude, .vscode...).".into());
+            if sensitive_file(Path::new(&real)) {
+                return Err("Lantern doesn't make folder rules over git, editor, agent or shell config, credential or system folders (.git, .claude, .config, .ssh...).".into());
             }
             Matcher::Dir { path: real }
         }
@@ -535,6 +563,87 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn the_names_of_shell_git_and_agent_config_and_the_whole_config_tree_are_sensitive() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        for name in [".config/fish/config.fish", ".config", ".gitconfig", ".zlogout", ".bash_logout", ".tcshrc", ".cshrc", ".inputrc", ".gemini/settings.json", ".codex/config.toml", ".antigravity/x", ".claude/settings.json", ".CONFIG/x", ".Codex/x", "proj/.config/x.json", ".ssh/config"] {
+            assert!(sensitive_file(&home.join(name)), "{name}");
+        }
+        for name in ["proj/config/x.json", "proj/dotconfig", "proj/src/codex.rs", "proj/gemini.md"] {
+            assert!(!sensitive_file(&home.join(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn lanterns_own_data_folder_is_sensitive_but_its_worktrees_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        let data = home.join("Library/Application Support/io.github.alyakan.lantern");
+        for sub in ["worktrees/lantern/fix-w1/src", "accounts/a", "hooks", "other"] {
+            std::fs::create_dir_all(data.join(sub)).unwrap();
+        }
+        for file in ["worktrees/lantern/fix-w1/src/a.rs", "worktrees/lantern/new/b.rs", "worktrees"] {
+            assert!(!sensitive_file(&data.join(file)), "{file}");
+        }
+        for file in ["settings.json", "rules.json", "hooks/pre.sh", "accounts/a/CLAUDE.md", "other/x", "", "Worktrees-old/x"] {
+            assert!(sensitive_file(&data.join(file)), "{file:?}");
+        }
+        // In any case, and with the worktrees folder only matching as a whole name.
+        assert!(in_lantern_data(Path::new("/Users/a/LIBRARY/APPLICATION SUPPORT/IO.GITHUB.ALYAKAN.LANTERN/hooks/x")));
+        assert!(!in_lantern_data(Path::new("/Users/a/Library/Application Support/IO.GITHUB.ALYAKAN.LANTERN/WORKTREES/x/y")));
+        assert!(!in_lantern_data(Path::new("/Users/a/Library/Application Support/other.app/hooks/x")));
+        assert!(!in_lantern_data(Path::new("/Users/a/proj/io.github.alyakan.lantern/x")));
+        // A rule over a thread's worktree is still made and still matches its files.
+        let tree = data.join("worktrees/lantern/fix-w1");
+        let rule = validate(&Rule { tool: "Edit".into(), matcher: Matcher::Dir { path: tree.display().to_string() } }).unwrap();
+        let edit = |p: std::path::PathBuf| for_matching("Edit", &json!({"file_path": p.display().to_string()}));
+        assert!(matches(&rule, "Edit", &edit(tree.join("src/a.rs"))));
+        let any = Rule { tool: "Edit".into(), matcher: Matcher::Any };
+        assert!(matches(&any, "Edit", &edit(tree.join("src/a.rs"))));
+        assert!(!matches(&any, "Edit", &edit(data.join("hooks/pre.sh"))));
+        assert!(validate(&Rule { tool: "Edit".into(), matcher: Matcher::Dir { path: data.join("hooks").display().to_string() } }).is_err());
+    }
+
+    #[test]
+    fn a_saved_any_file_or_folder_rule_never_covers_a_file_in_a_place_that_matters() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        for sub in [".ssh", ".config/fish", ".gemini", "proj/src", "Library/LaunchAgents"] {
+            std::fs::create_dir_all(home.join(sub)).unwrap();
+        }
+        std::fs::write(home.join(".ssh/config"), "Host x\n").unwrap();
+        std::fs::write(home.join("proj/src/a.rs"), "x").unwrap();
+        std::os::unix::fs::symlink(home.join(".ssh/config"), home.join("proj/ssh_config")).unwrap();
+        let any = |tool: &str| Rule { tool: tool.into(), matcher: Matcher::Any };
+        // The folder rule is over the whole home folder, which is the point: it must not reach into these.
+        let folder = |tool: &str| Rule { tool: tool.into(), matcher: Matcher::Dir { path: home.display().to_string() } };
+        for tool in ["Edit", "Write", "Read", "MultiEdit"] {
+            let on = |p: std::path::PathBuf| for_matching(tool, &json!({"file_path": p.display().to_string()}));
+            for rule in [any(tool), folder(tool)] {
+                assert!(matches(&rule, tool, &on(home.join("proj/src/a.rs"))), "{tool} ordinary");
+                for bad in [".ssh/config", ".ssh/new_key", ".config/fish/config.fish", ".gemini/settings.json", "proj/ssh_config", "Library/LaunchAgents/x.plist", ".zlogout"] {
+                    assert!(!matches(&rule, tool, &on(home.join(bad))), "{tool} {bad} {:?}", rule.matcher);
+                }
+            }
+        }
+        let notebook = for_matching("NotebookEdit", &json!({"notebook_path": home.join(".config/n.ipynb").display().to_string()}));
+        assert!(!matches(&any("NotebookEdit"), "NotebookEdit", &notebook));
+        // And no folder rule is made over one of those places.
+        for bad in [".ssh", ".config", ".config/fish", ".gemini"] {
+            assert!(validate(&Rule { tool: "Edit".into(), matcher: Matcher::Dir { path: home.join(bad).display().to_string() } }).is_err(), "{bad}");
+        }
+        // The judge's gate is the same one: a file tool's file, read by the tool's own key.
+        assert!(sensitive_call("Edit", &json!({"file_path": home.join(".ssh/config").display().to_string()})));
+        assert!(sensitive_call("NotebookEdit", &json!({"notebook_path": home.join(".config/n.ipynb").display().to_string()})));
+        assert!(sensitive_call("Write", &json!({"file_path": "relative/a.rs"})));
+        assert!(sensitive_call("Write", &json!({"path": home.join("proj/src/a.rs").display().to_string()})));
+        assert!(sensitive_call("Edit", &json!({})));
+        assert!(!sensitive_call("Edit", &json!({"file_path": home.join("proj/src/a.rs").display().to_string()})));
+        assert!(!sensitive_call("Bash", &json!({"command": "ls ~/.ssh"})));
+        assert!(!sensitive_call("WebFetch", &json!({"url": "https://example.com"})));
+    }
+
+    #[test]
     fn a_file_change_through_dotdot_or_in_a_system_folder_in_any_case_is_sensitive() {
         let dir = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(dir.path()).unwrap();
@@ -554,6 +663,12 @@ mod tests {
             assert!(in_a_system_folder(Path::new(p)), "{p}");
         }
         for p in ["/usrx/a", "/Users/a/Library/x", "/private/var/folders/x", "/var/rootless/x", "/home/etc/x"] {
+            assert!(!in_a_system_folder(Path::new(p)), "{p}");
+        }
+        for p in ["/opt/homebrew/bin/x", "/OPT/Homebrew/x", "/opt/local/x", "/Opt/LOCAL/x", "/Applications/Foo.app/x", "/APPLICATIONS/x"] {
+            assert!(in_a_system_folder(Path::new(p)), "{p}");
+        }
+        for p in ["/opt/other/x", "/opt/homebrewx/x", "/opt/x", "/Applicationsx/x", "/Users/a/Applications/x"] {
             assert!(!in_a_system_folder(Path::new(p)), "{p}");
         }
         // A folder that only starts with the same letters is not that folder.

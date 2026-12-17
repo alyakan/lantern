@@ -54,6 +54,12 @@ pub fn judged(tool: &str) -> bool {
     !USER_ONLY.contains(&tool)
 }
 
+/// Whether a judge may answer this call: the tool is one it may, and a file tool's file is not in a place that matters
+/// (see rules::sensitive_file), where a write would turn into access or code later. That one is the user's, on a card.
+pub fn judged_call(tool: &str, input: &Value) -> bool {
+    judged(tool) && !super::rules::sensitive_call(tool, input)
+}
+
 /// How many of the user's messages a judge is shown, and how much of each.
 pub const USER_MESSAGES_KEPT: usize = 6;
 pub const USER_MESSAGE_MAX_CHARS: usize = 2000;

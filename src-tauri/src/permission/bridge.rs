@@ -257,7 +257,7 @@ impl PermissionBridge {
         }
         // The provider's own Auto answers it if it can: allowed or denied with no card, or left to the user. A helper that goes
         // while it is being judged gets nothing (its claude has dropped the call).
-        let judge = self.judge.lock().unwrap().clone().filter(|_| judge::judged(&req.tool_name));
+        let judge = self.judge.lock().unwrap().clone().filter(|_| judge::judged_call(&req.tool_name, &req.input));
         if let Some(judge) = judge {
             let asked = JudgeRequest { tool_name: req.tool_name.clone(), input: req.input.clone(), folder: self.folder(), user_messages: self.user_messages() };
             let verdict = tokio::select! {
@@ -1173,6 +1173,25 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), before, "the judge wasn't asked");
         assert!(bridge.respond(&id, false, None, None));
         assert!(!helper.await.unwrap().allow);
+    }
+
+    #[tokio::test]
+    async fn a_file_tool_in_a_place_that_matters_is_never_judged_and_an_ordinary_one_is() {
+        let (bridge, mut rx, dir, seen) = judged_bridge();
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::create_dir_all(home.join("proj")).unwrap();
+        for (tool, key, file, judged) in [("Edit", "file_path", "proj/a.rs", true), ("Read", "file_path", "proj/a.rs", true), ("Edit", "file_path", ".ssh/config", false), ("Write", "file_path", ".config/fish/config.fish", false), ("NotebookEdit", "notebook_path", ".codex/n.ipynb", false)] {
+            let before = seen.lock().unwrap().len();
+            let helper = ask_tool_in_background(&bridge, tool, json!({key: home.join(file).display().to_string()}));
+            let id = match next_event(&mut rx).await {
+                UiEvent::PermissionRequested { request_id, .. } => request_id,
+                other => panic!("unexpected {other:?}"),
+            };
+            assert_eq!(seen.lock().unwrap().len(), before + usize::from(judged), "{tool} {file}");
+            assert!(bridge.respond(&id, false, None, None));
+            assert!(!helper.await.unwrap().allow);
+        }
     }
 
     #[tokio::test]
