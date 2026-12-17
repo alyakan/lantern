@@ -60,6 +60,72 @@ export function isPlainCommand(command: string): boolean {
   return !NOT_PLAIN.test(command);
 }
 
+/** The longest command an Exact rule holds (see MAX_COMMAND in rules.rs). */
+export const MAX_COMMAND = 4096;
+
+/** Whether an Exact rule can hold this command: one line with no control characters, as long as the card shows it. It matches the same text and nothing else. */
+export function isExactable(command: string): boolean {
+  return command.length >= 2 && new TextEncoder().encode(command).length <= MAX_COMMAND && !/[\u0000-\u001f\u007f-\u009f]/.test(command);
+}
+
+/** The host an ssh rule is for: "user@host" or "host", letters, digits and `. _ @ -`, not starting with a dash (see ssh_target in rules.rs). */
+function sshHost(word: string): boolean {
+  return word.length <= 255 && /^[A-Za-z0-9][A-Za-z0-9._@-]*$/.test(word) && word.split("@").length <= 2;
+}
+
+/** The host of an ssh rule's text ("ssh user@host"), or null if the text isn't one. */
+export function sshRuleHost(text: string): string | null {
+  const m = /^ssh ([^ ]+)$/.exec(text);
+  return m && sshHost(m[1]) ? m[1] : null;
+}
+
+/**
+ * The words of an ssh command as the local shell would hand them to ssh, or null when the shell would do anything else with
+ * it: unquoted, a word is plain characters only (no operators, globs, substitutions or comments); in single quotes anything
+ * (the remote shell's); in double quotes anything but `$`, a backtick, a backslash and `!`, which the local shell reads (see
+ * ssh_words in rules.rs).
+ */
+function sshWords(command: string): string[] | null {
+  if (command.length > MAX_COMMAND || /[\u0000-\u001f\u007f-\u009f]/.test(command)) return null;
+  const words: string[] = [];
+  let word = "";
+  let inWord = false;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "'" || c === '"') {
+      const end = command.indexOf(c, i + 1);
+      if (end < 0) return null;
+      const inside = command.slice(i + 1, end);
+      if (c === '"' && /[$`\\!]/.test(inside)) return null;
+      word += inside;
+      inWord = true;
+      i = end;
+    } else if (c === " ") {
+      if (inWord) words.push(word);
+      word = "";
+      inWord = false;
+    } else if (/[A-Za-z0-9_\-./:@=+,]/.test(c)) {
+      word += c;
+      inWord = true;
+    } else {
+      return null;
+    }
+  }
+  if (inWord) words.push(word);
+  return words;
+}
+
+/**
+ * The host an ssh command goes to, when the local shell does nothing but run `ssh <host> <what to run there>`: no option
+ * before the host (ssh options such as -o ProxyCommand run programs here), none right after it (ssh reads those too), and
+ * every word plain or quoted. What the other machine runs is the other machine's shell's, and what an ssh rule allows.
+ */
+export function sshCommandHost(command: string): string | null {
+  const words = sshWords(command);
+  if (!words || words.length < 2 || words[0] !== "ssh" || !sshHost(words[1]) || (words.length > 2 && words[2].startsWith("-"))) return null;
+  return words[1];
+}
+
 /** A plain token: letters, digits and `_ - . / : @ + ,`. */
 function plainToken(s: string): boolean {
   return s !== "" && /^[A-Za-z0-9_\-./:@+,]+$/.test(s);
@@ -120,11 +186,14 @@ export function ruleChoices(tool: string, input: unknown): Rule[] {
   const o = input as Record<string, unknown>;
   if (tool === "Bash") {
     const command = o.command;
-    if (typeof command !== "string" || Object.keys(o).some((k) => !BASH_KEYS.includes(k)) || !isPlainCommand(command) || command.length < 2) return [];
+    if (typeof command !== "string" || Object.keys(o).some((k) => !BASH_KEYS.includes(k)) || !isExactable(command)) return [];
     const words = command.split(" ").filter(Boolean);
     const out: Rule[] = [{ tool, kind: "exact", text: command }];
+    // An ssh to a host: any command there from then on (what runs there is the other machine's; see sshCommandHost).
+    const host = sshCommandHost(command);
+    if (host) out.push({ tool, kind: "prefix", text: `ssh ${host}` });
     // A prefix never matches a command with a quote in it, nor one whose arguments aren't allowed (see rules.rs).
-    if (/['"]/.test(command)) return out;
+    if (!isPlainCommand(command) || /['"]/.test(command)) return out;
     const two = words.slice(0, 2).join(" ");
     if (words.length >= 2 && isPrefix(two) && argumentsAllowed(two, words.slice(2))) out.push({ tool, kind: "prefix", text: two });
     if (isPrefix(words[0]) && argumentsAllowed(words[0], words.slice(1))) out.push({ tool, kind: "prefix", text: words[0] });
@@ -141,6 +210,38 @@ export function ruleChoices(tool: string, input: unknown): Rule[] {
     return out;
   }
   return [{ tool, kind: "any" }];
+}
+
+/** The providers whose approval requests a saved rule answers (Antigravity's: see agy_auto.rs). The others ask in their own way. */
+export const RULE_PROVIDERS = ["antigravity"];
+
+/**
+ * The rules an agent's card can offer, from the calls its backend says a rule can answer for (`rule_calls` in the card's input:
+ * `{tool, input}` as Claude Code's tools name them, each one a call a rule is checked on). One command, or files written with
+ * one tool: a rule for the file's folder covers them all, and any file for that tool. None when it names no call, or a call
+ * a rule can't be made for.
+ */
+export function ruleChoicesForCalls(calls: unknown): Rule[] {
+  if (!Array.isArray(calls) || calls.length === 0) return [];
+  const list = calls.filter((c): c is { tool: string; input: Record<string, unknown> } => !!c && typeof c === "object" && typeof c.tool === "string" && !!c.input && typeof c.input === "object");
+  if (list.length !== calls.length) return [];
+  const tool = list[0].tool;
+  if (list.some((c) => c.tool !== tool)) return [];
+  if (tool === "Bash") return list.length === 1 ? ruleChoices(tool, list[0].input) : [];
+  if (tool !== "Edit" && tool !== "Write") return [];
+  const paths = list.map((c) => c.input.file_path);
+  if (paths.some((p) => typeof p !== "string") || list.some((c) => ruleChoices(tool, c.input).length === 0)) return [];
+  const dirs = (paths as string[]).map((p) => p.slice(0, p.lastIndexOf("/")).split("/"));
+  let common = dirs[0];
+  for (const d of dirs) {
+    let n = 0;
+    while (n < common.length && n < d.length && common[n] === d[n]) n++;
+    common = common.slice(0, n);
+  }
+  const dir = common.join("/");
+  const out: Rule[] = [{ tool, kind: "any" }];
+  if (dir.length > 1) out.push({ tool, kind: "dir", path: dir });
+  return out;
 }
 
 /** What a rule covers, in words: the command or its start, a folder, or any call. */
@@ -214,13 +315,15 @@ export function handRule(form: HandForm): HandRule {
     if (pattern === "*" || pattern === "Bash") return { error: "A rule can't cover every command. Type a command's start, like npm test, or one exact command." };
     if (match === "exact") {
       if (pattern.length < 2) return { error: "That command is too short to make a rule for." };
-      if (!isPlainCommand(pattern)) return { error: "Rules only match plain commands: no ; & | < > $ ` \\ * ? ( ) [ ] { } and no line breaks." };
+      if (!isExactable(pattern)) return { error: "Rules only match a command that is one line, with no control characters." };
       const first = programName(pattern.split(" ")[0]);
-      const risky = WRAPPERS.includes(first) || DENIED_FIRST.includes(first);
+      const risky = WRAPPERS.includes(first) || DENIED_FIRST.includes(first) || !isPlainCommand(pattern);
       return { rule: { tool, kind: "exact", text: pattern }, meaning: `Always allow the Bash command ${pattern}`, broad: risky ? `This lets Claude run ${pattern} without asking. It can run other programs or change or delete files.` : null };
     }
     const text = pattern.split(/ +/).join(" ");
-    if (!isPrefix(text)) return { error: "A command's start can only be a read-only, build or test command, like git status, npm test, cargo build or ls. For anything else, choose This exact command." };
+    const host = sshRuleHost(text);
+    if (host) return { rule: { tool, kind: "prefix", text }, meaning: `Always allow Bash commands starting with ${text}`, broad: `This lets Claude run any command on ${host} over ssh without asking.` };
+    if (!isPrefix(text)) return { error: "A command's start can only be a read-only, build or test command, like git status, npm test, cargo build or ls, or an ssh host like ssh user@host. For anything else, choose This exact command." };
     return { rule: { tool, kind: "prefix", text }, meaning: `Always allow Bash commands starting with ${text}`, broad: null };
   }
   if (FILE_TOOLS[tool]) {

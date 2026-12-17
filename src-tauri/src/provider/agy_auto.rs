@@ -102,12 +102,12 @@ pub struct AutoApprovals {
     pub said: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
 }
 
-/// What answers `cfg`'s chat's requests before a card: for an Antigravity chat on Auto that can write, the saved rules of `bridge`
-/// (this chat's, its folder's, its project's) and Claude Haiku; for any other chat nothing.
+/// What answers `cfg`'s chat's requests before a card: for an Antigravity chat that can write, the saved rules of `bridge` (this
+/// chat's, its folder's, its project's), and on Auto then Claude Haiku (the session knows whether it is on Auto); for any other
+/// chat nothing.
 pub fn for_chat(cfg: &crate::session::SessionConfig, bridge: Arc<crate::permission::bridge::PermissionBridge>) -> Option<AutoApprovals> {
-    use crate::args::{Mode, Role};
-    let auto = cfg.mode == Mode::Auto || (cfg.mode == Mode::Steps && cfg.auto_approve);
-    if cfg.provider != ProviderId::Antigravity || !auto || matches!(cfg.helper.role, Role::Worker { read_only: true, .. }) {
+    use crate::args::Role;
+    if cfg.provider != ProviderId::Antigravity || matches!(cfg.helper.role, Role::Worker { read_only: true, .. }) {
         return None;
     }
     let (rules, said) = (bridge.clone(), bridge);
@@ -175,13 +175,13 @@ mod tests {
             config_dir: None,
         };
         let agy = ProviderId::Antigravity;
-        assert!(for_chat(&cfg(agy, Mode::Ask, false, Role::Normal), bridge.clone()).is_none(), "Ask stays as it is");
-        assert!(for_chat(&cfg(agy, Mode::Steps, false, Role::Normal), bridge.clone()).is_none());
+        // Saved rules answer on Ask too (the judge is only asked on Auto, which the session knows).
+        assert!(for_chat(&cfg(agy, Mode::Ask, false, Role::Normal), bridge.clone()).is_some());
+        assert!(for_chat(&cfg(agy, Mode::Steps, false, Role::Normal), bridge.clone()).is_some());
         for other in [ProviderId::Claude, ProviderId::Codex, ProviderId::Gemini, ProviderId::Gateway] {
             assert!(for_chat(&cfg(other, Mode::Auto, false, Role::Normal), bridge.clone()).is_none(), "{other:?}");
         }
         assert!(for_chat(&cfg(agy, Mode::Auto, false, Role::Worker { read_only: true, name: "r".into() }), bridge.clone()).is_none(), "a read-only agent");
-        assert!(for_chat(&cfg(agy, Mode::Steps, true, Role::Normal), bridge.clone()).is_some(), "Step by step with auto-approve is Auto");
         let on = for_chat(&cfg(agy, Mode::Auto, false, Role::Normal), bridge.clone()).expect("Auto");
         assert_eq!(on.judge.name(), "Claude Haiku");
         // The chat's own saved rules, and what the user said in it.

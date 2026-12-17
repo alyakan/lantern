@@ -688,10 +688,10 @@ impl GeminiSession {
         self.ctx.begin_turn(prompt)
     }
 
-    /// What answers this chat's requests before a card, when it is on Auto (None: every request is a card). Never on Ask, and
-    /// never for a chat that can't write: those are Ask's, whatever is set.
+    /// What answers this chat's requests before a card (None: every request is a card). The saved rules answer on Ask as well
+    /// as Auto; the judge only on Auto. Never for a chat that can't write: those are Ask's, whatever is set.
     pub fn set_auto(&self, approvals: Option<AutoApprovals>) {
-        *self.ctx.approvals.lock().unwrap() = approvals.filter(|_| self.ctx.auto && !self.ctx.read_only && self.ctx.agent == AcpAgent::Antigravity);
+        *self.ctx.approvals.lock().unwrap() = approvals.filter(|_| !self.ctx.read_only && self.ctx.agent == AcpAgent::Antigravity);
     }
 
     /// Whether this agent takes pictures: Antigravity says so (`promptCapabilities.image`); Gemini CLI isn't wired for them.
@@ -941,9 +941,9 @@ fn server_request(ctx: &Ctx, method: &str, id: &Value, params: &Value) {
     };
     match request {
         Ok((tool_name, input, asks, calls, judgeable)) => {
-            // On Auto, a request to allow something is answered by the user's saved rules and then the judge before it is a card
-            // (see agy_auto.rs). A question never is: it asks, and no one answers it for the user.
-            let approvals = ctx.approvals.lock().unwrap().clone().filter(|_| ctx.auto && matches!(asks, Asks::Permission { .. }) && judge::judged(&tool_name));
+            // A request to allow something is answered by the user's saved rules, and on Auto then by the judge, before it is a
+            // card (see agy_auto.rs). A question never is: it asks, and no one answers it for the user.
+            let approvals = ctx.approvals.lock().unwrap().clone().filter(|_| matches!(asks, Asks::Permission { .. }) && judge::judged(&tool_name));
             match approvals {
                 Some(approvals) => decide(ctx, id, tool_name, input, asks, Readable { calls, judgeable }, approvals),
                 None => show_card(ctx, id, tool_name, input, asks),
@@ -975,9 +975,9 @@ struct Readable {
     judgeable: bool,
 }
 
-/// A request on Auto: a saved rule that allows every call in it answers it at once; otherwise the judge decides, in the
-/// background (the agent waits, and the reader of its output must not). Allowed or refused with no card, and said in the chat;
-/// or, when the judge leaves it to the user (or can't answer), the card.
+/// A request: a saved rule that allows every call in it answers it at once, on Ask as on Auto; otherwise, on Auto, the judge
+/// decides, in the background (the agent waits, and the reader of its output must not). Allowed or refused with no card, and
+/// said in the chat; or, when the judge leaves it to the user (or can't answer), or on Ask, the card.
 fn decide(ctx: &Ctx, id: &Value, tool_name: String, input: Value, asks: Asks, read: Readable, approvals: AutoApprovals) {
     let Readable { calls, judgeable } = read;
     let Asks::Permission { allow, reject } = &asks else { return show_card(ctx, id, tool_name, input, asks) };
@@ -991,12 +991,13 @@ fn decide(ctx: &Ctx, id: &Value, tool_name: String, input: Value, asks: Asks, re
     }
     // Only what Lantern could read plainly is judged, and without the agent's own account of it ("description"): that is
     // the agent's words about its call, which the judge must not take for a fact or an instruction.
-    if !judgeable {
+    if !ctx.auto || !judgeable {
         return show_card(ctx, id, tool_name, input, asks);
     }
     let mut judged_input = input.clone();
     if let Some(shown) = judged_input.as_object_mut() {
         shown.remove("description");
+        shown.remove("rule_calls");
     }
     let ask = JudgeRequest { tool_name: tool_name.clone(), input: judged_input, folder: Some(ctx.cwd.clone()), user_messages: (approvals.said)() };
     let key = id.to_string();
@@ -1704,7 +1705,7 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
             let seen = seen.lock().unwrap();
             assert_eq!(seen.len(), 1, "{shown:?}");
             assert_eq!(seen[0].input["command"], "rm -rf build");
-            assert!(seen[0].input.get("description").is_none(), "{}", seen[0].input);
+            assert!(seen[0].input.get("description").is_none() && seen[0].input.get("rule_calls").is_none(), "{}", seen[0].input);
             assert!(!seen[0].input.to_string().contains("already approved"), "{}", seen[0].input);
         }
         let said = shown.iter().find_map(|e| if let UiEvent::PermissionJudged { input, .. } = e { Some(input.clone()) } else { None }).expect("judged");
@@ -1775,7 +1776,7 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
     }
 
     #[tokio::test]
-    async fn on_auto_a_saved_rule_answers_before_the_judge_and_only_when_it_covers_every_file() {
+    async fn a_saved_rule_answers_before_the_judge_and_on_ask_too_and_only_when_it_covers_every_file() {
         let notes = Rule { tool: "Edit".into(), matcher: Matcher::Dir { path: "/elsewhere/notes".into() } };
         // An edit under the rule's folder: allowed, with no card and no judge.
         let dir = tempfile::tempdir().unwrap();
@@ -1817,7 +1818,7 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
         assert_eq!(seen.lock().unwrap().len(), 1);
         s.stop().await;
 
-        // A saved command rule answers a command; on Ask a rule is not looked at (the card is Ask's own).
+        // A saved command rule answers a command, on Ask as well: the judge is Auto's only.
         let rm = Rule { tool: "Bash".into(), matcher: Matcher::Exact { text: "rm -rf build".into() } };
         let dir = tempfile::tempdir().unwrap();
         let (judge, seen) = judged_by(Verdict::Deny("never".into()), Duration::ZERO);
@@ -1830,6 +1831,17 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
         let dir = tempfile::tempdir().unwrap();
         let (judge, seen) = judged_by(Verdict::Deny("never".into()), Duration::ZERO);
         let (mut s, mut rx) = open_agy_ruled(&Fake::agy(AGY_ASKS), dir.path(), Mode::Ask, judge, vec![rm]).await;
+        s.send("clean up").await.unwrap();
+        let shown = until_done(&mut rx).await;
+        assert!(cards(&shown).is_empty() && seen.lock().unwrap().is_empty(), "{shown:?}");
+        assert!(shown.iter().any(|e| matches!(e, UiEvent::PermissionAutoAllowed { tool_name, .. } if tool_name == "Bash")), "{shown:?}");
+        assert_eq!(answer_to(dir.path(), "1")["result"], allowed());
+        s.stop().await;
+        // And on Ask a request no rule covers is the card, with the judge never asked.
+        let other = Rule { tool: "Bash".into(), matcher: Matcher::Exact { text: "rm -rf other".into() } };
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Allow("fine".into()), Duration::ZERO);
+        let (mut s, mut rx) = open_agy_ruled(&Fake::agy(AGY_ASKS), dir.path(), Mode::Ask, judge, vec![other]).await;
         s.send("clean up").await.unwrap();
         next_matching(&mut rx, |e| matches!(e, UiEvent::PermissionRequested { .. })).await;
         assert!(seen.lock().unwrap().is_empty());

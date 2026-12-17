@@ -4,7 +4,7 @@ import { Md } from "./Md";
 import type { ChatItem } from "../store";
 import { DockedPrompt, QuestionCard, type AskedBy } from "./QuestionCard";
 import { QUESTION_TOOL } from "../lib/questions";
-import { BASH_KEYS, describeRule, newRule, RULE_SCOPES, ruleChoices } from "../lib/permissionRules";
+import { BASH_KEYS, describeRule, newRule, RULE_PROVIDERS, RULE_SCOPES, ruleChoices, ruleChoicesForCalls, sshRuleHost } from "../lib/permissionRules";
 import { providerName } from "../lib/provider";
 import type { NewRule } from "../types";
 
@@ -73,6 +73,26 @@ function Chevron() {
   );
 }
 
+/** The menu of rules, in both scopes: "This chat" lasts as long as the chat does, "This folder" is saved. */
+function AlwaysMenu({ id, choices, menu, onDecide }: { id: string; choices: ReturnType<typeof ruleChoices>; menu: React.RefObject<HTMLDivElement | null>; onDecide: Decide }) {
+  const ssh = choices.find((r) => r.kind === "prefix" && sshRuleHost(r.text));
+  return (
+    <div className="always-menu" ref={menu}>
+      {RULE_SCOPES.map(([scope, heading]) => (
+        <div key={scope} role="group" aria-label={heading} className="always-group">
+          <div className="always-heading">{heading}</div>
+          {choices.map((rule) => (
+            <button key={describeRule(rule)} onClick={() => onDecide(id, true, undefined, undefined, newRule(scope, rule))}>
+              {describeRule(rule)}
+            </button>
+          ))}
+        </div>
+      ))}
+      {ssh && ssh.kind === "prefix" && <div className="always-note">{ssh.text} … allows any command on that machine, not only this one.</div>}
+    </div>
+  );
+}
+
 /** What the card says Claude wants: to run a command, or to use another tool by name. */
 const wants = (tool: string) => (tool === "Bash" ? "run" : `use ${tool}`);
 
@@ -81,7 +101,8 @@ const wants = (tool: string) => (tool === "Bash" ? "run" : `use ${tool}`);
  * ("Always allow git push"), else plain "Always allow".
  */
 function alwaysLabel(choices: ReturnType<typeof ruleChoices>) {
-  const two = choices.find((r) => r.kind === "prefix" && r.text.includes(" "));
+  // Not an ssh host's: that one allows anything run there, so it is never what the button is named after.
+  const two = choices.find((r) => r.kind === "prefix" && r.text.includes(" ") && !sshRuleHost(r.text));
   return two && two.kind === "prefix" ? `Always allow ${two.text}` : "Always allow";
 }
 
@@ -220,20 +241,7 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
           </button>
         </div>
       )}
-      {menuOpen && (
-        <div className="always-menu" ref={menu}>
-          {RULE_SCOPES.map(([scope, heading]) => (
-            <div key={scope} role="group" aria-label={heading} className="always-group">
-              <div className="always-heading">{heading}</div>
-              {choices.map((rule) => (
-                <button key={describeRule(rule)} onClick={() => onDecide(item.id, true, undefined, undefined, newRule(scope, rule))}>
-                  {describeRule(rule)}
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
+      {menuOpen && <AlwaysMenu id={item.id} choices={choices} menu={menu} onDecide={onDecide} />}
     </div>
   );
 }
@@ -252,10 +260,15 @@ const firstLine = (s: string) => {
 
 // A request from another agent (Codex, Gemini), as its backend wrote it out: every character that could hide or fake something is
 // already an escape, and what it will do is in labelled parts, never one string that could pose as another. Allow stays off
-// until all of it has been shown; there is no Always allow…, since a rule here would be one for Claude's tools, not this agent's.
+// until all of it has been shown. Always allow… only for an agent whose requests Lantern's saved rules answer (RULE_PROVIDERS), and
+// then only for the calls its backend named (`rule_calls`): the command it would run, or the files it would write.
 function ProviderCard({ item, onDecide }: { item: PermissionItem; onDecide: Decide }) {
   const [all, setAll] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  useDismiss(menuOpen, menu, () => setMenuOpen(false));
   const o = (item.input && typeof item.input === "object" ? item.input : {}) as Record<string, unknown>;
+  const choices = RULE_PROVIDERS.includes(item.provider ?? "") ? ruleChoicesForCalls(o.rule_calls) : [];
   const main = field(o, "command") || field(o, "file_path") || field(o, "permissions");
   const action = field(o, "action");
   if (item.decision !== null) {
@@ -312,8 +325,15 @@ function ProviderCard({ item, onDecide }: { item: PermissionItem; onDecide: Deci
         <button className="primary" disabled={unreadable || (clipped && !all)} title={clipped && !all ? "Show all of it first" : undefined} onClick={() => onDecide(item.id, true)}>
           Allow
         </button>
+        {choices.length > 0 && (
+          <button className="permission-always" disabled={unreadable || (clipped && !all)} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+            {alwaysLabel(choices)}
+            <Chevron />
+          </button>
+        )}
         <button onClick={() => onDecide(item.id, false)}>Deny</button>
       </div>
+      {menuOpen && <AlwaysMenu id={item.id} choices={choices} menu={menu} onDecide={onDecide} />}
     </div>
   );
 }

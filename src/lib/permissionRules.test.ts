@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import rulesRs from "../../src-tauri/src/permission/rules.rs?raw";
+import sshCases from "../../src-tauri/src/permission/ssh_cases.json?raw";
 import * as mirror from "./permissionRules";
-import { describeRule, handRule, isPlainCommand, isPrefix, programName, ruleChoices, rulePattern, type HandForm } from "./permissionRules";
+import { describeRule, handRule, isExactable, isPlainCommand, isPrefix, programName, ruleChoices, ruleChoicesForCalls, rulePattern, sshCommandHost, sshRuleHost, type HandForm } from "./permissionRules";
 
 /** The strings in a `const NAME: &[&str] = &[...]` list of rules.rs. */
 function rustStrings(name: string): string[] {
@@ -109,9 +110,26 @@ describe("ruleChoices", () => {
     ]);
   });
 
-  it("offers nothing for a command with shell operators, or input a rule can't read", () => {
-    for (const input of [{ command: "npm test; rm -rf ~" }, { command: "npm test $(whoami)" }, { command: "npm test\nrm x" }, { command: "npm test", dangerouslyDisableSandbox: true }, { cmd: "npm test" }, "npm test", null]) {
+  it("offers nothing for input a rule can't read, or a command that isn't one line", () => {
+    for (const input of [{ command: "npm test\nrm x" }, { command: "npm test\u0007" }, { command: "x" }, { command: "npm test", dangerouslyDisableSandbox: true }, { cmd: "npm test" }, "npm test", null]) {
       expect(ruleChoices("Bash", input), JSON.stringify(input)).toEqual([]);
+    }
+  });
+
+  it("offers a command with shell operators or quotes only as that exact command, never as a start", () => {
+    for (const command of ["npm test; rm -rf ~", "npm test $(whoami)", "git status && git push", "ls | wc -l", "git log --grep='fix'"]) {
+      expect(ruleChoices("Bash", { command }), command).toEqual([{ tool: "Bash", kind: "exact", text: command }]);
+    }
+  });
+
+  it("offers an ssh to a host as that exact command and as anything run on that host, and no other ssh", () => {
+    const command = "ssh user@mac-mini 'launchctl kickstart -k gui/501/com.x; curl -s localhost:8080'";
+    expect(ruleChoices("Bash", { command })).toEqual([
+      { tool: "Bash", kind: "exact", text: command },
+      { tool: "Bash", kind: "prefix", text: "ssh user@mac-mini" },
+    ]);
+    for (const risky of ["ssh -o ProxyCommand=x user@mac-mini ls", "ssh user@mac-mini ls; rm -rf ~", "ssh user@mac-mini $(whoami)"]) {
+      expect(ruleChoices("Bash", { command: risky }).filter((r) => r.kind === "prefix"), risky).toEqual([]);
     }
   });
 
@@ -156,6 +174,52 @@ describe("ruleChoices", () => {
   });
 });
 
+describe("ssh commands", () => {
+  it("are read the way rules.rs reads them (ssh_cases.json is the backend's list too)", () => {
+    const cases = JSON.parse(sshCases) as { command: string; host: string | null }[];
+    expect(cases.length).toBeGreaterThan(30);
+    for (const { command, host } of cases) expect(sshCommandHost(command), JSON.stringify(command)).toBe(host);
+  });
+
+  it("a rule's host is user@host or host, nothing that ssh would take for an option or a second word", () => {
+    expect(sshRuleHost("ssh user@host")).toBe("user@host");
+    expect(sshRuleHost("ssh host.example.com")).toBe("host.example.com");
+    for (const text of ["ssh", "ssh ", "ssh -o", "ssh -host", "ssh a b", "ssh a@@b", "ssh a/b", "ssh a;b", "sh host", "ssh  host", "ssh host ", "scp host"]) expect(sshRuleHost(text), text).toBeNull();
+  });
+});
+
+describe("exact rules", () => {
+  it("hold any one-line command, however it is quoted, and nothing with a control character", () => {
+    expect(isExactable("a 'b; c' && d | e $(f)")).toBe(true);
+    for (const command of ["", "x", "a\nb", "a\tb", "a\u0007b", "a".repeat(4097)]) expect(isExactable(command), JSON.stringify(command.slice(0, 8))).toBe(false);
+    expect(isExactable("a".repeat(4096))).toBe(true);
+  });
+});
+
+describe("ruleChoicesForCalls", () => {
+  const edit = (path: string) => ({ tool: "Edit", input: { file_path: path } });
+  it("offers a command's rules, and the files' folder and any file for the files written", () => {
+    expect(ruleChoicesForCalls([{ tool: "Bash", input: { command: "npm test" } }])).toEqual(ruleChoices("Bash", { command: "npm test" }));
+    expect(ruleChoicesForCalls([edit("/n/brain/a.md")])).toEqual([
+      { tool: "Edit", kind: "any" },
+      { tool: "Edit", kind: "dir", path: "/n/brain" },
+    ]);
+    // Two files: their folder in common.
+    expect(ruleChoicesForCalls([edit("/n/brain/a/x.md"), edit("/n/brain/b/y.md")])).toEqual([
+      { tool: "Edit", kind: "any" },
+      { tool: "Edit", kind: "dir", path: "/n/brain" },
+    ]);
+    expect(ruleChoicesForCalls([edit("/a/x.md"), edit("/b/y.md")])).toEqual([{ tool: "Edit", kind: "any" }]);
+    expect(ruleChoicesForCalls([{ tool: "Write", input: { file_path: "/n/brain/new.md" } }])).toContainEqual({ tool: "Write", kind: "dir", path: "/n/brain" });
+  });
+
+  it("offers nothing when it names no call, a call no rule is made for, or several tools", () => {
+    for (const calls of [undefined, null, [], "x", [{}], [{ tool: "Bash" }], [{ tool: "WebFetch", input: {} }], [{ tool: "Bash", input: { command: "a" } }, { tool: "Bash", input: { command: "b c" } }], [edit("/a/b"), { tool: "Write", input: { file_path: "/a/c" } }], [edit("/p/.git/config")], [edit("/a/b"), edit("/p/.git/config")], [edit("rel/x")], [{ tool: "Edit", input: { file_path: 3 } }]]) {
+      expect(ruleChoicesForCalls(calls), JSON.stringify(calls)).toEqual([]);
+    }
+  });
+});
+
 describe("rule text", () => {
   it("says what a rule covers", () => {
     expect(rulePattern({ tool: "Bash", kind: "exact", text: "npm test" })).toBe("npm test");
@@ -190,6 +254,14 @@ describe("handRule", () => {
     expect(ruleChoices("mcp__linear__save_issue", { title: "x" })).toEqual([ok({ tool: "other", otherName: " mcp__linear__save_issue ", match: "any" }).rule]);
   });
 
+  it("makes the ssh rules the card offers, and says an ssh host's allows anything run there", () => {
+    const command = "ssh user@mac-mini 'launchctl kickstart -k gui/501/com.x; curl -s localhost:8080'";
+    expect(ruleChoices("Bash", { command })).toContainEqual(ok({ pattern: "ssh user@mac-mini" }).rule);
+    expect(ruleChoices("Bash", { command })).toContainEqual(ok({ match: "exact", pattern: command }).rule);
+    expect(ok({ pattern: "ssh user@mac-mini" }).broad).toMatch(/any command on user@mac-mini over ssh/);
+    expect(ok({ match: "exact", pattern: "git status && git push" }).broad).not.toBeNull();
+  });
+
   it("describes the rule in words", () => {
     expect(ok({ pattern: "npm  test" }).meaning).toBe("Always allow Bash commands starting with npm test");
     expect(ok({ match: "exact", pattern: "npm run build" }).meaning).toBe("Always allow the Bash command npm run build");
@@ -200,8 +272,11 @@ describe("handRule", () => {
     for (const pattern of ["", "  ", "*", "Bash", "rm", "sh", "npm", "npm install", "git push", "npm test; rm x", "-x"]) {
       expect("error" in handRule(form({ pattern })), pattern).toBe(true);
     }
-    for (const pattern of ["", "x", "npm test; rm x", "a\nb"]) {
+    for (const pattern of ["", "x", "a\nb", "a\u0007b"]) {
       expect("error" in handRule(form({ match: "exact", pattern })), pattern).toBe(true);
+    }
+    for (const pattern of ["ssh", "ssh -o x", "ssh a b", "ssh host ls"]) {
+      expect("error" in handRule(form({ pattern })), pattern).toBe(true);
     }
     for (const pattern of ["", "src", "/", "/a/../b", "/p/.git", "/p/.git/hooks", "/p/package.json"]) {
       expect("error" in handRule(form({ tool: "Write", match: "dir", pattern })), pattern).toBe(true);

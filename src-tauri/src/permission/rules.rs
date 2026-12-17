@@ -156,6 +156,83 @@ pub fn is_plain(command: &str) -> bool {
     !command.chars().any(|c| c.is_control() || ";&|<>()$`\\*?[]{}".contains(c))
 }
 
+/// The longest command an Exact rule holds.
+const MAX_COMMAND: usize = 4096;
+
+/// Whether an Exact rule can hold this command: one line with no control characters. A rule only ever matches the very same
+/// text, so what is in it (quotes, `;`, `&&`) is what the user approved on the card, and nothing else matches.
+pub fn is_exactable(command: &str) -> bool {
+    command.len() >= 2 && command.len() <= MAX_COMMAND && !command.chars().any(char::is_control)
+}
+
+/// Whether a word is the host of an ssh rule: `user@host` or `host`, letters, digits and `. _ @ -`, not starting with a dash
+/// (ssh would take it for an option) and with at most one `@`.
+fn ssh_host(word: &str) -> bool {
+    word.len() <= 255 && word.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) && word.chars().all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c)) && word.matches('@').count() <= 1
+}
+
+/// The host of an ssh Prefix rule's text ("ssh user@host"), if it is one.
+fn ssh_target(text: &str) -> Option<&str> {
+    text.strip_prefix("ssh ").filter(|host| ssh_host(host))
+}
+
+/// The words of an ssh command as the local shell would hand them to ssh, or None when the shell would do anything else with
+/// it. Unquoted, a word is plain characters only (no operators, globs, substitutions, tildes or comments). In single quotes
+/// anything goes (it is the other machine's shell's). In double quotes anything but `$`, a backtick, a backslash and `!`,
+/// which the local shell reads. Mirrored by `sshWords` in permissionRules.ts; ssh_cases.json is both their lists.
+fn ssh_words(command: &str) -> Option<Vec<String>> {
+    if command.len() > MAX_COMMAND || command.chars().any(char::is_control) {
+        return None;
+    }
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' | '"' => {
+                let mut inside = String::new();
+                loop {
+                    match chars.next()? {
+                        end if end == c => break,
+                        other => inside.push(other),
+                    }
+                }
+                if c == '"' && inside.contains(['$', '`', '\\', '!']) {
+                    return None;
+                }
+                word.push_str(&inside);
+                in_word = true;
+            }
+            ' ' => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                }
+                in_word = false;
+            }
+            c if c.is_ascii_alphanumeric() || "_-./:@=+,".contains(c) => {
+                word.push(c);
+                in_word = true;
+            }
+            _ => return None,
+        }
+    }
+    if in_word {
+        words.push(word);
+    }
+    Some(words)
+}
+
+/// The host an ssh command goes to, when the local shell does nothing but run `ssh <host> <what to run there>`: no option before
+/// the host (an ssh option such as -o ProxyCommand runs a program here), none right after it (ssh reads those too, up to the
+/// first word that isn't one) and every word plain or quoted as above. What the other machine runs is its shell's: that is
+/// what an ssh rule allows.
+pub fn ssh_command_host(command: &str) -> Option<String> {
+    let words = ssh_words(command)?;
+    let (first, host) = (words.first()?, words.get(1)?);
+    (first == "ssh" && ssh_host(host) && words.get(2).is_none_or(|w| !w.starts_with('-'))).then(|| host.clone())
+}
+
 /// The program a first word names, spelled plainly: lowercase, without a directory, a version (python3.12 is python)
 /// or a "js" (nodejs is node). Spellings only ever reduce to a listed name, so the lists match more of them.
 fn program_name(word: &str) -> String {
@@ -316,8 +393,11 @@ pub fn matches(rule: &Rule, tool: &str, input: &Value) -> bool {
         Matcher::Any if tool == "Bash" => false,
         Matcher::Any if file_tool(tool).is_some() => file_path(tool, input).is_some_and(|p| !protected(p)),
         Matcher::Any => true,
-        Matcher::Exact { text } => bash_command(tool, input).is_some_and(|c| c == text.as_str() && is_plain(text)),
-        Matcher::Prefix { text } => bash_command(tool, input).is_some_and(|c| prefix_matches(text, c)),
+        Matcher::Exact { text } => bash_command(tool, input).is_some_and(|c| c == text.as_str() && is_exactable(text)),
+        Matcher::Prefix { text } => bash_command(tool, input).is_some_and(|c| match ssh_target(text) {
+            Some(host) => ssh_command_host(c).is_some_and(|goes_to| goes_to == host),
+            None => prefix_matches(text, c),
+        }),
         Matcher::Dir { path } => file_path(tool, input).is_some_and(|p| Path::new(p).starts_with(path) && !protected(p)),
     }
 }
@@ -331,8 +411,8 @@ pub fn validate(rule: &Rule) -> Result<Rule, String> {
     }
     let matcher = match &rule.matcher {
         Matcher::Any if tool != "Bash" => Matcher::Any,
-        Matcher::Exact { text } if tool == "Bash" && text.len() >= 2 && is_plain(text) => rule.matcher.clone(),
-        Matcher::Prefix { text } if tool == "Bash" && prefix_words(text).is_some() => rule.matcher.clone(),
+        Matcher::Exact { text } if tool == "Bash" && is_exactable(text) => rule.matcher.clone(),
+        Matcher::Prefix { text } if tool == "Bash" && (prefix_words(text).is_some() || ssh_target(text).is_some()) => rule.matcher.clone(),
         Matcher::Dir { path } if file_tool(tool).is_some() && plain_path(path) && path != "/" && path.len() <= 4096 => {
             let real = resolve(Path::new(path)).ok_or("That folder's path goes through a link that leads nowhere.")?.display().to_string();
             if protected(&real) {
@@ -493,6 +573,60 @@ mod tests {
         for c in ["npm test -- x", "npm tests", "npm test ", "npm test;", "npm test\n"] {
             assert!(!matches(&r, "Bash", &cmd(c)), "{c:?}");
         }
+    }
+
+    #[test]
+    fn an_exact_rule_holds_any_one_line_command_and_matches_only_that_text() {
+        let command = "ssh user@mac-mini 'launchctl kickstart -k gui/501/com.x; curl -s localhost:8080'";
+        let r = exact(command);
+        assert_eq!(validate(&r).unwrap(), r);
+        assert!(matches(&r, "Bash", &cmd(command)));
+        for other in [&format!("{command} "), &format!("{command};"), "ssh user@mac-mini 'launchctl kickstart -k gui/501/com.x'", "ssh user@mac-mini"] {
+            assert!(!matches(&r, "Bash", &cmd(other)), "{other:?}");
+        }
+        for ok in ["git status && git push", "echo $(whoami)", "a | b", "cat \"a b\""] {
+            assert!(validate(&exact(ok)).is_ok(), "{ok}");
+        }
+        // One line, with no control character, as long as a card shows it.
+        for bad in ["", "x", "a\nb", "a\tb", "a\u{7}b", "a\u{85}b", "a".repeat(MAX_COMMAND + 1).as_str()] {
+            assert!(validate(&exact(bad)).is_err(), "{bad:?}");
+            assert!(!matches(&exact(bad), "Bash", &cmd(bad)), "{bad:?}");
+        }
+        assert!(validate(&exact(&"a".repeat(MAX_COMMAND))).is_ok());
+    }
+
+    /// ssh_cases.json: the command and the host it goes to (null: none), the list permissionRules.test.ts checks its mirror against.
+    fn ssh_cases() -> Vec<(String, Option<String>)> {
+        let cases: Vec<Value> = serde_json::from_str(include_str!("ssh_cases.json")).unwrap();
+        cases.iter().map(|c| (c["command"].as_str().unwrap().to_string(), c["host"].as_str().map(String::from))).collect()
+    }
+
+    #[test]
+    fn an_ssh_command_goes_to_a_host_only_when_the_local_shell_does_nothing_but_run_ssh_for_it() {
+        let cases = ssh_cases();
+        assert!(cases.len() > 30);
+        for (command, host) in cases {
+            assert_eq!(ssh_command_host(&command), host, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn an_ssh_host_rule_allows_any_command_on_its_host_and_nothing_on_another() {
+        let r = prefix("ssh user@mac-mini");
+        assert_eq!(validate(&r).unwrap(), r);
+        for c in ["ssh user@mac-mini ls", "ssh user@mac-mini", "ssh user@mac-mini 'launchctl kickstart x; curl -s localhost'", "ssh user@mac-mini \"rm -rf build\""] {
+            assert!(matches(&r, "Bash", &cmd(c)), "{c:?}");
+        }
+        for c in ["ssh other@mac-mini ls", "ssh user@mac-mini2 ls", "ssh mac-mini ls", "ssh -o ProxyCommand=x user@mac-mini ls", "ssh user@mac-mini -o ProxyCommand=x ls", "ssh user@mac-mini ls; rm -rf ~", "ssh user@mac-mini $(whoami)", "scp x user@mac-mini:", "echo ssh user@mac-mini"] {
+            assert!(!matches(&r, "Bash", &cmd(c)), "{c:?}");
+        }
+        // The rule's own text is one host and nothing more, and no other wrapper becomes a prefix.
+        for text in ["ssh", "ssh ", "ssh  host", "ssh host ", "ssh -o", "ssh -host", "ssh a b", "ssh a@@b", "ssh a/b", "ssh a;b", "ssh \"a\"", "scp host", "sh host", "sudo host", "env host"] {
+            assert!(validate(&prefix(text)).is_err(), "{text:?}");
+        }
+        assert!(validate(&prefix("ssh host.example.com")).is_ok());
+        // A rule for a Bash command only, never another tool's input.
+        assert!(!matches(&Rule { tool: "Edit".into(), matcher: Matcher::Prefix { text: "ssh a".into() } }, "Edit", &cmd("ssh a ls")));
     }
 
     #[test]

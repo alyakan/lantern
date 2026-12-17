@@ -462,6 +462,10 @@ impl GeminiMapper {
             calls.clear();
         }
         let judgeable = !hidden && !place_unknown && matches!(tool_name, "Bash" | "Edit" | "Write");
+        // The card offers "Always allow" for these calls and no others: what a saved rule would be checked against.
+        if !calls.is_empty() {
+            input["rule_calls"] = calls.iter().map(|(tool, call)| json!({"tool": tool, "input": call})).collect::<Vec<_>>().into();
+        }
         Ok(Approval { tool_name: tool_name.into(), input, allow, reject, calls, judgeable })
     }
 
@@ -959,6 +963,12 @@ mod tests {
         let mut run = request("execute", "make", json!([]));
         run["toolCall"]["rawInput"] = json!({"command": "make", "dir_path": "sub"});
         assert_eq!(m.approval(&run).unwrap().calls, [("Bash".to_string(), json!({"command": "make"}))]);
+        // The card is told the same calls, which is what it offers "Always allow" for; a request with none says none.
+        assert_eq!(m.approval(&run).unwrap().input["rule_calls"], json!([{"tool": "Bash", "input": {"command": "make"}}]));
+        let both = m.approval(&request("edit", "Edit", json!([diff("/work/proj/a.rs", "modify"), diff("/notes/b.md", "add")]))).unwrap();
+        assert_eq!(both.input["rule_calls"], json!([{"tool": "Edit", "input": {"file_path": "/work/proj/a.rs"}}, {"tool": "Write", "input": {"file_path": "/notes/b.md"}}]));
+        assert!(m.approval(&request("edit", "Edit", json!([diff("/work/proj/a.rs", "delete")]))).unwrap().input.get("rule_calls").is_none());
+        assert!(m.approval(&request("execute", "echo \u{430}", json!([]))).unwrap().input.get("rule_calls").is_none());
         run["toolCall"]["rawInput"] = json!({"command": "make", "dir_path": "/tmp/elsewhere"});
         assert!(m.approval(&run).unwrap().calls.is_empty());
         assert!(m.approval(&request("execute", "echo \u{430}", json!([]))).unwrap().calls.is_empty());

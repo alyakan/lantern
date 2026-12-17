@@ -193,15 +193,30 @@ describe("PermissionCard", () => {
     expect(onDecide).toHaveBeenCalledWith("perm-1", true, undefined, undefined, { scope: "chat", tool: "Bash", kind: "exact", text: "npm test" });
   });
 
-  it("has no Always allow… for a command with shell operators, and none for a program that runs anything", () => {
+  it("offers a command with shell operators only as that exact command, and a program that runs anything the same way", () => {
     const { unmount } = render(<PermissionCard item={{ ...item, input: { command: "npm test; rm -rf ~" } }} onDecide={() => {}} />);
-    expect(screen.queryByRole("button", { name: /^Always allow/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
+    expect(screen.getAllByRole("button", { name: "Bash: npm test; rm -rf ~" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /…$/ })).toBeNull();
     unmount();
     render(<PermissionCard item={{ ...item, input: { command: "python x.py" } }} onDecide={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
     // Offered in both scopes, as the exact command only.
     expect(screen.getAllByRole("button", { name: "Bash: python x.py" })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Bash: python …" })).toBeNull();
+  });
+
+  it("offers an ssh command's exact text, and its host with a note that it allows anything run there", () => {
+    const onDecide = vi.fn();
+    const command = "ssh user@mac-mini 'launchctl kickstart -k gui/501/com.x; curl -s localhost:8080'";
+    render(<PermissionCard item={{ ...item, input: { command } }} onDecide={onDecide} />);
+    // The button isn't named after the host's rule: that is the one that allows the most.
+    fireEvent.click(screen.getByRole("button", { name: "Always allow" }));
+    expect(screen.getByText(/allows any command on that machine/)).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("group", { name: "This chat" })).getByRole("button", { name: "Bash: ssh user@mac-mini …" }));
+    expect(onDecide).toHaveBeenCalledWith("perm-1", true, undefined, undefined, { scope: "chat", tool: "Bash", kind: "prefix", text: "ssh user@mac-mini" });
+    fireEvent.click(within(screen.getByRole("group", { name: "This folder" })).getByRole("button", { name: `Bash: ${command}` }));
+    expect(onDecide).toHaveBeenLastCalledWith("perm-1", true, undefined, undefined, { scope: "folder", tool: "Bash", kind: "exact", text: command });
   });
 
   it("offers no Always allow… for a file in git or config folders: that one asks each time", () => {
@@ -251,11 +266,50 @@ describe("PermissionCard", () => {
       expect(screen.getByText("Gemini didn't say what this would do. Deny it.")).toBeInTheDocument();
     });
 
-    it("never offers Always allow…: a rule would be Claude's", () => {
+    it("never offers Always allow… for an agent whose requests no saved rule answers, whatever the request says", () => {
       render(<PermissionCard item={codex} onDecide={() => {}} />);
       expect(screen.queryByRole("button", { name: /^Always allow/ })).toBeNull();
       render(<PermissionCard item={{ ...codex, id: "p2", toolName: "Permissions", input: { permissions: "Use the network", cwd: "/p" } }} onDecide={() => {}} />);
       expect(screen.queryByRole("button", { name: /^Always allow/ })).toBeNull();
+      const claims = { ...codex.input, rule_calls: [{ tool: "Bash", input: { command: "npm test" } }] };
+      render(<PermissionCard item={{ ...codex, id: "p3", input: claims }} onDecide={() => {}} />);
+      expect(screen.queryByRole("button", { name: /^Always allow/ })).toBeNull();
+    });
+
+    describe("Antigravity, whose saved rules answer its requests", () => {
+      const agy = { ...item, provider: "antigravity", input: { provider: "antigravity", command: "npm test", cwd: "/p/web", rule_calls: [{ tool: "Bash", input: { command: "npm test" } }] } };
+
+      it("offers this chat, this folder and the exact command, as Claude's cards do, and saves the rule with the answer", () => {
+        const onDecide = vi.fn();
+        render(<PermissionCard item={agy} onDecide={onDecide} />);
+        fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
+        expect(screen.getByRole("group", { name: "This chat" })).toBeInTheDocument();
+        fireEvent.click(within(screen.getByRole("group", { name: "This folder" })).getByRole("button", { name: "Bash: npm test …" }));
+        expect(onDecide).toHaveBeenCalledWith("perm-1", true, undefined, undefined, { scope: "folder", tool: "Bash", kind: "prefix", text: "npm test" });
+        fireEvent.click(within(screen.getByRole("group", { name: "This chat" })).getByRole("button", { name: "Bash: npm test" }));
+        expect(onDecide).toHaveBeenLastCalledWith("perm-1", true, undefined, undefined, { scope: "chat", tool: "Bash", kind: "exact", text: "npm test" });
+      });
+
+      it("offers the folder of the files it would write, and none when the request names no call a rule can answer", () => {
+        const onDecide = vi.fn();
+        const edit = { ...agy, toolName: "Edit", input: { provider: "antigravity", file_path: "Edit /n/brain/a.md", rule_calls: [{ tool: "Edit", input: { file_path: "/n/brain/a.md" } }] } };
+        const { unmount } = render(<PermissionCard item={edit} onDecide={onDecide} />);
+        fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
+        fireEvent.click(within(screen.getByRole("group", { name: "This chat" })).getByRole("button", { name: "Edit: /n/brain/" }));
+        expect(onDecide).toHaveBeenCalledWith("perm-1", true, undefined, undefined, { scope: "chat", tool: "Edit", kind: "dir", path: "/n/brain" });
+        unmount();
+        // A request the backend named no call for (a lookalike, a command that runs elsewhere, a delete): no rule can answer it.
+        render(<PermissionCard item={{ ...agy, input: { provider: "antigravity", command: "rm -rf /x" } }} onDecide={onDecide} />);
+        expect(screen.queryByRole("button", { name: /^Always allow/ })).toBeNull();
+      });
+
+      it("can't be made a rule before all of a long command has been shown", () => {
+        const command = `echo ${"a".repeat(1600)}`;
+        render(<PermissionCard item={{ ...agy, input: { provider: "antigravity", command, rule_calls: [{ tool: "Bash", input: { command } }] } }} onDecide={() => {}} />);
+        expect(screen.getByRole("button", { name: /^Always allow/ })).toBeDisabled();
+        fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+        expect(screen.getByRole("button", { name: /^Always allow/ })).toBeEnabled();
+      });
     });
 
     it("is chosen by the chat's provider: a Claude request claiming to be Codex's is a plain card with no invented folder", () => {
