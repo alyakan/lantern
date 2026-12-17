@@ -2853,8 +2853,11 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
     // A thread's rules are the project's too: its coordinator's folder's saved rules apply to it (see bridge's `rule_for`).
     // Set (or cleared) at every start, like the ones below, so a slot that is reused never keeps the last one's.
     if let Some(state) = app.try_state::<AppState>() {
-        let project = state.orchestra.parent_of(id).and_then(|main| state.slots.get(&main).ok()).and_then(|slot| slot.folder().ok());
+        let lead = state.orchestra.parent_of(id).and_then(|main| state.slots.get(&main).ok());
+        let project = lead.as_ref().and_then(|lead| lead.folder().ok());
         slot.bridge.set_project_folder(project.as_deref());
+        // What the user told the coordinator is what they want of the thread too: its Auto judge reads it (see `user_messages`).
+        slot.bridge.set_coordinator(lead.as_ref().map(|lead| &lead.bridge));
     }
     // Set (or cleared) at every start of this chat's claude, so a slot that is reused never keeps the last one's scope.
     slot.bridge.set_read_git(read_git_scope(&cfg));

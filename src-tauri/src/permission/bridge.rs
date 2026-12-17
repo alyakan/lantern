@@ -85,6 +85,9 @@ pub struct PermissionBridge {
     judge: Mutex<Option<Judge>>,
     /// What the user said in this chat lately, for a judge to read (see `note_user_text`).
     user_messages: Mutex<std::collections::VecDeque<String>>,
+    /// A thread's coordinator's bridge: what the user said in that chat is something to a thread's judge too (the user gives
+    /// their instructions to the coordinator, which only briefs the thread). None for every chat that isn't a thread.
+    coordinator: Mutex<Option<std::sync::Weak<PermissionBridge>>>,
 }
 
 /// Whether the process with this pid, on the other end of the socket, is this chat's own helper. Every request is asked
@@ -135,6 +138,7 @@ impl PermissionBridge {
             read_git: Mutex::new(None),
             judge: Mutex::new(None),
             user_messages: Mutex::new(std::collections::VecDeque::new()),
+            coordinator: Mutex::new(None),
         });
         let b = bridge.clone();
         let accept = tauri::async_runtime::spawn(async move {
@@ -251,7 +255,7 @@ impl PermissionBridge {
         // while it is being judged gets nothing (its claude has dropped the call).
         let judge = self.judge.lock().unwrap().clone().filter(|_| judge::judged(&req.tool_name));
         if let Some(judge) = judge {
-            let asked = JudgeRequest { tool_name: req.tool_name.clone(), input: req.input.clone(), folder: self.folder(), user_messages: self.user_messages.lock().unwrap().iter().cloned().collect() };
+            let asked = JudgeRequest { tool_name: req.tool_name.clone(), input: req.input.clone(), folder: self.folder(), user_messages: self.user_messages() };
             let verdict = tokio::select! {
                 v = judge.judge(asked) => v,
                 _ = closed(&mut read) => return,
@@ -316,9 +320,25 @@ impl PermissionBridge {
         self.rule_for(tool, input).filter(|(_, rule)| self.rule_for(tool, input).is_some_and(|(_, again)| again == *rule))
     }
 
-    /// What the user last said in this chat, oldest first: what a judge is told they want.
+    /// What the user last said, oldest first: what a judge is told they want. In a thread that is what they said in its
+    /// coordinator's chat, then what they said in the thread itself (never the coordinator's own brief: that is an agent's
+    /// words, not theirs).
     pub fn user_messages(&self) -> Vec<String> {
+        let lead = self.coordinator.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade);
+        let mut said: Vec<String> = lead.map(|lead| lead.said_here()).unwrap_or_default();
+        said.extend(self.said_here());
+        let extra = said.len().saturating_sub(judge::USER_MESSAGES_KEPT);
+        said.drain(..extra);
+        said
+    }
+
+    fn said_here(&self) -> Vec<String> {
         self.user_messages.lock().unwrap().iter().cloned().collect()
+    }
+
+    /// This chat is a thread of the chat whose bridge this is (or, None, is not one): see `user_messages`.
+    pub fn set_coordinator(&self, lead: Option<&Arc<PermissionBridge>>) {
+        *self.coordinator.lock().unwrap() = lead.map(Arc::downgrade);
     }
 
     /// The user said `text` in this chat: a judge reads the last few of these to know what they asked for.
@@ -1168,6 +1188,37 @@ mod tests {
         next_event(&mut rx).await;
         helper.await.unwrap();
         assert!(seen.lock().unwrap().last().unwrap().user_messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_threads_judge_also_reads_what_the_user_told_its_coordinator() {
+        let (bridge, mut rx, dir, seen) = judged_bridge();
+        bridge.set_folder(dir.path());
+        let (lead, _rx, _dir, _seen) = judged_bridge();
+        lead.note_user_text("edit my notes in ~/Brain freely");
+        lead.note_user_text("and the egd-wt worktree");
+        bridge.note_user_text("use the thread's own tests");
+        bridge.set_coordinator(Some(&lead));
+        let helper = ask_in_background(&bridge);
+        next_event(&mut rx).await;
+        helper.await.unwrap();
+        let said = seen.lock().unwrap().last().cloned().unwrap().user_messages;
+        assert_eq!(said, ["edit my notes in ~/Brain freely", "and the egd-wt worktree", "use the thread's own tests"]);
+        // The most recent few of both, oldest first.
+        for i in 0..judge::USER_MESSAGES_KEPT {
+            lead.note_user_text(&format!("later {i}"));
+        }
+        bridge.note_user_text("last word");
+        let helper = ask_in_background(&bridge);
+        next_event(&mut rx).await;
+        helper.await.unwrap();
+        let said = seen.lock().unwrap().last().cloned().unwrap().user_messages;
+        assert_eq!(said.len(), judge::USER_MESSAGES_KEPT);
+        assert_eq!(said.last().map(String::as_str), Some("last word"));
+        assert_eq!(said.first().map(String::as_str), Some("later 2"));
+        // Unlinked, or with its coordinator gone, it reads only its own.
+        bridge.set_coordinator(None);
+        assert_eq!(bridge.user_messages(), ["use the thread's own tests", "last word"]);
     }
 
     #[tokio::test]
