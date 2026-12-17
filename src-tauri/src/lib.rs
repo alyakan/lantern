@@ -2802,6 +2802,12 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
         }
     }
     slot.bridge.set_folder(&cfg.folder);
+    // A thread's rules are the project's too: its coordinator's folder's saved rules apply to it (see bridge's `rule_for`).
+    // Set (or cleared) at every start, like the ones below, so a slot that is reused never keeps the last one's.
+    if let Some(state) = app.try_state::<AppState>() {
+        let project = state.orchestra.parent_of(id).and_then(|main| state.slots.get(&main).ok()).and_then(|slot| slot.folder().ok());
+        slot.bridge.set_project_folder(project.as_deref());
+    }
     // Set (or cleared) at every start of this chat's claude, so a slot that is reused never keeps the last one's scope.
     slot.bridge.set_read_git(read_git_scope(&cfg));
     // The provider's own Auto, when Lantern runs it (a gateway chat's): set or cleared the same way.

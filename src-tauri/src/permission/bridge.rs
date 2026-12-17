@@ -67,6 +67,9 @@ pub struct PermissionBridge {
     chat_rules: Mutex<Vec<Rule>>,
     /// The chat's folder, by its rule key (see `rules::folder_key`), once its claude has started in it.
     folder: Mutex<Option<String>>,
+    /// A thread's coordinator's folder, by its rule key: the project's saved rules apply to this chat's requests too (see
+    /// `rule_for`). None for every chat that isn't a thread.
+    project_folder: Mutex<Option<String>>,
     /// The rules for folders, shared by every chat.
     folder_rules: Arc<FolderRules>,
     /// Set only on the main agent's chat: any other chat's orchestra calls are refused.
@@ -124,6 +127,7 @@ impl PermissionBridge {
             accept: Mutex::new(None),
             chat_rules: Mutex::new(Vec::new()),
             folder: Mutex::new(None),
+            project_folder: Mutex::new(None),
             folder_rules,
             orchestra: Mutex::new(None),
             auth,
@@ -346,6 +350,12 @@ impl PermissionBridge {
         *self.folder.lock().unwrap() = Some(rules::folder_key(folder));
     }
 
+    /// A thread's project: its coordinator's folder, whose saved rules apply to this chat's requests too (see `rule_for`).
+    /// Set or cleared at every start, as `set_folder` is; None for every chat that isn't a thread.
+    pub fn set_project_folder(&self, folder: Option<&Path>) {
+        *self.project_folder.lock().unwrap() = folder.map(rules::folder_key);
+    }
+
     pub fn folder(&self) -> Option<String> {
         self.folder.lock().unwrap().clone()
     }
@@ -380,14 +390,22 @@ impl PermissionBridge {
         self.chat_rules.lock().unwrap().retain(|r| r != rule);
     }
 
-    /// The rule that allows this request, if any: this chat's first, then the chat folder's.
+    /// The rule that allows this request, if any: this chat's first, then the chat folder's, then — a thread's — its
+    /// project's folder's (see `set_project_folder`).
     fn rule_for(&self, tool: &str, input: &Value) -> Option<(Scope, Rule)> {
         let input = rules::for_matching(tool, input);
         if let Some(rule) = self.chat_rules.lock().unwrap().iter().find(|r| rules::matches(r, tool, &input)) {
             return Some((Scope::Chat, rule.clone()));
         }
-        let folder = self.folder()?;
-        self.folder_rules.for_folder(&folder).into_iter().find(|r| rules::matches(r, tool, &input)).map(|r| (Scope::Folder, r))
+        if let Some(folder) = self.folder() {
+            if let Some(rule) = self.folder_rules.for_folder(&folder).into_iter().find(|r| rules::matches(r, tool, &input)) {
+                return Some((Scope::Folder, rule));
+            }
+        }
+        // A thread's folder is its worktree, so the project's own folder's rules are checked too: the user saved them for
+        // the project, and the thread works for it.
+        let project = self.project_folder.lock().unwrap().clone();
+        project.and_then(|folder| self.folder_rules.for_folder(&folder).into_iter().find(|r| rules::matches(r, tool, &input))).map(|r| (Scope::Folder, r))
     }
 
     /// Stops accepting helpers and removes the socket (the chat is closing). The caller denies pending requests first.
@@ -933,6 +951,42 @@ mod tests {
         bridge.set_folder(&b);
         let helper = ask_in_background(&bridge);
         assert!(matches!(next_event(&mut rx).await, UiEvent::PermissionRequested { .. }), "another folder has its own rules");
+        bridge.cancel_all();
+        assert!(!helper.await.unwrap().allow);
+    }
+
+    /// A thread runs in its own worktree, so its folder's rules are its worktree's; its project's saved rules apply too
+    /// (see `rule_for`).
+    #[tokio::test]
+    async fn a_thread_uses_its_project_saved_rules() {
+        let (bridge, mut rx, dir) = setup();
+        let (project, worktree) = (dir.path().join("project"), dir.path().join("wt"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        // The rule is saved for the project folder, as any folder rule is.
+        bridge.set_folder(&project);
+        bridge.add_rule(Scope::Folder, Rule { tool: "Bash".into(), matcher: rules::Matcher::Exact { text: "npm run lint".into() } }).unwrap();
+        // The thread's chat runs in its worktree, with the project as its coordinator's folder.
+        bridge.set_folder(&worktree);
+        bridge.set_project_folder(Some(&project));
+
+        let helper = ask_tool_in_background(&bridge, "Bash", json!({"command": "npm run lint"}));
+        match next_event(&mut rx).await {
+            UiEvent::PermissionAutoAllowed { scope, .. } => assert_eq!(scope, Scope::Folder),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(helper.await.unwrap().allow);
+
+        // A command the rule doesn't cover still asks, even with the project's rules.
+        let helper = ask_tool_in_background(&bridge, "Bash", json!({"command": "npm run lint --fix"}));
+        assert!(matches!(next_event(&mut rx).await, UiEvent::PermissionRequested { .. }));
+        bridge.cancel_all();
+        assert!(!helper.await.unwrap().allow);
+
+        // Without a project folder, the project's rules don't apply: it asks.
+        bridge.set_project_folder(None);
+        let helper = ask_tool_in_background(&bridge, "Bash", json!({"command": "npm run lint"}));
+        assert!(matches!(next_event(&mut rx).await, UiEvent::PermissionRequested { .. }));
         bridge.cancel_all();
         assert!(!helper.await.unwrap().allow);
     }
