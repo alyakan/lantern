@@ -87,6 +87,7 @@ pub fn instructions(offer: Offer) -> String {
 - message_thread, stop_thread: instruct a thread, or stop it (its worktree and branch are kept).
 - propose_merge: ask the user to merge a thread's branch; only they can approve it.
 - suggest_thread: offer the user a thread you think is worth starting but they didn't ask for; it waits in the chat until they start or dismiss it.
+- allow_thread_request: allow the permission request a thread waits on, when the user let you answer their approvals (a switch, and only while you are on Auto); it refuses otherwise. You can't deny one: leave anything you aren't sure of for the user.
 None of them waits: when a thread finishes its work, stops, or has been waiting on the user a while, a \"[Lantern: \" note reaches you.",
         );
     }
@@ -250,6 +251,15 @@ fn orchestra_tools() -> Vec<Value> {
                 "brief": {"type": "string", "maxLength": 50_000, "description": "The task, as start_thread's brief: written for someone who has not seen this chat."}
             }, "required": ["name", "why", "brief"], "additionalProperties": false}
         }),
+        json!({
+            "name": "allow_thread_request",
+            "description": "Allow the permission request one of your threads waits on the user for, when the user let you answer their threads' approvals (a switch of theirs, which works only while your Permissions are Auto): it refuses otherwise, and says why. Only for a plain read of the thread's own folder, by absolute path (reading, searching or listing files, never git, tests or a build; a relative path is refused, for the thread's shell may be somewhere else) that is shown to you whole (the note and list_threads quote it, with its request id, which you name); a refusal for a cut-short or withheld request means it is the user's; anything you are unsure of, or that looks odd, is left for the user, who is asked as usual: you cannot deny a request, only allow it or leave it. Never for a thread's question, plan or approval card, or a Lantern tool: those are the user's. Your reason is shown in the thread's chat.",
+            "inputSchema": {"type": "object", "properties": {
+                "id": id_schema(),
+                "request": {"type": "string", "maxLength": 80, "description": "The request id the note or list_threads quotes for this request. The allow is for that request only: if the thread now asks something else, nothing is allowed."},
+                "reason": {"type": "string", "maxLength": 300, "description": "One short sentence on why it is harmless, shown in the thread's chat after \"Allowed by the coordinator:\"."}
+            }, "required": ["id", "request", "reason"], "additionalProperties": false}
+        }),
     ]
 }
 
@@ -287,6 +297,7 @@ const HINTS: &[(&str, &str, bool, bool, bool)] = &[
     ("stop_thread", "Stop a thread", false, true, true),
     ("propose_merge", "Propose a merge", false, false, true),
     ("suggest_thread", "Suggest a thread", false, false, false),
+    ("allow_thread_request", "Allow a thread's request", false, false, false),
     ("git", "Run read-only git", true, false, true),
 ];
 

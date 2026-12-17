@@ -109,13 +109,69 @@ pub(super) fn answers_summary(input: &Value) -> Option<String> {
     Some(untrusted(&line.join(" / "), 400))
 }
 
+/// `untrusted`, and whether what it shows is not all of `s` as it is: cut, or changed (quotes and brackets turned into plain ones,
+/// a line break or tab made a space, runs of spaces made one, invisible characters dropped). A line break is a second command in a
+/// shell, a backtick or "$(" runs what is inside, "{a,b}" expands: a command shown with any of them rewritten is not the command
+/// that would run, so it is not shown whole.
+pub(super) fn untrusted_faithful(s: &str, max: usize) -> (String, bool) {
+    let (shown, cut) = untrusted_flagged(s, max);
+    let altered = cut || shown != s;
+    (shown, altered)
+}
+
+/// Whether `input` holds nothing but the settings a coordinator is shown and can judge for `tool`: Claude Code's own Bash, Read, Grep,
+/// Glob and LS requests, with the keys those tools take. Anything else, such as a Bash that turns its sandbox off, or the card of
+/// another provider that carries more than the tool's name, is the user's.
+pub(super) fn known_input(tool: &str, input: &Value) -> bool {
+    let known: &[&str] = match tool {
+        "Bash" => &["command", "description", "timeout"],
+        "Read" => &["file_path", "offset", "limit"],
+        "Grep" => &["pattern", "path", "glob", "type", "output_mode", "-i", "-n", "-A", "-B", "-C", "context", "head_limit", "offset", "multiline"],
+        "Glob" => &["pattern", "path"],
+        "LS" => &["path", "ignore"],
+        _ => return false,
+    };
+    input.as_object().is_some_and(|o| o.keys().all(|k| known.contains(&k.as_str())))
+}
+
 /// What a permission prompt is about, in a few words.
-pub(super) fn permission_summary(tool: &str, input: &Value) -> String {
-    let detail = ["command", "file_path", "path", "url"].iter().find_map(|k| input[*k].as_str());
-    match detail {
-        Some(d) => format!("{}: {}", untrusted(tool, 60), untrusted(d, 120)),
-        None => untrusted(tool, 60),
+/// Also whether it is not all there is of it (the tool's name or what it acts on cut short, or rewritten to be quoted safely).
+///
+/// Everything the request carries is in it: the first of the command, file, path or url as the main words, then every other key
+/// with its value ("also: key = value"), so a flag like `dangerouslyDisableSandbox` or a file's `content` is seen, or the
+/// summary says it was cut. Nothing the main agent isn't shown can be allowed for it.
+pub(super) fn permission_summary_flagged(tool: &str, input: &Value) -> (String, bool) {
+    const MAIN: [&str; 4] = ["command", "file_path", "path", "url"];
+    const MAX_KEYS: usize = 8;
+    let main = MAIN.iter().find(|k| input[**k].as_str().is_some());
+    let (name, mut cut) = untrusted_faithful(tool, 60);
+    let mut out = match main {
+        Some(k) => {
+            let (d, c) = untrusted_faithful(input[*k].as_str().unwrap_or_default(), 120);
+            cut |= c;
+            format!("{name}: {d}")
+        }
+        None => name,
+    };
+    let rest: Vec<(&String, &Value)> = input.as_object().into_iter().flatten().filter(|(k, _)| Some(&k.as_str()) != main).collect();
+    if !rest.is_empty() {
+        let shown: Vec<String> = rest
+            .iter()
+            .take(MAX_KEYS)
+            .map(|(k, v)| {
+                let (k, ck) = untrusted_faithful(k, 40);
+                let (v, cv) = match v {
+                    Value::String(s) => untrusted_faithful(s, 120),
+                    other => untrusted_faithful(&other.to_string(), 120),
+                };
+                cut |= ck || cv;
+                format!("{k} = {v}")
+            })
+            .collect();
+        cut |= rest.len() > MAX_KEYS;
+        out.push_str(&format!(" (also: {})", shown.join(", ")));
     }
+    (out, cut)
 }
 
 /// A worker's entries for `read_thread`: what was said and done on its own thread, one line or paragraph each. What was

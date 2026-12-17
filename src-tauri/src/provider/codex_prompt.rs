@@ -59,7 +59,7 @@ mod tests {
     use super::*;
 
     fn as_role(role: Role) -> HelperConfig {
-        HelperConfig { exe: String::new(), socket: String::new(), role, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false }
+        HelperConfig { exe: String::new(), socket: String::new(), role, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false }
     }
 
     #[test]

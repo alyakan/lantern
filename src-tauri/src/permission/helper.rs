@@ -29,7 +29,7 @@ pub const LANTERN_TOOLS: &[&str] = &["steps_guide", "review_target", CHECKLIST_T
 
 /// The tools only a Team's lead has (see orchestra.rs). Each returns at once: this helper answers one message at a
 /// time, so a call that waited would hold up the permission prompts behind it.
-pub const ORCHESTRA_TOOLS: &[&str] = &["start_thread", "list_threads", "read_thread", "message_thread", "stop_thread", "propose_merge", "suggest_thread"];
+pub const ORCHESTRA_TOOLS: &[&str] = &["start_thread", "list_threads", "read_thread", "message_thread", "stop_thread", "propose_merge", "suggest_thread", "allow_thread_request"];
 
 /// The git tool of a read-only agent (see read_git.rs), the only one that has it.
 pub const READ_ONLY_GIT_TOOL: &str = "git";

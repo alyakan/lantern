@@ -461,6 +461,27 @@ async fn available_providers(own: ProviderId) -> Vec<ProviderId> {
     available
 }
 
+/// A coordinator allows requests only of a thread on Claude Code, whose tools' input is the whole request: the approval cards of
+/// Codex and the other agents carry less than they ask for.
+fn coordinator_may_allow_on(provider: Option<ProviderId>) -> bool {
+    provider == Some(ProviderId::Claude)
+}
+
+/// Whether the chat whose config is `cfg` may answer its threads' requests: it can start threads and the user turned the switch on
+/// ("Let it answer its threads' approvals"), and then only while its Permissions are Auto (a chat on Ask asks the user for everything).
+fn approvals_of(cfg: Option<&SessionConfig>) -> orchestra::Approvals {
+    match cfg {
+        Some(c) if c.helper.role == Role::Main && c.helper.answer_approvals => {
+            if args::is_auto(c.mode, c.auto_approve) {
+                orchestra::Approvals::On
+            } else {
+                orchestra::Approvals::NeedsAuto
+            }
+        }
+        _ => orchestra::Approvals::Off,
+    }
+}
+
 /// The most freedom the workers of main agent `main` may have, from its mode as it is now (Ask when it isn't open).
 fn main_ceiling(state: &AppState, main: &str) -> Mode {
     state.slots.get(main).map_or(Mode::Ask, |s| ceiling_in(&state.endpoints, &s.config))
@@ -1708,6 +1729,24 @@ impl orchestra::Host for AppHost {
         })
     }
 
+    fn approvals(&self, main: &str) -> orchestra::Approvals {
+        let state = self.app.state::<AppState>();
+        let Ok(slot) = state.slots.get(main) else { return orchestra::Approvals::Off };
+        let cfg = slot.config.lock().unwrap();
+        approvals_of(cfg.as_ref())
+    }
+
+    fn allow_request<'a>(&'a self, slot: &'a str, request_id: &'a str) -> orchestra::Fut<'a, Result<(), String>> {
+        Box::pin(async move {
+            let state = self.app.state::<AppState>();
+            let provider = state.slots.get(slot).ok().and_then(|s| s.config.lock().unwrap().as_ref().map(|c| c.provider));
+            if !coordinator_may_allow_on(provider) {
+                return Err("Only a request of a thread on Claude Code can be allowed by its coordinator; this one is the user's.".into());
+            }
+            answer_prompt(&state, slot, request_id, true, None, None, orchestra::ANSWERED_BY).await
+        })
+    }
+
     fn worker_mode(&self, main: &str, provider: ProviderId, endpoint: Option<&endpoints::ThreadEndpoint>) -> Mode {
         let ceiling = main_ceiling(&self.app.state::<AppState>(), main);
         let caps = endpoint.map_or_else(|| capabilities_of(provider), |e| endpoint_capabilities(e.auto_mode));
@@ -2659,7 +2698,7 @@ fn notes_for_thread(cfg: &SessionConfig) -> Option<String> {
 fn helper_config(slot: &Slot, provider: ProviderId, role: Role, project_notes: Option<String>) -> Result<HelperConfig, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let publish_artifacts = capabilities_of(provider).publishes_artifacts;
-    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, endpoints: vec![], providers: vec![], project_notes, publish_artifacts, coordinator: false, review_threads: false, lean: false })
+    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, endpoints: vec![], providers: vec![], project_notes, publish_artifacts, coordinator: false, review_threads: false, answer_approvals: false, lean: false })
 }
 
 /// A running chat's helper config made again for a restart in `role`: what was given it at its start that the role still
@@ -5256,7 +5295,7 @@ async fn answer_prompt(state: &AppState, slot: &str, request_id: &str, allow: bo
     if answered {
         // An approval (not a question's answers, which come as the tool's new input) is counted for Insights: on the Mac (the
         // window, web Claude's) or on a phone (its device id).
-        if updated_input.is_none() {
+        if updated_input.is_none() && by != orchestra::ANSWERED_BY {
             insights::note_approval(now_ms().unwrap_or(0), by != remote::SENT_BY_DESKTOP && by != webclaude::store::SENT_BY);
         }
         // A thread's question answered (from its chat, its lead's or a phone): its lead hears what was asked and answered.
@@ -6621,7 +6660,7 @@ mod hooks_flow_tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -6988,7 +7027,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -7880,7 +7919,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, lean: false },
+            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -8020,6 +8059,31 @@ mod tests {
         let mut thread = lead(true);
         thread.helper.role = Role::Worker { name: "w".into(), read_only: false };
         assert!(review_changed(&mut thread, true).is_err());
+    }
+
+    /// Only a thread on Claude Code can have its request allowed by its coordinator: another provider's card says less than it asks.
+    #[test]
+    fn a_coordinator_allows_only_requests_of_a_thread_on_claude_code() {
+        assert!(coordinator_may_allow_on(Some(ProviderId::Claude)));
+        for other in ProviderId::all().iter().filter(|p| **p != ProviderId::Claude) {
+            assert!(!coordinator_may_allow_on(Some(*other)), "{other:?}");
+        }
+        assert!(!coordinator_may_allow_on(None), "a chat that isn't open");
+    }
+
+    /// A coordinator answers its threads' requests only with the switch on and its Permissions on Auto; any other chat never does.
+    #[test]
+    fn a_chat_may_answer_its_threads_requests_only_as_a_lead_with_the_switch_on_and_auto() {
+        let lead = |role: Role, on: bool, mode: Mode, auto_approve: bool| SessionConfig { helper: HelperConfig { role, answer_approvals: on, ..config(mode, auto_approve).helper }, ..config(mode, auto_approve) };
+        use orchestra::Approvals::*;
+        assert_eq!(approvals_of(Some(&lead(Role::Main, true, Mode::Auto, false))), On);
+        assert_eq!(approvals_of(Some(&lead(Role::Main, true, Mode::Steps, true))), On, "Auto's permissions in Cards too");
+        assert_eq!(approvals_of(Some(&lead(Role::Main, true, Mode::Ask, false))), NeedsAuto);
+        assert_eq!(approvals_of(Some(&lead(Role::Main, true, Mode::Steps, false))), NeedsAuto);
+        assert_eq!(approvals_of(Some(&lead(Role::Main, false, Mode::Auto, false))), Off, "the switch is off by default");
+        assert_eq!(approvals_of(Some(&lead(Role::Normal, true, Mode::Auto, false))), Off);
+        assert_eq!(approvals_of(Some(&lead(Role::Worker { name: "w".into(), read_only: false }, true, Mode::Auto, false))), Off);
+        assert_eq!(approvals_of(None), Off, "a chat that isn't open");
     }
 
     /// A coordinator starts threads with Lantern's tools: a provider they don't reach is refused as one.

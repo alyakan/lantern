@@ -61,6 +61,11 @@ pub struct RuleEntry {
 const NEVER_AUTO: &[&str] = &["ExitPlanMode", "AskUserQuestion", "Reproduce", "Approval"];
 /// Lantern's own MCP tools (its permission prompt, reproduce and approval requests), which are never a rule's tool.
 const OWN_TOOL_PREFIX: &str = "mcp__lantern__";
+/// Whether `tool` is one nobody answers on the user's behalf, a rule or a coordinator: the tools no rule answers (a plan, a
+/// question, a bug to reproduce, an action to approve) and Lantern's own MCP tools.
+pub fn user_only(tool: &str) -> bool {
+    NEVER_AUTO.contains(&tool) || tool.starts_with(OWN_TOOL_PREFIX)
+}
 /// Claude Code's file tools: each one's path key (the key it acts on), and every key its input may have. A rule checks
 /// the path under the tool's own key, and an input with any other key isn't one to allow by rule.
 const FILE_TOOLS: &[(&str, &str, &[&str])] = &[

@@ -8,6 +8,7 @@
 use crate::git;
 use crate::merge_tests::{self, Capped, Detected, Report};
 use crate::permission::bridge::OrchestraHandler;
+use crate::permission::{judge, rules};
 use crate::permission::protocol::BridgeResponse;
 use crate::endpoints::{hide, hide_in, Private, ThreadEndpoint, GONE as ENDPOINT_GONE};
 use crate::provider::ProviderId;
@@ -23,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod merge_runs;
+mod scope;
 mod text;
 pub use text::condense;
 use text::*;
@@ -45,6 +47,8 @@ fn resets_in(at: Option<u64>) -> String {
 
 /// How long a worker waits on the user before the main agent hears of it: most prompts are answered in seconds.
 const WAIT_NOTICE: Duration = Duration::from_secs(60);
+/// The most characters of a reason for allowing a request that the thread's chat shows.
+const REASON_MAX: usize = 300;
 const READ_DEFAULT: usize = 30;
 const READ_MAX: usize = 100;
 /// What `read_thread` shows of one entry: most are clipped to `READ_ENTRY`, the agent's newest message to `READ_LAST`, and
@@ -66,6 +70,21 @@ const BATCH: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_s
 const HELD_GRACE: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(10) };
 
 pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Whether a main agent may answer its threads' harmless permission requests itself (`allow_thread_request`): the user's
+/// "Let it answer its threads' approvals" switch, which works only while the chat's Permissions are Auto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Approvals {
+    /// The switch is off (or this isn't a chat that starts threads): every request is the user's.
+    #[default]
+    Off,
+    /// The switch is on, but the chat's Permissions are Ask.
+    NeedsAuto,
+    On,
+}
+
+/// Who a request the coordinator allowed is answered by, as the app records it (`Host::allow_request`).
+pub const ANSWERED_BY: &str = "coordinator";
 
 /// start_thread's answer to `tools`, which is gone: a thread starts with every tool a chat in its folder has.
 const TOOLS_GONE: &str = "start_thread has no `tools`: a thread starts with every tool a chat in this project has (its MCP servers, web, skills and subagents), so call it again without them.";
@@ -231,6 +250,15 @@ pub trait Host: Send + Sync + 'static {
     fn wake_chat<'a>(&'a self, _slot: &'a str) -> Fut<'a, Result<(), String>> {
         Box::pin(async { Err("This chat can't be woken from here.".to_string()) })
     }
+    /// Whether main agent `main` may answer its threads' requests itself, as its chat's setting and Permissions are now.
+    fn approvals(&self, _main: &str) -> Approvals {
+        Approvals::Off
+    }
+    /// Allows thread `slot`'s pending permission request `request_id`, as its main agent's answer (`ANSWERED_BY`). An error
+    /// when it isn't pending any more: the user answered first, or the thread stopped asking.
+    fn allow_request<'a>(&'a self, _slot: &'a str, _request_id: &'a str) -> Fut<'a, Result<(), String>> {
+        Box::pin(async { Err("This chat can't answer requests from here.".to_string()) })
+    }
     /// A session's conversation, read from Claude Code's transcript for it. Blocking.
     fn transcript(&self, folder: &Path, session_id: &str) -> Result<Vec<UiEvent>, String>;
     /// A worker's conversation when it isn't a file `transcript` can read (a Codex worker's is asked of its running
@@ -303,6 +331,9 @@ struct Worker {
     latest_clipped: bool,
     turns: u32,
     waiting_on: Option<Waiting>,
+    /// The permission request it waits on that its main agent may be asked to allow (see `Request`): set and cleared with
+    /// `waiting_on`, and when the request is answered by anyone.
+    request: Option<Request>,
     waiting_since: Option<Instant>,
     /// Bumped whenever it stops waiting, so a notice timer set for an earlier wait finds out it is stale.
     wait_seq: u64,
@@ -553,6 +584,7 @@ impl Orchestra {
                 latest_clipped: false,
                 turns: 0,
                 waiting_on: None,
+                request: None,
                 waiting_since: None,
                 wait_seq: 0,
                 stops: 0,
@@ -855,11 +887,13 @@ impl Orchestra {
             "list_threads" => {
                 self.inner.lock().unwrap().listed.insert(main.to_string());
                 self.refresh_keys(main, &self.workers_of(main)).await;
-                Ok(self.list(main))
+                let approvals = self.host.approvals(main);
+                Ok(self.list(main, approvals))
             }
             "read_thread" => self.read(main, args).await,
             "message_thread" => self.message(main, args).await,
             "stop_thread" => self.stop(main, args).await,
+            "allow_thread_request" => self.allow_request(main, args).await,
             "propose_merge" => self.propose_merge(main, args).await,
             "suggest_thread" => self.suggest(main, args),
             other => Err(format!("{other} is not a Team tool.")),
@@ -945,7 +979,7 @@ impl Orchestra {
             refused
         };
         if let Some(reason) = refused {
-            return Err(format!("start_thread refused: {reason}. Your threads:\n{}\n\n{NEW_THREAD_HOW}", self.list(main)));
+            return Err(format!("start_thread refused: {reason}. Your threads:\n{}\n\n{NEW_THREAD_HOW}", self.list(main, self.host.approvals(main))));
         }
         self.spawn(main, args).await
     }
@@ -1026,6 +1060,7 @@ impl Orchestra {
                     latest_clipped: false,
                     turns: 0,
                     waiting_on: None,
+                    request: None,
                     waiting_since: None,
                     wait_seq: 0,
                 stops: 0,
@@ -1322,7 +1357,9 @@ impl Orchestra {
         self.hidden(main, lines.join("\n"))
     }
 
-    fn list(&self, main: &str) -> String {
+    /// `approvals`: what `Host::approvals` said for `main`, asked before (never with the lock held): when On, the request each thread
+    /// waits on is shown with its id, which `allow_thread_request` must name.
+    fn list(&self, main: &str, approvals: Approvals) -> String {
         let inner = self.inner.lock().unwrap();
         let mut lines = Vec::new();
         for id in &inner.order {
@@ -1330,7 +1367,12 @@ impl Orchestra {
             let mut line = format!("{id} \"{}\" — {}", w.name, w.status.label());
             if let (Status::Waiting, Some(on), Some(since)) = (w.status, &w.waiting_on, w.waiting_since) {
                 match on {
-                    Waiting::Allow(on) => line.push_str(&format!(" for {}s to allow {on}", since.elapsed().as_secs())),
+                    Waiting::Allow(on) => {
+                        line.push_str(&format!(" for {}s to allow {on}", since.elapsed().as_secs()));
+                        if let (Approvals::On, Some(r)) = (approvals, w.request.as_ref().filter(|r| r.shown_whole)) {
+                            line.push_str(&format!(" (request id {})", r.shown_id()));
+                        }
+                    }
                     Waiting::Question(q) => line.push_str(&format!(" for {}s to answer its question (quoted): \"{q}\", shown in your chat as a card", since.elapsed().as_secs())),
                 }
             }
@@ -1567,6 +1609,7 @@ impl Orchestra {
             if let Some(w) = self.inner.lock().unwrap().workers.get_mut(slot) {
                 w.status = Status::Stopped;
                 w.waiting_on = None;
+                w.request = None;
                 w.wait_seq += 1;
             }
             self.host.emit(slot, UiEvent::AgentStopped { reason: None });
@@ -1650,6 +1693,63 @@ impl Orchestra {
             Some(b) => format!("Stopped {id}. Its worktree and branch {b} are kept."),
             None => format!("Stopped {id}."),
         })
+    }
+
+    /// allow_thread_request: allows the permission request thread `id` waits on, for the user, when they let this main agent answer
+    /// its threads' approvals and its Permissions are Auto. Never denies: what it won't allow stays the user's to answer.
+    async fn allow_request(self: &Arc<Self>, main: &str, args: &Value) -> Result<String, String> {
+        let id = self.owned(main, args)?;
+        let reason = Self::text_arg(args, "reason")?;
+        let reason = clip(&reason.chars().filter(|c| !invisible(*c) || c.is_whitespace()).collect::<String>(), REASON_MAX);
+        match self.host.approvals(main) {
+            Approvals::Off => return Err("The user hasn't turned on \"Let it answer its threads' approvals\" for this chat, so every request of a thread is theirs to answer. Leave it for them.".into()),
+            Approvals::NeedsAuto => return Err("\"Let it answer its threads' approvals\" works only while this chat's Permissions are Auto, and they are Ask, so every request of a thread is the user's to answer. Leave it for them.".into()),
+            Approvals::On => {}
+        }
+        let (name, status, waiting, request, folder) = {
+            let inner = self.inner.lock().unwrap();
+            let w = inner.workers.get(&id).ok_or(GONE)?;
+            (w.name.clone(), w.status, w.waiting_on.clone(), w.request.clone(), w.folder.clone())
+        };
+        let nothing = format!("Thread {id} (\"{name}\") has no request waiting for the user to allow, so there is nothing to allow: the user answered it, or the thread isn't asking.");
+        if status != Status::Waiting {
+            return Err(nothing);
+        }
+        let on = match waiting {
+            Some(Waiting::Allow(on)) => on,
+            Some(Waiting::Question(_)) => return Err(format!("Thread {id} (\"{name}\") waits on a question card, which only the user can answer.")),
+            None => return Err(nothing),
+        };
+        let Some(request) = request else { return Err(nothing) };
+        let named = Self::text_arg(args, "request")?;
+        if named.trim() != request.shown_id() {
+            return Err(format!("Thread {id} (\"{name}\") now waits on a different request than the one you named, so you allowed nothing. Read its current request with list_threads, and name its request id."));
+        }
+        if rules::user_only(&request.tool) || !judge::judged(&request.tool) {
+            return Err(format!("Thread {id} (\"{name}\") asks to use {}, which only the user can allow: Lantern's own tools, plans, questions and approvals are never answered for them.", untrusted(&request.tool, 60)));
+        }
+        if !ALLOWABLE_TOOLS.contains(&request.tool.as_str()) {
+            return Err(format!("Thread {id} (\"{name}\") asks to use {}, which a coordinator doesn't allow for the user (only {}): leave it for them.", untrusted(&request.tool, 60), ALLOWABLE_TOOLS.join(", ")));
+        }
+        if !request.shown_whole {
+            return Err(format!("Thread {id} (\"{name}\") asks for something that isn't shown to you whole (cut short, rewritten for quoting, withheld, or with settings a coordinator doesn't judge, such as a command that turns its sandbox off), so you can't tell it is harmless. Leave it for the user."));
+        }
+        // What it asks is checked here, in code: inside the thread's own folder, and only reading (see `scope`).
+        if let Err(why) = scope::allowed(&request.tool, &request.input, &folder) {
+            return Err(format!("Thread {id} (\"{name}\") asks for something the user keeps to themselves: {why}. Leave it for them."));
+        }
+        if let Err(e) = self.host.allow_request(&id, &request.id).await {
+            if let Some(w) = self.inner.lock().unwrap().workers.get_mut(&id).filter(|w| w.request.as_ref() == Some(&request)) {
+                w.request = None;
+            }
+            return Err(format!("Thread {id} (\"{name}\"): the user answered it first, or the thread stopped asking ({e}). You allowed nothing."));
+        }
+        if let Some(w) = self.inner.lock().unwrap().workers.get_mut(&id).filter(|w| w.request.as_ref() == Some(&request)) {
+            w.request = None;
+        }
+        // Said where the user reads the thread: who allowed it, and why.
+        self.host.emit(&id, UiEvent::AgentMessage { from: "main agent".into(), text: format!("Allowed by the coordinator: {reason}") });
+        Ok(format!("Allowed thread {id}'s request ({on}). It carries on by itself; you hear of it as usual when its turn ends."))
     }
 
     async fn propose_merge(self: &Arc<Self>, main: &str, args: &Value) -> Result<String, String> {
@@ -2201,6 +2301,8 @@ impl Orchestra {
         // Asked of the app before the lock below is taken, which the app may be waiting for.
         let (clean, withheld) = if matches!(ev, UiEvent::AssistantText { parent: None, .. } | UiEvent::TurnDone { .. } | UiEvent::PermissionRequested { .. }) { self.hidden_event_flagged(slot, ev) } else { (None, false) };
         let said = ev;
+        // A private word (an endpoint's key) hidden in what a request asks: what is shown is not what it asks, so it stays the user's.
+        let masked = matches!((said, &clean), (UiEvent::PermissionRequested { input: a, .. }, Some(UiEvent::PermissionRequested { input: b, .. })) if a != b);
         let ev = clean.as_ref().unwrap_or(ev);
         let account = matches!(ev, UiEvent::PlanUsage { .. } | UiEvent::WeekUsage { .. }).then(|| self.host.account(slot));
         let mut guard = self.inner.lock().unwrap();
@@ -2259,17 +2361,27 @@ impl Orchestra {
                 resume(w);
             }
             UiEvent::PermissionWithdrawn { .. } => resume(w),
+            // Answered by the user (or a phone, or a rule's late match): it can't be allowed for them any more.
+            UiEvent::PermissionResolved { request_id, .. } => {
+                if w.request.as_ref().is_some_and(|r| &r.id == request_id) {
+                    w.request = None;
+                }
+            }
             // A question needs no nudge: the lead's chat shows its card where the user is, and the answer goes straight to
             // the thread (the lead hears of it with its next wake-up, see `note_question_answered`).
             UiEvent::PermissionRequested { tool_name, input, .. } if tool_name == QUESTION_TOOL => {
                 w.status = Status::Waiting;
                 w.waiting_on = Some(Waiting::Question(question_summary(input)));
+                w.request = None;
                 w.waiting_since = Some(Instant::now());
                 w.wait_seq += 1;
             }
-            UiEvent::PermissionRequested { tool_name, input, .. } => {
+            UiEvent::PermissionRequested { request_id, tool_name, input } => {
                 w.status = Status::Waiting;
-                w.waiting_on = Some(Waiting::Allow(permission_summary(tool_name, input)));
+                let (summary, cut) = permission_summary_flagged(tool_name, input);
+                w.waiting_on = Some(Waiting::Allow(summary));
+                // What is shown of it is all there is to go on: not when it is cut short, or withheld (its words are replaced).
+                w.request = Some(Request { id: request_id.clone(), tool: tool_name.clone(), input: input.clone(), shown_whole: !cut && !withheld && !masked && known_input(tool_name, input) });
                 w.waiting_since = Some(Instant::now());
                 w.wait_seq += 1;
                 let (seq, this, delay) = (w.wait_seq, self.clone(), self.wait_notice);
@@ -2301,6 +2413,7 @@ impl Orchestra {
                 };
                 w.raw.latest = (withheld || (own.is_none() && w.raw.last_withheld)).then(|| own.unwrap_or_else(|| w.raw.last.clone()));
                 w.waiting_on = None;
+                w.request = None;
                 w.waiting_since = None;
                 w.wait_seq += 1;
                 w.notice.finish_held = false;
@@ -2332,6 +2445,7 @@ impl Orchestra {
             UiEvent::SessionEnded { .. } if w.status.live() => {
                 w.status = Status::Ended;
                 w.waiting_on = None;
+                w.request = None;
                 w.wait_seq += 1;
                 let notice = std::mem::take(&mut w.notice);
                 if notice.user_stopped {
@@ -2394,14 +2508,21 @@ impl Orchestra {
 
     /// The timer for a wait ran out: if the worker still waits on that same prompt, the main agent hears of it.
     fn still_waiting(&self, slot: &str, seq: u64) {
-        let (main, text) = {
+        let (main, name, on, secs, request) = {
             let inner = self.inner.lock().unwrap();
             let Some(w) = inner.workers.get(slot).filter(|w| w.wait_seq == seq && w.status == Status::Waiting) else { return };
             let Some(Waiting::Allow(on)) = w.waiting_on.clone() else { return };
-            let secs = w.waiting_since.map_or(0, |s| s.elapsed().as_secs());
-            (w.parent.clone(), format!("[Lantern: thread \"{}\" ({slot}) has been waiting on the user for {secs}s to allow (quoted): \"{on}\". Only the user can answer it.]", w.name))
+            (w.parent.clone(), w.name.clone(), on, w.waiting_since.map_or(0, |s| s.elapsed().as_secs()), w.request.clone())
         };
-        self.wake(&main, text);
+        // Asked of the app with no lock held.
+        let answer = match (self.host.approvals(&main), request) {
+            (Approvals::On, Some(r)) if r.shown_whole => format!(
+                "You may allow it with allow_thread_request (request \"{}\"), only if it is clearly harmless; all of what it asks is shown here. Otherwise only the user can answer it.",
+                r.shown_id()
+            ),
+            _ => "Only the user can answer it.".to_string(),
+        };
+        self.wake(&main, format!("[Lantern: thread \"{name}\" ({slot}) has been waiting on the user for {secs}s to allow (quoted): \"{on}\". {answer}]"));
     }
 }
 
@@ -2461,6 +2582,31 @@ enum Waiting {
     Question(String),
 }
 
+/// A permission request a thread waits on: its id as the app raised it, the tool, and whether what the main agent is shown of it
+/// (see `permission_summary_flagged`) is all of it that it names (a command cut short has a tail nobody was shown; one with its quotes or line breaks rewritten, or a key hidden in it, isn't the one that would run). The id, as
+/// it is shown (`shown_id`), is what `allow_thread_request` must name: an allow is for the request that was read, not for
+/// whatever the thread asks next.
+#[derive(Clone, Debug, PartialEq)]
+struct Request {
+    id: String,
+    tool: String,
+    /// What it asks (as the main agent is shown it, hidden): `scope::allowed` reads it when an allow is asked for.
+    input: Value,
+    shown_whole: bool,
+}
+
+impl Request {
+    /// The id as the main agent is shown it, and must name it.
+    fn shown_id(&self) -> String {
+        untrusted(&self.id, 80)
+    }
+}
+
+/// The tools a coordinator may allow for its threads: Claude Code's own reading, searching and shell ones, whose input is all the
+/// request there is (what a Write or Edit would put in a file, or what another provider's approval card names, may not be in what
+/// is shown). Which of their requests, is decided in code: see `text::known_input` and `scope::allowed`.
+const ALLOWABLE_TOOLS: &[&str] = &["Bash", "Read", "Grep", "Glob", "LS"];
+
 /// AskUserQuestion: the tool a question card is raised as, by Claude and (see acp_question) the other agents alike.
 const QUESTION_TOOL: &str = crate::provider::acp_question::QUESTION_TOOL;
 
@@ -2476,6 +2622,7 @@ fn resume(w: &mut Worker) {
     if w.status == Status::Waiting {
         w.status = Status::Working;
         w.waiting_on = None;
+        w.request = None;
         w.waiting_since = None;
         w.wait_seq += 1;
     } else if w.status == Status::Idle {
