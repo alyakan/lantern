@@ -5690,7 +5690,7 @@ async fn recap_session(state: State<'_, AppState>, claude_path: String, folder: 
     if !std::path::Path::new(&folder).is_dir() {
         return Err(format!("{folder} no longer exists."));
     }
-    if !recap_allowed(session_words(&state, &session_id).await.as_ref()) {
+    if !recap_allowed(session_words(&state, &session_id).await.as_ref(), !state.endpoints.noted_ids().is_empty()) {
         return Ok(None);
     }
     let path_env = login_path(&state).await;
@@ -5704,10 +5704,14 @@ fn title_prompt(prompt: &str, words: &Result<Vec<endpoints::Private>, String>) -
 }
 
 /// Whether Claude may be asked for a recap of a chat (`words`: see `session_words`): it reads the chat's transcript itself, whose
-/// words can't be hidden first, so only a chat that ran on no endpoint (nothing in it to hide) gets one.
-fn recap_allowed(words: Option<&Result<Vec<endpoints::Private>, String>>) -> bool {
-    // A session Lantern has no conversation of was never run on an endpoint by Lantern.
-    words.is_none_or(|w| matches!(w, Ok(w) if w.is_empty()))
+/// words can't be hidden first, so only a chat that ran on no endpoint (nothing in it to hide) gets one. A session Lantern has no
+/// conversation of (None) may have run on any: it gets one only while Lantern knows of no endpoint at all (`endpoints_known`: one is
+/// saved, or was noted since it was opened).
+fn recap_allowed(words: Option<&Result<Vec<endpoints::Private>, String>>, endpoints_known: bool) -> bool {
+    match words {
+        Some(w) => matches!(w, Ok(w) if w.is_empty()),
+        None => !endpoints_known,
+    }
 }
 
 /// What a model that isn't the chat's own is told of a chat's words (the phone's assistant's, which is Claude or Codex): `text`
@@ -5770,13 +5774,17 @@ async fn session_words(state: &AppState, session: &str) -> Option<Result<Vec<end
     session_words_in(&state.endpoints, &state.provider_keys, &state.conversations, session).await
 }
 
-/// `session_words`; for a conversation Lantern has none of, the words of every endpoint it knows as far as it has them (nothing
-/// is looked up and nothing is held back for it: Lantern never ran it on one).
-async fn session_words_or_noted(state: &AppState, session: &str) -> Result<Vec<endpoints::Private>, String> {
-    match session_words(state, session).await {
+/// `session_words`; for a conversation Lantern has none of, the words of every endpoint it knows of (saved, or noted since), held
+/// back while the key of one can't be read: it may have run on any.
+async fn session_words_or_all_in(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, chats: &conversations::Store, session: &str) -> Result<Vec<endpoints::Private>, String> {
+    match session_words_in(store, keys, chats, session).await {
         Some(words) => words,
-        None => Ok(threads_words(&state.endpoints, [(None, state.endpoints.noted_ids())])),
+        None => chat_words(store, keys, None, &store.noted_ids()).await,
     }
+}
+
+async fn session_words_or_noted(state: &AppState, session: &str) -> Result<Vec<endpoints::Private>, String> {
+    session_words_or_all_in(&state.endpoints, &state.provider_keys, &state.conversations, session).await
 }
 
 /// What was said in each of `chats`, by id, read from their transcripts for the Desk's agent (the end of it), hidden with the words
@@ -7281,14 +7289,14 @@ mod tests {
         for session in ["aaaa-1", "aaaa-n1"] {
             let words = session_words_in(&store, &keys, &chats, session).await;
             assert!(matches!(&words, Some(Ok(w)) if w.is_empty()), "{session}");
-            assert!(recap_allowed(words.as_ref()));
+            assert!(recap_allowed(words.as_ref(), true));
             assert_eq!(title_prompt("a plain first message", &words.unwrap()).as_deref(), Some("a plain first message"));
         }
         // One that ran on it, and on one removed before Lantern had its key, is withheld; by either id.
         for session in ["bbbb-1", "bbbb-n1"] {
             let words = session_words_in(&store, &keys, &chats, session).await;
             assert!(matches!(&words, Some(Err(why)) if why.contains("withheld")), "{session}");
-            assert!(!recap_allowed(words.as_ref()));
+            assert!(!recap_allowed(words.as_ref(), true));
             assert_eq!(title_prompt("first message", words.as_ref().unwrap()), None);
         }
         // The removed one alone is withheld too, once the key of First is readable: it is the hard case, an endpoint nobody had.
@@ -7297,7 +7305,16 @@ mod tests {
         assert!(matches!(&words, Err(why) if why.contains("removed-before-launch")), "{:?}", words.as_ref().err());
         // A conversation Lantern has none of is not a chat that ran on every endpoint: it is none it knows.
         assert!(session_words_in(&store, &keys, &chats, "cccc-unknown").await.is_none());
-        assert!(recap_allowed(None));
+        // ... so for a recap or a title it is every endpoint Lantern knows: no recap while any is saved or noted, and a title hidden
+        // with all their words (held back while one can't be read). A chat Lantern found that ran on none is not held back.
+        assert!(!recap_allowed(None, true));
+        assert!(recap_allowed(None, false));
+        // (The endpoint removed before launch, seen above, is one of those known: it can't be read, so it holds the title back.)
+        let all = session_words_or_all_in(&store, &keys, &chats, "cccc-unknown").await;
+        assert!(matches!(&all, Err(why) if why.contains("withheld")));
+        assert!(title_prompt("first message", &all).is_none());
+        let known = session_words_or_all_in(&store, &keys, &chats, "aaaa-n1").await;
+        assert!(recap_allowed(Some(&known), true) && title_prompt("first message", &known).is_some(), "a chat that ran on none isn't held back by another endpoint's key");
         // A chat in a slot with a restored conversation is found by the session its window knows it by; one with neither is not found.
         assert_eq!(chat_ids(&chats, Some("s2"), &[]).map(|ids| ids.len()), None, "saved conversations aren't open ones: found by session");
         assert_eq!(chat_ids(&chats, Some("w9"), &["bbbb-n1"]).unwrap().len(), 2);
@@ -7403,9 +7420,9 @@ mod tests {
         assert!(shown.contains("Secret") && !shown.contains("secret.test") && !shown.contains(KEY), "{shown}");
         assert_eq!(title_prompt("plain words", &Ok(vec![])).as_deref(), Some("plain words"));
         assert_eq!(title_prompt(&said, &Err("(withheld: no key)".into())), None);
-        assert!(recap_allowed(Some(&Ok(vec![]))));
-        assert!(!recap_allowed(Some(&secret_words())));
-        assert!(!recap_allowed(Some(&Err("(withheld: no key)".into()))));
+        assert!(recap_allowed(Some(&Ok(vec![])), true));
+        assert!(!recap_allowed(Some(&secret_words()), false));
+        assert!(!recap_allowed(Some(&Err("(withheld: no key)".into())), false));
     }
 
     /// What a model is told of a chat for the phone's assistant (the chats' names, what each said last, and the excerpts of what was
