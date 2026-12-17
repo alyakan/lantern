@@ -30,6 +30,42 @@ fn by(mut v: Value, parent: &Option<String>) -> Value {
     v
 }
 
+/// `events` with `hide` run on every string `entries` shows of them (and no other), before anything is cut to a length: what is cut
+/// short afterwards can't keep a piece of what was hidden whole.
+pub fn hidden(events: &[UiEvent], hide: &dyn Fn(String) -> String) -> Vec<UiEvent> {
+    let h = |s: &mut String| *s = hide(std::mem::take(s));
+    events
+        .iter()
+        .map(|event| {
+            let mut event = event.clone();
+            match &mut event {
+                UiEvent::UserText { text, .. } | UiEvent::AssistantText { text, .. } | UiEvent::AgentMessage { text, .. } => h(text),
+                UiEvent::ToolStarted { name, summary, .. } => {
+                    h(name);
+                    h(summary);
+                }
+                UiEvent::ToolFinished { output, .. } => h(output),
+                UiEvent::EditApplied { path, hunks, .. } => {
+                    h(path);
+                    hunks.iter_mut().flat_map(|hunk| hunk.lines.iter_mut()).for_each(h);
+                }
+                UiEvent::AgentStarted { subagent_type, description, .. } => {
+                    h(subagent_type);
+                    h(description);
+                }
+                UiEvent::PermissionRequested { tool_name, .. } => h(tool_name),
+                UiEvent::ShellStarted { command, .. } => h(command),
+                UiEvent::TurnDone { result: Some(result), .. } => h(result),
+                _ => {}
+            }
+            if let UiEvent::AgentMessage { from, .. } = &mut event {
+                h(from);
+            }
+            event
+        })
+        .collect()
+}
+
 /// Every entry of the chat, oldest first, numbered from 1.
 pub fn entries(events: &[UiEvent]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();

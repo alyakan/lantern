@@ -212,6 +212,9 @@ mod tests {
             fn chat_events(&self, _: &str) -> Option<Vec<crate::ui_event::UiEvent>> {
                 None
             }
+            fn guard(&self, _: Option<&str>) -> mcp::BoxFut<mcp::Guard> {
+                Box::pin(async { Ok(vec![]) })
+            }
         }
         std::env::set_var("LANTERN_WEBCLAUDE_PORT", "47999");
         let w = WebClaude::new(Store::load(None));

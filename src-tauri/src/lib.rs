@@ -697,6 +697,11 @@ impl webclaude::mcp::Mac for WebMac {
     fn chat_events(&self, slot: &str) -> Option<Vec<ui_event::UiEvent>> {
         self.app.state::<AppState>().conversations.events_of_slot(slot)
     }
+
+    fn guard(&self, slot: Option<&str>) -> webclaude::mcp::BoxFut<webclaude::mcp::Guard> {
+        let (app, slot) = (self.app.clone(), slot.map(String::from));
+        Box::pin(async move { slot_words(&app.state::<AppState>(), slot.as_deref()).await })
+    }
 }
 
 /// Who a message from web Claude is said to be sent by (UserText's `sent_by`).
@@ -2471,14 +2476,45 @@ fn key_from_shell(answer: Result<Option<String>, cli_locator::NoAnswer>) -> Resu
     }
 }
 
+/// What the words of a chat on `on` that has run on endpoints `ran_on` must not carry out of Lantern, to web Claude, the phone's
+/// assistant or a model that writes a title: Err, in words, while the key of one of those can't be had, which can't be hidden. Asked
+/// for the words of a chat of an endpoint nobody has looked up yet, they are looked up first, under their own locks (see `look_up_seen`).
+pub(crate) async fn chat_words(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, on: Option<GatewayLaunch>, ran_on: &[String]) -> Result<Vec<endpoints::Private>, String> {
+    match words_of(store, keys, on, ran_on).await {
+        Err(w) => Err(format!("(withheld: the key of {} can't be read right now (the Keychain or the login shell didn't give it, or the endpoint was removed before Lantern had it), so it can't be hidden in this chat's words, and they are held back until it can: try again later)", w.of)),
+        Ok(words) => Ok(words),
+    }
+}
+
+/// What must not be read of the endpoint a chat is on (`on`) and every one it has run on (`ran_on`), after those are looked up
+/// (again, if the Keychain refused before: whoever asks wants it now); Err, with which, while a key can't be had.
+async fn words_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, on: Option<GatewayLaunch>, ran_on: &[String]) -> Result<Vec<endpoints::Private>, orchestra::Withheld> {
+    look_up_seen(store, keys, ran_on, true).await;
+    match withheld_of(store, ran_on) {
+        Some(w) => Err(w),
+        None => Ok(threads_words(store, [(on, ran_on.to_vec())])),
+    }
+}
+
+/// `chat_words` of the chat in `slot`: the endpoint it is on and every one its conversation has run on. A chat that isn't open
+/// any more (`slot` None, or one no slot holds) is hidden with the words of every endpoint saved, the only ones its words can have.
+pub(crate) async fn slot_words(state: &AppState, slot: Option<&str>) -> Result<Vec<endpoints::Private>, String> {
+    match slot.filter(|s| state.slots.get(s).is_ok()) {
+        Some(slot) => {
+            let on = state.slots.get(slot).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(|c| c.endpoint.clone()));
+            chat_words(&state.endpoints, &state.provider_keys, on, &ran_on_by(&state.conversations, &state.orchestra, slot)).await
+        }
+        None => {
+            let all: Vec<String> = state.endpoints.list().into_iter().map(|e| e.id).collect();
+            chat_words(&state.endpoints, &state.provider_keys, None, &all).await
+        }
+    }
+}
+
 /// What must not go along when a conversation is handed on: of endpoint `on`, which it is on, and of every one it has run on. An
 /// error, in words, when the key of one of those can't be read, so it can't be taken out: whoever asks stops there.
 async fn private_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, on: Option<GatewayLaunch>, ran_on: &[String]) -> Result<Vec<endpoints::Private>, String> {
-    look_up_seen(store, keys, ran_on, true).await;
-    if let Some(of) = quoted_names(&store.unread(ran_on)) {
-        return Err(format!("The key of {of} couldn't be read (the Keychain or the login shell didn't give it, or that endpoint was removed before Lantern had it), so Lantern can't take it out of what this chat hands on. Nothing was changed. Unlock the Keychain and try again, or save that key again in Settings → Endpoints. If that endpoint was removed, it has to be added back there under the same name, with the same address and the same key it had; otherwise this chat's text can't be handed on safely."));
-    }
-    Ok(threads_words(store, [(on, ran_on.to_vec())]))
+    words_of(store, keys, on, ran_on).await.map_err(|orchestra::Withheld { of, .. }| format!("The key of {of} couldn't be read (the Keychain or the login shell didn't give it, or that endpoint was removed before Lantern had it), so Lantern can't take it out of what this chat hands on. Nothing was changed. Unlock the Keychain and try again, or save that key again in Settings → Endpoints. If that endpoint was removed, it has to be added back there under the same name, with the same address and the same key it had; otherwise this chat's text can't be handed on safely."))
 }
 
 /// Whether a thread of `main` may start again on endpoint `id`: as when it was started, so a switch turned off since holds. A chat
@@ -7045,6 +7081,37 @@ mod tests {
         fn delete(&self, account: &str) -> Result<(), String> {
             self.keys.delete(account)
         }
+    }
+
+    /// What leaves Lantern in a chat's words is hidden with the words of the endpoint it is on and every one it has run on; while a
+    /// key can't be read, why is said and nothing of it goes. The same look-up and words as a provider change takes out.
+    #[tokio::test]
+    async fn the_words_a_chat_may_carry_out_hide_its_endpoints_or_say_why_not() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        let vault = Arc::new(LockedVault::default());
+        let auth = Some(dir.path().join("auth.json"));
+        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let ids: Vec<String> = store.replace(vec![saved("First"), saved("Open")]).unwrap().into_iter().map(|e| e.id).collect();
+        provider_keys::ProviderKeys::new(vault.clone(), auth.clone()).set_endpoint_key(&ids[0], "made-up-key-of-first").unwrap();
+        vault.locked.store(true, SeqCst);
+        let keys = Arc::new(provider_keys::ProviderKeys::new(vault.clone(), auth));
+        let said = || "https://first.test with made-up-key-of-first, and https://open.test".to_string();
+
+        let why = chat_words(&store, &keys, None, &ids).await.err().expect("withheld while the Keychain refuses");
+        assert!(why.starts_with("(withheld") && why.contains("\"First\"") && !why.contains("first.test") && !why.contains("made-up"), "{why}");
+        // A chat that ran on no endpoint has nothing to hide and nothing to wait for.
+        assert!(chat_words(&store, &keys, None, &[]).await.unwrap().is_empty());
+        assert_eq!(vault.reads.load(SeqCst), 1, "its key was asked for once");
+
+        vault.locked.store(false, SeqCst);
+        let words = chat_words(&store, &keys, None, &ids).await.unwrap();
+        assert_eq!(endpoints::hide(said(), &words), "First with (its key), and Open");
+        // The endpoint it is on now is hidden too, even before any chat of it was noted.
+        let on = endpoints::GatewayLaunch { id: ids[1].clone(), url: "https://elsewhere.test".into(), key: Some(endpoints::Secret::new("made-up-key-of-open".into())), auto_mode: false, context_tokens: None, lean: false };
+        let words = chat_words(&store, &keys, Some(on), &ids[..1]).await.unwrap();
+        assert_eq!(endpoints::hide("https://elsewhere.test made-up-key-of-open".into(), &words), "Open (its key)");
     }
 
     /// An endpoint's key is saved but the Keychain won't give it: nothing that was said there is handed on (a provider change and

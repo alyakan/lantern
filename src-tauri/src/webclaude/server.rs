@@ -327,6 +327,9 @@ mod tests {
         fn chat_events(&self, _: &str) -> Option<Vec<crate::ui_event::UiEvent>> {
             None
         }
+        fn guard(&self, _: Option<&str>) -> BoxFut<crate::webclaude::mcp::Guard> {
+            Box::pin(async { Ok(vec![]) })
+        }
     }
 
     fn ctx() -> Ctx {

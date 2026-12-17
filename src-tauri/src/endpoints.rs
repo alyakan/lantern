@@ -249,6 +249,24 @@ pub fn hide(text: String, words: &[Private]) -> String {
     out
 }
 
+/// `hide`, for words that were cut to a length before they got here (they end in '…'): the start of a key or an address that the cut
+/// left at the end goes too, as far as four characters of it. A word too many at the end is only untidy.
+pub fn hide_cut(text: String, words: &[Private]) -> String {
+    let text = hide(text, words);
+    let Some(body) = text.strip_suffix('…') else { return text };
+    let mut keep = body.len();
+    for word in words.iter().filter(|w| w.word.len() > 4) {
+        let (w, b) = (word.word.as_bytes(), body.as_bytes());
+        for n in (4..w.len().min(b.len() + 1)).rev() {
+            if b[b.len() - n..].eq_ignore_ascii_case(&w[..n]) && body.is_char_boundary(b.len() - n) {
+                keep = keep.min(b.len() - n);
+                break;
+            }
+        }
+    }
+    format!("{}…", &body[..keep])
+}
+
 /// A model id as an endpoint names it ("qwen3-coder:30b", "openai/gpt-5", "claude-sonnet-4-5"): wider than Claude's aliases,
 /// but never one that starts with '-' (it would read as a flag) or has a space or a quote in it.
 pub fn valid_endpoint_model(m: &str) -> bool {

@@ -28,7 +28,14 @@ pub trait Mac: Send + Sync + 'static {
     fn chats(&self) -> Vec<ChatLine>;
     /// Everything the chat open in `slot` kept, as events (None: no such chat is open).
     fn chat_events(&self, slot: &str) -> Option<Vec<crate::ui_event::UiEvent>>;
+    /// What the words of the chat in `slot` (None: one that isn't open any more, whose words were kept from before) must not carry
+    /// out: its endpoints' addresses and keys. Err, in words, when a key can't be read, so it can't be hidden: nothing of that
+    /// chat's words goes out then. Looked up first, if nobody has.
+    fn guard(&self, slot: Option<&str>) -> BoxFut<Guard>;
 }
+
+/// See `Mac::guard`.
+pub type Guard = Result<Vec<crate::endpoints::Private>, String>;
 
 pub const PROTOCOLS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -190,6 +197,79 @@ fn name_of(projects: &[(String, String)], folder: &str) -> String {
     projects.iter().find(|(f, _)| f == folder).map(|(_, n)| n.clone()).unwrap_or_else(|| folder.rsplit('/').next().unwrap_or(folder).to_string())
 }
 
+/// The guard (see `Mac::guard`) of each chat asked about in one call, asked of the Mac once for each.
+struct Guards<'a> {
+    mac: &'a dyn Mac,
+    got: std::collections::HashMap<Option<String>, Guard>,
+}
+
+impl<'a> Guards<'a> {
+    fn new(mac: &'a dyn Mac) -> Self {
+        Guards { mac, got: Default::default() }
+    }
+
+    async fn of(&mut self, slot: Option<&str>) -> &Guard {
+        let key = slot.map(String::from);
+        if !self.got.contains_key(&key) {
+            let guard = self.mac.guard(slot).await;
+            self.got.insert(key.clone(), guard);
+        }
+        &self.got[&key]
+    }
+}
+
+/// What of a chat's words is in each field of what the connector hands back, hidden (or, with a key that can't be read, left out
+/// and why said instead): `fields` of `v`, which hold the words of a chat. `cut`: those kept cut to a length (see `hide_cut`).
+fn guarded(v: &mut Value, guard: &Guard, fields: &[&str], cut: &[&str]) {
+    for field in fields {
+        let Some(value) = v.get_mut(*field) else { continue };
+        match guard {
+            Ok(words) if cut.contains(field) => hide_cut_in(value, words),
+            Ok(words) => crate::endpoints::hide_in(value, words),
+            Err(why) => withhold(value, why),
+        }
+    }
+}
+
+fn hide_cut_in(value: &mut Value, words: &[crate::endpoints::Private]) {
+    match value {
+        Value::String(s) => *s = crate::endpoints::hide_cut(std::mem::take(s), words),
+        Value::Array(all) => all.iter_mut().for_each(|v| hide_cut_in(v, words)),
+        Value::Object(all) => all.values_mut().for_each(|v| hide_cut_in(v, words)),
+        _ => {}
+    }
+}
+
+/// `why` in place of the words in `value`; a list of them is left empty.
+fn withhold(value: &mut Value, why: &str) {
+    match value {
+        Value::String(s) => *s = why.to_string(),
+        Value::Array(all) => all.clear(),
+        _ => {}
+    }
+}
+
+/// What a request's view says of its chat: its name, what it said last and why it failed, and the files it changed.
+const REQUEST_WORDS: &[&str] = &["chat", "reply", "reason", "files_changed"];
+/// What an outbox item says of it.
+const ITEM_WORDS: &[&str] = &["chat", "text", "asked", "files_changed", "preview_url"];
+
+async fn guarded_request(guards: &mut Guards<'_>, store: &Store, r: &store::Request, projects: &[(String, String)]) -> Value {
+    let mut v = request_view(r, projects);
+    guarded(&mut v, guards.of(store.request_slot(&r.id).as_deref()).await, REQUEST_WORDS, &["reply", "reason"]);
+    v
+}
+
+async fn guarded_items(guards: &mut Guards<'_>, items: &[store::OutItem]) -> Vec<Value> {
+    let mut out = vec![];
+    for o in items {
+        let mut v = out_view(o);
+        guarded(&mut v, guards.of(o.slot.as_deref()).await, ITEM_WORDS, &["text", "asked"]);
+        out.push(v);
+    }
+    out
+}
+
 fn request_view(r: &store::Request, projects: &[(String, String)]) -> Value {
     let (state, reason) = match &r.status {
         store::Status::Waiting => ("waiting_for_run", None),
@@ -269,14 +349,16 @@ async fn wait(store: &Store, mac: &dyn Mac, args: &Value) -> Result<Value, Strin
         let items = only(store.outbox(filter, mark.as_deref(), 30));
         let timed_out = tokio::time::Instant::now() >= deadline;
         if settled || !items.is_empty() || timed_out {
+            // Asked now, as the words go out (not before the wait): what the chat is on may have changed since.
+            let mut guards = Guards::new(mac);
             let after = items.last().map(|o| o.id.clone()).or(mark);
             let mut v = json!({
                 "state": if settled || !items.is_empty() { "ready" } else { "still_working" },
-                "items": items.iter().map(out_view).collect::<Vec<_>>(),
+                "items": guarded_items(&mut guards, &items).await,
                 "after": after,
             });
             if let Some(r) = id.and_then(|id| store.request(id)) {
-                v["request"] = request_view(&r, &mac.projects().await);
+                v["request"] = guarded_request(&mut guards, store, &r, &mac.projects().await).await;
                 if !settled && r.status == store::Status::Waiting && !store.auto_run() {
                     v["note"] = json!("It still waits for the user's Run in Lantern.");
                 }
@@ -305,6 +387,13 @@ async fn call(store: &Store, mac: &dyn Mac, grant: &str, name: &str, args: &Valu
             let projects = mac.projects().await;
             let only = arg(args, "project").map(str::to_lowercase);
             let links = store.links();
+            let mut guards = Guards::new(mac);
+            let mut titles = std::collections::HashMap::new();
+            for c in mac.chats() {
+                let mut title = json!({"title": c.title});
+                guarded(&mut title, guards.of(Some(&c.slot)).await, &["title"], &[]);
+                titles.insert(c.slot, title["title"].clone());
+            }
             let chats: Vec<Value> = mac.chats().into_iter().filter_map(|c| {
                 let project = c.folder.as_deref().map(|f| name_of(&projects, f));
                 if only.as_ref().is_some_and(|o| project.as_deref().map(str::to_lowercase).as_ref() != Some(o)) {
@@ -312,7 +401,7 @@ async fn call(store: &Store, mac: &dyn Mac, grant: &str, name: &str, args: &Valu
                 }
                 // Work with no design is keyed by its project: it shows no canvas.
                 let canvas = store.canvas_of_slot(&c.slot).filter(|k| !k.starts_with("project:")).and_then(|k| links.iter().find(|l| l.key == k).map(|l| l.canvas.clone()).or(Some(k)));
-                let mut v = json!({"title": c.title, "project": project, "status": c.status, "canvas": canvas});
+                let mut v = json!({"title": titles.get(&c.slot), "project": project, "status": c.status, "canvas": canvas});
                 // Only web Claude's own chats can be sent to, so only they have an id.
                 if let Some(id) = c.conversation.as_deref().filter(|id| store.owns(id)) {
                     v["id"] = json!(id);
@@ -362,7 +451,7 @@ async fn call(store: &Store, mac: &dyn Mac, grant: &str, name: &str, args: &Valu
                 None => store::Place::Usual,
             };
             let r = store.propose_to(Kind::Send, canvas, &title, message, folder, place, grant, now)?;
-            let mut v = request_view(&r, &projects);
+            let mut v = guarded_request(&mut Guards::new(mac), store, &r, &projects).await;
             v["note"] = json!(if store.auto_run() {
                 "Lantern runs this on its own (the user turned that on): it starts in a moment, unless it has no project to run in, which the user then picks. Call wait with this id to hear back when it's done."
             } else {
@@ -373,23 +462,25 @@ async fn call(store: &Store, mac: &dyn Mac, grant: &str, name: &str, args: &Valu
         "check" => {
             let id = need(args, "id")?;
             let r = store.request(id).ok_or("Lantern has no request with that id.")?;
-            Ok(request_view(&r, &mac.projects().await))
+            Ok(guarded_request(&mut Guards::new(mac), store, &r, &mac.projects().await).await)
         }
         "read_outbox" => {
             let items = store.outbox(arg(args, "canvas"), arg(args, "after"), 30);
-            Ok(json!({"items": items.iter().map(out_view).collect::<Vec<_>>()}))
+            Ok(json!({"items": guarded_items(&mut Guards::new(mac), &items).await}))
         }
         "wait" => wait(store, mac, args).await,
         "read_chat" => {
             let number = |name: &str| args.get(name).and_then(Value::as_u64).map(|n| n as usize);
             let slot = store.readable_chat(arg(args, "canvas"), arg(args, "id"))?;
             let events = mac.chat_events(&slot).ok_or("That chat isn't open in Lantern any more.")?;
-            let all = super::transcript::entries(&events);
+            let mut guards = Guards::new(mac);
+            let words = guards.of(Some(&slot)).await.clone()?;
+            let all = super::transcript::entries(&super::transcript::hidden(&events, &|s| crate::endpoints::hide(s, &words)));
             let (entries, earlier, later) = super::transcript::page(&all, number("before"), number("after"));
             let line = mac.chats().into_iter().find(|c| c.slot == slot);
             let projects = mac.projects().await;
             Ok(json!({
-                "chat": line.as_ref().and_then(|c| c.title.clone()),
+                "chat": line.as_ref().and_then(|c| c.title.clone()).map(|t| crate::endpoints::hide(t, &words)),
                 "project": line.as_ref().and_then(|c| c.folder.as_deref()).map(|f| name_of(&projects, f)),
                 "status": line.map(|c| c.status),
                 "total": all.len(),
@@ -400,7 +491,7 @@ async fn call(store: &Store, mac: &dyn Mac, grant: &str, name: &str, args: &Valu
         }
         "answer" => {
             let r = store.propose_answer(need(args, "question_id")?, need(args, "text")?, grant, now)?;
-            let mut v = request_view(&r, &mac.projects().await);
+            let mut v = guarded_request(&mut Guards::new(mac), store, &r, &mac.projects().await).await;
             v["note"] = json!(if store.auto_run() {
                 "Lantern sends this to the chat that asked on its own (the user turned that on). Call wait with this id to hear back."
             } else {
@@ -433,6 +524,180 @@ mod tests {
                 crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "It's blue.".into() },
             ])
         }
+        fn guard(&self, _: Option<&str>) -> BoxFut<Guard> {
+            Box::pin(async { Ok(vec![]) })
+        }
+    }
+
+    const KEY: &str = "sk-made-up-0123456789abcdef";
+    const ADDRESS: &str = "https://secret.test:8443";
+
+    /// A chat that ran on an endpoint at ADDRESS with KEY: every word of it carries them, and `guard` is what Lantern would answer.
+    struct LeakyMac {
+        guard: Guard,
+        asked: std::sync::Mutex<Vec<Option<String>>>,
+    }
+
+    impl LeakyMac {
+        fn hiding() -> LeakyMac {
+            let mut words = crate::endpoints::address_words(ADDRESS, "Secret");
+            words.extend(crate::endpoints::Private::key(KEY));
+            LeakyMac { guard: Ok(words), asked: Default::default() }
+        }
+
+        fn withholding() -> LeakyMac {
+            LeakyMac { guard: Err("(withheld: the key of \"Secret\" can't be read right now, so it can't be hidden here)".into()), asked: Default::default() }
+        }
+    }
+
+    impl Mac for LeakyMac {
+        fn projects(&self) -> BoxFut<Vec<(String, String)>> {
+            FakeMac.projects()
+        }
+        fn chats(&self) -> Vec<ChatLine> {
+            vec![ChatLine { slot: "s1".into(), title: Some(format!("Fix {ADDRESS}")), folder: Some("/dev/rayak".into()), status: "idle".into(), conversation: Some("aaaa-1111".into()) }]
+        }
+        fn chat_events(&self, slot: &str) -> Option<Vec<crate::ui_event::UiEvent>> {
+            use crate::ui_event::{Hunk, UiEvent};
+            let pad = "x".repeat(super::super::transcript::OUTPUT_MAX - 10);
+            (slot == "s1").then(|| vec![
+                UiEvent::UserText { text: format!("use {ADDRESS} with {KEY}"), at: None, sent_by: Some("desktop".into()), images: 0 },
+                UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("calling {ADDRESS}") },
+                UiEvent::ToolStarted { parent: None, tool_use_id: "t1".into(), name: "Bash".into(), summary: format!("curl {ADDRESS} -H 'x-api-key: {KEY}'") },
+                // The key lies across the place the output is cut: hiding after the cut would leave the start of it.
+                UiEvent::ToolFinished { parent: None, tool_use_id: "t1".into(), is_error: false, output: format!("{pad}{KEY}") },
+                UiEvent::EditApplied { parent: None, tool_use_id: "t2".into(), path: format!("notes-{KEY}.txt"), created: false, hunks: vec![Hunk { old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: vec![format!("-{ADDRESS}"), format!("+{KEY}")] }], original: None },
+                UiEvent::AgentStarted { tool_use_id: "a1".into(), subagent_type: "general".into(), description: format!("ping {ADDRESS}"), model: None },
+                UiEvent::AgentMessage { from: "helper".into(), text: format!("saw {KEY}") },
+                UiEvent::ShellStarted { id: "sh".into(), command: format!("echo {KEY}") },
+                UiEvent::TurnDone { is_error: true, result: Some(format!("401 from {ADDRESS} for {KEY}")), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None },
+            ])
+        }
+        fn guard(&self, slot: Option<&str>) -> BoxFut<Guard> {
+            self.asked.lock().unwrap().push(slot.map(String::from));
+            let g = self.guard.clone();
+            Box::pin(async move { g })
+        }
+    }
+
+    async fn tool_on(mac: &dyn Mac, store: &Store, name: &str, args: Value) -> Value {
+        let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}});
+        handle(store, mac, "g", &msg, 100).await.unwrap()["result"].clone()
+    }
+
+    /// A store with one request that ran on canvas c in chat s1, which has said things carrying the endpoint's key and address.
+    fn leaky_store(path: Option<std::path::PathBuf>) -> (Store, String) {
+        let s = Store::load(path);
+        s.set_enabled(true);
+        let r = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
+        s.decide_run(&r.id, true, None).unwrap();
+        s.started(&r.id, "s1", Some(format!("Fix {ADDRESS}")));
+        s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("Done on {ADDRESS} with {KEY}") }, 2);
+        s.on_event("s1", &done(), 2);
+        s.chat_post("s1", Some(format!("Fix {ADDRESS}")), store::OutKind::Note, &format!("preview of {ADDRESS}"), Some("https://claude.ai/artifact/x"), 3).unwrap();
+        (s, r.id)
+    }
+
+    /// Every way the connector hands back a chat's words.
+    async fn everything(mac: &dyn Mac, s: &Store, request: &str) -> Vec<(&'static str, Value)> {
+        let canvas = "https://claude.ai/artifact/abc";
+        vec![
+            ("read_chat", tool_on(mac, s, "read_chat", json!({"canvas": canvas})).await),
+            ("read_chat by id", tool_on(mac, s, "read_chat", json!({"id": request})).await),
+            ("read_outbox", tool_on(mac, s, "read_outbox", json!({})).await),
+            ("check", tool_on(mac, s, "check", json!({"id": request})).await),
+            ("wait", tool_on(mac, s, "wait", json!({"id": request, "seconds": 1})).await),
+            ("list_chats", tool_on(mac, s, "list_chats", json!({})).await),
+        ]
+    }
+
+    /// Neither the key, nor the address, nor a piece of either (a key cut at 20 characters, the host name) goes to web Claude, in
+    /// any tool and any field: what the chat said, did, ran and was called. The name of the endpoint is said instead.
+    #[tokio::test]
+    async fn web_claude_never_reads_the_address_or_key_of_an_endpoint_a_chat_ran_on() {
+        let (s, request) = leaky_store(None);
+        let mac = LeakyMac::hiding();
+        let mut said_instead = 0;
+        for (tool, v) in everything(&mac, &s, &request).await {
+            let text = v.to_string();
+            assert_eq!(v["isError"], json!(false), "{tool}");
+            for secret in [KEY, &KEY[..18], ADDRESS, "secret.test", "8443"] {
+                assert!(!text.contains(secret), "{tool} leaks {secret}: {text}");
+            }
+            said_instead += text.matches("Secret").count();
+        }
+        assert!(said_instead >= 10, "what was hidden is said by the endpoint's name: {said_instead}");
+        assert!(mac.asked.lock().unwrap().iter().all(|s| s.as_deref() == Some("s1")), "the chat's own words are used: {:?}", mac.asked.lock().unwrap());
+    }
+
+    /// With a key that can't be read, nothing the chat said goes out, only why.
+    #[tokio::test]
+    async fn web_claude_reads_only_why_while_the_key_of_a_chats_endpoint_cant_be_read() {
+        let (s, request) = leaky_store(None);
+        let mac = LeakyMac::withholding();
+        for (tool, v) in everything(&mac, &s, &request).await {
+            let text = v.to_string();
+            for secret in [KEY, &KEY[..18], ADDRESS, "secret.test", "Done on", "preview of", "Fix "] {
+                assert!(!text.contains(secret), "{tool} leaks {secret}: {text}");
+            }
+            if tool != "list_chats" {
+                assert!(text.contains("can't be read right now"), "{tool}: {text}");
+            }
+        }
+        // What isn't about the chat's words still comes: the state, the files, the id.
+        let checked = tool_on(&mac, &s, "check", json!({"id": request})).await;
+        assert_eq!(checked["structuredContent"]["state"], "done");
+    }
+
+    /// A reply is cut to a length when it is kept, which can leave the first half of a key at its end: that goes too.
+    #[tokio::test]
+    async fn a_key_cut_in_half_by_the_length_limit_of_a_reply_is_hidden_too() {
+        let s = Store::load(None);
+        s.set_enabled(true);
+        let r = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
+        s.decide_run(&r.id, true, None).unwrap();
+        s.started(&r.id, "s1", None);
+        let said = format!("{}{KEY}{}", "y".repeat(12_000 - 11), " and more");
+        s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: said }, 2);
+        s.on_event("s1", &done(), 2);
+        let mac = LeakyMac::hiding();
+        for (tool, v) in [("check", tool_on(&mac, &s, "check", json!({"id": r.id})).await), ("read_outbox", tool_on(&mac, &s, "read_outbox", json!({})).await)] {
+            let text = v.to_string();
+            assert!(text.contains("yyyy") && !text.contains("sk-made") && !text.contains("sk-m"), "{tool}");
+        }
+    }
+
+    /// Why a request failed is kept cut to a length too (what the turn ended with): a key cut in half at its end goes as well.
+    #[tokio::test]
+    async fn a_key_cut_in_half_by_the_length_limit_of_why_a_request_failed_is_hidden_too() {
+        let s = Store::load(None);
+        s.set_enabled(true);
+        let r = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
+        s.decide_run(&r.id, true, None).unwrap();
+        s.started(&r.id, "s1", None);
+        let failed = crate::ui_event::UiEvent::TurnDone { is_error: true, result: Some(format!("{}{KEY}", "y".repeat(500 - 11))), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        s.on_event("s1", &failed, 2);
+        let v = tool_on(&LeakyMac::hiding(), &s, "check", json!({"id": r.id})).await;
+        let reason = v["structuredContent"]["reason"].as_str().unwrap().to_string();
+        assert!(reason.contains("yyyy") && !reason.contains("sk-m"), "{reason}");
+    }
+
+    /// The words an outbox keeps from before Lantern was restarted belong to no open chat: they are hidden with the words of every
+    /// endpoint Lantern knows (asked for with no chat).
+    #[tokio::test]
+    async fn words_kept_from_before_a_restart_are_hidden_with_every_known_endpoints_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("webclaude.json");
+        let (_, request) = leaky_store(Some(path.clone()));
+        let s = Store::load(Some(path));
+        s.set_enabled(true);
+        let mac = LeakyMac::hiding();
+        for (tool, v) in [("read_outbox", tool_on(&mac, &s, "read_outbox", json!({})).await), ("check", tool_on(&mac, &s, "check", json!({"id": request})).await)] {
+            let text = v.to_string();
+            assert!(!text.contains(KEY) && !text.contains("secret.test"), "{tool}: {text}");
+            assert!(text.contains("Done on") || text.contains("preview of"), "{tool} still says what was said: {text}");
+        }
+        assert!(mac.asked.lock().unwrap().iter().all(|s| s.is_none()), "{:?}", mac.asked.lock().unwrap());
     }
 
     async fn rpc(store: &Store, method: &str, params: Value) -> Value {

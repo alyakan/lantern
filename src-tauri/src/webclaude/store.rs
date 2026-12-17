@@ -797,6 +797,11 @@ impl Store {
         self.propose(Kind::Answer { question: q.id.clone() }, &q.canvas, &q.title, text, folder, grant, now)
     }
 
+    /// The chat request `id` went to, while Lantern runs (see `Request::slot`): `request` leaves it out.
+    pub fn request_slot(&self, id: &str) -> Option<String> {
+        self.saved.lock().unwrap().requests.iter().find(|r| r.id == id).and_then(|r| r.slot.clone())
+    }
+
     pub fn request(&self, id: &str) -> Option<Request> {
         let saved = self.saved.lock().unwrap();
         let mut r = saved.requests.iter().find(|r| r.id == id).cloned()?;
