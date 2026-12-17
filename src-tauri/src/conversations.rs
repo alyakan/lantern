@@ -291,6 +291,21 @@ impl Store {
     pub fn ran_on(&self, slot: &str) -> Vec<String> {
         self.data.lock().unwrap().slots.get(slot).map(|c| c.ran_on.clone()).unwrap_or_default()
     }
+    /// The same for a thread whose coordinator reads `session`: from the saved conversation that is (by either of its ids), as a
+    /// thread asleep since before Lantern was opened has none open in its slot. What is open there counts too.
+    pub fn ran_on_in(&self, slot: &str, session: Option<&str>) -> Vec<String> {
+        let d = self.data.lock().unwrap();
+        let open = d.slots.get(slot);
+        let is = |c: &Conversation, s: &str| c.id == s || c.native_id == s;
+        let saved = session.filter(|s| !open.is_some_and(|c| is(c, s))).and_then(|s| d.chats.get(s).or_else(|| d.chats.values().find(|c| is(c, s))));
+        let mut ids: Vec<String> = saved.map(|c| c.ran_on.clone()).unwrap_or_default();
+        for id in open.iter().flat_map(|c| &c.ran_on) {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        ids
+    }
     /// The slot's conversation now goes on with `handoff` (None: none, as after a /clear).
     pub fn set_handoff(&self, slot: &str, handoff: Option<String>) {
         let mut d = self.data.lock().unwrap();
@@ -736,6 +751,32 @@ mod regression_tests {
         again.attach("w7", again.get("aaaa").unwrap());
         assert_eq!(again.ran_on("w7"), ["a", "b"]);
         assert_eq!(again.ran_on("no chat"), Vec::<String>::new());
+    }
+
+    /// A thread asleep since before Lantern was opened has no chat open: its saved conversation is found by the session its
+    /// coordinator reads, whichever of its two ids that is.
+    #[test]
+    fn a_sleeping_threads_endpoints_come_from_its_saved_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(Some(dir.path().into()));
+        let mut c = chat("aaaa");
+        c.native_id = "native-1".into();
+        c.endpoint = Some("a".into());
+        c.moved_to(ProviderId::Gateway, Some("b".into()));
+        store.attach("w1", c);
+        store.attach("w2", chat("bbbb"));
+        assert_eq!(store.ran_on_in("w1", None), ["a", "b"]);
+        store.flush();
+        let again = Store::load(Some(dir.path().into()));
+        for session in ["aaaa", "native-1"] {
+            assert_eq!(again.ran_on_in("w1", Some(session)), ["a", "b"], "{session}");
+        }
+        assert!(again.ran_on_in("w1", Some("bbbb")).is_empty() && again.ran_on_in("w1", Some("no such")).is_empty() && again.ran_on_in("w1", None).is_empty());
+        // Another conversation open in that slot hides its own as well, not instead.
+        let mut other = chat("cccc");
+        other.endpoint = Some("c".into());
+        again.attach("w1", other);
+        assert_eq!(again.ran_on_in("w1", Some("aaaa")), ["a", "b", "c"]);
     }
 
     #[test]

@@ -177,6 +177,15 @@ pub trait Host: Send + Sync + 'static {
     fn private_words(&self, _main: &str) -> Vec<Private> {
         vec![]
     }
+    /// The names of the endpoints thread `slot` has run on whose key is saved but can't be read just now, so that it can't be hidden
+    /// in what the thread says. None when there are none. As `private_words`, with none of the orchestra's locks held.
+    fn unread_keys(&self, _slot: &str) -> Option<String> {
+        None
+    }
+    /// Looks those keys up again, as `slot` is about to be read.
+    fn look_up_keys<'a>(&'a self, _slot: &'a str) -> Fut<'a, ()> {
+        Box::pin(async {})
+    }
     /// The mode workers of this main agent start in when they run on `provider` (on `endpoint`, when that is one's).
     fn worker_mode(&self, main: &str, provider: ProviderId, endpoint: Option<&ThreadEndpoint>) -> crate::args::Mode;
     /// Where workers' worktrees go (outside the project, so they don't show up in it).
@@ -778,20 +787,32 @@ impl Orchestra {
     /// The same, for what thread `slot` says or asks, before any of it is cut short to be quoted.
     /// Every field a coordinator is shown (see `observe` and `condense`) is named here: nothing in it can fail and let the words
     /// through as they were.
+    /// With a key that can't be read, and so not hidden either, all of it is withheld instead.
     fn hidden_event(&self, slot: &str, ev: &UiEvent) -> Option<UiEvent> {
-        let words = self.host.private_words(&self.parent_of(slot)?);
-        if words.is_empty() {
+        let (withheld, words) = self.kept_from(&self.parent_of(slot)?, slot);
+        if withheld.is_none() && words.is_empty() {
             return None;
         }
+        let hide = |text: String, words: &[Private]| withheld.clone().unwrap_or_else(|| hide(text, words));
         let mut ev = ev.clone();
         match &mut ev {
             UiEvent::UserText { text, .. } | UiEvent::AssistantText { text, .. } | UiEvent::TurnDone { result: Some(text), .. } | UiEvent::ToolStarted { summary: text, .. } | UiEvent::ToolFinished { output: text, .. } | UiEvent::EditApplied { path: text, .. } => {
                 *text = hide(std::mem::take(text), &words);
             }
-            UiEvent::PermissionRequested { input, .. } => hide_in(input, &words),
+            UiEvent::PermissionRequested { input, .. } => match &withheld {
+                Some(said) => replace_in(input, said),
+                None => hide_in(input, &words),
+            },
             _ => {}
         }
         Some(ev)
+    }
+
+    /// What is said in place of thread `slot`'s words while they can't be passed on (see `Host::unread_keys`), and what to hide in
+    /// them otherwise. Asked in this order: a key read in between is among the words.
+    fn kept_from(&self, main: &str, slot: &str) -> (Option<String>, Vec<Private>) {
+        let withheld = self.host.unread_keys(slot).map(|of| format!("(withheld: the key of {of} can't be read right now, so it can't be hidden here; read_thread tries again)"));
+        (withheld, self.host.private_words(main))
     }
 
     async fn call_tool(self: &Arc<Self>, main: &str, tool: &str, args: &Value) -> Result<String, String> {
@@ -1330,6 +1351,10 @@ impl Orchestra {
             (w.folder.clone(), w.session_id.clone(), w.dormant)
         };
         let session = session.ok_or("It hasn't started working yet, so there is nothing to read.")?;
+        self.host.look_up_keys(&id).await;
+        if let Some(of) = self.host.unread_keys(&id) {
+            return Ok(format!("{id}'s conversation is withheld for now: the key of {of}, which it has run on, can't be read from the Keychain, so it can't be hidden in it. Nothing is wrong with the thread. Read it again once the user has unlocked the Keychain, or saved that key again in Settings → Endpoints."));
+        }
         let events = match self.host.live_transcript(&id) {
             Some(read) => read.await?,
             None => {
@@ -2026,6 +2051,10 @@ impl Orchestra {
     /// The user wrote to a worker themselves: the main agent hears of it with its next wake-up, not in a turn of its own. If
     /// the worker had nothing going on, the turn this starts is the user's, and its end doesn't wake the main agent either.
     pub fn note_user_message(&self, slot: &str, text: &str) {
+        let Some(main) = self.parent_of(slot) else { return };
+        // Hidden before it is cut short, which could leave the first half of a key.
+        let (withheld, words) = self.kept_from(&main, slot);
+        let wrote = withheld.unwrap_or_else(|| untrusted(&hide(text.to_string(), &words), 200));
         let mut guard = self.inner.lock().unwrap();
         let inner = &mut *guard;
         let Some(w) = inner.workers.get_mut(slot) else { return };
@@ -2036,7 +2065,7 @@ impl Orchestra {
             w.notice.user_turn = true;
         }
         let (main, name) = (w.parent.clone(), w.name.clone());
-        push_note(inner, &main, format!("[Lantern: the user messaged thread \"{name}\" ({slot}) directly. They wrote (quoted): \"{}\"]", untrusted(text, 200)));
+        push_note(inner, &main, format!("[Lantern: the user messaged thread \"{name}\" ({slot}) directly. They wrote (quoted): \"{wrote}\"]"));
     }
 
     /// The user pressed Stop in a worker's chat (or on the phone): the turn it was in ends as theirs to have stopped, not as
@@ -2073,7 +2102,8 @@ impl Orchestra {
     /// The user answered a worker's question card (in its chat or the lead's): the main agent hears the question and the
     /// answer with its next wake-up, not in a turn of its own. `answered` is AskUserQuestion's input with the answers in.
     pub fn note_question_answered(&self, slot: &str, answered: &Value) {
-        let words = self.parent_of(slot).map(|main| self.host.private_words(&main)).unwrap_or_default();
+        let Some(main) = self.parent_of(slot) else { return };
+        let (withheld, words) = self.kept_from(&main, slot);
         let mut answered = answered.clone();
         // The answers are keyed by the question, which is the thread's own words too.
         if let Some(answers) = answered["answers"].as_object_mut() {
@@ -2081,7 +2111,7 @@ impl Orchestra {
         }
         let mut inner = self.inner.lock().unwrap();
         let Some(w) = inner.workers.get(slot) else { return };
-        let Some(answers) = answers_summary(&answered) else { return };
+        let Some(answers) = answers_summary(&answered).map(|a| withheld.unwrap_or(a)) else { return };
         let main = w.parent.clone();
         let text = format!("[Lantern: thread \"{}\" ({slot}) asked the user with a card, and the user answered it; the answer went straight to the thread. Question → answer (quoted): \"{answers}\"]", w.name);
         push_note(&mut inner, &main, text);
@@ -2338,6 +2368,16 @@ fn finished(w: &mut Worker, id: &str, quoted: &str) -> (Option<String>, Option<S
     }
 }
 
+
+/// `said` in place of every string of `value`.
+fn replace_in(value: &mut Value, said: &str) {
+    match value {
+        Value::String(s) => *s = said.to_string(),
+        Value::Array(all) => all.iter_mut().for_each(|v| replace_in(v, said)),
+        Value::Object(all) => all.values_mut().for_each(|v| replace_in(v, said)),
+        _ => {}
+    }
+}
 
 /// Puts news for main agent `main` in front of its next wake-up (the oldest go past `MAX_NOTES`).
 fn push_note(inner: &mut Inner, main: &str, text: String) {

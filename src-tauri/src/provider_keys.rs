@@ -344,6 +344,20 @@ impl ProviderKeys {
         Ok(())
     }
 
+    /// An endpoint's saved key, for what must be hidden of it: the Keychain is asked again if it wouldn't give it before. An error
+    /// only when it won't now: Ok(None) when there is none, nothing is saved or it is gone from the Keychain. Blocking.
+    pub fn read_endpoint_key(&self, id: &str) -> Result<Option<Secret>, String> {
+        if !self.saved.lock().unwrap().endpoint_keys.iter().any(|e| e == id) {
+            return Ok(None);
+        }
+        self.ensure_loaded();
+        if let Some(key) = self.cache.lock().unwrap().endpoints.get(id) {
+            return Ok(Some(key.clone()));
+        }
+        // (A key saved while this was reading is newer than what it finds: that one stays.)
+        Ok(self.vault.get(&format!("endpoint:{id}"))?.map(|key| self.cache.lock().unwrap().endpoints.entry(id.to_string()).or_insert(key).clone()))
+    }
+
     /// An endpoint's saved key, if it has one. Ok(None) when it has none (it may name an environment variable instead); an
     /// error when it has one that can't be read: such a chat never starts on another credential.
     pub fn endpoint_key(&self, id: &str) -> Result<Option<Secret>, String> {
@@ -554,6 +568,26 @@ mod tests {
         *vault.fail_reads.lock().unwrap() = true;
         again.load();
         assert!(again.endpoint_key("openrouter").err().unwrap().contains("can't be read"));
+    }
+
+    /// For what must be hidden of it, the Keychain is asked again after it refused: a chat can't start on the key it had then, but
+    /// one that can be read by now is found. None there, or none saved, is no failure.
+    #[test]
+    fn a_key_that_couldnt_be_read_is_read_again_and_none_saved_is_no_failure() {
+        let (k, vault) = keys();
+        k.set_endpoint_key("openrouter", KEY).unwrap();
+        let again = ProviderKeys::new(vault.clone(), None);
+        *again.saved.lock().unwrap() = k.saved.lock().unwrap().clone();
+        *vault.fail_reads.lock().unwrap() = true;
+        assert!(again.read_endpoint_key("openrouter").is_err());
+        assert!(again.read_endpoint_key("never saved").unwrap().is_none());
+        *vault.fail_reads.lock().unwrap() = false;
+        assert_eq!(again.read_endpoint_key("openrouter").unwrap().unwrap().expose(), KEY);
+        assert_eq!(again.endpoint_key("openrouter").unwrap().unwrap().expose(), KEY);
+        // On the list, but gone from the Keychain (removed in Keychain Access).
+        let gone = ProviderKeys::new(Arc::new(Memory::default()), None);
+        *gone.saved.lock().unwrap() = k.saved.lock().unwrap().clone();
+        assert!(gone.read_endpoint_key("openrouter").unwrap().is_none());
     }
 
     #[test]

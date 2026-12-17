@@ -26,6 +26,9 @@ struct FakeHost {
     /// More of the user's endpoints (an id and a name), which are off.
     endpoints_off: Mutex<Vec<(&'static str, &'static str)>>,
     private: Mutex<Vec<crate::endpoints::Private>>,
+    /// The endpoint whose key can't be read, and whether a look-up finds it.
+    unread: Mutex<Option<String>>,
+    unlocked: Mutex<bool>,
     /// The user's limit on agents running at once across Lantern (None: as many as a team may have).
     limit: Mutex<Option<usize>>,
     /// The project's setup lines, and how long one may run.
@@ -80,6 +83,17 @@ impl Host for FakeHost {
     }
     fn private_words(&self, _: &str) -> Vec<crate::endpoints::Private> {
         self.private.lock().unwrap().clone()
+    }
+    fn unread_keys(&self, _: &str) -> Option<String> {
+        self.unread.lock().unwrap().clone()
+    }
+    fn look_up_keys<'a>(&'a self, _: &'a str) -> Fut<'a, ()> {
+        Box::pin(async move {
+            if *self.unlocked.lock().unwrap() {
+                *self.unread.lock().unwrap() = None;
+                self.private.lock().unwrap().push(Private::key("made-up-key").unwrap());
+            }
+        })
     }
     fn worker_mode(&self, _: &str, provider: ProviderId, endpoint: Option<&ThreadEndpoint>) -> crate::args::Mode {
         // As the app does it: what the main agent allows, then what the worker's provider can run.
@@ -477,6 +491,59 @@ async fn a_coordinator_never_reads_an_endpoints_address_or_key() {
         assert!(!text.contains("192.168") && !text.contains("sk-secret"), "{text}");
     }
     assert!(read[3].contains("No answer from My PC"), "{}", read[3]);
+}
+
+/// A thread's endpoint whose key can't be read: it can't be taken out of what the thread says, so none of that is passed on until
+/// it can.
+#[tokio::test]
+async fn a_thread_whose_endpoints_key_cant_be_read_is_withheld_until_it_can() {
+    let (host, o, _repo, _wt) = setup();
+    *host.private.lock().unwrap() = vec![Private::address("http://192.168.1.20:8080", "My PC")];
+    *host.unread.lock().unwrap() = Some("\"My PC\"".into());
+    spawn(&o, "x").await;
+    let said = "It answers to made-up-key now";
+    *host.transcript.lock().unwrap() = vec![UiEvent::AssistantText { parent: None, block_id: "b".into(), text: said.into() }];
+    o.observe("w1", &UiEvent::SessionStarted { session_id: "sess-1".into(), model: "m".into(), cwd: "/".into(), permission_mode: "auto".into(), claude_version: "1".into() });
+    o.observe("w1", &UiEvent::PermissionRequested { request_id: "p".into(), tool_name: "Bash".into(), input: json!({"command": "curl -H made-up-key", "env": ["made-up-key"]}) });
+    let mut read = vec![call(&o, "list_threads", json!({})).await.unwrap()];
+    o.observe("w1", &UiEvent::PermissionRequested { request_id: "q".into(), tool_name: QUESTION_TOOL.into(), input: json!({"questions": [{"question": "Is made-up-key right?"}]}) });
+    read.push(call(&o, "list_threads", json!({})).await.unwrap());
+    o.note_question_answered("w1", &json!({"answers": {"Is made-up-key right?": "made-up-key, yes"}}));
+    o.note_user_message("w1", "use made-up-key");
+    // (The text alone, then a turn that ends with none of its own.)
+    o.observe("w1", &UiEvent::AssistantText { parent: None, block_id: "b".into(), text: said.into() });
+    o.observe("w1", &done(""));
+    o.observe("w1", &done(said));
+    read.extend(host.wakes());
+    read.push(call(&o, "list_threads", json!({})).await.unwrap());
+    read.push(call(&o, "read_thread", json!({"id": "w1"})).await.unwrap());
+    read.push(call(&o, "read_thread", json!({"id": "w1", "entry": 0})).await.unwrap());
+    for text in &read {
+        assert!(!text.contains("made-up-key") && text.contains("My PC") && text.contains("can't be read"), "{text}");
+    }
+    // What happened is still told, only not in the thread's words.
+    let wakes = host.wakes().join("\n");
+    assert!(wakes.contains("finished") && wakes.contains("the user answered it") && wakes.contains("the user messaged thread"), "{wakes}");
+
+    // The Keychain is unlocked: the next read shows it, with the key hidden, and so does what comes after.
+    *host.unlocked.lock().unwrap() = true;
+    let shown = call(&o, "read_thread", json!({"id": "w1"})).await.unwrap();
+    assert!(shown.contains("It answers to (its key) now"), "{shown}");
+    o.observe("w1", &done(said));
+    assert!(host.wakes().last().unwrap().contains("It answers to (its key) now"), "{:?}", host.wakes());
+}
+
+/// What the user writes to a thread is cut short for the note too: what must not be read goes before that.
+#[tokio::test]
+async fn a_key_cut_in_half_by_the_note_of_the_users_message_is_hidden_too() {
+    let (host, o, _repo, _wt) = setup();
+    *host.private.lock().unwrap() = vec![Private::key("made-up-key-123456").unwrap()];
+    spawn(&o, "x").await;
+    for pad in 180..200 {
+        o.note_user_message("w1", &format!("{} made-up-key-123456 is the key", "a".repeat(pad)));
+    }
+    let notes = queued(&o, "s1").join("\n");
+    assert!(notes.contains("aaa") && !notes.contains("made"), "{notes}");
 }
 
 /// What is cut short to be quoted can't end in the first half of an address: it is hidden before, not after.

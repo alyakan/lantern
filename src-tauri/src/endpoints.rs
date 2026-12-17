@@ -382,6 +382,15 @@ pub const GONE: &str = "That endpoint isn't set up any more, so the thread wasn'
 /// Each endpoint's addresses, with the key it had there, by its id.
 type Seen = HashMap<String, Vec<(String, Option<Secret>)>>;
 
+/// Why an endpoint's key isn't known, though a chat ran there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NoKey {
+    /// One is saved, but the Keychain wouldn't give it.
+    Unread,
+    /// The variable it names isn't set in the login shell (or the shell didn't say in time).
+    Unset,
+}
+
 /// The endpoints the user has set up, kept in the app's data folder.
 pub struct EndpointStore {
     path: Option<PathBuf>,
@@ -389,6 +398,10 @@ pub struct EndpointStore {
     /// The addresses and keys a chat may have read while Lantern has been open, by endpoint: an endpoint changed or removed since
     /// is still in what was said on it. In memory only, never saved.
     seen: Mutex<Seen>,
+    /// Those looked up without finding their key, until it is found.
+    keyless: Mutex<HashMap<String, NoKey>>,
+    /// Held through a look-up, so chats that need the same endpoint at once look it up once.
+    pub looking_up: tokio::sync::Mutex<()>,
 }
 
 impl EndpointStore {
@@ -407,7 +420,7 @@ impl EndpointStore {
                 clean(e).ok().map(|e| Endpoint { id, ..e })
             })
             .collect();
-        EndpointStore { path, items: Mutex::new(items), seen: Mutex::default() }
+        EndpointStore { path, items: Mutex::new(items), seen: Mutex::default(), keyless: Mutex::default(), looking_up: Default::default() }
     }
 
     pub fn list(&self) -> Vec<Endpoint> {
@@ -420,6 +433,17 @@ impl EndpointStore {
 
     /// Endpoint `id` is at `url` with `key`, and a chat has run on it like that (see `private_words`).
     pub fn note_seen(&self, id: &str, url: &str, key: Option<&Secret>) {
+        self.add_seen(id, url, key);
+        self.keyless.lock().unwrap().remove(id);
+    }
+
+    /// The same, but its key couldn't be had.
+    pub fn note_keyless(&self, id: &str, url: &str, why: NoKey) {
+        self.keyless.lock().unwrap().insert(id.to_string(), why);
+        self.add_seen(id, url, None);
+    }
+
+    fn add_seen(&self, id: &str, url: &str, key: Option<&Secret>) {
         let mut seen = self.seen.lock().unwrap();
         let all = seen.entry(id.to_string()).or_default();
         let this = (url.to_string(), key.cloned());
@@ -428,8 +452,16 @@ impl EndpointStore {
         }
     }
 
-    pub fn is_seen(&self, id: &str) -> bool {
-        self.seen.lock().unwrap().contains_key(id)
+    /// Whether `id` must be looked up before what was said on it is hidden. `again`: also when that was done and its key wasn't had.
+    pub fn to_look_up(&self, id: &str, again: bool) -> bool {
+        !self.seen.lock().unwrap().contains_key(id) || (again && self.keyless.lock().unwrap().contains_key(id))
+    }
+
+    /// The names of those of endpoints `ids` whose saved key couldn't be read (or that nobody has looked up yet): it may be in what
+    /// was said there, and can't be hidden. One the user removed, one with no key and one whose variable isn't set aren't among them.
+    pub fn unread(&self, ids: &[String]) -> Vec<String> {
+        let missing = |id: &String| self.to_look_up(id, false) || self.keyless.lock().unwrap().get(id) == Some(&NoKey::Unread);
+        ids.iter().filter(|id| missing(id)).filter_map(|id| self.get(id)).map(|e| quotable(&e.name)).collect()
     }
 
     /// What another chat must never read of endpoint `id`: every address and key it has had while Lantern has been open, as far as a

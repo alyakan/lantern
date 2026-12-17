@@ -1667,9 +1667,21 @@ impl orchestra::Host for AppHost {
         let state = self.app.state::<AppState>();
         let threads = state.orchestra.workers_of(main).into_iter().map(|slot| {
             let cfg = state.slots.get(&slot).ok().and_then(|s| s.config.lock().unwrap().clone());
-            (cfg.and_then(|c| c.endpoint), state.conversations.ran_on(&slot))
+            (cfg.and_then(|c| c.endpoint), ran_on_by(&state, &slot))
         });
         threads_words(&state.endpoints, threads)
+    }
+
+    fn unread_keys(&self, slot: &str) -> Option<String> {
+        let state = self.app.state::<AppState>();
+        quoted_names(&state.endpoints.unread(&ran_on_by(&state, slot)))
+    }
+
+    fn look_up_keys<'a>(&'a self, slot: &'a str) -> orchestra::Fut<'a, ()> {
+        Box::pin(async move {
+            let state = self.app.state::<AppState>();
+            look_up_seen(&state.endpoints, &state.provider_keys, &ran_on_by(&state, slot), true).await;
+        })
     }
 
     fn worker_mode(&self, main: &str, provider: ProviderId, endpoint: Option<&endpoints::ThreadEndpoint>) -> Mode {
@@ -2387,23 +2399,48 @@ fn threads_words(store: &endpoints::EndpointStore, threads: impl IntoIterator<It
     words
 }
 
+/// The ids of the endpoints thread `slot`'s conversation has run on, asleep or not (see `conversations::Store::ran_on_in`).
+fn ran_on_by(state: &AppState, slot: &str) -> Vec<String> {
+    state.conversations.ran_on_in(slot, state.orchestra.session_of(slot).as_deref())
+}
+
+/// Each of `names` in quotes; None when there are none.
+fn quoted_names(names: &[String]) -> Option<String> {
+    (!names.is_empty()).then(|| names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(" and "))
+}
+
 /// Looks up the address and key of those of endpoints `ids` that no chat has started on since Lantern was opened, so what was said
 /// on them earlier is hidden too (see `EndpointStore::private_words`). Before a conversation that ran on them can be read by another
-/// chat or handed on: hiding can't wait for the Keychain or a login shell. One that is gone, or whose key can't be had, has none.
-async fn look_up_seen(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, ids: &[String]) {
-    for id in ids.iter().filter(|id| !store.is_seen(id)) {
+/// chat or handed on: hiding can't wait for the Keychain or a login shell. One that is gone has none.
+/// One whose key can't be had is kept as that (see `EndpointStore::unread`), and looked up once more only for who asks `again`.
+async fn look_up_seen(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, ids: &[String], again: bool) {
+    if !ids.iter().any(|id| store.to_look_up(id, again)) {
+        return;
+    }
+    let _one_at_a_time = store.looking_up.lock().await;
+    for id in ids.iter().filter(|id| store.to_look_up(id, again)) {
         let Some(endpoint) = store.get(id) else { continue };
         let (keys, e) = (keys.clone(), endpoint.clone());
         // As `endpoint_launch` finds it: the key saved in Settings, else the variable named there.
-        let key = tauri::async_runtime::spawn_blocking(move || match (keys.endpoint_key(&e.id), e.key_env.as_deref()) {
-            (Ok(None), Some(name)) => cli_locator::login_shell_var(name).map(|k| Some(endpoints::Secret::new(k))),
-            (key, _) => key.ok(),
+        let key = tauri::async_runtime::spawn_blocking(move || match (keys.read_endpoint_key(&e.id), e.key_env.as_deref()) {
+            (Ok(None), Some(name)) => cli_locator::login_shell_var(name).map(|k| Some(endpoints::Secret::new(k))).ok_or(endpoints::NoKey::Unset),
+            (key, _) => key.map_err(|_| endpoints::NoKey::Unread),
         });
-        // (One that couldn't be had is looked for again the next time.)
-        if let Ok(Some(key)) = key.await {
-            store.note_seen(id, &endpoint.url, key.as_ref());
+        match key.await.unwrap_or(Err(endpoints::NoKey::Unread)) {
+            Ok(key) => store.note_seen(id, &endpoint.url, key.as_ref()),
+            Err(why) => store.note_keyless(id, &endpoint.url, why),
         }
     }
+}
+
+/// What must not go along when a conversation is handed on: of endpoint `on`, which it is on, and of every one it has run on. An
+/// error, in words, when the key of one of those can't be read, so it can't be taken out: whoever asks stops there.
+async fn private_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, on: Option<GatewayLaunch>, ran_on: &[String]) -> Result<Vec<endpoints::Private>, String> {
+    look_up_seen(store, keys, ran_on, true).await;
+    if let Some(of) = quoted_names(&store.unread(ran_on)) {
+        return Err(format!("The key of {of} couldn't be read from the Keychain, so Lantern can't take it out of what this chat hands on. Nothing was changed. Unlock the Keychain and try again, or save that key again in Settings → Endpoints."));
+    }
+    Ok(threads_words(store, [(on, ran_on.to_vec())]))
 }
 
 /// Whether a thread of `main` may start again on endpoint `id`: as when it was started, so a switch turned off since holds. A chat
@@ -3347,8 +3384,7 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             let providers = if leads { available_providers(provider).await } else { vec![] };
             // So is what must not go to the new provider of the endpoints it ran on.
             let ran_on = state.conversations.ran_on(slot);
-            look_up_seen(&state.endpoints, &state.provider_keys, &ran_on).await;
-            let private = threads_words(&state.endpoints, [(cfg.endpoint.clone(), ran_on)]);
+            let private = private_of(&state.endpoints, &state.provider_keys, cfg.endpoint.clone(), &ran_on).await?;
             // Held from the look at whether it is at rest until the new agent is up, as an account move does: a thread's note that
             // comes meanwhile waits for the new agent, and the conversation read under it is all there is (a turn can't end in
             // between and be left out of the handoff).
@@ -3491,8 +3527,7 @@ async fn continue_fresh(app: AppHandle, state: State<'_, AppState>, slot: String
     let worktree = { let s = s.clone(); tauri::async_runtime::spawn_blocking(move || s.work_folder()).await.ok().flatten() };
     let lead = format!("Conversation continued in a fresh session, with only its words carried over.{}", worktree.map(|w| format!(" {}", workdir::handoff_line(&w))).unwrap_or_default());
     // Its provider may not be the one it said all of this on.
-    look_up_seen(&state.endpoints, &state.provider_keys, &chat.ran_on).await;
-    let private = threads_words(&state.endpoints, [(cfg.endpoint.clone(), chat.ran_on.clone())]);
+    let private = private_of(&state.endpoints, &state.provider_keys, cfg.endpoint.clone(), &chat.ran_on).await?;
     let handoff = conversations::handoff_note(&lead, &chat.handoff(handoff_room(&cfg), &private));
     cfg.resume = None;
     cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(&handoff));
@@ -4185,6 +4220,8 @@ async fn orchestra_adopt_asleep(state: State<'_, AppState>, main: String, slot: 
     if !history::valid_id(&session_id) {
         return Err("Not a session id.".into());
     }
+    // Before the Lead can read it: what it said on an endpoint is in its saved conversation.
+    look_up_seen(&state.endpoints, &state.provider_keys, &state.conversations.ran_on_in(&slot, Some(&session_id)), false).await;
     state.orchestra.register_asleep(&main, &slot, &name, std::path::Path::new(&folder), &session_id, branch.as_deref(), user_chat).await
 }
 
@@ -5650,7 +5687,7 @@ async fn open_session(
         cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(handoff));
     }
     // Before a coordinator can read it as its thread.
-    look_up_seen(&state.endpoints, &state.provider_keys, archived.as_ref().map_or(&[], |c| &c.ran_on)).await;
+    look_up_seen(&state.endpoints, &state.provider_keys, archived.as_ref().map_or(&[], |c| &c.ran_on), false).await;
     enroll(&state, &slot, &s, &cfg.helper.role);
     let provider = chat_info(&cfg);
     if let Some(mut chat) = archived {
@@ -6915,16 +6952,88 @@ mod tests {
         provider_keys::Vault::set(&*vault, &format!("endpoint:{a}"), "made-up-key-of-a").unwrap();
         let (store, keys, chats) = open();
         let chat = chats.get("aaaa").unwrap();
-        look_up_seen(&store, &keys, &chat.ran_on).await;
+        look_up_seen(&store, &keys, &chat.ran_on, false).await;
         chats.attach("w1", chat);
         assert_eq!(read(&store, &chats, said()), hidden);
-        // Its key can't be read just now: its address is hidden all the same, and its key is looked for again the next time.
-        let (store, keys, chats) = open();
-        chats.attach("w1", chats.get("aaaa").unwrap());
-        *vault.fail_reads.lock().unwrap() = true;
-        look_up_seen(&store, &keys, &chats.ran_on("w1")).await;
-        assert_eq!(read(&store, &chats, "https://a.test".into()), "First");
-        assert!(!store.is_seen(&a));
+        // Asleep since then, with no chat open: the same, for the one it is still on (B) as well, by either id of its session.
+        let mut chat = chats.get("aaaa").unwrap();
+        chat.native_id = "native-1".into();
+        chats.attach("w1", chat);
+        chats.flush();
+        for session in ["aaaa", "native-1"] {
+            let (store, keys, chats) = open();
+            look_up_seen(&store, &keys, &chats.ran_on_in("w1", Some(session)), false).await;
+            let words = threads_words(&store, [(None, chats.ran_on_in("w1", Some(session)))]);
+            assert_eq!(endpoints::hide(said(), &words), hidden, "{session}");
+        }
+    }
+
+    /// Counts the reads, and refuses them while `locked`.
+    #[derive(Default)]
+    struct LockedVault {
+        keys: provider_keys::Memory,
+        locked: std::sync::atomic::AtomicBool,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+    impl provider_keys::Vault for LockedVault {
+        fn get(&self, account: &str) -> Result<Option<endpoints::Secret>, String> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.locked.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("locked".into());
+            }
+            self.keys.get(account)
+        }
+        fn set(&self, account: &str, key: &str) -> Result<(), String> {
+            self.keys.set(account, key)
+        }
+        fn delete(&self, account: &str) -> Result<(), String> {
+            self.keys.delete(account)
+        }
+    }
+
+    /// An endpoint's key is saved but the Keychain won't give it: nothing that was said there is handed on (a provider change and
+    /// Continue fresh stop, in words) until it can be read. No key, or a variable that isn't set any more, stops nobody.
+    #[tokio::test]
+    async fn a_chat_is_not_handed_on_while_an_endpoints_key_cant_be_read() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        let vault = Arc::new(LockedVault::default());
+        let auth = Some(dir.path().join("auth.json"));
+        let saved = |name: &str, key_env: Option<&str>| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: key_env.map(Into::into), models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let ids: Vec<String> = store.replace(vec![saved("First", None), saved("Open", None), saved("Unset", Some("LANTERN_TEST_NEVER_SET"))]).unwrap().into_iter().map(|e| e.id).collect();
+        provider_keys::ProviderKeys::new(vault.clone(), auth.clone()).set_endpoint_key(&ids[0], "made-up-key-of-first").unwrap();
+        vault.locked.store(true, SeqCst);
+        let keys = provider_keys::ProviderKeys::new(vault.clone(), auth);
+        let said = || "https://first.test with made-up-key-of-first".to_string();
+
+        // Many sleeping threads listed at once: each endpoint's key is asked for once, not once for each thread.
+        tokio::join!(look_up_seen(&store, &keys, &ids[..1], false), look_up_seen(&store, &keys, &ids[..1], false), look_up_seen(&store, &keys, &ids[..1], false));
+        let asked = vault.reads.load(SeqCst);
+        look_up_seen(&store, &keys, &ids[..1], false).await;
+        assert_eq!((asked <= 2, vault.reads.load(SeqCst)), (true, asked), "{asked}");
+        // Its address is hidden meanwhile, and whoever asks is told its key can't be.
+        assert_eq!(endpoints::hide("https://first.test".into(), &threads_words(&store, [(None, ids.clone())])), "First");
+        assert_eq!(store.unread(&ids[..1]), ["First"]);
+
+        let why = private_of(&store, &keys, None, &ids).await.err().expect("stops");
+        assert!(why.contains("\"First\"") && why.contains("Nothing was changed") && why.contains("try again") && !why.contains("first.test"), "{why}");
+        assert!(private_of(&store, &keys, None, &ids[1..]).await.is_ok());
+        assert!(store.unread(&ids[1..]).is_empty());
+
+        // Read once it can be.
+        vault.locked.store(false, SeqCst);
+        let words = private_of(&store, &keys, None, &ids).await.unwrap();
+        assert_eq!(endpoints::hide(said(), &words), "First with (its key)");
+        assert!(store.unread(&ids).is_empty());
+
+        // One the user removed while its key couldn't be read keeps nobody.
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        vault.locked.store(true, SeqCst);
+        let keys = provider_keys::ProviderKeys::new(vault.clone(), Some(dir.path().join("auth.json")));
+        assert!(private_of(&store, &keys, None, &ids).await.is_err());
+        store.replace(vec![]).unwrap();
+        assert!(private_of(&store, &keys, None, &ids).await.is_ok());
     }
 
     /// What decides whether a thread on an endpoint is lowered, whoever asks (its coordinator's Permissions or provider changed, or it
