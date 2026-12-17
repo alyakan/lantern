@@ -26,6 +26,8 @@ struct DecideSheet: View {
     /// Answers that didn't go: each brings a fresh swipe back.
     @State private var tries = 0
     @State private var gaveUp = false
+    /// Each "Try again" restarts the wait; the id keeps an old timer from ending a new try.
+    @State private var attempt = 0
 
     var body: some View {
         let state = model.sync.state
@@ -37,12 +39,24 @@ struct DecideSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if let asked {
                         content(asked, others: others.count)
-                    } else if !state.waitingLoaded, !gaveUp {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 40).tint(theme.muted)
                     } else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("This was answered already").font(.lantern(.heading)).foregroundStyle(theme.ink)
-                            Text("It isn't waiting on you any more.").font(.lantern(.callout)).foregroundStyle(theme.muted)
+                        switch unansweredStance(loaded: state.waitingLoaded, gaveUp: gaveUp) {
+                        case .listening:
+                            ProgressView().frame(maxWidth: .infinity).padding(.top, 40).tint(theme.muted)
+                        case .answered:
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("This was answered already").font(.lantern(.heading)).foregroundStyle(theme.ink)
+                                Text("It isn't waiting on you any more.").font(.lantern(.callout)).foregroundStyle(theme.muted)
+                            }
+                        case .silent:
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Your Mac hasn't answered yet").font(.lantern(.heading)).foregroundStyle(theme.ink)
+                                Text("This may still be waiting on you.").font(.lantern(.callout)).foregroundStyle(theme.muted)
+                                Button("Try again") { retry() }
+                                    .font(.lantern(.callout).weight(.semibold))
+                                    .foregroundStyle(theme.accentInk)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
                         }
                     }
                 }
@@ -74,11 +88,18 @@ struct DecideSheet: View {
             guard !Task.isCancelled else { return }
             leave()
         }
-        .task {
+        .task(id: attempt) {
             // Opened before the phone knows what waits: the Mac gets a few seconds to say, then it is taken as gone.
             try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled else { return }
             gaveUp = true
         }
+    }
+
+    private func retry() {
+        gaveUp = false
+        attempt += 1
+        Task { await model.sync.refreshWaiting() }
     }
 
     private func heading(_ asked: Waiting?) -> some View {

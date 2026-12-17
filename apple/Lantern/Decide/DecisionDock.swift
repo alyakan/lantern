@@ -46,16 +46,18 @@ struct DecisionDock: View {
                         VStack(spacing: 2) {
                             SwipeToAllow(compact: true) { go(true, answers: nil, message: nil) }
                                 .id("\(item.id):\(tries)")
-                            HStack(spacing: 18) {
-                                QuietAction(label: sent == false ? (note.isEmpty ? "Denied" : "Replied") : "Deny", disabled: sent != nil) {
-                                    go(false, answers: nil, message: nil)
-                                }
-                                QuietAction(label: "Reply instead", disabled: sent != nil) {
-                                    withAnimation(.smooth) { replying = true }
-                                    noteFocused = true
+                            // Once sent, the row leaves the layout; a denial being sent still says "Denied".
+                            if sent != true {
+                                HStack(spacing: 18) {
+                                    QuietAction(label: sent == false ? (note.isEmpty ? "Denied" : "Replied") : "Deny", disabled: sent != nil) {
+                                        go(false, answers: nil, message: nil)
+                                    }
+                                    QuietAction(label: "Reply instead", disabled: sent != nil) {
+                                        withAnimation(.smooth) { replying = true }
+                                        noteFocused = true
+                                    }
                                 }
                             }
-                            .opacity(sent == true ? 0 : 1)
                         }
                     }
                 }
@@ -69,6 +71,7 @@ struct DecisionDock: View {
         .padding(.bottom, 6)
         .animation(.smooth(duration: 0.3), value: small)
         .animation(.smooth(duration: 0.3), value: replying)
+        .animation(.smooth(duration: 0.3), value: sent)
     }
 
     private func header(_ view: PromptView) -> some View {
@@ -90,9 +93,17 @@ struct DecisionDock: View {
             }
             Spacer(minLength: 4)
             if let from {
-                Button("Open thread", action: from.open)
-                    .font(.lantern(.footnote).weight(.semibold))
-                    .foregroundStyle(theme.ink2)
+                Button(action: from.open) {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.muted)
+                        .frame(width: 30, height: 30)
+                        .background(theme.surface, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open thread")
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             } else {
                 Button("Details", action: details)
                     .font(.lantern(.footnote).weight(.semibold))
@@ -109,6 +120,8 @@ struct DecisionDock: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(small ? "Show the decision again" : "Make the decision small")
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
         }
     }
 
@@ -121,7 +134,7 @@ struct DecisionDock: View {
     /// repeat it; "CLAUDE WANTS TO RUN"; "NEEDS YOUR OK".
     private func kicker(_ view: PromptView) -> String {
         guard view.kind == .question else { return view.tag == "Run a command" ? "CLAUDE WANTS TO RUN" : "NEEDS YOUR OK" }
-        let who = from.map { "THREAD “\($0.title.uppercased())” ASKS" } ?? "CLAUDE ASKS"
+        let who = from.map { "ASKED BY “\($0.title.uppercased())”" } ?? "CLAUDE ASKS"
         let header = single(view) ? view.questions[0].header.trimmingCharacters(in: .whitespaces) : ""
         return header.isEmpty ? who : "\(who) · \(header.uppercased())"
     }

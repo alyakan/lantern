@@ -75,6 +75,21 @@ public func outcomeWhenFailed(_ o: DecideOutcome, _ why: String) -> DecideOutcom
     return .failed(why)
 }
 
+/// What the decision sheet shows while the phone has no word of the thing waiting: the Mac's list loaded and it isn't there
+/// (answered already), still listening for the Mac's word (the spinner), or the wait ended with no word (offer to try again).
+public enum UnansweredStance: Equatable, Sendable {
+    case answered
+    case listening
+    case silent
+}
+
+/// `loaded` is the Mac's waiting list having come in; `gaveUp` is the few seconds' wait ending with no word of it.
+public func unansweredStance(loaded: Bool, gaveUp: Bool) -> UnansweredStance {
+    if loaded { return .answered }
+    return gaveUp ? .silent : .listening
+}
+
+
 /// How long what it came to stays before the screen goes by itself: what this phone just did is short to read, a swipe closing to
 /// a check says it all, and what someone else did is news, so it stays longer. Nil while it is open.
 public func closeAfter(_ o: DecideOutcome) -> Duration? {

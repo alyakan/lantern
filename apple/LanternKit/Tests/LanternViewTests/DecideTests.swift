@@ -100,6 +100,22 @@ struct OutcomeTests {
     }
 }
 
+@Suite("What the sheet shows while nothing waits")
+struct UnansweredStanceTests {
+    @Test func theMacsListLoadedMeansItWasAnswered() {
+        #expect(unansweredStance(loaded: true, gaveUp: false) == .answered)
+        #expect(unansweredStance(loaded: true, gaveUp: true) == .answered)
+    }
+
+    @Test func beforeTheWaitEndsItListens() {
+        #expect(unansweredStance(loaded: false, gaveUp: false) == .listening)
+    }
+
+    @Test func afterTheWaitEndsWithNoWordItOffersToTryAgain() {
+        #expect(unansweredStance(loaded: false, gaveUp: true) == .silent)
+    }
+}
+
 @Suite("Going through what waits, one after another")
 struct ReviewQueueTests {
     @Test func theOldestOtherComesNext() {

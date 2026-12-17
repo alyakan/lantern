@@ -32,8 +32,12 @@ struct SwipeToAllow: View {
                     .font(.lantern(.callout).weight(.semibold))
                     .foregroundStyle(allowed ? theme.onAccent : theme.accentInk)
                     .opacity(allowed ? 1 : 1 - progress * 1.4)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
                     .frame(maxWidth: .infinity)
-                    .padding(.leading, allowed ? 0 : knob * 0.6)
+                    // Clear of the knob while dragging; centred in the free part of the track.
+                    .padding(.leading, allowed ? 0 : knob + 8)
+                    .padding(.trailing, allowed ? 0 : 12)
                 Circle()
                     .fill(allowed ? theme.onAccent : theme.accent)
                     .frame(width: knob, height: knob)

@@ -146,6 +146,8 @@ struct QuestionForm: View {
             }
             .buttonStyle(.plain)
             .disabled(answers == nil || sending)
+            // A light tap only when the send starts.
+            .sensoryFeedback(.selection, trigger: sending) { _, now in now }
         }
     }
 

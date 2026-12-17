@@ -49,8 +49,11 @@ struct NeedsYouHero: View {
                     Text(more)
                         .font(.lantern(.footnote))
                         .foregroundStyle(theme.muted)
-                        .frame(maxWidth: .infinity, minHeight: 24)
+                        // 44 pt tap area without growing the card: the shape is set at 44 pt, then the extra height
+                        // is pulled back as padding.
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
+                        .padding(.vertical, -10)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Goes through what waits, the oldest first")
