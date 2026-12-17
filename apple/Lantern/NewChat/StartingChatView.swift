@@ -69,7 +69,7 @@ struct StartingChatView: View {
         }
         // The chat's own box, there from the start: what is typed is kept for the chat (under this start until the Mac has it).
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Composer(text: $draft, working: false, placeholder: "Sends once your chat starts", canRun: false, held: $held, send: queue, stop: {})
+            Composer(text: $draft, working: false, placeholder: "Sends once your chat starts", canRun: false, held: $held, send: { _ in queue() }, stop: {})
         }
         .onAppear {
             draft = model.drafts.load(id)

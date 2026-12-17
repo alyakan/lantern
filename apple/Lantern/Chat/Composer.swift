@@ -19,7 +19,9 @@ struct Composer: View {
     @Binding var held: [String]
     /// The chat's files, for Add code's From a file; nil when the Mac doesn't send them.
     var files: CodeFiles?
-    let send: () -> Void
+    /// Sends what is in the box: true when it was typed as a terminal command. Told, not read back from the text: a held paste
+    /// that starts with "!" goes first in the message and must not turn it into a command.
+    let send: (_ asCommand: Bool) -> Void
     let stop: () -> Void
     @Environment(\.theme) private var theme
     @FocusState private var focused: Bool
@@ -198,11 +200,12 @@ struct Composer: View {
     /// Sends what is typed with the pastes and code held above it (the held first), and empties the cards.
     private func sendAll() {
         dictation.cancel()
-        if !held.isEmpty, !terminal {
+        let asCommand = terminal
+        if !held.isEmpty, !asCommand {
             text = messageWith(held: held, text: text)
             held = []
         }
-        send()
+        send(asCommand)
     }
 
     /// The microphone: says the message instead of typing it. Red while it listens; a tap then stops it.

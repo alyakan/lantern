@@ -470,8 +470,8 @@ struct ChatScreen: View {
         return model.sync.has("shell")
     }
 
-    private func send() {
-        if isTerminal(draft, canRun: canRun) {
+    private func send(asCommand: Bool) {
+        if asCommand {
             Task { await runCommand(commandTyped(commandOf(draft)).trimmingCharacters(in: .whitespaces)) }
             return
         }
