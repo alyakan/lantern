@@ -387,18 +387,32 @@ type Seen = HashMap<String, Vec<(String, Option<Secret>)>>;
 pub enum NoKey {
     /// One is saved, but the Keychain wouldn't give it.
     Unread,
-    /// The variable it names isn't set in the login shell (or the shell didn't say in time).
+    /// The variable it names isn't set in the login shell: the shell said so.
     Unset,
+    /// The login shell didn't answer (it timed out, or failed): the variable may be set.
+    NoAnswer,
+    /// It was removed before Lantern had its key (before this Lantern was opened, say): what it was can't be known.
+    Gone,
+}
+
+impl NoKey {
+    /// Whether what was said on it is withheld: its key may be in it, and can't be hidden. An endpoint whose variable the login
+    /// shell said isn't set has no key to hide.
+    fn withholds(self) -> bool {
+        self != NoKey::Unset
+    }
 }
 
 /// How long a variable found unset in the login shell is taken as still unset, unless its endpoint names another one.
 const UNSET_FOR: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// An endpoint looked up without its key: why, when, and the variable it named then.
+/// An endpoint looked up without its key: why, when, and its name and the variable it named then (its name stays when it is
+/// removed, so the user is told which one to add back).
 struct Keyless {
     why: NoKey,
     at: std::time::Instant,
     key_env: Option<String>,
+    name: String,
 }
 
 /// The endpoints the user has set up, kept in the app's data folder.
@@ -450,9 +464,24 @@ impl EndpointStore {
 
     /// The same, but its key couldn't be had.
     pub fn note_keyless(&self, id: &str, url: &str, why: NoKey) {
-        let key_env = self.get(id).and_then(|e| e.key_env);
-        self.keyless.lock().unwrap().insert(id.to_string(), Keyless { why, at: std::time::Instant::now(), key_env });
+        self.add_keyless(id, why);
         self.add_seen(id, url, None);
+    }
+
+    /// Endpoint `id` is removed: when that was before Lantern had its key, what was said on it is withheld (see `unread`) until it is
+    /// added back. One looked up before keeps what was found then (every chat started on it was noted with its key, see `note_seen`).
+    pub fn note_gone(&self, id: &str) {
+        if !self.seen.lock().unwrap().contains_key(id) {
+            self.add_keyless(id, NoKey::Gone);
+        }
+    }
+
+    fn add_keyless(&self, id: &str, why: NoKey) {
+        let now = self.get(id);
+        let key_env = now.as_ref().and_then(|e| e.key_env.clone());
+        let mut keyless = self.keyless.lock().unwrap();
+        let name = now.map(|e| e.name).or_else(|| keyless.get(id).map(|k| k.name.clone())).unwrap_or_else(|| id.to_string());
+        keyless.insert(id.to_string(), Keyless { why, at: std::time::Instant::now(), key_env, name });
     }
 
     fn add_seen(&self, id: &str, url: &str, key: Option<&Secret>) {
@@ -465,16 +494,16 @@ impl EndpointStore {
     }
 
     /// Whether `id` must be looked up before what was said on it is hidden. `again`: also when that was done and the Keychain refused
-    /// its key. A variable found unset is asked for again only once its endpoint names another, or after a while.
+    /// its key, or the login shell didn't answer. A variable found unset is asked for again only once its endpoint names another, or
+    /// after a while; one removed before its key was had, only once it is added back.
     pub fn to_look_up(&self, id: &str, again: bool) -> bool {
-        if !self.seen.lock().unwrap().contains_key(id) {
-            return true;
-        }
+        let seen = self.seen.lock().unwrap().contains_key(id);
         let key_env = || self.get(id).and_then(|e| e.key_env);
         match self.keyless.lock().unwrap().get(id) {
-            Some(k) if k.why == NoKey::Unread => again,
-            Some(k) => k.at.elapsed() >= UNSET_FOR || k.key_env != key_env(),
-            None => false,
+            Some(k) if k.why == NoKey::Gone => self.get(id).is_some(),
+            Some(k) if k.why == NoKey::Unset => !seen || k.at.elapsed() >= UNSET_FOR || k.key_env != key_env(),
+            Some(_) => again || !seen,
+            None => !seen,
         }
     }
 
@@ -483,20 +512,20 @@ impl EndpointStore {
         self.looking_up.lock().unwrap().entry(id.to_string()).or_default().clone()
     }
 
-    /// The names of those of endpoints `ids` whose saved key the Keychain wouldn't give: it may be in what was said there, and can't
-    /// be hidden. One the user removed, one with no key and one whose variable isn't set aren't among them.
+    /// The names of those of endpoints `ids` looked up without their key, though they may have one: the Keychain wouldn't give it,
+    /// the login shell didn't answer, or it was removed before Lantern had it. It may be in what was said there, and can't be hidden.
+    /// Removing one changes nothing: it is named by the name it had. One with no key and one whose variable isn't set aren't among
+    /// them.
     pub fn unread(&self, ids: &[String]) -> Vec<String> {
-        let refused = |id: &String| self.keyless.lock().unwrap().get(id).is_some_and(|k| k.why == NoKey::Unread);
-        self.names(ids.iter().filter(|id| refused(id)))
+        let keyless = self.keyless.lock().unwrap();
+        ids.iter().filter_map(|id| keyless.get(id)).filter(|k| k.why.withholds()).map(|k| quotable(&k.name)).collect()
     }
 
-    /// The names of those of endpoints `ids` nobody has looked up yet (see `to_look_up`), so their keys aren't known either.
+    /// The names of those of endpoints `ids` nobody has looked up yet (see `to_look_up`), so their keys aren't known either: by
+    /// their names, or their ids once removed.
     pub fn unchecked(&self, ids: &[String]) -> Vec<String> {
-        self.names(ids.iter().filter(|id| !self.seen.lock().unwrap().contains_key(*id)))
-    }
-
-    fn names<'a>(&self, ids: impl Iterator<Item = &'a String>) -> Vec<String> {
-        ids.filter_map(|id| self.get(id)).map(|e| quotable(&e.name)).collect()
+        let unchecked = |id: &&String| !self.seen.lock().unwrap().contains_key(*id) && !self.keyless.lock().unwrap().contains_key(*id);
+        ids.iter().filter(unchecked).map(|id| quotable(&self.get(id).map_or_else(|| id.clone(), |e| e.name))).collect()
     }
 
     /// What another chat must never read of endpoint `id`: every address and key it has had while Lantern has been open, as far as a

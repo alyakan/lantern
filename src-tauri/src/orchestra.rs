@@ -823,7 +823,7 @@ impl Orchestra {
     /// them otherwise. Asked in this order: a key read in between is among the words.
     fn kept_from(&self, main: &str, slot: &str) -> (Option<String>, Vec<Private>) {
         let withheld = self.host.unread_keys(slot).map(|w| match w.refused {
-            true => format!("(withheld: the key of {} can't be read from the Keychain right now, so it can't be hidden here; read_thread tries again)", w.of),
+            true => format!("(withheld: the key of {} can't be read right now (the Keychain or the login shell didn't give it, or the endpoint was removed before Lantern had it), so it can't be hidden here; read_thread tries again)", w.of),
             false => format!("(withheld until Lantern has looked up the key of {}; list_threads and read_thread show it then)", w.of),
         });
         (withheld, self.host.private_words(main))
@@ -1389,7 +1389,7 @@ impl Orchestra {
         let session = session.ok_or("It hasn't started working yet, so there is nothing to read.")?;
         self.host.look_up_keys(&id, true).await;
         if let Some(w) = self.host.unread_keys(&id) {
-            return Ok(format!("{id}'s conversation is withheld for now: the key of {}, which it has run on, can't be read from the Keychain, so it can't be hidden in it. Nothing is wrong with the thread. Read it again once the user has unlocked the Keychain, or saved that key again in Settings → Endpoints.", w.of));
+            return Ok(format!("{id}'s conversation is withheld for now: the key of {}, which it has run on, can't be read right now (the Keychain or the login shell didn't give it, or that endpoint was removed before Lantern had it), so it can't be hidden in it. Nothing is wrong with the thread. Read it again once the user has unlocked the Keychain or saved that key again in Settings → Endpoints, or, if that endpoint was removed, added it back there under the same name with its key.", w.of));
         }
         self.refresh_keys(main, std::slice::from_ref(&id)).await;
         let events = match self.host.live_transcript(&id) {

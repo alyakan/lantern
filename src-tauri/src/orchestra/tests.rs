@@ -599,7 +599,7 @@ async fn a_sleeping_thread_whose_key_cant_be_read_is_withheld_then_shown_once_it
     crate::adopt_asleep(&real.store, &real.keys, &real.chats, &o, asleep).await.unwrap();
     *host.transcript.lock().unwrap() = vec![UiEvent::AssistantText { parent: None, block_id: "b".into(), text: SAID_ON_FIRST.into() }];
     let mut read = vec![call(&o, "list_threads", json!({})).await.unwrap(), call(&o, "read_thread", json!({"id": "w9"})).await.unwrap()];
-    assert!(read[0].contains("w9 \"Old\" — asleep") && read[1].contains("can't be read from the Keychain") && read[1].contains("\"First\""), "{read:?}");
+    assert!(read[0].contains("w9 \"Old\" — asleep") && read[1].contains("can't be read right now") && read[1].contains("\"First\""), "{read:?}");
     // It wakes and finishes a turn: the note and its latest line are withheld too, and say why.
     o.observe("w9", &UiEvent::SessionStarted { session_id: "5e55-9".into(), model: "m".into(), cwd: "/".into(), permission_mode: "auto".into(), claude_version: "1".into() });
     o.observe("w9", &done(SAID_ON_FIRST));
@@ -608,7 +608,7 @@ async fn a_sleeping_thread_whose_key_cant_be_read_is_withheld_then_shown_once_it
     for text in &read {
         assert!(!text.contains("made-up") && !text.contains("first.test") && !text.contains("answers to"), "{text}");
     }
-    assert!(read[2].contains("can't be read from the Keychain") && read[3].contains("latest: (withheld: the key of 'First' can't be read"), "{read:?}");
+    assert!(read[2].contains("can't be read right now") && read[3].contains("latest: (withheld: the key of 'First' can't be read"), "{read:?}");
 
     *vault.fail_reads.lock().unwrap() = false;
     let shown = [call(&o, "list_threads", json!({})).await.unwrap(), call(&o, "read_thread", json!({"id": "w9"})).await.unwrap()];

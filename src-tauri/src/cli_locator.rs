@@ -143,26 +143,37 @@ fn user_shell() -> String {
     std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
 }
 
-/// The text between the markers, ignoring anything the shell's rc files print around it.
-fn extract_marked(stdout: &str) -> Option<String> {
+/// The text between the markers, ignoring anything the shell's rc files print around it: None when they aren't both there (the shell never got to say it), Some(None) when they are,
+/// with nothing between them.
+fn marked(stdout: &str) -> Option<Option<String>> {
     let start = stdout.find(BEGIN)? + BEGIN.len();
     let len = stdout[start..].find(END)?;
     let value = stdout[start..start + len].trim();
-    (!value.is_empty()).then(|| value.to_string())
+    Some((!value.is_empty()).then(|| value.to_string()))
 }
 
 /// Evaluates `expr` in an interactive login shell (`-ilc`), so both ~/.zprofile and ~/.zshrc are read.
 /// nvm and similar tools usually set PATH in ~/.zshrc, which a plain login shell (`-lc`) skips.
 fn shell_value(shell: &str, expr: &str, timeout: Duration) -> Option<String> {
+    shell_answer(shell, expr, timeout).ok().flatten()
+}
+
+/// A shell that didn't answer: it couldn't start, timed out, or ended before it printed what it was asked.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NoAnswer;
+
+/// `shell_value`, but Err when the shell didn't answer (it couldn't start, timed out, or ended before it printed the value),
+/// and Ok(None) only when it answered with nothing.
+fn shell_answer(shell: &str, expr: &str, timeout: Duration) -> Result<Option<String>, NoAnswer> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let script = format!("printf '%s%s%s' '{BEGIN}' {expr} '{END}'");
     // The output goes to a file, not a pipe: a background job from an rc file can hold a pipe open forever, and
     // reading it would block past the timeout. The file is unlinked at once; only this handle reads it.
     let path = std::env::temp_dir().join(format!("lantern-shell-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
-    let mut out = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path).ok()?;
+    let mut out = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path).map_err(|_| NoAnswer)?;
     let _ = std::fs::remove_file(&path);
     let mut cmd = Command::new(shell);
-    cmd.args(["-ilc", &script]).stdin(Stdio::null()).stdout(Stdio::from(out.try_clone().ok()?)).stderr(Stdio::null());
+    cmd.args(["-ilc", &script]).stdin(Stdio::null()).stdout(Stdio::from(out.try_clone().map_err(|_| NoAnswer)?)).stderr(Stdio::null());
     // Its own session, which is its own group too (the pid is the group id), so a timeout stops what the rc files started
     // as well. A session, not just a group: an interactive shell in a background group of the terminal Lantern was started
     // from (`tauri dev`) is stopped by it, and the read below would only ever time out.
@@ -172,7 +183,7 @@ fn shell_value(shell: &str, expr: &str, timeout: Duration) -> Option<String> {
             Ok(())
         });
     }
-    let mut child = cmd.spawn().ok()?;
+    let mut child = cmd.spawn().map_err(|_| NoAnswer)?;
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -182,14 +193,28 @@ fn shell_value(shell: &str, expr: &str, timeout: Duration) -> Option<String> {
                 unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Err(NoAnswer);
             }
         }
     }
     let mut bytes = Vec::new();
-    out.seek(SeekFrom::Start(0)).ok()?;
-    out.read_to_end(&mut bytes).ok()?;
-    extract_marked(&String::from_utf8_lossy(&bytes))
+    out.seek(SeekFrom::Start(0)).map_err(|_| NoAnswer)?;
+    out.read_to_end(&mut bytes).map_err(|_| NoAnswer)?;
+    marked(&String::from_utf8_lossy(&bytes)).ok_or(NoAnswer)
+}
+
+/// The variable `name` in `shell`, as `login_shell_var` reads it, telling a shell that answered without it apart from one that
+/// didn't answer (it timed out, or ended before it said anything).
+fn var_in(shell: &str, name: &str, timeout: Duration) -> Result<Option<String>, NoAnswer> {
+    shell_answer(shell, &format!("\"${{{name}}}\""), timeout)
+}
+
+/// `login_shell_var`, but Err when the login shell didn't answer: the variable may well be set.
+pub fn login_shell_var_answered(name: &str) -> Result<Option<String>, NoAnswer> {
+    if !crate::endpoints::valid_key_env(name) {
+        return Ok(None);
+    }
+    var_in(&user_shell(), name, SHELL_TIMEOUT)
 }
 
 /// `name` is one of this file's own constants, never user input: it goes into a shell command.
@@ -208,10 +233,7 @@ pub fn login_shell_path() -> Option<String> {
 /// none of it. None when it isn't set or is empty, or `name` isn't a variable's name: it goes into a shell command, so
 /// nothing but capital letters, digits and '_' ever does.
 pub fn login_shell_var(name: &str) -> Option<String> {
-    if !crate::endpoints::valid_key_env(name) {
-        return None;
-    }
-    shell_value(&user_shell(), &format!("\"${{{name}}}\""), SHELL_TIMEOUT)
+    login_shell_var_answered(name).ok().flatten()
 }
 
 pub fn is_executable(p: &Path) -> bool {
@@ -243,6 +265,26 @@ mod tests {
         assert!(!Path::new("/tmp/lantern-injected").exists());
     }
 
+    /// A shell that answered without the variable is told apart from one that didn't answer: only the first means it isn't set.
+    #[test]
+    fn a_shell_that_answers_without_a_variable_is_told_apart_from_one_that_doesnt_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = |name: &str, body: &str| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.to_str().unwrap().to_string()
+        };
+        let answers = shell("answers", "#!/bin/sh\nLANTERN_TEST_SET_8=made-up-value\nexport LANTERN_TEST_SET_8\nshift\nexec /bin/sh -c \"$1\"\n");
+        assert_eq!(var_in(&answers, "LANTERN_TEST_SET_8", Duration::from_secs(5)), Ok(Some("made-up-value".into())));
+        assert_eq!(var_in(&answers, "LANTERN_TEST_UNSET_8", Duration::from_secs(5)), Ok(None));
+        let slow = shell("slow", "#!/bin/sh\nsleep 10\n");
+        assert_eq!(var_in(&slow, "LANTERN_TEST_SET_8", Duration::from_millis(300)), Err(NoAnswer));
+        let fails = shell("fails", "#!/bin/sh\necho 'rc file broke'\nexit 1\n");
+        assert_eq!(var_in(&fails, "LANTERN_TEST_SET_8", Duration::from_secs(5)), Err(NoAnswer));
+        assert_eq!(var_in("/no/such/shell", "LANTERN_TEST_SET_8", Duration::from_secs(5)), Err(NoAnswer));
+    }
+
     #[test]
     fn executable_detection() {
         let dir = tempfile::tempdir().unwrap();
@@ -269,9 +311,10 @@ mod tests {
     #[test]
     fn extracts_the_marked_value_from_noisy_shell_output() {
         let noisy = "Welcome to oh-my-zsh!\n__LANTERN_BEGIN__/opt/homebrew/bin:/Users/x/.nvm/versions/node/v22/bin__LANTERN_END__\nbye";
-        assert_eq!(extract_marked(noisy).as_deref(), Some("/opt/homebrew/bin:/Users/x/.nvm/versions/node/v22/bin"));
-        assert_eq!(extract_marked("__LANTERN_BEGIN____LANTERN_END__"), None);
-        assert_eq!(extract_marked("no markers"), None);
+        assert_eq!(marked(noisy).flatten().as_deref(), Some("/opt/homebrew/bin:/Users/x/.nvm/versions/node/v22/bin"));
+        assert_eq!(marked("__LANTERN_BEGIN____LANTERN_END__"), Some(None));
+        assert_eq!(marked("no markers"), None);
+        assert_eq!(marked("__LANTERN_BEGIN__cut off"), None);
     }
 
     #[test]

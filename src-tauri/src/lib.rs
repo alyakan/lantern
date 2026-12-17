@@ -2416,8 +2416,8 @@ pub(crate) fn ran_on_by(chats: &conversations::Store, orchestra: &orchestra::Orc
     chats.ran_on_in(slot, orchestra.session_of(slot).as_deref())
 }
 
-/// Why what a thread that ran on endpoints `ids` said is withheld from its coordinator (see `orchestra::Withheld`): a key the
-/// Keychain refused, first, else one nobody has looked up. None when every key is known (or there is none to know).
+/// Why what a thread that ran on endpoints `ids` said is withheld from its coordinator (see `orchestra::Withheld`): a key that
+/// couldn't be had (see `EndpointStore::unread`), first, else one nobody has looked up. None when every key is known (or there is none to know).
 pub(crate) fn withheld_of(store: &endpoints::EndpointStore, ids: &[String]) -> Option<orchestra::Withheld> {
     if let Some(of) = quoted_names(&store.unread(ids)) {
         return Some(orchestra::Withheld { of, refused: true });
@@ -2432,8 +2432,9 @@ fn quoted_names(names: &[String]) -> Option<String> {
 
 /// Looks up the address and key of those of endpoints `ids` that no chat has started on since Lantern was opened, so what was said
 /// on them earlier is hidden too (see `EndpointStore::private_words`). Before a conversation that ran on them can be read by another
-/// chat or handed on: hiding can't wait for the Keychain or a login shell. One that is gone has none.
-/// One whose key can't be had is kept as that (see `EndpointStore::unread`), and looked up once more only for who asks `again`.
+/// chat or handed on: hiding can't wait for the Keychain or a login shell. One removed before its key was had is kept as that, and
+/// what was said on it stays withheld until it is added back. One whose key can't be had is kept as that (see
+/// `EndpointStore::unread`), and looked up once more only for who asks `again`.
 /// Each endpoint is looked up under its own lock: whoever needs it waits for a look-up already going, and nobody waits on another's.
 pub(crate) async fn look_up_seen(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, ids: &[String], again: bool) {
     for id in ids.iter().filter(|id| store.to_look_up(id, again)) {
@@ -2443,11 +2444,14 @@ pub(crate) async fn look_up_seen(store: &endpoints::EndpointStore, keys: &Arc<pr
         if !store.to_look_up(id, again) {
             continue;
         }
-        let Some(endpoint) = store.get(id) else { continue };
+        let Some(endpoint) = store.get(id) else {
+            store.note_gone(id);
+            continue;
+        };
         let (keys, e) = (keys.clone(), endpoint.clone());
         // As `endpoint_launch` finds it: the key saved in Settings, else the variable named there.
         let key = tauri::async_runtime::spawn_blocking(move || match (keys.read_endpoint_key(&e.id), e.key_env.as_deref()) {
-            (Ok(None), Some(name)) => cli_locator::login_shell_var(name).map(|k| Some(endpoints::Secret::new(k))).ok_or(endpoints::NoKey::Unset),
+            (Ok(None), Some(name)) => key_from_shell(cli_locator::login_shell_var_answered(name)),
             (key, _) => key.map_err(|_| endpoints::NoKey::Unread),
         });
         match key.await.unwrap_or(Err(endpoints::NoKey::Unread)) {
@@ -2457,12 +2461,22 @@ pub(crate) async fn look_up_seen(store: &endpoints::EndpointStore, keys: &Arc<pr
     }
 }
 
+/// What the login shell's answer for an endpoint's variable says of its key: only a shell that answered without it says it isn't
+/// set. One that didn't answer (timed out, or failed) may have it.
+fn key_from_shell(answer: Result<Option<String>, cli_locator::NoAnswer>) -> Result<Option<endpoints::Secret>, endpoints::NoKey> {
+    match answer {
+        Ok(Some(key)) => Ok(Some(endpoints::Secret::new(key))),
+        Ok(None) => Err(endpoints::NoKey::Unset),
+        Err(cli_locator::NoAnswer) => Err(endpoints::NoKey::NoAnswer),
+    }
+}
+
 /// What must not go along when a conversation is handed on: of endpoint `on`, which it is on, and of every one it has run on. An
 /// error, in words, when the key of one of those can't be read, so it can't be taken out: whoever asks stops there.
 async fn private_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, on: Option<GatewayLaunch>, ran_on: &[String]) -> Result<Vec<endpoints::Private>, String> {
     look_up_seen(store, keys, ran_on, true).await;
     if let Some(of) = quoted_names(&store.unread(ran_on)) {
-        return Err(format!("The key of {of} couldn't be read from the Keychain, so Lantern can't take it out of what this chat hands on. Nothing was changed. Unlock the Keychain and try again, or save that key again in Settings → Endpoints."));
+        return Err(format!("The key of {of} couldn't be read (the Keychain or the login shell didn't give it, or that endpoint was removed before Lantern had it), so Lantern can't take it out of what this chat hands on. Nothing was changed. Unlock the Keychain and try again, or save that key again in Settings → Endpoints. If that endpoint was removed, add it back there under the same name, with its key, and try again."));
     }
     Ok(threads_words(store, [(on, ran_on.to_vec())]))
 }
@@ -7080,13 +7094,54 @@ mod tests {
         assert_eq!(endpoints::hide(said(), &words), "First with (its key)");
         assert!(store.unread(&ids).is_empty());
 
-        // One the user removed while its key couldn't be read keeps nobody.
+        // One the user removed while its key couldn't be read stays withheld, by the name it had: removing it reveals nothing. Added
+        // back under that name, with its key, it is the same endpoint again, and read.
         let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
         vault.locked.store(true, SeqCst);
         let keys = provider_keys::ProviderKeys::new(vault.clone(), Some(dir.path().join("auth.json")));
         assert!(private_of(&store, &keys, None, &ids).await.is_err());
         store.replace(vec![]).unwrap();
+        let why = private_of(&store, &keys, None, &ids).await.err().expect("still withheld");
+        assert!(why.contains("\"First\"") && why.contains("same name"), "{why}");
+        assert_eq!(withheld_of(&store, &ids).map(|w| (w.of, w.refused)), Some(("\"First\"".to_string(), true)));
+        vault.locked.store(false, SeqCst);
+        assert!(private_of(&store, &keys, None, &ids).await.is_err());
+        let back = store.replace(vec![saved("First", None)]).unwrap();
+        assert_eq!(back[0].id, ids[0]);
         assert!(private_of(&store, &keys, None, &ids).await.is_ok());
+    }
+
+    /// A thread that ran on an endpoint removed before this Lantern ever had its key (removed before a restart, say): its key can't
+    /// be known, so its words are withheld, named by its id. A login shell that didn't answer is no "not set": the key is looked
+    /// for again, and the words wait meanwhile.
+    #[tokio::test]
+    async fn an_endpoint_removed_before_its_key_was_had_or_a_shell_that_didnt_answer_keeps_the_words_withheld() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        let keys = provider_keys::ProviderKeys::new(Arc::new(provider_keys::Memory::default()), None);
+        let gone = vec!["old-pc".to_string()];
+        look_up_seen(&store, &keys, &gone, false).await;
+        assert_eq!(withheld_of(&store, &gone).map(|w| (w.of, w.refused)), Some(("\"old-pc\"".to_string(), true)));
+        assert!(private_of(&store, &keys, None, &gone).await.is_err());
+
+        assert!(matches!(key_from_shell(Err(cli_locator::NoAnswer)), Err(endpoints::NoKey::NoAnswer)));
+        assert!(matches!(key_from_shell(Ok(None)), Err(endpoints::NoKey::Unset)));
+        assert_eq!(key_from_shell(Ok(Some("made-up-key".into()))).ok().flatten().map(|k| k.expose().to_string()).as_deref(), Some("made-up-key"));
+        let saved = endpoints::Endpoint { id: String::new(), name: "Shell".into(), url: "https://shell.test".into(), key_env: Some("LANTERN_TEST_KEY_9".into()), models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let id = store.replace(vec![saved]).unwrap()[0].id.clone();
+        let ids = vec![id.clone()];
+        store.note_keyless(&id, "https://shell.test", endpoints::NoKey::NoAnswer);
+        assert_eq!(withheld_of(&store, &ids).map(|w| (w.of, w.refused)), Some(("\"Shell\"".to_string(), true)));
+        assert!(store.to_look_up(&id, true) && !store.to_look_up(&id, false));
+        assert_eq!(endpoints::hide("https://shell.test".into(), &threads_words(&store, [(None, ids.clone())])), "Shell");
+        // It answers this time: read.
+        store.note_seen(&id, "https://shell.test", Some(&endpoints::Secret::new("made-up-key-9".into())));
+        assert!(withheld_of(&store, &ids).is_none());
+        // One looked up with no key at all and then removed is no failure: there was nothing to hide.
+        store.note_seen(&id, "https://open.test", None);
+        store.replace(vec![]).unwrap();
+        look_up_seen(&store, &keys, &ids, true).await;
+        assert!(withheld_of(&store, &ids).is_none() && private_of(&store, &keys, None, &ids).await.is_ok());
     }
 
     /// What decides whether a thread on an endpoint is lowered, whoever asks (its coordinator's Permissions or provider changed, or it
