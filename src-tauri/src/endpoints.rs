@@ -447,6 +447,21 @@ pub struct EndpointStore {
     looking_up: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
+/// How soon a key that couldn't be had is asked for again by whoever isn't waiting on it (see `Retry::Quietly`).
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether to look up again an endpoint whose key couldn't be had before.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Retry {
+    /// Not at all: what was found is kept.
+    Never,
+    /// At once: whoever asks wants it now (the user reading a thread or handing a chat on).
+    Now,
+    /// Once a minute at most: a call that happens on its own (web Claude's, a Home refresh), so a Keychain that refuses isn't
+    /// asked on each.
+    Quietly,
+}
+
 impl EndpointStore {
     /// What is saved at `path`; none (a missing or unreadable file) is no endpoints. Each one is checked again as it is read, and
     /// one that wouldn't be saved now (a file edited by hand: a key over http to a public host, say) is left out.
@@ -515,12 +530,21 @@ impl EndpointStore {
     /// its key, or the login shell didn't answer. A variable found unset is asked for again only once its endpoint names another, or
     /// after a while; one removed before its key was had, only once it is added back.
     pub fn to_look_up(&self, id: &str, again: bool) -> bool {
+        self.to_look_up_in(id, if again { Retry::Now } else { Retry::Never })
+    }
+
+    /// `to_look_up`, with how soon one the Keychain refused (or the shell didn't answer for) is asked for again.
+    pub fn to_look_up_in(&self, id: &str, retry: Retry) -> bool {
         let seen = self.seen.lock().unwrap().contains_key(id);
         let key_env = || self.get(id).and_then(|e| e.key_env);
         match self.keyless.lock().unwrap().get(id) {
             Some(k) if k.why == NoKey::Gone => self.get(id).is_some(),
             Some(k) if k.why == NoKey::Unset => !seen || k.at.elapsed() >= UNSET_FOR || k.key_env != key_env(),
-            Some(_) => again || !seen,
+            Some(k) => !seen || match retry {
+                Retry::Never => false,
+                Retry::Now => true,
+                Retry::Quietly => k.at.elapsed() >= RETRY_AFTER,
+            },
             None => !seen,
         }
     }

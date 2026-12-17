@@ -256,6 +256,10 @@ const ITEM_WORDS: &[&str] = &["chat", "text", "asked", "files_changed", "preview
 
 async fn guarded_request(guards: &mut Guards<'_>, store: &Store, r: &store::Request, projects: &[(String, String)]) -> Value {
     let mut v = request_view(r, projects);
+    // One nobody has run yet says nothing of any chat, so there is nothing to hide (and no word of the Mac to wait for).
+    if REQUEST_WORDS.iter().all(|f| v.get(*f).is_none_or(|w| w.is_null() || w.as_str().is_some_and(str::is_empty) || w.as_array().is_some_and(Vec::is_empty))) {
+        return v;
+    }
     guarded(&mut v, guards.of(store.request_slot(&r.id).as_deref()).await, REQUEST_WORDS);
     v
 }
@@ -536,17 +540,24 @@ mod tests {
     struct LeakyMac {
         guard: Guard,
         asked: std::sync::Mutex<Vec<Option<String>>>,
+        /// The name its chat has (default: one with the address in it).
+        title: Option<String>,
     }
 
     impl LeakyMac {
         fn hiding() -> LeakyMac {
             let mut words = crate::endpoints::address_words(ADDRESS, "Secret");
             words.extend(crate::endpoints::Private::key(KEY));
-            LeakyMac { guard: Ok(words), asked: Default::default() }
+            LeakyMac { guard: Ok(words), asked: Default::default(), title: None }
         }
 
         fn withholding() -> LeakyMac {
-            LeakyMac { guard: Err("(withheld: the key of \"Secret\" can't be read right now, so it can't be hidden here)".into()), asked: Default::default() }
+            LeakyMac { guard: Err("(withheld: the key of \"Secret\" can't be read right now, so it can't be hidden here)".into()), asked: Default::default(), title: None }
+        }
+
+        fn titled(mut self, title: &str) -> LeakyMac {
+            self.title = Some(title.to_string());
+            self
         }
     }
 
@@ -555,7 +566,7 @@ mod tests {
             FakeMac.projects()
         }
         fn chats(&self) -> Vec<ChatLine> {
-            vec![ChatLine { slot: "s1".into(), title: Some(format!("Fix {ADDRESS}")), folder: Some("/dev/rayak".into()), status: "idle".into(), conversation: Some("aaaa-1111".into()) }]
+            vec![ChatLine { slot: "s1".into(), title: Some(self.title.clone().unwrap_or_else(|| format!("Fix {ADDRESS}"))), folder: Some("/dev/rayak".into()), status: "idle".into(), conversation: Some("aaaa-1111".into()) }]
         }
         fn chat_events(&self, slot: &str) -> Option<Vec<crate::ui_event::UiEvent>> {
             use crate::ui_event::{Hunk, UiEvent};
@@ -698,6 +709,68 @@ mod tests {
             assert!(text.contains("Done on") || text.contains("preview of"), "{tool} still says what was said: {text}");
         }
         assert!(mac.asked.lock().unwrap().iter().all(|s| s.is_none()), "{:?}", mac.asked.lock().unwrap());
+    }
+
+    /// A request nobody has run says nothing of any chat: the Mac isn't asked for words to hide in it (each ask can be a Keychain
+    /// read), and sending it never waits on one.
+    #[tokio::test]
+    async fn a_request_just_sent_doesnt_ask_for_the_words_of_any_chat() {
+        let s = Store::load(None);
+        s.set_enabled(true);
+        let mac = LeakyMac::withholding();
+        let v = tool_on(&mac, &s, "send_to_lantern", json!({"canvas": "https://claude.ai/artifact/abc", "canvas_title": "Rayak", "project": "rayak", "message": "make it blue"})).await;
+        assert_eq!(v["structuredContent"]["state"], "waiting_for_run", "{v}");
+        assert!(mac.asked.lock().unwrap().is_empty(), "{:?}", mac.asked.lock().unwrap());
+    }
+
+    /// What is kept in web Claude's store is hidden as it is written, with the words known then, so an endpoint removed later (and
+    /// its key forgotten) leaves nothing of it in what an old reply or note says.
+    #[tokio::test]
+    async fn what_the_store_keeps_is_hidden_as_it_is_written() {
+        let s = Store::load(None);
+        s.set_enabled(true);
+        let mut words = crate::endpoints::address_words(ADDRESS, "Secret");
+        words.extend(crate::endpoints::Private::key(KEY));
+        s.set_scrub(std::sync::Arc::new(move |_slot, text| crate::endpoints::hide(text, &words)));
+        let r = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
+        s.decide_run(&r.id, true, None).unwrap();
+        s.started(&r.id, "s1", Some(format!("Fix {ADDRESS}")));
+        s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("Done on {ADDRESS} with {KEY}") }, 2);
+        s.on_event("s1", &done(), 2);
+        s.chat_post("s1", Some(format!("Fix {ADDRESS}")), store::OutKind::Note, &format!("preview of {ADDRESS} with {KEY}"), Some("https://claude.ai/artifact/x"), 3).unwrap();
+        // Nothing is kept of it: not the words of the Mac that wrote it down, which no longer has them, nor the file.
+        let text = format!("{:?} {:?}", s.request(&r.id).map(|r| (r.reply, r.chat_title)), s.outbox(None, None, 30).iter().map(|o| (o.text.clone(), o.chat_title.clone())).collect::<Vec<_>>());
+        assert!(text.contains("Done on Secret") && text.contains("preview of Secret"), "{text}");
+        assert!(!text.contains(KEY) && !text.contains("secret.test"), "{text}");
+    }
+
+    /// A chat's name is its first line cut to 80 characters and ends in '…': a key cut in half there is hidden wherever the name is
+    /// shown (the chats, a chat read, a request's `chat`, the outbox), and so is a key in the path of a file a chat changed.
+    #[tokio::test]
+    async fn a_key_cut_in_half_by_the_length_of_a_chats_name_is_hidden_wherever_it_is_shown() {
+        let name = format!("{}{}…", "x".repeat(70), &KEY[..10]);
+        let s = Store::load(None);
+        s.set_enabled(true);
+        let r = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
+        s.decide_run(&r.id, true, None).unwrap();
+        s.started(&r.id, "s1", Some(name.clone()));
+        s.on_event("s1", &crate::ui_event::UiEvent::EditApplied { parent: None, tool_use_id: "t".into(), path: format!("notes-{KEY}.txt"), created: true, hunks: vec![], original: None }, 2);
+        s.on_event("s1", &done(), 2);
+        s.chat_post("s1", Some(name.clone()), store::OutKind::Note, "a note", None, 3).unwrap();
+        let mac = LeakyMac::hiding().titled(&name);
+        let shown = [
+            ("list_chats", tool_on(&mac, &s, "list_chats", json!({})).await),
+            ("read_chat", tool_on(&mac, &s, "read_chat", json!({"id": "aaaa-1111"})).await),
+            ("check", tool_on(&mac, &s, "check", json!({"id": r.id})).await),
+            ("read_outbox", tool_on(&mac, &s, "read_outbox", json!({})).await),
+        ];
+        for (tool, v) in shown {
+            let text = v.to_string();
+            assert!(text.contains("xxxx") || tool == "read_chat", "{tool} still says the name: {text}");
+            assert!(!text.contains("sk-ma") && !text.contains(KEY), "{tool}: {text}");
+        }
+        // The words are those of the chat's own slot while it is open (the choice of them is tested in lib.rs).
+        assert!(mac.asked.lock().unwrap().iter().any(|a| a.as_deref() == Some("s1")));
     }
 
     async fn rpc(store: &Store, method: &str, params: Value) -> Value {

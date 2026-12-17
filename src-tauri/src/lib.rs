@@ -790,6 +790,9 @@ fn start_web_claude_wiring(app: &AppHandle) {
     // A chat that moves on to another conversation is no longer web Claude's.
     let forgetting = web.clone();
     state.conversations.on_switch(Arc::new(move |slot: &str| forgetting.store.forget_slot(slot)));
+    // What web Claude's store writes down of a chat is hidden with the words known then of the endpoints it ran on.
+    let scrubbing = app.clone();
+    web.store.set_scrub(Arc::new(move |slot: &str, text: String| endpoints::hide(text, &slot_words_now(&scrubbing.state::<AppState>(), slot))));
     let following = web.clone();
     state.remote.bus.tap(Arc::new(move |ev: &remote::bus::BusEvent| following.store.on_event(&ev.slot, &ev.event, webclaude::server::now_ms())));
     if web.store.enabled() {
@@ -2447,11 +2450,16 @@ fn quoted_names(names: &[String]) -> Option<String> {
 /// `EndpointStore::unread`), and looked up once more only for who asks `again`.
 /// Each endpoint is looked up under its own lock: whoever needs it waits for a look-up already going, and nobody waits on another's.
 pub(crate) async fn look_up_seen(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, ids: &[String], again: bool) {
-    for id in ids.iter().filter(|id| store.to_look_up(id, again)) {
+    look_up_seen_in(store, keys, ids, if again { endpoints::Retry::Now } else { endpoints::Retry::Never }).await;
+}
+
+/// `look_up_seen`, with how soon a key refused before is asked for again (see `endpoints::Retry`).
+pub(crate) async fn look_up_seen_in(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, ids: &[String], retry: endpoints::Retry) {
+    for id in ids.iter().filter(|id| store.to_look_up_in(id, retry)) {
         let lock = store.look_up_lock(id);
         let _this_one = lock.lock().await;
         // Done meanwhile by whoever held it.
-        if !store.to_look_up(id, again) {
+        if !store.to_look_up_in(id, retry) {
             continue;
         }
         let Some(endpoint) = store.get(id) else {
@@ -2483,18 +2491,19 @@ fn key_from_shell(answer: Result<Option<String>, cli_locator::NoAnswer>) -> Resu
 
 /// What the words of a chat on `on` that has run on endpoints `ran_on` must not carry out of Lantern, to web Claude, the phone's
 /// assistant or a model that writes a title: Err, in words, while the key of one of those can't be had, which can't be hidden. Asked
-/// for the words of a chat of an endpoint nobody has looked up yet, they are looked up first, under their own locks (see `look_up_seen`).
+/// for the words of a chat of an endpoint nobody has looked up yet, they are looked up first, under their own locks (see `look_up_seen`);
+/// one the Keychain refused is asked for again once a minute at most, as these are asked on their own, and often.
 pub(crate) async fn chat_words(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, on: Option<GatewayLaunch>, ran_on: &[String]) -> Result<Vec<endpoints::Private>, String> {
-    match words_of(store, keys, on, ran_on).await {
+    match words_of(store, keys, on, ran_on, endpoints::Retry::Quietly).await {
         Err(w) => Err(format!("(withheld: the key of {} can't be read right now (the Keychain or the login shell didn't give it, or the endpoint was removed before Lantern had it), so it can't be hidden in this chat's words, and they are held back until it can: try again later)", w.of)),
         Ok(words) => Ok(words),
     }
 }
 
 /// What must not be read of the endpoint a chat is on (`on`) and every one it has run on (`ran_on`), after those are looked up
-/// (again, if the Keychain refused before: whoever asks wants it now); Err, with which, while a key can't be had.
-async fn words_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, on: Option<GatewayLaunch>, ran_on: &[String]) -> Result<Vec<endpoints::Private>, orchestra::Withheld> {
-    look_up_seen(store, keys, ran_on, true).await;
+/// (again, if the Keychain refused before, as soon as `retry` says); Err, with which, while a key can't be had.
+async fn words_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, on: Option<GatewayLaunch>, ran_on: &[String], retry: endpoints::Retry) -> Result<Vec<endpoints::Private>, orchestra::Withheld> {
+    look_up_seen_in(store, keys, ran_on, retry).await;
     match withheld_of(store, ran_on) {
         Some(w) => Err(w),
         None => Ok(threads_words(store, [(on, ran_on.to_vec())])),
@@ -2508,16 +2517,32 @@ async fn words_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::Pr
 /// or removed since.
 pub(crate) async fn slot_words(state: &AppState, slot: Option<&str>) -> Result<Vec<endpoints::Private>, String> {
     let Some(slot) = slot else { return all_words(state).await };
+    let (on, ids) = slot_ids(state, slot);
+    chat_words(&state.endpoints, &state.provider_keys, on, &ids).await
+}
+
+/// The endpoint the chat in `slot` is on, and the ids of every one its conversation has run on (see `ids_of_chat`).
+fn slot_ids(state: &AppState, slot: &str) -> (Option<GatewayLaunch>, Vec<String>) {
     let on = state.slots.get(slot).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(|c| c.endpoint.clone()));
     let started = state.remote.hub.chat(slot);
     let sessions: Vec<String> = state.orchestra.session_of(slot).into_iter().chain(started.as_ref().and_then(|c| c.session_id.clone())).collect();
     let sessions: Vec<&str> = sessions.iter().map(String::as_str).collect();
-    match chat_ids(&state.conversations, Some(slot), &sessions) {
-        Some(ids) => chat_words(&state.endpoints, &state.provider_keys, on, &ids).await,
-        // Started, and nothing said in it yet: nothing to hide but where it is.
-        None if on.is_some() || (started.is_some() && sessions.is_empty()) => chat_words(&state.endpoints, &state.provider_keys, on, &[]).await,
-        None => all_words(state).await,
-    }
+    let ids = ids_of_chat(&state.conversations, &state.endpoints, slot, &sessions, on.is_some(), started.is_some());
+    (on, ids)
+}
+
+/// What the chat in `slot` has run on: its open conversation's and its saved ones' (found by `sessions`, either id of each). One
+/// Lantern has none of: nothing, when it is on an endpoint (that one is hidden as it is) or was started with nothing said in it yet;
+/// otherwise every endpoint Lantern knows of.
+fn ids_of_chat(chats: &conversations::Store, store: &endpoints::EndpointStore, slot: &str, sessions: &[&str], on_endpoint: bool, started: bool) -> Vec<String> {
+    chat_ids(chats, Some(slot), sessions).unwrap_or_else(|| if on_endpoint || (started && sessions.is_empty()) { vec![] } else { store.noted_ids() })
+}
+
+/// `slot_words` without a look-up or a wait, for what is written down as it happens: the words known right now, of the endpoint
+/// the chat is on and every one its conversation ran on (an endpoint nobody has looked up is not in them).
+pub(crate) fn slot_words_now(state: &AppState, slot: &str) -> Vec<endpoints::Private> {
+    let (on, ids) = slot_ids(state, slot);
+    threads_words(&state.endpoints, [(on, ids)])
 }
 
 /// `chat_words` for every endpoint Lantern knows of.
@@ -2528,7 +2553,7 @@ async fn all_words(state: &AppState) -> Result<Vec<endpoints::Private>, String> 
 /// What must not go along when a conversation is handed on: of endpoint `on`, which it is on, and of every one it has run on. An
 /// error, in words, when the key of one of those can't be read, so it can't be taken out: whoever asks stops there.
 async fn private_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, on: Option<GatewayLaunch>, ran_on: &[String]) -> Result<Vec<endpoints::Private>, String> {
-    words_of(store, keys, on, ran_on).await.map_err(|orchestra::Withheld { of, .. }| format!("The key of {of} couldn't be read (the Keychain or the login shell didn't give it, or that endpoint was removed before Lantern had it), so Lantern can't take it out of what this chat hands on. Nothing was changed. Unlock the Keychain and try again, or save that key again in Settings → Endpoints. If that endpoint was removed, it has to be added back there under the same name, with the same address and the same key it had; otherwise this chat's text can't be handed on safely."))
+    words_of(store, keys, on, ran_on, endpoints::Retry::Now).await.map_err(|orchestra::Withheld { of, .. }| format!("The key of {of} couldn't be read (the Keychain or the login shell didn't give it, or that endpoint was removed before Lantern had it), so Lantern can't take it out of what this chat hands on. Nothing was changed. Unlock the Keychain and try again, or save that key again in Settings → Endpoints. If that endpoint was removed, it has to be added back there under the same name, with the same address and the same key it had; otherwise this chat's text can't be handed on safely."))
 }
 
 /// Whether a thread of `main` may start again on endpoint `id`: as when it was started, so a switch turned off since holds. A chat
@@ -7214,6 +7239,9 @@ mod tests {
         assert_eq!(vault.reads.load(SeqCst), 1, "its key was asked for once");
 
         vault.locked.store(false, SeqCst);
+        // (Asked on its own, it would not try the Keychain again for a minute: whoever asks to try again does.)
+        assert!(chat_words(&store, &keys, None, &ids).await.is_err());
+        look_up_seen(&store, &keys, &ids, true).await;
         let words = chat_words(&store, &keys, None, &ids).await.unwrap();
         assert_eq!(endpoints::hide(said(), &words), "First with (its key), and Open");
         // A chat Lantern doesn't know is hidden with every endpoint it knows of: one removed since it was looked up counts, by the
@@ -7274,6 +7302,59 @@ mod tests {
         assert_eq!(chat_ids(&chats, Some("s2"), &[]).map(|ids| ids.len()), None, "saved conversations aren't open ones: found by session");
         assert_eq!(chat_ids(&chats, Some("w9"), &["bbbb-n1"]).unwrap().len(), 2);
         assert_eq!(chat_ids(&chats, Some("w9"), &["zzzz"]), None);
+    }
+
+    /// A key the Keychain refuses is asked for once, not on every call of a background path (a Home refresh, web Claude's calls):
+    /// again only after a minute; whoever asks to retry (reading a thread, handing a chat on) asks at once.
+    #[tokio::test]
+    async fn a_key_the_keychain_refuses_isnt_asked_for_again_by_every_background_call() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        let vault = Arc::new(LockedVault::default());
+        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let ids: Vec<String> = store.replace(vec![saved("First")]).unwrap().into_iter().map(|e| e.id).collect();
+        let auth = Some(dir.path().join("auth.json"));
+        provider_keys::ProviderKeys::new(vault.clone(), auth.clone()).set_endpoint_key(&ids[0], "made-up-key-of-first").unwrap();
+        vault.locked.store(true, SeqCst);
+        let keys = Arc::new(provider_keys::ProviderKeys::new(vault.clone(), auth));
+        for call in 0..5 {
+            assert!(chat_words(&store, &keys, None, &ids).await.is_err(), "call {call}, reads {}", vault.reads.load(SeqCst));
+        }
+        assert_eq!(vault.reads.load(SeqCst), 1, "a refusal is asked about once, however many calls follow");
+        // Handing a chat on is asked for by the user: it tries again.
+        assert!(private_of(&store, &keys, None, &ids).await.is_err());
+        assert_eq!(vault.reads.load(SeqCst), 2);
+        // The Keychain is unlocked: the next explicit ask has it, and so has everyone after.
+        vault.locked.store(false, SeqCst);
+        assert!(private_of(&store, &keys, None, &ids).await.is_ok());
+        assert!(chat_words(&store, &keys, None, &ids).await.is_ok());
+    }
+
+    /// Which endpoints a chat's words are hidden with: those its conversation ran on, whether it is open in its slot or saved (found
+    /// by either id of the session the window knows it by); a chat nothing is known of with every endpoint known, removed ones too.
+    #[test]
+    fn a_chats_words_are_those_of_the_endpoints_its_open_or_saved_conversation_ran_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let ids: Vec<String> = store.replace(vec![saved("First"), saved("Second")]).unwrap().into_iter().map(|e| e.id).collect();
+        store.note_seen("removed-1", "https://removed.test", None);
+        let chats = conversations::Store::load(Some(dir.path().join("chats")));
+        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
+        chats.attach("open", chat("aaaa-1", "aaaa-n1", vec![ids[0].clone()]));
+        chats.flush();
+        let chats = conversations::Store::load(Some(dir.path().join("chats")));
+        chats.attach("open", chat("aaaa-1", "aaaa-n1", vec![ids[0].clone()]));
+        // Open in its slot: that conversation's; a slot that isn't, by the session it was saved under, by its native id too.
+        assert_eq!(ids_of_chat(&chats, &store, "open", &[], false, true), vec![ids[0].clone()]);
+        assert_eq!(ids_of_chat(&chats, &store, "closed", &["aaaa-n1"], false, true), vec![ids[0].clone()]);
+        // Nothing found: one started with nothing said in it, or on an endpoint, has nothing; else all that is known, even removed.
+        assert!(ids_of_chat(&chats, &store, "new", &[], false, true).is_empty());
+        assert!(ids_of_chat(&chats, &store, "new", &["zzzz"], true, true).is_empty());
+        let all = ids_of_chat(&chats, &store, "web-item-of-before-a-restart", &[], false, false);
+        assert!(all.contains(&ids[0]) && all.contains(&ids[1]) && all.contains(&"removed-1".to_string()), "{all:?}");
+        assert!(ids_of_chat(&chats, &store, "closed", &["zzzz"], false, true).len() >= 3);
     }
 
     const KEY: &str = "sk-made-up-0123456789abcdef";

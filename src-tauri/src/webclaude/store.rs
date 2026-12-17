@@ -387,11 +387,15 @@ pub struct RunAction {
 
 pub type OnChange = std::sync::Arc<dyn Fn() + Send + Sync>;
 
+/// What hides, in the words of the chat in a slot, whatever must not be kept of an endpoint it ran on (see `Store::set_scrub`).
+pub type Scrub = std::sync::Arc<dyn Fn(&str, String) -> String + Send + Sync>;
+
 pub struct Store {
     path: Option<PathBuf>,
     saved: Mutex<Saved>,
     live: Mutex<Live>,
     on_change: Mutex<Option<OnChange>>,
+    scrub: Mutex<Option<Scrub>>,
 }
 
 fn add_query(uri: &str, pairs: &[(&str, &str)]) -> String {
@@ -404,7 +408,23 @@ fn add_query(uri: &str, pairs: &[(&str, &str)]) -> String {
 impl Store {
     pub fn load(path: Option<PathBuf>) -> Self {
         let saved = path.as_deref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<Saved>(&b).ok()).unwrap_or_default();
-        Self { path, saved: Mutex::new(saved), live: Mutex::default(), on_change: Mutex::new(None) }
+        Self { path, saved: Mutex::new(saved), live: Mutex::default(), on_change: Mutex::new(None), scrub: Mutex::new(None) }
+    }
+
+    /// What is written down of a chat's words (its replies, notes and questions, the files it changed and why it failed) goes through
+    /// `f` first, with the chat's slot: the words known of its endpoints then are hidden in it, so what is kept in the file holds no
+    /// key of an endpoint removed later. What is read is hidden again, with the words known then.
+    pub fn set_scrub(&self, f: Scrub) {
+        *self.scrub.lock().unwrap() = Some(f);
+    }
+
+    /// `text` as it is written down for the chat in `slot` (see `set_scrub`). Takes none of the store's own locks while it runs.
+    fn scrubbed(&self, slot: &str, text: String) -> String {
+        let f = self.scrub.lock().unwrap().clone();
+        match f {
+            Some(f) => f(slot, text),
+            None => text,
+        }
     }
 
     /// Called after anything the window shows changes (cards, connections).
@@ -880,6 +900,7 @@ impl Store {
 
     /// The app sent a Run's message into `slot`: that chat now works on the canvas, and its turn is followed.
     pub fn started(&self, request: &str, slot: &str, chat_title: Option<String>) {
+        let chat_title = chat_title.map(|t| self.scrubbed(slot, t));
         let key = self.edit(|s| {
             let r = s.requests.iter_mut().find(|r| r.id == request)?;
             r.slot = Some(slot.into());
@@ -978,6 +999,16 @@ impl Store {
             }
             return;
         }
+        // Only a chat web Claude's work is in has anything written down.
+        {
+            let live = self.live.lock().unwrap();
+            if !live.slots.contains_key(slot) && !live.turns.contains_key(slot) {
+                return;
+            }
+        }
+        // Written down hidden, with the words known of the chat's endpoints now (before it is cut to a length).
+        let hidden = super::transcript::hidden(std::slice::from_ref(event), &|s| self.scrubbed(slot, s)).remove(0);
+        let event = &hidden;
         let done = {
             let mut live = self.live.lock().unwrap();
             if let UiEvent::UserText { text, sent_by, .. } = event {
@@ -1045,7 +1076,8 @@ impl Store {
             live.slots.get(slot).map(|k| (k.clone(), live.turns.get(slot).and_then(|t| t.request.clone())))
         }
         .ok_or("Only a chat that works on web Claude's canvas (one web Claude's work started) can leave web Claude a note or a question, and this isn't one.")?;
-        let text = clean("text", text, MESSAGE_MAX)?;
+        let text = clean("text", &self.scrubbed(slot, text.to_string()), MESSAGE_MAX)?;
+        let chat_title = chat_title.map(|t| self.scrubbed(slot, t));
         let preview = match preview.map(str::trim).filter(|p| !p.is_empty()) {
             Some(p) if p.starts_with("https://") && p.len() <= CANVAS_MAX && !p.chars().any(|c| c.is_whitespace() || c.is_control()) => Some(p.to_string()),
             Some(_) => return Err("`preview_url` must be an https link (a claude.ai artifact you published).".into()),

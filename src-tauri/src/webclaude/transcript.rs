@@ -67,6 +67,10 @@ pub fn hidden(events: &[UiEvent], hide: &dyn Fn(String) -> String) -> Vec<UiEven
 }
 
 /// Every entry of the chat, oldest first, numbered from 1.
+///
+/// What `hidden` covers must follow what this shows: the test below (`hidden_covers_every_string_entries_shows`) puts a marker in
+/// every string of every event this makes an entry of, and fails if one still shows it after `hidden`. A new kind of event shown
+/// here goes into that test and into `hidden`.
 pub fn entries(events: &[UiEvent]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     let mut steps: HashMap<String, usize> = HashMap::new();
@@ -178,6 +182,33 @@ mod tests {
 
     fn done() -> UiEvent {
         UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
+    }
+
+    /// Every string `entries` shows of an event is one `hidden` hides: each is set to a marker here, and none may be left in what
+    /// `entries` makes of the hidden events. (Add an event `entries` starts to show to this list.)
+    #[test]
+    fn hidden_covers_every_string_entries_shows() {
+        const MARK: &str = "ZZMARK";
+        let m = || MARK.to_string();
+        let events = vec![
+            UiEvent::UserText { text: m(), at: None, sent_by: Some(m()), images: 0 },
+            UiEvent::UserText { text: m(), at: None, sent_by: Some(SENT_BY.into()), images: 0 },
+            UiEvent::AssistantText { parent: Some("p".into()), block_id: "b".into(), text: m() },
+            UiEvent::ToolStarted { parent: None, tool_use_id: "t1".into(), name: m(), summary: m() },
+            UiEvent::ToolFinished { parent: None, tool_use_id: "t1".into(), is_error: true, output: m() },
+            UiEvent::EditApplied { parent: None, tool_use_id: "t2".into(), path: m(), created: true, hunks: vec![Hunk { old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: vec![m(), m()] }], original: None },
+            UiEvent::AgentStarted { tool_use_id: "a1".into(), subagent_type: m(), description: m(), model: Some(m()) },
+            UiEvent::AgentMessage { from: m(), text: m() },
+            UiEvent::PermissionRequested { request_id: "p1".into(), tool_name: m(), input: serde_json::json!({"command": MARK}) },
+            UiEvent::ShellStarted { id: "sh".into(), command: m() },
+            UiEvent::TurnDone { is_error: true, result: Some(m()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None },
+        ];
+        let shown = entries(&events).len();
+        assert!(shown >= 9, "the events above are all shown: {shown}");
+        assert!(serde_json::to_string(&entries(&events)).unwrap().contains(MARK), "the marker is seen before anything is hidden");
+        let all = entries(&hidden(&events, &|s| s.replace(MARK, "X")));
+        let text = serde_json::to_string(&all).unwrap();
+        assert!(!text.contains(MARK), "an entry shows what `hidden` leaves: {text}");
     }
 
     #[test]

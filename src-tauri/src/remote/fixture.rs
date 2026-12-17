@@ -296,7 +296,7 @@ impl Host for FixtureHost {
     }
 
     fn chat_words(&self, _slot: String) -> BoxFut<Result<Vec<crate::endpoints::Private>, String>> {
-        Box::pin(async { Ok(vec![]) })
+        Box::pin(async { Ok(endpoint_words()) })
     }
 
     fn suggest_reply(&self, _prompt: String) -> BoxFut<Result<String, String>> {
@@ -382,9 +382,26 @@ impl Host for FixtureHost {
     }
 }
 
+/// The words of a made-up endpoint that every fixture chat is pretended to have run on: no real chat is in the fixture, but what
+/// reaches Claude (suggestions, summaries) is hidden with these as it is with a real endpoint's, so a leak shows as one.
+pub const FIXTURE_ADDRESS: &str = "https://fixture-endpoint.invalid";
+pub const FIXTURE_KEY: &str = "fixture-made-up-key-0000";
+
+fn endpoint_words() -> Vec<crate::endpoints::Private> {
+    let mut words = crate::endpoints::address_words(FIXTURE_ADDRESS, "Fixture endpoint");
+    words.extend(crate::endpoints::Private::key(FIXTURE_KEY));
+    words
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{in_words, title_of};
+    use super::{endpoint_words, in_words, title_of, FIXTURE_ADDRESS, FIXTURE_KEY};
+
+    #[test]
+    fn the_fixtures_chats_are_hidden_with_a_made_up_endpoints_words() {
+        assert_eq!(crate::endpoints::hide(format!("{FIXTURE_ADDRESS} {FIXTURE_KEY}"), &endpoint_words()), "Fixture endpoint (its key)");
+    }
+
     use serde_json::json;
 
     #[test]
