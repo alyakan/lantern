@@ -313,6 +313,28 @@ impl Store {
         }
         ids
     }
+    /// Every endpoint the conversation open in `slot` and those saved under `sessions` (each by either of its ids) have run on or are
+    /// on. None when there is no such conversation.
+    pub fn endpoints_of(&self, slot: Option<&str>, sessions: &[&str]) -> Option<Vec<String>> {
+        let d = self.data.lock().unwrap();
+        let is = |c: &Conversation, s: &str| c.id == s || c.native_id == s;
+        let mut found: Vec<&Conversation> = slot.and_then(|s| d.slots.get(s)).into_iter().collect();
+        for s in sessions {
+            found.extend(d.chats.get(*s).or_else(|| d.chats.values().find(|c| is(c, s))).map(|c| &**c));
+        }
+        if found.is_empty() {
+            return None;
+        }
+        let mut ids: Vec<String> = vec![];
+        for c in found {
+            for id in c.ran_on.iter().chain(c.endpoint.iter()) {
+                if !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+        }
+        Some(ids)
+    }
     /// The slot's conversation now goes on with `handoff` (None: none, as after a /clear).
     pub fn set_handoff(&self, slot: &str, handoff: Option<String>) {
         let mut d = self.data.lock().unwrap();

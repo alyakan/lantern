@@ -2501,18 +2501,28 @@ async fn words_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::Pr
     }
 }
 
-/// `chat_words` of the chat in `slot`: the endpoint it is on and every one its conversation has run on. A chat that isn't open
-/// any more (`slot` None, or one no slot holds) is hidden with the words of every endpoint Lantern knows of, saved or removed since.
+/// `chat_words` of the chat in `slot`: the endpoint it is on and every one its conversation has run on, open in the slot or
+/// saved (found by the session the chat or its coordinator knows it by, so a chat restored asleep after a restart counts, with an
+/// endpoint removed before it was ever looked up withheld as everywhere). A chat Lantern knows nothing of (`slot` None, or one no
+/// conversation is found for, while its window has it started) is hidden with the words of every endpoint Lantern knows of, saved
+/// or removed since.
 pub(crate) async fn slot_words(state: &AppState, slot: Option<&str>) -> Result<Vec<endpoints::Private>, String> {
-    match slot.filter(|s| state.slots.get(s).is_ok()) {
-        Some(slot) => {
-            let on = state.slots.get(slot).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(|c| c.endpoint.clone()));
-            chat_words(&state.endpoints, &state.provider_keys, on, &ran_on_by(&state.conversations, &state.orchestra, slot)).await
-        }
-        None => {
-            chat_words(&state.endpoints, &state.provider_keys, None, &state.endpoints.noted_ids()).await
-        }
+    let Some(slot) = slot else { return all_words(state).await };
+    let on = state.slots.get(slot).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(|c| c.endpoint.clone()));
+    let started = state.remote.hub.chat(slot);
+    let sessions: Vec<String> = state.orchestra.session_of(slot).into_iter().chain(started.as_ref().and_then(|c| c.session_id.clone())).collect();
+    let sessions: Vec<&str> = sessions.iter().map(String::as_str).collect();
+    match chat_ids(&state.conversations, Some(slot), &sessions) {
+        Some(ids) => chat_words(&state.endpoints, &state.provider_keys, on, &ids).await,
+        // Started, and nothing said in it yet: nothing to hide but where it is.
+        None if on.is_some() || (started.is_some() && sessions.is_empty()) => chat_words(&state.endpoints, &state.provider_keys, on, &[]).await,
+        None => all_words(state).await,
     }
+}
+
+/// `chat_words` for every endpoint Lantern knows of.
+async fn all_words(state: &AppState) -> Result<Vec<endpoints::Private>, String> {
+    chat_words(&state.endpoints, &state.provider_keys, None, &state.endpoints.noted_ids()).await
 }
 
 /// What must not go along when a conversation is handed on: of endpoint `on`, which it is on, and of every one it has run on. An
@@ -5636,7 +5646,8 @@ async fn title_session(state: State<'_, AppState>, claude_path: String, folder: 
     if let Some(title) = state.renames.get(&session_id).or(own).or_else(|| state.titles.get(&session_id)) {
         return Ok(Some(title));
     }
-    let Some(prompt) = title_prompt(&prompt, &session_words(&state, &session_id).await) else { return Ok(None) };
+    let words = session_words_or_noted(&state, &session_id).await;
+    let Some(prompt) = title_prompt(&prompt, &words) else { return Ok(None) };
     let path_env = login_path(&state).await;
     let title = titles::generate(std::path::Path::new(&claude_path), path_env.as_deref(), &prompt).await;
     if let Some(t) = &title {
@@ -5654,7 +5665,7 @@ async fn recap_session(state: State<'_, AppState>, claude_path: String, folder: 
     if !std::path::Path::new(&folder).is_dir() {
         return Err(format!("{folder} no longer exists."));
     }
-    if !recap_allowed(&session_words(&state, &session_id).await) {
+    if !recap_allowed(session_words(&state, &session_id).await.as_ref()) {
         return Ok(None);
     }
     let path_env = login_path(&state).await;
@@ -5667,10 +5678,11 @@ fn title_prompt(prompt: &str, words: &Result<Vec<endpoints::Private>, String>) -
     words.as_ref().ok().map(|w| endpoints::hide(prompt.to_string(), w))
 }
 
-/// Whether Claude may be asked for a recap of a chat: it reads the chat's transcript itself, whose words can't be hidden first, so
-/// only a chat that ran on no endpoint (nothing in it to hide) gets one.
-fn recap_allowed(words: &Result<Vec<endpoints::Private>, String>) -> bool {
-    matches!(words, Ok(w) if w.is_empty())
+/// Whether Claude may be asked for a recap of a chat (`words`: see `session_words`): it reads the chat's transcript itself, whose
+/// words can't be hidden first, so only a chat that ran on no endpoint (nothing in it to hide) gets one.
+fn recap_allowed(words: Option<&Result<Vec<endpoints::Private>, String>>) -> bool {
+    // A session Lantern has no conversation of was never run on an endpoint by Lantern.
+    words.is_none_or(|w| matches!(w, Ok(w) if w.is_empty()))
 }
 
 /// What a model that isn't the chat's own is told of a chat's words (the phone's assistant's, which is Claude or Codex): `text`
@@ -5715,13 +5727,31 @@ async fn told_candidates(state: &AppState, chats: &[desk::Candidate]) -> Vec<des
     out
 }
 
-/// What a model may be told of the words of the conversation `session` (a past chat): hidden with the endpoints it ran on. One
-/// Lantern doesn't know (read from Claude Code's own history) is hidden with the words of every endpoint saved.
-async fn session_words(state: &AppState, session: &str) -> Result<Vec<endpoints::Private>, String> {
-    let Some(chat) = state.conversations.get(session) else { return slot_words(state, None).await };
-    let mut ids = chat.ran_on.clone();
-    ids.extend(chat.endpoint.filter(|id| !ids.contains(id)));
-    chat_words(&state.endpoints, &state.provider_keys, None, &ids).await
+/// The ids of the endpoints that the chat in `slot` and the conversations of `sessions` (each found by either of its ids) have run
+/// on or are on; None when Lantern has no such conversation, open or saved.
+fn chat_ids(chats: &conversations::Store, slot: Option<&str>, sessions: &[&str]) -> Option<Vec<String>> {
+    chats.endpoints_of(slot, sessions)
+}
+
+/// What a model may be told of the words of the conversation `session` (a past chat): hidden with the endpoints it ran on, and
+/// only those, so another endpoint's key that can't be read holds back no chat that never ran on it. None for a conversation
+/// Lantern has none of (read from Claude Code's own history).
+async fn session_words_in(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, chats: &conversations::Store, session: &str) -> Option<Result<Vec<endpoints::Private>, String>> {
+    let ids = chat_ids(chats, None, &[session])?;
+    Some(chat_words(store, keys, None, &ids).await)
+}
+
+async fn session_words(state: &AppState, session: &str) -> Option<Result<Vec<endpoints::Private>, String>> {
+    session_words_in(&state.endpoints, &state.provider_keys, &state.conversations, session).await
+}
+
+/// `session_words`; for a conversation Lantern has none of, the words of every endpoint it knows as far as it has them (nothing
+/// is looked up and nothing is held back for it: Lantern never ran it on one).
+async fn session_words_or_noted(state: &AppState, session: &str) -> Result<Vec<endpoints::Private>, String> {
+    match session_words(state, session).await {
+        Some(words) => words,
+        None => Ok(threads_words(&state.endpoints, [(None, state.endpoints.noted_ids())])),
+    }
 }
 
 /// What was said in each of `chats`, by id, read from their transcripts for the Desk's agent (the end of it), hidden with the words
@@ -5774,7 +5804,7 @@ async fn desk_sources(state: &AppState, chats: Vec<desk::PastChat>) -> Vec<desk:
     let mut out = Vec::new();
     let mut read_any = false;
     for c in chats.into_iter().take(desk::ANSWER_CHATS) {
-        let words = session_words(state, &c.id).await;
+        let words = session_words_or_noted(state, &c.id).await;
         let text = if let Some(chat) = state.conversations.get(&c.id).filter(|a|a.folder == c.folder) { Some(told_said(&chat.replay(), &words, 20_000)) } else if history::valid_id(&c.id) {
             let aliases = aliases_for(state, &c.folder);
             let (root, folder, id, words) = (root.clone(), c.folder.clone(), c.id.clone(), words.clone());
@@ -7199,6 +7229,53 @@ mod tests {
         assert_eq!(endpoints::hide("https://elsewhere.test made-up-key-of-open".into(), &words), "Open (its key)");
     }
 
+    /// The words of chats Lantern has saved but doesn't have open: found by the session's id or by the id it was started with, and
+    /// only the endpoints that chat itself ran on count. A chat that ran on none is never held back by another endpoint's key that
+    /// can't be read; one that ran on an endpoint removed before this launch (never looked up) is withheld, as it is everywhere.
+    #[tokio::test]
+    async fn the_words_of_a_saved_chat_are_those_of_its_own_endpoints_found_by_either_of_its_ids() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        let vault = Arc::new(LockedVault::default());
+        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let ids: Vec<String> = store.replace(vec![saved("First")]).unwrap().into_iter().map(|e| e.id).collect();
+        provider_keys::ProviderKeys::new(vault.clone(), None).set_endpoint_key(&ids[0], "made-up-key-of-first").unwrap();
+        vault.locked.store(true, SeqCst);
+        let keys = Arc::new(provider_keys::ProviderKeys::new(vault.clone(), None));
+        let chats = conversations::Store::load(Some(dir.path().join("chats")));
+        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
+        chats.attach("s1", chat("aaaa-1", "aaaa-n1", vec![]));
+        chats.attach("s2", chat("bbbb-1", "bbbb-n1", vec![ids[0].clone(), "removed-before-launch".into()]));
+        chats.flush();
+        let chats = conversations::Store::load(Some(dir.path().join("chats")));
+        // The key of First can't be read, which has nothing to do with a chat that never ran on it, found by its first id or its last.
+        for session in ["aaaa-1", "aaaa-n1"] {
+            let words = session_words_in(&store, &keys, &chats, session).await;
+            assert!(matches!(&words, Some(Ok(w)) if w.is_empty()), "{session}");
+            assert!(recap_allowed(words.as_ref()));
+            assert_eq!(title_prompt("a plain first message", &words.unwrap()).as_deref(), Some("a plain first message"));
+        }
+        // One that ran on it, and on one removed before Lantern had its key, is withheld; by either id.
+        for session in ["bbbb-1", "bbbb-n1"] {
+            let words = session_words_in(&store, &keys, &chats, session).await;
+            assert!(matches!(&words, Some(Err(why)) if why.contains("withheld")), "{session}");
+            assert!(!recap_allowed(words.as_ref()));
+            assert_eq!(title_prompt("first message", words.as_ref().unwrap()), None);
+        }
+        // The removed one alone is withheld too, once the key of First is readable: it is the hard case, an endpoint nobody had.
+        vault.locked.store(false, SeqCst);
+        let words = chat_words(&store, &keys, None, &chat_ids(&chats, None, &["bbbb-n1"]).unwrap()).await;
+        assert!(matches!(&words, Err(why) if why.contains("removed-before-launch")), "{:?}", words.as_ref().err());
+        // A conversation Lantern has none of is not a chat that ran on every endpoint: it is none it knows.
+        assert!(session_words_in(&store, &keys, &chats, "cccc-unknown").await.is_none());
+        assert!(recap_allowed(None));
+        // A chat in a slot with a restored conversation is found by the session its window knows it by; one with neither is not found.
+        assert_eq!(chat_ids(&chats, Some("s2"), &[]).map(|ids| ids.len()), None, "saved conversations aren't open ones: found by session");
+        assert_eq!(chat_ids(&chats, Some("w9"), &["bbbb-n1"]).unwrap().len(), 2);
+        assert_eq!(chat_ids(&chats, Some("w9"), &["zzzz"]), None);
+    }
+
     const KEY: &str = "sk-made-up-0123456789abcdef";
     const ADDRESS: &str = "https://secret.test:8443";
 
@@ -7245,9 +7322,9 @@ mod tests {
         assert!(shown.contains("Secret") && !shown.contains("secret.test") && !shown.contains(KEY), "{shown}");
         assert_eq!(title_prompt("plain words", &Ok(vec![])).as_deref(), Some("plain words"));
         assert_eq!(title_prompt(&said, &Err("(withheld: no key)".into())), None);
-        assert!(recap_allowed(&Ok(vec![])));
-        assert!(!recap_allowed(&secret_words()));
-        assert!(!recap_allowed(&Err("(withheld: no key)".into())));
+        assert!(recap_allowed(Some(&Ok(vec![]))));
+        assert!(!recap_allowed(Some(&secret_words())));
+        assert!(!recap_allowed(Some(&Err("(withheld: no key)".into()))));
     }
 
     /// What a model is told of a chat for the phone's assistant (the chats' names, what each said last, and the excerpts of what was
