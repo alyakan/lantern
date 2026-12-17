@@ -34,6 +34,10 @@ pub struct Approval {
     pub allow: String,
     /// The option that refuses it, when Gemini offers one (it does: "Reject").
     pub reject: Option<String>,
+    /// The calls a saved "Always allow" rule can answer for, as Claude Code's tools name them (`Bash` with its command, `Edit` and
+    /// `Write` with an absolute path): all of them must be allowed for the request to be. Empty when none can be told, so no rule
+    /// ever answers it (a file removed or moved, a command that runs elsewhere, a text that hides what it says).
+    pub calls: Vec<(String, Value)>,
 }
 
 /// An approval request that was read: a card to ask with, or why it can't be shown as it is. Gemini waits for an answer to
@@ -351,6 +355,7 @@ impl GeminiMapper {
         let name = self.agent.name();
         let mut input = json!({"provider": self.agent.slug()});
         let mut extra: Vec<String> = Vec::new();
+        let mut calls: Vec<(String, Value)> = Vec::new();
         let tool_name = match kind {
             "execute" => {
                 let raw = &call["rawInput"];
@@ -368,6 +373,7 @@ impl GeminiMapper {
                     _ => return Err("it doesn't say exactly what it would run".into()),
                 };
                 input["command"] = seen.shown(command, true).into();
+                calls.push(("Bash".into(), json!({"command": command})));
                 let dir = one_of(raw, dir_key, DIR_KEYS)?.map(str::trim);
                 match dir {
                     // No folder given: the agent's shell tool runs in the folder it was started in, which is the chat's.
@@ -394,6 +400,12 @@ impl GeminiMapper {
                         return Err("one of its files has no name".into());
                     }
                     let shown = seen.shown(&self.abs(&d.path).display().to_string(), false);
+                    // Only a file written or changed: a rule for the Edit and Write tools says nothing about deleting or moving one.
+                    match (kind, d.kind.as_str()) {
+                        ("edit", "add") => calls.push(("Write".into(), json!({"file_path": self.abs(&d.path).display().to_string()}))),
+                        ("edit", "modify") => calls.push(("Edit".into(), json!({"file_path": self.abs(&d.path).display().to_string()}))),
+                        _ => calls.push(("Delete".into(), Value::Null)),
+                    }
                     lines.push(match d.kind.as_str() {
                         "add" => format!("Create {shown}"),
                         "delete" => format!("Delete {shown}"),
@@ -435,7 +447,14 @@ impl GeminiMapper {
                 None => input["warnings"] = json!([w]),
             }
         }
-        Ok(Approval { tool_name: tool_name.into(), input, allow, reject })
+        // Nothing a rule can answer for when the card has text that looks like other text, a command that runs outside the chat's
+        // folder, or a call no rule can name.
+        let hidden = seen.warning().is_some();
+        let runs_elsewhere = tool_name == "Bash" && input.get("warnings").is_some();
+        if hidden || runs_elsewhere || !matches!(tool_name, "Bash" | "Edit" | "Write") || calls.iter().any(|(t, _)| t == "Delete") {
+            calls.clear();
+        }
+        Ok(Approval { tool_name: tool_name.into(), input, allow, reject, calls })
     }
 
     /// Whether `path` is in the folder the chat is in, read as written (`..` taken at its word, no links followed).
@@ -893,6 +912,28 @@ mod tests {
         assert_eq!(a.input["warnings"][0], "Outside this chat's folder: /etc/hosts");
         let only_new = m.approval(&request("edit", "Write", json!([{"type": "diff", "path": "/work/proj/n", "oldText": null, "newText": "z", "_meta": {"kind": "add"}}]))).unwrap();
         assert_eq!(only_new.tool_name, "Write");
+    }
+
+    #[test]
+    fn the_calls_a_saved_rule_may_answer_for_are_the_files_written_and_the_command_run_here_and_nothing_else() {
+        let m = mapper();
+        let diff = |path: &str, kind: &str| json!({"type": "diff", "path": path, "oldText": "x", "newText": "y", "_meta": {"kind": kind}});
+        let calls = |content: Value| m.approval(&request("edit", "Edit", content)).unwrap().calls;
+        assert_eq!(calls(json!([diff("/work/proj/a.rs", "modify"), diff("/notes/b.md", "add"), diff("rel.md", "modify")])), [("Edit".to_string(), json!({"file_path": "/work/proj/a.rs"})), ("Write".to_string(), json!({"file_path": "/notes/b.md"})), ("Edit".to_string(), json!({"file_path": "/work/proj/rel.md"}))]);
+        // A file deleted or moved is no edit: one such file leaves no call for a rule to answer.
+        assert!(calls(json!([diff("/work/proj/a.rs", "modify"), diff("/etc/hosts", "delete")])).is_empty());
+        let mv = m.approval(&request("move", "Move", json!([diff("/work/proj/a.rs", "modify")]))).unwrap();
+        assert!(mv.calls.is_empty());
+        // A name that hides what it is.
+        assert!(calls(json!([diff("/work/proj/\u{430}.rs", "modify")])).is_empty());
+        // A command, run here; not one that runs elsewhere or hides itself, and not another tool.
+        let mut run = request("execute", "make", json!([]));
+        run["toolCall"]["rawInput"] = json!({"command": "make", "dir_path": "sub"});
+        assert_eq!(m.approval(&run).unwrap().calls, [("Bash".to_string(), json!({"command": "make"}))]);
+        run["toolCall"]["rawInput"] = json!({"command": "make", "dir_path": "/tmp/elsewhere"});
+        assert!(m.approval(&run).unwrap().calls.is_empty());
+        assert!(m.approval(&request("execute", "echo \u{430}", json!([]))).unwrap().calls.is_empty());
+        assert!(m.approval(&request("fetch", "Fetch https://example.com", json!([]))).unwrap().calls.is_empty());
     }
 
     #[test]

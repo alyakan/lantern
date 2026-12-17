@@ -10,11 +10,13 @@
 
 use super::acp_lantern::{self, LanternServer};
 use super::acp_question;
+use super::agy_auto::AutoApprovals;
 use super::antigravity_quota;
 use super::claude_session::{next_line, push_tail, signal_group, write_line, STDERR_TAIL_BYTES};
 use super::gemini::{version_of, AcpAgent};
 use super::gemini_events::{config_model_options, model_options, sign_in_text, signed_out, GeminiMapper, TOLD_FIRST, TOLD_FIRST_END};
 use crate::args::{Mode, Role};
+use crate::permission::judge::{self, JudgeRequest, Verdict};
 use crate::session::{EditHook, SessionConfig};
 use crate::ui_event::{Sink, UiEvent};
 use serde_json::{json, Value};
@@ -122,6 +124,9 @@ struct State {
     signed_out: bool,
     turn_started: Option<Instant>,
     pending: HashMap<String, Pending>,
+    /// Requests the judge is deciding (see `decide`), by the agent's id for them: it waits for an answer to each, which is given
+    /// by whoever finishes first, the judge or a stop.
+    judging: HashMap<String, (Value, tokio::task::AbortHandle)>,
     /// The agent adds what it is given to its own system prompt (Antigravity says so in `initialize`).
     appends_system: bool,
     /// What the conversation has yet to be told before its first message, for an agent that has no other place for it.
@@ -160,6 +165,8 @@ struct Ctx {
     lantern: Option<LanternServer>,
     /// The chat is on Auto (Lantern's Auto, or Step by step with its auto-approve): the agent's own auto mode, where it has one.
     auto: bool,
+    /// What answers a request before a card on Auto (see agy_auto.rs): set by the window when the chat starts, for Antigravity.
+    approvals: Arc<Mutex<Option<AutoApprovals>>>,
     /// A read-only agent: a mode that asks for everything, and nothing it asks for is allowed.
     read_only: bool,
     /// The session was stopped on purpose: nothing it says after that is shown.
@@ -519,6 +526,7 @@ impl GeminiSession {
             told_again: instructions.filter(|_| cfg.helper.role != Role::Normal).map(Arc::from),
             lantern,
             auto: cfg.mode == Mode::Auto || (cfg.mode == Mode::Steps && cfg.auto_approve),
+            approvals: Arc::new(Mutex::new(None)),
             read_only: matches!(cfg.helper.role, Role::Worker { read_only: true, .. }),
             stopping: stopping.clone(),
             pid,
@@ -680,6 +688,12 @@ impl GeminiSession {
         self.ctx.begin_turn(prompt)
     }
 
+    /// What answers this chat's requests before a card, when it is on Auto (None: every request is a card). Never on Ask, and
+    /// never for a chat that can't write: those are Ask's, whatever is set.
+    pub fn set_auto(&self, approvals: Option<AutoApprovals>) {
+        *self.ctx.approvals.lock().unwrap() = approvals.filter(|_| self.ctx.auto && !self.ctx.read_only && self.ctx.agent == AcpAgent::Antigravity);
+    }
+
     /// Whether this agent takes pictures: Antigravity says so (`promptCapabilities.image`); Gemini CLI isn't wired for them.
     pub fn takes_images(&self) -> bool {
         self.ctx.agent == AcpAgent::Antigravity
@@ -772,6 +786,13 @@ impl GeminiSession {
 
     /// Answers every waiting card as cancelled and takes them off the window.
     fn settle_pending(&self) {
+        // A request the judge is still deciding goes first: its verdict will find nothing waiting, and does nothing.
+        let judging: Vec<(Value, tokio::task::AbortHandle)> = self.ctx.state.lock().unwrap().judging.drain().map(|(_, v)| v).collect();
+        for (rpc_id, task) in judging {
+            task.abort();
+            let ctx = self.ctx.clone();
+            tokio::spawn(async move { ctx.answer(&rpc_id, cancelled()).await });
+        }
         let pending: Vec<(String, Pending)> = self.ctx.state.lock().unwrap().pending.drain().collect();
         for (request_id, p) in pending {
             let ctx = self.ctx.clone();
@@ -880,13 +901,16 @@ fn server_request(ctx: &Ctx, method: &str, id: &Value, params: &Value) {
     let refused = |ctx: &Ctx, id: &Value| answer_later(ctx, id, if question { acp_question::cancelled() } else { cancelled() });
     // The agent's ids are its own to keep apart; one that is already waiting would have two cards answered by one reply, so
     // the card waiting is taken off and the id is answered as refused.
-    let twins: Vec<String> = {
+    let twins: (Vec<String>, bool) = {
         let mut s = ctx.state.lock().unwrap();
         let keys = s.pending.iter().filter(|(_, p)| p.rpc_id == *id).map(|(k, _)| k.clone()).collect::<Vec<_>>();
         keys.iter().for_each(|k| drop(s.pending.remove(k)));
-        keys
+        // One the judge is still deciding is another such twin: its verdict is dropped with it.
+        let judging = s.judging.remove(&id.to_string()).map(|(_, task)| task.abort()).is_some();
+        (keys, judging)
     };
-    if !twins.is_empty() {
+    let (twins, judging_twin) = twins;
+    if !twins.is_empty() || judging_twin {
         twins.into_iter().for_each(|request_id| (ctx.sink)(UiEvent::PermissionWithdrawn { request_id }));
         declined_step(ctx, "the request reused the number of one still waiting");
         refused(ctx, id);
@@ -907,27 +931,78 @@ fn server_request(ctx: &Ctx, method: &str, id: &Value, params: &Value) {
         Err("it is not about this conversation".to_string())
     // A question only asks; the user's answer allows nothing.
     } else if question {
-        acp_question::read_form(params).map(|(input, fields)| (acp_question::QUESTION_TOOL.to_string(), input, Asks::Question(fields)))
+        acp_question::read_form(params).map(|(input, fields)| (acp_question::QUESTION_TOOL.to_string(), input, Asks::Question(fields), vec![]))
     // A read-only agent shares its Lead's folder: nothing it asks for is allowed, so the user isn't asked (one Allow would
     // let it write there).
     } else if ctx.read_only {
         Err("this agent is read-only".to_string())
     } else {
-        ctx.mapper.lock().unwrap().approval(params).map(|a| (a.tool_name, a.input, Asks::Permission { allow: a.allow, reject: a.reject }))
+        ctx.mapper.lock().unwrap().approval(params).map(|a| (a.tool_name, a.input, Asks::Permission { allow: a.allow, reject: a.reject }, a.calls))
     };
     match request {
-        Ok((tool_name, input, asks)) => {
-            let request_id = format!("{}-{}", ctx.agent.slug(), CARDS.fetch_add(1, Ordering::SeqCst) + 1);
-            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-            let asked = crate::permission::bridge::Pending { request_id: request_id.clone(), tool_name: tool_name.clone(), input: input.clone(), at };
-            ctx.state.lock().unwrap().pending.insert(request_id.clone(), Pending { rpc_id: id.clone(), asks, asked });
-            (ctx.sink)(UiEvent::PermissionRequested { request_id, tool_name, input });
+        Ok((tool_name, input, asks, calls)) => {
+            // On Auto, a request to allow something is answered by the user's saved rules and then the judge before it is a card
+            // (see agy_auto.rs). A question never is: it asks, and no one answers it for the user.
+            let approvals = ctx.approvals.lock().unwrap().clone().filter(|_| ctx.auto && matches!(asks, Asks::Permission { .. }) && judge::judged(&tool_name));
+            match approvals {
+                Some(approvals) => decide(ctx, id, tool_name, input, asks, calls, approvals),
+                None => show_card(ctx, id, tool_name, input, asks),
+            }
         }
         Err(why) => {
             declined_step(ctx, &why);
             refused(ctx, id);
         }
     }
+}
+
+fn next_card_id(ctx: &Ctx) -> String {
+    format!("{}-{}", ctx.agent.slug(), CARDS.fetch_add(1, Ordering::SeqCst) + 1)
+}
+
+/// The card for the agent's request `id`, waiting for the user.
+fn show_card(ctx: &Ctx, id: &Value, tool_name: String, input: Value, asks: Asks) {
+    let request_id = next_card_id(ctx);
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let asked = crate::permission::bridge::Pending { request_id: request_id.clone(), tool_name: tool_name.clone(), input: input.clone(), at };
+    ctx.state.lock().unwrap().pending.insert(request_id.clone(), Pending { rpc_id: id.clone(), asks, asked });
+    (ctx.sink)(UiEvent::PermissionRequested { request_id, tool_name, input });
+}
+
+/// A request on Auto: a saved rule that allows every call in it answers it at once; otherwise the judge decides, in the
+/// background (the agent waits, and the reader of its output must not). Allowed or refused with no card, and said in the chat;
+/// or, when the judge leaves it to the user (or can't answer), the card.
+fn decide(ctx: &Ctx, id: &Value, tool_name: String, input: Value, asks: Asks, calls: Vec<(String, Value)>, approvals: AutoApprovals) {
+    let Asks::Permission { allow, reject } = &asks else { return show_card(ctx, id, tool_name, input, asks) };
+    let (allow, reject) = (allow.clone(), reject.clone());
+    // Every call in it, each by a rule (a request that names no call, or one no rule can name, is never answered by one).
+    let saved: Option<Vec<_>> = calls.iter().map(|(tool, call)| (approvals.rules)(tool, call)).collect();
+    if let Some((scope, rule)) = saved.and_then(|rules| rules.into_iter().next()) {
+        (ctx.sink)(UiEvent::PermissionAutoAllowed { request_id: next_card_id(ctx), tool_name, input, scope, rule });
+        answer_later(ctx, id, outcome(&allow, reject.as_deref(), true));
+        return;
+    }
+    let ask = JudgeRequest { tool_name: tool_name.clone(), input: input.clone(), folder: Some(ctx.cwd.clone()), user_messages: (approvals.said)() };
+    let key = id.to_string();
+    let (task_ctx, task_id, task_key) = (ctx.clone(), id.clone(), key.clone());
+    // Held until the task is registered: it looks itself up when it is done.
+    let mut state = ctx.state.lock().unwrap();
+    let task = tokio::spawn(async move {
+        let verdict = approvals.judge.judge(ask).await;
+        // Stopped meanwhile (see settle_pending): the agent has been answered, and this is not asked again.
+        if task_ctx.state.lock().unwrap().judging.remove(&task_key).is_none() {
+            return;
+        }
+        let by = approvals.judge.name();
+        let (allowed, reason) = match verdict {
+            Verdict::Allow(reason) => (true, reason),
+            Verdict::Deny(reason) => (false, reason),
+            Verdict::Ask => return show_card(&task_ctx, &task_id, tool_name, input, asks),
+        };
+        (task_ctx.sink)(UiEvent::PermissionJudged { request_id: next_card_id(&task_ctx), tool_name, input, by, allow: allowed, reason });
+        task_ctx.answer(&task_id, outcome(&allow, reject.as_deref(), allowed)).await;
+    });
+    state.judging.insert(key, (id.clone(), task.abort_handle()));
 }
 
 /// The option that allows just this one action, if the request offers one.
@@ -1065,6 +1140,9 @@ mod tests {
 mod fake_server_tests {
     use super::*;
     use crate::args::HelperConfig;
+    use crate::permission::judge::{AutoJudge, Judge, JudgeRequest, Verdict};
+    use crate::permission::rules::{self, Matcher, Rule, Scope};
+    use crate::provider::agy_auto::RuleCheck;
     use crate::provider::ProviderId;
     use crate::session::Session;
     use std::os::unix::fs::PermissionsExt;
@@ -1461,6 +1539,268 @@ printf '%s\n' "$answer" >> "$LOG""#
             _ => unreachable!(),
         }
         assert!(matches!(next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await, UiEvent::TurnDone { denied: 1, .. }));
+        s.stop().await;
+    }
+
+    /// An Antigravity edit request as `agy acp` sends one: its file change as a diff, at the path `OUTSIDE`.
+    const AGY_EDIT: &str = r#"say '{"sessionUpdate":"tool_call","toolCallId":"e1","name":"write_to_file","status":"pending","kind":"edit","title":"Edit OUTSIDE","rawInput":{}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":"1","method":"session/request_permission","params":{"sessionId":"sess-1","toolCall":{"toolCallId":"e1","name":"write_to_file","status":"pending","kind":"edit","title":"Edit OUTSIDE","content":[{"type":"diff","path":"OUTSIDE","oldText":"a","newText":"b"}]},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}'
+IFS= read -r answer
+printf '%s\n' "$answer" >> "$LOG"
+reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
+
+    /// A judge that says what it is told to after `delay`, and keeps what it was asked.
+    struct FakeJudge {
+        verdict: Verdict,
+        delay: Duration,
+        seen: Arc<Mutex<Vec<JudgeRequest>>>,
+    }
+
+    impl AutoJudge for FakeJudge {
+        fn name(&self) -> String {
+            "Fake judge".into()
+        }
+
+        fn judge(&self, req: JudgeRequest) -> std::pin::Pin<Box<dyn std::future::Future<Output = Verdict> + Send>> {
+            let (verdict, delay, seen) = (self.verdict.clone(), self.delay, self.seen.clone());
+            Box::pin(async move {
+                seen.lock().unwrap().push(req);
+                tokio::time::sleep(delay).await;
+                verdict
+            })
+        }
+    }
+
+    fn judged_by(verdict: Verdict, delay: Duration) -> (Judge, Arc<Mutex<Vec<JudgeRequest>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        (Arc::new(FakeJudge { verdict, delay, seen: seen.clone() }), seen)
+    }
+
+    /// An Antigravity chat on `mode` that has `judge` to hand its requests to (the one a real chat has is Claude's, which a test
+    /// never calls), after the saved rules `saved` (a real chat's are the window's).
+    async fn open_agy_ruled(fake: &Fake, dir: &Path, mode: Mode, judge: Judge, saved: Vec<Rule>) -> (Session, mpsc::UnboundedReceiver<UiEvent>) {
+        let (s, rx) = open_agy(fake, dir, |c| c.mode = mode).await;
+        let rules: RuleCheck = Arc::new(move |tool, input| {
+            let input = rules::for_matching(tool, input);
+            saved.iter().find(|r| rules::matches(r, tool, &input)).map(|r| (Scope::Folder, r.clone()))
+        });
+        s.set_acp_auto(Some(AutoApprovals { rules, judge, said: Arc::new(|| vec!["what the user said".into()]) }));
+        (s, rx)
+    }
+
+    async fn open_agy_judged(fake: &Fake, dir: &Path, mode: Mode, judge: Judge) -> (Session, mpsc::UnboundedReceiver<UiEvent>) {
+        open_agy_ruled(fake, dir, mode, judge, vec![]).await
+    }
+
+    /// What the chat showed until the turn was done.
+    async fn until_done(rx: &mut mpsc::UnboundedReceiver<UiEvent>) -> Vec<UiEvent> {
+        let mut shown = Vec::new();
+        loop {
+            let ev = next_matching(rx, |_| true).await;
+            let done = matches!(ev, UiEvent::TurnDone { .. });
+            shown.push(ev);
+            if done {
+                return shown;
+            }
+        }
+    }
+
+    fn cards(shown: &[UiEvent]) -> Vec<String> {
+        shown.iter().filter_map(|e| if let UiEvent::PermissionRequested { tool_name, .. } = e { Some(tool_name.clone()) } else { None }).collect()
+    }
+
+    fn allowed() -> Value {
+        json!({"outcome": {"outcome": "selected", "optionId": "allow"}})
+    }
+
+    fn denied() -> Value {
+        json!({"outcome": {"outcome": "selected", "optionId": "deny"}})
+    }
+
+    #[tokio::test]
+    async fn on_auto_an_antigravity_edit_outside_its_folder_goes_to_the_judge_and_runs_with_no_card_when_it_allows() {
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Allow("a note the user asked for".into()), Duration::ZERO);
+        let (mut s, mut rx) = open_agy_judged(&Fake::agy(&AGY_EDIT.replace("OUTSIDE", "/elsewhere/notes/todo.md")), dir.path(), Mode::Auto, judge).await;
+        s.send("update the notes in /elsewhere/notes").await.unwrap();
+        let shown = until_done(&mut rx).await;
+        assert!(cards(&shown).is_empty(), "no card: {shown:?}");
+        let said = shown.iter().find_map(|e| if let UiEvent::PermissionJudged { tool_name, input, by, allow, reason, .. } = e { Some((tool_name.clone(), input.clone(), by.clone(), *allow, reason.clone())) } else { None }).expect("the chat says who decided");
+        assert_eq!((said.0.as_str(), said.2.as_str(), said.3, said.4.as_str()), ("Edit", "Fake judge", true, "a note the user asked for"));
+        assert_eq!(said.1["file_path"], "Edit /elsewhere/notes/todo.md");
+        assert_eq!(answer_to(dir.path(), "1")["result"], allowed());
+        assert_eq!(s.pending_permissions().len(), 0);
+        // The judge was shown the call, the chat's folder and what the user said, and nothing the agent wrote about itself.
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 1);
+            assert_eq!((seen[0].tool_name.as_str(), seen[0].folder.as_deref()), ("Edit", Some(dir.path().display().to_string().as_str())));
+            assert_eq!(seen[0].user_messages, ["what the user said"]);
+        }
+        s.stop().await;
+    }
+
+    #[tokio::test]
+    async fn on_auto_a_command_the_judge_wont_allow_is_the_users_on_a_card_or_refused_when_it_denies() {
+        let rm = AGY_ASKS.replace("rm -rf build", "rm -rf /some/outside/dir");
+        // The judge leaves it to the user: the usual card, which the user answers.
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Ask, Duration::ZERO);
+        let (mut s, mut rx) = open_agy_judged(&Fake::agy(&rm), dir.path(), Mode::Auto, judge).await;
+        s.send("clean up").await.unwrap();
+        let (request_id, input) = match next_matching(&mut rx, |e| matches!(e, UiEvent::PermissionRequested { .. })).await {
+            UiEvent::PermissionRequested { request_id, input, .. } => (request_id, input),
+            _ => unreachable!(),
+        };
+        assert_eq!(input["command"], "rm -rf /some/outside/dir");
+        assert_eq!(s.pending_permissions().len(), 1);
+        let asked: Vec<String> = seen.lock().unwrap().iter().map(|r| r.tool_name.clone()).collect();
+        assert_eq!(asked, ["Bash"]);
+        assert!(s.respond_permission(&request_id, false, None).await);
+        let shown = until_done(&mut rx).await;
+        assert!(!shown.iter().any(|e| matches!(e, UiEvent::PermissionJudged { .. })), "{shown:?}");
+        assert_eq!(answer_to(dir.path(), "1")["result"], denied());
+        s.stop().await;
+
+        // The judge refuses it: no card, the agent is told no, and the chat says why.
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, _) = judged_by(Verdict::Deny("it wipes a folder the user never named".into()), Duration::ZERO);
+        let (mut s, mut rx) = open_agy_judged(&Fake::agy(&rm), dir.path(), Mode::Auto, judge).await;
+        s.send("clean up").await.unwrap();
+        let shown = until_done(&mut rx).await;
+        assert!(cards(&shown).is_empty(), "{shown:?}");
+        assert!(shown.iter().any(|e| matches!(e, UiEvent::PermissionJudged { allow: false, reason, .. } if reason == "it wipes a folder the user never named")));
+        assert_eq!(answer_to(dir.path(), "1")["result"], denied());
+        s.stop().await;
+    }
+
+    #[tokio::test]
+    async fn on_auto_a_question_is_still_the_users_and_never_goes_to_the_judge() {
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Allow("yes".into()), Duration::ZERO);
+        let (mut s, mut rx) = open_agy_judged(&Fake::agy(AGY_QUESTION), dir.path(), Mode::Auto, judge).await;
+        s.send("ask me").await.unwrap();
+        let request_id = match next_matching(&mut rx, |e| matches!(e, UiEvent::PermissionRequested { .. })).await {
+            UiEvent::PermissionRequested { request_id, tool_name, .. } => {
+                assert_eq!(tool_name, "AskUserQuestion");
+                request_id
+            }
+            _ => unreachable!(),
+        };
+        assert!(seen.lock().unwrap().is_empty());
+        let card = json!({"questions": [], "answers": {"Which colour?": "Red"}});
+        assert!(s.respond_permission(&request_id, true, Some(&card)).await);
+        let shown = until_done(&mut rx).await;
+        assert!(!shown.iter().any(|e| matches!(e, UiEvent::PermissionJudged { .. })));
+        s.stop().await;
+    }
+
+    #[tokio::test]
+    async fn on_ask_the_same_edit_is_a_card_and_the_judge_is_never_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Allow("yes".into()), Duration::ZERO);
+        let (mut s, mut rx) = open_agy_judged(&Fake::agy(&AGY_EDIT.replace("OUTSIDE", "/elsewhere/notes/todo.md")), dir.path(), Mode::Ask, judge).await;
+        s.send("update the notes").await.unwrap();
+        let request_id = match next_matching(&mut rx, |e| matches!(e, UiEvent::PermissionRequested { .. })).await {
+            UiEvent::PermissionRequested { request_id, tool_name, .. } => {
+                assert_eq!(tool_name, "Edit");
+                request_id
+            }
+            _ => unreachable!(),
+        };
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(s.respond_permission(&request_id, true, None).await);
+        let shown = until_done(&mut rx).await;
+        assert!(!shown.iter().any(|e| matches!(e, UiEvent::PermissionJudged { .. })));
+        assert_eq!(answer_to(dir.path(), "1")["result"], allowed());
+        s.stop().await;
+    }
+
+    #[tokio::test]
+    async fn on_auto_a_saved_rule_answers_before_the_judge_and_only_when_it_covers_every_file() {
+        let notes = Rule { tool: "Edit".into(), matcher: Matcher::Dir { path: "/elsewhere/notes".into() } };
+        // An edit under the rule's folder: allowed, with no card and no judge.
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Deny("never".into()), Duration::ZERO);
+        let (mut s, mut rx) = open_agy_ruled(&Fake::agy(&AGY_EDIT.replace("OUTSIDE", "/elsewhere/notes/todo.md")), dir.path(), Mode::Auto, judge, vec![notes.clone()]).await;
+        s.send("update the notes").await.unwrap();
+        let shown = until_done(&mut rx).await;
+        assert!(cards(&shown).is_empty() && seen.lock().unwrap().is_empty(), "{shown:?}");
+        assert!(shown.iter().any(|e| matches!(e, UiEvent::PermissionAutoAllowed { tool_name, rule, .. } if tool_name == "Edit" && *rule == notes)), "{shown:?}");
+        assert_eq!(answer_to(dir.path(), "1")["result"], allowed());
+        s.stop().await;
+
+        // The same rule doesn't cover a file elsewhere: the judge is asked.
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Allow("fine".into()), Duration::ZERO);
+        let (mut s, mut rx) = open_agy_ruled(&Fake::agy(&AGY_EDIT.replace("OUTSIDE", "/elsewhere/other/todo.md")), dir.path(), Mode::Auto, judge, vec![notes.clone()]).await;
+        s.send("update the notes").await.unwrap();
+        until_done(&mut rx).await;
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        s.stop().await;
+
+        // One file under the rule and one not: the judge decides the whole request.
+        let two = AGY_EDIT.replace(r#""content":[{"type":"diff","path":"OUTSIDE","oldText":"a","newText":"b"}]"#, r#""content":[{"type":"diff","path":"/elsewhere/notes/a.md","oldText":"a","newText":"b"},{"type":"diff","path":"/elsewhere/other/b.md","oldText":"a","newText":"b"}]"#).replace("OUTSIDE", "two files");
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Allow("fine".into()), Duration::ZERO);
+        let (mut s, mut rx) = open_agy_ruled(&Fake::agy(&two), dir.path(), Mode::Auto, judge, vec![notes.clone()]).await;
+        s.send("update the notes").await.unwrap();
+        until_done(&mut rx).await;
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        s.stop().await;
+
+        // A file deleted is never a rule's, however wide: the rule is for editing.
+        let del = AGY_EDIT.replace(r#""oldText":"a","newText":"b""#, r#""oldText":"a","newText":"","_meta":{"kind":"delete"}"#).replace("OUTSIDE", "/elsewhere/notes/todo.md");
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Ask, Duration::ZERO);
+        let (mut s, mut rx) = open_agy_ruled(&Fake::agy(&del), dir.path(), Mode::Auto, judge, vec![notes.clone()]).await;
+        s.send("delete the note").await.unwrap();
+        next_matching(&mut rx, |e| matches!(e, UiEvent::PermissionRequested { .. })).await;
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        s.stop().await;
+
+        // A saved command rule answers a command; on Ask a rule is not looked at (the card is Ask's own).
+        let rm = Rule { tool: "Bash".into(), matcher: Matcher::Exact { text: "rm -rf build".into() } };
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Deny("never".into()), Duration::ZERO);
+        let (mut s, mut rx) = open_agy_ruled(&Fake::agy(AGY_ASKS), dir.path(), Mode::Auto, judge, vec![rm.clone()]).await;
+        s.send("clean up").await.unwrap();
+        let shown = until_done(&mut rx).await;
+        assert!(cards(&shown).is_empty() && seen.lock().unwrap().is_empty(), "{shown:?}");
+        assert_eq!(answer_to(dir.path(), "1")["result"], allowed());
+        s.stop().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Deny("never".into()), Duration::ZERO);
+        let (mut s, mut rx) = open_agy_ruled(&Fake::agy(AGY_ASKS), dir.path(), Mode::Ask, judge, vec![rm]).await;
+        s.send("clean up").await.unwrap();
+        next_matching(&mut rx, |e| matches!(e, UiEvent::PermissionRequested { .. })).await;
+        assert!(seen.lock().unwrap().is_empty());
+        s.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_turn_stopped_while_the_judge_is_still_deciding_answers_the_request_cancelled_and_the_late_verdict_does_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (judge, seen) = judged_by(Verdict::Allow("fine".into()), Duration::from_millis(700));
+        let (mut s, mut rx) = open_agy_judged(&Fake::agy(&AGY_EDIT.replace("OUTSIDE", "/elsewhere/notes/todo.md")), dir.path(), Mode::Auto, judge).await;
+        s.send("update the notes").await.unwrap();
+        for _ in 0..200 {
+            if !seen.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        s.interrupt().await;
+        wait_sent(dir.path(), |all| all.iter().any(|m| m["id"] == "1" && m.get("result").is_some())).await;
+        assert_eq!(answer_to(dir.path(), "1")["result"], cancelled());
+        let shown = until_done(&mut rx).await;
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert_eq!(sent(dir.path()).iter().filter(|m| m["id"] == "1" && m.get("result").is_some()).count(), 1, "answered once, as cancelled");
+        assert!(!shown.iter().any(|e| matches!(e, UiEvent::PermissionJudged { .. })), "{shown:?}");
+        while let Ok(ev) = rx.try_recv() {
+            assert!(!matches!(ev, UiEvent::PermissionJudged { .. } | UiEvent::PermissionRequested { .. }), "{ev:?}");
+        }
         s.stop().await;
     }
 

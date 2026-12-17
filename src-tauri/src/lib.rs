@@ -2830,6 +2830,9 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
         })
     };
     let mut started = Session::spawn(&cfg, sink, on_edit)?;
+    // An Antigravity chat on Auto: the user's saved rules, then Claude Haiku, answer what its own auto mode still asks (and what
+    // neither allows is a card). Nothing for any other chat.
+    started.set_acp_auto(provider::agy_auto::for_chat(&cfg, slot.bridge.clone()));
     slot.claude_pid.store(started.pid(), std::sync::atomic::Ordering::SeqCst);
     if let Err(e) = started.ready().await {
         started.stop().await;

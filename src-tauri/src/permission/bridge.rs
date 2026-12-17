@@ -309,6 +309,18 @@ impl PermissionBridge {
         *self.judge.lock().unwrap() = judge;
     }
 
+    /// The rule the user saved that allows this call, if any (see `rule_for`): for a chat whose agent asks in its own protocol,
+    /// not through the helper (Antigravity's Auto, see provider/agy_auto.rs).
+    pub fn saved_rule_for(&self, tool: &str, input: &Value) -> Option<(Scope, Rule)> {
+        // Looked at twice, as the helper's requests are: a link swapped in while this was looking is caught where that's cheap.
+        self.rule_for(tool, input).filter(|(_, rule)| self.rule_for(tool, input).is_some_and(|(_, again)| again == *rule))
+    }
+
+    /// What the user last said in this chat, oldest first: what a judge is told they want.
+    pub fn user_messages(&self) -> Vec<String> {
+        self.user_messages.lock().unwrap().iter().cloned().collect()
+    }
+
     /// The user said `text` in this chat: a judge reads the last few of these to know what they asked for.
     pub fn note_user_text(&self, text: &str) {
         let mut kept = self.user_messages.lock().unwrap();

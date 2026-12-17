@@ -218,6 +218,14 @@ impl Session {
         }
     }
 
+    /// What answers an Antigravity chat's requests before a card, while it is on Auto (see provider/agy_auto.rs). Nothing for
+    /// any other chat.
+    pub fn set_acp_auto(&self, approvals: Option<crate::provider::agy_auto::AutoApprovals>) {
+        if let Session::Gemini(s) = self {
+            s.set_auto(approvals);
+        }
+    }
+
     pub fn pending_permissions(&self) -> Vec<crate::permission::bridge::Pending> {
         match self {
             Session::Claude(_) => vec![],
