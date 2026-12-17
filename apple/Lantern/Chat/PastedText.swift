@@ -34,6 +34,9 @@ struct PasteCard: View {
                 Text("PASTED")
                     .font(.lantern(.caption).weight(.bold))
                     .foregroundStyle(theme.muted)
+                    // One line at any text size: broken in two, its outline became a circle.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .overlay(Capsule().strokeBorder(theme.muted, lineWidth: 1))
@@ -99,6 +102,9 @@ struct HeldCards: View {
                             PasteCard(text: pair.element, at: pos + 1, open: { reading = PastedRead(text: pair.element) }, remove: { held.remove(at: pair.offset) })
                         }
                     }
+                    // The row takes the height of its tallest card, not the space offered: without this the cards stretch to
+                    // fill it and the PASTED tag sinks to the bottom of a tall empty card.
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, inset)
                     .padding(.top, 10)
                 }
