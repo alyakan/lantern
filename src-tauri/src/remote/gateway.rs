@@ -246,6 +246,10 @@ pub trait Host: Send + Sync + 'static {
     fn queue_switch(&self, _slot: &str, _change: serde_json::Value, _when: protocol::RemoteWhen) -> Result<(), String> {
         Err("Update Lantern on your Mac to change a chat while it works.".into())
     }
+    /// What a model that isn't the chat's own (Claude, asked for suggestions) must not be told of the words of the chat in `slot`:
+    /// the addresses and keys of the endpoints it is on and has run on, to hide in them; Err, in words, while a key can't be read,
+    /// and nothing of the chat is told then (see `crate::chat_words`).
+    fn chat_words(&self, slot: String) -> BoxFut<Result<Vec<crate::endpoints::Private>, String>>;
     /// Asks a small model, with no tools and no saved session, and gives its reply (see suggest.rs, which asks for this
     /// rarely and checks what comes back).
     fn suggest_reply(&self, prompt: String) -> BoxFut<Result<String, String>>;
@@ -673,10 +677,21 @@ impl Gateway {
         self.host.clone().changes(slot, scope).await.and_then(|c| serde_json::to_value(&c).map_err(|e| e.to_string()))
     }
 
+    /// What may be told of the words of each open chat that Claude is told about (see `Host::chat_words`), asked of the host first:
+    /// the digests are cut to a length, so what is private is hidden before they are made.
+    async fn words_of_chats(&self) -> super::suggest::Words {
+        let mut words = super::suggest::Words::new();
+        for chat in self.hub.chats().into_iter().filter(|c| !self.hub.is_off_claude(&c.slot)) {
+            words.insert(chat.slot.clone(), self.host.clone().chat_words(chat.slot).await);
+        }
+        words
+    }
+
     async fn suggest(&self, refresh: bool) -> Result<serde_json::Value, String> {
         let host = self.host.clone();
         let projects = host.projects().await;
-        let chats = super::suggest::digests(&self.hub);
+        let words = self.words_of_chats().await;
+        let chats = super::suggest::digests(&self.hub, &words);
         let suggestions = self.suggester.get((self.now)(), &chats, &projects, refresh, |prompt| host.suggest_reply(prompt)).await?;
         serde_json::to_value(&suggestions).map_err(|e| e.to_string())
     }
@@ -684,8 +699,10 @@ impl Gateway {
     /// What Claude would do next in this one chat (Request::Cruise): the last few turns of it, a Sonnet call, and only
     /// drafts for this chat. Kept per chat by the Cruiser, so "Another" and a screen that comes back don't ask again at once.
     async fn cruise(&self, slot: String, refresh: bool) -> Result<serde_json::Value, String> {
-        let digest = super::suggest::cruise_digest(&self.hub, &slot).ok_or("That chat isn't open on your Mac.")?;
+        self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
         let host = self.host.clone();
+        let words = host.chat_words(slot.clone()).await;
+        let digest = super::suggest::cruise_digest(&self.hub, &slot, &words).ok_or("That chat isn't open on your Mac.")?;
         let suggestions = self.cruiser.get((self.now)(), &digest, refresh, |prompt| host.cruise_reply(prompt)).await?;
         serde_json::to_value(&suggestions).map_err(|e| e.to_string())
     }
@@ -2191,6 +2208,8 @@ pub(crate) mod tests {
         pub desk_say: Mutex<String>,
         pub desk_history: Mutex<Vec<Vec<crate::desk::Exchange>>>,
         pub desk_summed: Mutex<Vec<String>>,
+        /// What the host says is private in each chat (none: nothing is).
+        pub private_words: Mutex<HashMap<String, Result<Vec<crate::endpoints::Private>, String>>>,
         /// What closing each team's chat would throw away (slot: its agents and theirs), and the team closes it was asked for.
         pub team_losses: Mutex<HashMap<String, Vec<(String, crate::orchestra::CloseCheck)>>>,
         pub team_closed: Mutex<Vec<(String, std::collections::BTreeMap<String, crate::orchestra::Agreed>)>>,
@@ -2368,6 +2387,10 @@ pub(crate) mod tests {
         fn desk_answer(&self, question: String, chats: Vec<crate::desk::PastChat>) -> BoxFut<Result<String, String>> {
             let answer = format!("{question}: from {}", chats.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", "));
             Box::pin(async move { Ok(answer) })
+        }
+        fn chat_words(&self, slot: String) -> BoxFut<Result<Vec<crate::endpoints::Private>, String>> {
+            let words = self.private_words.lock().unwrap().get(&slot).cloned().unwrap_or(Ok(vec![]));
+            Box::pin(async move { words })
         }
         fn suggest_reply(&self, prompt: String) -> BoxFut<Result<String, String>> {
             self.prompts.lock().unwrap().push(prompt);
@@ -4010,6 +4033,41 @@ pub(crate) mod tests {
             assert!(prompts[0].contains(must), "{must}: {}", prompts[0]);
         }
         assert!(!prompts[0].contains("/Users/me"), "no folder paths go to the model");
+    }
+
+    /// What Claude is asked for suggestions (Home's and Cruise's) has the endpoints' addresses and keys of each chat hidden, as the
+    /// host says them, and is told why while a key can't be read.
+    #[tokio::test]
+    async fn suggestions_are_asked_of_claude_with_each_chats_endpoint_hidden() {
+        let r = rig();
+        talked(&r);
+        *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
+        let mut words = crate::endpoints::address_words("https://secret.test:8443", "Secret");
+        words.extend(crate::endpoints::Private::key("sk-made-up-0123456789abcdef"));
+        r.bus.publish("a", UiEvent::UserText { text: "use https://secret.test:8443 with sk-made-up-0123456789abcdef".into(), at: Some(9), sent_by: None, images: 0 });
+        r.host.private_words.lock().unwrap().insert("a".into(), Ok(words));
+        let (_, mut p) = paired(&r).await;
+        p.ask(Request::Suggest { refresh: false }).await;
+        p.ask(Request::Cruise { slot: "a".into(), refresh: false }).await;
+        let (home, cruise) = (r.host.prompts.lock().unwrap().clone(), r.host.cruise_prompts.lock().unwrap().clone());
+        assert!(home.len() == 1 && cruise.len() == 1);
+        for told in home.iter().chain(&cruise) {
+            assert!(told.contains("use Secret with (its key)") && !told.contains("secret.test") && !told.contains("sk-made"), "{told}");
+        }
+        // While a key can't be read, nothing of the chat goes: why does. (Home's call is never made twice in a short while: another
+        // rig.)
+        let r = rig();
+        talked(&r);
+        *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
+        r.host.private_words.lock().unwrap().insert("a".into(), Err("(withheld: the key of \"Secret\" can't be read right now)".into()));
+        let (_, mut p) = paired(&r).await;
+        p.ask(Request::Suggest { refresh: false }).await;
+        p.ask(Request::Cruise { slot: "a".into(), refresh: false }).await;
+        let told = r.host.prompts.lock().unwrap().last().cloned().unwrap();
+        let cruised = r.host.cruise_prompts.lock().unwrap().last().cloned().unwrap();
+        for told in [told, cruised] {
+            assert!(told.contains("(withheld: the key of \"Secret\"") && !told.contains("Cut the release") && !told.contains("use Secret"), "{told}");
+        }
     }
 
     /// What a phone hears, in order, until it has had the answers to all of `ids` (events and chat lists in between are noted).

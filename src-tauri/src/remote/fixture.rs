@@ -295,6 +295,10 @@ impl Host for FixtureHost {
         Box::pin(async move { Ok(slot) })
     }
 
+    fn chat_words(&self, _slot: String) -> BoxFut<Result<Vec<crate::endpoints::Private>, String>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+
     fn suggest_reply(&self, _prompt: String) -> BoxFut<Result<String, String>> {
         // Claude takes a few seconds to think; here it takes as long as ten of the fixture's pauses.
         let wait = self.pace * 10;

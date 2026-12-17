@@ -1212,6 +1212,11 @@ impl remote::gateway::Host for RemoteHost {
         self.app.emit("remote-queue-switch", serde_json::json!({ "slot": slot, "change": change, "when": when.as_str() })).map_err(|e| e.to_string())
     }
 
+    fn chat_words(&self, slot: String) -> remote::gateway::BoxFut<Result<Vec<endpoints::Private>, String>> {
+        let app = self.app.clone();
+        Box::pin(async move { slot_words(&app.state::<AppState>(), Some(&slot)).await })
+    }
+
     fn suggest_reply(&self, prompt: String) -> remote::gateway::BoxFut<Result<String, String>> {
         let app = self.app.clone();
         Box::pin(async move {
@@ -5631,6 +5636,7 @@ async fn title_session(state: State<'_, AppState>, claude_path: String, folder: 
     if let Some(title) = state.renames.get(&session_id).or(own).or_else(|| state.titles.get(&session_id)) {
         return Ok(Some(title));
     }
+    let Some(prompt) = title_prompt(&prompt, &session_words(&state, &session_id).await) else { return Ok(None) };
     let path_env = login_path(&state).await;
     let title = titles::generate(std::path::Path::new(&claude_path), path_env.as_deref(), &prompt).await;
     if let Some(t) = &title {
@@ -5648,8 +5654,23 @@ async fn recap_session(state: State<'_, AppState>, claude_path: String, folder: 
     if !std::path::Path::new(&folder).is_dir() {
         return Err(format!("{folder} no longer exists."));
     }
+    if !recap_allowed(&session_words(&state, &session_id).await) {
+        return Ok(None);
+    }
     let path_env = login_path(&state).await;
     Ok(recap::generate(std::path::Path::new(&claude_path), std::path::Path::new(&folder), path_env.as_deref(), &session_id).await)
+}
+
+/// A chat's first message as the model that names the chat is told it: hidden with the chat's `words`. None while a key can't be
+/// read, so no title is made (the chat keeps its first message as its name, and it is tried again later).
+fn title_prompt(prompt: &str, words: &Result<Vec<endpoints::Private>, String>) -> Option<String> {
+    words.as_ref().ok().map(|w| endpoints::hide(prompt.to_string(), w))
+}
+
+/// Whether Claude may be asked for a recap of a chat: it reads the chat's transcript itself, whose words can't be hidden first, so
+/// only a chat that ran on no endpoint (nothing in it to hide) gets one.
+fn recap_allowed(words: &Result<Vec<endpoints::Private>, String>) -> bool {
+    matches!(words, Ok(w) if w.is_empty())
 }
 
 /// What a model that isn't the chat's own is told of a chat's words (the phone's assistant's, which is Claude or Codex): `text`
@@ -7173,6 +7194,21 @@ mod tests {
         let mut words = endpoints::address_words(ADDRESS, "Secret");
         words.extend(endpoints::Private::key(KEY));
         Ok(words)
+    }
+
+    /// A chat's title is made by Claude from its first message: that message goes in hidden with the chat's endpoints' words, and
+    /// no title is made (it is tried again later) while a key can't be read. A recap makes Claude read the transcript itself, which
+    /// can't be hidden, so one is made only of a chat that ran on no endpoint.
+    #[test]
+    fn titles_and_recaps_never_put_an_endpoints_address_or_key_in_front_of_claude() {
+        let said = format!("use {ADDRESS} with {KEY} please");
+        let shown = title_prompt(&said, &secret_words()).unwrap();
+        assert!(shown.contains("Secret") && !shown.contains("secret.test") && !shown.contains(KEY), "{shown}");
+        assert_eq!(title_prompt("plain words", &Ok(vec![])).as_deref(), Some("plain words"));
+        assert_eq!(title_prompt(&said, &Err("(withheld: no key)".into())), None);
+        assert!(recap_allowed(&Ok(vec![])));
+        assert!(!recap_allowed(&secret_words()));
+        assert!(!recap_allowed(&Err("(withheld: no key)".into())));
     }
 
     /// What a model is told of a chat for the phone's assistant (the chats' names, what each said last, and the excerpts of what was

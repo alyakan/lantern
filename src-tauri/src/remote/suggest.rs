@@ -133,8 +133,21 @@ fn state_of(s: ChatStatus) -> &'static str {
     }
 }
 
+/// What Claude may be told of each chat's words, by slot: hidden with the words of the endpoints it ran on, or why not (see
+/// `Host::chat_words`).
+pub type Words = std::collections::HashMap<String, Result<Vec<crate::endpoints::Private>, String>>;
+
+/// What a chat's words are told as to Claude (a `Words` entry): hidden, or why not. A chat nobody asked the words of is withheld.
+fn told(text: String, words: Option<&Result<Vec<crate::endpoints::Private>, String>>) -> String {
+    match words {
+        Some(Ok(words)) => crate::endpoints::hide(text, words),
+        Some(Err(why)) => why.clone(),
+        None => "(withheld: Lantern hadn't looked up what is private in this chat)".to_string(),
+    }
+}
+
 /// The most recent chats, each with the last thing said in it and the last reply, from what the hub kept.
-pub fn digests(hub: &SessionHub) -> Vec<Digest> {
+pub fn digests(hub: &SessionHub, words: &Words) -> Vec<Digest> {
     let mut chats: Vec<ChatInfo> = hub.chats();
     chats.sort_by_key(|c| std::cmp::Reverse(c.active_at));
     chats
@@ -147,14 +160,15 @@ pub fn digests(hub: &SessionHub) -> Vec<Digest> {
                 Some(Since::Events(k) | Since::TooOld { kept: k }) => k,
                 None => Vec::new(),
             };
-            let last = |pick: fn(&UiEvent) -> Option<&str>| kept.iter().rev().find_map(|e| pick(&e.event)).map(|t| clip(t, SAID_CHARS)).filter(|t| !t.is_empty());
+            let words = words.get(&c.slot);
+            let last = |pick: fn(&UiEvent) -> Option<&str>| kept.iter().rev().find_map(|e| pick(&e.event)).map(|t| clip(&told(t.to_string(), words), SAID_CHARS)).filter(|t| !t.is_empty());
             let project = c.folder.as_deref().and_then(|f| std::path::Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             Digest {
                 // A hook's message isn't what the user said.
                 said: last(|e| if let UiEvent::UserText { text, .. } = e { crate::hooks::post_text(text).is_none().then_some(text.as_str()) } else { None }),
                 replied: last(|e| if let UiEvent::AssistantText { text, .. } = e { Some(text) } else { None }),
                 slot: c.slot,
-                title: c.title.map(|t| clip(&t, 120)).unwrap_or_default(),
+                title: c.title.map(|t| clip(&told(t, words), 120)).unwrap_or_default(),
                 project,
                 state: state_of(c.status),
             }
@@ -241,7 +255,7 @@ fn last_turns(turns: Vec<(bool, String)>, n: usize) -> Vec<(bool, String)> {
 
 /// The last few turns of one open chat, as Cruise is told them: only what was typed and what was answered (never a tool's
 /// input or output, a file's contents or a path), a hook's own message left out, subagents' insides left out.
-pub fn cruise_digest(hub: &SessionHub, slot: &str) -> Option<CruiseDigest> {
+pub fn cruise_digest(hub: &SessionHub, slot: &str, words: &Result<Vec<crate::endpoints::Private>, String>) -> Option<CruiseDigest> {
     let chat = hub.chat(slot)?;
     let kept = match hub.since(slot, 0) {
         Some(Since::Events(k) | Since::TooOld { kept: k }) => k,
@@ -250,14 +264,14 @@ pub fn cruise_digest(hub: &SessionHub, slot: &str) -> Option<CruiseDigest> {
     let mut turns: Vec<(bool, String)> = Vec::new();
     for e in &kept {
         match &e.event {
-            UiEvent::UserText { text, .. } if crate::hooks::post_text(text).is_none() => turns.push((true, clip(text, CRUISE_TURN_CHARS))),
-            UiEvent::AssistantText { parent: None, text, .. } => turns.push((false, clip(text, CRUISE_TURN_CHARS))),
+            UiEvent::UserText { text, .. } if crate::hooks::post_text(text).is_none() => turns.push((true, clip(&told(text.clone(), Some(words)), CRUISE_TURN_CHARS))),
+            UiEvent::AssistantText { parent: None, text, .. } => turns.push((false, clip(&told(text.clone(), Some(words)), CRUISE_TURN_CHARS))),
             _ => {}
         }
     }
     let turns = last_turns(turns, CRUISE_TURNS);
     let project = chat.folder.as_deref().and_then(|f| std::path::Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let title = chat.title.map(|t| clip(&t, 120)).unwrap_or_default();
+    let title = chat.title.map(|t| clip(&told(t, Some(words)), 120)).unwrap_or_default();
     Some(CruiseDigest { slot: slot.to_string(), title, project, turns })
 }
 
@@ -566,7 +580,7 @@ mod tests {
         }
         remote.bus.publish("c", UiEvent::UserText { text: "second thing\n\n   in c".into(), at: Some(100), sent_by: None, images: 0 });
         remote.bus.publish("c", UiEvent::AssistantText { parent: None, block_id: "x".into(), text: "reply  in c".into() });
-        let got = digests(&remote.hub);
+        let got = digests(&remote.hub, &clear(&remote.hub));
         assert_eq!(got.len(), CHATS, "only the most recent");
         let c = got.iter().find(|d| d.slot == "c").expect("c is recent");
         assert_eq!((c.title.as_str(), c.project.as_str()), ("Chat c", "proj-c"));
@@ -587,12 +601,12 @@ mod tests {
             remote.bus.publish(slot, UiEvent::UserText { text: format!("private words in {slot}"), at: Some(1), sent_by: None, images: 0 });
         }
         remote.hub.set_off_claude("local-chat", true);
-        let got = digests(&remote.hub);
+        let got = digests(&remote.hub, &clear(&remote.hub));
         assert_eq!(got.iter().map(|d| d.slot.as_str()).collect::<Vec<_>>(), ["claude-chat"]);
         assert!(!prompt(&got, &projects()).contains("local-chat") && !prompt(&got, &projects()).contains("private words in local"));
         // Started again on Claude, it is part of them again.
         remote.hub.set_off_claude("local-chat", false);
-        assert_eq!(digests(&remote.hub).len(), 2);
+        assert_eq!(digests(&remote.hub, &clear(&remote.hub)).len(), 2);
     }
 
     /// A chat restored after an update stays asleep until it is opened, with no start to say what it runs on: the window says,
@@ -603,7 +617,7 @@ mod tests {
         let remote = crate::remote::Remote::default();
         let chat = |slot: &str, provider: Option<&str>| WindowChat { slot: slot.into(), folder: "/Users/me/app".into(), title: format!("Words of {slot}"), asleep: true, session_id: Some(format!("s-{slot}")), permissions: None, preset: None, color: None, workflow: None, provider: provider.map(String::from), account: None, pending: None, lead: None, role: None, project: None, coordinator: false, resolved: false, suggestions: vec![] };
         remote.window_chats(&[chat("on-claude", None), chat("on-ollama", Some("Ollama"))]);
-        let got = digests(&remote.hub);
+        let got = digests(&remote.hub, &clear(&remote.hub));
         assert_eq!(got.iter().map(|d| d.slot.as_str()).collect::<Vec<_>>(), ["on-claude"]);
         assert!(!prompt(&got, &projects()).contains("Words of on-ollama"));
         // A phone is shown what it runs on, and nothing for a chat on Claude.
@@ -614,11 +628,60 @@ mod tests {
         assert!(remote.hub.chat("nobody").is_none());
     }
 
+    /// Every chat with nothing to hide: what `digests` is given when no chat has run on an endpoint.
+    fn clear(hub: &SessionHub) -> Words {
+        hub.chats().into_iter().map(|c| (c.slot, Ok(vec![]))).collect()
+    }
+
+    const KEY: &str = "sk-made-up-0123456789abcdef";
+    const ADDRESS: &str = "https://secret.test:8443";
+
+    fn secret_words() -> Result<Vec<crate::endpoints::Private>, String> {
+        let mut words = crate::endpoints::address_words(ADDRESS, "Secret");
+        words.extend(crate::endpoints::Private::key(KEY));
+        Ok(words)
+    }
+
+    /// What Claude is told of a chat (its title, what was said last, what was replied) is hidden with the words of the endpoints
+    /// that chat ran on, before each is cut to its length (a half of a key can't be left at the cut); while a key can't be read,
+    /// why is said in their place; and a chat nobody asked the words of is told as withheld.
+    #[test]
+    fn what_claude_is_told_of_a_chat_never_has_the_address_or_key_of_an_endpoint_it_ran_on() {
+        let remote = crate::remote::Remote::default();
+        for slot in ["hid", "blind", "unasked"] {
+            remote.hub.opened(slot, "/Users/me/app");
+            remote.hub.titled(slot, &format!("Fix {ADDRESS}"));
+            // The cut at SAID_CHARS falls in the middle of the key.
+            remote.bus.publish(slot, UiEvent::UserText { text: format!("{}{KEY} {}", "y ".repeat(SAID_CHARS / 2 - 6), "z".repeat(40)), at: Some(1), sent_by: None, images: 0 });
+            remote.bus.publish(slot, UiEvent::AssistantText { parent: None, block_id: "x".into(), text: format!("on {ADDRESS}") });
+        }
+        let mut words: Words = [("hid".to_string(), secret_words()), ("blind".to_string(), Err("(withheld: the key of \"Secret\" can't be read right now)".to_string()))].into();
+        let got = digests(&remote.hub, &words);
+        let told = prompt(&got, &projects());
+        for secret in [KEY, &KEY[..8], ADDRESS, "secret.test", "8443"] {
+            assert!(!told.contains(secret), "{secret}: {told}");
+        }
+        let of = |slot: &str| got.iter().find(|d| d.slot == slot).unwrap().clone();
+        assert_eq!((of("hid").title.as_str(), of("hid").replied.as_deref()), ("Fix Secret", Some("on Secret")));
+        assert!(of("hid").said.unwrap().contains("(its key)"));
+        for slot in ["blind", "unasked"] {
+            let d = of(slot);
+            assert!([Some(d.title.as_str()), d.said.as_deref(), d.replied.as_deref()].into_iter().flatten().all(|t| t.starts_with("(withheld")), "{slot}: {d:?}");
+        }
+        // The same for the one chat Cruise is told.
+        words.insert("hid".into(), secret_words());
+        let d = cruise_digest(&remote.hub, "hid", &words["hid"]).unwrap();
+        let told = cruise_prompt(&d, &[]);
+        assert!(!told.contains(KEY) && !told.contains(&KEY[..8]) && !told.contains("secret.test") && told.contains("Fix Secret"), "{told}");
+        let d = cruise_digest(&remote.hub, "blind", &words["blind"]).unwrap();
+        assert!(!cruise_prompt(&d, &[]).contains("Fix ") && cruise_prompt(&d, &[]).contains("(withheld"));
+    }
+
     #[test]
     fn a_chat_nothing_has_been_said_in_has_nothing_quoted() {
         let remote = crate::remote::Remote::default();
         remote.hub.opened("a", "/Users/me/app");
-        let got = digests(&remote.hub);
+        let got = digests(&remote.hub, &clear(&remote.hub));
         assert_eq!((got[0].said.clone(), got[0].replied.clone()), (None, None));
     }
 
@@ -655,10 +718,10 @@ mod tests {
     fn cruise_is_for_one_open_chat_and_its_prompt_names_it() {
         let remote = crate::remote::Remote::default();
         remote.hub.opened("a", "/Users/me/app");
-        let d = cruise_digest(&remote.hub, "a").expect("a digest");
+        let d = cruise_digest(&remote.hub, "a", &Ok(vec![])).expect("a digest");
         assert_eq!(d.slot, "a");
         assert!(d.turns.is_empty());
-        assert!(cruise_digest(&remote.hub, "nobody").is_none());
+        assert!(cruise_digest(&remote.hub, "nobody", &Ok(vec![])).is_none());
         assert!(cruise_prompt(&d, &[]).contains("[chat id=a"));
     }
 
@@ -871,14 +934,14 @@ mod tests {
         remote.hub.opened("a", "/Users/me/app");
         remote.hub.titled("a", "Release");
         remote.bus.publish("a", UiEvent::UserText { text: "Cut the release".into(), at: Some(1), sent_by: None, images: 0 });
-        let before = digests(&remote.hub);
+        let before = digests(&remote.hub, &clear(&remote.hub));
         for piece in ["Do", "ing ", "it ", "now"] {
             remote.bus.publish("a", UiEvent::TextDelta { parent: None, block_id: "b".into(), text: piece.into() });
         }
-        let streaming = digests(&remote.hub);
+        let streaming = digests(&remote.hub, &clear(&remote.hub));
         assert_eq!(state_key(&before, &projects()), state_key(&streaming, &projects()), "every piece moves the event number, not the key");
         remote.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "Doing it now".into() });
-        let finished = digests(&remote.hub);
+        let finished = digests(&remote.hub, &clear(&remote.hub));
         assert_ne!(state_key(&before, &projects()), state_key(&finished, &projects()), "a finished reply does");
     }
 
