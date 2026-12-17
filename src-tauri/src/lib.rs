@@ -2856,8 +2856,13 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
         let lead = state.orchestra.parent_of(id).and_then(|main| state.slots.get(&main).ok());
         let project = lead.as_ref().and_then(|lead| lead.folder().ok());
         slot.bridge.set_project_folder(project.as_deref());
-        // What the user told the coordinator is what they want of the thread too: its Auto judge reads it (see `user_messages`).
-        slot.bridge.set_coordinator(lead.as_ref().map(|lead| &lead.bridge));
+        // What the user told the coordinator is what they want of the thread too: its Auto judge reads it (see `user_messages`),
+        // found through the orchestra each time, so a thread that has been moved or whose coordinator is gone reads none of it.
+        let (app, thread) = (app.clone(), id.to_string());
+        slot.bridge.set_coordinator(Some(Arc::new(move || {
+            let state = app.state::<AppState>();
+            state.orchestra.parent_of(&thread).and_then(|main| state.slots.get(&main).ok()).map(|lead| lead.bridge.said_here()).unwrap_or_default()
+        })));
     }
     // Set (or cleared) at every start of this chat's claude, so a slot that is reused never keeps the last one's scope.
     slot.bridge.set_read_git(read_git_scope(&cfg));

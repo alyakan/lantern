@@ -85,10 +85,14 @@ pub struct PermissionBridge {
     judge: Mutex<Option<Judge>>,
     /// What the user said in this chat lately, for a judge to read (see `note_user_text`).
     user_messages: Mutex<std::collections::VecDeque<String>>,
-    /// A thread's coordinator's bridge: what the user said in that chat is something to a thread's judge too (the user gives
-    /// their instructions to the coordinator, which only briefs the thread). None for every chat that isn't a thread.
-    coordinator: Mutex<Option<std::sync::Weak<PermissionBridge>>>,
+    /// What the user said in a thread's coordinator's chat, looked up when it is wanted (see `set_coordinator`). None for every
+    /// chat that isn't a thread.
+    coordinator: Mutex<Option<LeadWords>>,
 }
+
+/// What the user last said in a thread's coordinator's chat, oldest first, as that chat is when this is called (empty when the
+/// thread has none now).
+pub type LeadWords = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
 /// Whether the process with this pid, on the other end of the socket, is this chat's own helper. Every request is asked
 /// it first: a permission card, an answer to AskUserQuestion, a reproduce request, a network or orchestra call. Who
@@ -324,21 +328,24 @@ impl PermissionBridge {
     /// coordinator's chat, then what they said in the thread itself (never the coordinator's own brief: that is an agent's
     /// words, not theirs).
     pub fn user_messages(&self) -> Vec<String> {
-        let lead = self.coordinator.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade);
-        let mut said: Vec<String> = lead.map(|lead| lead.said_here()).unwrap_or_default();
+        // Looked up now, not kept from when the thread started: a thread that was moved or whose coordinator was closed since
+        // has no one's words but its own. Called with no lock of this bridge held.
+        let lead = self.coordinator.lock().unwrap().clone();
+        let mut said: Vec<String> = lead.map(|lead| lead()).unwrap_or_default();
         said.extend(self.said_here());
         let extra = said.len().saturating_sub(judge::USER_MESSAGES_KEPT);
         said.drain(..extra);
         said
     }
 
-    fn said_here(&self) -> Vec<String> {
+    /// What the user said in this chat itself: what a thread's judge reads of its coordinator's.
+    pub fn said_here(&self) -> Vec<String> {
         self.user_messages.lock().unwrap().iter().cloned().collect()
     }
 
-    /// This chat is a thread of the chat whose bridge this is (or, None, is not one): see `user_messages`.
-    pub fn set_coordinator(&self, lead: Option<&Arc<PermissionBridge>>) {
-        *self.coordinator.lock().unwrap() = lead.map(Arc::downgrade);
+    /// Where this chat's judge finds what the user told its coordinator (None: this is not a thread): see `user_messages`.
+    pub fn set_coordinator(&self, lead: Option<LeadWords>) {
+        *self.coordinator.lock().unwrap() = lead;
     }
 
     /// The user said `text` in this chat: a judge reads the last few of these to know what they asked for.
@@ -1198,7 +1205,11 @@ mod tests {
         lead.note_user_text("edit my notes in ~/Brain freely");
         lead.note_user_text("and the egd-wt worktree");
         bridge.note_user_text("use the thread's own tests");
-        bridge.set_coordinator(Some(&lead));
+        let words_of = |lead: &Arc<PermissionBridge>| -> LeadWords {
+            let lead = lead.clone();
+            Arc::new(move || lead.said_here())
+        };
+        bridge.set_coordinator(Some(words_of(&lead)));
         let helper = ask_in_background(&bridge);
         next_event(&mut rx).await;
         helper.await.unwrap();
@@ -1216,8 +1227,16 @@ mod tests {
         assert_eq!(said.len(), judge::USER_MESSAGES_KEPT);
         assert_eq!(said.last().map(String::as_str), Some("last word"));
         assert_eq!(said.first().map(String::as_str), Some("later 2"));
-        // Unlinked, or with its coordinator gone, it reads only its own.
+        // Unlinked, it reads only its own.
         bridge.set_coordinator(None);
+        assert_eq!(bridge.user_messages(), ["use the thread's own tests", "last word"]);
+        // Looked up when it is read: a thread that has no coordinator any more (the lookup finds none) reads only its own too.
+        let attached = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let flag = attached.clone();
+        let lead_now = lead.clone();
+        bridge.set_coordinator(Some(Arc::new(move || if flag.load(Ordering::SeqCst) { lead_now.said_here() } else { vec![] })));
+        assert_eq!(bridge.user_messages().len(), judge::USER_MESSAGES_KEPT);
+        attached.store(false, Ordering::SeqCst);
         assert_eq!(bridge.user_messages(), ["use the thread's own tests", "last word"]);
     }
 
