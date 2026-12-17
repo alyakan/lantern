@@ -219,13 +219,13 @@ impl<'a> Guards<'a> {
 }
 
 /// What of a chat's words is in each field of what the connector hands back, hidden (or, with a key that can't be read, left out
-/// and why said instead): `fields` of `v`, which hold the words of a chat. `cut`: those kept cut to a length (see `hide_cut`).
-fn guarded(v: &mut Value, guard: &Guard, fields: &[&str], cut: &[&str]) {
+/// and why said instead): `fields` of `v`, which hold the words of a chat. Any may have been cut to a length before (a chat's name, a reply), so the start
+/// of a key left at a cut goes too (see `hide_cut`).
+fn guarded(v: &mut Value, guard: &Guard, fields: &[&str]) {
     for field in fields {
         let Some(value) = v.get_mut(*field) else { continue };
         match guard {
-            Ok(words) if cut.contains(field) => hide_cut_in(value, words),
-            Ok(words) => crate::endpoints::hide_in(value, words),
+            Ok(words) => hide_cut_in(value, words),
             Err(why) => withhold(value, why),
         }
     }
@@ -256,7 +256,7 @@ const ITEM_WORDS: &[&str] = &["chat", "text", "asked", "files_changed", "preview
 
 async fn guarded_request(guards: &mut Guards<'_>, store: &Store, r: &store::Request, projects: &[(String, String)]) -> Value {
     let mut v = request_view(r, projects);
-    guarded(&mut v, guards.of(store.request_slot(&r.id).as_deref()).await, REQUEST_WORDS, &["reply", "reason"]);
+    guarded(&mut v, guards.of(store.request_slot(&r.id).as_deref()).await, REQUEST_WORDS);
     v
 }
 
@@ -264,7 +264,7 @@ async fn guarded_items(guards: &mut Guards<'_>, items: &[store::OutItem]) -> Vec
     let mut out = vec![];
     for o in items {
         let mut v = out_view(o);
-        guarded(&mut v, guards.of(o.slot.as_deref()).await, ITEM_WORDS, &["text", "asked"]);
+        guarded(&mut v, guards.of(o.slot.as_deref()).await, ITEM_WORDS);
         out.push(v);
     }
     out
@@ -391,7 +391,7 @@ async fn call(store: &Store, mac: &dyn Mac, grant: &str, name: &str, args: &Valu
             let mut titles = std::collections::HashMap::new();
             for c in mac.chats() {
                 let mut title = json!({"title": c.title});
-                guarded(&mut title, guards.of(Some(&c.slot)).await, &["title"], &[]);
+                guarded(&mut title, guards.of(Some(&c.slot)).await, &["title"]);
                 titles.insert(c.slot, title["title"].clone());
             }
             let chats: Vec<Value> = mac.chats().into_iter().filter_map(|c| {
@@ -480,7 +480,7 @@ async fn call(store: &Store, mac: &dyn Mac, grant: &str, name: &str, args: &Valu
             let line = mac.chats().into_iter().find(|c| c.slot == slot);
             let projects = mac.projects().await;
             Ok(json!({
-                "chat": line.as_ref().and_then(|c| c.title.clone()).map(|t| crate::endpoints::hide(t, &words)),
+                "chat": line.as_ref().and_then(|c| c.title.clone()).map(|t| crate::endpoints::hide_cut(t, &words)),
                 "project": line.as_ref().and_then(|c| c.folder.as_deref()).map(|f| name_of(&projects, f)),
                 "status": line.map(|c| c.status),
                 "total": all.len(),

@@ -140,7 +140,7 @@ pub type Words = std::collections::HashMap<String, Result<Vec<crate::endpoints::
 /// What a chat's words are told as to Claude (a `Words` entry): hidden, or why not. A chat nobody asked the words of is withheld.
 fn told(text: String, words: Option<&Result<Vec<crate::endpoints::Private>, String>>) -> String {
     match words {
-        Some(Ok(words)) => crate::endpoints::hide(text, words),
+        Some(Ok(words)) => crate::endpoints::hide_cut(text, words),
         Some(Err(why)) => why.clone(),
         None => "(withheld: Lantern hadn't looked up what is private in this chat)".to_string(),
     }
@@ -675,6 +675,20 @@ mod tests {
         assert!(!told.contains(KEY) && !told.contains(&KEY[..8]) && !told.contains("secret.test") && told.contains("Fix Secret"), "{told}");
         let d = cruise_digest(&remote.hub, "blind", &words["blind"]).unwrap();
         assert!(!cruise_prompt(&d, &[]).contains("Fix ") && cruise_prompt(&d, &[]).contains("(withheld"));
+    }
+
+    /// A chat's name made of its first message is cut to 80 characters and ends in '…': a key at the cut is left in part, which is
+    /// hidden as far as it is there.
+    #[test]
+    fn a_key_cut_in_half_by_the_length_of_a_chats_name_is_hidden_too() {
+        let remote = crate::remote::Remote::default();
+        remote.hub.opened("a", "/Users/me/app");
+        remote.bus.publish("a", UiEvent::UserText { text: format!("{}{KEY} and more", "x".repeat(70)), at: Some(1), sent_by: None, images: 0 });
+        let words: Words = [("a".to_string(), secret_words())].into();
+        let got = digests(&remote.hub, &words);
+        assert!(got[0].title.starts_with("xxxx") && got[0].title.ends_with('…') && !got[0].title.contains("sk-ma"), "{:?}", got[0].title);
+        let d = cruise_digest(&remote.hub, "a", &words["a"]).unwrap();
+        assert!(!d.title.contains("sk-ma"), "{:?}", d.title);
     }
 
     #[test]

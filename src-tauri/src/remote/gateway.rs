@@ -791,7 +791,7 @@ impl Gateway {
     }
 
     /// What came back from the chat a phone's Desk message went to (Request::DeskReply): the turn the message started after the
-    /// chat's event `after`, once finished, summed up. Only a chat on that Desk; nothing from a chat on another provider is summed up.
+    /// chat's event `after`, once finished, summed up. Only a chat on that Desk, of any provider; what the summary is made from is hidden with the chat's endpoints' words first (see `Host::chat_words`), or not made while a key can't be read.
     pub async fn desk_reply(&self, desk: String, slot: String, text: String, after: u64) -> Result<serde_json::Value, String> {
         use protocol::RemoteDeskReply as R;
         // A reply that can't be found any more is said once, as final: the phone stops asking.
@@ -810,10 +810,17 @@ impl Gateway {
         let answer = if replied.said.trim().is_empty() {
             R { done: true, failed: replied.failed, off: false, summary: Some(if replied.failed { "It failed without saying why.".into() } else { "It finished without saying anything.".into() }), full: String::new(), error: None }
         } else {
-            let full: String = replied.said.chars().take(DESK_FULL_MAX).collect();
-            match self.host.clone().desk_summary(text, full.clone()).await {
-                Ok(summary) => R { done: true, failed: replied.failed, off: false, summary: Some(summary), full, error: None },
-                Err(e) => R { done: true, failed: replied.failed, off: false, summary: None, full, error: Some(e) },
+            // Claude or Codex reads it, so what is private to the chat's endpoints is hidden first, and before it is cut to a length
+            // (a key at the cut would be left in halves); what comes back to the phone is the same, as it is told to Claude later.
+            match self.host.clone().chat_words(slot).await {
+                Err(why) => R { done: true, failed: replied.failed, off: false, summary: None, full: String::new(), error: Some(why) },
+                Ok(words) => {
+                    let full: String = crate::endpoints::hide(replied.said, &words).chars().take(DESK_FULL_MAX).collect();
+                    match self.host.clone().desk_summary(crate::endpoints::hide(text, &words), full.clone()).await {
+                        Ok(summary) => R { done: true, failed: replied.failed, off: false, summary: Some(summary), full, error: None },
+                        Err(e) => R { done: true, failed: replied.failed, off: false, summary: None, full, error: Some(e) },
+                    }
+                }
             }
         };
         serde_json::to_value(answer).map_err(|e| e.to_string())
@@ -2208,6 +2215,7 @@ pub(crate) mod tests {
         pub desk_say: Mutex<String>,
         pub desk_history: Mutex<Vec<Vec<crate::desk::Exchange>>>,
         pub desk_summed: Mutex<Vec<String>>,
+        pub desk_asked: Mutex<Vec<String>>,
         /// What the host says is private in each chat (none: nothing is).
         pub private_words: Mutex<HashMap<String, Result<Vec<crate::endpoints::Private>, String>>>,
         /// What closing each team's chat would throw away (slot: its agents and theirs), and the team closes it was asked for.
@@ -2376,7 +2384,8 @@ pub(crate) mod tests {
             let talk = crate::desk::Talk { say: self.desk_say.lock().unwrap().clone(), route: self.desk_answer.lock().unwrap().clone() };
             Box::pin(async move { talk })
         }
-        fn desk_summary(&self, _question: String, reply: String) -> BoxFut<Result<String, String>> {
+        fn desk_summary(&self, question: String, reply: String) -> BoxFut<Result<String, String>> {
+            self.desk_asked.lock().unwrap().push(question);
             self.desk_summed.lock().unwrap().push(reply.clone());
             Box::pin(async move { Ok(format!("In short: {reply}")) })
         }
@@ -4962,6 +4971,48 @@ pub(crate) mod tests {
         assert_eq!((off_desk["done"].as_bool(), off_desk["summary"].is_null()), (Some(true), true));
         assert!(off_desk["error"].as_str().is_some_and(|e| e.contains("isn't on this Desk")));
         assert_eq!(r.host.desk_summed.lock().unwrap().len(), 2);
+    }
+
+    /// What came back from a chat is summed up by Claude or Codex: hidden with the chat's endpoints' words first, before it is cut to
+    /// the length the summary takes (a key at the cut would be left in halves), and the words the user typed are hidden too. While a
+    /// key can't be read nothing is sent, and the phone is told why.
+    #[tokio::test]
+    async fn what_a_chat_said_is_summed_up_with_its_endpoints_address_and_key_hidden() {
+        let r = rig();
+        for slot in ["a", "b"] {
+            r.hub.opened(slot, "/Users/me/app");
+        }
+        r.hub.desk.set(desk_said(&["a", "b"]));
+        let mut words = crate::endpoints::address_words("https://secret.test:8443", "Secret");
+        words.extend(crate::endpoints::Private::key("sk-made-up-0123456789abcdef"));
+        r.host.private_words.lock().unwrap().insert("a".into(), Ok(words));
+        r.host.private_words.lock().unwrap().insert("b".into(), Err("(withheld: the key of \"Secret\" can't be read right now)".into()));
+        let (_, mut p) = paired(&r).await;
+        let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0 };
+        let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
+        let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let reply = |slot: &str| Request::DeskReply { desk: "home".into(), slot: slot.into(), text: "use sk-made-up-0123456789abcdef".into(), after: 0 };
+        // The key sits across the cut the summary is made at.
+        let said = format!("{}sk-made-up-0123456789abcdef and https://secret.test:8443", "x".repeat(DESK_FULL_MAX - 10));
+        for slot in ["a", "b"] {
+            for (seq, e) in [user("use sk-made-up-0123456789abcdef"), claude(&said), done.clone()].into_iter().enumerate() {
+                r.hub.record(&BusEvent { slot: slot.into(), seq: seq as u64 + 1, event: e });
+            }
+        }
+        let answer = p.ask(reply("a")).await.0.unwrap();
+        let sent = r.host.desk_summed.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        for text in [sent[0].as_str(), answer["full"].as_str().unwrap(), answer["summary"].as_str().unwrap()] {
+            assert!(!text.contains("sk-made") && !text.contains("secret.test"), "{text}");
+        }
+        assert_eq!(answer["error"], serde_json::Value::Null);
+        let asked = r.host.desk_asked.lock().unwrap().clone();
+        assert_eq!(asked, vec!["use (its key)".to_string()], "what the user typed is hidden too");
+        // While the key can't be read nothing of the chat is sent anywhere.
+        let answer = p.ask(reply("b")).await.0.unwrap();
+        assert_eq!((answer["done"].as_bool(), answer["summary"].is_null(), answer["full"].as_str()), (Some(true), true, Some("")));
+        assert!(answer["error"].as_str().is_some_and(|e| e.contains("withheld")), "{answer}");
+        assert_eq!(r.host.desk_summed.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

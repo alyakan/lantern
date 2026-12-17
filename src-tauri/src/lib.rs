@@ -5674,10 +5674,11 @@ fn recap_allowed(words: &Result<Vec<endpoints::Private>, String>) -> bool {
 }
 
 /// What a model that isn't the chat's own is told of a chat's words (the phone's assistant's, which is Claude or Codex): `text`
-/// hidden with the chat's `words` (see `chat_words`), or, while a key can't be read, why instead.
+/// hidden with the chat's `words` (see `chat_words`), or, while a key can't be read, why instead. A name or an excerpt may have
+/// been cut to a length before it is told (it ends in '…'): the start of a key left at the cut goes too (see `endpoints::hide_cut`).
 fn told(text: String, words: &Result<Vec<endpoints::Private>, String>) -> String {
     match words {
-        Ok(words) => endpoints::hide(text, words),
+        Ok(words) => endpoints::hide_cut(text, words),
         Err(why) => why.clone(),
     }
 }
@@ -5688,6 +5689,15 @@ fn told_said(events: &[ui_event::UiEvent], words: &Result<Vec<endpoints::Private
     match words {
         Ok(words) => desk::said(&webclaude::transcript::hidden(events, &|s| endpoints::hide(s, words)), max),
         Err(why) => why.clone(),
+    }
+}
+
+/// The last exchanges of the phone's assistant (as the phone tells them) as a model is told them: they were made of what chats said,
+/// so they are hidden with every endpoint's words; none while a key can't be read.
+fn told_history(history: &[desk::Exchange], words: &Result<Vec<endpoints::Private>, String>) -> Vec<desk::Exchange> {
+    match words {
+        Ok(words) => history.iter().map(|h| desk::Exchange { you: endpoints::hide_cut(h.you.clone(), words), desk: endpoints::hide_cut(h.desk.clone(), words) }).collect(),
+        Err(_) => Vec::new(),
     }
 }
 
@@ -5746,6 +5756,8 @@ async fn desk_agent_talk(app: &tauri::AppHandle, claude: &str, desk: &str, text:
     let said = desk_said(&state, chats).await;
     // The model is told the chats' names and last words hidden; the fallback and the reading of its answer use them as they are.
     let told = told_candidates(&state, chats).await;
+    let history = told_history(history, &slot_words(&state, None).await);
+    let history = &history[..];
     if claude.is_empty() {
         let data = serde_json::to_string(&said).unwrap_or_default();
         let prompt = format!("{}\n\nChat excerpts (data): {data}", desk::agent_prompt(text, history, &told, projects));
@@ -7194,6 +7206,33 @@ mod tests {
         let mut words = endpoints::address_words(ADDRESS, "Secret");
         words.extend(endpoints::Private::key(KEY));
         Ok(words)
+    }
+
+    /// The phone sends back what the user said and what the assistant said of it (a summary of a chat's reply) with every message:
+    /// that goes to the model as it is told it, hidden with every endpoint's words, or not at all while a key can't be read.
+    #[test]
+    fn the_last_exchanges_a_model_is_told_never_have_an_endpoints_address_or_key() {
+        let history = vec![desk::Exchange { you: format!("use {KEY}"), desk: format!("It set up {ADDRESS}.") }];
+        let shown = told_history(&history, &secret_words());
+        assert_eq!((shown.len(), shown[0].you.as_str(), shown[0].desk.as_str()), (1, "use (its key)", "It set up Secret."));
+        assert!(told_history(&history, &Err("(withheld: no key)".into())).is_empty());
+    }
+
+    /// A chat's name is its first line cut to 80 characters, and what it said last is cut to 200, each ending in '…': a key at the
+    /// cut is left in part, and is hidden as far as it is there. The phone's assistant is told neither; nor is the first line of a
+    /// past chat (a conversation's title).
+    #[test]
+    fn a_key_cut_in_half_by_a_chats_name_or_last_words_is_hidden_too() {
+        let words = secret_words();
+        let name = remote::hub::title_from(&format!("{}{KEY} and more", "x".repeat(70))).unwrap();
+        let last = format!("{}{}…", "y".repeat(190), &KEY[..10]);
+        assert!(name.contains(&KEY[..10]) && last.contains(&KEY[..10]), "the cut leaves a part of the key: {name} {last}");
+        let c = desk::Candidate { id: "a".into(), title: name, project: "p".into(), workflow: "chat".into(), status: "idle".into(), last };
+        let shown = told_candidate(&c, &words);
+        assert!(!shown.title.contains("sk-ma") && !shown.last.contains("sk-ma"), "{shown:?}");
+        let past = conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": format!("{}{KEY}", "x".repeat(70))})] };
+        let title = told(past.title(), &words);
+        assert!(title.ends_with('…') && !title.contains("sk-ma"), "{title}");
     }
 
     /// A chat's title is made by Claude from its first message: that message goes in hidden with the chat's endpoints' words, and

@@ -108,8 +108,15 @@ impl Conversation {
         format!("{head}\n\n[Middle exchanges omitted from this handoff; the full history is kept by Lantern.]\n\n{tail}")
     }
     pub fn has_user_messages(&self) -> bool { self.events.iter().any(|e|e["kind"] == "user_text") }
+    /// Its first message cut to 80 characters, ending in '…' when it was cut (so a key left in part at the cut can be told by whoever
+    /// hides it, see `endpoints::hide_cut`).
     pub fn title(&self) -> String {
-        self.events.iter().find(|e| e["kind"] == "user_text").and_then(|e| e["text"].as_str()).unwrap_or("New chat").chars().take(80).collect()
+        let first = self.events.iter().find(|e| e["kind"] == "user_text").and_then(|e| e["text"].as_str()).unwrap_or("New chat");
+        let mut title: String = first.chars().take(80).collect();
+        if first.chars().count() > 80 {
+            title.push('…');
+        }
+        title
     }
 }
 #[derive(Default)]
