@@ -3735,7 +3735,7 @@ fn a_coordinator_allows_only_plain_reads_inside_the_threads_own_folder() {
     std::os::unix::fs::symlink(&outside, folder.join("link")).unwrap();
     let f = folder.display().to_string();
     let at = |rel: &str| format!("{f}/{rel}");
-    let ok = |tool: &str, input: Value| scope::allowed(tool, &input, &folder).is_ok();
+    let ok = |tool: &str, input: Value| scope::allowed(tool, &input, &folder, None).is_ok();
     // Reads and searches in the folder, by absolute path.
     assert!(ok("Read", json!({"file_path": at("src/main.rs")})));
     assert!(ok("LS", json!({"path": at("src")})));
@@ -3842,7 +3842,7 @@ fn hostile() -> (tempfile::TempDir, tempfile::TempDir, String, String) {
 fn a_hard_link_a_fifo_and_a_link_that_leads_nowhere_are_not_plain_reads_inside_the_folder() {
     use std::os::unix::fs::symlink;
     let (folder, _outside, f, o) = hostile();
-    let ok = |tool: &str, input: Value| scope::allowed(tool, &input, folder.path()).is_ok();
+    let ok = |tool: &str, input: Value| scope::allowed(tool, &input, folder.path(), None).is_ok();
     let bash = |command: String| ok("Bash", json!({"command": command}));
     assert!(ok("Read", json!({"file_path": format!("{f}/a.txt")})), "a plain file is fine");
     // A hard link to a file outside: canonicalising can't see it, the link count can.
@@ -3882,7 +3882,7 @@ fn a_hard_link_a_fifo_and_a_link_that_leads_nowhere_are_not_plain_reads_inside_t
 #[test]
 fn a_search_is_refused_whole_when_its_folder_holds_a_hard_link_or_a_fifo() {
     let (folder, _outside, f, o) = hostile();
-    let ok = |input: Value| scope::allowed("Grep", &input, folder.path()).is_ok();
+    let ok = |input: Value| scope::allowed("Grep", &input, folder.path(), None).is_ok();
     for dir in ["clean", "hl", "fifo", "deep/er"] {
         std::fs::create_dir_all(format!("{f}/{dir}")).unwrap();
     }
@@ -3903,7 +3903,9 @@ fn a_coordinator_allows_read_only_git_pinned_to_a_repository_inside_the_threads_
     let (folder, _outside, f, _o) = hostile();
     std::fs::create_dir_all(format!("{f}/.git")).unwrap();
     std::fs::create_dir_all(format!("{f}/sub/.git")).unwrap();
-    let ok = |command: String| scope::allowed("Bash", &json!({"command": command}), folder.path()).is_ok();
+    // The folder is the project's own checkout here: its .git is the repository's common directory.
+    let common = std::fs::canonicalize(format!("{f}/.git")).unwrap();
+    let ok = |command: String| scope::allowed("Bash", &json!({"command": command}), folder.path(), Some(&common)).is_ok();
     for tail in [
         "status", "status --short --branch", "status -s -b", "status --porcelain", "diff", "diff --stat HEAD~1", "diff --cached --name-only", "diff --staged", "diff main..HEAD", "diff main...HEAD --name-status",
         "diff HEAD -- src/main.rs", "diff HEAD --", "log", "log --oneline -n 5", "log --oneline --graph --decorate -5", "log --max-count=3 --stat", "log feature/x -- src/main.rs",
@@ -3912,12 +3914,17 @@ fn a_coordinator_allows_read_only_git_pinned_to_a_repository_inside_the_threads_
     ] {
         assert!(ok(format!("git -C {f} {tail}")), "git -C <folder> {tail}");
     }
-    assert!(ok(format!("git -C {f}/sub status")), "a repository of its own inside the folder");
     assert!(ok(format!("git -C {f} diff HEAD -- {f}/src/main.rs")), "an absolute path inside the folder after --");
+    // The checkout's own per-worktree config is read by git too.
+    std::fs::write(format!("{f}/.git/config.worktree"), "[core]\n\tworktree = /somewhere/else\n").unwrap();
+    assert!(!ok(format!("git -C {f} status")), "config.worktree of the checkout itself");
+    std::fs::write(format!("{f}/.git/config.worktree"), "[core]\n\tbare = false\n").unwrap();
+    assert!(ok(format!("git -C {f} status")));
+    std::fs::remove_file(format!("{f}/.git/config.worktree")).unwrap();
     assert!(ok(format!("git -C {f} blame {f}/src/main.rs")));
     for command in [
         "git status".to_string(), format!("git -C {f}"), format!("git -C {f} status extra/../x"), "git -C ../x status".to_string(), "git -C /etc status".to_string(), "git -C / status".to_string(),
-        format!("git -C {f}/src status"), format!("git -C {f}/nope status"), format!("git -C {f}/../ status"),
+        format!("git -C {f}/src status"), format!("git -C {f}/nope status"), format!("git -C {f}/sub status"), format!("git -C {f}/../ status"),
         format!("git -c core.pager=sh -C {f} status"), format!("git -c core.fsmonitor=x -C {f} status"), format!("git -C {f} -c core.pager=sh status"), format!("git -C {f} --exec-path=x status"),
         format!("git -C {f} --git-dir=/x status"), format!("git -C {f} --work-tree=/x status"), format!("git --git-dir=/x -C {f} status"), format!("git -C {f} -C /etc status"),
         format!("git -C {f} status --git-dir=/x"), format!("git -C {f} diff --output=/tmp/x"), format!("git -C {f} diff --output /tmp/x"), format!("git -C {f} log --output=x"),
@@ -3936,40 +3943,168 @@ fn a_coordinator_allows_read_only_git_pinned_to_a_repository_inside_the_threads_
     }
 }
 
+/// What `git worktree add` leaves for a worktree `<f>/wt` of the repository at `<main>/.git`: the worktree's git directory under the
+/// common one, with its `commondir` and `gitdir` files, and `<f>/wt/.git` pointing at it. Returns the common directory.
+#[cfg(unix)]
+fn fake_worktree(f: &str, main: &str) -> std::path::PathBuf {
+    let admin = format!("{main}/.git/worktrees/wt");
+    std::fs::create_dir_all(&admin).unwrap();
+    std::fs::create_dir_all(format!("{f}/wt")).unwrap();
+    std::fs::write(format!("{admin}/commondir"), "../..\n").unwrap();
+    std::fs::write(format!("{admin}/gitdir"), format!("{f}/wt/.git\n")).unwrap();
+    std::fs::write(format!("{main}/.git/config"), "[core]\n\trepositoryformatversion = 0\n[extensions]\n\tworktreeConfig = true\n[remote \"origin\"]\n\turl = https://example.com/x.git\n").unwrap();
+    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {admin}\n")).unwrap();
+    std::fs::canonicalize(format!("{main}/.git")).unwrap()
+}
+
 #[cfg(unix)]
 #[test]
-fn a_worktrees_git_file_may_lead_to_its_repository_but_not_to_some_other_one() {
+fn git_is_allowed_only_in_a_worktree_of_the_projects_own_repository_and_one_nothing_in_it_redirects() {
     let (folder, outside, f, o) = hostile();
-    let ok = |repo: &str| scope::allowed("Bash", &json!({"command": format!("git -C {repo} status")}), folder.path()).is_ok();
-    std::fs::create_dir_all(format!("{f}/wt")).unwrap();
-    // What `git worktree add` writes: the main repository's .git/worktrees/<name>.
-    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {o}/main/.git/worktrees/wt\n")).unwrap();
-    assert!(ok(&format!("{f}/wt")));
-    // Pointed at a repository's own git directory, or at nothing a worktree has: some other repository on the machine.
-    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {o}/other/.git\n")).unwrap();
-    assert!(!ok(&format!("{f}/wt")));
-    std::fs::write(format!("{f}/wt/.git"), "gitdir: /etc\n").unwrap();
-    assert!(!ok(&format!("{f}/wt")));
-    std::fs::write(format!("{f}/wt/.git"), "gitdir: ../../elsewhere/.git/worktrees/x\n").unwrap();
-    assert!(!ok(&format!("{f}/wt")), "a relative one");
-    std::fs::write(format!("{f}/wt/.git"), "not a pointer\n").unwrap();
-    assert!(!ok(&format!("{f}/wt")));
-    // A git directory of its own inside the folder is fine; a .git link to one outside is not.
+    let main = format!("{o}/main");
+    let common = fake_worktree(&f, &main);
+    let ok = |repo: Option<&std::path::Path>| scope::allowed("Bash", &json!({"command": format!("git -C {f}/wt status")}), folder.path(), repo).is_ok();
+    assert!(ok(Some(&common)), "the real shape");
+    assert!(!ok(None), "the project's repository couldn't be found");
+    // Another repository on the machine, however well formed: a `.git` file into its worktrees.
+    let other = format!("{o}/other");
+    let other_common = {
+        let admin = format!("{other}/.git/worktrees/wt2");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::write(format!("{admin}/commondir"), "../..\n").unwrap();
+        std::fs::write(format!("{admin}/gitdir"), format!("{f}/wt/.git\n")).unwrap();
+        std::fs::canonicalize(format!("{other}/.git")).unwrap()
+    };
+    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {other}/.git/worktrees/wt2\n")).unwrap();
+    assert!(!ok(Some(&common)), "a worktree of some other repository");
+    assert!(ok(Some(&other_common)), "which is only the project's if it is");
+    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {main}/.git/worktrees/wt\n")).unwrap();
+    assert!(ok(Some(&common)));
+    // Its commondir leads somewhere else, or its gitdir doesn't lead back to this worktree.
+    std::fs::write(format!("{main}/.git/worktrees/wt/commondir"), format!("{other}/.git\n")).unwrap();
+    assert!(!ok(Some(&common)), "a commondir that leads to another repository");
+    std::fs::write(format!("{main}/.git/worktrees/wt/commondir"), "../../../x\n").unwrap();
+    assert!(!ok(Some(&common)));
+    std::fs::remove_file(format!("{main}/.git/worktrees/wt/commondir")).unwrap();
+    assert!(!ok(Some(&common)), "no commondir at all");
+    std::fs::write(format!("{main}/.git/worktrees/wt/commondir"), "../..\n").unwrap();
+    std::fs::write(format!("{main}/.git/worktrees/wt/gitdir"), format!("{f}/elsewhere/.git\n")).unwrap();
+    assert!(!ok(Some(&common)), "a worktree entry that belongs to another folder");
+    std::fs::write(format!("{main}/.git/worktrees/wt/gitdir"), format!("{f}/wt/.git\n")).unwrap();
+    assert!(ok(Some(&common)));
+    // A directory of the thread's own making that leads back to the right repository is still not one of its worktrees.
+    std::fs::create_dir_all(format!("{f}/fake-admin")).unwrap();
+    std::fs::write(format!("{f}/fake-admin/commondir"), format!("{main}/.git\n")).unwrap();
+    std::fs::write(format!("{f}/fake-admin/gitdir"), format!("{f}/wt/.git\n")).unwrap();
+    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {f}/fake-admin\n")).unwrap();
+    assert!(!ok(Some(&common)), "a git directory in the folder that isn't under the repository's worktrees");
+    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {main}/.git/worktrees/wt\n")).unwrap();
+    assert!(ok(Some(&common)));
+    // A pointer file is read only the way git writes it (`gitdir: <path>` and one newline): anything git might read differently,
+    // this check refuses rather than guesses at.
+    let admin = format!("{main}/.git/worktrees/wt");
+    for odd in [
+        format!("gitdir:{admin}\n"),
+        format!("gitdir:  {admin}\n"),
+        format!("gitdir: {admin} \n"),
+        format!("gitdir: {admin}\n\n"),
+        format!("gitdir: {admin}\ngitdir: {o}/other/.git\n"),
+        format!("gitdir: {admin}\rx\n"),
+        format!(" gitdir: {admin}\n"),
+        "gitdir: \n".to_string(),
+    ] {
+        std::fs::write(format!("{f}/wt/.git"), &odd).unwrap();
+        assert!(!ok(Some(&common)), "{odd:?}");
+    }
+    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {admin}")).unwrap();
+    assert!(ok(Some(&common)), "git writes the newline, but needs none");
+    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {admin}\r\n")).unwrap();
+    assert!(ok(Some(&common)), "a Windows line end is one line end");
+    std::fs::write(format!("{main}/.git/worktrees/wt/commondir"), "../.. \n").unwrap();
+    assert!(!ok(Some(&common)), "a commondir with trailing space");
+    std::fs::write(format!("{main}/.git/worktrees/wt/commondir"), "../..\n").unwrap();
+    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {main}/.git/worktrees/wt\n")).unwrap();
+    assert!(ok(Some(&common)));
+    // Borrowed objects, and a config that reads other files or moves the work tree.
+    std::fs::create_dir_all(format!("{main}/.git/objects/info")).unwrap();
+    std::fs::write(format!("{main}/.git/objects/info/alternates"), format!("{o}/other/.git/objects\n")).unwrap();
+    assert!(!ok(Some(&common)), "objects borrowed from another repository");
+    std::fs::remove_file(format!("{main}/.git/objects/info/alternates")).unwrap();
+    assert!(ok(Some(&common)));
+    let config = std::fs::read_to_string(format!("{main}/.git/config")).unwrap();
+    for (n, added) in [
+        ("an include", "[include]\n\tpath = /somewhere/else\n"), ("an includeIf", "[includeIf \"gitdir:/\"]\n\tpath = /somewhere/else\n"), ("in capitals", "[INCLUDE]\n\tPATH = x\n"),
+        ("an indented include", "  [ include ]\n\tpath = x\n"), ("core.worktree", "[core]\n\tworktree = /somewhere/else\n"), ("in capitals too", "[Core]\n\tWorkTree=/x\n"), ("indented", "[core]\n   worktree= /x\n"),
+    ] {
+        std::fs::write(format!("{main}/.git/config"), format!("{config}{added}")).unwrap();
+        assert!(!ok(Some(&common)), "{n}");
+    }
+    std::fs::write(format!("{main}/.git/config"), &config).unwrap();
+    assert!(ok(Some(&common)), "worktreeConfig alone is an ordinary setting");
+    std::fs::write(format!("{main}/.git/worktrees/wt/config.worktree"), "[core]\n\tworktree = /x\n").unwrap();
+    assert!(!ok(Some(&common)), "the worktree's own config too");
+    std::fs::write(format!("{main}/.git/worktrees/wt/config.worktree"), "[core]\n\tbare = false\n").unwrap();
+    assert!(ok(Some(&common)));
+    // Some other shapes of a .git file.
+    for (n, body) in [("some other directory", "gitdir: /etc\n".to_string()), ("a relative path", "gitdir: ../../elsewhere/.git/worktrees/x\n".to_string()), ("no pointer", "not a pointer\n".to_string()), ("the common directory itself", format!("gitdir: {main}/.git\n"))] {
+        std::fs::write(format!("{f}/wt/.git"), body).unwrap();
+        assert!(!ok(Some(&common)), "{n}");
+    }
+    // A git directory inside the folder is the repository's only when it is the common directory itself.
     std::fs::remove_file(format!("{f}/wt/.git")).unwrap();
     std::fs::create_dir_all(format!("{f}/wt/.git")).unwrap();
-    assert!(ok(&format!("{f}/wt")));
+    assert!(!ok(Some(&common)), "a repository of its own");
     std::fs::remove_dir(format!("{f}/wt/.git")).unwrap();
-    std::fs::create_dir_all(format!("{o}/other/.git")).unwrap();
-    std::os::unix::fs::symlink(format!("{o}/other/.git"), format!("{f}/wt/.git")).unwrap();
-    assert!(!ok(&format!("{f}/wt")));
+    std::os::unix::fs::symlink(format!("{main}/.git"), format!("{f}/wt/.git")).unwrap();
+    assert!(!ok(Some(&common)), "a link to the common directory from inside the folder");
     drop(outside);
+}
+
+/// A real repository with one commit and a real linked worktree, made by git itself.
+#[cfg(unix)]
+fn real_repo_and_worktree() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let wt = dir.path().join("wt");
+    git(&repo, &["worktree", "add", "-q", "-b", "lantern/x", &wt.display().to_string()]);
+    (dir, repo, wt)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_projects_git_directory_is_read_from_its_files_whichever_folder_of_it_or_worktree_is_named() {
+    let (dir, repo, wt) = real_repo_and_worktree();
+    let common = std::fs::canonicalize(repo.join(".git")).unwrap();
+    assert_eq!(scope::common_dir(&repo), Some(common.clone()));
+    assert_eq!(scope::common_dir(&repo.join("sub")), Some(common.clone()), "a folder inside the checkout");
+    assert_eq!(scope::common_dir(&wt), Some(common.clone()), "a linked worktree has the same common directory");
+    assert_eq!(scope::common_dir(&dir.path().join("nowhere")), None);
+    let plain = tempfile::tempdir().unwrap();
+    assert_eq!(scope::common_dir(plain.path()), None);
+    std::fs::write(plain.path().join(".git"), "gitdir: /nowhere/at/all\n").unwrap();
+    assert_eq!(scope::common_dir(plain.path()), None, "a pointer to nothing");
+    // The real worktree, as git wrote it, is the one git is allowed in, and the real repository's other folders are not.
+    let ok = |at: &std::path::Path, repo: Option<&std::path::Path>| scope::allowed("Bash", &json!({"command": format!("git -C {} log --oneline", at.display())}), at, repo).is_ok();
+    assert!(ok(&wt, Some(&common)));
+    assert!(!ok(&wt, None));
+    let elsewhere = real_repo_and_worktree();
+    assert!(!ok(&wt, Some(&std::fs::canonicalize(elsewhere.1.join(".git")).unwrap())), "the project's repository is another one");
+    assert!(ok(&repo, Some(&common)), "the checkout itself");
 }
 
 #[cfg(unix)]
 #[test]
 fn a_coordinator_allows_the_projects_test_commands_pinned_to_the_threads_folder_and_nothing_that_installs_or_publishes() {
     let (folder, _outside, f, _o) = hostile();
-    let ok = |command: String| scope::allowed("Bash", &json!({"command": command}), folder.path()).is_ok();
+    let ok = |command: String| scope::allowed("Bash", &json!({"command": command}), folder.path(), None).is_ok();
     for command in [
         format!("cargo test --manifest-path {f}/Cargo.toml"), format!("cargo test --manifest-path {f}/src-tauri/Cargo.toml orchestra::"), format!("cargo test --manifest-path {f}/Cargo.toml --lib -- orchestra:: --nocapture"),
         format!("cargo test --manifest-path {f}/Cargo.toml --no-fail-fast"), format!("cargo test --manifest-path {f}/Cargo.toml --all-targets"), format!("cargo test --manifest-path {f}/Cargo.toml a_test_name -- --exact --test-threads=1"),
@@ -4000,6 +4135,28 @@ fn a_coordinator_allows_the_projects_test_commands_pinned_to_the_threads_folder_
     ] {
         assert!(!ok(command.clone()), "{command}");
     }
+}
+
+#[tokio::test]
+async fn git_in_a_threads_worktree_is_allowed_only_when_the_projects_repository_can_be_found() {
+    let (host, o, _repo, _w) = setup();
+    *host.approvals.lock().unwrap() = Approvals::On;
+    spawn(&o, "a").await;
+    let wt = o.inner.lock().unwrap().workers["w1"].folder.display().to_string();
+    o.observe("w1", &asks("p1", "Bash", json!({"command": format!("git -C {wt} log --oneline")})));
+    call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "it only reads history"})).await.unwrap();
+    assert_eq!(host.allowed.lock().unwrap().len(), 1);
+    // The coordinator's own folder isn't in a repository, so the thread's can't be shown to belong to it.
+    let plain = tempfile::tempdir().unwrap();
+    *host.folder.lock().unwrap() = plain.path().to_path_buf();
+    o.observe("w1", &asks("p2", "Bash", json!({"command": format!("git -C {wt} log --oneline")})));
+    let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p2", "reason": "it only reads history"})).await.unwrap_err();
+    assert!(refused.contains("keeps to themselves"), "{refused}");
+    assert_eq!(host.allowed.lock().unwrap().len(), 1);
+    // Reading files doesn't depend on it.
+    o.observe("w1", &asks("p3", "Read", json!({"file_path": format!("{wt}/a.txt")})));
+    call(&o, "allow_thread_request", json!({"id": "w1", "request": "p3", "reason": "reads a file"})).await.unwrap();
+    assert_eq!(host.allowed.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

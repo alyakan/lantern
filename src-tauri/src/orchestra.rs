@@ -1735,7 +1735,8 @@ impl Orchestra {
             return Err(format!("Thread {id} (\"{name}\") asks for something that isn't shown to you whole (cut short, rewritten for quoting, withheld, or with settings a coordinator doesn't judge, such as a command that turns its sandbox off), so you can't tell it is harmless. Leave it for the user."));
         }
         // What it asks is checked here, in code: inside the thread's own folder, and only reading (see `scope`).
-        if let Err(why) = scope::allowed(&request.tool, &request.input, &folder) {
+        let repo = self.host.main_folder(main).ok().and_then(|f| scope::common_dir(&f));
+        if let Err(why) = scope::allowed(&request.tool, &request.input, &folder, repo.as_deref()) {
             return Err(format!("Thread {id} (\"{name}\") asks for something the user keeps to themselves: {why}. Leave it for them."));
         }
         if let Err(e) = self.host.allow_request(&id, &request.id).await {

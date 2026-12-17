@@ -151,29 +151,87 @@ fn git_word(word: &str, folder: &Path) -> bool {
     !word.starts_with(['-', ':']) && !word.split('/').any(|part| part == "..") && (!word.starts_with('/') || within(folder, word))
 }
 
-/// Where a `.git` entry leads: itself when it is a directory, and for a worktree's `.git` file the `.git/worktrees/<name>` of the
-/// repository it was made from (a file pointing at some other repository on the machine is not the thread's own).
-fn git_dir_ok(folder: &Path, repo: &str) -> bool {
+/// The contents of a file of a repository, `None` when it isn't there, and an error when it is there and can't be read.
+fn read_text(path: &Path) -> Result<Option<String>, ()> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+/// The path in a one-line pointer file, resolved against `base` when it is relative: `gitdir: <path>` when `key` is "gitdir: " and
+/// the bare path in a `commondir` file's case (`key` ""). Read only the way git writes it: the one line, its line end, nothing
+/// else, and no space around the path. Anything git might read differently is refused, not guessed at.
+fn pointed_at(text: &str, key: &str, base: &Path) -> Option<PathBuf> {
+    let line = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).unwrap_or(text);
+    let path = line.strip_prefix(key)?;
+    if path.is_empty() || path.contains(['\n', '\r']) || path.trim() != path {
+        return None;
+    }
+    let path = Path::new(path);
+    std::fs::canonicalize(if path.is_absolute() { path.to_path_buf() } else { base.join(path) }).ok()
+}
+
+/// Whether a repository's config text names a file to read in or a work tree to use (`[include]`, `[includeIf ...]`, `core.worktree`):
+/// where git would be sent to somewhere this check never looked. Any mention counts, in any case and spacing.
+fn config_redirects(text: &str) -> bool {
+    text.to_ascii_lowercase().lines().any(|line| {
+        let line = line.trim();
+        let (header, body) = match line.strip_prefix('[') {
+            Some(rest) => (rest.split(']').next().unwrap_or(rest).trim(), rest.rsplit_once(']').map_or("", |(_, after)| after.trim())),
+            None => ("", line),
+        };
+        header.starts_with("include") || body.strip_prefix("worktree").is_some_and(|rest| rest.trim_start().is_empty() || rest.trim_start().starts_with('='))
+    })
+}
+
+/// Whether the `.git` of the folder `repo` (inside `folder`) is the project's own repository, whose real git common directory is
+/// `common`, and nothing in it sends git somewhere else:
+/// - a `.git` directory must be the common directory itself (the folder is the project's own checkout);
+/// - a worktree's `.git` file must name `<common>/worktrees/<name>`, whose `commondir` leads back to `<common>` and whose `gitdir`
+///   leads back to this very `.git` file;
+/// - the common directory borrows no objects (`objects/info/alternates`), and neither its config nor the worktree's reads another
+///   file or sets a work tree. All read as files: git is not run.
+fn git_dir_ok(folder: &Path, repo: &str, common: Option<&Path>) -> bool {
+    let Some(common) = common.and_then(|c| std::fs::canonicalize(c).ok()) else { return false };
     let dot_git = Path::new(repo).join(".git");
     if !within(folder, &dot_git.to_string_lossy()) {
         return false;
     }
-    if dot_git.is_dir() {
-        return true;
+    let Ok(meta) = std::fs::symlink_metadata(&dot_git) else { return false };
+    let mut configs = vec![common.join("config")];
+    if meta.is_dir() {
+        if std::fs::canonicalize(&dot_git).ok().as_deref() != Some(common.as_path()) {
+            return false;
+        }
+        // The checkout's own per-worktree config, which git reads beside the shared one.
+        configs.push(common.join("config.worktree"));
+    } else if meta.is_file() {
+        let Ok(Some(text)) = read_text(&dot_git) else { return false };
+        let Some(admin) = pointed_at(&text, "gitdir: ", Path::new(repo)) else { return false };
+        let leads_back = |file: &str, key: &str, to: &Path| matches!(read_text(&admin.join(file)), Ok(Some(t)) if pointed_at(&t, key, &admin).as_deref() == Some(to));
+        let own_file = std::fs::canonicalize(&dot_git).ok();
+        if admin.parent() != Some(common.join("worktrees").as_path()) || !leads_back("commondir", "", &common) || own_file.as_deref().is_none_or(|own| !leads_back("gitdir", "", own)) {
+            return false;
+        }
+        configs.push(admin.join("config.worktree"));
+    } else {
+        return false;
     }
-    let Ok(text) = std::fs::read_to_string(&dot_git) else { return false };
-    let Some(target) = text.lines().next().and_then(|l| l.strip_prefix("gitdir: ")) else { return false };
-    let target = Path::new(target.trim());
-    let parts: Vec<_> = target.components().rev().take(3).collect();
-    target.is_absolute()
-        && (target.to_str().is_some_and(|t| within(folder, t))
-            || matches!(parts[..], [Component::Normal(_), Component::Normal(w), Component::Normal(g)] if w == "worktrees" && g == ".git"))
+    if std::fs::symlink_metadata(common.join("objects/info/alternates")).is_ok() {
+        return false;
+    }
+    configs.iter().all(|c| match read_text(c) {
+        Ok(text) => text.is_none_or(|t| !config_redirects(&t)),
+        Err(()) => false,
+    })
 }
 
 /// `git -C <repository inside the folder> <status|diff|log|show|blame|rev-parse|branch --list> ...` with the options above.
-fn git_ok(args: &[&str], folder: &Path) -> bool {
+fn git_ok(args: &[&str], folder: &Path, common: Option<&Path>) -> bool {
     let [c, repo, sub, rest @ ..] = args else { return false };
-    if *c != "-C" || !within(folder, repo) || !git_dir_ok(folder, repo) || !["status", "diff", "log", "show", "blame", "rev-parse", "branch"].contains(sub) {
+    if *c != "-C" || !within(folder, repo) || !git_dir_ok(folder, repo, common) || !["status", "diff", "log", "show", "blame", "rev-parse", "branch"].contains(sub) {
         return false;
     }
     let (mut paths, mut list, mut count) = (false, false, false);
@@ -257,7 +315,7 @@ fn swift_ok(args: &[&str], folder: &Path) -> bool {
 /// A command a coordinator may allow: plain words only (no quote, expansion, redirection, pipe, list, glob, comment or line
 /// break, which is what a shell does more than the words say), the program first (no variable set before it), and one of the
 /// commands above, on paths inside the folder.
-fn command_ok(command: &str, folder: &Path) -> bool {
+fn command_ok(command: &str, folder: &Path, common: Option<&Path>) -> bool {
     if !command.chars().all(|c| c.is_ascii_alphanumeric() || " _./=:@%+,~-".contains(c)) {
         return false;
     }
@@ -268,7 +326,7 @@ fn command_ok(command: &str, folder: &Path) -> bool {
     let (program, args) = (words[0], &words[1..]);
     match program {
         "pwd" => args.is_empty(),
-        "git" => git_ok(args, folder),
+        "git" => git_ok(args, folder, common),
         "cargo" => cargo_ok(args, folder),
         "npm" => npm_ok(args, folder),
         "swift" => swift_ok(args, folder),
@@ -297,12 +355,30 @@ fn command_ok(command: &str, folder: &Path) -> bool {
     }
 }
 
+/// The git common directory of the repository the folder `start` (or a folder above it) belongs to, as a real path: where its
+/// worktrees' git directories live. Read from the files, never by running git, which would run what the repository's config names.
+/// Taken from the coordinator's own folder, which is the user's, to say which repository a thread's worktree must belong to.
+pub(super) fn common_dir(start: &Path) -> Option<PathBuf> {
+    let dot_git = start.ancestors().map(|a| a.join(".git")).find(|g| std::fs::symlink_metadata(g).is_ok())?;
+    if dot_git.is_dir() {
+        return std::fs::canonicalize(&dot_git).ok();
+    }
+    // A linked worktree's `.git` file leads to its own directory, whose `commondir` leads to the common one (a submodule's has none).
+    let text = read_text(&dot_git).ok()??;
+    let admin = pointed_at(&text, "gitdir: ", dot_git.parent()?)?;
+    match read_text(&admin.join("commondir")) {
+        Ok(Some(t)) => pointed_at(&t, "", &admin),
+        Ok(None) => Some(admin),
+        Err(()) => None,
+    }
+}
+
 /// Whether request `tool` with `input` is one of those a coordinator may allow for a thread working in `folder`, and why not
 /// when it isn't (a sentence for the coordinator).
-pub(super) fn allowed(tool: &str, input: &Value, folder: &Path) -> Result<(), String> {
+pub(super) fn allowed(tool: &str, input: &Value, folder: &Path, repo: Option<&Path>) -> Result<(), String> {
     let text = |k: &str| input[k].as_str();
     let ok = match tool {
-        "Bash" => text("command").is_some_and(|c| command_ok(c, folder)),
+        "Bash" => text("command").is_some_and(|c| command_ok(c, folder, repo)),
         "Read" => text("file_path").is_some_and(|p| within(folder, p)),
         "LS" => text("path").is_some_and(|p| within(folder, p)),
         "Grep" => search_ok(folder, text("path")) && text("glob").is_none_or(|g| glob_ok(folder, text("path").unwrap_or_default(), g)),
@@ -312,6 +388,6 @@ pub(super) fn allowed(tool: &str, input: &Value, folder: &Path) -> Result<(), St
     if ok {
         Ok(())
     } else {
-        Err("a coordinator allows only: reading and searching files inside the thread's own folder, by absolute path (Grep and Glob with their `path` set); ls, cat, head, tail, wc and pwd in plain words on such files; read-only git as `git -C <repository inside the folder>` with status, diff, log, show, blame, rev-parse or branch --list; and test runs pinned to the folder (`cargo test` or `cargo clippy` with `--manifest-path <folder>/.../Cargo.toml`, `npm --prefix <folder> test`, `swift test --package-path <folder>/...`). Never an install, a publish, a build, a write, anything that reaches the network or leaves the folder".into())
+        Err("a coordinator allows only: reading and searching files inside the thread's own folder, by absolute path (Grep and Glob with their `path` set); ls, cat, head, tail, wc and pwd in plain words on such files; read-only git as `git -C <the thread's own checkout of this project's repository>` with status, diff, log, show, blame, rev-parse or branch --list; and test runs pinned to the folder (`cargo test` or `cargo clippy` with `--manifest-path <folder>/.../Cargo.toml`, `npm --prefix <folder> test`, `swift test --package-path <folder>/...`). Never an install, a publish, a build, a write, anything that reaches the network or leaves the folder".into())
     }
 }
