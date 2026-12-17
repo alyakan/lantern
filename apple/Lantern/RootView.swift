@@ -167,6 +167,10 @@ struct ChatsView: View {
                 let typed = model.drafts.load(id)
                 if !typed.isEmpty { model.drafts.save(slot, typed) }
                 model.drafts.save(id, "")
+                // The pastes held above its box go with it, whether or not any words were typed.
+                let pasted = model.drafts.held(id)
+                if !pasted.isEmpty { model.drafts.setHeld(slot, pasted) }
+                model.drafts.setHeld(id, [])
             }
             open = next
         }

@@ -3,6 +3,7 @@ import LanternStore
 import LanternSync
 import LanternView
 import SwiftUI
+import UIKit
 
 /// What a row can ask the chat to do: send words (a page's button), answer what waits, open the steps, open a file's change.
 struct ChatActions {
@@ -79,6 +80,8 @@ struct UserBubble: View {
     let retry: (String) -> Void
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
+    /// A long message being read in full, once its bubble is tapped.
+    @State private var reading: PastedRead?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
@@ -109,12 +112,16 @@ struct UserBubble: View {
             if !item.text.isEmpty {
                 HStack {
                     Spacer(minLength: 48)
-                    // Selectable where it is, as a reply is (see SelectableText).
-                    SelectableText(text: ProseStyle(theme: theme, size: size).plain(item.text), message: item.text, hug: true)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .opacity(item.sending || item.held ? 0.6 : 1)
+                    if isLong(item.text) {
+                        longBubble
+                    } else {
+                        // Selectable where it is, as a reply is (see SelectableText).
+                        SelectableText(text: ProseStyle(theme: theme, size: size).plain(item.text), message: item.text, hug: true)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .opacity(item.sending || item.held ? 0.6 : 1)
+                    }
                 }
             }
             if let failed = item.failed {
@@ -139,6 +146,41 @@ struct UserBubble: View {
             }
         }
         .padding(.top, 8)
+        .sheet(item: $reading) { read in
+            PastedSheet(text: read.text).themed()
+        }
+    }
+
+    /// A message too long for the chat: its first lines in the bubble, a line saying what it is, and a tap that opens all of it.
+    /// A long press copies the whole message, as a short one's selection does.
+    private var longBubble: some View {
+        Button {
+            reading = PastedRead(text: item.text)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(previewOf(item.text, lines: 5))
+                    .font(.lantern(.body))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(5)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Pasted text · \(sizeOf(item.text))")
+                    .font(.lantern(.caption))
+                    .foregroundStyle(theme.muted)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = item.text
+            }
+        }
+        .opacity(item.sending || item.held ? 0.6 : 1)
+        .accessibilityLabel("Long message, \(sizeOf(item.text))")
+        .accessibilityHint("Opens all of it")
     }
 }
 

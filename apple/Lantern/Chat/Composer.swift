@@ -14,6 +14,9 @@ struct Composer: View {
     var canRun = true
     /// The photos attached; nil: this box takes none (a Mac that can't, or before the chat is there).
     var photos: Binding<[PickedImage]>?
+    /// The long pastes taken out of the box and held above it (and the code blocks Add code made), sent with the message.
+    /// The screen owns it: the box leaves the screen while a question is docked, and its state would go with it.
+    @Binding var held: [String]
     /// The chat's files, for Add code's From a file; nil when the Mac doesn't send them.
     var files: CodeFiles?
     let send: () -> Void
@@ -26,15 +29,13 @@ struct Composer: View {
     @State private var preparing = false
     @State private var photoProblem: String?
     @State private var dictation = Dictation()
-    /// Code added from the +, as the fenced blocks it is sent as.
-    @State private var codes: [String] = []
     @State private var addingCode: AddCodeSheet.Source?
 
     private var terminal: Bool { isTerminal(text, canRun: canRun) }
     private var attached: [PickedImage] { photos?.wrappedValue ?? [] }
     private var ready: Bool {
         guard !preparing else { return false }
-        return !(terminal ? commandOf(text) : text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !codes.isEmpty))
+        return !(terminal ? commandOf(text) : text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !held.isEmpty))
     }
 
     var body: some View {
@@ -48,15 +49,8 @@ struct Composer: View {
                     .padding(.top, 10)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            if !codes.isEmpty, !terminal {
-                VStack(spacing: 6) {
-                    ForEach(Array(codes.enumerated()), id: \.offset) { i, block in
-                        CodeCard(block: block) { codes.remove(at: i) }
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 10)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            if !terminal {
+                HeldCards(held: $held, inset: 12)
             }
             if !attached.isEmpty || preparing {
                 thumbnails
@@ -77,15 +71,21 @@ struct Composer: View {
         .animation(.snappy(duration: 0.22), value: working)
         .animation(.smooth(duration: 0.25), value: terminal)
         .animation(.smooth(duration: 0.25), value: attached.map(\.id))
-        .animation(.smooth(duration: 0.25), value: codes)
+        .animation(.smooth(duration: 0.25), value: held)
         .sheet(item: $addingCode) { source in
-            AddCodeSheet(files: files, add: { codes.append($0) }, source: source)
+            AddCodeSheet(files: files, add: { held.append($0) }, source: source)
                 .themed()
                 .presentationDetents([.large])
         }
         .animation(.snappy(duration: 0.22), value: dictation.listening)
-        // Typing by hand ends dictation; so does a "!" (a terminal is never dictated).
-        .onChange(of: text) { _, now in
+        // A long paste is taken out of the box and held as a card. Only a real paste counts: the field focused (a draft
+        // put back is not a paste), not a terminal, and not dictation. Typing by hand ends dictation; so does a "!".
+        .onChange(of: text) { old, now in
+            if focused, !terminal, !dictation.listening, let part = pastedPart(old, now) {
+                held.append(part.pasted)
+                text = part.rest
+                return
+            }
             if dictation.listening, now != dictation.lastWritten || terminal { dictation.cancel() }
         }
         .onDisappear { dictation.cancel() }
@@ -195,12 +195,12 @@ struct Composer: View {
         if lost { photoProblem = "A picture couldn't be used. Try another." }
     }
 
-    /// Sends what is typed with the code added above it (the code first, as fenced blocks), and empties the cards.
+    /// Sends what is typed with the pastes and code held above it (the held first), and empties the cards.
     private func sendAll() {
         dictation.cancel()
-        if !codes.isEmpty, !terminal {
-            text = (codes + [text.trimmingCharacters(in: .whitespacesAndNewlines)]).filter { !$0.isEmpty }.joined(separator: "\n\n")
-            codes = []
+        if !held.isEmpty, !terminal {
+            text = messageWith(held: held, text: text)
+            held = []
         }
         send()
     }

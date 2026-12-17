@@ -30,6 +30,8 @@ struct ChatScreen: View {
     @State private var problem: String?
     /// Photos attached to the next message.
     @State private var photos: [PickedImage] = []
+    /// Long pastes taken out of the box and held above it, not sent yet.
+    @State private var held: [String] = []
     #if DEBUG
         @State private var diff: DiffRequest? = Fixture.requested == .diff ? DiffRequest(files: ["apple/Lantern/Home/HomeView.swift"]) : nil
     #else
@@ -67,113 +69,13 @@ struct ChatScreen: View {
             let now = Int(context.date.timeIntervalSince1970 * 1000)
             // A prompt that docks is asked where the message box is, so it isn't drawn in the chat as well.
             let docked = view?.openPrompts.last(where: docksInPlaceOfBox)
-            // Else one of its threads' questions docks here too, answered for the thread (as the Mac does).
-            let threadAsk = docked == nil ? threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot) : nil
             let _ = stallTick
             let items = view.map { drawn.hold.items($0, now: Int(Date().timeIntervalSince1970 * 1000)) } ?? []
             let rows = timeline(items, now: now, working: working).filter { row in
                 if case let .prompt(p) = row, p.id == docked?.id { return false }
                 return true
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let view, view.hidden > 0 {
-                        let fetching = model.sync.loadingEarlier.contains(slot)
-                        Button { earlier() } label: {
-                            HStack(spacing: 8) {
-                                if fetching { ProgressView().controlSize(.small).tint(theme.muted) }
-                                Text(fetching ? "Loading earlier messages…" : "Load earlier messages")
-                            }
-                        }
-                        .font(.lantern(.footnote).weight(.semibold))
-                        .foregroundStyle(fetching ? theme.muted : theme.ink2)
-                        .disabled(fetching)
-                        .frame(maxWidth: .infinity)
-                    }
-                    ForEach(rows) { row in
-                        TimelineRowView(row: row, actions: actions(rows), now: now)
-                            .id(row.id)
-                    }
-                    // What the Mac has that this phone hasn't drawn yet is on its way (the whole chat waiting shows the spinner).
-                    if (model.sync.catchingUp[slot] != nil || drawn.hold.holding), !rows.isEmpty {
-                        CatchingUpLine()
-                            .transition(.opacity)
-                    }
-                    if working {
-                        WorkingLine(since: model.sync.state.workingSince[slot], now: now)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 16)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
-                // Only a row or two arriving at the foot comes in with a glide; a page of history, or the whole chat once
-                // its pages are in, just is (animating those flashed).
-                .animation(drawn.arrives(rows.count) ? .smooth(duration: 0.3) : nil, value: rows.last?.id)
-            }
-            .scrollPosition($position)
-            .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .scrollDismissesKeyboard(.interactively)
-            // A tap anywhere in the chat puts the keyboard away (what the tap lands on still gets it).
-            .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    // What a coordinator suggests, then its threads: both stay over whatever holds the box.
-                    SuggestedCard(slot: slot)
-                    ThreadsLine(slot: slot, openThread: openThread)
-                    Group {
-                        if let docked {
-                            DecisionDock(item: docked, answer: { allow, answers, message in
-                                await answerDocked(docked.id, allow: allow, answers: answers, message: message)
-                            }, details: {
-                                decide = DecideRequest(slot: slot, requestId: docked.id)
-                            })
-                            .id(docked.id)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        } else if let threadAsk {
-                            DecisionDock(item: threadAsk.prompt, answer: { allow, answers, message in
-                                await answerThread(threadAsk.slot, threadAsk.prompt.id, allow: allow, answers: answers, message: message)
-                            }, details: {
-                                decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
-                            }, from: (title: threadAsk.title, open: { openThread(threadAsk.slot) }))
-                            .id("\(threadAsk.slot):\(threadAsk.prompt.id)")
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        } else if chat?.status == .asleep {
-                            WakeBar(slot: slot)
-                                .transition(.opacity)
-                        } else {
-                            VStack(spacing: 0) {
-                                // Paused after its cap of automatic turns: Continue sends its threads' notes (writing to it does too).
-                                if let line = autoPausedLine(chat, features: pausable) {
-                                    AutoPausedBar(slot: slot, text: line)
-                                        .transition(.opacity)
-                                }
-                                PlanCard(todos: view?.todos ?? [])
-                                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                                Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, files: codeFiles, send: send, stop: stop)
-                            }
-                            .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
-                            .transition(.opacity)
-                        }
-                    }
-                    .animation(.smooth(duration: 0.35), value: docked?.id ?? threadAsk?.prompt.id)
-                }
-                .frame(maxWidth: 760)
-            }
-            .onChange(of: rows.last?.id) { position.scrollTo(edge: .bottom) }
-            .task(id: view?.items.count) {
-                // Pages that stop coming are drawn after a while (PageHold.stallMs): look again then.
-                guard view?.resetting == true else { return }
-                try? await Task.sleep(for: .milliseconds(PageHold.stallMs))
-                stallTick += 1
-            }
-            .task(id: view?.loaded) {
-                // The rows are laid out lazily, so the foot is only known once they have been: settle there after the first pass.
-                try? await Task.sleep(for: .milliseconds(60))
-                position.scrollTo(edge: .bottom)
-            }
+            chatList(rows: rows, now: now)
         }
         .background(theme.ground)
         .overlay { loading(view, held: drawn.hold.holding && drawn.nothing) }
@@ -234,16 +136,137 @@ struct ChatScreen: View {
         }
         .onAppear {
             model.sync.follow(slot)
-            // What was typed here (or on its start's page) and not sent is back in the box, with the photos attached.
+            // What was typed here (or on its start's page) and not sent is back in the box, with the photos attached
+            // and the pastes held above it.
             if draft.isEmpty { draft = model.drafts.load(slot) }
             if photos.isEmpty { photos = model.drafts.photos(slot) }
+            if held.isEmpty { held = model.drafts.held(slot) }
             if let chat { model.seen.markSeen(slot, at: chat.activeAt) }
         }
         .onDisappear { model.sync.unfollow(slot) }
         .onChange(of: draft) { _, now in model.drafts.save(slot, now) }
         .onChange(of: photos) { _, now in model.drafts.setPhotos(slot, now) }
+        .onChange(of: held) { _, now in model.drafts.setHeld(slot, now) }
         .onChange(of: chat?.activeAt) { _, at in
             if let at { model.seen.markSeen(slot, at: at) }
+        }
+    }
+
+    /// What sits over the message box: a coordinator's suggestion and its threads, then the docked question — or the box
+    /// itself. Its own method because the whole inset was one expression too big for the type-checker.
+    @ViewBuilder
+    private func overTheBox() -> some View {
+        let chat = model.sync.state.chats.first { $0.slot == slot }
+        let view = model.sync.state.views[slot]
+        let working = chat?.status == .working
+        let docked = view?.openPrompts.last(where: docksInPlaceOfBox)
+        let threadAsk = docked == nil ? threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot) : nil
+        VStack(spacing: 0) {
+            // What a coordinator suggests, then its threads: both stay over whatever holds the box.
+            SuggestedCard(slot: slot)
+            ThreadsLine(slot: slot, openThread: openThread)
+            Group {
+                if let docked {
+                    DecisionDock(item: docked, answer: { allow, answers, message in
+                        await answerDocked(docked.id, allow: allow, answers: answers, message: message)
+                    }, details: {
+                        decide = DecideRequest(slot: slot, requestId: docked.id)
+                    })
+                    .id(docked.id)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let threadAsk {
+                    DecisionDock(item: threadAsk.prompt, answer: { allow, answers, message in
+                        await answerThread(threadAsk.slot, threadAsk.prompt.id, allow: allow, answers: answers, message: message)
+                    }, details: {
+                        decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
+                    }, from: (title: threadAsk.title, open: { openThread(threadAsk.slot) }))
+                    .id("\(threadAsk.slot):\(threadAsk.prompt.id)")
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if chat?.status == .asleep {
+                    WakeBar(slot: slot)
+                        .transition(.opacity)
+                } else {
+                    VStack(spacing: 0) {
+                        // Paused after its cap of automatic turns: Continue sends its threads' notes (writing to it does too).
+                        if let line = autoPausedLine(chat, features: pausable) {
+                            AutoPausedBar(slot: slot, text: line)
+                                .transition(.opacity)
+                        }
+                        PlanCard(todos: view?.todos ?? [])
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop)
+                    }
+                    .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
+                    .transition(.opacity)
+                }
+            }
+            .animation(.smooth(duration: 0.35), value: docked?.id ?? threadAsk?.prompt.id)
+        }
+        .frame(maxWidth: 760)
+    }
+
+    /// The chat's own list: the rows, the "load earlier" button, the catching-up and working lines — and the message box
+    /// under them. Its own method because the whole chain was one expression too big for the type-checker.
+    @ViewBuilder
+    private func chatList(rows: [TimelineRow], now: Int) -> some View {
+        let view = model.sync.state.views[slot]
+        let chat = model.sync.state.chats.first { $0.slot == slot }
+        let working = chat?.status == .working
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let view, view.hidden > 0 {
+                    let fetching = model.sync.loadingEarlier.contains(slot)
+                    Button { earlier() } label: {
+                        HStack(spacing: 8) {
+                            if fetching { ProgressView().controlSize(.small).tint(theme.muted) }
+                            Text(fetching ? "Loading earlier messages…" : "Load earlier messages")
+                        }
+                    }
+                    .font(.lantern(.footnote).weight(.semibold))
+                    .foregroundStyle(fetching ? theme.muted : theme.ink2)
+                    .disabled(fetching)
+                    .frame(maxWidth: .infinity)
+                }
+                ForEach(rows) { row in
+                    TimelineRowView(row: row, actions: actions(rows), now: now)
+                        .id(row.id)
+                }
+                // What the Mac has that this phone hasn't drawn yet is on its way (the whole chat waiting shows the spinner).
+                if (model.sync.catchingUp[slot] != nil || drawn.hold.holding), !rows.isEmpty {
+                    CatchingUpLine()
+                        .transition(.opacity)
+                }
+                if working {
+                    WorkingLine(since: model.sync.state.workingSince[slot], now: now)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+            // Only a row or two arriving at the foot comes in with a glide; a page of history, or the whole chat once
+            // its pages are in, just is (animating those flashed).
+            .animation(drawn.arrives(rows.count) ? .smooth(duration: 0.3) : nil, value: rows.last?.id)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .scrollDismissesKeyboard(.interactively)
+        // A tap anywhere in the chat puts the keyboard away (what the tap lands on still gets it).
+        .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
+        .safeAreaInset(edge: .bottom, spacing: 0) { overTheBox() }
+        .onChange(of: rows.last?.id) { position.scrollTo(edge: .bottom) }
+        .task(id: view?.items.count) {
+            // Pages that stop coming are drawn after a while (PageHold.stallMs): look again then.
+            guard view?.resetting == true else { return }
+            try? await Task.sleep(for: .milliseconds(PageHold.stallMs))
+            stallTick += 1
+        }
+        .task(id: view?.loaded) {
+            // The rows are laid out lazily, so the foot is only known once they have been: settle there after the first pass.
+            try? await Task.sleep(for: .milliseconds(60))
+            position.scrollTo(edge: .bottom)
         }
     }
 

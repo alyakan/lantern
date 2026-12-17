@@ -13,6 +13,8 @@ struct StartingChatView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @State private var draft = ""
+    /// Long pastes taken out of the box and held above it, not sent yet.
+    @State private var held: [String] = []
 
     var body: some View {
         if let start = model.sync.state.starts.first(where: { $0.id == id }) {
@@ -67,10 +69,14 @@ struct StartingChatView: View {
         }
         // The chat's own box, there from the start: what is typed is kept for the chat (under this start until the Mac has it).
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Composer(text: $draft, working: false, placeholder: "Sends once your chat starts", canRun: false, send: queue, stop: {})
+            Composer(text: $draft, working: false, placeholder: "Sends once your chat starts", canRun: false, held: $held, send: queue, stop: {})
         }
-        .onAppear { draft = model.drafts.load(id) }
+        .onAppear {
+            draft = model.drafts.load(id)
+            held = model.drafts.held(id)
+        }
         .onChange(of: draft) { _, now in model.drafts.save(id, now) }
+        .onChange(of: held) { _, now in model.drafts.setHeld(id, now) }
     }
 
     private func first(_ start: ChatStart) -> UserItem {
@@ -99,6 +105,7 @@ struct StartingChatView: View {
         let text = model.sync.startText(id) ?? start.text
         model.sync.dropStart(id)
         model.drafts.save(id, "")
+        model.drafts.setHeld(id, [])
         edit(NewChatDraft(text: text, project: start.project))
     }
 }

@@ -21,6 +21,8 @@
             if requested == .chat, at == "thread" { return "t1" }
             // `-at photos`: a quiet chat with two photos attached in its box.
             if requested == .chat, at == "photos" { return "a" }
+            // `-at paste`: a chat with a long paste and a code block held above its box, and a long message of yours in it.
+            if requested == .chat, at == "paste" { return "a" }
             // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
             if requested == .chat, at == "quiet" { return "a" }
             // `-at working`: a chat Claude works in, with nothing in its box (Stop shows).
@@ -50,6 +52,34 @@
             }
             return preparePhoto(image)
         }
+
+        /// A long paste of your own: the whole log, which the chat draws as a card that opens all of it.
+        static let samplePaste = """
+        Here is the whole log from this morning, so you can see what the phone did while I was away:
+
+        09:02:11  link up (Bonjour, lantern.local)
+        09:02:14  chats list: 7 chats, epoch 41
+        09:07:52  screen locked
+        09:07:53  socket closed by iOS
+        10:41:20  screen unlocked
+        10:41:21  dialing lantern.local…
+        10:41:22  link up again, epoch 42
+        10:41:23  catching up: 3 events missed
+        10:41:24  replays: startAdded(s9), pushed(chats), waiting(p1)
+
+        Nothing was lost. The draft stayed in the box the whole time, and the photos went with it.
+        """
+
+        /// A fenced code block held above the box (Add code made it), drawn as a code card.
+        static let sampleCode = """
+        ```swift
+        func reconnect() async throws -> Link {
+            let socket = try await dial(host)
+            socket.keepAlive = true
+            return socket
+        }
+        ```
+        """
 
         /// A reply with diagrams in it, as Claude writes them.
         static let sampleDiagrams = """
@@ -331,6 +361,13 @@
                 fill(m)
                 m.drafts.save("a", "What's wrong with this screen?")
                 m.drafts.setPhotos("a", [Self.samplePhoto(.systemOrange), Self.samplePhoto(.systemTeal)].compactMap { $0 })
+            case .chat where Fixture.at == "paste":
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                m.sync.flush()
+                m.sync.pretend(chatView(), for: "a")
+                m.drafts.save("a", "And here is the fix I think:")
+                m.drafts.setHeld("a", [Self.samplePaste, Self.sampleCode])
             case .byproject:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
@@ -508,6 +545,15 @@
         }
         var v = ChatView()
         v.loaded = true
+        // `-at paste`: your own long message in the chat, as a card that opens all of it.
+        if Fixture.requested == .chat, Fixture.at == "paste" {
+            v.items = [
+                you("u1", Fixture.samplePaste, at: now - 6 * min),
+                said("a1", "That is a lot for one message — the card keeps the chat readable. Tap it if you need all of it."),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 9_000)),
+            ]
+            return v
+        }
         // `-at cards`: a chat in Cards with a Plan deck to mark (`-at deck` opens it, `-at deckend` on its recap).
         if Fixture.requested == .chat, ["cards", "deck", "deckend"].contains(Fixture.at ?? "") {
             v.items = [

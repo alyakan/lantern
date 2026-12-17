@@ -20,6 +20,10 @@ struct NewChatSheet: View {
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    /// Long pastes taken out of the box and held above the chips, not sent yet.
+    @State private var held: [String] = []
+    /// The draft's words going in on appear are not a paste, so the change that carries them is skipped once.
+    @State private var restored = false
     @State private var project: ProjectChoice?
     @State private var guessed = false
     @State private var byHand = false
@@ -40,7 +44,7 @@ struct NewChatSheet: View {
         return Set(Self.featureNames.filter { model.sync.has($0) })
     }
 
-    private var ready: Bool { project != nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var ready: Bool { project != nil && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !held.isEmpty) }
 
     var body: some View {
         let start = newChatStart(picks, controls: controls, project: project?.id, features: features)
@@ -67,11 +71,21 @@ struct NewChatSheet: View {
         }
         .task(id: asks) { await load() }
         .onAppear {
+            if !draft.text.isEmpty { restored = true }
             text = draft.text
             picks.permissions = model.newChat.permissions
             focused = true
         }
-        .onChange(of: text) { _, now in
+        .onChange(of: text) { old, now in
+            // The draft's words going in on appear are not a paste, so that one change is skipped.
+            if restored {
+                restored = false
+            } else if let part = pastedPart(old, now) {
+                // A long paste is taken out of the box and held above the chips.
+                held.append(part.pasted)
+                text = part.rest
+                return
+            }
             guard !byHand, let projects else { return }
             settle(now, projects)
         }
@@ -88,6 +102,10 @@ struct NewChatSheet: View {
     private func tools(_ start: NewChatStart) -> some View {
         let controlled = features.contains("controls") && controls != nil
         return VStack(alignment: .leading, spacing: 10) {
+            // The held pastes and code as cards: tap one to read it all, × to take it off.
+            if !held.isEmpty {
+                HeldCards(held: $held, inset: 16)
+            }
             // The chips the full width, scrolling past the sheet's edge when they don't all fit.
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -280,7 +298,9 @@ struct NewChatSheet: View {
         let start = newChatStart(picks, controls: controls, project: project.id, features: features)
         let c = start.choice
         let id = UUID().uuidString.lowercased()
-        model.sync.startChat(id: id, project: project.id, projectName: project.name, text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+        // What goes out: what was pasted first, then what was typed.
+        let words = messageWith(held: held, text: text)
+        model.sync.startChat(id: id, project: project.id, projectName: project.name, text: words,
                              choice: NewChatChoice(permissions: c.permissions, preset: c.preset, workflow: c.workflow, provider: c.provider,
                                                    model: c.model, effort: c.effort, account: c.account))
         model.newChat.lastProject = project.id
