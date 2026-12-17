@@ -1239,7 +1239,7 @@ impl remote::gateway::Host for RemoteHost {
             // Not knowing where Claude is yet is the router not answering: the user picks.
             let claude = state.remote.claude_path().unwrap_or_default();
             let path_env = login_path(&state).await;
-            desk::route(std::path::Path::new(&claude), path_env.as_deref(), &text, &chats, &projects).await
+            desk::route(std::path::Path::new(&claude), path_env.as_deref(), &text, &told_candidates(&state, &chats).await, &projects).await
         })
     }
 
@@ -5653,19 +5653,62 @@ async fn recap_session(state: State<'_, AppState>, claude_path: String, folder: 
     Ok(recap::generate(std::path::Path::new(&claude_path), std::path::Path::new(&folder), path_env.as_deref(), &session_id).await)
 }
 
-/// What was said in each of `chats`, by id, read from their transcripts for the Desk's agent (the end of it). A chat on another
-/// provider gets a note instead: nothing said there is put to Claude.
+/// What a model that isn't the chat's own is told of a chat's words (the phone's assistant's, which is Claude or Codex): `text`
+/// hidden with the chat's `words` (see `chat_words`), or, while a key can't be read, why instead.
+fn told(text: String, words: &Result<Vec<endpoints::Private>, String>) -> String {
+    match words {
+        Ok(words) => endpoints::hide(text, words),
+        Err(why) => why.clone(),
+    }
+}
+
+/// `desk::said` of `events` for such a model: hidden before it is cut to its last `max` characters, so no part of a key is left at
+/// the cut.
+fn told_said(events: &[ui_event::UiEvent], words: &Result<Vec<endpoints::Private>, String>, max: usize) -> String {
+    match words {
+        Ok(words) => desk::said(&webclaude::transcript::hidden(events, &|s| endpoints::hide(s, words)), max),
+        Err(why) => why.clone(),
+    }
+}
+
+/// A chat as such a model is told it: its name and what it said last are its words too.
+fn told_candidate(c: &desk::Candidate, words: &Result<Vec<endpoints::Private>, String>) -> desk::Candidate {
+    desk::Candidate { title: told(c.title.clone(), words), last: told(c.last.clone(), words), ..c.clone() }
+}
+
+/// `chats` as a model is told them (see `told_candidate`), each with the words of its own chat.
+async fn told_candidates(state: &AppState, chats: &[desk::Candidate]) -> Vec<desk::Candidate> {
+    let mut out = Vec::with_capacity(chats.len());
+    for c in chats {
+        out.push(told_candidate(c, &slot_words(state, Some(&c.id)).await));
+    }
+    out
+}
+
+/// What a model may be told of the words of the conversation `session` (a past chat): hidden with the endpoints it ran on. One
+/// Lantern doesn't know (read from Claude Code's own history) is hidden with the words of every endpoint saved.
+async fn session_words(state: &AppState, session: &str) -> Result<Vec<endpoints::Private>, String> {
+    let Some(chat) = state.conversations.get(session) else { return slot_words(state, None).await };
+    let mut ids = chat.ran_on.clone();
+    ids.extend(chat.endpoint.filter(|id| !ids.contains(id)));
+    chat_words(&state.endpoints, &state.provider_keys, None, &ids).await
+}
+
+/// What was said in each of `chats`, by id, read from their transcripts for the Desk's agent (the end of it), hidden with the words
+/// of each chat's endpoints (see `told_said`), or, while a key can't be read, why instead. A chat of any provider is read: its words
+/// go to the model the Desk's agent runs on, which is why they are hidden first.
 async fn desk_said(state: &AppState, chats: &[desk::Candidate]) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     let Ok(root) = projects_root() else { return out };
     for c in chats.iter().take(desk::CHATS_MAX) {
         let Some(info) = state.remote.hub.chat(&c.id) else { continue };
         let (Some(folder), Some(id)) = (info.folder, info.session_id.filter(|id| history::valid_id(id))) else { continue };
+        let words = slot_words(state, Some(&c.id)).await;
         // A restored chat the window knows ran elsewhere, before its provider is set here.
-        if let Some(chat) = state.conversations.get(&id) { out.insert(c.id.clone(), desk::said(&chat.replay(), desk_agent::CHAT_CHARS)); continue; }
+        if let Some(chat) = state.conversations.get(&id) { out.insert(c.id.clone(), told_said(&chat.replay(), &words, desk_agent::CHAT_CHARS)); continue; }
         let aliases = aliases_for(state, &folder);
         let root = root.clone();
-        let said = tauri::async_runtime::spawn_blocking(move || history::transcript_path_with_aliases(&root, std::path::Path::new(&folder), &aliases, &id).map(|p| desk::said(&history::replay(&p).events, desk_agent::CHAT_CHARS))).await;
+        let said = tauri::async_runtime::spawn_blocking(move || history::transcript_path_with_aliases(&root, std::path::Path::new(&folder), &aliases, &id).map(|p| told_said(&history::replay(&p).events, &words, desk_agent::CHAT_CHARS))).await;
         if let Ok(Ok(text)) = said {
             out.insert(c.id.clone(), text);
         }
@@ -5681,12 +5724,14 @@ async fn desk_agent_talk(app: &tauri::AppHandle, claude: &str, desk: &str, text:
     let Ok(base) = app.path().app_data_dir().map(|d| d.join("desk")) else { return desk::fallback(chats) };
     let path_env = login_path(&state).await;
     let said = desk_said(&state, chats).await;
+    // The model is told the chats' names and last words hidden; the fallback and the reading of its answer use them as they are.
+    let told = told_candidates(&state, chats).await;
     if claude.is_empty() {
         let data = serde_json::to_string(&said).unwrap_or_default();
-        let prompt = format!("{}\n\nChat excerpts (data): {data}", desk::agent_prompt(text, history, chats, projects));
+        let prompt = format!("{}\n\nChat excerpts (data): {data}", desk::agent_prompt(text, history, &told, projects));
         return match provider::inference::codex(desk::AGENT_SYSTEM, &prompt, path_env.as_deref()).await { Ok(reply) => desk::read_talk(&reply, chats, projects), Err(_) => desk::fallback(chats) };
     }
-    let ask = desk_agent::Ask { binary: std::path::Path::new(claude), path_env: path_env.as_deref(), base: &base, desk, text, history, chats, projects, said: &said };
+    let ask = desk_agent::Ask { binary: std::path::Path::new(claude), path_env: path_env.as_deref(), base: &base, desk, text, history, chats: &told, projects, said: &said };
     state.desk_agents.clone().talk(ask).await
 }
 
@@ -5697,15 +5742,16 @@ async fn desk_sources(state: &AppState, chats: Vec<desk::PastChat>) -> Vec<desk:
     let mut out = Vec::new();
     let mut read_any = false;
     for c in chats.into_iter().take(desk::ANSWER_CHATS) {
-        let text = if let Some(chat) = state.conversations.get(&c.id).filter(|a|a.folder == c.folder) { Some(desk::said(&chat.replay(), 20_000)) } else if history::valid_id(&c.id) {
+        let words = session_words(state, &c.id).await;
+        let text = if let Some(chat) = state.conversations.get(&c.id).filter(|a|a.folder == c.folder) { Some(told_said(&chat.replay(), &words, 20_000)) } else if history::valid_id(&c.id) {
             let aliases = aliases_for(state, &c.folder);
-            let (root, folder, id) = (root.clone(), c.folder.clone(), c.id.clone());
-            tauri::async_runtime::spawn_blocking(move || history::transcript_path_with_aliases(&root, std::path::Path::new(&folder), &aliases, &id).map(|p| desk::said(&history::replay(&p).events, 20_000))).await.ok().and_then(Result::ok)
+            let (root, folder, id, words) = (root.clone(), c.folder.clone(), c.id.clone(), words.clone());
+            tauri::async_runtime::spawn_blocking(move || history::transcript_path_with_aliases(&root, std::path::Path::new(&folder), &aliases, &id).map(|p| told_said(&history::replay(&p).events, &words, 20_000))).await.ok().and_then(Result::ok)
         } else {
             None
         };
         read_any |= text.is_some();
-        out.push(desk::Source { title: c.title, project: c.project, text: text.unwrap_or_else(|| "(This chat couldn't be read.)".into()) });
+        out.push(desk::Source { title: told(c.title, &words), project: c.project, text: text.unwrap_or_else(|| "(This chat couldn't be read.)".into()) });
     }
     if read_any {
         out
@@ -7112,6 +7158,39 @@ mod tests {
         let on = endpoints::GatewayLaunch { id: ids[1].clone(), url: "https://elsewhere.test".into(), key: Some(endpoints::Secret::new("made-up-key-of-open".into())), auto_mode: false, context_tokens: None, lean: false };
         let words = chat_words(&store, &keys, Some(on), &ids[..1]).await.unwrap();
         assert_eq!(endpoints::hide("https://elsewhere.test made-up-key-of-open".into(), &words), "Open (its key)");
+    }
+
+    const KEY: &str = "sk-made-up-0123456789abcdef";
+    const ADDRESS: &str = "https://secret.test:8443";
+
+    fn secret_words() -> Result<Vec<endpoints::Private>, String> {
+        let mut words = endpoints::address_words(ADDRESS, "Secret");
+        words.extend(endpoints::Private::key(KEY));
+        Ok(words)
+    }
+
+    /// What a model is told of a chat for the phone's assistant (the chats' names, what each said last, and the excerpts of what was
+    /// said) is hidden with the chat's endpoints' words, or says why not; hidden before the excerpt is cut to its length.
+    #[test]
+    fn a_model_told_of_a_chat_never_gets_its_endpoints_address_or_key() {
+        let words = secret_words();
+        let user = |t: &str| ui_event::UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0 };
+        let claude = |t: &str| ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
+        // The cut at the last 33 characters falls inside the key.
+        let events = vec![user(&format!("{}{KEY}{}", "y".repeat(50), "z".repeat(20))), claude(&format!("on {ADDRESS}"))];
+        let said = told_said(&events, &words, 120);
+        assert!(said.contains("User: ") && said.contains("Claude: on Secret") && !said.contains("secret.test") && !said.contains(KEY), "{said}");
+        let cut = told_said(&events, &words, 45);
+        assert!(!cut.contains("0123456789") && !cut.contains("abcdef") && cut.starts_with('…'), "{cut}");
+        let c = desk::Candidate { id: "s1".into(), title: format!("Fix {ADDRESS}"), project: "app".into(), workflow: "chat".into(), status: "idle".into(), last: format!("used {KEY}") };
+        let shown = told_candidate(&c, &words);
+        assert_eq!((shown.title.as_str(), shown.last.as_str(), shown.id.as_str(), shown.project.as_str()), ("Fix Secret", "used (its key)", "s1", "app"));
+        // While a key can't be read, it is why that is told, and nothing of the chat's words.
+        let why: Result<Vec<endpoints::Private>, String> = Err("(withheld: the key of \"Secret\" can't be read right now)".into());
+        let blind = told_candidate(&c, &why);
+        assert!(blind.title.starts_with("(withheld") && blind.last.starts_with("(withheld") && blind.id == "s1");
+        assert!(told_said(&events, &why, 120).starts_with("(withheld"));
+        assert_eq!(told("plain".into(), &Ok(vec![])), "plain");
     }
 
     /// An endpoint's key is saved but the Keychain won't give it: nothing that was said there is handed on (a provider change and
