@@ -146,10 +146,15 @@ fn user_shell() -> String {
 /// The text between the markers, ignoring anything the shell's rc files print around it: None when they aren't both there (the shell never got to say it), Some(None) when they are,
 /// with nothing between them.
 fn marked(stdout: &str) -> Option<Option<String>> {
+    let value = between_markers(stdout)?.trim();
+    Some((!value.is_empty()).then(|| value.to_string()))
+}
+
+/// Exactly what was printed between the markers, when both are there.
+fn between_markers(stdout: &str) -> Option<&str> {
     let start = stdout.find(BEGIN)? + BEGIN.len();
     let len = stdout[start..].find(END)?;
-    let value = stdout[start..start + len].trim();
-    Some((!value.is_empty()).then(|| value.to_string()))
+    Some(&stdout[start..start + len])
 }
 
 /// Evaluates `expr` in an interactive login shell (`-ilc`), so both ~/.zprofile and ~/.zshrc are read.
@@ -165,15 +170,19 @@ pub struct NoAnswer;
 /// `shell_value`, but Err when the shell didn't answer (it couldn't start, timed out, or ended before it printed the value),
 /// and Ok(None) only when it answered with nothing.
 fn shell_answer(shell: &str, expr: &str, timeout: Duration) -> Result<Option<String>, NoAnswer> {
+    marked(&shell_output(shell, &format!("printf '%s%s%s' '{BEGIN}' {expr} '{END}'"), timeout)?).ok_or(NoAnswer)
+}
+
+/// What `script` prints in an interactive login shell; Err when the shell couldn't start or didn't finish in time.
+fn shell_output(shell: &str, script: &str, timeout: Duration) -> Result<String, NoAnswer> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let script = format!("printf '%s%s%s' '{BEGIN}' {expr} '{END}'");
     // The output goes to a file, not a pipe: a background job from an rc file can hold a pipe open forever, and
     // reading it would block past the timeout. The file is unlinked at once; only this handle reads it.
     let path = std::env::temp_dir().join(format!("lantern-shell-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     let mut out = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path).map_err(|_| NoAnswer)?;
     let _ = std::fs::remove_file(&path);
     let mut cmd = Command::new(shell);
-    cmd.args(["-ilc", &script]).stdin(Stdio::null()).stdout(Stdio::from(out.try_clone().map_err(|_| NoAnswer)?)).stderr(Stdio::null());
+    cmd.args(["-ilc", script]).stdin(Stdio::null()).stdout(Stdio::from(out.try_clone().map_err(|_| NoAnswer)?)).stderr(Stdio::null());
     // Its own session, which is its own group too (the pid is the group id), so a timeout stops what the rc files started
     // as well. A session, not just a group: an interactive shell in a background group of the terminal Lantern was started
     // from (`tauri dev`) is stopped by it, and the read below would only ever time out.
@@ -200,13 +209,29 @@ fn shell_answer(shell: &str, expr: &str, timeout: Duration) -> Result<Option<Str
     let mut bytes = Vec::new();
     out.seek(SeekFrom::Start(0)).map_err(|_| NoAnswer)?;
     out.read_to_end(&mut bytes).map_err(|_| NoAnswer)?;
-    marked(&String::from_utf8_lossy(&bytes)).ok_or(NoAnswer)
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The variable `name` in `shell`, as `login_shell_var` reads it, telling a shell that answered without it apart from one that
-/// didn't answer (it timed out, or ended before it said anything).
+/// didn't answer (it timed out, or ended before it said anything). The shell itself only starts `/bin/sh` with one quoted word,
+/// which zsh, bash, fish and nushell all read alike; the variable is read by `printenv`, an outside program, so a shell's own
+/// rules (nounset, another syntax for variables) can't stop it. Exported variables only, as a chat started with them gets.
+/// `name` must be a variable's name (see `valid_key_env`): it goes into the command.
 fn var_in(shell: &str, name: &str, timeout: Duration) -> Result<Option<String>, NoAnswer> {
-    shell_answer(shell, &format!("\"${{{name}}}\""), timeout)
+    let script = format!("/bin/sh -c 'printf %s {BEGIN}; /usr/bin/printenv {name}; printf %s%s \"$?\" {END}'");
+    printenv_answer(between_markers(&shell_output(shell, &script, timeout)?).ok_or(NoAnswer)?)
+}
+
+/// What `printenv` said between the markers: its output and then its exit status. 0 after the value (and its newline) is set, 1
+/// alone is not set; anything else is no answer. Set but empty is no value either.
+fn printenv_answer(said: &str) -> Result<Option<String>, NoAnswer> {
+    if said == "1" {
+        return Ok(None);
+    }
+    match said.rsplit_once('\n') {
+        Some((value, "0")) => Ok(Some(value.trim()).filter(|v| !v.is_empty()).map(str::to_string)),
+        _ => Err(NoAnswer),
+    }
 }
 
 /// `login_shell_var`, but Err when the login shell didn't answer: the variable may well be set.
@@ -261,8 +286,39 @@ mod tests {
         assert_eq!(login_shell_var("LANTERN_TEST_UNSET_KEY_7"), None);
         for bad in ["", "a", "A;touch /tmp/lantern-injected", "A$(id)", "A B", "A\"B"] {
             assert_eq!(login_shell_var(bad), None, "{bad:?}");
+            assert_eq!(login_shell_var_answered(bad), Ok(None), "{bad:?}");
         }
         assert!(!Path::new("/tmp/lantern-injected").exists());
+        // The user's own login shell answers, set or not.
+        assert_eq!(login_shell_var_answered("LANTERN_TEST_LOGIN_KEY_7"), Ok(Some("sk-test-value".into())));
+        assert_eq!(login_shell_var_answered("LANTERN_TEST_UNSET_KEY_7"), Ok(None));
+    }
+
+    /// A login shell that stops at an unset variable (nounset in zsh or bash), or doesn't know `${…}` (fish, nushell), still
+    /// says whether a key variable is set: the variable is read by an outside program, not by the shell.
+    #[test]
+    fn a_shell_with_nounset_or_another_syntax_still_says_whether_a_variable_is_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = |name: &str, body: &str| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.to_str().unwrap().to_string()
+        };
+        let set = "LANTERN_TEST_SET_9=made-up-value-9\nexport LANTERN_TEST_SET_9\n";
+        let bash = shell("bash-nounset", &format!("#!/bin/bash\nset -u\n{set}eval \"$2\"\n"));
+        let zsh = shell("zsh-nounset", &format!("#!/bin/zsh\nsetopt nounset\n{set}eval \"$2\"\n"));
+        // Like fish or nushell: `${` and `$(` are syntax errors there.
+        let fish = shell("fish-like", &format!("#!/bin/sh\n{set}case \"$2\" in *'${{'*|*'$('*) echo 'syntax error' >&2; exit 127;; esac\nexec /bin/sh -c \"$2\"\n"));
+        for sh in [&bash, &zsh, &fish] {
+            assert_eq!(var_in(sh, "LANTERN_TEST_SET_9", Duration::from_secs(5)), Ok(Some("made-up-value-9".into())), "{sh}");
+            assert_eq!(var_in(sh, "LANTERN_TEST_UNSET_9", Duration::from_secs(5)), Ok(None), "{sh}");
+        }
+        // Set but empty is no key either.
+        let empty = shell("empty", "#!/bin/sh\nLANTERN_TEST_EMPTY_9=\nexport LANTERN_TEST_EMPTY_9\nexec /bin/sh -c \"$2\"\n");
+        assert_eq!(var_in(&empty, "LANTERN_TEST_EMPTY_9", Duration::from_secs(5)), Ok(None));
+        let slow = shell("slow-nounset", "#!/bin/bash\nset -u\nsleep 10\n");
+        assert_eq!(var_in(&slow, "LANTERN_TEST_SET_9", Duration::from_millis(300)), Err(NoAnswer));
     }
 
     /// A shell that answered without the variable is told apart from one that didn't answer: only the first means it isn't set.
@@ -315,6 +371,13 @@ mod tests {
         assert_eq!(marked("__LANTERN_BEGIN____LANTERN_END__"), Some(None));
         assert_eq!(marked("no markers"), None);
         assert_eq!(marked("__LANTERN_BEGIN__cut off"), None);
+        // printenv's output, then its status: only 0 after a value, or 1 alone, is an answer.
+        assert_eq!(printenv_answer("sk-made-up\n0"), Ok(Some("sk-made-up".into())));
+        assert_eq!(printenv_answer("1"), Ok(None));
+        assert_eq!(printenv_answer("\n0"), Ok(None));
+        for no in ["", "0", "2", "127", "sk-made-up\n1", "sk-made-up"] {
+            assert_eq!(printenv_answer(no), Err(NoAnswer), "{no:?}");
+        }
     }
 
     #[test]

@@ -2476,7 +2476,7 @@ fn key_from_shell(answer: Result<Option<String>, cli_locator::NoAnswer>) -> Resu
 async fn private_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, on: Option<GatewayLaunch>, ran_on: &[String]) -> Result<Vec<endpoints::Private>, String> {
     look_up_seen(store, keys, ran_on, true).await;
     if let Some(of) = quoted_names(&store.unread(ran_on)) {
-        return Err(format!("The key of {of} couldn't be read (the Keychain or the login shell didn't give it, or that endpoint was removed before Lantern had it), so Lantern can't take it out of what this chat hands on. Nothing was changed. Unlock the Keychain and try again, or save that key again in Settings → Endpoints. If that endpoint was removed, add it back there under the same name, with its key, and try again."));
+        return Err(format!("The key of {of} couldn't be read (the Keychain or the login shell didn't give it, or that endpoint was removed before Lantern had it), so Lantern can't take it out of what this chat hands on. Nothing was changed. Unlock the Keychain and try again, or save that key again in Settings → Endpoints. If that endpoint was removed, it has to be added back there under the same name, with the same address and the same key it had; otherwise this chat's text can't be handed on safely."));
     }
     Ok(threads_words(store, [(on, ran_on.to_vec())]))
 }
@@ -7102,7 +7102,7 @@ mod tests {
         assert!(private_of(&store, &keys, None, &ids).await.is_err());
         store.replace(vec![]).unwrap();
         let why = private_of(&store, &keys, None, &ids).await.err().expect("still withheld");
-        assert!(why.contains("\"First\"") && why.contains("same name"), "{why}");
+        assert!(why.contains("\"First\"") && why.contains("same address and the same key") && why.contains("can't be handed on safely"), "{why}");
         assert_eq!(withheld_of(&store, &ids).map(|w| (w.of, w.refused)), Some(("\"First\"".to_string(), true)));
         vault.locked.store(false, SeqCst);
         assert!(private_of(&store, &keys, None, &ids).await.is_err());

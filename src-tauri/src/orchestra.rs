@@ -1389,7 +1389,7 @@ impl Orchestra {
         let session = session.ok_or("It hasn't started working yet, so there is nothing to read.")?;
         self.host.look_up_keys(&id, true).await;
         if let Some(w) = self.host.unread_keys(&id) {
-            return Ok(format!("{id}'s conversation is withheld for now: the key of {}, which it has run on, can't be read right now (the Keychain or the login shell didn't give it, or that endpoint was removed before Lantern had it), so it can't be hidden in it. Nothing is wrong with the thread. Read it again once the user has unlocked the Keychain or saved that key again in Settings → Endpoints, or, if that endpoint was removed, added it back there under the same name with its key.", w.of));
+            return Ok(format!("{id}'s conversation is withheld for now: the key of {}, which it has run on, can't be read right now (the Keychain or the login shell didn't give it, or that endpoint was removed before Lantern had it), so it can't be hidden in it. Nothing is wrong with the thread. Read it again once the user has unlocked the Keychain or saved that key again in Settings → Endpoints, or, if that endpoint was removed, added it back there under the same name with the same address and the same key it had; otherwise its text can't be shown safely.", w.of));
         }
         self.refresh_keys(main, std::slice::from_ref(&id)).await;
         let events = match self.host.live_transcript(&id) {

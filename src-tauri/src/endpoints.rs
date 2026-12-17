@@ -864,6 +864,34 @@ mod tests {
         assert!(moved_endpoints(&[a.clone()], &[]).is_empty());
     }
 
+    /// A variable the login shell said isn't set is taken as that for a while, then asked for again, or at once when its endpoint
+    /// names another; a shell that didn't answer is asked again by whoever asks `again` (the next read_thread), and stays withheld.
+    #[test]
+    fn an_unset_variable_is_remembered_for_a_while_and_a_shell_that_didnt_answer_is_not() {
+        let store = EndpointStore::load(None);
+        let saved = |var: &str| Endpoint { key_env: Some(var.into()), models: vec!["m".into()], ..ep("Shell", "https://shell.test") };
+        let id = store.replace(vec![saved("LANTERN_TEST_A")]).unwrap()[0].id.clone();
+        let ids = [id.clone()];
+        store.note_keyless(&id, "https://shell.test", NoKey::Unset);
+        assert!(!store.to_look_up(&id, false) && !store.to_look_up(&id, true));
+        assert!(store.unread(&ids).is_empty());
+        // Once UNSET_FOR has gone by, it is asked again.
+        let long_ago = std::time::Instant::now().checked_sub(UNSET_FOR + std::time::Duration::from_secs(1)).unwrap();
+        store.keyless.lock().unwrap().get_mut(&id).unwrap().at = long_ago;
+        assert!(store.to_look_up(&id, false));
+        // Found unset again, it is remembered again; the endpoint naming another variable asks at once.
+        store.note_keyless(&id, "https://shell.test", NoKey::Unset);
+        assert!(!store.to_look_up(&id, false));
+        store.replace(vec![Endpoint { id: id.clone(), ..saved("LANTERN_TEST_B") }]).unwrap();
+        assert!(store.to_look_up(&id, false));
+
+        // A shell that didn't answer: withheld, and nothing remembered for whoever asks again.
+        store.note_keyless(&id, "https://shell.test", NoKey::NoAnswer);
+        assert_eq!(store.unread(&ids), ["Shell"]);
+        assert!(store.to_look_up(&id, true));
+        assert!(!store.to_look_up(&id, false), "a background look-up doesn't start the shell again for every listing");
+    }
+
     #[test]
     fn a_key_variable_is_a_shell_name() {
         assert!(valid_key_env("OPENROUTER_API_KEY") && valid_key_env("_X1"));
