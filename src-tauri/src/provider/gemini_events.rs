@@ -38,6 +38,9 @@ pub struct Approval {
     /// `Write` with an absolute path): all of them must be allowed for the request to be. Empty when none can be told, so no rule
     /// ever answers it (a file removed or moved, a command that runs elsewhere, a text that hides what it says).
     pub calls: Vec<(String, Value)>,
+    /// Whether an Auto judge may answer it: a command or file change whose every word is plain and whose place is known. Not
+    /// text that looks like other text, a command whose folder the agent didn't say, or a tool Lantern knows only by its title.
+    pub judgeable: bool,
 }
 
 /// An approval request that was read: a card to ask with, or why it can't be shown as it is. Gemini waits for an answer to
@@ -356,6 +359,7 @@ impl GeminiMapper {
         let mut input = json!({"provider": self.agent.slug()});
         let mut extra: Vec<String> = Vec::new();
         let mut calls: Vec<(String, Value)> = Vec::new();
+        let mut place_unknown = false;
         let tool_name = match kind {
             "execute" => {
                 let raw = &call["rawInput"];
@@ -384,7 +388,10 @@ impl GeminiMapper {
                             extra.push("Runs outside this chat's folder.".into());
                         }
                     }
-                    _ => extra.push(format!("{name} didn't say which folder this runs in: it may not be this chat's. Read its own words below.")),
+                    _ => {
+                        place_unknown = true;
+                        extra.push(format!("{name} didn't say which folder this runs in: it may not be this chat's. Read its own words below."));
+                    }
                 }
                 "Bash"
             }
@@ -454,7 +461,8 @@ impl GeminiMapper {
         if hidden || runs_elsewhere || !matches!(tool_name, "Bash" | "Edit" | "Write") || calls.iter().any(|(t, _)| t == "Delete") {
             calls.clear();
         }
-        Ok(Approval { tool_name: tool_name.into(), input, allow, reject, calls })
+        let judgeable = !hidden && !place_unknown && matches!(tool_name, "Bash" | "Edit" | "Write");
+        Ok(Approval { tool_name: tool_name.into(), input, allow, reject, calls, judgeable })
     }
 
     /// Whether `path` is in the folder the chat is in, read as written (`..` taken at its word, no links followed).
@@ -912,6 +920,27 @@ mod tests {
         assert_eq!(a.input["warnings"][0], "Outside this chat's folder: /etc/hosts");
         let only_new = m.approval(&request("edit", "Write", json!([{"type": "diff", "path": "/work/proj/n", "oldText": null, "newText": "z", "_meta": {"kind": "add"}}]))).unwrap();
         assert_eq!(only_new.tool_name, "Write");
+    }
+
+    #[test]
+    fn an_auto_judge_may_answer_only_for_a_command_or_file_change_read_plainly_with_its_place_known() {
+        let m = mapper();
+        let diff = |path: &str| json!([{"type": "diff", "path": path, "oldText": "x", "newText": "y", "_meta": {"kind": "modify"}}]);
+        assert!(m.approval(&request("edit", "Edit", diff("/work/proj/a.rs"))).unwrap().judgeable);
+        // Outside the folder is the judge's to weigh; a name that looks like another is not.
+        assert!(m.approval(&request("edit", "Edit", diff("/notes/a.md"))).unwrap().judgeable);
+        assert!(!m.approval(&request("edit", "Edit", diff("/work/proj/\u{430}.rs"))).unwrap().judgeable);
+        let mut run = request("execute", "make", json!([]));
+        run["toolCall"]["rawInput"] = json!({"command": "make", "dir_path": "sub"});
+        assert!(m.approval(&run).unwrap().judgeable);
+        assert!(!m.approval(&request("execute", "echo \u{430}", json!([]))).unwrap().judgeable);
+        // A command that didn't say which folder it runs in (only its title did): not a place Lantern knows.
+        let titled = m.approval(&request("execute", "ls", json!([]))).unwrap();
+        assert!(titled.input["warnings"][0].as_str().unwrap().contains("didn't say which folder"), "{titled:?}");
+        assert!(!titled.judgeable);
+        // A tool Lantern knows only by its title.
+        assert!(!m.approval(&request("fetch", "Fetch https://example.com", json!([]))).unwrap().judgeable);
+        assert!(!m.approval(&request("other", "Some tool", json!([]))).unwrap().judgeable);
     }
 
     #[test]
