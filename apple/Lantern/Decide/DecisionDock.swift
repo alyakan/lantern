@@ -14,6 +14,7 @@ struct DecisionDock: View {
     /// A thread's question docked in its lead's chat: the thread's name, and opening it.
     var from: (title: String, open: () -> Void)?
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var small = false
     @State private var replying = false
     @State private var note = ""
@@ -23,7 +24,7 @@ struct DecisionDock: View {
 
     var body: some View {
         let view = promptView(item.toolName, item.input)
-        VStack(alignment: .leading, spacing: 12) {
+        let card = VStack(alignment: .leading, spacing: 12) {
             header(view)
             if !small {
                 if view.kind == .question {
@@ -35,31 +36,7 @@ struct DecisionDock: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(maxHeight: 360)
                 } else {
-                    if let preview = diffPreviewOf(item.toolName, item.input) {
-                        PreviewView(preview: preview)
-                    } else if let detail = view.detail {
-                        CommandWell(text: detail, command: view.tag == "Run a command", lines: 5)
-                    }
-                    if replying, sent == nil {
-                        replyBox
-                    } else {
-                        VStack(spacing: 2) {
-                            SwipeToAllow(compact: true) { go(true, answers: nil, message: nil) }
-                                .id("\(item.id):\(tries)")
-                            // Once sent, the row leaves the layout; a denial being sent still says "Denied".
-                            if sent != true {
-                                HStack(spacing: 18) {
-                                    QuietAction(label: sent == false ? (note.isEmpty ? "Denied" : "Replied") : "Deny", disabled: sent != nil) {
-                                        go(false, answers: nil, message: nil)
-                                    }
-                                    QuietAction(label: "Reply instead", disabled: sent != nil) {
-                                        withAnimation(.smooth) { replying = true }
-                                        noteFocused = true
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    commandBody(view)
                 }
             }
         }
@@ -72,57 +49,122 @@ struct DecisionDock: View {
         .animation(.smooth(duration: 0.3), value: small)
         .animation(.smooth(duration: 0.3), value: replying)
         .animation(.smooth(duration: 0.3), value: sent)
+        if dynamicTypeSize.isAccessibilitySize {
+            // The card's ideal height exceeds the screen at these sizes: it scrolls instead of truncating.
+            ScrollView { card }
+                .scrollBounceBehavior(.basedOnSize)
+        } else {
+            card
+        }
     }
 
+    @ViewBuilder
     private func header(_ view: PromptView) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(kicker(view))
-                    .lineLimit(1)
-                    .font(.lantern(.caption).weight(.bold))
-                    .tracking(0.6)
-                    .foregroundStyle(theme.accentInk)
-                // One question is asked once: by the form under the header, and here only while the dock is small.
-                if !(single(view) && !small) {
-                    Text(view.kind == .question ? (view.questions.count > 1 ? "Claude has questions" : view.questions.first?.question ?? view.title) : view.title)
-                        .font(.lantern(.body).weight(.semibold))
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(small ? 1 : 3)
-                        .accessibilityAddTraits(.isHeader)
+        if dynamicTypeSize.isAccessibilitySize {
+            // At the accessibility sizes the words need the full width: the buttons take a row of their own, above them.
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 14) {
+                    Spacer(minLength: 4)
+                    actionButton
+                    collapseButton
                 }
+                texts(view)
             }
-            Spacer(minLength: 4)
-            if let from {
-                Button(action: from.open) {
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.muted)
-                        .frame(width: 30, height: 30)
-                        .background(theme.surface, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open thread")
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-            } else {
-                Button("Details", action: details)
-                    .font(.lantern(.footnote).weight(.semibold))
-                    .foregroundStyle(theme.ink2)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                texts(view)
+                Spacer(minLength: 4)
+                actionButton
+                collapseButton
             }
-            Button {
-                small.toggle()
-            } label: {
-                Image(systemName: small ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(theme.muted)
-                    .frame(width: 30, height: 30)
-                    .background(theme.surface, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(small ? "Show the decision again" : "Make the decision small")
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
         }
+    }
+
+    /// The kicker and the title, shared by both header layouts.
+    private func texts(_ view: PromptView) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(kicker(view))
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                .font(.lantern(.caption).weight(.bold))
+                .tracking(0.6)
+                .foregroundStyle(theme.accentInk)
+            // One question is asked once: by the form under the header, and here only while the dock is small.
+            if !(single(view) && !small) {
+                Text(view.kind == .question ? (view.questions.count > 1 ? "Claude has questions" : view.questions.first?.question ?? view.title) : view.title)
+                    .font(.lantern(.body).weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(small ? 1 : 3)
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+    }
+
+    /// The command's well and the actions under it, shared by the plain and the scrolling layout.
+    @ViewBuilder
+    private func commandBody(_ view: PromptView) -> some View {
+        VStack(spacing: 12) {
+            if let preview = diffPreviewOf(item.toolName, item.input) {
+                PreviewView(preview: preview)
+            } else if let detail = view.detail {
+                CommandWell(text: detail, command: view.tag == "Run a command", lines: 5)
+            }
+            if replying, sent == nil {
+                replyBox
+            } else {
+                VStack(spacing: 2) {
+                    SwipeToAllow(compact: true) { go(true, answers: nil, message: nil) }
+                        .id("\(item.id):\(tries)")
+                    // Once sent, the row leaves the layout; a denial being sent still says "Denied".
+                    if sent != true {
+                        HStack(spacing: 18) {
+                            QuietAction(label: sent == false ? (note.isEmpty ? "Denied" : "Replied") : "Deny", disabled: sent != nil) {
+                                go(false, answers: nil, message: nil)
+                            }
+                            QuietAction(label: "Reply instead", disabled: sent != nil) {
+                                withAnimation(.smooth) { replying = true }
+                                noteFocused = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// "Open thread" for a docked thread's question, "Details" otherwise.
+    @ViewBuilder
+    private var actionButton: some View {
+        if let from {
+            roundButton("arrow.up.right", "Open thread") { from.open() }
+        } else {
+            Button("Details", action: details)
+                .font(.lantern(.footnote).weight(.semibold))
+                .foregroundStyle(theme.ink2)
+        }
+    }
+
+    /// The button that makes the decision small, and back.
+    private var collapseButton: some View {
+        roundButton(small ? "chevron.up" : "chevron.down", small ? "Show the decision again" : "Make the decision small") {
+            small.toggle()
+        }
+    }
+
+    /// A round header button: a 30 pt circle, then the 44 pt tap area inside the label (a Button's tap area is its label), and the
+    /// extra pulled back outside so the header keeps its shape. 40 pt wide, so the two tap areas only touch.
+    private func roundButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(theme.muted)
+                .frame(width: 30, height: 30)
+                .background(theme.surface, in: Circle())
+                .frame(width: 40, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .padding(-7)
     }
 
     /// A question asked on its own (not one of several).

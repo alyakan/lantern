@@ -52,10 +52,15 @@ struct DecideSheet: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Your Mac hasn't answered yet").font(.lantern(.heading)).foregroundStyle(theme.ink)
                                 Text("This may still be waiting on you.").font(.lantern(.callout)).foregroundStyle(theme.muted)
-                                Button("Try again") { retry() }
-                                    .font(.lantern(.callout).weight(.semibold))
-                                    .foregroundStyle(theme.accentInk)
-                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                Button {
+                                    retry()
+                                } label: {
+                                    Text("Try again")
+                                        .font(.lantern(.callout).weight(.semibold))
+                                        .foregroundStyle(theme.accentInk)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }
                             }
                         }
                     }
@@ -89,7 +94,7 @@ struct DecideSheet: View {
             leave()
         }
         .task(id: attempt) {
-            // Opened before the phone knows what waits: the Mac gets a few seconds to say, then it is taken as gone.
+            // Opened before the phone knows what waits: the Mac gets a few seconds to say, then it offers to try again.
             try? await Task.sleep(for: .seconds(8))
             guard !Task.isCancelled else { return }
             gaveUp = true

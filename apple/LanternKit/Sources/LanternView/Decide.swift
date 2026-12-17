@@ -89,7 +89,6 @@ public func unansweredStance(loaded: Bool, gaveUp: Bool) -> UnansweredStance {
     return gaveUp ? .silent : .listening
 }
 
-
 /// How long what it came to stays before the screen goes by itself: what this phone just did is short to read, a swipe closing to
 /// a check says it all, and what someone else did is news, so it stays longer. Nil while it is open.
 public func closeAfter(_ o: DecideOutcome) -> Duration? {
