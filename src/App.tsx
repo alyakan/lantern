@@ -1761,7 +1761,8 @@ export default function App() {
       const slot = `s${++slotSeq.current}`;
       dispatchChats({ type: "add", slot });
       routineSlots.current[slot] = { name: r.name, model: r.model };
-      startIn(slot, folder, false, false, undefined, r);
+      // Its model is one of Claude's, so it runs on Claude wherever the project's last chat was (on the project's own when there is no Claude).
+      startIn(slot, folder, false, false, undefined, r, undefined, false, isAvailable(CLAUDE) ? CLAUDE : providerFor(folder));
       return slot;
     },
   });

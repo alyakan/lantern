@@ -141,6 +141,25 @@ describe("with an endpoint set up", () => {
     expect(screen.getByTitle("Runs on Claude")).toBeInTheDocument();
   });
 
+  /** A routine names one of Claude's models: where the project's last chat ran doesn't change what its routines run on. */
+  it("runs a routine on Claude and its own model, though the project was left on the endpoint", async () => {
+    localStorage.setItem("settings.providerByFolder", JSON.stringify({ [FOLDER]: "gateway:ollama" }));
+    localStorage.setItem("settings.routines", JSON.stringify([{
+      id: "rt1", name: "PRs", folder: FOLDER, prompt: "Check the open PRs", schedule: { kind: "every", every: 1, unit: "hours" },
+      permissions: "ask", model: "haiku", enabled: true, nextAt: Date.now() - 1000, pausedUntil: null, runs: [],
+    }]));
+    await launch("Ask Ollama…");
+    // The scheduler looks again when the window wakes.
+    fireEvent.focus(window);
+    await waitFor(() => expect(started()).toHaveLength(2));
+    const routine = started().find((s) => s.settings.model === "haiku");
+    expect(routine?.claudePath).toBe(CLAUDE);
+    expect(routine?.settings.provider).toBeUndefined();
+    expect(routine?.settings.endpoint).toBeUndefined();
+    // The project's own choice stays.
+    expect(JSON.parse(localStorage.getItem("settings.providerByFolder") ?? "{}")).toEqual({ [FOLDER]: "gateway:ollama" });
+  });
+
   it("reopens a session on its endpoint, from History", async () => {
     localStorage.setItem("settings.providerBySession", JSON.stringify({ "3f1c2a": "gateway:ollama" }));
     await launch();
