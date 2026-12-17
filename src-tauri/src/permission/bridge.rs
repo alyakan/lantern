@@ -67,8 +67,8 @@ pub struct PermissionBridge {
     chat_rules: Mutex<Vec<Rule>>,
     /// The chat's folder, by its rule key (see `rules::folder_key`), once its claude has started in it.
     folder: Mutex<Option<String>>,
-    /// A thread's coordinator's folder, by its rule key: the project's saved rules apply to this chat's requests too (see
-    /// `rule_for`). None for every chat that isn't a thread.
+    /// A thread's coordinator's folder, by its rule key: the project's saved command rules (Any, Exact, Prefix) apply to
+    /// this chat's requests too; its Dir rules are not inherited (see `rule_for`). None for every chat that isn't a thread.
     project_folder: Mutex<Option<String>>,
     /// The rules for folders, shared by every chat.
     folder_rules: Arc<FolderRules>,
@@ -391,7 +391,7 @@ impl PermissionBridge {
     }
 
     /// The rule that allows this request, if any: this chat's first, then the chat folder's, then — a thread's — its
-    /// project's folder's (see `set_project_folder`).
+    /// project's folder's (see `set_project_folder`), whose Dir rules are not inherited.
     fn rule_for(&self, tool: &str, input: &Value) -> Option<(Scope, Rule)> {
         let input = rules::for_matching(tool, input);
         if let Some(rule) = self.chat_rules.lock().unwrap().iter().find(|r| rules::matches(r, tool, &input)) {
@@ -403,9 +403,19 @@ impl PermissionBridge {
             }
         }
         // A thread's folder is its worktree, so the project's own folder's rules are checked too: the user saved them for
-        // the project, and the thread works for it.
+        // the project, and the thread works for it. A Dir rule is left out: it allows a path under the project's own
+        // checkout, and the thread is not in it — its worktree is — so inheriting it would cover files the thread can't
+        // reach. Only the command rules (Any, Exact, Prefix), which don't depend on the folder's own path, carry over.
         let project = self.project_folder.lock().unwrap().clone();
-        project.and_then(|folder| self.folder_rules.for_folder(&folder).into_iter().find(|r| rules::matches(r, tool, &input))).map(|r| (Scope::Folder, r))
+        project
+            .and_then(|folder| {
+                self.folder_rules
+                    .for_folder(&folder)
+                    .into_iter()
+                    .filter(|r| !matches!(r.matcher, rules::Matcher::Dir { .. }))
+                    .find(|r| rules::matches(r, tool, &input))
+            })
+            .map(|r| (Scope::Folder, r))
     }
 
     /// Stops accepting helpers and removes the socket (the chat is closing). The caller denies pending requests first.
@@ -963,9 +973,11 @@ mod tests {
         let (project, worktree) = (dir.path().join("project"), dir.path().join("wt"));
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&worktree).unwrap();
-        // The rule is saved for the project folder, as any folder rule is.
+        // The rules are saved for the project folder, as any folder rule is: a command rule and a Dir rule over the
+        // project's own checkout.
         bridge.set_folder(&project);
         bridge.add_rule(Scope::Folder, Rule { tool: "Bash".into(), matcher: rules::Matcher::Exact { text: "npm run lint".into() } }).unwrap();
+        bridge.add_rule(Scope::Folder, Rule { tool: "Write".into(), matcher: rules::Matcher::Dir { path: project.display().to_string() } }).unwrap();
         // The thread's chat runs in its worktree, with the project as its coordinator's folder.
         bridge.set_folder(&worktree);
         bridge.set_project_folder(Some(&project));
@@ -976,6 +988,13 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         assert!(helper.await.unwrap().allow);
+
+        // The Dir rule is not inherited: it covers the project's own checkout, and the thread works in its worktree, so a
+        // Write there asks even though the rule would allow it in the project.
+        let helper = ask_tool_in_background(&bridge, "Write", json!({"file_path": project.join("src/app.ts").display().to_string()}));
+        assert!(matches!(next_event(&mut rx).await, UiEvent::PermissionRequested { .. }), "the project's Dir rule doesn't cover the thread");
+        bridge.cancel_all();
+        assert!(!helper.await.unwrap().allow);
 
         // A command the rule doesn't cover still asks, even with the project's rules.
         let helper = ask_tool_in_background(&bridge, "Bash", json!({"command": "npm run lint --fix"}));
