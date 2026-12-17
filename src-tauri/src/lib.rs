@@ -1665,8 +1665,11 @@ impl orchestra::Host for AppHost {
 
     fn private_words(&self, main: &str) -> Vec<endpoints::Private> {
         let state = self.app.state::<AppState>();
-        let configs = state.orchestra.workers_of(main).into_iter().filter_map(|slot| state.slots.get(&slot).ok().and_then(|s| s.config.lock().unwrap().clone()));
-        threads_words(&state.endpoints, configs)
+        let threads = state.orchestra.workers_of(main).into_iter().map(|slot| {
+            let cfg = state.slots.get(&slot).ok().and_then(|s| s.config.lock().unwrap().clone());
+            (cfg.and_then(|c| c.endpoint), state.conversations.ran_on(&slot))
+        });
+        threads_words(&state.endpoints, threads)
     }
 
     fn worker_mode(&self, main: &str, provider: ProviderId, endpoint: Option<&endpoints::ThreadEndpoint>) -> Mode {
@@ -1726,7 +1729,7 @@ impl orchestra::Host for AppHost {
                 // Auto was switched off for the endpoint, or for the coordinator, since the thread was asked for.
                 told_ask(&self.app, &req.slot);
             }
-            let words = threads_words(&state.endpoints, [cfg.clone()]);
+            let words = threads_words(&state.endpoints, [(cfg.endpoint.clone(), vec![])]);
             launch(&self.app, &req.slot, &s, cfg, true).await.map_err(|e| endpoints::hide(e, &words))?;
             // The main agent's mode may have been lowered while this one started (the mode it was given was read before):
             // checked again now that it runs, so a restart that missed it can't leave it freer than its main agent.
@@ -2369,9 +2372,38 @@ async fn on_saved_endpoint(state: &AppState, cfg: &mut SessionConfig) -> Result<
     Ok(())
 }
 
-/// What the coordinator of the threads running as `configs` must not read of the endpoints they are on.
-fn threads_words(store: &endpoints::EndpointStore, configs: impl IntoIterator<Item = SessionConfig>) -> Vec<endpoints::Private> {
-    configs.into_iter().filter_map(|c| c.endpoint).flat_map(|e| e.private_words(&store.get(&e.id).map_or_else(|| e.id.clone(), |saved| saved.name))).collect()
+/// What the coordinator of `threads` must not read of their endpoints: the one each is on, as it was started there, and every one
+/// its conversation has run on (ids, see `Conversation::ran_on`).
+fn threads_words(store: &endpoints::EndpointStore, threads: impl IntoIterator<Item = (Option<GatewayLaunch>, Vec<String>)>) -> Vec<endpoints::Private> {
+    let mut words: Vec<endpoints::Private> = vec![];
+    for (on, ran_on) in threads {
+        let on = on.map(|e| e.private_words(&store.get(&e.id).map_or_else(|| e.id.clone(), |saved| saved.name))).unwrap_or_default();
+        for word in on.into_iter().chain(ran_on.iter().flat_map(|id| store.private_words(id))) {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+    }
+    words
+}
+
+/// Looks up the address and key of those of endpoints `ids` that no chat has started on since Lantern was opened, so what was said
+/// on them earlier is hidden too (see `EndpointStore::private_words`). Before a conversation that ran on them can be read by another
+/// chat or handed on: hiding can't wait for the Keychain or a login shell. One that is gone, or whose key can't be had, has none.
+async fn look_up_seen(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::ProviderKeys>, ids: &[String]) {
+    for id in ids.iter().filter(|id| !store.is_seen(id)) {
+        let Some(endpoint) = store.get(id) else { continue };
+        let (keys, e) = (keys.clone(), endpoint.clone());
+        // As `endpoint_launch` finds it: the key saved in Settings, else the variable named there.
+        let key = tauri::async_runtime::spawn_blocking(move || match (keys.endpoint_key(&e.id), e.key_env.as_deref()) {
+            (Ok(None), Some(name)) => cli_locator::login_shell_var(name).map(|k| Some(endpoints::Secret::new(k))),
+            (key, _) => key.ok(),
+        });
+        // (One that couldn't be had is looked for again the next time.)
+        if let Ok(Some(key)) = key.await {
+            store.note_seen(id, &endpoint.url, key.as_ref());
+        }
+    }
 }
 
 /// Whether a thread of `main` may start again on endpoint `id`: as when it was started, so a switch turned off since holds. A chat
@@ -2779,6 +2811,8 @@ async fn endpoint_launch(store: &endpoints::EndpointStore, keys: &provider_keys:
             Some(endpoints::Secret::new(value.ok_or_else(|| format!("{} needs {name}, which isn't set in your login shell. Set it in ~/.zshrc or ~/.zprofile, then start the chat again.", endpoint.name))?))
         }
     };
+    // Another chat never reads either, for as long as Lantern is open.
+    store.note_seen(&endpoint.id, &endpoint.url, key.as_ref());
     Ok((GatewayLaunch { id: endpoint.id, url: endpoint.url, key, auto_mode: endpoint.auto_mode, context_tokens: endpoint.context_tokens, lean: endpoint.lean }, model))
 }
 
@@ -3311,6 +3345,10 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             let conversation_id = info.session_id.clone().ok_or("Send a message before switching this chat")?;
             // Looked up before the lock, as `launch` does: a coordinator is told which providers its threads may run on.
             let providers = if leads { available_providers(provider).await } else { vec![] };
+            // So is what must not go to the new provider of the endpoints it ran on.
+            let ran_on = state.conversations.ran_on(slot);
+            look_up_seen(&state.endpoints, &state.provider_keys, &ran_on).await;
+            let private = threads_words(&state.endpoints, [(cfg.endpoint.clone(), ran_on)]);
             // Held from the look at whether it is at rest until the new agent is up, as an account move does: a thread's note that
             // comes meanwhile waits for the new agent, and the conversation read under it is all there is (a turn can't end in
             // between and be left out of the handoff).
@@ -3330,13 +3368,10 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             }
             // Context is data from the earlier conversation, not a new user instruction.
             let threads = if leads { state.orchestra.roster(slot) } else { String::new() };
-            let handoff = conversations::handoff_note(&handoff_lead(&threads), &chat.handoff(handoff_room(&cfg)));
+            let handoff = conversations::handoff_note(&handoff_lead(&threads), &chat.handoff(handoff_room(&cfg), &private));
             cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(&handoff));
             chat.handoff = Some(handoff);
-            chat.provider = provider;
-            chat.endpoint = cfg.endpoint.as_ref().map(|e| e.id.clone());
-            // The user's own choice: a thread there starts again without that endpoint's "chats may start threads here".
-            chat.picked = chat.endpoint.is_some();
+            chat.moved_to(provider, cfg.endpoint.as_ref().map(|e| e.id.clone()));
             // Its threads stay on their own providers, but never freer than it now allows (its new provider may have no Auto):
             // lowered first, while it is held, so none is ever above it. One mid-turn isn't cut off, and one that can't be
             // restarted lower stops the switch: either way it is said, and nothing has changed.
@@ -3427,7 +3462,7 @@ async fn conversation_in(state: &AppState, session: &mut Option<Session>, cfg: &
         let path = history::transcript_path_with_aliases(&root, &cfg.folder, &aliases_for(state, &cfg.folder.to_string_lossy()), &native)?;
         history::replay(&path).events
     };
-    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), picked: false, handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
+    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
 }
 
 /// Continues a long chat in a fresh session of the same provider, with only the words of the conversation carried over (as a
@@ -3455,7 +3490,10 @@ async fn continue_fresh(app: AppHandle, state: State<'_, AppState>, slot: String
     // not the tool calls that told Claude where it was.
     let worktree = { let s = s.clone(); tauri::async_runtime::spawn_blocking(move || s.work_folder()).await.ok().flatten() };
     let lead = format!("Conversation continued in a fresh session, with only its words carried over.{}", worktree.map(|w| format!(" {}", workdir::handoff_line(&w))).unwrap_or_default());
-    let handoff = conversations::handoff_note(&lead, &chat.handoff(handoff_room(&cfg)));
+    // Its provider may not be the one it said all of this on.
+    look_up_seen(&state.endpoints, &state.provider_keys, &chat.ran_on).await;
+    let private = threads_words(&state.endpoints, [(cfg.endpoint.clone(), chat.ran_on.clone())]);
+    let handoff = conversations::handoff_note(&lead, &chat.handoff(handoff_room(&cfg), &private));
     cfg.resume = None;
     cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(&handoff));
     chat.handoff = Some(handoff);
@@ -5611,6 +5649,8 @@ async fn open_session(
     if let Some(handoff) = archived.as_ref().and_then(|c| c.handoff.as_deref()) {
         cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(handoff));
     }
+    // Before a coordinator can read it as its thread.
+    look_up_seen(&state.endpoints, &state.provider_keys, archived.as_ref().map_or(&[], |c| &c.ran_on)).await;
     enroll(&state, &slot, &s, &cfg.helper.role);
     let provider = chat_info(&cfg);
     if let Some(mut chat) = archived {
@@ -5666,7 +5706,7 @@ async fn open_session(
         relocate::Ready::Resumable(path) => {
             let mut replayed = tauri::async_runtime::spawn_blocking(move || history::replay(&path)).await.map_err(|e| e.to_string())?;
             // The window gets the last turns; the change tracker below is filled from every edit of the session, shown or not.
-            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), picked: false, handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
+            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
             let page = history::page(std::mem::take(&mut replayed.events), None, history::PAGE_TURNS);
             // Registered before it starts, so its first events are seen, and unregistered if it never does.
             if let Some(w) = worker {
@@ -6787,8 +6827,8 @@ mod tests {
 
         // Each thread's address and key are hidden, by its endpoint's name, or its id once that is removed.
         let said = || "https://pc.test with pc-key, deepseek.test with deepseek-key".to_string();
-        assert_eq!(endpoints::hide(said(), &threads_words(&now, [on("pc"), thread_config(), on("deepseek")])), "pc name with (its key), deepseek name with (its key)");
-        assert_eq!(endpoints::hide(said(), &threads_words(&gone, [on("pc"), on("deepseek")])), "pc with (its key), deepseek with (its key)");
+        assert_eq!(endpoints::hide(said(), &threads_words(&now, [(on("pc").endpoint, vec![]), (None, vec![]), (on("deepseek").endpoint, vec![])])), "pc name with (its key), deepseek name with (its key)");
+        assert_eq!(endpoints::hide(said(), &threads_words(&gone, [(on("pc").endpoint, vec![]), (on("deepseek").endpoint, vec![])])), "pc with (its key), deepseek with (its key)");
     }
 
     /// The user changed the endpoint while a chat was on it: that chat's new threads go to the new address with the new key.
@@ -6823,6 +6863,68 @@ mod tests {
         // Gone: an error, and nothing of the old one.
         store.replace(vec![]).unwrap();
         assert!(endpoint_thread(&store, &keys, dir.path(), &mut lead.clone(), &id, None, dir.path()).await.is_err());
+    }
+
+    /// A thread that went from endpoint A to Claude to B: its coordinator reads the address and key of neither, after a restart of
+    /// Lantern too, nor the ones A had before the user changed them or removed A.
+    #[tokio::test]
+    async fn a_thread_moved_off_an_endpoint_still_hides_its_address_and_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("endpoints.json");
+        let vault = Arc::new(provider_keys::Memory::default());
+        let open = || (endpoints::EndpointStore::load(Some(path.clone())), provider_keys::ProviderKeys::new(vault.clone(), Some(dir.path().join("auth.json"))), conversations::Store::load(Some(dir.path().join("chats"))));
+        let saved = |name: &str, url: String| endpoints::Endpoint { id: String::new(), name: name.into(), url, key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let (store, keys, chats) = open();
+        let all = store.replace(vec![saved("First", "https://a.test".into()), saved("Second", "https://b.test".into())]).unwrap();
+        let (a, b) = (all[0].id.clone(), all[1].id.clone());
+        keys.set_endpoint_key(&a, "made-up-key-of-a").unwrap();
+        keys.set_endpoint_key(&b, "made-up-key-of-b").unwrap();
+
+        chats.attach("w1", conversations::Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        for to in [Some(&a), None, Some(&b)] {
+            let mut cfg = thread_config();
+            if let Some(id) = to {
+                endpoint_thread(&store, &keys, dir.path(), &mut cfg, id, None, dir.path()).await.unwrap();
+                cfg.provider = ProviderId::Gateway;
+            }
+            let mut chat = chats.get("aaaa").unwrap();
+            chat.moved_to(cfg.provider, to.cloned());
+            chats.attach("w1", chat);
+            chats.configure("w1", &cfg);
+        }
+        let said = || "https://a.test with made-up-key-of-a, then b.test with made-up-key-of-b".to_string();
+        let read = |store: &endpoints::EndpointStore, chats: &conversations::Store, text: String| endpoints::hide(text, &threads_words(store, [(None, chats.ran_on("w1"))]));
+        let hidden = "First with (its key), then Second with (its key)";
+        assert_eq!(read(&store, &chats, said()), hidden);
+
+        // A is changed, then removed, with Lantern still open: what it was is still hidden, by what it is called now.
+        chats.flush();
+        let before = (std::fs::read(&path).unwrap(), std::fs::read(dir.path().join("auth.json")).unwrap());
+        keys.set_endpoint_key(&a, "made-up-newer-key").unwrap();
+        let mut changed = store.list();
+        changed[0].url = "https://moved.test".into();
+        store.replace(changed).unwrap();
+        assert_eq!(read(&store, &chats, said() + " and https://moved.test"), format!("{hidden} and First"));
+        store.replace(store.list().split_off(1)).unwrap();
+        keys.clear_endpoint_key(&a).unwrap();
+        assert_eq!(read(&store, &chats, said()), hidden.replace("First", &a));
+
+        // Opened again, with A as it was: its id was kept with the conversation, its address and key are looked up.
+        std::fs::write(&path, before.0).unwrap();
+        std::fs::write(dir.path().join("auth.json"), before.1).unwrap();
+        provider_keys::Vault::set(&*vault, &format!("endpoint:{a}"), "made-up-key-of-a").unwrap();
+        let (store, keys, chats) = open();
+        let chat = chats.get("aaaa").unwrap();
+        look_up_seen(&store, &keys, &chat.ran_on).await;
+        chats.attach("w1", chat);
+        assert_eq!(read(&store, &chats, said()), hidden);
+        // Its key can't be read just now: its address is hidden all the same, and its key is looked for again the next time.
+        let (store, keys, chats) = open();
+        chats.attach("w1", chats.get("aaaa").unwrap());
+        *vault.fail_reads.lock().unwrap() = true;
+        look_up_seen(&store, &keys, &chats.ran_on("w1")).await;
+        assert_eq!(read(&store, &chats, "https://a.test".into()), "First");
+        assert!(!store.is_seen(&a));
     }
 
     /// What decides whether a thread on an endpoint is lowered, whoever asks (its coordinator's Permissions or provider changed, or it

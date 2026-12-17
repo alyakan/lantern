@@ -1261,7 +1261,8 @@ impl Orchestra {
             };
             lines.push(format!("- {id} \"{}\": {} · {place}", w.name, w.status.label()));
         }
-        lines.join("\n")
+        drop(inner);
+        self.hidden(main, lines.join("\n"))
     }
 
     fn list(&self, main: &str) -> String {

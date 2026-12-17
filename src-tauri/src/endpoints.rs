@@ -13,6 +13,7 @@
 //!   - background calls name Claude's small model, which a gateway doesn't have, so every model slot is the chosen model.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -378,10 +379,16 @@ fn make_id(name: &str, taken: &[String]) -> String {
 /// Why a thread isn't started on an endpoint that was removed.
 pub const GONE: &str = "That endpoint isn't set up any more, so the thread wasn't started, there or anywhere else. The user can add it back in Settings > Endpoints.";
 
+/// Each endpoint's addresses, with the key it had there, by its id.
+type Seen = HashMap<String, Vec<(String, Option<Secret>)>>;
+
 /// The endpoints the user has set up, kept in the app's data folder.
 pub struct EndpointStore {
     path: Option<PathBuf>,
     items: Mutex<Vec<Endpoint>>,
+    /// The addresses and keys a chat may have read while Lantern has been open, by endpoint: an endpoint changed or removed since
+    /// is still in what was said on it. In memory only, never saved.
+    seen: Mutex<Seen>,
 }
 
 impl EndpointStore {
@@ -400,7 +407,7 @@ impl EndpointStore {
                 clean(e).ok().map(|e| Endpoint { id, ..e })
             })
             .collect();
-        EndpointStore { path, items: Mutex::new(items) }
+        EndpointStore { path, items: Mutex::new(items), seen: Mutex::default() }
     }
 
     pub fn list(&self) -> Vec<Endpoint> {
@@ -409,6 +416,33 @@ impl EndpointStore {
 
     pub fn get(&self, id: &str) -> Option<Endpoint> {
         self.items.lock().unwrap().iter().find(|e| e.id == id).cloned()
+    }
+
+    /// Endpoint `id` is at `url` with `key`, and a chat has run on it like that (see `private_words`).
+    pub fn note_seen(&self, id: &str, url: &str, key: Option<&Secret>) {
+        let mut seen = self.seen.lock().unwrap();
+        let all = seen.entry(id.to_string()).or_default();
+        let this = (url.to_string(), key.cloned());
+        if !all.contains(&this) {
+            all.push(this);
+        }
+    }
+
+    pub fn is_seen(&self, id: &str) -> bool {
+        self.seen.lock().unwrap().contains_key(id)
+    }
+
+    /// What another chat must never read of endpoint `id`: every address and key it has had while Lantern has been open, as far as a
+    /// chat ran on them (see `note_seen`), and its address now. Its name is said instead, or its id once it is removed.
+    pub fn private_words(&self, id: &str) -> Vec<Private> {
+        let now = self.get(id);
+        let name = now.as_ref().map_or(id, |e| e.name.as_str());
+        let mut words = now.as_ref().map(|e| address_words(&e.url, name)).unwrap_or_default();
+        for (url, key) in self.seen.lock().unwrap().get(id).into_iter().flatten() {
+            words.extend(address_words(url, name));
+            words.extend(key.as_ref().and_then(|k| Private::key(k.expose())));
+        }
+        words
     }
 
     /// The endpoints a chat may start threads on: its own (`own`, when it runs on one) first, then those the user switched on for

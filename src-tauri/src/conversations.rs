@@ -40,6 +40,10 @@ pub struct Conversation {
     /// here" to start again (see `wake_target`). A thread its coordinator started there does.
     #[serde(default)]
     pub picked: bool,
+    /// Every endpoint it has run on (ids only: never an address or a key), `endpoint` too once it ran there. What it said on one
+    /// can name that one's address or key long after it moved, and neither a coordinator nor its next provider is to read those.
+    #[serde(default)]
+    pub ran_on: Vec<String>,
     pub native_id: String,
     /// The handoff its claude was started with (`handoff_note`): a resumed chat gets it again, or it forgets what came before
     /// a provider switch or a Continue fresh. None for a chat that never had one, and after a /clear.
@@ -57,6 +61,21 @@ pub struct Conversation {
     pub events: Vec<Value>,
 }
 impl Conversation {
+    /// `endpoint` is one it runs on: remembered (see `ran_on`).
+    fn note_endpoint(&mut self) {
+        if let Some(id) = self.endpoint.as_ref().filter(|id| !self.ran_on.contains(id)) {
+            self.ran_on.push(id.clone());
+        }
+    }
+    /// The user moved it to `provider`, on `endpoint` when that is one. That is their own choice: a thread there starts again
+    /// without the endpoint's "chats may start threads here".
+    pub fn moved_to(&mut self, provider: ProviderId, endpoint: Option<String>) {
+        self.note_endpoint();
+        self.provider = provider;
+        self.picked = endpoint.is_some();
+        self.endpoint = endpoint;
+        self.note_endpoint();
+    }
     pub fn edits(&self) -> (Vec<(String, Option<String>)>, usize) {
         let mut edits = Vec::new();
         let mut before_last = 0;
@@ -79,8 +98,10 @@ impl Conversation {
             _ => None,
         }).collect::<Vec<_>>().join("\n\n")
     }
-    pub fn handoff(&self, limit: usize) -> String {
-        let words = self.words();
+    /// Its words for a new session, which may be another provider's, without the `private` ones: taken out before it is cut to
+    /// `limit`, so none is left in halves.
+    pub fn handoff(&self, limit: usize, private: &[crate::endpoints::Private]) -> String {
+        let words = crate::endpoints::hide(self.words(), private);
         if words.chars().count() <= limit { return words; }
         let head: String = words.chars().take(limit / 4).collect();
         let tail: String = words.chars().rev().take(limit * 3 / 4).collect::<String>().chars().rev().collect();
@@ -190,7 +211,9 @@ impl Store {
                     let name = file.file_name().to_string_lossy().into_owned();
                     if let Some(id) = name.strip_suffix(".auto.json") {
                         if let Ok(auto) = serde_json::from_slice::<crate::auto_turns::AutoState>(&bytes) { data.autos.insert(id.to_string(), auto); }
-                    } else if let Ok(c) = serde_json::from_slice::<Conversation>(&bytes) {
+                    } else if let Ok(mut c) = serde_json::from_slice::<Conversation>(&bytes) {
+                        // (One saved before they were kept has only the one it is on.)
+                        c.note_endpoint();
                         data.chats.insert(c.id.clone(), Arc::new(c));
                     }
                 }
@@ -231,6 +254,7 @@ impl Store {
     pub fn events_of_slot(&self, slot: &str) -> Option<Vec<UiEvent>> { self.data.lock().unwrap().slots.get(slot).map(Conversation::replay) }
     pub fn attach(&self, slot: &str, mut chat: Conversation) {
         chat.updated_ms = crate::remote::now_ms();
+        chat.note_endpoint();
         let mut d = self.data.lock().unwrap();
         // A saved conversation's run of automatic turns is the one kept for it, whatever copy of it this is.
         if let Some(auto) = d.autos.get(&chat.id) { chat.auto = auto.clone(); }
@@ -263,6 +287,10 @@ impl Store {
     pub fn picked(&self, slot: &str, id: &str) -> bool {
         self.data.lock().unwrap().slots.get(slot).is_some_and(|c| c.picked && c.endpoint.as_deref() == Some(id))
     }
+    /// Every endpoint the conversation in `slot` has run on (see `Conversation::ran_on`).
+    pub fn ran_on(&self, slot: &str) -> Vec<String> {
+        self.data.lock().unwrap().slots.get(slot).map(|c| c.ran_on.clone()).unwrap_or_default()
+    }
     /// The slot's conversation now goes on with `handoff` (None: none, as after a /clear).
     pub fn set_handoff(&self, slot: &str, handoff: Option<String>) {
         let mut d = self.data.lock().unwrap();
@@ -275,11 +303,12 @@ impl Store {
     }
     pub fn configure(&self, slot: &str, cfg: &SessionConfig) {
         let mut d = self.data.lock().unwrap();
-        let c = d.slots.entry(slot.into()).or_insert_with(|| Conversation { id: String::new(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: None, native_id: String::new(), model: None, effort: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        let c = d.slots.entry(slot.into()).or_insert_with(|| Conversation { id: String::new(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: None, native_id: String::new(), model: None, effort: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         c.provider = cfg.provider;
         let endpoint = cfg.endpoint.as_ref().map(|e| e.id.clone());
         c.picked &= c.endpoint == endpoint;
         c.endpoint = endpoint;
+        c.note_endpoint();
         c.folder = cfg.folder.display().to_string();
         c.model = cfg.model.clone();
         c.effort = cfg.effort.clone();
@@ -324,7 +353,7 @@ mod tests {
     fn switching_preserves_identity_native_session_and_history_across_reload() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind":"user_text","text":"Fix the bug"})] };
+        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind":"user_text","text":"Fix the bug"})] };
         store.attach("s1", c);
         store.observe("s1", &mut UiEvent::SessionStarted { session_id: "cccc-dddd".into(), model: "gpt".into(), cwd: "/p".into(), permission_mode: "ask".into(), claude_version: "".into() });
         store.flush();
@@ -338,11 +367,11 @@ mod tests {
         let again = store.get("aaaa-bbbb").unwrap();
         store.attach("s1", again);
         assert!(switched.lock().unwrap().is_empty());
-        store.attach("s1", Conversation { id: "eeee".into(), native_id: "eeee".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s1", Conversation { id: "eeee".into(), native_id: "eeee".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         store.detach("s1");
         assert_eq!(*switched.lock().unwrap(), ["s1", "s1"]);
         // A chat with no session yet, given a past conversation: a switch too.
-        store.attach("s2", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s2", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(switched.lock().unwrap().len(), 2, "a new chat's own setup is no switch");
         store.attach("s2", store.get("aaaa-bbbb").unwrap());
         assert_eq!(switched.lock().unwrap().len(), 3);
@@ -350,7 +379,7 @@ mod tests {
         store.observe("s2", &mut UiEvent::ConversationReset);
         assert_eq!(switched.lock().unwrap().len(), 4);
         store.observe("s3", &mut UiEvent::ConversationReset);
-        store.attach("s3", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s3", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(switched.lock().unwrap().len(), 4, "a new chat starting is no switch");
         assert_eq!(restored.events.last().unwrap()["session_id"], "aaaa-bbbb");
     }
@@ -361,7 +390,7 @@ mod tests {
         use crate::auto_turns::{Take, LIMIT};
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         for _ in 0..LIMIT {
             store.auto("s1", |a| a.take());
         }
@@ -377,7 +406,7 @@ mod tests {
         assert_eq!(again.auto("s7", |a| a.take()), Take::Paused, "a reload doesn't give it 30 more");
         // A new conversation in that chat has a run of its own.
         again.detach("s7");
-        again.attach("s7", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        again.attach("s7", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(again.auto("s7", |a| a.take()), Take::Go);
     }
 
@@ -388,7 +417,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
         let events = (0..200).map(|n| serde_json::json!({"kind":"user_text","text":format!("message {n}")})).collect();
-        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events });
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events });
         store.flush();
         let file = dir.path().join("aaaa-bbbb.json");
         let before = std::fs::read(&file).unwrap();
@@ -413,7 +442,7 @@ mod tests {
     fn saves_reach_disk_by_a_flush_and_the_latest_one_wins() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
+        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
         store.attach("s1", c);
         for n in 0..50 {
             store.observe("s1", &mut UiEvent::UserText { text: format!("message {n}"), at: None, sent_by: Some("desktop".into()), images: 0 });
@@ -456,7 +485,7 @@ impl Store {
                     let (Some(id), Some(folder)) = (payload["id"].as_str(), payload["cwd"].as_str()) else { break };
                     if !crate::history::valid_id(id) { break; }
                     if self.data.lock().unwrap().chats.values().any(|c| c.id == id || c.native_id == id) { break; }
-                    chat = Some(Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: folder.into(), provider: ProviderId::Codex, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: crate::history::modified_ms(&path), events: vec![] });
+                    chat = Some(Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: folder.into(), provider: ProviderId::Codex, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: crate::history::modified_ms(&path), events: vec![] });
                 } else if v["type"] == "turn_context" {
                     if let Some(c) = chat.as_mut() {
                         c.model = payload["model"].as_str().map(str::to_string);
@@ -526,7 +555,7 @@ pub fn encode(event: &UiEvent) -> Value {
 mod regression_tests {
     use super::*;
     use serde_json::json;
-    fn chat(id: &str) -> Conversation { Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Codex, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] } }
+    fn chat(id: &str) -> Conversation { Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Codex, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] } }
 
     #[test]
     fn the_first_user_message_is_kept_when_the_native_id_arrives_later() {
@@ -632,7 +661,7 @@ mod regression_tests {
             store.observe("w1", &mut { event });
         }
         store.configure("w1", &crate::tests::thread_config());
-        assert_eq!(store.get("aaaa").unwrap().handoff(1000), "Coordinator: Build the login form.\n\nUser: Use our Button.\n\nCoordinator: Add a test too.");
+        assert_eq!(store.get("aaaa").unwrap().handoff(1000, &[]), "Coordinator: Build the login form.\n\nUser: Use our Button.\n\nCoordinator: Add a test too.");
     }
 
     /// What a moved thread wakes on, also after Lantern was closed: the provider, endpoint, model and effort it was moved to, and
@@ -666,11 +695,79 @@ mod regression_tests {
         assert_eq!((moved.provider, moved.endpoint, moved.effort.as_deref(), moved.picked), (ProviderId::Codex, None, Some("high"), false));
     }
 
+    /// A, then Claude, then B: both are remembered, by their ids alone, through a save and a load.
+    #[test]
+    fn a_conversation_remembers_every_endpoint_it_ran_on_and_saves_only_their_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(Some(dir.path().into()));
+        let on = |id: &str| crate::session::SessionConfig {
+            provider: ProviderId::Gateway,
+            endpoint: Some(crate::endpoints::GatewayLaunch { id: id.into(), url: format!("https://{id}.private.test"), key: Some(crate::endpoints::Secret::new(format!("made-up-{id}-key"))), auto_mode: false, context_tokens: None, lean: false }),
+            ..crate::tests::thread_config()
+        };
+        let moved = |store: &Store, provider, endpoint: Option<&str>| {
+            let mut c = store.get("aaaa").unwrap();
+            c.moved_to(provider, endpoint.map(String::from));
+            store.attach("w1", c);
+        };
+        store.attach("w1", chat("aaaa"));
+        store.configure("w1", &on("a"));
+        assert_eq!(store.ran_on("w1"), ["a"]);
+        moved(&store, ProviderId::Claude, None);
+        store.configure("w1", &crate::tests::thread_config());
+        assert_eq!(store.ran_on("w1"), ["a"]);
+
+        // A move that fails is put back, as conversation_settings_inner does: it never ran there.
+        let before = store.get("aaaa").unwrap();
+        moved(&store, ProviderId::Gateway, Some("never"));
+        store.attach("w1", before);
+        assert_eq!((store.ran_on("w1"), store.get("aaaa").unwrap().ran_on), (vec!["a".to_string()], vec!["a".to_string()]));
+
+        moved(&store, ProviderId::Gateway, Some("b"));
+        store.configure("w1", &on("b"));
+        // Back on one it was on: once is enough.
+        moved(&store, ProviderId::Gateway, Some("a"));
+        store.configure("w1", &on("a"));
+        assert_eq!(store.ran_on("w1"), ["a", "b"]);
+        store.flush();
+        let file = std::fs::read_to_string(dir.path().join("aaaa.json")).unwrap();
+        assert!(!file.contains("private.test") && !file.contains("made-up"), "{file}");
+        let again = Store::load(Some(dir.path().into()));
+        again.attach("w7", again.get("aaaa").unwrap());
+        assert_eq!(again.ran_on("w7"), ["a", "b"]);
+        assert_eq!(again.ran_on("no chat"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_conversation_saved_before_its_endpoints_were_kept_loads_with_the_one_it_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = |id: &str, endpoint: Value| json!({"id":id,"folder":"/p","provider":"gateway","endpoint":endpoint,"native_id":id,"updated_ms":0,"events":[]});
+        for (id, endpoint) in [("aaaa", json!("pc")), ("bbbb", Value::Null)] {
+            std::fs::write(dir.path().join(format!("{id}.json")), old(id, endpoint).to_string()).unwrap();
+        }
+        let store = Store::load(Some(dir.path().into()));
+        assert_eq!(store.get("aaaa").unwrap().ran_on, ["pc"]);
+        assert!(store.get("bbbb").unwrap().ran_on.is_empty());
+    }
+
+    /// What goes to the next provider names the endpoint, not where it is or its key, also where the middle is cut out.
+    #[test]
+    fn a_handoff_has_neither_the_address_nor_the_key_of_an_endpoint_the_chat_ran_on() {
+        let words = crate::endpoints::GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: Some(crate::endpoints::Secret::new("made-up-key-123".into())), auto_mode: false, context_tokens: None, lean: false }.private_words("My PC");
+        let mut c = chat("aaaa");
+        c.events = vec![json!({"kind":"user_text","text":"Ask http://192.168.1.20:8080 with made-up-key-123","images":0}), json!({"kind":"assistant_text","text":"192.168.1.20 took made-up-key-123","parent":null})];
+        assert_eq!(c.handoff(1000, &words), "User: Ask My PC with (its key)\n\nAssistant: My PC took (its key)");
+        for limit in 1..c.words().chars().count() {
+            let text = c.handoff(limit, &words);
+            assert!(!text.contains("192.168") && !text.contains("made-up"), "{limit}: {text}");
+        }
+    }
+
     #[test]
     fn handoff_keeps_the_goal_and_latest_messages_without_cutting_unicode_bytes() {
         let mut c = chat("aaaa");
         c.events = vec![json!({"kind":"user_text","text":format!("Goal {} latest", "مرحبا".repeat(50)),"images":0})];
-        let text = c.handoff(60);
+        let text = c.handoff(60, &[]);
         assert!(text.starts_with("User: Goal")); assert!(text.ends_with("latest"));
         assert!(text.contains("Middle exchanges omitted"));
     }
