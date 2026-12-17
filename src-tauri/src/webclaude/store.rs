@@ -955,6 +955,9 @@ impl Store {
     }
 
     pub fn failed(&self, request: &str, reason: &str) {
+        // Hidden before it is cut to a length, with the words of the chat it ran in (every endpoint known when it never started).
+        let reason = self.scrubbed(&self.request_slot(request).unwrap_or_default(), reason.to_string());
+        let reason = reason.as_str();
         self.edit(|s| {
             if let Some(r) = s.requests.iter_mut().find(|r| r.id == request) {
                 r.status = Status::Failed { reason: cut(reason, 500) };
@@ -1079,7 +1082,7 @@ impl Store {
         let text = clean("text", &self.scrubbed(slot, text.to_string()), MESSAGE_MAX)?;
         let chat_title = chat_title.map(|t| self.scrubbed(slot, t));
         let preview = match preview.map(str::trim).filter(|p| !p.is_empty()) {
-            Some(p) if p.starts_with("https://") && p.len() <= CANVAS_MAX && !p.chars().any(|c| c.is_whitespace() || c.is_control()) => Some(p.to_string()),
+            Some(p) if p.starts_with("https://") && p.len() <= CANVAS_MAX && !p.chars().any(|c| c.is_whitespace() || c.is_control()) => Some(self.scrubbed(slot, p.to_string())),
             Some(_) => return Err("`preview_url` must be an https link (a claude.ai artifact you published).".into()),
             None => None,
         };

@@ -550,9 +550,13 @@ impl EndpointStore {
     }
 
     /// Every endpoint id Lantern knows of: those saved, and those a chat has been noted on (see `note_seen`) that are removed since.
+    /// One removed before Lantern had its key (`NoKey::Gone`) is not among them unless it is saved: nothing of it is known, and it
+    /// is withheld where a chat of its own ran on it (see `unread`), not for every chat Lantern knows nothing of.
     pub fn noted_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.list().into_iter().map(|e| e.id).collect();
-        let noted: Vec<String> = self.seen.lock().unwrap().keys().chain(self.keyless.lock().unwrap().keys()).cloned().collect();
+        let seen: Vec<String> = self.seen.lock().unwrap().keys().cloned().collect();
+        let keyless: Vec<String> = self.keyless.lock().unwrap().iter().filter(|(_, k)| k.why != NoKey::Gone).map(|(id, _)| id.clone()).collect();
+        let noted: Vec<String> = seen.into_iter().chain(keyless).collect();
         for id in noted {
             if !ids.contains(&id) {
                 ids.push(id);
@@ -902,6 +906,21 @@ mod tests {
         }
         // Claude's own rule stays narrower: it is what a Claude chat's model is checked with.
         assert!(!crate::args::valid_model("qwen3-coder:30b"));
+    }
+
+    /// An endpoint removed before Lantern had its key (nothing of it is known) is not one that every chat Lantern knows nothing of
+    /// is hidden with; one noted with its words, or saved, is.
+    #[test]
+    fn an_endpoint_removed_before_its_key_was_had_isnt_among_those_noted_for_every_chat() {
+        let store = EndpointStore::load(None);
+        store.note_gone("removed-unread");
+        store.note_seen("removed-seen", "https://old.test", None);
+        store.note_keyless("refused", "https://r.test", NoKey::Unread);
+        let noted = store.noted_ids();
+        assert!(!noted.contains(&"removed-unread".to_string()), "{noted:?}");
+        assert!(noted.contains(&"removed-seen".to_string()) && noted.contains(&"refused".to_string()), "{noted:?}");
+        // The chat that ran on it is still held back by it.
+        assert_eq!(store.unread(&["removed-unread".to_string()]), vec!["removed-unread".to_string()]);
     }
 
     #[test]

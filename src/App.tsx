@@ -2696,7 +2696,11 @@ export default function App() {
       }
       api.titleSession(s.claudePath, s.folder, id, prompt).then(
         (t) => t && setTitles((all) => ({ ...all, [id]: t })),
-        () => {},
+        (e) => {
+          // Held back (a key it needed couldn't be read, or the chat isn't saved yet: the backend says "(withheld…"): tried again in
+          // a minute, the next time the chat changes. Any other failure is not tried again.
+          if (String(e).startsWith("(withheld")) setTimeout(() => titling.current.delete(id), 60_000);
+        },
       );
     }
   }, [chats.slots]);

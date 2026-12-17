@@ -773,6 +773,42 @@ mod tests {
         assert!(mac.asked.lock().unwrap().iter().any(|a| a.as_deref() == Some("s1")));
     }
 
+    /// What is in web Claude's file on disk, read back: written hidden with the words known at the time, a chat's name cut to 80
+    /// characters with a key cut in half in it, why a request failed and a preview link too; and, with a key not known then, saying
+    /// so in place of the words.
+    #[tokio::test]
+    async fn what_the_store_writes_to_its_file_is_hidden_or_says_the_key_wasnt_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("{}{}…", "x".repeat(70), &KEY[..10]);
+        let words: Result<Vec<crate::endpoints::Private>, String> = {
+            let mut w = crate::endpoints::address_words(ADDRESS, "Secret");
+            w.extend(crate::endpoints::Private::key(KEY));
+            Ok(w)
+        };
+        let unknown: Result<Vec<crate::endpoints::Private>, String> = Err("(withheld: the key of \"Secret\" can't be read right now)".into());
+        for (words, path) in [(words, dir.path().join("hidden.json")), (unknown, dir.path().join("unknown.json"))] {
+            let hiding = words.is_ok();
+            let s = Store::load(Some(path.clone()));
+            s.set_enabled(true);
+            s.set_scrub(std::sync::Arc::new(move |_slot, text| crate::told(text, &words)));
+            let r = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
+            s.decide_run(&r.id, true, None).unwrap();
+            s.started(&r.id, "s1", Some(name.clone()));
+            s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("Done on {ADDRESS} with {KEY}") }, 2);
+            s.on_event("s1", &done(), 2);
+            s.chat_post("s1", Some(name.clone()), store::OutKind::Note, "a note", Some(&format!("https://claude.ai/artifact/{KEY}")), 3).unwrap();
+            let again = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
+            s.failed(&again.id, &format!("{}{KEY}", "y".repeat(489)));
+            let file = std::fs::read_to_string(&path).unwrap();
+            assert!(!file.contains("sk-ma") && !file.contains("secret.test"), "hiding: {hiding}: {file}");
+            if hiding {
+                assert!(file.contains("Done on Secret") && file.contains("yyyyyyyy"), "{file}");
+            } else {
+                assert!(file.contains("withheld") && !file.contains("Done on") && !file.contains("a note"), "{file}");
+            }
+        }
+    }
+
     async fn rpc(store: &Store, method: &str, params: Value) -> Value {
         handle(store, &FakeMac, "g", &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}), 100).await.unwrap()
     }

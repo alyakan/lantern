@@ -313,14 +313,18 @@ impl Store {
         }
         ids
     }
-    /// Every endpoint the conversation open in `slot` and those saved under `sessions` (each by either of its ids) have run on or are
-    /// on. None when there is no such conversation.
+    /// Every endpoint the conversation open in `slot` and every one saved or open under `sessions` (each by either of its ids: all
+    /// that match, since a session opened again from history may have made a conversation of its own beside the one that has the
+    /// id it was started with) have run on or are on. None when there is no such conversation. A chat still being set up (no id,
+    /// nothing run, on no endpoint) is none.
     pub fn endpoints_of(&self, slot: Option<&str>, sessions: &[&str]) -> Option<Vec<String>> {
         let d = self.data.lock().unwrap();
         let is = |c: &Conversation, s: &str| c.id == s || c.native_id == s;
-        let mut found: Vec<&Conversation> = slot.and_then(|s| d.slots.get(s)).into_iter().collect();
+        let set_up = |c: &&Conversation| !c.id.is_empty() || !c.ran_on.is_empty() || c.endpoint.is_some();
+        let mut found: Vec<&Conversation> = slot.and_then(|s| d.slots.get(s)).filter(set_up).into_iter().collect();
         for s in sessions {
-            found.extend(d.chats.get(*s).or_else(|| d.chats.values().find(|c| is(c, s))).map(|c| &**c));
+            found.extend(d.chats.values().filter(|c| is(c, s)).map(|c| &**c));
+            found.extend(d.slots.values().filter(|c| set_up(c) && is(c, s)));
         }
         if found.is_empty() {
             return None;
@@ -600,6 +604,24 @@ mod regression_tests {
     use super::*;
     use serde_json::json;
     fn chat(id: &str) -> Conversation { Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Codex, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] } }
+
+    /// A session opened again from history while a saved chat holds it as its last id (not its first) makes a conversation of its own
+    /// under that id: the endpoints of both count. A chat being set up is not one that is known.
+    #[test]
+    fn the_endpoints_of_a_session_are_those_of_every_conversation_that_has_it_and_a_chat_being_set_up_is_none() {
+        let store = Store::load(None);
+        let mut kept = chat("cccc-1");
+        kept.native_id = "xxxx-n".into();
+        kept.ran_on = vec!["endpoint-e".into()];
+        store.attach("s1", kept);
+        // The same session, opened again from history: its own conversation with the id it was opened by, and no endpoint.
+        store.attach("s2", chat("xxxx-n"));
+        assert_eq!(store.endpoints_of(None, &["xxxx-n"]).unwrap(), vec!["endpoint-e".to_string()]);
+        assert_eq!(store.endpoints_of(Some("s2"), &[]).unwrap(), Vec::<String>::new(), "a set up chat with nothing run is known, and has none");
+        store.attach("s3", Conversation { id: String::new(), ran_on: vec![], endpoint: None, ..chat("") });
+        assert_eq!(store.endpoints_of(Some("s3"), &[]), None);
+        assert_eq!(store.endpoints_of(None, &["nobody"]), None);
+    }
 
     #[test]
     fn the_first_user_message_is_kept_when_the_native_id_arrives_later() {
