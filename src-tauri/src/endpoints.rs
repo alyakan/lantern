@@ -525,6 +525,18 @@ impl EndpointStore {
         }
     }
 
+    /// Every endpoint id Lantern knows of: those saved, and those a chat has been noted on (see `note_seen`) that are removed since.
+    pub fn noted_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.list().into_iter().map(|e| e.id).collect();
+        let noted: Vec<String> = self.seen.lock().unwrap().keys().chain(self.keyless.lock().unwrap().keys()).cloned().collect();
+        for id in noted {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
     /// Endpoint `id`'s own lock for looking it up (see `looking_up`).
     pub fn look_up_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.looking_up.lock().unwrap().entry(id.to_string()).or_default().clone()

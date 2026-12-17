@@ -2497,7 +2497,7 @@ async fn words_of(store: &endpoints::EndpointStore, keys: &Arc<provider_keys::Pr
 }
 
 /// `chat_words` of the chat in `slot`: the endpoint it is on and every one its conversation has run on. A chat that isn't open
-/// any more (`slot` None, or one no slot holds) is hidden with the words of every endpoint saved, the only ones its words can have.
+/// any more (`slot` None, or one no slot holds) is hidden with the words of every endpoint Lantern knows of, saved or removed since.
 pub(crate) async fn slot_words(state: &AppState, slot: Option<&str>) -> Result<Vec<endpoints::Private>, String> {
     match slot.filter(|s| state.slots.get(s).is_ok()) {
         Some(slot) => {
@@ -2505,8 +2505,7 @@ pub(crate) async fn slot_words(state: &AppState, slot: Option<&str>) -> Result<V
             chat_words(&state.endpoints, &state.provider_keys, on, &ran_on_by(&state.conversations, &state.orchestra, slot)).await
         }
         None => {
-            let all: Vec<String> = state.endpoints.list().into_iter().map(|e| e.id).collect();
-            chat_words(&state.endpoints, &state.provider_keys, None, &all).await
+            chat_words(&state.endpoints, &state.provider_keys, None, &state.endpoints.noted_ids()).await
         }
     }
 }
@@ -7154,6 +7153,13 @@ mod tests {
         vault.locked.store(false, SeqCst);
         let words = chat_words(&store, &keys, None, &ids).await.unwrap();
         assert_eq!(endpoints::hide(said(), &words), "First with (its key), and Open");
+        // A chat Lantern doesn't know is hidden with every endpoint it knows of: one removed since it was looked up counts, by the
+        // name it had, as long as Lantern is open.
+        store.replace(store.list().into_iter().filter(|e| e.id == ids[1]).collect()).unwrap();
+        let known = store.noted_ids();
+        assert!(known.contains(&ids[0]) && known.contains(&ids[1]), "{known:?}");
+        let words = chat_words(&store, &keys, None, &known).await.unwrap();
+        assert_eq!(endpoints::hide(said(), &words), "https://first.test with (its key), and Open".replace("https://first.test", &ids[0]));
         // The endpoint it is on now is hidden too, even before any chat of it was noted.
         let on = endpoints::GatewayLaunch { id: ids[1].clone(), url: "https://elsewhere.test".into(), key: Some(endpoints::Secret::new("made-up-key-of-open".into())), auto_mode: false, context_tokens: None, lean: false };
         let words = chat_words(&store, &keys, Some(on), &ids[..1]).await.unwrap();
