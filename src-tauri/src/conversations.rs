@@ -36,6 +36,10 @@ pub struct Conversation {
     pub folder: String,
     pub provider: ProviderId,
     pub endpoint: Option<String>,
+    /// The user moved it to `endpoint` themselves, from its settings: a thread of theirs there needs no "chats may start threads
+    /// here" to start again (see `wake_target`). A thread its coordinator started there does.
+    #[serde(default)]
+    pub picked: bool,
     pub native_id: String,
     /// The handoff its claude was started with (`handoff_note`): a resumed chat gets it again, or it forgets what came before
     /// a provider switch or a Continue fresh. None for a chat that never had one, and after a /clear.
@@ -70,6 +74,8 @@ impl Conversation {
         self.events.iter().filter_map(|e| match e["kind"].as_str()? {
             "user_text" => Some(format!("User: {}", e["text"].as_str()?)),
             "assistant_text" if e["parent"].is_null() => Some(format!("Assistant: {}", e["text"].as_str()?)),
+            // A thread's brief, and what its coordinator wrote to it since: its work is in these, not in the user's words.
+            "agent_message" => Some(format!("Coordinator: {}", e["text"].as_str()?)),
             _ => None,
         }).collect::<Vec<_>>().join("\n\n")
     }
@@ -253,6 +259,10 @@ impl Store {
         }
         out
     }
+    /// Whether the user put the conversation in `slot` on endpoint `id` themselves (see `Conversation::picked`).
+    pub fn picked(&self, slot: &str, id: &str) -> bool {
+        self.data.lock().unwrap().slots.get(slot).is_some_and(|c| c.picked && c.endpoint.as_deref() == Some(id))
+    }
     /// The slot's conversation now goes on with `handoff` (None: none, as after a /clear).
     pub fn set_handoff(&self, slot: &str, handoff: Option<String>) {
         let mut d = self.data.lock().unwrap();
@@ -265,9 +275,11 @@ impl Store {
     }
     pub fn configure(&self, slot: &str, cfg: &SessionConfig) {
         let mut d = self.data.lock().unwrap();
-        let c = d.slots.entry(slot.into()).or_insert_with(|| Conversation { id: String::new(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: None, native_id: String::new(), model: None, effort: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        let c = d.slots.entry(slot.into()).or_insert_with(|| Conversation { id: String::new(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: None, native_id: String::new(), model: None, effort: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         c.provider = cfg.provider;
-        c.endpoint = cfg.endpoint.as_ref().map(|e| e.id.clone());
+        let endpoint = cfg.endpoint.as_ref().map(|e| e.id.clone());
+        c.picked &= c.endpoint == endpoint;
+        c.endpoint = endpoint;
         c.folder = cfg.folder.display().to_string();
         c.model = cfg.model.clone();
         c.effort = cfg.effort.clone();
@@ -312,7 +324,7 @@ mod tests {
     fn switching_preserves_identity_native_session_and_history_across_reload() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind":"user_text","text":"Fix the bug"})] };
+        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind":"user_text","text":"Fix the bug"})] };
         store.attach("s1", c);
         store.observe("s1", &mut UiEvent::SessionStarted { session_id: "cccc-dddd".into(), model: "gpt".into(), cwd: "/p".into(), permission_mode: "ask".into(), claude_version: "".into() });
         store.flush();
@@ -326,11 +338,11 @@ mod tests {
         let again = store.get("aaaa-bbbb").unwrap();
         store.attach("s1", again);
         assert!(switched.lock().unwrap().is_empty());
-        store.attach("s1", Conversation { id: "eeee".into(), native_id: "eeee".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s1", Conversation { id: "eeee".into(), native_id: "eeee".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         store.detach("s1");
         assert_eq!(*switched.lock().unwrap(), ["s1", "s1"]);
         // A chat with no session yet, given a past conversation: a switch too.
-        store.attach("s2", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s2", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(switched.lock().unwrap().len(), 2, "a new chat's own setup is no switch");
         store.attach("s2", store.get("aaaa-bbbb").unwrap());
         assert_eq!(switched.lock().unwrap().len(), 3);
@@ -338,7 +350,7 @@ mod tests {
         store.observe("s2", &mut UiEvent::ConversationReset);
         assert_eq!(switched.lock().unwrap().len(), 4);
         store.observe("s3", &mut UiEvent::ConversationReset);
-        store.attach("s3", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s3", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(switched.lock().unwrap().len(), 4, "a new chat starting is no switch");
         assert_eq!(restored.events.last().unwrap()["session_id"], "aaaa-bbbb");
     }
@@ -349,7 +361,7 @@ mod tests {
         use crate::auto_turns::{Take, LIMIT};
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         for _ in 0..LIMIT {
             store.auto("s1", |a| a.take());
         }
@@ -365,7 +377,7 @@ mod tests {
         assert_eq!(again.auto("s7", |a| a.take()), Take::Paused, "a reload doesn't give it 30 more");
         // A new conversation in that chat has a run of its own.
         again.detach("s7");
-        again.attach("s7", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        again.attach("s7", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(again.auto("s7", |a| a.take()), Take::Go);
     }
 
@@ -376,7 +388,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
         let events = (0..200).map(|n| serde_json::json!({"kind":"user_text","text":format!("message {n}")})).collect();
-        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events });
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events });
         store.flush();
         let file = dir.path().join("aaaa-bbbb.json");
         let before = std::fs::read(&file).unwrap();
@@ -401,7 +413,7 @@ mod tests {
     fn saves_reach_disk_by_a_flush_and_the_latest_one_wins() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
+        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
         store.attach("s1", c);
         for n in 0..50 {
             store.observe("s1", &mut UiEvent::UserText { text: format!("message {n}"), at: None, sent_by: Some("desktop".into()), images: 0 });
@@ -444,7 +456,7 @@ impl Store {
                     let (Some(id), Some(folder)) = (payload["id"].as_str(), payload["cwd"].as_str()) else { break };
                     if !crate::history::valid_id(id) { break; }
                     if self.data.lock().unwrap().chats.values().any(|c| c.id == id || c.native_id == id) { break; }
-                    chat = Some(Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: folder.into(), provider: ProviderId::Codex, endpoint: None, handoff: None, auto: Default::default(), updated_ms: crate::history::modified_ms(&path), events: vec![] });
+                    chat = Some(Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: folder.into(), provider: ProviderId::Codex, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: crate::history::modified_ms(&path), events: vec![] });
                 } else if v["type"] == "turn_context" {
                     if let Some(c) = chat.as_mut() {
                         c.model = payload["model"].as_str().map(str::to_string);
@@ -514,7 +526,7 @@ pub fn encode(event: &UiEvent) -> Value {
 mod regression_tests {
     use super::*;
     use serde_json::json;
-    fn chat(id: &str) -> Conversation { Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Codex, endpoint: None, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] } }
+    fn chat(id: &str) -> Conversation { Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Codex, endpoint: None, picked: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] } }
 
     #[test]
     fn the_first_user_message_is_kept_when_the_native_id_arrives_later() {
@@ -606,6 +618,52 @@ mod regression_tests {
         assert_eq!(result.chats.len(), 1);
         assert_eq!(result.chats[0].title[0].text, "Backoff work");
         assert_eq!(result.chats[0].snippets[0].role, "user");
+    }
+
+    #[test]
+    fn a_threads_handoff_has_its_brief_and_what_its_coordinator_wrote() {
+        let store = Store::load(None);
+        store.attach("w1", chat("aaaa"));
+        for event in [
+            UiEvent::AgentMessage { from: "main agent".into(), text: "Build the login form.".into() },
+            UiEvent::UserText { text: "Use our Button.".into(), at: None, sent_by: None, images: 0 },
+            UiEvent::AgentMessage { from: "main agent".into(), text: "Add a test too.".into() },
+        ] {
+            store.observe("w1", &mut { event });
+        }
+        store.configure("w1", &crate::tests::thread_config());
+        assert_eq!(store.get("aaaa").unwrap().handoff(1000), "Coordinator: Build the login form.\n\nUser: Use our Button.\n\nCoordinator: Add a test too.");
+    }
+
+    /// What a moved thread wakes on, also after Lantern was closed: the provider, endpoint, model and effort it was moved to, and
+    /// that the user moved it there.
+    #[test]
+    fn a_thread_the_user_moved_is_still_where_they_put_it_after_a_restart() {
+        use crate::endpoints::GatewayLaunch;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(Some(dir.path().into()));
+        store.attach("w1", chat("aaaa"));
+        let launch = |id: &str| Some(GatewayLaunch { id: id.into(), url: "https://pc.test".into(), key: None, auto_mode: false, context_tokens: None, lean: false });
+        let on = |id: &str| crate::session::SessionConfig { provider: ProviderId::Gateway, endpoint: launch(id), model: Some("qwen4".into()), ..crate::tests::thread_config() };
+        // Started there by its coordinator: not the user's choice.
+        store.configure("w1", &on("pc"));
+        assert!(!store.picked("w1", "pc"));
+        // Moved there by the user, as conversation_settings_inner does.
+        store.attach("w1", Conversation { provider: ProviderId::Gateway, endpoint: Some("pc".into()), picked: true, ..chat("aaaa") });
+        store.configure("w1", &on("pc"));
+        assert!(store.picked("w1", "pc") && !store.picked("w1", "other") && !store.picked("w2", "pc"));
+        store.flush();
+        let again = Store::load(Some(dir.path().into()));
+        let kept = again.get("aaaa").unwrap();
+        assert_eq!((kept.provider, kept.endpoint.as_deref(), kept.model.as_deref(), kept.picked), (ProviderId::Gateway, Some("pc"), Some("qwen4"), true));
+        again.attach("w1", kept);
+        assert!(again.picked("w1", "pc"));
+        // Another model there is still their choice; on another provider it is over.
+        again.configure("w1", &crate::session::SessionConfig { model: Some("other".into()), ..on("pc") });
+        assert!(again.picked("w1", "pc"));
+        again.configure("w1", &crate::session::SessionConfig { provider: ProviderId::Codex, effort: Some("high".into()), ..crate::tests::thread_config() });
+        let moved = again.get("aaaa").unwrap();
+        assert_eq!((moved.provider, moved.endpoint, moved.effort.as_deref(), moved.picked), (ProviderId::Codex, None, Some("high"), false));
     }
 
     #[test]

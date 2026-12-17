@@ -133,7 +133,8 @@ export const api = {
   continueFresh: (slot: string) => invoke<void>("continue_fresh", { slot }),
   conversationSettings: (slot: string, change?: { provider?: string; model?: string | null; effort?: string | null }) => invoke<import("../mobile/src/protocol/generated/ConversationConfiguration").ConversationConfiguration>("conversation_settings", { slot, change: change ?? null }),
   conversationAction: (slot: string, action: "compact" | "clear") => invoke<void>("conversation_action", { slot, action }),
-  onConversationConfigured: (f: (r: { slot: string; provider: import("./types").ProviderInfo; mode: import("./types").Mode; autoApprove: boolean; model: string | null; effort: string | null }) => void) => listen<{ slot: string; provider: import("./types").ProviderInfo; mode: import("./types").Mode; autoApprove: boolean; model: string | null; effort: string | null }>("conversation-configured", (e) => f(e.payload)),
+  /** `moved`: the change put the chat on another provider. */
+  onConversationConfigured: (f: (r: { slot: string; provider: import("./types").ProviderInfo; moved?: boolean; mode: import("./types").Mode; autoApprove: boolean; model: string | null; effort: string | null }) => void) => listen<{ slot: string; provider: import("./types").ProviderInfo; moved?: boolean; mode: import("./types").Mode; autoApprove: boolean; model: string | null; effort: string | null }>("conversation-configured", (e) => f(e.payload)),
   startSession: (slot: string, claudePath: string, folder: string, settings: Settings) => invoke<ProviderInfo | null>("start_session", { slot, claudePath, folder, settings }),
   /** Restarts the chat's claude on the same session with another preset (main model and effort, advisor, subagents). */
   applyPreset: (slot: string, h: { model: string | null; effort: string | null; advisor: string | null; subagent_model: string | null; plugins_off?: boolean }) =>
@@ -242,7 +243,8 @@ export const api = {
    * `byUser`: the user pressed Stop (in the window, on a thread's card or node). Lantern's own stops (a plan pause, a
    * switch made "now") leave it false, so a thread's coordinator isn't told the user stopped it.
    */
-  interrupt: (slot: string, byUser = false) => invoke<void>("interrupt", { slot, byUser }),
+  /** `switching`: stopped for a change of the chat's settings, after which it carries on (its coordinator isn't told it ended). */
+  interrupt: (slot: string, byUser = false, switching = false) => invoke<void>("interrupt", { slot, byUser, switching }),
   /**
    * `autoApprove`: Permissions Auto on Step by step (null keeps the chat's current setting). `team`: Workflow Team, which
    * makes the chat the Lead of a team (true) or an ordinary chat again (false); null leaves its role alone.

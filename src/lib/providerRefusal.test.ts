@@ -6,10 +6,9 @@ const idle = (over: Partial<State> = {}): State => ({ ...initialState, status: "
 
 describe("a provider change the chat can't take now", () => {
   it("says why instead of doing nothing", () => {
-    expect(providerRefusal(idle(), false, false)).toBeNull();
-    expect(providerRefusal(idle({ status: "running" }), false, false)).toMatch(/^Wait until this chat has finished/);
-    expect(providerRefusal(idle({ queued: ["and then"] }), false, false)).toMatch(/^Wait until this chat has finished/);
-    expect(providerRefusal(idle(), false, true)).toMatch(/threads are still moving to its account/);
-    expect(providerRefusal(idle(), true, false)).toMatch(/^A thread stays on the provider it was started on/);
+    expect(providerRefusal(idle(), false)).toBeNull();
+    expect(providerRefusal(idle({ status: "running" }), false)).toMatch(/^Wait until this chat has finished/);
+    expect(providerRefusal(idle({ queued: ["and then"] }), false)).toMatch(/^Wait until this chat has finished/);
+    expect(providerRefusal(idle(), true)).toMatch(/threads are still moving to its account/);
   });
 });

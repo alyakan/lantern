@@ -737,6 +737,47 @@ async fn the_user_stopping_a_thread_tells_the_main_agent_it_was_them_and_not_to_
     assert_eq!(host.wakes().last().unwrap(), "[Lantern: thread \"c\" (w3) stopped unexpectedly.]");
 }
 
+/// The user changed a working thread's provider or model "now": its turn is stopped, its agent starts again and is told to carry on.
+#[tokio::test]
+async fn a_thread_stopped_to_change_its_settings_tells_the_main_agent_only_once_it_is_really_done() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    let started = || UiEvent::SessionStarted { session_id: "aaaa".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "ask".into(), claude_version: String::new() };
+    let switched = || {
+        o.note_switch_stop("w1");
+        o.observe("w1", &failed(Some("Interrupted")));
+        o.observe("w1", &started());
+    };
+    switched();
+    assert!(host.wakes().is_empty() && queued(&o, "s1").is_empty(), "{:?} {:?}", host.wakes(), queued(&o, "s1"));
+    o.carries_on("w1");
+    o.observe("w1", &done("Done."));
+    assert_eq!(host.wakes().len(), 1, "{:?}", host.wakes());
+    assert!(host.wakes()[0].starts_with("[Lantern: thread \"a\" (w1) finished its turn."), "{:?}", host.wakes());
+    // A turn the user started there stays theirs across the switch: news, not a wake-up. What they queued goes with the carry-on.
+    o.note_user_message("w1", "fix the typo");
+    switched();
+    o.note_user_message("w1", "and the other one");
+    o.observe("w1", &done("Fixed."));
+    assert_eq!(host.wakes().len(), 1, "{:?}", host.wakes());
+    assert!(queued(&o, "s1").last().unwrap().contains("finished a turn the user started there themselves"));
+    // It had finished before the stop landed: told as any finish.
+    call(&o, "message_thread", json!({"id": "w1", "text": "next step"})).await.unwrap();
+    o.note_switch_stop("w1");
+    o.observe("w1", &done("All there."));
+    assert!(host.wakes()[1].contains("finished its turn.") && host.wakes()[1].contains("All there."), "{:?}", host.wakes());
+    // The coordinator wrote to it before it was told to carry on: that work's end is the coordinator's.
+    o.note_user_message("w1", "one more typo");
+    switched();
+    call(&o, "message_thread", json!({"id": "w1", "text": "and the docs"})).await.unwrap();
+    o.observe("w1", &done("Docs done."));
+    assert!(host.wakes().len() == 3 && host.wakes()[2].contains("Docs done."), "{:?}", host.wakes());
+    // A later failure is told as one.
+    call(&o, "message_thread", json!({"id": "w1", "text": "deploy"})).await.unwrap();
+    o.observe("w1", &failed(Some("Deploy failed.")));
+    assert!(host.wakes()[3].contains("finished its turn with an error"), "{:?}", host.wakes());
+}
+
 #[tokio::test]
 async fn a_stop_pressed_on_a_thread_with_nothing_going_on_changes_nothing() {
     let (host, o, _r, _w) = setup();

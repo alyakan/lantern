@@ -28,6 +28,8 @@ const CODEX_MODELS = ["gpt-5-codex", "gpt-5", "o3"];
 const providerInfo = (id: unknown) => (id === "codex" ? CODEX_INFO : id === "gateway" ? GATEWAY_INFO : CLAUDE_INFO);
 /** Which provider each chat runs on (absent: Claude). */
 const slotProvider: Record<string, string> = {};
+/** The model and effort each chat was last put on from its settings. */
+const slotPrefs: Record<string, { model: string | null; effort: string | null }> = {};
 /** The endpoints saved (with `endpoints`: one to begin with, as Settings → Endpoints lists them). */
 type MockEndpoint = { id: string; name: string; url: string; key_env: string | null; models: string[]; context_tokens?: number | null; lean?: boolean; threads?: boolean };
 const mockAccounts: { id: string; name: string }[] = typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "1" ? [{ id: "work", name: "Work" }] : [];
@@ -1900,11 +1902,15 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "conversation_settings": {
           const slot = String(a.slot);
           const change = a.change as { provider?: string; model?: string | null; effort?: string | null } | null;
+          const moved = !!change?.provider && change.provider !== (slotProvider[slot] ?? "claude");
           if (change?.provider) slotProvider[slot] = change.provider;
           const id = slotProvider[slot] ?? "claude";
           const info = providerInfo(id);
-          if (change) void emit("conversation-configured", { slot, provider: info ?? CLAUDE_INFO, mode: id === "claude" ? slotMode[slot] ?? "ask" : "ask", autoApprove: false, model: change.model ?? null, effort: change.effort ?? null });
-          return { provider: id, capabilities: (info ?? CLAUDE_INFO).capabilities, model: change?.model ?? null, effort: change?.effort ?? null, models: id === "codex" ? CODEX_MODELS : ["opus", "sonnet", "haiku"], effort_levels: ["low", "medium", "high"] };
+          const was = moved ? undefined : slotPrefs[slot];
+          if (change) slotPrefs[slot] = { model: change.model !== undefined ? change.model : (was?.model ?? null), effort: change.effort !== undefined ? change.effort : (was?.effort ?? null) };
+          const { model, effort } = slotPrefs[slot] ?? { model: null, effort: null };
+          if (change) void emit("conversation-configured", { slot, provider: info ?? CLAUDE_INFO, moved, mode: id === "claude" ? slotMode[slot] ?? "ask" : "ask", autoApprove: false, model, effort });
+          return { provider: id, capabilities: (info ?? CLAUDE_INFO).capabilities, model, effort, models: id === "codex" ? CODEX_MODELS : ["opus", "sonnet", "haiku"], effort_levels: ["low", "medium", "high"] };
         }
         case "conversation_action": {
           if (a.action === "clear") void sendTo(String(a.slot))({ kind: "conversation_reset" });
@@ -1964,6 +1970,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "close_session":
           delete slotMode[String(a.slot)];
           delete slotProvider[String(a.slot)];
+          delete slotPrefs[String(a.slot)];
           return null;
         case "interrupt":
           pendingInterrupt[String(a.slot)]?.();

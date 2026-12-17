@@ -507,7 +507,22 @@ export default function App() {
   const routineSlots = useRef<Record<string, { name: string; model: string | null }>>({});
   // A chat a phone started on a model or effort of its own (New chat's Model): it keeps them, on Standard, whatever the provider's
   // own are, and a change to them in that chat is its alone. Every other chat on Standard follows its provider's.
-  const ownPrefs = useRef<Record<string, { model: string | null; effort: string | null }>>({});
+  // A thread's too, once they are changed on it: whatever preset it is on, they are that thread's (`thread`), and they are kept by
+  // its session, to show and restart it on them after Lantern was closed (the backend keeps what it runs on itself).
+  const ownPrefs = useRef<Record<string, { model: string | null; effort: string | null; thread?: true }>>({});
+  const [threadPrefs, setThreadPrefs] = usePersistentState<Record<string, { model: string | null; effort: string | null }>>("settings.threadPrefsBySession", {});
+  const isThread = (slot: string) => !!chats.agents[slot] || !!ownPrefs.current[slot]?.thread;
+  /** Thread `slot` runs on its own model and effort from now on, or (null) on its preset's again. */
+  const setThreadOwn = (slot: string, prefs: { model: string | null; effort: string | null } | null) => {
+    const session = chats.slots[slot]?.sessionId;
+    if (prefs) ownPrefs.current[slot] = { ...prefs, thread: true };
+    else delete ownPrefs.current[slot];
+    if (session) {
+      const { [session]: _was, ...rest } = threadPrefs;
+      setThreadPrefs(prefs ? { ...rest, [session]: prefs } : rest);
+    }
+    redraw();
+  };
   // (A ref, so a chat started now reads them at once; a change to them draws the window again.)
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   // The agent CLIs a chat can run on: Claude Code, and each other that is installed. Until the backend answers (or when it
@@ -550,7 +565,16 @@ export default function App() {
     to(r.slot)({ type: "provider_set", provider: r.provider });
     to(r.slot)({ type: "mode_changed", mode: r.mode, autoApprove: r.autoApprove });
     to(r.slot)({ type: "session_ready" });
-    if (r.provider.id !== before) {
+    // (The backend says so itself: the window may have heard of the new provider before this.)
+    const moved = r.moved ?? r.provider.id !== before;
+    // Off Claude a chat has no account (the Mac drops it): the meter and the chip must not keep claiming one.
+    if (moved && r.provider.id !== CLAUDE) setAccountBySlot((all) => ({ ...all, [r.slot]: "" }));
+    if (isThread(r.slot)) {
+      // A thread's choice is its own: neither the app's models nor its project's preset follow it.
+      if (moved) setPresetBySlot((all) => ({ ...all, [r.slot]: DEFAULT_HARNESS }));
+      return setThreadOwn(r.slot, { model: r.model, effort: r.effort });
+    }
+    if (moved) {
       // On another provider the backend dropped the preset's advisor and subagents: the chat is on Standard, which a preset
       // left behind would put back (wrongly) at its next restart. What it runs there is this chat's: the provider's own model and
       // effort (a phone's switch names neither) are left as they are.
@@ -595,9 +619,11 @@ export default function App() {
    */
   const settingsFor = (slot: string, h: Preset = presetOf(slot), provider: ProviderInfo | null = chats.slots[slot]?.provider ?? null) => {
     const id = providerIdOf(provider);
-    const own = h.id === DEFAULT_HARNESS ? ownPrefs.current[slot] : undefined;
+    const kept = ownPrefs.current[slot];
+    const own = h.id === DEFAULT_HARNESS ? kept : undefined;
     const prefs = own ?? (id === CLAUDE && h.id === DEFAULT_HARNESS && slot in routineSlots.current ? { model: routineSlots.current[slot].model, effort } : prefsOf(id));
-    const s = settingsOf(h, prefs);
+    // (A thread's are laid over its preset, whose advisor and subagents it keeps.)
+    const s = { ...settingsOf(h, prefs), ...(kept?.thread ? { model: kept.model, effort: kept.effort } : {}) };
     return capabilitiesOf(provider).supports_effort ? s : { ...s, effort: null };
   };
 
@@ -890,14 +916,16 @@ export default function App() {
 
   /**
    * An empty chat is moved to another provider: it is the project's new choice (its next chats start there too), and the chat
-   * starts again on it, which replaces the CLI that was running with nothing said to it yet.
+   * starts again on it, which replaces the CLI that was running with nothing said to it yet. One with a conversation goes on
+   * with it there; a thread too, as the thread it is, and then it is that thread's alone, not the project's choice.
    */
   const chooseProvider = (id: string) => {
     const folder = state.folder;
     if (!folder || id === activeProvider || !isAvailable(id)) return;
-    if (state.items.length > 0) {
+    const thread = !!chats.agents[active];
+    if (state.items.length > 0 || thread) {
       // Said, not just ignored: what keeps it from changing now (the Mac says the same to a phone).
-      const why = providerRefusal(state, !!chats.agents[active], threadsMoving(active));
+      const why = providerRefusal(state, threadsMoving(active));
       if (why) return setHud({ key: Date.now(), kind: "warning", body: why });
       if (state.backgroundTasks.length > 0) return dispatch({ type: "failed", text: "Stop this chat's background tasks before switching providers." });
       {
@@ -905,7 +933,7 @@ export default function App() {
         api.conversationSettings(active, { provider: id, ...prefsOf(id) }).then((config) => {
           dispatch({ type: "provider_set", provider: { id: config.provider, capabilities: config.capabilities } });
           dispatch({ type: "session_ready" });
-          setProviderByFolder({ ...providerByFolder, [folder]: id });
+          if (!thread) setProviderByFolder({ ...providerByFolder, [folder]: id });
           // Off Claude the chat has no account (the Mac drops it): the meter and the chip must not keep claiming one.
           if (id !== CLAUDE) setAccountBySlot((m) => ({ ...m, [active]: "" }));
           if (state.sessionId) setProviderBySession({ ...providerBySession, [state.sessionId!]: id });
@@ -939,10 +967,15 @@ export default function App() {
     const next = sessionModesToSave(chats.slots, sessionModes);
     if (next) setSessionModes(next);
   }, [modesKey]);
+  // The chat on screen's, and every thread's: one moved to another provider from a phone left its preset behind unseen.
+  const presetsKey = Object.entries(chats.slots).map(([slot, s]) => (slot === active || chats.agents[slot] ? `${s.sessionId}:${presetBySlot[slot]}` : "")).join(" ");
   useEffect(() => {
-    const id = presetBySlot[active];
-    if (state.sessionId && id && presetBySession[state.sessionId] !== id) setPresetBySession({ ...presetBySession, [state.sessionId]: id });
-  }, [presetBySlot[active], state.sessionId]);
+    const news = Object.entries(chats.slots).flatMap(([slot, s]): [string, string][] => {
+      const id = slot === active || chats.agents[slot] ? presetBySlot[slot] : undefined;
+      return s.sessionId && id && presetBySession[s.sessionId] !== id ? [[s.sessionId, id]] : [];
+    });
+    if (news.length) setPresetBySession({ ...presetBySession, ...Object.fromEntries(news) });
+  }, [presetsKey]);
 
   // With no model chosen, whatever claude runs is Claude Code's default: remember it so the menu can name it.
   // And for an alias, the version it currently resolves to.
@@ -1129,6 +1162,9 @@ export default function App() {
     const lead = savedRole?.role === "worker" ? savedRole.parent : null;
     const h = presetFor(can, presetBySession[sessionId] ?? (lead ? (presetBySlot[lead] ?? presetByFolder[chats.slots[lead]?.folder ?? folder]) : presetByFolder[folder]));
     setPresetBySlot((all) => ({ ...all, [slot]: h.id }));
+    // A thread's own model and effort, when they were changed on it.
+    const own = threadPrefs[sessionId];
+    if (own) ownPrefs.current[slot] = { ...own, thread: true };
     to(slot)(reuse ? { type: "restarting" } : { type: "folder_opened", folder, ...(title ? { title } : {}) });
     if (info) to(slot)({ type: "provider_set", provider: info });
     to(slot)({ type: "mode_changed", mode, autoApprove, flavourStart, explainStart });
@@ -1155,8 +1191,9 @@ export default function App() {
         slot,
         binary,
         folder,
-        // A thread comes back on its project's preset, as any chat there, or on the model it was started on when one was asked for.
-        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" && !as.adopted && as.model ? { model: as.model } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true, ...(as.coordinator ? { coordinator: true } : {}), ...(as.review?.on ? { review_threads: true } : {}) } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.readOnly, ...(as.adopted ? { adopted: true } : {}) } } : {}) },
+        // A thread comes back on its project's preset, as any chat there, or on the model it was started on when one was asked for,
+        // or on its own when they were changed on it.
+        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" && !as.adopted && as.model && !own ? { model: as.model } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true, ...(as.coordinator ? { coordinator: true } : {}), ...(as.review?.on ? { review_threads: true } : {}) } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.readOnly, ...(as.adopted ? { adopted: true } : {}) } } : {}) },
         sessionId,
       );
     // A worker waits for its main agent: if that one didn't open, this one stays closed too, under it, where Retry can try again.
@@ -1923,6 +1960,8 @@ export default function App() {
   const switchPreset = (h: Preset, slot = active) => changeOrAsk(slot, { preset: h.id }, () => unlessBackground(slot, () => applyPreset(h, slot)));
   // `remember`: it also becomes the folder's preset, for the project's next chats; a phone's switch doesn't (nobody chose it at the Mac).
   const applyPreset = (h: Preset, slot: string, remember = true) => {
+    // A preset picked for a thread takes the place of its own model and effort.
+    if (ownPrefs.current[slot]?.thread) setThreadOwn(slot, null);
     setPresetBySlot((all) => ({ ...all, [slot]: h.id }));
     const folder = chats.slots[slot]?.folder;
     if (!folder) return;
@@ -1948,13 +1987,14 @@ export default function App() {
     const next = queueChange(prev, change, when, currentOf(slot));
     putSwitch(slot, next && { ...next, phone: !!prev?.phone || phone });
     // Stopped once: another change asked for now doesn't stop it again.
-    if (next?.when === "now" && !s.stopRequested && (s.status === "running" || hasPendingPrompt(s.items))) stopIn(slot);
+    if (next?.when === "now" && !s.stopRequested && (s.status === "running" || hasPendingPrompt(s.items))) stopIn(slot, false, true);
   };
   // A change picked at the Mac: made at once on a chat doing nothing, else asked about.
   const changeOrAsk = (slot: string, change: Change, apply: () => void) => {
     const s = chats.slots[slot];
     if (!s || !isBusy(s)) return apply();
-    // A chat and its threads work together: one isn't stopped and restarted under the others.
+    // A chat and its threads work together: one isn't stopped and restarted under the others. (A thread's provider, model and effort
+    // are its own affair: a phone's change to those waits as any chat's does, see `remoteQueueRef`.)
     if (holdsAgents(slot) || chats.agents[slot]) return to(slot)({ type: "notice", text: "A chat with threads, and its threads, change once they have finished their turn." });
     setAskSwitch({ slot, change });
   };
@@ -2048,7 +2088,8 @@ export default function App() {
     }
   }, [chats.slots, switches]);
   // A phone's change to a working chat (the backend checked it as it checks one to an idle chat; this window checks it again):
-  // held until it is applied. Not a team's Lead or agent, which a phone doesn't switch.
+  // held until it is applied. Not a chat with threads, nor a thread's Permissions (the backend refuses those in words); a thread's
+  // provider, model and effort wait as any chat's.
   const remoteQueueRef = useRef<(r: { slot: string; change: unknown; when: string }) => void>(() => {});
   // What was waiting when the Settings read comes back, not when the phone asked.
   const queueSwitchRef = useRef(queueSwitch);
@@ -2057,7 +2098,7 @@ export default function App() {
     const s = chats.slots[r.slot];
     const change = changeOf(r.change);
     const when = r.when === "now" || r.when === "finished" ? r.when : null;
-    if (!s || !change || !when || hasThreads(chats, r.slot) || chats.agents[r.slot] || s.status === "asleep" || s.backgroundTasks.length > 0) return;
+    if (!s || !change || !when || hasThreads(chats, r.slot) || (chats.agents[r.slot] && !change.conversation) || s.status === "asleep" || s.backgroundTasks.length > 0) return;
     // The provider's settings are checked by the backend when they are applied.
     if (change.conversation) return queueSwitch(r.slot, change, when, true);
     // The rest as a phone's change to an idle chat is (any window can emit this): a preset this window lists, Auto only where
@@ -2084,12 +2125,24 @@ export default function App() {
     switchPreset(custom);
   };
   const presetOn = presetOf(active).id !== DEFAULT_HARNESS;
+  // A thread's model or effort changes on that thread alone, on any preset. What it ran on: its own, or the model it was started on.
+  const onThread = (patch: Partial<{ model: string | null; effort: string | null }>) => {
+    const now = settingsFor(active);
+    const started = ownPrefs.current[active] ? undefined : chats.agents[active]?.model;
+    setThreadOwn(active, { model: started ?? now.model, effort: now.effort, ...patch });
+  };
 
   // Effort is a launch flag, so the chat's claude restarts on the same session to pick it up (like the mode).
   // The effort and model are each provider's own: Claude's are the app-wide ones, another provider's are kept beside them.
   const changeEffort = (next: string | null) => {
-    if (presetOn) return customize({ effort: next });
+    const thread = isThread(active);
+    if (presetOn && !thread) return customize({ effort: next });
     unlessBackground(active, () => {
+      if (thread) {
+        onThread({ effort: next });
+        if (state.folder) restart(active, state.mode, next);
+        return;
+      }
       const own = ownPrefs.current[active];
       if (own) {
         ownPrefs.current[active] = { ...own, effort: next };
@@ -2103,6 +2156,11 @@ export default function App() {
   // For every open chat on the same provider: applies in-band from each one's next message (or, for a provider whose model
   // is fixed while it runs, from its next start), and to new chats and restarts. Chats on a preset keep the preset's model.
   const chooseModel = (next: string | null) => {
+    if (isThread(active)) {
+      onThread({ model: next });
+      api.setModel(active, next).catch((e) => dispatch({ type: "failed", text: errText(e) }));
+      return;
+    }
     if (presetOn) return customize({ model: next });
     const own = ownPrefs.current[active];
     if (own) {
@@ -2120,9 +2178,10 @@ export default function App() {
 
   // `byUser`: the user pressed Stop. Lantern's own stops (the plan pause, a switch made "now") are not theirs, and a
   // thread's coordinator must not be told the user stopped it (see orchestra::note_user_stop).
-  const stopIn = (slot: string, byUser = false) => {
+  // `switching`: stopped for a change of its settings, after which it carries on: a thread's coordinator isn't told of that end.
+  const stopIn = (slot: string, byUser = false, switching = false) => {
     to(slot)({ type: "stop_requested" });
-    api.interrupt(slot, byUser).catch((e) => to(slot)({ type: "stop_failed", text: errText(e) }));
+    api.interrupt(slot, byUser, switching).catch((e) => to(slot)({ type: "stop_failed", text: errText(e) }));
   };
   const stop = () => stopIn(active, true);
 
@@ -3462,8 +3521,8 @@ export default function App() {
       status={state.status}
       waiting={state.status === "running" && hasPendingPrompt(state.items)}
       provider={state.provider}
-      // A coordinator can change provider with its threads open (they stay on theirs); a thread stays on the one it was started on.
-      providers={providers.multi && state.folder && !chats.agents[active] ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
+      // A coordinator can change provider with its threads open (they stay on theirs), and a thread on its own.
+      providers={providers.multi && state.folder ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
       accounts={accounts.length > 0 && activeProvider === CLAUDE && state.folder && !followsLead(chats, active) ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0, threads: threadAccounts.threadsOn(active).length, moving: threadsMoving(active) } : undefined}
       onSend={(text, draft, images) => {
         if (!images && addTodoFromBox(text)) return;

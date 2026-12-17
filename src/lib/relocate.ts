@@ -56,6 +56,8 @@ export const NOT_FOLDER_KEYED = [
   "session.agentIds",
   // The provider a session runs on (set only for one that isn't Claude's), and each other provider's model and effort.
   "settings.providerBySession",
+  // A thread's own model and effort, by its session.
+  "settings.threadPrefsBySession",
   // The Claude account a session ran on (set only for one that isn't on the default login).
   "settings.accountBySession",
   "settings.providerPrefs",

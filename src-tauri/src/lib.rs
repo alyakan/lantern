@@ -1010,7 +1010,7 @@ impl remote::gateway::Host for RemoteHost {
         let app = self.app.clone();
         Box::pin(async move {
             // A phone's Stop is the user's.
-            stop_turn(&app, &slot, true).await;
+            stop_turn(&app, &slot, true, false).await;
             Ok(())
         })
     }
@@ -1190,6 +1190,20 @@ impl remote::gateway::Host for RemoteHost {
     }
 
     fn queue_switch(&self, slot: &str, change: serde_json::Value, when: remote::protocol::RemoteWhen) -> Result<(), String> {
+        let state = self.app.state::<AppState>();
+        // Said to the phone now: the window holds no change for a chat with threads, and a turn isn't stopped for one that would be
+        // refused once it has.
+        if !state.orchestra.workers_of(slot).is_empty() {
+            return Err("A chat with threads is changed once it has finished its turn.".into());
+        }
+        if state.orchestra.parent_of(slot).is_some() && change["conversation"].is_null() {
+            return Err("A thread's Permissions are changed once it has finished its turn.".into());
+        }
+        let role = state.slots.get(slot)?.config.lock().unwrap().as_ref().map(|c| c.helper.role.clone());
+        let to = change["conversation"]["provider"].as_str().and_then(|id| serde_json::from_value::<ProviderId>(serde_json::json!(id)).ok());
+        if let Some(why) = role.zip(to).and_then(|(role, to)| move_refused(&role, to)) {
+            return Err(why.into());
+        }
         self.app.emit("remote-queue-switch", serde_json::json!({ "slot": slot, "change": change, "when": when.as_str() })).map_err(|e| e.to_string())
     }
 
@@ -1544,12 +1558,15 @@ impl remote::gateway::Host for RemoteHost {
 /// answered any more, and every client is told so. The stop itself is told first, so what the interrupt leaves behind (the
 /// step it was in the middle of, and the turn's end) reads as stopped rather than as the work failing.
 /// `by_user`: the user pressed Stop (in the window or on a phone), not Lantern (a plan pause, a switch made "now"): if it
-/// is a thread, its coordinator hears that the user stopped it.
-async fn stop_turn(app: &AppHandle, slot: &str, by_user: bool) {
+/// is a thread, its coordinator hears that the user stopped it. `switching`: stopped for a change of the chat's settings, and it
+/// carries on once that is made: its coordinator isn't told of a turn that isn't over.
+async fn stop_turn(app: &AppHandle, slot: &str, by_user: bool, switching: bool) {
     let state = app.state::<AppState>();
     let Ok(s) = state.slots.get(slot) else { return };
     if by_user {
         state.orchestra.note_user_stop(slot);
+    } else if switching {
+        state.orchestra.note_switch_stop(slot);
     }
     publish_state(&state, slot, ui_event::UiEvent::TurnStopping);
     // A message on its way holds the session: it interrupts as soon as it's in (see slots::Sending), unless it was sent
@@ -1714,7 +1731,10 @@ impl orchestra::Host for AppHost {
             // The main agent's mode may have been lowered while this one started (the mode it was given was read before):
             // checked again now that it runs, so a restart that missed it can't leave it freer than its main agent.
             lower_worker(&self.app, &state, &req.slot, main_ceiling(&state, &parent_slot)).await;
-            send_text(&self.app, &req.slot, &s, &req.brief, Vec::new()).await.map(|_| ())
+            send_text(&self.app, &req.slot, &s, &req.brief, Vec::new()).await.map(|_| ())?;
+            // Kept with its conversation, as its coordinator's later messages are: moved to another provider, the thread is handed it.
+            state.conversations.observe(&req.slot, &mut ui_event::UiEvent::AgentMessage { from: "main agent".into(), text: req.brief.clone() });
+            Ok(())
         })
     }
 
@@ -1775,7 +1795,7 @@ impl orchestra::Host for AppHost {
             // on Claude.
             if let Some(id) = cfg.endpoint.as_ref().map(|e| e.id.clone()) {
                 if let Some(main) = state.orchestra.parent_of(slot) {
-                    may_wake_there(&state, &main, &cfg.helper.role, &id)?;
+                    may_wake_there(&state, &main, &cfg.helper.role, &id, state.conversations.picked(slot, &id))?;
                 }
                 on_saved_endpoint(&state, &mut cfg).await.map_err(|e| endpoints::hide(e, &endpoint_words(&state, &id)))?;
             }
@@ -2355,15 +2375,16 @@ fn threads_words(store: &endpoints::EndpointStore, configs: impl IntoIterator<It
 }
 
 /// Whether a thread of `main` may start again on endpoint `id`: as when it was started, so a switch turned off since holds. A chat
-/// the user started there themselves and moved under `main` (it runs as the ordinary chat it was) needs no switch.
-fn may_wake_there(state: &AppState, main: &str, role: &Role, id: &str) -> Result<(), String> {
+/// the user started there themselves and moved under `main` (it runs as the ordinary chat it was) needs no switch, nor does a
+/// thread the user moved there (`picked`, see `conversations::Conversation::picked`).
+fn may_wake_there(state: &AppState, main: &str, role: &Role, id: &str, picked: bool) -> Result<(), String> {
     let lead = state.slots.get(main).ok().and_then(|s| s.config.lock().unwrap().clone());
-    wake_target(&state.endpoints, lead.as_ref(), role, id)
+    wake_target(&state.endpoints, lead.as_ref(), role, id, picked)
 }
 
-fn wake_target(store: &endpoints::EndpointStore, lead: Option<&SessionConfig>, role: &Role, id: &str) -> Result<(), String> {
+fn wake_target(store: &endpoints::EndpointStore, lead: Option<&SessionConfig>, role: &Role, id: &str, picked: bool) -> Result<(), String> {
     match role {
-        Role::Worker { .. } => store.thread_target(id, !wake_needs_switch(lead, role, id)),
+        Role::Worker { .. } => store.thread_target(id, picked || !wake_needs_switch(lead, role, id)),
         _ => Ok(()),
     }
 }
@@ -2386,10 +2407,31 @@ fn endpoint_words(state: &AppState, id: &str) -> Vec<endpoints::Private> {
     state.endpoints.get(id).map(|e| endpoints::address_words(&e.url, &e.name)).unwrap_or_default()
 }
 
-/// Why a chat's provider, model and effort can't be changed from its settings, if they can't: a thread's are its coordinator's
-/// to choose (it started it on them), and it stays on them. A coordinator's can, threads and all (see `handoff_lead`).
-fn settings_refused(role: &Role) -> Option<&'static str> {
-    matches!(role, Role::Worker { .. }).then_some("A thread stays on the provider its coordinator started it on. Change the coordinator's provider instead; its new threads start there.")
+/// Why a chat in `role` can't be moved to `provider` from its settings, if it can't: a read-only thread stays read-only, which
+/// Antigravity can't promise (start_thread refuses it there too). Any other thread moves as its coordinator and every chat does.
+fn move_refused(role: &Role, provider: ProviderId) -> Option<&'static str> {
+    (matches!(role, Role::Worker { read_only: true, .. }) && provider == ProviderId::Antigravity)
+        .then_some("This thread is read-only, and Antigravity has no mode that keeps it from writing, so it can't run there. Choose another provider.")
+}
+
+/// `cfg`, of a chat moved from its settings to `provider` (on `endpoint`, with the model it runs there), as it starts there: nothing
+/// of what it ran on before, and no freer than `ceiling` (a thread's coordinator's, see `cap_mode`) or than the provider allows.
+fn move_to(cfg: &mut SessionConfig, provider: ProviderId, binary: std::path::PathBuf, endpoint: Option<(GatewayLaunch, String)>, model: Option<String>, effort: Option<String>, ceiling: Option<Mode>) -> Result<(), String> {
+    cfg.provider = provider;
+    // An account is Claude Code's own: a chat moved to Codex or an endpoint leaves it behind.
+    cfg.config_dir = None;
+    cfg.binary = binary;
+    cfg.resume = None;
+    cfg.advisor = None;
+    cfg.subagent_model = None;
+    (cfg.endpoint, cfg.model) = match endpoint {
+        Some((launch, model)) => (Some(launch), Some(model)),
+        None => (None, model),
+    };
+    // After the endpoint is known: whether Auto is allowed on it is the user's choice for that endpoint.
+    cap_mode(cfg, ceiling);
+    cfg.effort = if chat_capabilities(cfg).supports_effort { checked_effort(effort)? } else { None };
+    Ok(())
 }
 
 /// What a chat that changed provider is told before the conversation it goes on from. A coordinator's threads go on running on
@@ -2524,7 +2566,7 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
         // Every start of a thread that isn't running, whoever asks for it, needs its endpoint's switch. One that is running is
         // only started again (to lower its mode, say), which must never fail for this and leave the old claude going.
         if let (false, Some(e), Some(main)) = (is_running(session.as_ref()), &cfg.endpoint, state.orchestra.parent_of(id)) {
-            may_wake_there(&state, &main, &cfg.helper.role, &e.id)?;
+            may_wake_there(&state, &main, &cfg.helper.role, &e.id, state.conversations.picked(id, &e.id))?;
         }
         on_leads_account(&state, id, &mut cfg);
         // Told to a main agent whenever it starts, as its providers are: those switched on now.
@@ -2646,6 +2688,9 @@ struct Settings {
     /// The user's notes for the project (see args::clean_project_notes). A worker's are its Lead's, whatever it sends.
     #[serde(default)]
     project_notes: Option<String>,
+    /// The user moved this conversation to its endpoint themselves. Read from the saved conversation, never from the window.
+    #[serde(skip)]
+    picked: bool,
 }
 
 /// Whose worker a restored chat is.
@@ -2769,6 +2814,7 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
     };
     let ceiling = settings.worker.as_ref().map(|w| main_ceiling(state, &w.parent));
     let woken_by = settings.worker.as_ref().map(|w| w.parent.clone());
+    let picked = settings.picked;
     // A thread's folder is a worktree of its coordinator's project, so it gets the notes that one started with.
     let notes = match &settings.worker {
         Some(w) => state.slots.get(&w.parent).ok().and_then(|s| s.config.lock().unwrap().as_ref().and_then(notes_for_thread)),
@@ -2804,7 +2850,7 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
         config_dir,
     };
     if let (Some(main), Some(e)) = (&woken_by, &cfg.endpoint) {
-        may_wake_there(state, main, &cfg.helper.role, &e.id)?;
+        may_wake_there(state, main, &cfg.helper.role, &e.id, picked)?;
     }
     cfg.helper.coordinator = cfg.helper.role == Role::Main && settings.coordinator;
     cfg.helper.review_threads = cfg.helper.role == Role::Main && settings.review_threads;
@@ -3237,7 +3283,6 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
         if state.remote.hub.has_background(slot) { return Err("This chat has background tasks. Stop them before changing its provider or settings.".into()); }
         let info = state.remote.hub.chat(slot).ok_or("This chat is not open")?;
         if !matches!(info.status, remote::hub::ChatStatus::Idle) { return Err("Wait until this chat has finished before changing it.".into()); }
-        if let Some(why) = settings_refused(&cfg.helper.role) { return Err(why.into()); }
         let current_id = cfg.endpoint.as_ref().map(|e|format!("gateway:{}",e.id)).unwrap_or_else(||cfg.provider.name().into());
         let switching_provider = change.get("provider").and_then(|v|v.as_str()).is_some_and(|id|id != current_id);
         if let Some(id) = change.get("provider").and_then(|v| v.as_str()).filter(|_|switching_provider) {
@@ -3246,6 +3291,7 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
                 None => (serde_json::from_value::<ProviderId>(serde_json::json!(id)).map_err(|_| "Unknown provider")?, None),
             };
             let leads = cfg.helper.role == Role::Main;
+            if let Some(why) = move_refused(&cfg.helper.role, provider) { return Err(why.into()); }
             if leads {
                 lead_provider(provider)?;
                 // Its threads still following it to another Claude account (a thread under a Claude coordinator is on its
@@ -3274,33 +3320,23 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             }
             let mut chat = conversation_in(&state, &mut session, &cfg, conversation_id).await?;
             let previous_chat = chat.clone();
-            cfg.provider = provider;
-            // An account is Claude Code's own: a chat moved to Codex or an endpoint leaves it behind.
-            cfg.config_dir = None;
-            cfg.binary = binary;
-            cfg.resume = None;
-            cfg.model = change.get("model").and_then(|v| v.as_str()).map(str::to_string);
-            cfg.advisor = None;
-            cfg.subagent_model = None;
-            cfg.endpoint = if provider == ProviderId::Gateway {
-                let (endpoint, model) = gateway_for(&state, endpoint.as_deref(), cfg.model.clone(), &cfg.folder).await?;
-                cfg.model = Some(model); Some(endpoint)
-            } else { None };
-            // After the endpoint is known: whether Auto is allowed on it is the user's choice for that endpoint.
-            let caps = chat_capabilities(&cfg);
-            if !caps.supports_auto_mode { cfg.mode = if cfg.mode == Mode::Steps { Mode::Steps } else { Mode::Ask }; cfg.auto_approve = false; }
-            cfg.effort = if caps.supports_effort { checked_effort(change.get("effort").and_then(|v|v.as_str()).map(str::to_string))? } else { None };
+            let asked = |key: &str| change.get(key).and_then(|v| v.as_str()).map(str::to_string);
+            let there = if provider == ProviderId::Gateway { Some(gateway_for(&state, endpoint.as_deref(), asked("model"), &cfg.folder).await?) } else { None };
+            move_to(&mut cfg, provider, binary, there, asked("model"), asked("effort"), worker_ceiling(&state, slot))?;
             // Its helper as the new provider's: what it may publish, and a coordinator's job and the providers its threads may use.
             cfg.helper = helper_again(&s, &cfg, cfg.helper.role.clone())?;
             if leads {
                 cfg.helper.providers = providers;
             }
             // Context is data from the earlier conversation, not a new user instruction.
-            let handoff = conversations::handoff_note(&handoff_lead(&state.orchestra.roster(slot)), &chat.handoff(handoff_room(&cfg)));
+            let threads = if leads { state.orchestra.roster(slot) } else { String::new() };
+            let handoff = conversations::handoff_note(&handoff_lead(&threads), &chat.handoff(handoff_room(&cfg)));
             cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(&handoff));
             chat.handoff = Some(handoff);
             chat.provider = provider;
             chat.endpoint = cfg.endpoint.as_ref().map(|e| e.id.clone());
+            // The user's own choice: a thread there starts again without that endpoint's "chats may start threads here".
+            chat.picked = chat.endpoint.is_some();
             // Its threads stay on their own providers, but never freer than it now allows (its new provider may have no Auto):
             // lowered first, while it is held, so none is ever above it. One mid-turn isn't cut off, and one that can't be
             // restarted lower stops the switch: either way it is said, and nothing has changed.
@@ -3358,7 +3394,7 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
         state.conversations.configure(slot, &cfg);
         let provider = chat_info(&cfg);
         let id = cfg.endpoint.as_ref().map(|e| format!("gateway:{}", e.id)).unwrap_or_else(|| cfg.provider.name().into());
-        let _ = app.emit("conversation-configured", serde_json::json!({"slot":slot,"provider":{"id":id,"capabilities":provider.capabilities},"mode":cfg.mode,"autoApprove":cfg.auto_approve,"model":cfg.model,"effort":cfg.effort}));
+        let _ = app.emit("conversation-configured", serde_json::json!({"slot":slot,"provider":{"id":id,"capabilities":provider.capabilities},"moved":switching_provider,"mode":cfg.mode,"autoApprove":cfg.auto_approve,"model":cfg.model,"effort":cfg.effort}));
         let name = cfg.endpoint.as_ref().and_then(|e|state.endpoints.get(&e.id)).map(|e|e.name).unwrap_or_else(||cfg.provider.display_name().into());
         state.remote.hub.set_provider(slot, (cfg.provider != ProviderId::Claude).then_some(name.as_str()));
     }
@@ -3391,7 +3427,7 @@ async fn conversation_in(state: &AppState, session: &mut Option<Session>, cfg: &
         let path = history::transcript_path_with_aliases(&root, &cfg.folder, &aliases_for(state, &cfg.folder.to_string_lossy()), &native)?;
         history::replay(&path).events
     };
-    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
+    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), picked: false, handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
 }
 
 /// Continues a long chat in a fresh session of the same provider, with only the words of the conversation carried over (as a
@@ -3894,8 +3930,13 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     if was_paused {
         publish(app, slot, ui_event::UiEvent::AutoPaused { paused: false });
     }
-    // Said to a worker by the user themselves: its main agent hears of it with its next wake-up.
-    state.orchestra.note_user_message(slot, text);
+    // Said to a worker by the user themselves: its main agent hears of it with its next wake-up. Lantern's own (the carry-on after
+    // a switch) is nobody's message.
+    if sender == Sender::Lantern {
+        state.orchestra.carries_on(slot);
+    } else {
+        state.orchestra.note_user_message(slot, text);
+    }
     Ok(turn)
 }
 
@@ -4548,8 +4589,8 @@ async fn stop_task(state: State<'_, AppState>, slot: String, task_id: String) ->
 }
 
 #[tauri::command]
-async fn interrupt(app: AppHandle, slot: String, by_user: Option<bool>) -> Result<(), String> {
-    stop_turn(&app, &slot, by_user.unwrap_or(false)).await;
+async fn interrupt(app: AppHandle, slot: String, by_user: Option<bool>, switching: Option<bool>) -> Result<(), String> {
+    stop_turn(&app, &slot, by_user.unwrap_or(false), switching.unwrap_or(false)).await;
 
     Ok(())
 }
@@ -5552,7 +5593,7 @@ async fn open_session(
 ) -> Result<OpenedSession, String> {
     let s = slot_for(&app, &state, &slot)?;
     let archived = state.conversations.get(&session_id);
-    if let Some(chat) = &archived { settings.provider = chat.provider; settings.endpoint = chat.endpoint.clone(); settings.model = chat.model.clone(); settings.effort = chat.effort.clone(); }
+    if let Some(chat) = &archived { settings.provider = chat.provider; settings.endpoint = chat.endpoint.clone(); settings.model = chat.model.clone(); settings.effort = chat.effort.clone(); settings.picked = chat.picked; }
     // A worker of a main agent that isn't open (it was closed, or restored on its own) reopens as an ordinary chat.
     if settings.worker.as_ref().is_some_and(|w| !state.orchestra.is_main(&w.parent)) {
         settings.worker = None;
@@ -5625,7 +5666,7 @@ async fn open_session(
         relocate::Ready::Resumable(path) => {
             let mut replayed = tauri::async_runtime::spawn_blocking(move || history::replay(&path)).await.map_err(|e| e.to_string())?;
             // The window gets the last turns; the change tracker below is filled from every edit of the session, shown or not.
-            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
+            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), picked: false, handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
             let page = history::page(std::mem::take(&mut replayed.events), None, history::PAGE_TURNS);
             // Registered before it starts, so its first events are seen, and unregistered if it never does.
             if let Some(w) = worker {
@@ -6574,7 +6615,7 @@ mod tests {
         assert_ne!(AutoTurn::WebAutoRun, AutoTurn::Lantern { notes: false });
     }
 
-    fn thread_config() -> SessionConfig {
+    pub(crate) fn thread_config() -> SessionConfig {
         SessionConfig {
             provider: ProviderId::Claude,
             binary: "/usr/bin/true".into(),
@@ -6594,12 +6635,61 @@ mod tests {
         }
     }
 
-    /// A coordinator can change provider with its threads open; a thread can't (its coordinator chose it).
+    /// A coordinator and a thread can both change provider; a read-only thread not to the one that can't keep it read-only.
     #[test]
-    fn a_coordinator_changes_provider_with_its_threads_and_a_thread_stays_on_its_own() {
-        assert_eq!(settings_refused(&Role::Main), None);
-        assert_eq!(settings_refused(&Role::Normal), None);
-        assert!(settings_refused(&Role::Worker { name: "w".into(), read_only: false }).unwrap().contains("Change the coordinator's provider instead"));
+    fn a_thread_moves_to_any_provider_but_a_read_only_one_not_to_antigravity() {
+        let worker = |read_only| Role::Worker { name: "w".into(), read_only };
+        for to in [ProviderId::Claude, ProviderId::Codex, ProviderId::Gemini, ProviderId::Gateway] {
+            for role in [Role::Main, Role::Normal, worker(false), worker(true)] {
+                assert_eq!(move_refused(&role, to), None, "{role:?} {to:?}");
+            }
+        }
+        for role in [Role::Main, Role::Normal, worker(false)] {
+            assert_eq!(move_refused(&role, ProviderId::Antigravity), None);
+        }
+        assert!(move_refused(&worker(true), ProviderId::Antigravity).unwrap().contains("read-only"));
+    }
+
+    /// A moved thread keeps its name, role, folder and notes, runs on the new provider's model and effort, and has nothing of the
+    /// old one's; its account is its coordinator's when both are on Claude.
+    #[test]
+    fn a_moved_thread_is_the_same_thread_on_the_new_provider() {
+        let role = Role::Worker { name: "Login form".into(), read_only: true };
+        let on_claude = SessionConfig { config_dir: Some("/accounts/work".into()), resume: Some("aaaa".into()), model: Some("opus".into()), effort: Some("high".into()), advisor: Some("opus".into()), subagent_model: Some("haiku".into()), helper: HelperConfig { role: role.clone(), project_notes: Some("Use pnpm.".into()), ..thread_config().helper }, ..thread_config() };
+        let mut cfg = on_claude.clone();
+        move_to(&mut cfg, ProviderId::Codex, "/bin/codex".into(), None, Some("gpt-5".into()), Some("low".into()), Some(Mode::Ask)).unwrap();
+        assert_eq!((cfg.provider, cfg.model.as_deref(), cfg.effort.as_deref(), cfg.binary.to_str()), (ProviderId::Codex, Some("gpt-5"), Some("low"), Some("/bin/codex")));
+        assert_eq!((&cfg.config_dir, &cfg.resume, &cfg.advisor, &cfg.subagent_model), (&None, &None, &None, &None));
+        assert_eq!((&cfg.folder, &cfg.helper.role, cfg.helper.project_notes.as_deref()), (&on_claude.folder, &role, Some("Use pnpm.")));
+        // Off Claude it has no account; back on it, its coordinator's.
+        let lead = Some((ProviderId::Claude, Some(std::path::PathBuf::from("/accounts/lead"))));
+        assert_eq!(thread_account(cfg.provider, lead.clone()), None);
+        move_to(&mut cfg, ProviderId::Claude, "/bin/claude".into(), None, None, None, Some(Mode::Ask)).unwrap();
+        assert_eq!((cfg.model.as_deref(), cfg.effort.as_deref()), (None, None));
+        assert_eq!(thread_account(cfg.provider, lead), Some(Some("/accounts/lead".into())));
+    }
+
+    /// Never freer than its coordinator, nor on Auto where the new provider has none; a chat with no coordinator only the latter.
+    #[test]
+    fn a_moved_thread_stays_under_its_coordinators_permissions() {
+        let auto = || SessionConfig { mode: Mode::Auto, ..thread_config() };
+        let endpoint = |auto_mode| Some((GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode, context_tokens: None, lean: false }, "qwen4".to_string()));
+        let moved = |to, there, ceiling| {
+            let mut cfg = auto();
+            move_to(&mut cfg, to, "/bin/x".into(), there, None, Some("high".into()), ceiling).unwrap();
+            cfg
+        };
+        assert_eq!(moved(ProviderId::Claude, None, Some(Mode::Ask)).mode, Mode::Ask);
+        assert_eq!(moved(ProviderId::Claude, None, Some(Mode::Auto)).mode, Mode::Auto);
+        assert_eq!(moved(ProviderId::Gateway, endpoint(false), Some(Mode::Auto)).mode, Mode::Ask);
+        assert_eq!(moved(ProviderId::Gateway, endpoint(true), Some(Mode::Ask)).mode, Mode::Ask);
+        let there = moved(ProviderId::Gateway, endpoint(true), None);
+        assert_eq!((there.mode, there.model.as_deref(), there.endpoint.unwrap().id.as_str()), (Mode::Auto, Some("qwen4"), "pc"));
+        assert_eq!(moved(ProviderId::Gateway, endpoint(false), None).mode, Mode::Ask);
+        // Step by step stays Step by step, without its auto-approve where there is no Auto.
+        let mut steps = SessionConfig { mode: Mode::Steps, auto_approve: true, ..thread_config() };
+        move_to(&mut steps, ProviderId::Gateway, "/bin/x".into(), endpoint(false), None, None, None).unwrap();
+        assert_eq!((steps.mode, steps.auto_approve), (Mode::Steps, false));
     }
 
     /// The handoff names the coordinator's threads (ids, names, branches, status), and says nothing of threads when it has none.
@@ -6678,19 +6768,22 @@ mod tests {
         assert_eq!(spawn_target(&now, &thread_config(), ProviderId::Codex, None), Ok(None));
         for lead in [thread_config(), on("pc")] {
             assert!(spawn_target(&now, &lead, gateway, Some("deepseek")).unwrap_err().contains("hasn't let other chats"));
-            assert!(wake_target(&now, Some(&lead), &worker, "deepseek").is_err());
+            assert!(wake_target(&now, Some(&lead), &worker, "deepseek", false).is_err());
+            // The user moved the thread there themselves: their choice, which needs no switch.
+            assert!(wake_target(&now, Some(&lead), &worker, "deepseek", true).is_ok());
         }
-        assert!(wake_target(&now, None, &worker, "deepseek").is_err() && wake_target(&now, None, &worker, "pc").is_ok());
-        assert!(wake_target(&now, Some(&on("deepseek")), &worker, "deepseek").is_ok());
+        assert!(wake_target(&now, None, &worker, "deepseek", false).is_err() && wake_target(&now, None, &worker, "pc", false).is_ok());
+        assert!(wake_target(&now, Some(&on("deepseek")), &worker, "deepseek", false).is_ok());
         // A chat the user moved under a coordinator is not its thread.
-        assert!(wake_target(&now, Some(&thread_config()), &Role::Normal, "deepseek").is_ok());
+        assert!(wake_target(&now, Some(&thread_config()), &Role::Normal, "deepseek", false).is_ok());
 
         // Removed: not from what the coordinator still has of it either.
         let gone = store(&[]);
         for asked in [Some("deepseek"), None] {
             assert_eq!(spawn_target(&gone, &on("deepseek"), gateway, asked), Err(endpoints::GONE.into()));
         }
-        assert!(wake_target(&gone, Some(&on("deepseek")), &worker, "deepseek").is_err());
+        assert!(wake_target(&gone, Some(&on("deepseek")), &worker, "deepseek", false).is_err());
+        assert!(wake_target(&gone, Some(&thread_config()), &worker, "deepseek", true).is_err());
 
         // Each thread's address and key are hidden, by its endpoint's name, or its id once that is removed.
         let said = || "https://pc.test with pc-key, deepseek.test with deepseek-key".to_string();
