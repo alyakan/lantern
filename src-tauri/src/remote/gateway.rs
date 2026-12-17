@@ -189,6 +189,10 @@ pub trait Host: Send + Sync + 'static {
     fn resolve_thread(&self, _slot: &str, _resolved: bool) -> Result<(), String> {
         Err("Resolve threads on your Mac.".into())
     }
+    /// Asks the window to turn a coordinator's "Let it answer its threads' approvals" on or off (the gateway has checked the chat is a Lead).
+    fn set_answer_approvals(&self, _slot: &str, _on: bool) -> Result<(), String> {
+        Err("Change this on your Mac.".into())
+    }
     /// Runs a command a phone typed after "!" in the chat's folder, in a terminal of its own, as the window's own "!" mode does
     /// (the gateway has checked the chat is open and awake, and that the id and the command are well formed). Its output comes
     /// back as the chat's events.
@@ -1806,6 +1810,14 @@ impl<'a> Session<'a> {
                 }
                 host.resolve_thread(&slot, resolved).map(|()| serde_json::Value::Null)
             }
+            Request::SetAnswerApprovals { slot, on } => {
+                let chat = self.gw.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+                // Only a chat that starts threads has it; a thread (a chat with a Lead) never does.
+                if chat.team.is_some() {
+                    return Err("Only a coordinator answers its threads' approvals.".into());
+                }
+                host.set_answer_approvals(&slot, on).map(|()| serde_json::Value::Null)
+            }
             Request::SetSingle { project } => {
                 let Some(folder) = project else { return host.set_single(None).map(|()| serde_json::Value::Null) };
                 // Only a project of the Mac's: the window shows whatever it is told.
@@ -2283,6 +2295,10 @@ pub(crate) mod tests {
         }
         fn resolve_thread(&self, slot: &str, resolved: bool) -> Result<(), String> {
             self.switched.lock().unwrap().push(format!("{slot}:resolve:{resolved}"));
+            Ok(())
+        }
+        fn set_answer_approvals(&self, slot: &str, on: bool) -> Result<(), String> {
+            self.switched.lock().unwrap().push(format!("{slot}:answers:{on}"));
             Ok(())
         }
         fn storage(&self) -> Result<protocol::RemoteStorage, String> {
@@ -4830,6 +4846,23 @@ pub(crate) mod tests {
         assert_eq!(*r.host.switched.lock().unwrap(), vec!["w1:resolve:true".to_string(), "w1:resolve:false".to_string()]);
         for slot in ["lead", "nope"] {
             assert!(p.ask(resolve(slot, true)).await.1.is_some(), "{slot}");
+        }
+        assert_eq!(r.host.switched.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_phone_switches_a_leads_answering_of_its_threads_approvals_and_not_a_threads_or_an_unknown_chats() {
+        let r = rig();
+        r.hub.opened("lead", "/p");
+        r.hub.opened("w1", "/p-wt/w1");
+        r.hub.teamed("w1", Some("lead"), Some("Builder"), Some("/p"));
+        let (_, mut p) = paired(&r).await;
+        let set = |slot: &str, on: bool| Request::SetAnswerApprovals { slot: slot.into(), on };
+        assert!(p.ask(set("lead", true)).await.1.is_none());
+        assert!(p.ask(set("lead", false)).await.1.is_none());
+        assert_eq!(*r.host.switched.lock().unwrap(), vec!["lead:answers:true".to_string(), "lead:answers:false".to_string()]);
+        for slot in ["w1", "nope"] {
+            assert!(p.ask(set(slot, true)).await.1.is_some(), "{slot}");
         }
         assert_eq!(r.host.switched.lock().unwrap().len(), 2);
     }

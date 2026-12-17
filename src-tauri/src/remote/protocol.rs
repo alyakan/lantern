@@ -15,7 +15,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// since a Mac that doesn't know a request ends the connection.
 /// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
 pub const FILES: &str = "files";
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS];
 
 /// A phone's messages go in a line of their own on the Mac (gateway::send_line): one sent while the link drops still goes, and
 /// sent again it waits for the first and is told how that went. A phone may send again what was lost with the link.
@@ -23,6 +23,9 @@ pub const SEND_LINE: &str = "sendline";
 /// The Mac has project coordinators: RemoteChat's `coordinator`, `resolved` and `suggestions`, and the requests StartCoordinator,
 /// StartSuggestedThread, DismissSuggestedThread and ResolveThread.
 pub const COORDINATOR: &str = "coordinator";
+/// A coordinator may answer its threads' harmless permission requests itself, when the user lets it: RemoteChat's `answers_approvals`
+/// and the request SetAnswerApprovals. (It does so only while the chat's Permissions are Auto; the Mac keeps the switch either way.)
+pub const ANSWER_APPROVALS: &str = "answerapprovals";
 
 /// A chat's project's pull requests, as the Mac's Pull requests tab shows them (Request::Pulls, Request::PullStep).
 pub const PHONE_PULLS: &str = "pulls";
@@ -527,6 +530,11 @@ pub struct RemoteChat {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub coordinator: bool,
+    /// On a coordinator (a Lead): its "Let it answer its threads' approvals" switch is on. Left out when it is off, and from a Mac that
+    /// doesn't say (one whose Welcome lacks "answerapprovals").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub answers_approvals: bool,
     /// A thread the user marked done on the Mac. Left out when it isn't.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -1047,7 +1055,7 @@ impl From<super::hub::ChatInfo> for RemoteChat {
         let folder = c.team.as_ref().and_then(|t| t.project.as_deref()).or(c.folder.as_deref());
         let project = folder.and_then(|f| std::path::Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
         let (lead, role) = c.team.map_or((None, None), |t| (Some(t.lead), t.role));
-        Self { slot: c.slot, title: c.title, project, status: c.status.into(), last_seq: c.last_seq, active_at: c.active_at, permissions: c.permissions.as_deref().and_then(RemotePermissions::parse), preset: c.preset, project_color: c.color, workflow: c.workflow.as_deref().and_then(RemoteWorkflow::parse), provider: c.provider, account: c.account, preview: c.preview, pending: c.pending, lead, role, coordinator: c.coordinator, resolved: c.resolved, suggestions: c.suggestions, ready_to_merge: c.ready_to_merge, auto_paused: c.auto_paused, session: c.session_id }
+        Self { slot: c.slot, title: c.title, project, status: c.status.into(), last_seq: c.last_seq, active_at: c.active_at, permissions: c.permissions.as_deref().and_then(RemotePermissions::parse), preset: c.preset, project_color: c.color, workflow: c.workflow.as_deref().and_then(RemoteWorkflow::parse), provider: c.provider, account: c.account, preview: c.preview, pending: c.pending, lead, role, coordinator: c.coordinator, answers_approvals: c.answers_approvals, resolved: c.resolved, suggestions: c.suggestions, ready_to_merge: c.ready_to_merge, auto_paused: c.auto_paused, session: c.session_id }
     }
 }
 
@@ -1474,6 +1482,10 @@ pub enum Request {
     /// Marks the thread `slot` (a chat that has a Lead) done, or open again: a resolved thread folds away. The Mac's window keeps it.
     /// Only sent to a Mac whose Welcome lists "coordinator".
     ResolveThread { slot: String, resolved: bool },
+    /// Turns the coordinator `slot`'s "Let it answer its threads' approvals" on or off (RemoteChat's `answers_approvals`). It works only while
+    /// the chat's Permissions are Auto, and the Mac says nothing different when they aren't. Only sent to a Mac whose Welcome lists
+    /// "answerapprovals".
+    SetAnswerApprovals { slot: String, on: bool },
     /// The projects a chat may be started in from the phone.
     Projects,
     /// Starts a chat in `project` (one of Projects' ids) with `text` as its first message, without switching what the Mac's
@@ -2008,7 +2020,7 @@ mod tests {
 
     #[test]
     fn a_chat_says_its_mode_and_preset_and_only_the_two_modes_are_taken() {
-        let info = |p: Option<&str>| crate::remote::hub::ChatInfo { slot: "a".into(), title: None, folder: None, session_id: None, status: crate::remote::hub::ChatStatus::Idle, last_seq: 0, active_at: 0, permissions: p.map(String::from), preset: Some("max".into()), color: None, workflow: None, provider: None, account: None, preview: None, pending: None, team: None, coordinator: false, resolved: false, suggestions: vec![], ready_to_merge: false, auto_paused: false };
+        let info = |p: Option<&str>| crate::remote::hub::ChatInfo { slot: "a".into(), title: None, folder: None, session_id: None, status: crate::remote::hub::ChatStatus::Idle, last_seq: 0, active_at: 0, permissions: p.map(String::from), preset: Some("max".into()), color: None, workflow: None, provider: None, account: None, preview: None, pending: None, team: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![], ready_to_merge: false, auto_paused: false };
         let auto = RemoteChat::from(info(Some("auto")));
         assert_eq!((auto.permissions, auto.preset.as_deref()), (Some(RemotePermissions::Auto), Some("max")));
         assert_eq!(RemoteChat::from(info(Some("ask"))).permissions, Some(RemotePermissions::Ask));
@@ -2169,7 +2181,7 @@ mod tests {
 
     #[test]
     fn a_chat_is_listed_by_its_projects_name_not_its_path() {
-        let info = crate::remote::hub::ChatInfo { slot: "a".into(), title: Some("t".into()), folder: Some("/Users/me/dev/lantern".into()), session_id: Some("s".into()), status: crate::remote::hub::ChatStatus::NeedsYou, last_seq: 4, active_at: 9, permissions: Some("auto".into()), preset: Some("balanced".into()), color: Some("#5b5bd6".into()), workflow: Some("steps".into()), provider: None, account: None, preview: Some("Bash npm test".into()), pending: None, team: None, coordinator: false, resolved: false, suggestions: vec![], ready_to_merge: false, auto_paused: false };
+        let info = crate::remote::hub::ChatInfo { slot: "a".into(), title: Some("t".into()), folder: Some("/Users/me/dev/lantern".into()), session_id: Some("s".into()), status: crate::remote::hub::ChatStatus::NeedsYou, last_seq: 4, active_at: 9, permissions: Some("auto".into()), preset: Some("balanced".into()), color: Some("#5b5bd6".into()), workflow: Some("steps".into()), provider: None, account: None, preview: Some("Bash npm test".into()), pending: None, team: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![], ready_to_merge: false, auto_paused: false };
         let chat = RemoteChat::from(info.clone());
         assert_eq!((chat.project.as_deref(), chat.status), (Some("lantern"), ChatStatus::NeedsYou));
         // Its conversation goes with it, which a phone finds it by once Lantern restarted and named its slot afresh; left out

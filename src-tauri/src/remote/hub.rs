@@ -59,6 +59,8 @@ pub struct ChatInfo {
     pub team: Option<TeamOf>,
     /// The chat is its project's coordinator, a thread the user marked done, and on a Lead the threads it suggested that wait.
     pub coordinator: bool,
+    /// On a chat that starts threads: it may answer its threads' approvals (the window's switch).
+    pub answers_approvals: bool,
     pub resolved: bool,
     pub suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
     /// A merge proposal for this thread waits for the user (said by its Lead's MergeProposed, not by the window).
@@ -93,6 +95,7 @@ pub struct Told {
     pub role: Option<String>,
     pub project: Option<String>,
     pub coordinator: bool,
+    pub answers_approvals: bool,
     pub resolved: bool,
     pub suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
 }
@@ -166,6 +169,7 @@ struct Log {
     team: Option<TeamOf>,
     /// Whether it is its project's coordinator, whether the user marked it done, and the threads it suggested that wait.
     coordinator: bool,
+    answers_approvals: bool,
     resolved: bool,
     suggestions: Vec<super::protocol::RemoteThreadSuggestion>,
     /// A merge proposal for it is open: its Lead said so (MergeProposed) and nothing has ended it (MergeResolved).
@@ -203,9 +207,11 @@ impl Log {
 
     /// A suggestion's words come from a model: control characters are stripped and the lengths capped, and a suggestion with no id
     /// or no name is dropped.
-    fn set_coordination(&mut self, coordinator: bool, resolved: bool, suggestions: &[super::protocol::RemoteThreadSuggestion]) {
+    fn set_coordination(&mut self, coordinator: bool, answers_approvals: bool, resolved: bool, suggestions: &[super::protocol::RemoteThreadSuggestion]) {
         let short = |s: &str, n: usize| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>();
         self.coordinator = coordinator;
+        // The window says it only for a chat that starts threads (any chat may, not only a project's coordinator).
+        self.answers_approvals = answers_approvals;
         self.resolved = resolved;
         self.suggestions = suggestions
             .iter()
@@ -237,7 +243,7 @@ impl Log {
         }
         self.set_color(t.color.as_deref());
         self.set_team(slot, t.lead.as_deref(), t.role.as_deref(), t.project.as_deref());
-        self.set_coordination(t.coordinator, t.resolved, &t.suggestions);
+        self.set_coordination(t.coordinator, t.answers_approvals, t.resolved, &t.suggestions);
         self.switch_pending = t.pending.clone();
         if let Some(w) = t.workflow.as_deref() {
             self.set_flow(w);
@@ -282,6 +288,7 @@ impl Log {
             pending: self.switch_pending.clone(),
             team: self.team.clone(),
             coordinator: self.coordinator,
+            answers_approvals: self.answers_approvals,
             resolved: self.resolved,
             suggestions: self.suggestions.clone(),
             ready_to_merge: self.merge_open,

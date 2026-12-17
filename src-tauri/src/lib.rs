@@ -1092,6 +1092,10 @@ impl remote::gateway::Host for RemoteHost {
         self.app.emit("remote-resolve-thread", remote::ResolveRequest { slot: slot.to_string(), resolved }).map_err(|e| e.to_string())
     }
 
+    fn set_answer_approvals(&self, slot: &str, on: bool) -> Result<(), String> {
+        self.app.emit("remote-set-answer-approvals", remote::AnswerApprovalsRequest { slot: slot.to_string(), on }).map_err(|e| e.to_string())
+    }
+
     fn set_single(&self, folder: Option<String>) -> Result<(), String> {
         self.app.emit("remote-single", remote::SingleRequest { folder }).map_err(|e| e.to_string())
     }
@@ -2707,6 +2711,7 @@ fn helper_again(slot: &Slot, cfg: &SessionConfig, role: Role) -> Result<HelperCo
     let mut helper = helper_config(slot, cfg.provider, role, cfg.helper.project_notes.clone())?;
     helper.coordinator = cfg.helper.coordinator && matches!(helper.role, Role::Main);
     helper.review_threads = cfg.helper.review_threads && matches!(helper.role, Role::Main);
+    helper.answer_approvals = cfg.helper.answer_approvals && matches!(helper.role, Role::Main);
     Ok(helper)
 }
 
@@ -2924,6 +2929,10 @@ struct Settings {
     /// With `orchestrator`: the user's "Review a thread's work before merging" is on (see args::REVIEW_PROMPT).
     #[serde(default)]
     review_threads: bool,
+    /// With `orchestrator`: the user's "Let it answer its threads' approvals" is on (see args::ANSWER_PROMPT). It does something
+    /// only while the chat's Permissions are Auto.
+    #[serde(default)]
+    answer_approvals: bool,
     /// Reopen the chat as a worker of an open main agent (a team restored after Lantern was closed).
     #[serde(default)]
     worker: Option<WorkerSettings>,
@@ -3098,6 +3107,7 @@ async fn new_config(state: &AppState, slot: &Slot, claude_path: String, folder: 
     }
     cfg.helper.coordinator = cfg.helper.role == Role::Main && settings.coordinator;
     cfg.helper.review_threads = cfg.helper.role == Role::Main && settings.review_threads;
+    cfg.helper.answer_approvals = cfg.helper.role == Role::Main && settings.answer_approvals;
     cap_mode(&mut cfg, ceiling);
     Ok(cfg)
 }
@@ -4453,6 +4463,40 @@ fn review_changed(cfg: &mut SessionConfig, on: bool) -> Result<Option<String>, S
         return Ok(None);
     }
     cfg.helper.review_threads = on;
+    Ok(Some(args::settings_note(cfg.mode, cfg.auto_approve, &cfg.launch_helper())))
+}
+
+/// A lead's "Let it answer its threads' approvals" setting (see args::ANSWER_PROMPT): kept on its config like the review setting,
+/// so the prompt of any restart says it, and told to its claude with its next message. It lets the lead allow what is clearly
+/// harmless with allow_thread_request, while its Permissions are Auto; the user is still asked for everything else.
+#[tauri::command]
+fn orchestra_set_answers(state: State<'_, AppState>, main: String, on: bool) -> Result<(), String> {
+    set_answers(&state, &main, on)
+}
+
+/// `orchestra_set_answers`, for a phone's request too.
+fn set_answers(state: &AppState, main: &str, on: bool) -> Result<(), String> {
+    let s = state.slots.get(main)?;
+    let note = {
+        let mut guard = s.config.lock().unwrap();
+        let cfg = guard.as_mut().ok_or("No chat is open")?;
+        answers_changed(cfg, on)?
+    };
+    if let Some(note) = note {
+        *s.settings_note.lock().unwrap() = Some(note);
+    }
+    Ok(())
+}
+
+/// The answer-approvals setting set on a lead's config: the settings note its claude is to hear, or None when nothing changed.
+fn answers_changed(cfg: &mut SessionConfig, on: bool) -> Result<Option<String>, String> {
+    if cfg.helper.role != Role::Main {
+        return Err("Only a chat that can start threads has this setting.".into());
+    }
+    if cfg.helper.answer_approvals == on {
+        return Ok(None);
+    }
+    cfg.helper.answer_approvals = on;
     Ok(Some(args::settings_note(cfg.mode, cfg.auto_approve, &cfg.launch_helper())))
 }
 
@@ -6594,6 +6638,7 @@ pub fn run() {
             orchestra_start_suggested,
             orchestra_dismiss_suggested,
             orchestra_set_review,
+            orchestra_set_answers,
             set_agent_limit,
             set_project_setup,
             suggest_setup,
@@ -8059,6 +8104,29 @@ mod tests {
         let mut thread = lead(true);
         thread.helper.role = Role::Worker { name: "w".into(), read_only: false };
         assert!(review_changed(&mut thread, true).is_err());
+    }
+
+    /// The answer-approvals setting changes the lead's prompt and gives it a settings note, once per change; any other chat has none,
+    /// and it is off until the user turns it on.
+    #[test]
+    fn the_answer_approvals_setting_is_off_by_default_and_a_line_in_the_leads_prompt_told_with_its_next_message() {
+        let lead = SessionConfig { helper: HelperConfig { role: Role::Main, ..config(Mode::Auto, false).helper }, ..config(Mode::Auto, false) };
+        assert!(!lead.helper.answer_approvals);
+        let mut cfg = lead;
+        let note = answers_changed(&mut cfg, true).unwrap().unwrap();
+        assert!(cfg.helper.answer_approvals && note.starts_with(args::SETTINGS_NOTE_START) && note.contains(args::ANSWER_PROMPT));
+        assert_eq!(answers_changed(&mut cfg, true), Ok(None), "nothing changed, nothing to tell");
+        assert!(!answers_changed(&mut cfg, false).unwrap().unwrap().contains(args::ANSWER_PROMPT));
+        // It is its own setting: the review one stays as it was.
+        assert!(!cfg.helper.review_threads);
+        let mut thread = cfg.clone();
+        thread.helper.role = Role::Worker { name: "w".into(), read_only: false };
+        assert!(answers_changed(&mut thread, true).is_err());
+        // The window's start settings carry it, off when they don't say.
+        let said: Settings = serde_json::from_value(serde_json::json!({"mode": "auto", "orchestrator": true, "answer_approvals": true})).unwrap();
+        assert!(said.answer_approvals);
+        let quiet: Settings = serde_json::from_value(serde_json::json!({"mode": "auto", "orchestrator": true})).unwrap();
+        assert!(!quiet.answer_approvals);
     }
 
     /// Only a thread on Claude Code can have its request allowed by its coordinator: another provider's card says less than it asks.

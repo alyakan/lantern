@@ -391,6 +391,37 @@ describe("restoring a chat with threads at launch", () => {
     expect(await screen.findByRole("button", { name: "Review before merging: On" })).toBeInTheDocument();
   });
 
+  it("brings the chat back with the approvals switch it had, started with it, and saves it again", async () => {
+    const review = { on: false, answers: true };
+    const saved = team.map((c) => (c.orchestra?.role === "main" ? { ...c, orchestra: { role: "main", review } } : c));
+    localStorage.setItem("session.openChats", JSON.stringify(saved));
+    const calls = await launch();
+    fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
+    fireEvent.click(await threadsLine());
+    expect(await screen.findByRole("switch", { name: /approvals: On/ })).toBeInTheDocument();
+    const lead = calls.find(([c, a]) => c === "open_session" && a?.sessionId === "bbbb22")?.[1] as { settings: { answer_approvals?: boolean; review_threads?: boolean } };
+    expect(lead.settings.answer_approvals).toBe(true);
+    expect(lead.settings.review_threads).toBeUndefined();
+    expect(calls.some(([c]) => c === "orchestra_set_answers")).toBe(false);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("session.openChats") ?? "[]").find((c: SavedChat) => c.sessionId === "bbbb22").orchestra).toEqual({ role: "main", review }));
+  });
+
+  it("tells a running chat when the user switches the approvals switch, and not the review one", async () => {
+    const calls = await launch();
+    fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
+    fireEvent.click(await threadsLine());
+    fireEvent.click(await screen.findByRole("switch", { name: /approvals: Off/ }));
+    await waitFor(() => expect(calls.filter(([c]) => c === "orchestra_set_answers").pop()?.[1]).toMatchObject({ on: true }));
+    expect(calls.some(([c]) => c === "orchestra_set_review")).toBe(false);
+    expect(await screen.findByRole("switch", { name: /approvals: On/ })).toBeInTheDocument();
+    // Review is still off, and turning it on later leaves the approvals switch as it is.
+    fireEvent.click(screen.getByRole("button", { name: "Review before merging: Off" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Review a thread's work before merging/ }));
+    await waitFor(() => expect(calls.filter(([c]) => c === "orchestra_set_review").pop()?.[1]).toMatchObject({ on: true }));
+    expect(calls.filter(([c]) => c === "orchestra_set_answers").length).toBe(1);
+    expect(screen.getByRole("switch", { name: /approvals: On/ })).toBeInTheDocument();
+  });
+
   it("brings a chat saved without the setting back with it off", async () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));

@@ -5,6 +5,7 @@ import { testsHeadline } from "../lib/mergeTests";
 import type { ThreadGroup, ThreadRow, ThreadsView } from "../lib/threads";
 import type { ThreadSuggestion } from "../types";
 import { useMergeApproval } from "./MergeCard";
+import { ApprovalsSwitch } from "./ApprovalsSwitch";
 import { ReviewMenu } from "./ReviewMenu";
 
 /**
@@ -72,6 +73,7 @@ export function ThreadsTab({ lead, view, docked, onOpen, onResolve, onRetryAccou
       <p className="tp-note">A thread is resolved when its branch is merged or when you mark it done. Reopen it from here.</p>
       <div className="tp-foot">
         <ReviewMenu main={lead} />
+        <ApprovalsSwitch main={lead} />
       </div>
     </div>
   );

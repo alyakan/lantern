@@ -208,3 +208,35 @@ struct CoordinatorProjectTests {
         #expect(otherChatsLine(3) == "3 other chats")
     }
 }
+
+@Suite("A coordinator's switch for answering its threads' approvals")
+struct ApprovalsSwitchTests {
+    private func chat(_ slot: String, coordinator: Bool? = nil, lead: String? = nil, on: Bool? = nil, permissions: RemotePermissions? = nil) -> RemoteChat {
+        RemoteChat(activeAt: 1, answersApprovals: on, coordinator: coordinator, lastSeq: 1, lead: lead, permissions: permissions, slot: slot, status: .idle)
+    }
+
+    @Test func isShownOnACoordinatorOffUntilTheMacSaysItIsOn() {
+        let off = approvalsSwitchOf([chat("c", coordinator: true, permissions: .auto)], slot: "c", macHas: true)
+        #expect(off?.on == false)
+        let on = approvalsSwitchOf([chat("c", coordinator: true, on: true, permissions: .auto)], slot: "c", macHas: true)
+        #expect(on?.on == true)
+        #expect(on?.note.contains("Auto") == true && on?.note.contains("never denies") == true)
+    }
+
+    @Test func isNotShownForAMacThatLacksItNorForAThreadNorForAChatThatIsNoCoordinator() {
+        let list = [chat("c", coordinator: true, permissions: .auto), chat("t", coordinator: true, lead: "c"), chat("plain")]
+        #expect(approvalsSwitchOf(list, slot: "c", macHas: false) == nil)
+        #expect(approvalsSwitchOf(list, slot: "t", macHas: true) == nil)
+        #expect(approvalsSwitchOf(list, slot: "plain", macHas: true) == nil)
+        #expect(approvalsSwitchOf(list, slot: "gone", macHas: true) == nil)
+    }
+
+    @Test func saysItDoesNothingWhileTheChatIsOnAsk() {
+        let ask = approvalsSwitchOf([chat("c", coordinator: true, on: true, permissions: .ask)], slot: "c", macHas: true)
+        #expect(ask?.note.contains("on Ask") == true)
+        let none = approvalsSwitchOf([chat("c", coordinator: true, on: true)], slot: "c", macHas: true)
+        #expect(none?.note.contains("on Ask") == true)
+        let auto = approvalsSwitchOf([chat("c", coordinator: true, on: true, permissions: .auto)], slot: "c", macHas: true)
+        #expect(auto?.note.contains("on Ask") == false)
+    }
+}

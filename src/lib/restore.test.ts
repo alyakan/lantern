@@ -269,6 +269,11 @@ describe("chatsToSave, a team's review setting", () => {
   it("is not saved when it is off: an older save and a team that never asked look the same", () => {
     expect(chatsToSave(lead({ on: false }), "s1", {}, {})[0].orchestra).toEqual({ role: "main" });
   });
+
+  it("keeps the approvals switch when it is on, even with review off, so the chat comes back able to answer", () => {
+    const review = { on: false, answers: true };
+    expect(chatsToSave(lead(review), "s1", {}, {})[0].orchestra).toEqual({ role: "main", review });
+  });
 });
 
 describe("restoring after an update", () => {

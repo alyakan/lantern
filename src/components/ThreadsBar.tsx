@@ -5,6 +5,7 @@ import { threadsLine, visibleProposals, type ThreadGroup, type ThreadsView } fro
 import type { ThreadSuggestion } from "../types";
 import { MergeCard } from "./MergeCard";
 import { NewAgent } from "./NewAgent";
+import { ApprovalsSwitch } from "./ApprovalsSwitch";
 import { ReviewMenu } from "./ReviewMenu";
 import { ThreadAccount } from "./ThreadsPane";
 
@@ -143,6 +144,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
         {(open || newOpen) && (
           <>
             {open && <ReviewMenu main={slot} />}
+            {open && <ApprovalsSwitch main={slot} />}
             {!newOpen && (
               <button type="button" className="threads-new" onClick={() => onNewOpen(true)}>
                 + New thread

@@ -1475,6 +1475,15 @@ public final class Sync {
         _ = try await ask(.resolveThread(.init(resolved: resolved, slot: slot)))
     }
 
+    /// Whether the Mac lets a coordinator answer its threads' harmless requests, with a switch the phone can turn.
+    public var hasAnswerApprovals: Bool { has("answerapprovals") }
+
+    /// Turns the coordinator `slot`'s "Let it answer its threads' approvals" on or off. It works only while the chat's Permissions are Auto.
+    public func setAnswerApprovals(_ slot: String, on: Bool) async throws {
+        try need("answerapprovals", "Update Lantern on your Mac to change this.")
+        _ = try await ask(.setAnswerApprovals(.init(on: on, slot: slot)))
+    }
+
     // MARK: Terminal
 
     /// Runs a command typed after "!" on the Mac, in the chat's folder; the id it was given. Its card fills in as events come.

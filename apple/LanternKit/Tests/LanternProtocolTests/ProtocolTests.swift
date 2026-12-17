@@ -108,6 +108,18 @@ struct ProtocolTests {
         #expect(dismiss["op"] == .string("dismiss_suggested_thread"))
         let resolve = try fields(.resolveThread(.init(resolved: true, slot: "w1")))
         #expect(resolve["op"] == .string("resolve_thread") && resolve["resolved"] == .bool(true))
+        let answers = try fields(.setAnswerApprovals(.init(on: true, slot: "lead")))
+        #expect(answers["op"] == .string("set_answer_approvals") && answers["slot"] == .string("lead") && answers["on"] == .bool(true))
+    }
+
+    @Test func aChatSaysItAnswersItsThreadsApprovalsAndAnOlderMacSaysNothing() throws {
+        let json = #"{"type":"chats","chats":[{"slot":"lead","status":"idle","last_seq":1,"active_at":2,"coordinator":true,"answers_approvals":true},{"slot":"old","status":"idle","last_seq":1,"active_at":2}]}"#
+        guard case let .chats(list) = try server(json) else {
+            Issue.record("not a chats message")
+            return
+        }
+        #expect(list.chats[0].answersApprovals == true)
+        #expect(list.chats[1].answersApprovals == nil)
     }
 
     @Test func requestOmitsNils() throws {

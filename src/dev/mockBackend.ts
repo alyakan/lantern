@@ -2038,6 +2038,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           void emit("ui-event", { slot: String(a.slot), event: { kind: "agent_asleep", asleep: true } });
           return null;
         case "orchestra_set_review":
+        case "orchestra_set_answers":
           return null;
         case "orchestra_adopt_chat":
         case "orchestra_adopt_asleep":

@@ -215,6 +215,8 @@ export const api = {
   sleepAgent: (slot: string) => invoke<void>("orchestra_sleep_agent", { slot }),
   /** A chat's "Review a thread's work before merging" switched: a line in its prompt, told with its next message. */
   setReview: (main: string, on: boolean) => invoke<void>("orchestra_set_review", { main, on }),
+  /** "Let it answer its threads' approvals" for coordinator `main`. */
+  setAnswers: (main: string, on: boolean) => invoke<void>("orchestra_set_answers", { main, on }),
   /** Runs a command the user typed after "!" in the chat's folder; its output comes as shell_output, then shell_done. */
   runShell: (slot: string, id: string, command: string) => invoke<void>("run_shell", { slot, id, command }),
   /** Asks the chat's claude something for Settings (MCP status and actions, reloading skills); resolves to its reply. */
@@ -559,6 +561,8 @@ export const api = {
   onRemoteStartCoordinator: (cb: (folder: string) => void): Promise<UnlistenFn> => listen<string>("remote-start-coordinator", (e) => cb(e.payload)),
   /** A phone marked a thread (a chat that has a Lead) done, or open again. */
   onRemoteResolveThread: (cb: (r: { slot: string; resolved: boolean }) => void): Promise<UnlistenFn> => listen<{ slot: string; resolved: boolean }>("remote-resolve-thread", (e) => cb(e.payload)),
+  /** A phone switched a coordinator's "Let it answer its threads' approvals" (the gateway checked the chat is a Lead). */
+  onRemoteSetAnswerApprovals: (cb: (r: { slot: string; on: boolean }) => void): Promise<UnlistenFn> => listen<{ slot: string; on: boolean }>("remote-set-answer-approvals", (e) => cb(e.payload)),
   /** A paired phone asked to put a chat on Chat or Step by step. */
   onRemoteSetWorkflow: (cb: (r: RemoteSetWorkflow) => void): Promise<UnlistenFn> => listen<RemoteSetWorkflow>("remote-set-workflow", (e) => cb(e.payload)),
   /** A paired phone asked to put a chat on one of the presets. */

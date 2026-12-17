@@ -101,6 +101,8 @@ struct ThreadsSheet: View {
         @State private var tab: Tab = .threads
     #endif
     @State private var problem: String?
+    /// What the user just set the approvals switch to, until the Mac's list says so too.
+    @State private var approvalsAsked: Bool?
 
     enum Tab { case threads, suggested }
 
@@ -181,6 +183,44 @@ struct ThreadsSheet: View {
             } else {
                 ContentUnavailableView("No threads yet", systemImage: "square.stack",
                                        description: Text("Ask for work in the chat. The coordinator hands each area of it to a thread of its own."))
+            }
+            if let approvals = approvalsSwitchOf(s.chats, slot: slot, macHas: model.sync.hasAnswerApprovals) { approvalsRow(approvals) }
+        }
+        .onChange(of: s.chats.first { $0.slot == slot }?.answersApprovals) { approvalsAsked = nil }
+    }
+
+    /// "Let it answer its threads' approvals": off until the user turns it on, and only while the chat is on Auto.
+    private func approvalsRow(_ a: ApprovalsSwitch) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(get: { approvalsAsked ?? a.on }, set: { setApprovals($0) })) {
+                Text("Let it answer its threads' approvals")
+                    .font(.lantern(.body).weight(.semibold))
+                    .foregroundStyle(theme.ink)
+            }
+            .tint(theme.accent)
+            Text(a.note)
+                .font(.system(size: 12.5))
+                .foregroundStyle(theme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .background(theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    private func setApprovals(_ on: Bool) {
+        problem = nil
+        approvalsAsked = on
+        Task {
+            do {
+                #if DEBUG
+                    if Fixture.requested != nil { return }
+                #endif
+                try await model.sync.setAnswerApprovals(slot, on: on)
+            } catch {
+                approvalsAsked = nil
+                problem = error.localizedDescription
             }
         }
     }

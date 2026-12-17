@@ -62,6 +62,11 @@ role?: string | null,
  */
 coordinator?: boolean, 
 /**
+ * On a coordinator (a Lead): its "Let it answer its threads' approvals" switch is on. Left out when it is off, and from a Mac that
+ * doesn't say (one whose Welcome lacks "answerapprovals").
+ */
+answers_approvals?: boolean, 
+/**
  * A thread the user marked done on the Mac. Left out when it isn't.
  */
 resolved?: boolean, 

@@ -817,7 +817,7 @@ export default function App() {
     const notes = notesOf(notesBy, folder);
     to(slot)({ type: "notes_applied", text: notes || null });
     const gen = (startGen.current[slot] = (startGen.current[slot] ?? 0) + 1);
-    api.startSession(slot, binary, folder, { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), auto_approve: autoApprove, ...(orchestrator ? { orchestrator } : {}), ...(coordinator ? { coordinator } : {}), ...(orchestrator && review?.on ? { review_threads: true } : {}), ...(notes ? { project_notes: notes } : {}) }).then(
+    api.startSession(slot, binary, folder, { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), auto_approve: autoApprove, ...(orchestrator ? { orchestrator } : {}), ...(coordinator ? { coordinator } : {}), ...(orchestrator && review?.on ? { review_threads: true } : {}), ...(orchestrator && review?.answers ? { answer_approvals: true } : {}), ...(notes ? { project_notes: notes } : {}) }).then(
       (provider) => {
         if (startGen.current[slot] !== gen) return;
         // (The backend calls every endpoint "gateway": the chat is known by which one.)
@@ -1193,7 +1193,7 @@ export default function App() {
         folder,
         // A thread comes back on its project's preset, as any chat there, or on the model it was started on when one was asked for,
         // or on its own when they were changed on it.
-        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" && !as.adopted && as.model && !own ? { model: as.model } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true, ...(as.coordinator ? { coordinator: true } : {}), ...(as.review?.on ? { review_threads: true } : {}) } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.readOnly, ...(as.adopted ? { adopted: true } : {}) } } : {}) },
+        { ...wireProvider(providerId), ...(accountId ? { account: accountId } : {}), mode, ...settingsFor(slot, h, info), ...(as?.role === "worker" && !as.adopted && as.model && !own ? { model: as.model } : {}), auto_approve: autoApprove, ...(as?.role === "main" ? { orchestrator: true, ...(as.coordinator ? { coordinator: true } : {}), ...(as.review?.on ? { review_threads: true } : {}), ...(as.review?.answers ? { answer_approvals: true } : {}) } : {}), ...(notes ? { project_notes: notes } : {}), ...(as?.role === "worker" ? { worker: { name: as.name, parent: as.parent, branch: as.branch, shared: as.isolation === "shared", read_only: !!as.readOnly, ...(as.adopted ? { adopted: true } : {}) } } : {}) },
         sessionId,
       );
     // A worker waits for its main agent: if that one didn't open, this one stays closed too, under it, where Retry can try again.
@@ -1866,9 +1866,12 @@ export default function App() {
   };
   /** The chat's "Review a thread's work before merging" setting: kept with the chat, and told to its claude with its next message. */
   const changeReview = (slot: string, review: ReviewSetting) => {
-    if (!chats.slots[slot]?.orchestrator) return;
+    const was = chats.slots[slot];
+    if (!was?.orchestrator) return;
     to(slot)({ type: "review_set", review });
-    api.setReview(slot, review.on).catch((e) => to(slot)({ type: "notice", text: errText(e) }));
+    // Each switch is told to the app on its own, and only when it changed (they share one setting object, see ReviewSetting).
+    if (review.on !== was.review.on) api.setReview(slot, review.on).catch((e) => to(slot)({ type: "notice", text: errText(e) }));
+    if (!!review.answers !== !!was.review.answers) api.setAnswers(slot, !!review.answers).catch((e) => to(slot)({ type: "notice", text: errText(e) }));
   };
   /** A chat still has threads, which would be left with nobody to report to if it went to Step by step. */
   const holdsAgents = (slot: string) => hasThreads(chats, slot);
@@ -2672,12 +2675,20 @@ export default function App() {
   // A phone started a project's coordinator (or opened the one it has), or marked a thread resolved or open again.
   const remoteCoordRef = useRef({ start: startCoordinator, resolve: (slot: string, resolved: boolean) => dispatchChats({ type: "set_resolved", slot, resolved }) });
   remoteCoordRef.current.start = startCoordinator;
+  // A phone switched "Let it answer its threads' approvals": the window keeps it with the chat and tells the app, as its own switch does.
+  const remoteAnswersRef = useRef((_slot: string, _on: boolean) => {});
+  remoteAnswersRef.current = (slot, on) => {
+    const lead = chats.slots[slot];
+    if (lead?.orchestrator) changeReview(slot, { ...lead.review, answers: on });
+  };
   useEffect(() => {
     const offStart = api.onRemoteStartCoordinator((folder) => remoteCoordRef.current.start(folder, false)).catch(() => null);
     const offResolve = api.onRemoteResolveThread((r) => remoteCoordRef.current.resolve(r.slot, r.resolved)).catch(() => null);
+    const offAnswers = api.onRemoteSetAnswerApprovals((r) => remoteAnswersRef.current(r.slot, r.on)).catch(() => null);
     return () => {
       offStart.then((f) => f?.());
       offResolve.then((f) => f?.());
+      offAnswers.then((f) => f?.());
     };
   }, []);
   useEffect(() => {

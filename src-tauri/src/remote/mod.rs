@@ -166,6 +166,14 @@ pub struct ResolveRequest {
     pub resolved: bool,
 }
 
+/// What the window is asked when a phone turns a coordinator's "Let it answer its threads' approvals" on or off. The gateway has
+/// checked the chat is a Lead; the window checks again.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AnswerApprovalsRequest {
+    pub slot: String,
+    pub on: bool,
+}
+
 /// What the window is asked when a phone picks the One project (a folder the gateway checked is one of the Mac's projects), or
 /// shows every project again (None).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -500,6 +508,9 @@ pub struct WindowChat {
     /// This chat is its project's coordinator (a Lead that hands work to threads and suggests more).
     #[serde(default)]
     pub coordinator: bool,
+    /// On a coordinator: its "Let it answer its threads' approvals" switch is on.
+    #[serde(default)]
+    pub answers_approvals: bool,
     /// A thread the user marked done (it folds away on the phone until reopened).
     #[serde(default)]
     pub resolved: bool,
@@ -548,6 +559,7 @@ impl WindowChat {
             role: self.role.clone(),
             project: self.project.clone(),
             coordinator: self.coordinator,
+            answers_approvals: self.answers_approvals,
             resolved: self.resolved,
             suggestions: self.suggestions.iter().map(|s| protocol::RemoteThreadSuggestion { id: s.id.clone(), name: s.name.clone(), why: s.why.clone() }).collect(),
         }
@@ -938,7 +950,7 @@ mod tests {
     fn the_window_titles_its_chats_and_lists_the_asleep_ones_which_can_then_be_woken() {
         let remote = Remote::default();
         remote.hub.opened("a", "/p");
-        let chat = |slot: &str, asleep| WindowChat { slot: slot.into(), folder: "/p".into(), title: format!("Chat {slot}"), asleep, session_id: Some(format!("s-{slot}")), permissions: None, preset: None, color: None, workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, resolved: false, suggestions: vec![] };
+        let chat = |slot: &str, asleep| WindowChat { slot: slot.into(), folder: "/p".into(), title: format!("Chat {slot}"), asleep, session_id: Some(format!("s-{slot}")), permissions: None, preset: None, color: None, workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![] };
         remote.window_chats(&[chat("a", false), chat("b", true)]);
         assert_eq!(remote.hub.chat("a").unwrap().title.as_deref(), Some("Chat a"));
         let b = remote.hub.chat("b").unwrap();
@@ -972,7 +984,7 @@ mod tests {
     fn the_window_says_which_workflow_each_chat_is_on() {
         let remote = Remote::default();
         remote.hub.opened("a", "/p");
-        let chat = |workflow: Option<&str>| WindowChat { slot: "a".into(), folder: "/p".into(), title: "T".into(), asleep: false, session_id: None, permissions: None, preset: None, color: None, workflow: workflow.map(String::from), provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, resolved: false, suggestions: vec![] };
+        let chat = |workflow: Option<&str>| WindowChat { slot: "a".into(), folder: "/p".into(), title: "T".into(), asleep: false, session_id: None, permissions: None, preset: None, color: None, workflow: workflow.map(String::from), provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![] };
         remote.window_chats(&[chat(Some("steps"))]);
         assert_eq!(remote.hub.chat("a").unwrap().workflow.as_deref(), Some("steps"));
         remote.window_chats(&[chat(None)]);
@@ -984,7 +996,7 @@ mod tests {
         let remote = Remote::default();
         remote.hub.opened("lead", "/work/app");
         remote.hub.opened("w1", "/work/app-wt/reviewer-gate-w1");
-        let chat = |slot: &str, folder: &str, lead: Option<&str>| WindowChat { slot: slot.into(), folder: folder.into(), title: "reviewer-gate".into(), asleep: false, session_id: None, permissions: None, preset: None, color: None, workflow: Some("chat".into()), provider: None, account: None, pending: None, lead: lead.map(String::from), role: lead.map(|_| "Reviewer".into()), project: lead.map(|_| "/work/app".into()), coordinator: false, resolved: false, suggestions: vec![] };
+        let chat = |slot: &str, folder: &str, lead: Option<&str>| WindowChat { slot: slot.into(), folder: folder.into(), title: "reviewer-gate".into(), asleep: false, session_id: None, permissions: None, preset: None, color: None, workflow: Some("chat".into()), provider: None, account: None, pending: None, lead: lead.map(String::from), role: lead.map(|_| "Reviewer".into()), project: lead.map(|_| "/work/app".into()), coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![] };
         remote.window_chats(&[chat("lead", "/work/app", None), chat("w1", "/work/app-wt/reviewer-gate-w1", Some("lead"))]);
         let agent = protocol::RemoteChat::from(remote.hub.chat("w1").unwrap());
         assert_eq!((agent.lead.as_deref(), agent.role.as_deref(), agent.project.as_deref(), agent.title.as_deref()), (Some("lead"), Some("Reviewer"), Some("app"), Some("reviewer-gate")));
@@ -1003,7 +1015,7 @@ mod tests {
         // The window says it once (again only when its list changes): a team restored asleep is listed by that same report, and
         // an awake agent only once its claude starts. Each still comes to a phone under its Lead, in its project's colour.
         let remote = Remote::default();
-        let chat = |slot: &str, asleep: bool, lead: Option<&str>| WindowChat { slot: slot.into(), folder: format!("/work/app-wt/{slot}"), title: format!("Agent {slot}"), asleep, session_id: Some(format!("0b1c2d3e-0000-4000-8000-00000000000{}", slot.len())), permissions: Some("auto".into()), preset: Some("balanced".into()), color: Some("#0f8a7e".into()), workflow: Some("chat".into()), provider: None, account: None, pending: None, lead: lead.map(String::from), role: lead.map(|_| "Reviewer".into()), project: lead.map(|_| "/work/app".into()), coordinator: false, resolved: false, suggestions: vec![] };
+        let chat = |slot: &str, asleep: bool, lead: Option<&str>| WindowChat { slot: slot.into(), folder: format!("/work/app-wt/{slot}"), title: format!("Agent {slot}"), asleep, session_id: Some(format!("0b1c2d3e-0000-4000-8000-00000000000{}", slot.len())), permissions: Some("auto".into()), preset: Some("balanced".into()), color: Some("#0f8a7e".into()), workflow: Some("chat".into()), provider: None, account: None, pending: None, lead: lead.map(String::from), role: lead.map(|_| "Reviewer".into()), project: lead.map(|_| "/work/app".into()), coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![] };
         remote.window_chats(&[chat("lead", true, None), chat("w1", true, Some("lead")), chat("w22", false, Some("lead"))]);
         assert!(remote.hub.chat("w22").is_none(), "an awake chat is listed once its claude starts");
         let asleep = protocol::RemoteChat::from(remote.hub.chat("w1").unwrap());
@@ -1021,7 +1033,7 @@ mod tests {
         let remote = Remote::default();
         remote.hub.opened("lead", "/p");
         remote.hub.opened("w1", "/p-wt/w1");
-        let chat = |slot: &str, coordinator: bool, resolved: bool, suggestions: Vec<WindowSuggestion>| WindowChat { slot: slot.into(), folder: "/p".into(), title: "T".into(), asleep: false, session_id: None, permissions: None, preset: None, color: None, workflow: None, provider: None, account: None, pending: None, lead: (slot == "w1").then(|| "lead".to_string()), role: None, project: None, coordinator, resolved, suggestions };
+        let chat = |slot: &str, coordinator: bool, resolved: bool, suggestions: Vec<WindowSuggestion>| WindowChat { slot: slot.into(), folder: "/p".into(), title: "T".into(), asleep: false, session_id: None, permissions: None, preset: None, color: None, workflow: None, provider: None, account: None, pending: None, lead: (slot == "w1").then(|| "lead".to_string()), role: None, project: None, coordinator, answers_approvals: false, resolved, suggestions };
         let long = "w".repeat(500);
         let suggest = |id: &str, name: &str, why: &str| WindowSuggestion { id: id.into(), name: name.into(), why: why.into() };
         remote.window_chats(&[chat("lead", true, false, vec![suggest("s1", "Fix\u{1b}[31m the login", &long), suggest("", "no id", "x"), suggest("s2", "", "x"), suggest("s3", "Docs", "Out of date")]), chat("w1", false, true, vec![])]);
@@ -1046,11 +1058,30 @@ mod tests {
     }
 
     #[test]
+    fn the_window_says_whether_a_chat_answers_its_threads_approvals_and_the_phone_hears_it_only_when_it_does() {
+        let remote = Remote::default();
+        remote.hub.opened("a", "/p");
+        let chat = |on: bool| WindowChat { slot: "a".into(), folder: "/p".into(), title: "T".into(), asleep: false, session_id: None, permissions: None, preset: None, color: None, workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, answers_approvals: on, resolved: false, suggestions: vec![] };
+        remote.window_chats(&[chat(true)]);
+        let on = protocol::RemoteChat::from(remote.hub.chat("a").unwrap());
+        assert!(on.answers_approvals);
+        assert_eq!(serde_json::to_value(&on).unwrap()["answers_approvals"], true);
+        // Said again with the switch off: it goes, and the wire leaves it out (an older phone reads the list as before).
+        remote.window_chats(&[chat(false)]);
+        let off = protocol::RemoteChat::from(remote.hub.chat("a").unwrap());
+        assert!(!off.answers_approvals);
+        let json = serde_json::to_value(&off).unwrap();
+        assert!(json.get("answers_approvals").is_none());
+        let old: protocol::RemoteChat = serde_json::from_value(json).unwrap();
+        assert!(!old.answers_approvals);
+    }
+
+    #[test]
     fn the_window_says_the_colour_of_each_chats_project() {
         let remote = Remote::default();
         remote.hub.opened("a", "/p");
         remote.hub.asleep("b", "/p", None, None);
-        let chat = |slot: &str, asleep: bool, color: Option<&str>| WindowChat { slot: slot.into(), folder: "/p".into(), title: "T".into(), asleep, session_id: None, permissions: None, preset: None, color: color.map(String::from), workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, resolved: false, suggestions: vec![] };
+        let chat = |slot: &str, asleep: bool, color: Option<&str>| WindowChat { slot: slot.into(), folder: "/p".into(), title: "T".into(), asleep, session_id: None, permissions: None, preset: None, color: color.map(String::from), workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![] };
         remote.window_chats(&[chat("a", false, Some("#c2255c")), chat("b", true, Some("#0f8a7e"))]);
         assert_eq!(remote.hub.chat("a").unwrap().color.as_deref(), Some("#c2255c"));
         assert_eq!(remote.hub.chat("b").unwrap().color.as_deref(), Some("#0f8a7e"), "an asleep chat's too");
@@ -1061,7 +1092,7 @@ mod tests {
         let remote = Remote::default();
         remote.hub.opened("a", "/p");
         remote.hub.opened("b", "/p");
-        let chat = |slot: &str, permissions: Option<&str>, preset: Option<&str>| WindowChat { slot: slot.into(), folder: "/p".into(), title: "T".into(), asleep: false, session_id: None, permissions: permissions.map(String::from), preset: preset.map(String::from), color: None, workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, resolved: false, suggestions: vec![] };
+        let chat = |slot: &str, permissions: Option<&str>, preset: Option<&str>| WindowChat { slot: slot.into(), folder: "/p".into(), title: "T".into(), asleep: false, session_id: None, permissions: permissions.map(String::from), preset: preset.map(String::from), color: None, workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![] };
         remote.window_chats(&[chat("a", Some("auto"), Some("max")), chat("b", None, None)]);
         let (a, b) = (remote.hub.chat("a").unwrap(), remote.hub.chat("b").unwrap());
         assert_eq!((a.permissions.as_deref(), a.preset.as_deref()), (Some("auto"), Some("max")));
@@ -1074,7 +1105,7 @@ mod tests {
         // The chat is listed (its claude starts) but hasn't said anything: claude names its session only with its first message.
         remote.hub.opened("a", "/p");
         assert_eq!(remote.hub.chat("a").unwrap().session_id, None);
-        let chat = |id: Option<&str>| WindowChat { slot: "a".into(), folder: "/p".into(), title: "Old chat".into(), asleep: false, session_id: id.map(String::from), permissions: None, preset: None, color: None, workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, resolved: false, suggestions: vec![] };
+        let chat = |id: Option<&str>| WindowChat { slot: "a".into(), folder: "/p".into(), title: "Old chat".into(), asleep: false, session_id: id.map(String::from), permissions: None, preset: None, color: None, workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![] };
         remote.window_chats(&[chat(Some("0a1b2c3d-1111-2222-3333-444455556666"))]);
         let a = remote.hub.chat("a").unwrap();
         assert_eq!((a.status, a.session_id.as_deref()), (hub::ChatStatus::Idle, Some("0a1b2c3d-1111-2222-3333-444455556666")), "it is still awake, and now has its session");
@@ -1087,7 +1118,7 @@ mod tests {
     fn the_window_only_fills_a_gap_in_the_session_and_never_with_a_name_that_is_not_one() {
         let remote = Remote::default();
         remote.hub.opened("a", "/p");
-        let chat = |id: &str| WindowChat { slot: "a".into(), folder: "/p".into(), title: "T".into(), asleep: false, session_id: Some(id.into()), permissions: None, preset: None, color: None, workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, resolved: false, suggestions: vec![] };
+        let chat = |id: &str| WindowChat { slot: "a".into(), folder: "/p".into(), title: "T".into(), asleep: false, session_id: Some(id.into()), permissions: None, preset: None, color: None, workflow: None, provider: None, account: None, pending: None, lead: None, role: None, project: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![] };
         // Not a session id (a path, or something with slashes in it): ignored.
         remote.window_chats(&[chat("../../etc/passwd")]);
         assert_eq!(remote.hub.chat("a").unwrap().session_id, None);

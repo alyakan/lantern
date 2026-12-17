@@ -467,6 +467,8 @@ export interface Settings {
   coordinator?: boolean;
   /** With `orchestrator`: "Review a thread's work before merging" is on (a line in its prompt). */
   review_threads?: boolean;
+  /** A coordinator may allow its threads' harmless permission requests itself (only while it is on Auto). */
+  answer_approvals?: boolean;
   /** Reopen the chat as a thread of an open main agent (a team restored after Lantern was closed). `read_only`: a shared thread, or one saved read-only before roles were gone. */
   /** `branch`: the one Lantern made for it (null when it shares the folder); its worktree's HEAD is the worker's to switch. */
   worker?: { name: string; parent: string; branch: string | null; shared: boolean; read_only: boolean };

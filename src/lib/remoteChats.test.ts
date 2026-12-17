@@ -51,6 +51,12 @@ describe("windowChats", () => {
     expect(told.some((c) => "role" in c)).toBe(false);
   });
 
+  it("tells a phone a Lead may answer its threads' approvals only when its switch is on, and never for a thread", () => {
+    const chats: Chats = { active: "a", agents: {}, slots: { a: chat({ status: "idle", orchestrator: true, review: { on: false, answers: true } }), b: chat({ status: "idle", orchestrator: true, review: { on: true } }), c: chat({ status: "idle", review: { on: false, answers: true } }) } };
+    const open = { "/p": project([{ slot: "a", title: "A" }, { slot: "b", title: "B" }, { slot: "c", title: "C" }]) };
+    expect(windowChats(chats, open).map((c) => [c.slot, c.answers_approvals])).toEqual([["a", true], ["b", undefined], ["c", undefined]]);
+  });
+
   it("uses the project's folder for a chat the store doesn't have yet", () => {
     const chats: Chats = { active: "a", agents: {}, slots: {} };
     expect(windowChats(chats, { "/p": project([{ slot: "x", title: "New chat" }]) })).toEqual([{ slot: "x", folder: "/p", title: "New chat", asleep: false, session_id: null, permissions: null, preset: null, color: null, workflow: null }]);

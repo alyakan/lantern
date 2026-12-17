@@ -5,6 +5,12 @@
  */
 export interface ReviewSetting {
   on: boolean;
+  /**
+   * The chat's other switch, "Let it answer its threads' approvals": the chat may allow a thread's harmless permission request
+   * itself (allow_thread_request), but only while its Permissions are Auto. Off unless the user turns it on. Kept here, beside
+   * the review switch, since both are saved with the chat and handed to its session alike.
+   */
+  answers?: boolean;
 }
 
 /** Off until the user turns it on. */
@@ -13,5 +19,7 @@ export const NO_REVIEW: ReviewSetting = { on: false };
 /** A saved setting, checked: anything that isn't one is off. An older save's extra fields (which checks, tidying) are dropped. */
 export function readReview(value: unknown): ReviewSetting {
   const v = value as Partial<ReviewSetting> | null;
-  return v && typeof v === "object" && v.on === true ? { on: true } : NO_REVIEW;
+  if (!v || typeof v !== "object") return NO_REVIEW;
+  const on = v.on === true;
+  return v.answers === true ? { on, answers: true } : on ? { on: true } : NO_REVIEW;
 }

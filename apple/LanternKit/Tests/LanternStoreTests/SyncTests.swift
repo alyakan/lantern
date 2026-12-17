@@ -1260,6 +1260,23 @@ struct CoordinatorRequestTests {
         #expect(s.ops("resolve_thread") == [.resolveThread(.init(resolved: true, slot: "w1")), .resolveThread(.init(resolved: false, slot: "w1"))])
     }
 
+    @Test func turnsACoordinatorsAnsweringOfApprovalsOnAndOffAndAsksNothingOfAMacWithoutIt() async throws {
+        let r = Rig()
+        let old = FakeSession(epoch: 7, features: ["coordinator"])
+        r.sync.onSession(old)
+        await settle()
+        #expect(!r.sync.hasAnswerApprovals)
+        await #expect(throws: SyncError("Update Lantern on your Mac to change this.")) { try await r.sync.setAnswerApprovals("lead", on: true) }
+        #expect(old.asked.filter { $0.op == "set_answer_approvals" }.isEmpty)
+        let s = FakeSession(epoch: 8, features: ["coordinator", "answerapprovals"])
+        r.sync.onSession(s)
+        await settle()
+        #expect(r.sync.hasAnswerApprovals)
+        try await r.sync.setAnswerApprovals("lead", on: true)
+        try await r.sync.setAnswerApprovals("lead", on: false)
+        #expect(s.ops("set_answer_approvals") == [.setAnswerApprovals(.init(on: true, slot: "lead")), .setAnswerApprovals(.init(on: false, slot: "lead"))])
+    }
+
     @Test func asksNothingOfAMacThatHasNoCoordinators() async {
         let r = Rig()
         let s = FakeSession(epoch: 7, features: ["images"])

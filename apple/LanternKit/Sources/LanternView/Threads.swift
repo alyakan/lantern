@@ -203,3 +203,23 @@ public func threadQuestionOf(_ chats: [RemoteChat], waiting: [Waiting], lead: St
     let title = clean(thread.title) ?? "A thread"
     return ThreadQuestion(slot: w.slot, title: title, prompt: PromptItem(id: w.requestId, toolName: w.toolName, input: w.input, state: .open, by: nil))
 }
+
+// MARK: Letting a coordinator answer its threads' approvals
+
+/// The switch "Let it answer its threads' approvals" on a coordinator's Threads sheet, and the words under it.
+public struct ApprovalsSwitch: Equatable, Sendable {
+    public let on: Bool
+    public let note: String
+}
+
+/// The switch for chat `slot`: nil unless the Mac has it (`macHas`), and the chat is a coordinator (not a thread of another).
+/// With it on the note says when it does nothing: the coordinator answers only while its Permissions are Auto.
+public func approvalsSwitchOf(_ chats: [RemoteChat], slot: String, macHas: Bool) -> ApprovalsSwitch? {
+    guard macHas, let chat = chats.first(where: { $0.slot == slot }), chat.coordinator == true, chat.lead == nil else { return nil }
+    let on = chat.answersApprovals == true
+    let base = "The coordinator may allow a thread's harmless requests itself, such as reading files or running the project's tests, and says why in the thread. Anything risky or unclear still waits for you, and it never denies."
+    if on, chat.permissions != .auto {
+        return ApprovalsSwitch(on: on, note: "\(base) This chat is on Ask, so it answers nothing until you put it on Auto.")
+    }
+    return ApprovalsSwitch(on: on, note: "\(base) It works only while this chat's Permissions are Auto.")
+}

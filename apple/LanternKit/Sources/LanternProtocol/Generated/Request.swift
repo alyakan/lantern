@@ -48,6 +48,10 @@ public enum Request: Codable, Sendable, Hashable {
     /// Marks the thread `slot` (a chat that has a Lead) done, or open again: a resolved thread folds away. The Mac's window keeps it.
     /// Only sent to a Mac whose Welcome lists "coordinator".
     case resolveThread(ResolveThread)
+    /// Turns the coordinator `slot`'s "Let it answer its threads' approvals" on or off (RemoteChat's `answers_approvals`). It works only while
+    /// the chat's Permissions are Auto, and the Mac says nothing different when they aren't. Only sent to a Mac whose Welcome lists
+    /// "answerapprovals".
+    case setAnswerApprovals(SetAnswerApprovals)
     /// The projects a chat may be started in from the phone.
     case projects
     /// Starts a chat in `project` (one of Projects' ids) with `text` as its first message, without switching what the Mac's
@@ -584,6 +588,33 @@ public enum Request: Codable, Sendable, Hashable {
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(resolved, forKey: .resolved)
+            try c.encode(slot, forKey: .slot)
+        }
+    }
+
+    public struct SetAnswerApprovals: Codable, Sendable, Hashable {
+        public var on: Bool
+        public var slot: String
+
+        public init(on: Bool, slot: String) {
+            self.on = on
+            self.slot = slot
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case on
+            case slot
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            on = try c.decode(Bool.self, forKey: .on)
+            slot = try c.decode(String.self, forKey: .slot)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(on, forKey: .on)
             try c.encode(slot, forKey: .slot)
         }
     }
@@ -1705,6 +1736,7 @@ public enum Request: Codable, Sendable, Hashable {
         case "start_suggested_thread": self = .startSuggestedThread(try StartSuggestedThread(from: decoder))
         case "dismiss_suggested_thread": self = .dismissSuggestedThread(try DismissSuggestedThread(from: decoder))
         case "resolve_thread": self = .resolveThread(try ResolveThread(from: decoder))
+        case "set_answer_approvals": self = .setAnswerApprovals(try SetAnswerApprovals(from: decoder))
         case "projects": self = .projects
         case "new_chat": self = .newChat(try NewChat(from: decoder))
         case "controls": self = .controls
@@ -1804,6 +1836,9 @@ public enum Request: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .resolveThread(payload):
             try c.encode("resolve_thread", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .setAnswerApprovals(payload):
+            try c.encode("set_answer_approvals", forKey: .tag)
             try payload.encode(to: encoder)
         case .projects:
             try c.encode("projects", forKey: .tag)

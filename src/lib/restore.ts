@@ -74,7 +74,7 @@ export function savedChatOf(slot: string, slots: Record<string, State>, active: 
   // A chat the user moved under a coordinator is theirs: without the coordinator it comes back as a chat of its own.
   if (meta && !meta.adopted && (!parentSession || s.leadStopped)) return null;
   const orchestra: SavedTeamRole | undefined = s.orchestrator
-    ? { role: "main", ...(s.review.on ? { review: s.review } : {}), ...(s.coordinator ? { coordinator: true } : {}) }
+    ? { role: "main", ...(s.review.on || s.review.answers ? { review: s.review } : {}), ...(s.coordinator ? { coordinator: true } : {}) }
     : meta && parentSession
       ? workerRole(meta, parentSession)
       : undefined;

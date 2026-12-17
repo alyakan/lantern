@@ -1,0 +1,23 @@
+import { useChatState, useNodeActions } from "../lib/canvasContext";
+import { permissionsOf } from "../lib/workflow";
+
+/** What the switch does, as its tooltip and note say it. */
+export const APPROVALS_LINE =
+  "The chat may allow a thread's harmless requests (reading files, running the project's tests) itself and say why in the thread. Anything risky or unclear still waits for you, and it can never deny. Works only while this chat's Permissions are Auto.";
+
+/** The chat's "Let it answer its threads' approvals" switch, beside the review one: "Answers approvals: On" or "Off". Off until the user turns it on. */
+export function ApprovalsSwitch({ main }: { main: string }) {
+  const lead = useChatState(main);
+  const actions = useNodeActions();
+  if (!lead) return null;
+  const { review } = lead;
+  const on = !!review.answers;
+  return (
+    <div className="canvas-team">
+      <button className="canvas-fit" role="switch" aria-checked={on} title={APPROVALS_LINE} onClick={() => actions.setReview(main, { ...review, answers: !on })}>
+        Let it answer its threads' approvals: {on ? "On" : "Off"}
+      </button>
+      {on && permissionsOf(lead) !== "auto" && <span className="team-line">Works only while this chat's Permissions are Auto.</span>}
+    </div>
+  );
+}

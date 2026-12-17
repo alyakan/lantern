@@ -36,7 +36,7 @@ function mount(chats: Chats, slot: string, extra: { newOpen?: boolean; onNewOpen
       </NodeActionsContext.Provider>
     </ChatStoreContext.Provider>,
   );
-  return { onOpen, onResolve };
+  return { onOpen, onResolve, actions };
 }
 
 const line = () => screen.getByRole("button", { name: /^Threads,/ });
@@ -71,6 +71,32 @@ describe("the Threads line over a chat's box", () => {
     fireEvent.click(screen.getByRole("button", { name: "+ New thread" }));
     expect(onNewOpen).toHaveBeenCalledWith(true);
     expect(screen.getByRole("button", { name: /Review before merging:/ })).toBeTruthy();
+  });
+
+  it("offers the approvals switch off, turns it on without touching the review switch, and says it needs Auto", () => {
+    const { actions } = mount(set(three(), "s1", { review: { on: true }, mode: "ask" }), "s1");
+    fireEvent.click(line());
+    const sw = screen.getByRole("switch", { name: /Let it answer its threads' approvals: Off/ });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(sw.getAttribute("title")).toContain("Auto");
+    expect(screen.queryByText(/Works only while this chat's Permissions are Auto/)).toBeNull();
+    fireEvent.click(sw);
+    expect(actions.setReview).toHaveBeenCalledWith("s1", { on: true, answers: true });
+  });
+
+  it("shows the approvals switch on, says it does nothing on Ask, and turns it off keeping the review switch", () => {
+    const { actions } = mount(set(three(), "s1", { review: { on: true, answers: true }, mode: "ask" }), "s1");
+    fireEvent.click(line());
+    expect(screen.getByText(/Works only while this chat's Permissions are Auto/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: /Let it answer its threads' approvals: On/ }));
+    expect(actions.setReview).toHaveBeenCalledWith("s1", { on: true, answers: false });
+  });
+
+  it("says nothing about Auto while the chat is on it", () => {
+    mount(set(three(), "s1", { review: { on: false, answers: true }, mode: "auto" }), "s1");
+    fireEvent.click(line());
+    expect(screen.getByRole("switch", { name: /approvals: On/ })).toBeTruthy();
+    expect(screen.queryByText(/Works only while this chat's Permissions are Auto/)).toBeNull();
   });
 
   it("shows the New thread form when asked, even before the chat has threads", () => {

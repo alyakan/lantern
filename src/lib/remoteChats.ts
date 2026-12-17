@@ -43,6 +43,8 @@ export interface WindowChat {
   project?: string;
   /** Its project's coordinator. Left out for any other chat. */
   coordinator?: boolean;
+  /** On a Lead: it may allow its threads' harmless requests itself ("Let it answer its threads' approvals" is on). Left out otherwise. */
+  answers_approvals?: boolean;
   /** A thread the user marked resolved. Left out otherwise. */
   resolved?: boolean;
   /** On a Lead: the threads it suggested that wait for the user to start or dismiss them. Left out when there are none. */
@@ -71,8 +73,9 @@ export function windowChats(chats: Chats, open: Record<string, ProjectOpen>, pre
       const account = accountOf(item.slot);
       const agent = team ? { lead: team.lead, project: folder, ...(chats.agents[item.slot]?.resolved ? { resolved: true } : {}) } : {};
       const coordinator = !team && s?.coordinator ? { coordinator: true } : {};
+      const answers = !team && s?.orchestrator && s.review.answers ? { answers_approvals: true } : {};
       const suggestions = !team && s?.suggestions.length ? { suggestions: s.suggestions.map(({ id, name, why }) => ({ id, name, why })) } : {};
-      return { ...(pending ? { pending } : {}), ...(account ? { account } : {}), slot: item.slot, folder: s?.folder ?? folder, title: item.title, asleep: s?.status === "asleep", session_id: s?.sessionId ?? null, permissions: s ? permissionsOf(s) : null, preset: presetOf[item.slot] ?? null, color: PROJECT_COLORS[projectColors[folder]] ?? null, workflow: s ? workflowOf(s) : null, ...(provider ? { provider } : {}), ...agent, ...coordinator, ...suggestions };
+      return { ...(pending ? { pending } : {}), ...(account ? { account } : {}), slot: item.slot, folder: s?.folder ?? folder, title: item.title, asleep: s?.status === "asleep", session_id: s?.sessionId ?? null, permissions: s ? permissionsOf(s) : null, preset: presetOf[item.slot] ?? null, color: PROJECT_COLORS[projectColors[folder]] ?? null, workflow: s ? workflowOf(s) : null, ...(provider ? { provider } : {}), ...agent, ...coordinator, ...answers, ...suggestions };
     };
     // A team's agents follow their Lead, each saying whose it is: a phone lists them under it, not as chats of their own.
     return project.items.flatMap((item) => [told(item), ...(item.kind === "team" ? item.agents.map((a) => told(a, { lead: item.slot })) : [])]);
