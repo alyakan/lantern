@@ -316,15 +316,29 @@ fn protected(path: &str) -> bool {
 /// hands over access later (ssh and cloud credentials, a shell's startup files, a launch agent, the keychain).
 const SENSITIVE_NAMES: &[&str] = &[".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".bash_login", ".profile", "LaunchAgents", "LaunchDaemons", "Keychains", "authorized_keys"];
 
+/// Folders an agent's file change is never judged or ruled for, in lower case (see `sensitive_file`).
+const SYSTEM_FOLDERS: &[&str] = &["/etc", "/private/etc", "/system", "/library", "/usr", "/bin", "/sbin", "/var/root", "/private/var/root"];
+
+/// Whether `path`, as written, is in one of the SYSTEM_FOLDERS. Compared in lower case: the system volume is
+/// case-insensitive, so `/USR` and `/Library` are the same folders as `/usr` and `/library`.
+fn in_a_system_folder(path: &Path) -> bool {
+    let lower = PathBuf::from(path.display().to_string().to_lowercase());
+    SYSTEM_FOLDERS.iter().any(|dir| lower.starts_with(dir))
+}
+
 /// Whether a file change at `path` is one no Auto judge and no saved rule may answer: the file, with symlinks resolved (a
 /// checked-in link to `~/.ssh/authorized_keys` is that file), is in a protected place (PROTECTED_NAMES), a sensitive one
 /// (SENSITIVE_NAMES), an `.env` file or under a system folder; or it can't be resolved at all. Names match in any case.
 pub fn sensitive_file(path: &Path) -> bool {
+    // A `..` is taken at no one's word: past a folder that doesn't exist yet it would be walked through a link `resolve` never saw.
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return true;
+    }
     let Some(real) = resolve(path) else { return true };
     [path, real.as_path()].iter().any(|p| {
         let text = p.display().to_string();
         protected(&text)
-            || ["/etc", "/private/etc", "/System", "/Library", "/usr", "/bin", "/sbin", "/var/root"].iter().any(|dir| p.starts_with(dir))
+            || in_a_system_folder(p)
             || p.components().any(|c| matches!(c, Component::Normal(name) if name.to_str().is_some_and(|s| s.to_ascii_lowercase().starts_with(".env") || SENSITIVE_NAMES.iter().any(|n| s.eq_ignore_ascii_case(n)))))
     })
 }
@@ -519,6 +533,32 @@ fn read_rules(path: &Path) -> BTreeMap<String, Vec<Rule>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_file_change_through_dotdot_or_in_a_system_folder_in_any_case_is_sensitive() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(home.join("Library/LaunchAgents")).unwrap();
+        std::fs::create_dir_all(home.join("proj")).unwrap();
+        std::os::unix::fs::symlink(home.join("Library/LaunchAgents"), home.join("proj/agents")).unwrap();
+        assert!(!sensitive_file(&home.join("proj/newdir/a.md")));
+        // `newdir` doesn't exist, so `resolve` can't see that `agents` is a link: any `..` is sensitive.
+        assert!(sensitive_file(&home.join("proj/newdir/../agents/x.plist")));
+        assert!(sensitive_file(&home.join("proj/newdir/../a.md")));
+        assert!(sensitive_file(&home.join("proj/../proj/a.md")));
+        for p in ["/etc/hosts", "/ETC/hosts", "/USR/local/x", "/Usr/bin/x", "/SYSTEM/x", "/LIBRARY/x", "/library/x", "/private/ETC/x", "/Private/Var/Root/x", "/private/var/root/x", "/VAR/ROOT/x"] {
+            assert!(sensitive_file(Path::new(p)), "{p}");
+        }
+        // Read as written, whatever is on this disk.
+        for p in ["/etc/x", "/ETC/x", "/Usr/x", "/SYSTEM/x", "/LIBRARY/x", "/private/ETC/x", "/Private/Var/Root/x", "/private/var/root/x", "/VAR/ROOT/x", "/sbin", "/Bin/sh"] {
+            assert!(in_a_system_folder(Path::new(p)), "{p}");
+        }
+        for p in ["/usrx/a", "/Users/a/Library/x", "/private/var/folders/x", "/var/rootless/x", "/home/etc/x"] {
+            assert!(!in_a_system_folder(Path::new(p)), "{p}");
+        }
+        // A folder that only starts with the same letters is not that folder.
+        assert!(!sensitive_file(&home.join("usrx/a.md")));
+    }
 
     fn bash(matcher: Matcher) -> Rule {
         Rule { tool: "Bash".into(), matcher }

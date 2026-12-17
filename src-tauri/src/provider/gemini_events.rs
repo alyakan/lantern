@@ -360,6 +360,8 @@ impl GeminiMapper {
         let mut extra: Vec<String> = Vec::new();
         let mut calls: Vec<(String, Value)> = Vec::new();
         let mut place_unknown = false;
+        // Any file the request changes, deletes or moves is in a place that matters (see rules::sensitive_file), whatever it does to it.
+        let mut in_a_place_that_matters = false;
         let tool_name = match kind {
             "execute" => {
                 let raw = &call["rawInput"];
@@ -407,6 +409,7 @@ impl GeminiMapper {
                         return Err("one of its files has no name".into());
                     }
                     let shown = seen.shown(&self.abs(&d.path).display().to_string(), false);
+                    in_a_place_that_matters |= crate::permission::rules::sensitive_file(&self.abs(&d.path));
                     // Only a file written or changed: a rule for the Edit and Write tools says nothing about deleting or moving one.
                     match (kind, d.kind.as_str()) {
                         ("edit", "add") => calls.push(("Write".into(), json!({"file_path": self.abs(&d.path).display().to_string()}))),
@@ -422,6 +425,8 @@ impl GeminiMapper {
                         outside.push(format!("Outside this chat's folder: {shown}"));
                     }
                 }
+                // A move names one file here, not where it goes: no judge answers for where it ends up.
+                place_unknown |= kind == "move";
                 input["file_path"] = lines.join("\n").into();
                 if !outside.is_empty() {
                     outside.dedup();
@@ -460,7 +465,6 @@ impl GeminiMapper {
         let runs_elsewhere = tool_name == "Bash" && input.get("warnings").is_some();
         // A file in a place a write turns into access or code later (a protected name, a credential, a startup file), found
         // through any link: its own path says nothing (see rules::sensitive_file). No rule and no judge answers for it.
-        let in_a_place_that_matters = calls.iter().any(|(t, call)| matches!(t.as_str(), "Edit" | "Write") && call["file_path"].as_str().is_none_or(|p| crate::permission::rules::sensitive_file(std::path::Path::new(p))));
         if hidden || runs_elsewhere || in_a_place_that_matters || !matches!(tool_name, "Bash" | "Edit" | "Write") || calls.iter().any(|(t, _)| t == "Delete") {
             calls.clear();
         }
@@ -972,6 +976,23 @@ mod tests {
                 let a = m.approval(&request("edit", tool, diff(path.clone(), kind))).unwrap();
                 assert!(!a.judgeable && a.calls.is_empty() && a.input.get("rule_calls").is_none(), "{path:?} {tool}");
             }
+        }
+        // A delete or a move of such a file is no safer than a write to it: no judge answers (a rule never does).
+        for path in [home.join(".ssh/authorized_keys"), home.join("proj/notes.md"), home.join("proj/agents/x.plist"), home.join("other/.git/hooks/pre-commit")] {
+            for (kind, tool, file_kind) in [("delete", "Delete", "delete"), ("edit", "Edit", "delete"), ("move", "Move", "modify"), ("move", "Move", "delete"), ("move", "Move", "add")] {
+                let a = m.approval(&request(kind, tool, diff(path.clone(), file_kind))).unwrap();
+                assert!(!a.judgeable && a.calls.is_empty() && a.input.get("rule_calls").is_none(), "{path:?} {kind} {file_kind}");
+            }
+        }
+        // A delete of an ordinary file still goes to the judge, a move never does: the request says where it starts, not where it ends.
+        assert!(m.approval(&request("delete", "Delete", diff(home.join("proj/docs/a.md"), "delete"))).unwrap().judgeable);
+        let mv = m.approval(&request("move", "Move", diff(home.join("proj/docs/a.md"), "modify"))).unwrap();
+        assert!(!mv.judgeable && mv.calls.is_empty());
+        // `..` past a folder that doesn't exist yet would walk through a link `resolve` never saw.
+        assert!(std::fs::symlink_metadata(home.join("proj/newdir")).is_err());
+        for kind in ["modify", "add"] {
+            let a = m.approval(&request("edit", "Edit", diff(home.join("proj/newdir/../agents/x.plist"), kind))).unwrap();
+            assert!(!a.judgeable && a.calls.is_empty(), "newdir/../agents {kind}");
         }
         // One such file among ordinary ones is enough.
         let two = json!([
