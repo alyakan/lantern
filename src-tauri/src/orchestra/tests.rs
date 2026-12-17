@@ -3824,15 +3824,193 @@ fn a_coordinator_allows_only_plain_reads_inside_the_threads_own_folder() {
     std::fs::remove_dir_all(&outside).unwrap();
 }
 
+/// A folder with a repository's `.git` and a few files, and a second, outside, holding what a hostile thread would link to.
+#[cfg(unix)]
+fn hostile() -> (tempfile::TempDir, tempfile::TempDir, String, String) {
+    let folder = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(folder.path().join("src")).unwrap();
+    std::fs::write(folder.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(folder.path().join("a.txt"), "x").unwrap();
+    std::fs::write(outside.path().join("secret"), "s").unwrap();
+    let (f, o) = (folder.path().display().to_string(), outside.path().display().to_string());
+    (folder, outside, f, o)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hard_link_a_fifo_and_a_link_that_leads_nowhere_are_not_plain_reads_inside_the_folder() {
+    use std::os::unix::fs::symlink;
+    let (folder, _outside, f, o) = hostile();
+    let ok = |tool: &str, input: Value| scope::allowed(tool, &input, folder.path()).is_ok();
+    let bash = |command: String| ok("Bash", json!({"command": command}));
+    assert!(ok("Read", json!({"file_path": format!("{f}/a.txt")})), "a plain file is fine");
+    // A hard link to a file outside: canonicalising can't see it, the link count can.
+    std::fs::hard_link(format!("{o}/secret"), format!("{f}/stolen")).unwrap();
+    assert!(!ok("Read", json!({"file_path": format!("{f}/stolen")})));
+    assert!(!bash(format!("cat {f}/stolen")));
+    assert!(!bash(format!("head -n 1 {f}/stolen")));
+    assert!(!bash(format!("wc -l {f}/stolen")));
+    std::fs::hard_link(format!("{f}/a.txt"), format!("{f}/a-twin.txt")).unwrap();
+    assert!(!ok("Read", json!({"file_path": format!("{f}/a.txt")})), "a file with a second name is refused whichever name is used");
+    std::fs::remove_file(format!("{f}/a-twin.txt")).unwrap();
+    assert!(ok("Read", json!({"file_path": format!("{f}/a.txt")})));
+    // A FIFO blocks a reader for ever.
+    assert!(std::process::Command::new("mkfifo").arg(format!("{f}/pipe")).status().unwrap().success());
+    assert!(!ok("Read", json!({"file_path": format!("{f}/pipe")})));
+    assert!(!bash(format!("cat {f}/pipe")));
+    assert!(!bash(format!("head {f}/pipe")));
+    assert!(!ok("LS", json!({"path": format!("{f}/pipe")})));
+    // A link that goes nowhere, or round in a circle, can't be told from what is inside: it falls back to the folder above it.
+    symlink(format!("{o}/not-there"), format!("{f}/dangling")).unwrap();
+    symlink(format!("{f}/not-there-either"), format!("{f}/dangling-in")).unwrap();
+    symlink(format!("{f}/loop-b"), format!("{f}/loop-a")).unwrap();
+    symlink(format!("{f}/loop-a"), format!("{f}/loop-b")).unwrap();
+    for at in ["dangling", "dangling/inner", "dangling-in", "dangling-in/inner", "loop-a", "loop-a/inner", "loop-b"] {
+        assert!(!ok("Read", json!({"file_path": format!("{f}/{at}")})), "{at}");
+        assert!(!ok("LS", json!({"path": format!("{f}/{at}")})), "{at}");
+        assert!(!bash(format!("cat {f}/{at}")), "{at}");
+    }
+    // A name that doesn't exist at all is still fine to ask for (it fails by itself).
+    assert!(ok("Read", json!({"file_path": format!("{f}/src/new.rs")})));
+    // Zsh's extended glob: ^ negates a pattern.
+    assert!(!bash(format!("ls {f}/^a.txt")));
+    assert!(!bash(format!("cat {f}/a.txt^")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_search_is_refused_whole_when_its_folder_holds_a_hard_link_or_a_fifo() {
+    let (folder, _outside, f, o) = hostile();
+    let ok = |input: Value| scope::allowed("Grep", &input, folder.path()).is_ok();
+    for dir in ["clean", "hl", "fifo", "deep/er"] {
+        std::fs::create_dir_all(format!("{f}/{dir}")).unwrap();
+    }
+    std::fs::write(format!("{f}/clean/x.txt"), "x").unwrap();
+    assert!(ok(json!({"pattern": "x", "path": format!("{f}/clean")})));
+    std::fs::hard_link(format!("{o}/secret"), format!("{f}/deep/er/s")).unwrap();
+    assert!(!ok(json!({"pattern": "x", "path": format!("{f}/deep")})), "a hard link deeper down");
+    std::fs::hard_link(format!("{o}/secret"), format!("{f}/hl/s")).unwrap();
+    assert!(!ok(json!({"pattern": "x", "path": format!("{f}/hl")})));
+    assert!(std::process::Command::new("mkfifo").arg(format!("{f}/fifo/p")).status().unwrap().success());
+    assert!(!ok(json!({"pattern": "x", "path": format!("{f}/fifo")})));
+    assert!(ok(json!({"pattern": "x", "path": format!("{f}/clean")})), "the others are still fine");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_coordinator_allows_read_only_git_pinned_to_a_repository_inside_the_threads_folder() {
+    let (folder, _outside, f, _o) = hostile();
+    std::fs::create_dir_all(format!("{f}/.git")).unwrap();
+    std::fs::create_dir_all(format!("{f}/sub/.git")).unwrap();
+    let ok = |command: String| scope::allowed("Bash", &json!({"command": command}), folder.path()).is_ok();
+    for tail in [
+        "status", "status --short --branch", "status -s -b", "status --porcelain", "diff", "diff --stat HEAD~1", "diff --cached --name-only", "diff --staged", "diff main..HEAD", "diff main...HEAD --name-status",
+        "diff HEAD -- src/main.rs", "diff HEAD --", "log", "log --oneline -n 5", "log --oneline --graph --decorate -5", "log --max-count=3 --stat", "log feature/x -- src/main.rs",
+        "show HEAD", "show HEAD~1 --stat", "show HEAD:src/main.rs", "show --name-only HEAD", "blame src/main.rs", "blame -w -s src/main.rs",
+        "branch --list", "branch --list -a", "branch --list feature/x", "branch -r --list", "rev-parse HEAD", "rev-parse --abbrev-ref HEAD", "rev-parse --show-toplevel", "rev-parse --short HEAD",
+    ] {
+        assert!(ok(format!("git -C {f} {tail}")), "git -C <folder> {tail}");
+    }
+    assert!(ok(format!("git -C {f}/sub status")), "a repository of its own inside the folder");
+    assert!(ok(format!("git -C {f} diff HEAD -- {f}/src/main.rs")), "an absolute path inside the folder after --");
+    assert!(ok(format!("git -C {f} blame {f}/src/main.rs")));
+    for command in [
+        "git status".to_string(), format!("git -C {f}"), format!("git -C {f} status extra/../x"), "git -C ../x status".to_string(), "git -C /etc status".to_string(), "git -C / status".to_string(),
+        format!("git -C {f}/src status"), format!("git -C {f}/nope status"), format!("git -C {f}/../ status"),
+        format!("git -c core.pager=sh -C {f} status"), format!("git -c core.fsmonitor=x -C {f} status"), format!("git -C {f} -c core.pager=sh status"), format!("git -C {f} --exec-path=x status"),
+        format!("git -C {f} --git-dir=/x status"), format!("git -C {f} --work-tree=/x status"), format!("git --git-dir=/x -C {f} status"), format!("git -C {f} -C /etc status"),
+        format!("git -C {f} status --git-dir=/x"), format!("git -C {f} diff --output=/tmp/x"), format!("git -C {f} diff --output /tmp/x"), format!("git -C {f} log --output=x"),
+        format!("git -C {f} diff --ext-diff"), format!("git -C {f} log -p --ext-diff"), format!("git -C {f} diff --textconv"), format!("git -C {f} show --textconv HEAD"), format!("git -C {f} diff --no-index a b"),
+        format!("git -C {f} diff --open-files-in-pager"), format!("git -C {f} diff -Ox"), format!("git -C {f} log --format=%H"), format!("git -C {f} log --pretty=format"), format!("git -C {f} log --all-match"),
+        format!("git -C {f} config core.pager sh"), format!("git -C {f} config --list"), format!("git -C {f} commit"), format!("git -C {f} push"), format!("git -C {f} checkout main"), format!("git -C {f} reset --hard"),
+        format!("git -C {f} clean -fd"), format!("git -C {f} fetch"), format!("git -C {f} pull"), format!("git -C {f} clone x"), format!("git -C {f} gc"), format!("git -C {f} worktree add x"), format!("git -C {f} stash"), format!("git -C {f} tag x"),
+        format!("git -C {f} remote add x y"), format!("git -C {f} submodule update"), format!("git -C {f} apply x"), format!("git -C {f} am x"), format!("git -C {f} rebase main"), format!("git -C {f} merge main"), format!("git -C {f} restore x"),
+        format!("git -C {f} branch x"), format!("git -C {f} branch"), format!("git -C {f} branch -d x"), format!("git -C {f} branch -D x"), format!("git -C {f} branch --list -D x"), format!("git -C {f} branch --list -m a b"), format!("git -C {f} branch --list --set-upstream-to=x"),
+        format!("git -C {f} diff HEAD^"), format!("git -C {f} show :/x"), format!("git -C {f} diff :(top)x"), format!("git -C {f} diff -- ../x"), format!("git -C {f} diff ../x"), format!("git -C {f} diff -- /etc/passwd"), format!("git -C {f} diff /etc/passwd"),
+        format!("git -C {f} log -p -- /etc"), format!("git -C {f} blame /etc/passwd"), format!("git -C {f} diff HEAD -- .."), format!("git -C {f} diff HEAD -- ~/x"), format!("git -C {f} diff ~/x"),
+        format!("git -C {f} status; ls"), format!("git -C {f} status | sh"), format!("git -C {f} status > x"), format!("git -C {f} show $(id)"), format!("git -C {f} show 'HEAD'"),
+        format!("GIT_PAGER=sh git -C {f} status"), format!("env git -C {f} status"), format!(" git -C {f} status"), format!("git  -C {f} status"), format!("/usr/bin/git -C {f} status"), format!("git -C {f} rev-parse --git-dir"),
+    ] {
+        assert!(!ok(command.clone()), "{command}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worktrees_git_file_may_lead_to_its_repository_but_not_to_some_other_one() {
+    let (folder, outside, f, o) = hostile();
+    let ok = |repo: &str| scope::allowed("Bash", &json!({"command": format!("git -C {repo} status")}), folder.path()).is_ok();
+    std::fs::create_dir_all(format!("{f}/wt")).unwrap();
+    // What `git worktree add` writes: the main repository's .git/worktrees/<name>.
+    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {o}/main/.git/worktrees/wt\n")).unwrap();
+    assert!(ok(&format!("{f}/wt")));
+    // Pointed at a repository's own git directory, or at nothing a worktree has: some other repository on the machine.
+    std::fs::write(format!("{f}/wt/.git"), format!("gitdir: {o}/other/.git\n")).unwrap();
+    assert!(!ok(&format!("{f}/wt")));
+    std::fs::write(format!("{f}/wt/.git"), "gitdir: /etc\n").unwrap();
+    assert!(!ok(&format!("{f}/wt")));
+    std::fs::write(format!("{f}/wt/.git"), "gitdir: ../../elsewhere/.git/worktrees/x\n").unwrap();
+    assert!(!ok(&format!("{f}/wt")), "a relative one");
+    std::fs::write(format!("{f}/wt/.git"), "not a pointer\n").unwrap();
+    assert!(!ok(&format!("{f}/wt")));
+    // A git directory of its own inside the folder is fine; a .git link to one outside is not.
+    std::fs::remove_file(format!("{f}/wt/.git")).unwrap();
+    std::fs::create_dir_all(format!("{f}/wt/.git")).unwrap();
+    assert!(ok(&format!("{f}/wt")));
+    std::fs::remove_dir(format!("{f}/wt/.git")).unwrap();
+    std::fs::create_dir_all(format!("{o}/other/.git")).unwrap();
+    std::os::unix::fs::symlink(format!("{o}/other/.git"), format!("{f}/wt/.git")).unwrap();
+    assert!(!ok(&format!("{f}/wt")));
+    drop(outside);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_coordinator_allows_the_projects_test_commands_pinned_to_the_threads_folder_and_nothing_that_installs_or_publishes() {
+    let (folder, _outside, f, _o) = hostile();
+    let ok = |command: String| scope::allowed("Bash", &json!({"command": command}), folder.path()).is_ok();
+    for command in [
+        format!("cargo test --manifest-path {f}/Cargo.toml"), format!("cargo test --manifest-path {f}/src-tauri/Cargo.toml orchestra::"), format!("cargo test --manifest-path {f}/Cargo.toml --lib -- orchestra:: --nocapture"),
+        format!("cargo test --manifest-path {f}/Cargo.toml --no-fail-fast"), format!("cargo test --manifest-path {f}/Cargo.toml --all-targets"), format!("cargo test --manifest-path {f}/Cargo.toml a_test_name -- --exact --test-threads=1"),
+        format!("cargo clippy --manifest-path {f}/Cargo.toml"), format!("cargo clippy --manifest-path {f}/Cargo.toml --all-targets -- -D warnings"),
+        format!("npm --prefix {f} test"), format!("npm --prefix {f} run test"), format!("npm --prefix {f}/mobile test"),
+        format!("swift test --package-path {f}/apple/LanternKit"), format!("swift test --package-path {f}/apple/LanternKit --filter ThreadsTests"),
+    ] {
+        assert!(ok(command.clone()), "{command}");
+    }
+    for command in [
+        // Not pinned to the folder.
+        "cargo test".to_string(), "cargo clippy".to_string(), "npm test".to_string(), "npm run test".to_string(), "swift test".to_string(),
+        "cargo test --manifest-path ../x/Cargo.toml".to_string(), "cargo test --manifest-path /etc/Cargo.toml".to_string(), format!("cargo test --manifest-path {f}/../Cargo.toml"), format!("cargo test --manifest-path {f}/other.toml"), format!("cargo test --manifest-path={f}/Cargo.toml"),
+        format!("cargo test --manifest-path {f}/Cargo.toml --manifest-path /etc/Cargo.toml"), "npm --prefix /etc test".to_string(), "npm --prefix ../x test".to_string(), "swift test --package-path /etc".to_string(), format!("swift test --package-path {f}/.."),
+        // Aimed somewhere else, or configured by the command line.
+        format!("cargo test --manifest-path {f}/Cargo.toml --target-dir /tmp/x"), format!("cargo test --manifest-path {f}/Cargo.toml --config x"), format!("cargo test --manifest-path {f}/Cargo.toml -Z unstable-options"),
+        format!("cargo test --manifest-path {f}/Cargo.toml --features x"), format!("cargo test --manifest-path {f}/Cargo.toml --release"), format!("cargo +nightly test --manifest-path {f}/Cargo.toml"), format!("cargo test --manifest-path {f}/Cargo.toml -- --color=always"),
+        format!("cargo test --manifest-path {f}/Cargo.toml -- --logfile=/tmp/x"), format!("cargo test --manifest-path {f}/Cargo.toml -- --format=json -Zunstable-options"),
+        format!("npm --prefix {f} test --userconfig=/tmp/x"), format!("npm --prefix {f} test --script-shell=sh"), format!("npm --prefix {f} run test --cache=/tmp/x"), format!("npm --prefix {f} run test -- x"), format!("npm --prefix {f} --userconfig=/tmp/x test"),
+        format!("swift test --package-path {f}/apple/LanternKit --scratch-path /tmp/x"), format!("swift test --package-path {f}/apple/LanternKit --build-path /tmp/x"), format!("swift test --package-path {f}/apple/LanternKit --filter"),
+        // Installs, publishes, builds and other things that write or reach out.
+        format!("cargo install --path {f}"), "cargo install ripgrep".to_string(), format!("cargo publish --manifest-path {f}/Cargo.toml"), format!("cargo build --manifest-path {f}/Cargo.toml"), format!("cargo run --manifest-path {f}/Cargo.toml"),
+        format!("cargo clippy --manifest-path {f}/Cargo.toml --fix"), format!("cargo clippy --manifest-path {f}/Cargo.toml -- -A warnings"), format!("cargo fetch --manifest-path {f}/Cargo.toml"), format!("cargo update --manifest-path {f}/Cargo.toml"), format!("cargo add x --manifest-path {f}/Cargo.toml"),
+        format!("npm --prefix {f} ci"), format!("npm --prefix {f} install"), format!("npm --prefix {f} i"), format!("npm --prefix {f} publish"), format!("npm --prefix {f} run build"), format!("npm --prefix {f} run postinstall"), format!("npm --prefix {f} exec x"), format!("npm --prefix {f} audit fix"),
+        format!("npm --prefix {f} install-test"), format!("npm --prefix {f} test x"), format!("npm --prefix {f}"), format!("npm ci --prefix {f}"), format!("npx --prefix {f} vitest run"), "npx vitest run".to_string(), format!("pnpm --dir {f} test"), format!("yarn --cwd {f} test"),
+        format!("swift build --package-path {f}/apple/LanternKit"), format!("swift run --package-path {f}/apple/LanternKit"), format!("swift package --package-path {f}/apple/LanternKit resolve"), "swift test".to_string(),
+        format!("make -C {f} test"), format!("python3 {f}/x.py"), format!("node {f}/x.js"), format!("sh {f}/x.sh"), format!("{f}/run.sh"), format!("npm_config_prefix=/x npm --prefix {f} test"), format!("env npm --prefix {f} test"),
+    ] {
+        assert!(!ok(command.clone()), "{command}");
+    }
+}
+
 #[tokio::test]
 async fn the_coordinator_is_told_why_when_what_a_thread_asks_leaves_its_folder_or_runs_its_code() {
     let (host, o, _r, _w) = setup();
     *host.approvals.lock().unwrap() = Approvals::On;
     spawn(&o, "a").await;
-    for (n, tool, input) in [("a test run", "Bash", json!({"command": "npm test"})), ("git", "Bash", json!({"command": "git status"})), ("a file outside", "Read", json!({"file_path": "/etc/passwd"})), ("a pipe", "Bash", json!({"command": "ls | sh"}))] {
+    for (n, tool, input) in [("a test run on no folder", "Bash", json!({"command": "npm test"})), ("git on no folder", "Bash", json!({"command": "git status"})), ("an install", "Bash", json!({"command": "npm ci"})), ("a file outside", "Read", json!({"file_path": "/etc/passwd"})), ("a pipe", "Bash", json!({"command": "ls | sh"}))] {
         o.observe("w1", &asks("p1", tool, input));
         let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
-        assert!(refused.contains("keeps to themselves") && refused.contains("tests, builds, linters") && refused.contains("not git"), "{n}: {refused}");
+        assert!(refused.contains("keeps to themselves") && refused.contains("install") && refused.contains("git -C") && refused.contains("--manifest-path"), "{n}: {refused}");
     }
     assert!(host.allowed.lock().unwrap().is_empty());
     assert!(told_in_chat(&host, "w1").is_empty());

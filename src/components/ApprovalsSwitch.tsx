@@ -3,7 +3,7 @@ import { permissionsOf } from "../lib/workflow";
 
 /** What the switch does, as its tooltip and note say it. */
 export const APPROVALS_LINE =
-  "The chat may allow a thread's harmless requests (reading files, running the project's tests) itself and say why in the thread. Anything risky or unclear still waits for you, and it can never deny. Works only while this chat's Permissions are Auto.";
+  "The chat may allow these requests of its threads itself, and say why in the thread: reading anything inside the thread's folder (files like .env too), read-only git, and running the project's tests (which runs the thread's code). Anything else, or unclear, still waits for you, and it can never deny. Works only while this chat's Permissions are Auto.";
 
 /** The chat's "Let it answer its threads' approvals" switch, beside the review one: "Answers approvals: On" or "Off". Off until the user turns it on. */
 export function ApprovalsSwitch({ main }: { main: string }) {
