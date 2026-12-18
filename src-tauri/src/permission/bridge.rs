@@ -258,6 +258,7 @@ impl PermissionBridge {
         // The provider's own Auto answers it if it can: allowed or denied with no card, or left to the user. A helper that goes
         // while it is being judged gets nothing (its claude has dropped the call).
         let judge = self.judge.lock().unwrap().clone().filter(|_| judge::judged_call(&req.tool_name, &req.input));
+        let mut left_to_the_user: Option<(String, String)> = None;
         if let Some(judge) = judge {
             let asked = JudgeRequest { tool_name: req.tool_name.clone(), input: req.input.clone(), folder: self.folder(), user_messages: self.user_messages() };
             let verdict = tokio::select! {
@@ -265,7 +266,10 @@ impl PermissionBridge {
                 _ = closed(&mut read) => return,
             };
             let decided = match verdict {
-                Verdict::Ask => None,
+                Verdict::Ask(why) => {
+                    left_to_the_user = Some((judge.name(), why));
+                    None
+                }
                 Verdict::Allow(reason) => Some((true, reason)),
                 Verdict::Deny(reason) => Some((false, reason)),
             };
@@ -281,9 +285,14 @@ impl PermissionBridge {
             }
         }
         let (tx, rx) = oneshot::channel();
-        let asked = Pending { request_id: id.clone(), tool_name: req.tool_name.clone(), input: req.input.clone(), at: now_ms() };
+        // A card for what a judge left to the user says so, and why.
+        let shown = match left_to_the_user {
+            Some((by, why)) => judge::with_judge_note(req.input, &by, &why),
+            None => req.input,
+        };
+        let asked = Pending { request_id: id.clone(), tool_name: req.tool_name.clone(), input: shown.clone(), at: now_ms() };
         self.pending.lock().unwrap().insert(id.clone(), Waiting { tx, asked });
-        sink(UiEvent::PermissionRequested { request_id: id.clone(), tool_name: req.tool_name, input: req.input });
+        sink(UiEvent::PermissionRequested { request_id: id.clone(), tool_name: req.tool_name, input: shown });
         tokio::select! {
             // A dropped sender (cancel_all) closes the connection; the helper then denies.
             resp = rx => {
@@ -1118,7 +1127,7 @@ mod tests {
             let verdict = match req.input["command"].as_str() {
                 Some("npm test") => Verdict::Allow("the user asked for the tests".into()),
                 Some("rm -rf ~") => Verdict::Deny("wipes the home folder".into()),
-                _ => Verdict::Ask,
+                _ => Verdict::Ask("it isn't sure".into()),
             };
             Box::pin(async move { verdict })
         }
@@ -1155,7 +1164,13 @@ mod tests {
         let (bridge, mut rx, _dir, seen) = judged_bridge();
         let helper = ask_tool_in_background(&bridge, "Bash", json!({"command": "git push"}));
         let id = match next_event(&mut rx).await {
-            UiEvent::PermissionRequested { request_id, .. } => request_id,
+            // The card says who left it to the user, and why.
+            UiEvent::PermissionRequested { request_id, input, .. } => {
+                assert_eq!(input["command"], "git push");
+                assert_eq!(input["warnings"], json!(["deepseek-v4-pro left this to you: it isn't sure"]));
+                assert_eq!(bridge.pending()[0].input["warnings"], input["warnings"]);
+                request_id
+            }
             other => panic!("unexpected {other:?}"),
         };
         assert!(bridge.respond(&id, true, None, None));

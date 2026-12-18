@@ -1,7 +1,10 @@
 //! An Antigravity chat's own Auto, as Lantern runs it. Antigravity's `auto` mode approves the edits inside the chat's folder and
 //! what it judges safe, and still asks about the rest (an edit in another folder, say). Without this each of those is a card.
 //! With it, a request that reaches Lantern on Auto is answered before a card is shown, in this order:
-//! 1. a rule the user saved ("Always allow", this chat's or its folder's) answers it, as it does a Claude chat's;
+//! 1. a rule the user saved ("Always allow", this chat's or its folder's) answers it, as it does a Claude chat's, and so does an
+//!    allow rule of the user's own Claude Code settings that Lantern can read for certain (see permission/claude_settings.rs),
+//!    which Claude Code would have applied itself in a Claude chat (never a project's settings files: the agent can write
+//!    those, and a cloned repository brings its own);
 //! 2. else a judge (Claude Haiku, through the user's own `claude`) allows it, refuses it, or leaves it to the user;
 //! 3. else the card, as on Ask. So does a judge that fails, is not signed in, or takes too long.
 //!
@@ -69,25 +72,32 @@ impl AutoJudge for ClaudeJudge {
             // Where `claude` is takes a search of the user's shell: not on the thread that reads the agent's output.
             let located = tokio::task::spawn_blocking(|| ProviderId::Claude.provider().locate(None)).await;
             let verdict = match located {
-                Ok(Ok(claude)) => ask(&claude, path_env.as_deref(), &prompt).await.map(|text| verdict_of(&text)).unwrap_or(Verdict::Ask),
-                _ => Verdict::Ask,
+                Ok(Ok(claude)) => match ask(&claude, path_env.as_deref(), &prompt).await {
+                    Ok(text) => verdict_of(&text),
+                    Err(why) => Verdict::Ask(why.into()),
+                },
+                _ => Verdict::Ask("Lantern couldn't find the claude command to ask".into()),
             };
             seen_whole(verdict, cut)
         })
     }
 }
 
-/// What `claude` answered to `prompt`, or None when it couldn't (not signed in, no answer in time, an error).
-async fn ask(claude: &Path, path_env: Option<&str>, prompt: &str) -> Option<String> {
+/// What `claude` answered to `prompt`, or why it couldn't (not signed in, no answer in time, an error): what the card says.
+async fn ask(claude: &Path, path_env: Option<&str>, prompt: &str) -> Result<String, &'static str> {
     let mut cmd = tokio::process::Command::new(claude);
     cmd.args(args(prompt)).current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true);
     if let Some(path) = path_env {
         cmd.env("PATH", path);
     }
     // On the user's API key when they chose it for Claude Code; a key that can't be had means no call, not one on the sign-in.
-    crate::provider_keys::apply_claude_tokio(&mut cmd).ok()?;
-    let out = tokio::time::timeout(JUDGE_TIME, cmd.output()).await.ok()?.ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    crate::provider_keys::apply_claude_tokio(&mut cmd).map_err(|_| "the Claude API key chosen for Claude Code couldn't be read")?;
+    let out = tokio::time::timeout(JUDGE_TIME, cmd.output()).await.map_err(|_| "it took longer than 45 seconds to answer")?.map_err(|_| "the claude command couldn't be run")?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err("claude didn't answer (is it signed in?)")
+    }
 }
 
 /// Finds the saved rule that allows a call, as Claude Code's tools name it (see `Approval::calls`).
@@ -106,12 +116,28 @@ pub struct AutoApprovals {
 /// chat's, its folder's, its project's), and on Auto then Claude Haiku (the session knows whether it is on Auto); for any other
 /// chat nothing.
 pub fn for_chat(cfg: &crate::session::SessionConfig, bridge: Arc<crate::permission::bridge::PermissionBridge>) -> Option<AutoApprovals> {
+    for_chat_with(cfg, bridge, std::path::PathBuf::from(crate::permission::claude_settings::MANAGED_SETTINGS))
+}
+
+/// `for_chat`, with the organisation's managed settings file named (a test's is its own).
+fn for_chat_with(cfg: &crate::session::SessionConfig, bridge: Arc<crate::permission::bridge::PermissionBridge>, managed: std::path::PathBuf) -> Option<AutoApprovals> {
     use crate::args::Role;
     if cfg.provider != ProviderId::Antigravity || matches!(cfg.helper.role, Role::Worker { read_only: true, .. }) {
         return None;
     }
     let (rules, said) = (bridge.clone(), bridge);
-    Some(AutoApprovals { rules: Arc::new(move |tool, input| rules.saved_rule_for(tool, input)), judge: Arc::new(ClaudeJudge::new(cfg.path_env.clone())), said: Arc::new(move || said.user_messages()) })
+    let config_dir = cfg.config_dir.clone();
+    Some(AutoApprovals { rules: Arc::new(move |tool, input| rules.saved_rule_for(tool, input).or_else(|| settings_rule_for(config_dir.as_deref(), &managed, tool, input))), judge: Arc::new(ClaudeJudge::new(cfg.path_env.clone())), said: Arc::new(move || said.user_messages()) })
+}
+
+/// The allow rule of the user's own Claude Code settings that allows this call, if any. Looked at twice, as a saved rule is: a
+/// link swapped in while this was looking is caught where that's cheap.
+fn settings_rule_for(config_dir: Option<&Path>, managed: &Path, tool: &str, input: &Value) -> Option<(Scope, Rule)> {
+    use crate::permission::claude_settings::{rule_for, user_file};
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let user = user_file(home.as_deref(), config_dir)?;
+    let rule = rule_for(&user, managed, home.as_deref(), tool, input)?;
+    (rule_for(&user, managed, home.as_deref(), tool, input).as_ref() == Some(&rule)).then_some((Scope::Folder, rule))
 }
 
 #[cfg(test)]
@@ -145,10 +171,11 @@ mod tests {
         assert_eq!(verdict_of(&ask(&said, None, "p").await.unwrap()), Verdict::Allow("routine".into()));
         // It is told the call as its last argument, and nothing on its input.
         let echoed = fake_claude(dir.path(), r#"for last; do :; done; printf '%s' "$last""#);
-        assert_eq!(ask(&echoed, None, "the call").await.as_deref(), Some("the call"));
+        assert_eq!(ask(&echoed, None, "the call").await.as_deref(), Ok("the call"));
+        // What goes wrong is said, for the card.
         let failed = fake_claude(dir.path(), "echo 'not signed in' >&2\nexit 1");
-        assert_eq!(ask(&failed, None, "p").await, None);
-        assert_eq!(ask(&dir.path().join("no-such-claude"), None, "p").await, None);
+        assert_eq!(ask(&failed, None, "p").await, Err("claude didn't answer (is it signed in?)"));
+        assert_eq!(ask(&dir.path().join("no-such-claude"), None, "p").await, Err("the claude command couldn't be run"));
     }
 
     #[tokio::test]
@@ -172,7 +199,8 @@ mod tests {
             helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false },
             path_env: Some("/usr/bin".into()),
             endpoint: None,
-            config_dir: None,
+            // The user's own settings, which a test never reads: a folder of its own.
+            config_dir: Some(dir.path().join("account")),
         };
         let agy = ProviderId::Antigravity;
         // Saved rules answer on Ask too (the judge is only asked on Auto, which the session knows).
@@ -182,7 +210,8 @@ mod tests {
             assert!(for_chat(&cfg(other, Mode::Auto, false, Role::Normal), bridge.clone()).is_none(), "{other:?}");
         }
         assert!(for_chat(&cfg(agy, Mode::Auto, false, Role::Worker { read_only: true, name: "r".into() }), bridge.clone()).is_none(), "a read-only agent");
-        let on = for_chat(&cfg(agy, Mode::Auto, false, Role::Normal), bridge.clone()).expect("Auto");
+        let managed = dir.path().join("managed-settings.json");
+        let on = for_chat_with(&cfg(agy, Mode::Auto, false, Role::Normal), bridge.clone(), managed.clone()).expect("Auto");
         assert_eq!(on.judge.name(), "Claude Haiku");
         // The chat's own saved rules, and what the user said in it.
         let notes = dir.path().join("notes");
@@ -191,6 +220,33 @@ mod tests {
         assert!((on.rules)("Edit", &json!({"file_path": file})).is_none());
         bridge.add_rule(Scope::Chat, Rule { tool: "Edit".into(), matcher: Matcher::Dir { path: notes.display().to_string() } }).unwrap();
         assert!(matches!((on.rules)("Edit", &json!({"file_path": file})), Some((Scope::Chat, _))));
+        // An allow rule of the user's own Claude Code settings answers it too, as a folder rule: here a folder only they name.
+        let (listed, unlisted) = (dir.path().join("listed"), dir.path().join("unlisted"));
+        for folder in [&listed, &unlisted] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let listed_file = json!({"file_path": listed.join("a.py").display().to_string()});
+        let unlisted_file = json!({"file_path": unlisted.join("a.py").display().to_string()});
+        let allows = |folder: &Path| json!({"permissions": {"allow": [format!("Edit(//{}/**)", folder.display().to_string().trim_start_matches('/'))]}}).to_string();
+        // The chat's folder and its project's own settings files grant nothing, whatever they say: the agent can write them.
+        // (The chat's folder is `dir`; `/x/**` is the form a project's file would use.)
+        std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+        for name in ["settings.json", "settings.local.json"] {
+            std::fs::write(dir.path().join(".claude").join(name), json!({"permissions": {"allow": [format!("Edit(//{}/**)", listed.display().to_string().trim_start_matches('/')), "Edit(/listed/**)", "Edit(~/**)"]}}).to_string()).unwrap();
+        }
+        assert!((on.rules)("Edit", &listed_file).is_none(), "a project's settings are not the user's");
+        assert!((on.rules)("Write", &listed_file).is_none());
+        std::fs::create_dir_all(dir.path().join("account")).unwrap();
+        std::fs::write(dir.path().join("account/settings.json"), allows(&listed)).unwrap();
+        assert!(matches!((on.rules)("Edit", &listed_file), Some((Scope::Folder, r)) if r.matcher == Matcher::Dir { path: std::fs::canonicalize(&listed).unwrap().display().to_string() }));
+        assert!((on.rules)("Write", &listed_file).is_some() && (on.rules)("Edit", &unlisted_file).is_none());
+        // Taken back by a deny entry for editing, in the user's file or the managed one: nothing is imported.
+        std::fs::write(&managed, json!({"permissions": {"deny": ["Edit(//somewhere/**)"]}}).to_string()).unwrap();
+        assert!((on.rules)("Edit", &listed_file).is_none());
+        std::fs::remove_file(&managed).unwrap();
+        assert!((on.rules)("Edit", &listed_file).is_some());
+        std::fs::write(dir.path().join("account/settings.json"), json!({"permissions": {"allow": [format!("Edit(//{}/**)", listed.display().to_string().trim_start_matches('/'))], "deny": ["Edit(//somewhere/**)"]}}).to_string()).unwrap();
+        assert!((on.rules)("Edit", &listed_file).is_none());
         assert!((on.said)().is_empty());
         bridge.note_user_text("tidy the notes");
         assert_eq!((on.said)(), ["tidy the notes"]);
@@ -199,6 +255,6 @@ mod tests {
     #[tokio::test]
     async fn a_judge_that_cant_answer_leaves_the_request_to_the_user() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(verdict_of(&ask(&fake_claude(dir.path(), "printf 'I cannot decide'"), None, "p").await.unwrap()), Verdict::Ask);
+        assert_eq!(verdict_of(&ask(&fake_claude(dir.path(), "printf 'I cannot decide'"), None, "p").await.unwrap()), Verdict::Ask("its answer wasn't one clear decision".into()));
     }
 }

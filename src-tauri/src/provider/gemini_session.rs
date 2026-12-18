@@ -1014,7 +1014,7 @@ fn decide(ctx: &Ctx, id: &Value, tool_name: String, input: Value, asks: Asks, re
         let (allowed, reason) = match verdict {
             Verdict::Allow(reason) => (true, reason),
             Verdict::Deny(reason) => (false, reason),
-            Verdict::Ask => return show_card(&task_ctx, &task_id, tool_name, input, asks),
+            Verdict::Ask(why) => return show_card(&task_ctx, &task_id, tool_name, judge::with_judge_note(input, &by, &why), asks),
         };
         (task_ctx.sink)(UiEvent::PermissionJudged { request_id: next_card_id(&task_ctx), tool_name, input, by, allow: allowed, reason });
         task_ctx.answer(&task_id, outcome(&allow, reject.as_deref(), allowed)).await;
@@ -1662,7 +1662,7 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
         let rm = AGY_ASKS.replace("rm -rf build", "rm -rf /some/outside/dir");
         // The judge leaves it to the user: the usual card, which the user answers.
         let dir = tempfile::tempdir().unwrap();
-        let (judge, seen) = judged_by(Verdict::Ask, Duration::ZERO);
+        let (judge, seen) = judged_by(Verdict::Ask("it isn't sure".into()), Duration::ZERO);
         let (mut s, mut rx) = open_agy_judged(&Fake::agy(&rm), dir.path(), Mode::Auto, judge).await;
         s.send("clean up").await.unwrap();
         let (request_id, input) = match next_matching(&mut rx, |e| matches!(e, UiEvent::PermissionRequested { .. })).await {
@@ -1670,7 +1670,10 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
             _ => unreachable!(),
         };
         assert_eq!(input["command"], "rm -rf /some/outside/dir");
+        // The card says the judge left it, and why.
+        assert_eq!(input["warnings"], json!(["Fake judge left this to you: it isn't sure"]));
         assert_eq!(s.pending_permissions().len(), 1);
+        assert_eq!(s.pending_permissions()[0].input["warnings"], input["warnings"]);
         let asked: Vec<String> = seen.lock().unwrap().iter().map(|r| r.tool_name.clone()).collect();
         assert_eq!(asked, ["Bash"]);
         assert!(s.respond_permission(&request_id, false, None).await);
@@ -1811,7 +1814,7 @@ reply "$id" '{"stopReason":"end_turn","usage":{"totalTokens":42}}'"#;
         // A file deleted is never a rule's, however wide: the rule is for editing.
         let del = AGY_EDIT.replace(r#""oldText":"a","newText":"b""#, r#""oldText":"a","newText":"","_meta":{"kind":"delete"}"#).replace("OUTSIDE", "/elsewhere/notes/todo.md");
         let dir = tempfile::tempdir().unwrap();
-        let (judge, seen) = judged_by(Verdict::Ask, Duration::ZERO);
+        let (judge, seen) = judged_by(Verdict::Ask("it isn't sure".into()), Duration::ZERO);
         let (mut s, mut rx) = open_agy_ruled(&Fake::agy(&del), dir.path(), Mode::Auto, judge, vec![notes.clone()]).await;
         s.send("delete the note").await.unwrap();
         next_matching(&mut rx, |e| matches!(e, UiEvent::PermissionRequested { .. })).await;

@@ -17,8 +17,8 @@ use std::sync::Arc;
 pub enum Verdict {
     /// It runs, with no card. The reason is shown in the chat.
     Allow(String),
-    /// The user decides, on the usual card.
-    Ask,
+    /// The user decides, on the usual card, which says why (one short sentence: the judge's own reason, or why it couldn't judge).
+    Ask(String),
     /// It doesn't run, and the agent is told why. The reason is shown in the chat too.
     Deny(String),
 }
@@ -38,7 +38,7 @@ pub trait AutoJudge: Send + Sync {
     /// The name the chat shows for whoever decided ("DeepSeek").
     fn name(&self) -> String;
 
-    /// Decides `req`. Anything that goes wrong (no answer, an answer it can't read) is `Verdict::Ask`: a judge that can't
+    /// Decides `req`. Anything that goes wrong (no answer, an answer it can't read) is `Verdict::Ask` (with what went wrong): a judge that can't
     /// judge leaves it to the user, never to itself.
     fn judge(&self, req: JudgeRequest) -> Pin<Box<dyn Future<Output = Verdict> + Send>>;
 }
@@ -58,6 +58,22 @@ pub fn judged(tool: &str) -> bool {
 /// (see rules::sensitive_file), where a write would turn into access or code later. That one is the user's, on a card.
 pub fn judged_call(tool: &str, input: &Value) -> bool {
     judged(tool) && !super::rules::sensitive_call(tool, input)
+}
+
+/// `input` as its card shows it when `by` left the request to the user: the reason added to the card's warnings. The reason
+/// is the judge's words (or Lantern's about why it couldn't judge), never a fact the card vouches for, so it is said as
+/// theirs.
+pub fn with_judge_note(mut input: Value, by: &str, why: &str) -> Value {
+    let note = format!("{by} left this to you: {why}");
+    if let Some(shown) = input.as_object_mut() {
+        match shown.get_mut("warnings").and_then(Value::as_array_mut) {
+            Some(list) => list.push(note.into()),
+            None => {
+                shown.insert("warnings".into(), serde_json::json!([note]));
+            }
+        }
+    }
+    input
 }
 
 /// How many of the user's messages a judge is shown, and how much of each.
@@ -81,6 +97,17 @@ mod tests {
         for tool in ["Bash", "Write", "Edit", "WebFetch", "mcp__lantern__enter_worktree", "Skill"] {
             assert!(judged(tool), "{tool}");
         }
+    }
+
+    #[test]
+    fn a_card_says_why_the_judge_left_it_to_the_user() {
+        let plain = with_judge_note(serde_json::json!({"command": "git push"}), "Claude Haiku", "it publishes");
+        assert_eq!(plain, serde_json::json!({"command": "git push", "warnings": ["Claude Haiku left this to you: it publishes"]}));
+        // After the warnings the card already has, not instead of them.
+        let had = with_judge_note(serde_json::json!({"file_path": "Edit /a", "warnings": ["Outside this chat's folder: /a"]}), "Claude Haiku", "it took too long");
+        assert_eq!(had["warnings"], serde_json::json!(["Outside this chat's folder: /a", "Claude Haiku left this to you: it took too long"]));
+        // An input that isn't an object has nowhere to put it, and is left as it was.
+        assert_eq!(with_judge_note(serde_json::json!("x"), "J", "w"), serde_json::json!("x"));
     }
 
     #[test]
