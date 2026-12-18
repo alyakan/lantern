@@ -1,9 +1,14 @@
+import LanternProtocol
 import LanternSync
 import LanternView
 import Testing
 
 private func start(_ id: String = "s1", text: String = "Fix the login", thumbs: [String] = [], slot: String? = nil, problem: String? = nil) -> ChatStart {
     ChatStart(id: id, project: "/a/lantern", projectName: "lantern", text: text, thumbs: thumbs, at: 0, slot: slot, problem: problem)
+}
+
+private func chat(_ slot: String = "a") -> RemoteChat {
+    RemoteChat(activeAt: 0, lastSeq: 0, slot: slot, status: .idle)
 }
 
 @Suite("A chat being started from the phone")
@@ -34,5 +39,14 @@ struct StartsTests {
         // A chat that is open stays open, whatever the starts do.
         #expect(openAfterStarts("c", []) == "c")
         #expect(openAfterStarts(nil, [start(slot: "b")]) == nil)
+    }
+
+    @Test func theSavedChatReopensOnlyWhileItIsStillThere() {
+        #expect(chatToReopen(saved: "a", chats: [chat()]) == "a")
+        // Closed or deleted on the Mac: nothing reopens.
+        #expect(chatToReopen(saved: "b", chats: [chat()]) == nil)
+        // Never opened one, or cleared: nothing reopens.
+        #expect(chatToReopen(saved: nil, chats: [chat()]) == nil)
+        #expect(chatToReopen(saved: "", chats: [chat()]) == nil)
     }
 }

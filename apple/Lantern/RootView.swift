@@ -64,6 +64,12 @@ struct ChatsView: View {
         @State private var open: String?
         @State private var newChat: NewChatDraft?
     #endif
+    /// The iPad's columns start shown (with `.automatic` the sidebar hides in portrait).
+    @State private var columns: NavigationSplitViewVisibility = .all
+    /// The chat an iPad reopens at its next launch, saved when one is opened.
+    @AppStorage("lastOpenChat") private var lastOpenChat = ""
+    /// Whether this launch has tried to reopen the last chat, so a later deliberate close isn't undone.
+    @State private var reopened = false
 
     /// New chat's circle, apart from the tabs: iOS 27's prominent tab. iOS 26 has one separate circle, the search slot.
     private static var newChatRole: TabRole {
@@ -105,7 +111,7 @@ struct ChatsView: View {
     }
 
     private var chats: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             // Inside the split view every column reads as compact, so whether they stand side by side is told from here.
             HomeView(project: $project, open: $open, sideBySide: width == .regular, startNew: { newChat = NewChatDraft() })
                 .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 400)
@@ -146,8 +152,13 @@ struct ChatsView: View {
         }
         .navigationSplitViewStyle(.balanced)
         // A chat opened from anywhere (a notification, a new chat, a search) opens in its project.
-        .onAppear { followOpen() }
-        .onChange(of: open) { _, _ in followOpen() }
+        .onAppear { followOpen(); reopenLast() }
+        .onChange(of: open) { _, now in
+            followOpen()
+            // A real chat left open is the one to reopen next launch; a start's page and a close leave the saved slot alone.
+            if let now, startIdOf(now) == nil { lastOpenChat = now }
+        }
+        .onChange(of: model.sync.state.chats) { _, _ in reopenLast() }
         // Back from a project's chat to Home lets the chat go, as a list does by itself: the same project opens its coordinator again.
         .onChange(of: project) { _, now in
             if now == nil, width == .compact, let open, coordinatorOf(model.sync.state.chats, project: model.sync.state.chats.first { $0.slot == open }?.project ?? "") != nil { self.open = nil }
@@ -186,6 +197,16 @@ extension ChatsView {
         return ChatStack(root: stack.root ?? target, threads: stack.threads) { self.open = $0 }
             .id(target)
             .toolbar(.hidden, for: .tabBar)
+    }
+
+    /// An iPad reopens the chat that was open at its last launch, once the chats are listed and nothing else opened one.
+    func reopenLast() {
+        guard !reopened, width == .regular, open == nil, !model.sync.state.chats.isEmpty else { return }
+        #if DEBUG
+            if Fixture.openSlot != nil { return }
+        #endif
+        reopened = true
+        open = chatToReopen(saved: lastOpenChat, chats: model.sync.state.chats)
     }
 
     /// The project of the open chat (or of the chat being started), so the chat sits in its project's inbox.

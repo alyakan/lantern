@@ -1,3 +1,4 @@
+import LanternProtocol
 import LanternSync
 
 // A chat this phone asked the Mac to start, before the Mac lists it: its row on Home, and its page, which becomes the chat itself
@@ -31,4 +32,11 @@ public func openAfterStarts(_ open: String?, _ starts: [ChatStart]) -> String? {
     guard let id = startIdOf(open) else { return open }
     guard let start = starts.first(where: { $0.id == id }) else { return nil }
     return start.slot ?? open
+}
+
+/// The chat an iPad reopens at launch: the saved slot, only while the Mac still lists that chat.
+public func chatToReopen(saved: String?, chats: [RemoteChat]) -> String? {
+    guard let saved, !saved.isEmpty else { return nil }
+    guard chats.contains(where: { $0.slot == saved }) else { return nil }
+    return saved
 }

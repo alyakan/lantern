@@ -28,8 +28,8 @@ struct PairView: View {
                     .padding(.top, 12)
 
                     Scanner { found($0) }
-                        .frame(maxWidth: 360)
                         .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: 360)
                         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(theme.line, lineWidth: 1))
 
