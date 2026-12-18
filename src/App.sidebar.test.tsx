@@ -241,6 +241,19 @@ describe("the hidden sidebar", () => {
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull());
   });
 
+  // React works a pointerenter out from the pointerout of what the pointer left, and misses it when that element was redrawn or
+  // removed under the pointer (a chat that is streaming, an editor that loads). The real app then never peeked; a pointer that
+  // moves on the edge must open it with no enter at all.
+  it("opens for a pointer that moves on the edge even when no enter was seen", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    fireEvent.pointerMove(edge());
+    fireEvent.pointerMove(edge());
+    expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull();
+    await rest();
+    expect(await screen.findByRole("complementary", { name: "Projects" })).toHaveClass("peek");
+  });
+
   it("does not open for a pointer that only crosses the edge", async () => {
     await launch();
     await screen.findByRole("button", { name: "Show sidebar" });

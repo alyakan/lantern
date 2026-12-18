@@ -21,21 +21,28 @@ export function usePeek(away: boolean) {
   const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const stop = () => {
     clearTimeout(delay.current);
+    delay.current = undefined;
     clearTimeout(leaving.current);
   };
 
   /** The pointer rests on the edge: it opens after a moment, unless the pointer moves off again first. */
   const hover = useCallback(() => {
-    clearTimeout(delay.current);
+    // Called on every move over the edge: the delay runs from the first one (a pointer resting there stops sending them).
+    if (delay.current !== undefined) return;
     delay.current = setTimeout(() => {
+      delay.current = undefined;
       clearTimeout(leaving.current);
       setPhase("in");
     }, PEEK_DELAY_MS);
   }, []);
-  const unhover = useCallback(() => clearTimeout(delay.current), []);
+  const unhover = useCallback(() => {
+    clearTimeout(delay.current);
+    delay.current = undefined;
+  }, []);
 
   const close = useCallback(() => {
     clearTimeout(delay.current);
+    delay.current = undefined;
     setPhase((p) => (p === "in" ? "out" : p));
     clearTimeout(leaving.current);
     leaving.current = setTimeout(() => setPhase((p) => (p === "out" ? "off" : p)), reducedMotion() ? 0 : PEEK_SLIDE_MS);
