@@ -180,8 +180,17 @@ struct ChatsView: View {
                         HomeView(project: $project, open: $open, sideBySide: true, startNew: { newChat = NewChatDraft() })
                     }
                 }
+                // One surface for the whole column: iOS's grey sidebar colour would show behind the picker and the bar.
+                .background(theme.ground.ignoresSafeArea())
+                .toolbarBackground(theme.ground, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
                 // Tapping a project shows its page in the sidebar; Back returns to the projects.
-                .navigationDestination(item: $project) { p in sidebarProject(p) }
+                .navigationDestination(item: $project) { p in
+                    sidebarProject(p)
+                        .background(theme.ground.ignoresSafeArea())
+                        .toolbarBackground(theme.ground, for: .navigationBar)
+                        .toolbarBackground(.visible, for: .navigationBar)
+                }
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { newChat = NewChatDraft(project: project) } label: { Image(systemName: "plus") }
