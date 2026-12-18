@@ -80,22 +80,11 @@ struct ChatsView: View {
     }
 
     var body: some View {
-        TabView(selection: Binding(get: { tab }, set: { picked in
-            // In a project, a new chat starts in it.
-            if picked == .new { newChat = NewChatDraft(project: project) } else { tab = picked }
-        })) {
-            Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: AppTab.chats) {
-                chats
-            }
-            Tab("Work", systemImage: "arrow.triangle.branch", value: AppTab.work) {
-                // A piece of work's chat opens on Chats, in its project.
-                WorkView { slot in
-                    open = slot
-                    tab = .chats
-                }
-            }
-            Tab("New chat", systemImage: "plus", value: AppTab.new, role: Self.newChatRole) {
-                Color.clear
+        Group {
+            if width == .regular {
+                iPad
+            } else {
+                phone
             }
         }
         .tint(theme.ink)
@@ -108,49 +97,6 @@ struct ChatsView: View {
             .environment(model)
             .presentationDetents([.large])
         }
-    }
-
-    private var chats: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            // Inside the split view every column reads as compact, so whether they stand side by side is told from here.
-            HomeView(project: $project, open: $open, sideBySide: width == .regular, startNew: { newChat = NewChatDraft() })
-                .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 400)
-        } content: {
-            if let project {
-                if let coordinator = coordinatorOf(model.sync.state.chats, project: project) {
-                    if width == .compact {
-                        // A project with a coordinator is that chat: on a phone the project's page is the chat itself (its
-                        // threads are in the chat), so Back goes to Home.
-                        projectChat(project, coordinator: coordinator)
-                    } else {
-                        // On an iPad the chat opens beside its threads, and the chats beside it.
-                        ThreadsSheet(slot: coordinator, column: project) { open = $0 }
-                            .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
-                    }
-                } else {
-                    ProjectInboxView(project: project, open: $open, sideBySide: width == .regular)
-                        .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
-                }
-            } else {
-                NoProjectView()
-            }
-        } detail: {
-            if let id = startIdOf(open) {
-                StartingChatView(id: id) { newChat = $0 }
-                    .id(open)
-                    .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
-            } else if let open {
-                // A thread opens on top of the chat that started it, so Back goes to that chat.
-                let stack = threadStack(open: open, chats: model.sync.state.chats)
-                ChatStack(root: stack.root ?? open, threads: stack.threads) { self.open = $0 }
-                    .id(open)
-                    // On a phone a chat has the whole screen; its box sits where the tab bar was.
-                    .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
-            } else {
-                NoChatView()
-            }
-        }
-        .navigationSplitViewStyle(.balanced)
         // A chat opened from anywhere (a notification, a new chat, a search) opens in its project.
         .onAppear { followOpen(); reopenLast() }
         .onChange(of: open) { _, now in
@@ -186,9 +132,126 @@ struct ChatsView: View {
             open = next
         }
     }
+
+    /// The phone's layout: the tabs, with the chats list and the open chat stacked.
+    private var phone: some View {
+        TabView(selection: Binding(get: { tab }, set: { picked in
+            // In a project, a new chat starts in it.
+            if picked == .new { newChat = NewChatDraft(project: project) } else { tab = picked }
+        })) {
+            Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: AppTab.chats) {
+                chats
+            }
+            Tab("Work", systemImage: "arrow.triangle.branch", value: AppTab.work) {
+                // A piece of work's chat opens on Chats, in its project.
+                WorkView { slot in
+                    open = slot
+                    tab = .chats
+                }
+            }
+            Tab("New chat", systemImage: "plus", value: AppTab.new, role: Self.newChatRole) {
+                Color.clear
+            }
+        }
+    }
+
+    /// The iPad's layout: one sidebar (its top switches Chats and Work, with New chat's button) beside the chat.
+    private var iPad: some View {
+        NavigationSplitView(columnVisibility: $columns) {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    Picker("Show", selection: $tab) {
+                        Text("Chats").tag(AppTab.chats)
+                        Text("Work").tag(AppTab.work)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    if tab == .work {
+                        WorkView { slot in
+                            open = slot
+                            tab = .chats
+                        }
+                    } else {
+                        HomeView(project: $project, open: $open, sideBySide: true, startNew: { newChat = NewChatDraft() })
+                    }
+                }
+                // Tapping a project shows its page in the sidebar; Back returns to the projects.
+                .navigationDestination(item: $project) { p in sidebarProject(p) }
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { newChat = NewChatDraft(project: project) } label: { Image(systemName: "plus") }
+                            .keyboardShortcut("n", modifiers: .command)
+                            .accessibilityLabel("New chat")
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
+        } detail: {
+            detail
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    /// The chat beside the list: its page, or the panel that says to pick one.
+    @ViewBuilder private var detail: some View {
+        if let id = startIdOf(open) {
+            StartingChatView(id: id) { newChat = $0 }
+                .id(open)
+                .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
+        } else if let open {
+            // A thread opens on top of the chat that started it, so Back goes to that chat.
+            let stack = threadStack(open: open, chats: model.sync.state.chats)
+            ChatStack(root: stack.root ?? open, threads: stack.threads) { self.open = $0 }
+                .id(open)
+                // On a phone a chat has the whole screen; its box sits where the tab bar was.
+                .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
+        } else {
+            NoChatView()
+        }
+    }
+
+    private var chats: some View {
+        NavigationSplitView(columnVisibility: $columns) {
+            // Inside the split view every column reads as compact, so whether they stand side by side is told from here.
+            HomeView(project: $project, open: $open, sideBySide: width == .regular, startNew: { newChat = NewChatDraft() })
+                .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 400)
+        } content: {
+            if let project {
+                if let coordinator = coordinatorOf(model.sync.state.chats, project: project) {
+                    if width == .compact {
+                        // A project with a coordinator is that chat: on a phone the project's page is the chat itself (its
+                        // threads are in the chat), so Back goes to Home.
+                        projectChat(project, coordinator: coordinator)
+                    } else {
+                        // On an iPad the chat opens beside its threads, and the chats beside it.
+                        ThreadsSheet(slot: coordinator, column: project) { open = $0 }
+                            .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
+                    }
+                } else {
+                    ProjectInboxView(project: project, open: $open, sideBySide: width == .regular)
+                        .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
+                }
+            } else {
+                NoProjectView()
+            }
+        } detail: {
+            detail
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
 }
 
 extension ChatsView {
+    /// The sidebar's page for a project on an iPad: its threads (a project with a coordinator), else its inbox.
+    @ViewBuilder func sidebarProject(_ project: String) -> some View {
+        if let coordinator = coordinatorOf(model.sync.state.chats, project: project) {
+            ThreadsSheet(slot: coordinator, column: project) { self.open = $0 }
+        } else {
+            ProjectInboxView(project: project, open: $open, sideBySide: true)
+        }
+    }
+
     /// A phone's page for a project with a coordinator: the chat that was opened in it (a thread, say), else the coordinator.
     func projectChat(_ project: String, coordinator: String) -> some View {
         let chats = model.sync.state.chats
