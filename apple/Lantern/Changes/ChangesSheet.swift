@@ -9,6 +9,8 @@ struct ChangesSheet: View {
     let slot: String
     /// A file a link in the chat named: it opens first, listed or not.
     var focus: String?
+    /// Closes the panel it stands in (an iPad's Changes panel) instead of dismissing a sheet.
+    var close: (() -> Void)? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -88,7 +90,7 @@ struct ChangesSheet: View {
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { if let close { close() } else { dismiss() } }
                 }
             }
             .animation(.smooth(duration: 0.25), value: files.map(\.path))

@@ -13,6 +13,8 @@ struct ChatScreen: View {
     var openThread: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.panelOpened) private var panelOpened
     #if DEBUG
         @State private var draft = Fixture.requested == .terminal ? "!git status --short" : ""
         @State private var running: RunRequest? = Fixture.requested == .terminal && Fixture.at == "run" ? RunRequest(command: "npm test -- mobile/src/net") : nil
@@ -27,6 +29,8 @@ struct ChatScreen: View {
     #else
         @State private var deck: DeckRequest?
     #endif
+    /// On an iPad, what stands beside the chat instead of a sheet: its Changes, or a deck. One at a time.
+    @State private var panel: ChatPanel?
     @State private var problem: String?
     /// Photos attached to the next message.
     @State private var photos: [PickedImage] = []
@@ -86,7 +90,7 @@ struct ChatScreen: View {
         }
         .environment(\.openURL, OpenURLAction { url in
             if let path = FileLink.path(of: url) {
-                changes = ChangesRequest(focus: path)
+                if widthClass == .regular { panel = .changes(focus: path) } else { changes = ChangesRequest(focus: path) }
                 return .handled
             }
             return .systemAction
@@ -129,6 +133,13 @@ struct ChatScreen: View {
         .sheet(item: $diff) { request in
             DiffSheet(request: request, load: loadDiff).themed()
         }
+        .inspector(isPresented: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) {
+            panelView
+                .inspectorColumnWidth(min: 340, ideal: 400, max: 520)
+                .themed()
+        }
+        .onChange(of: panel != nil) { _, open in panelOpened(open) }
+        .onDisappear { panelOpened(false) }
         .alert("Couldn't do that", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -150,6 +161,23 @@ struct ChatScreen: View {
         .onChange(of: chat?.activeAt) { _, at in
             if let at { model.seen.markSeen(slot, at: at) }
         }
+    }
+
+    /// The panel beside the chat: its Changes, or the deck. Its own view when the panel is set again (a different file or deck)
+    /// while open, so it shows the new one.
+    @ViewBuilder
+    private var panelView: some View {
+        Group {
+            switch panel {
+            case let .changes(focus):
+                ChangesSheet(slot: slot, focus: focus, close: { panel = nil })
+            case let .deck(id):
+                DeckScreen(id: id, row: { deckRow(id) }, send: { text in Task { await model.sync.send(slot, text) } }, close: { panel = nil })
+            case nil:
+                EmptyView()
+            }
+        }
+        .id(String(describing: panel))
     }
 
     /// What sits over the message box: a coordinator's suggestion and its threads, then the docked question — or the box
@@ -337,7 +365,9 @@ struct ChatScreen: View {
             .accessibilityHint("Opens this chat's permissions and models")
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Button { changes = ChangesRequest() } label: {
+            Button {
+                if widthClass == .regular { panel = .changes(focus: nil) } else { changes = ChangesRequest() }
+            } label: {
                 Image(systemName: "plus.forwardslash.minus")
             }
             .accessibilityLabel(count == 0 ? "Changes" : "Changes, \(count) file\(count == 1 ? "" : "s")")
@@ -394,7 +424,7 @@ struct ChatScreen: View {
         a.thread = { name in
             if let t = model.sync.state.chats.first(where: { $0.lead == slot && $0.slot != slot && $0.title == name }) { openThread(t.slot) }
         }
-        a.deck = { deck = DeckRequest(id: $0.id) }
+        a.deck = { if widthClass == .regular { panel = .deck(id: $0.id) } else { deck = DeckRequest(id: $0.id) } }
         a.decide = { decide = DecideRequest(slot: slot, requestId: $0) }
         a.files = { diff = DiffRequest(files: $0) }
         a.retry = { id in Task { await model.sync.retry(slot, itemId: id) } }

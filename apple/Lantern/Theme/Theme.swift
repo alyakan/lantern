@@ -42,6 +42,8 @@ private struct ThemeReader: ViewModifier {
 
 extension EnvironmentValues {
     @Entry var theme = Theme.for(.light)
+    /// Tells the iPad's layout that a chat's panel opened or closed, so the sidebar can give way while it is open.
+    @Entry var panelOpened: (Bool) -> Void = { _ in }
 }
 
 extension View {

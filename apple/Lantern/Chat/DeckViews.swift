@@ -148,6 +148,8 @@ struct DeckScreen: View {
     let id: String
     let row: () -> DeckRow?
     let send: (String) -> Void
+    /// Closes the panel it stands in (an iPad's deck panel) instead of dismissing a sheet.
+    var close: (() -> Void)? = nil
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var at = 0
@@ -205,7 +207,7 @@ struct DeckScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Close") { dismiss() }
+                Button("Close") { if let close { close() } else { dismiss() } }
             }
             ToolbarItem(placement: .primaryAction) {
                 Text(row.state.sent != nil ? "Sent" : "\(tally(deck, marks).marked) of \(deck.cards.count)")
@@ -254,7 +256,7 @@ struct DeckScreen: View {
                 button(label, primary: true) {
                     let d = drafts.draft(id, carried: row.state.carried)
                     send(deckAnswers(deck, marks, pace: d.pace, note: d.note))
-                    dismiss()
+                    if let close { close() } else { dismiss() }
                 }
                 .disabled(!allMarked(deck, marks) || deck.cards.isEmpty)
                 .opacity(allMarked(deck, marks) ? 1 : 0.5)

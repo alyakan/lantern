@@ -66,6 +66,10 @@ struct ChatsView: View {
     #endif
     /// The iPad's columns start shown (with `.automatic` the sidebar hides in portrait).
     @State private var columns: NavigationSplitViewVisibility = .all
+    /// The iPad window's width, for hiding the sidebar while a chat's panel is open in a narrow window.
+    @State private var windowWidth: Double = 0
+    /// The columns as they were before a panel hid the sidebar, to put them back when it closes.
+    @State private var columnsBeforePanel: NavigationSplitViewVisibility?
     /// The chat an iPad reopens at its next launch, saved when one is opened.
     @AppStorage("lastOpenChat") private var lastOpenChat = ""
     /// Whether this launch has tried to reopen the last chat, so a later deliberate close isn't undone.
@@ -189,8 +193,23 @@ struct ChatsView: View {
             .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
         } detail: {
             detail
+                .environment(\.panelOpened) { open in panelChanged(open) }
         }
         .navigationSplitViewStyle(.balanced)
+        .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { windowWidth = $0 }
+    }
+
+    /// A chat's panel opening in a window too narrow for sidebar, chat and panel: the sidebar slides away, and comes back
+    /// (as it was) when the panel closes.
+    private func panelChanged(_ open: Bool) {
+        if hidesSidebar(panelOpen: open, windowWidth: windowWidth), columnsBeforePanel == nil {
+            columnsBeforePanel = columns
+            withAnimation(.smooth(duration: 0.3)) { columns = .detailOnly }
+        }
+        if !open, let before = columnsBeforePanel {
+            withAnimation(.smooth(duration: 0.3)) { columns = before }
+            columnsBeforePanel = nil
+        }
     }
 
     /// The chat beside the list: its page, or the panel that says to pick one.
