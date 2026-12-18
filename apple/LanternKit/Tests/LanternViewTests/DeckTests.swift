@@ -103,6 +103,14 @@ private func you(_ id: String, _ text: String) -> Item {
         #expect(t.got == 1 && t.change == 1 && t.marked == 2 && t.total == 3)
     }
 
+    @Test func listsTheOtherCardsBesideTheOneOnShow() throws {
+        #expect(otherCardsOf(deck, at: 1) == [0, 2])
+        #expect(otherCardsOf(deck, at: 0) == [1, 2])
+        #expect(otherCardsOf(deck, at: 3) == [0, 1, 2])
+        let one = try #require(readDeck("# Plan deck — Small\n## Card 1 — Only\nJust this."))
+        #expect(otherCardsOf(one, at: 0) == [])
+    }
+
     @Test func agreesAndRejectsFindings() {
         #expect(marksFromAnswers("Deck answers — Findings deck\nCard 1: Got it.\nCard 2: Agree.\nCard 3: Reject.") == ["card-1": .got, "card-2": .agree, "card-3": .reject])
     }

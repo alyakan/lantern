@@ -172,7 +172,46 @@ struct DeckScreen: View {
         let deck = row.state.deck
         let marks = row.state.marks(id)
         let canMark = row.state.live && !row.item.streaming
-        return VStack(spacing: 12) {
+        return Group {
+            if close != nil {
+                panelBody(row, deck: deck, marks: marks, canMark: canMark)
+            } else {
+                sheetBody(row, deck: deck, marks: marks, canMark: canMark)
+            }
+        }
+        .background(theme.ground)
+        .safeAreaInset(edge: .bottom) { if close == nil { bar(row, deck: deck, marks: marks, canMark: canMark) } }
+        .navigationTitle("\(deck.name) deck")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Close") { if let close { close() } else { dismiss() } }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Text(row.state.sent != nil ? "Sent" : "\(tally(deck, marks).marked) of \(deck.cards.count)")
+                    .font(.lantern(.footnote).monospacedDigit())
+                    .foregroundStyle(theme.muted)
+            }
+        }
+        .sheet(item: $changing) { card in
+            ChangeSheet(card: card, note: { if case let .change(n) = marks[card.key] { n } else { "" } }()) { note in
+                mark(row, card, .change(note), advance: true)
+            }
+            .themed()
+            .presentationDetents([.medium, .large])
+        }
+        .onChange(of: at) { flipped = nil }
+        .onAppear {
+            // A rewritten deck opens on its first changed card; any other on its first card without a mark, or its end when all have one.
+            guard !started else { return }
+            started = true
+            at = deck.cards.firstIndex(where: \.changed) ?? deck.cards.firstIndex { marks[$0.key] == nil } ?? deck.cards.count
+        }
+    }
+
+    /// The sheet (iPhone): a card at a time in a pager, the buttons in a bar under it.
+    private func sheetBody(_ row: DeckRow, deck: Deck, marks: Marks, canMark: Bool) -> some View {
+        VStack(spacing: 12) {
             DeckSegments(deck: deck, marks: marks, at: at) { i in withAnimation(.smooth) { at = i } }
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
@@ -199,40 +238,74 @@ struct DeckScreen: View {
                 .tag(deck.cards.count)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .onChange(of: at) { flipped = nil }
         }
-        .background(theme.ground)
-        .safeAreaInset(edge: .bottom) { bar(row, deck: deck, marks: marks, canMark: canMark) }
-        .navigationTitle("\(deck.name) deck")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close") { if let close { close() } else { dismiss() } }
+    }
+
+    /// The iPad's side panel: one scroll with the progress on top, the card as tall as its words, its buttons under it,
+    /// and the other cards listed below.
+    private func panelBody(_ row: DeckRow, deck: Deck, marks: Marks, canMark: Bool) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 14) {
+                    DeckSegments(deck: deck, marks: marks, at: at) { i in withAnimation(.smooth) { at = i } }
+                        .padding(.top, 4)
+                        .id("top")
+                    if at < deck.cards.count {
+                        let card = deck.cards[at]
+                        CardFace(deck: deck, card: card, mark: marks[card.key], canMark: canMark, back: flipped == card.key, asks: row.state.asks[card.key] ?? [],
+                                 minHeight: 0,
+                                 flip: { withAnimation(.smooth(duration: 0.3)) { flipped = flipped == card.key ? nil : card.key } },
+                                 pick: { letter in mark(row, card, .pick(letter), advance: false) },
+                                 ask: canMark ? { q in send(askText(card, q)) } : nil)
+                    } else {
+                        Recap(deck: deck, marks: marks, sent: row.state.sent != nil, canMark: canMark, draft: drafts.draft(id, carried: row.state.carried),
+                              pace: { p in drafts.set(id, carried: row.state.carried) { $0.pace = p } },
+                              note: { n in drafts.set(id, carried: row.state.carried) { $0.note = n } },
+                              go: { i in withAnimation(.smooth) { at = i } })
+                    }
+                    bar(row, deck: deck, marks: marks, canMark: canMark, padded: false)
+                    let others = otherCardsOf(deck, at: at)
+                    if !others.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("The other cards")
+                                .font(.lantern(.caption).weight(.semibold))
+                                .foregroundStyle(theme.muted)
+                                .padding(.top, 6)
+                            ForEach(others, id: \.self) { i in otherCardRow(deck.cards[i], i, marks: marks) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
             }
-            ToolbarItem(placement: .primaryAction) {
-                Text(row.state.sent != nil ? "Sent" : "\(tally(deck, marks).marked) of \(deck.cards.count)")
-                    .font(.lantern(.footnote).monospacedDigit())
-                    .foregroundStyle(theme.muted)
+            .onChange(of: at) { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } }
+        }
+    }
+
+    private func otherCardRow(_ card: DeckCard, _ i: Int, marks: Marks) -> some View {
+        Button { withAnimation(.smooth) { at = i } } label: {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(markTone(marks[card.key], card)?.color(theme) ?? theme.line)
+                    .frame(width: 8, height: 8)
+                Text("\(card.kind == .check ? "Quick check \(card.n)" : "\(card.n)") · \(card.title)")
+                    .font(.lantern(.callout))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .sheet(item: $changing) { card in
-            ChangeSheet(card: card, note: { if case let .change(n) = marks[card.key] { n } else { "" } }()) { note in
-                mark(row, card, .change(note), advance: true)
-            }
-            .themed()
-            .presentationDetents([.medium, .large])
-        }
-        .onAppear {
-            // A rewritten deck opens on its first changed card; any other on its first card without a mark, or its end when all have one.
-            guard !started else { return }
-            started = true
-            at = deck.cards.firstIndex(where: \.changed) ?? deck.cards.firstIndex { marks[$0.key] == nil } ?? deck.cards.count
-        }
+        .buttonStyle(.plain)
     }
 
     /// The buttons under the card: its marks, or at the end of the deck, sending it.
     @ViewBuilder
-    private func bar(_ row: DeckRow, deck: Deck, marks: Marks, canMark: Bool) -> some View {
+    private func bar(_ row: DeckRow, deck: Deck, marks: Marks, canMark: Bool, padded: Bool = true) -> some View {
         let card = at < deck.cards.count ? deck.cards[at] : nil
         HStack(spacing: 10) {
             if !canMark {
@@ -262,9 +335,9 @@ struct DeckScreen: View {
                 .opacity(allMarked(deck, marks) ? 1 : 0.5)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .padding(.horizontal, padded ? 20 : 0)
+        .padding(.top, padded ? 10 : 0)
+        .padding(.bottom, padded ? 6 : 0)
         .background(theme.ground)
     }
 
@@ -306,6 +379,7 @@ private struct CardFace: View {
     let canMark: Bool
     let back: Bool
     let asks: [CardAsk]
+    var minHeight: CGFloat = 320
     let flip: () -> Void
     let pick: (String) -> Void
     let ask: ((String) -> Void)?
@@ -341,7 +415,7 @@ private struct CardFace: View {
             if back { backSide } else { frontSide }
         }
         .padding(20)
-        .frame(maxWidth: .infinity, minHeight: 320, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
         .background(back ? theme.surface : theme.sheetCard, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(theme.line, lineWidth: 1))
         .shadow(color: .black.opacity(0.06), radius: 10, y: 3)

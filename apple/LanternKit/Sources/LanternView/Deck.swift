@@ -305,6 +305,11 @@ public func tally(_ deck: Deck, _ marks: Marks) -> Tally {
     return t
 }
 
+/// The cards to list beside the one on show: every index but `at` (all of them at the recap).
+public func otherCardsOf(_ deck: Deck, at: Int) -> [Int] {
+    deck.cards.indices.filter { $0 != at }
+}
+
 // MARK: - A deck in a chat
 
 /// A question asked about one card, and what came back.
