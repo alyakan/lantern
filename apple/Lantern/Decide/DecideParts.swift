@@ -192,11 +192,13 @@ struct QuestionForm: View {
                         Text(option.description).font(.lantern(.footnote)).foregroundStyle(theme.muted)
                     }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
                 if isFolded {
                     Text("Change")
                         .font(.lantern(.footnote).weight(.semibold))
                         .foregroundStyle(theme.accentInk)
+                        .fixedSize()
                         .transition(.opacity)
                 }
             }
