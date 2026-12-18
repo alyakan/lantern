@@ -103,6 +103,8 @@ struct ThreadsSheet: View {
     @State private var problem: String?
     /// What the user just set the approvals switch to, until the Mac's list says so too.
     @State private var approvalsAsked: Bool?
+    /// The full note of the approvals switch is folded away until the user taps its info button.
+    @State private var showApprovalsNote = false
 
     enum Tab { case threads, suggested }
 
@@ -189,24 +191,45 @@ struct ThreadsSheet: View {
         .onChange(of: s.chats.first { $0.slot == slot }?.answersApprovals) { approvalsAsked = nil }
     }
 
-    /// "Let it answer its threads' approvals": off until the user turns it on, and only while the chat is on Auto.
+    /// "Answer its threads' approvals": one compact row — a short label, the switch, and a one-line caption under it whose info
+    /// button opens the full note. Off until the user turns it on, and only while the chat is on Auto.
     private func approvalsRow(_ a: ApprovalsSwitch) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Toggle(isOn: Binding(get: { approvalsAsked ?? a.on }, set: { setApprovals($0) })) {
-                Text("Let it answer its threads' approvals")
-                    .font(.lantern(.body).weight(.semibold))
+                Text("Answer its threads' approvals")
+                    .font(.lantern(.callout).weight(.semibold))
                     .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .tint(theme.accent)
-            Text(a.note)
-                .font(.system(size: 12.5))
-                .foregroundStyle(theme.ink2)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 4) {
+                Text(a.short)
+                    .font(.system(size: 12))
+                    .foregroundStyle(a.warns ? theme.accentInk : theme.ink2)
+                    .lineLimit(1)
+                Button {
+                    withAnimation(.smooth(duration: 0.25)) { showApprovalsNote.toggle() }
+                } label: {
+                    Image(systemName: showApprovalsNote ? "chevron.up.circle" : "info.circle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(theme.faint)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("What it may allow")
+            }
+            if showApprovalsNote {
+                Text(a.note)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(14)
-        .background(theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .background(theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 16)
-        .padding(.bottom, 14)
+        .padding(.bottom, 8)
     }
 
     private func setApprovals(_ on: Bool) {

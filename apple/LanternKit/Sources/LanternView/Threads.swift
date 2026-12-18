@@ -206,9 +206,14 @@ public func threadQuestionOf(_ chats: [RemoteChat], waiting: [Waiting], lead: St
 
 // MARK: Letting a coordinator answer its threads' approvals
 
-/// The switch "Let it answer its threads' approvals" on a coordinator's Threads sheet, and the words under it.
+/// The switch "Let it answer its threads' approvals" on a coordinator's Threads sheet: the one-line caption under it (`short`,
+/// lit when `warns`), and the full note behind the info button.
 public struct ApprovalsSwitch: Equatable, Sendable {
     public let on: Bool
+    /// The one line under the switch: what it may allow, or that it does nothing while the chat is on Ask.
+    public let short: String
+    /// The short line is a warning (the chat is on Ask), shown in the accent colour.
+    public let warns: Bool
     public let note: String
 }
 
@@ -219,7 +224,9 @@ public func approvalsSwitchOf(_ chats: [RemoteChat], slot: String, macHas: Bool)
     let on = chat.answersApprovals == true
     let base = "The coordinator may allow these requests of its threads itself, and says why in the thread: reading anything inside the thread's folder (files like .env too), read-only git, and running the project's tests (which runs the thread's code). Anything else, or unclear, still waits for you, and it never denies."
     if on, chat.permissions != .auto {
-        return ApprovalsSwitch(on: on, note: "\(base) This chat is on Ask, so it answers nothing until you put it on Auto.")
+        return ApprovalsSwitch(on: on, short: "Does nothing while this chat is on Ask.", warns: true,
+                               note: "\(base) This chat is on Ask, so it answers nothing until you put it on Auto.")
     }
-    return ApprovalsSwitch(on: on, note: "\(base) It works only while this chat's Permissions are Auto.")
+    return ApprovalsSwitch(on: on, short: "Reads, read-only git and tests. Only on Auto.", warns: false,
+                           note: "\(base) It works only while this chat's Permissions are Auto.")
 }

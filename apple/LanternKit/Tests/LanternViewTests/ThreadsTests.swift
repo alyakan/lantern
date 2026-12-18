@@ -239,4 +239,22 @@ struct ApprovalsSwitchTests {
         let auto = approvalsSwitchOf([chat("c", coordinator: true, on: true, permissions: .auto)], slot: "c", macHas: true)
         #expect(auto?.note.contains("on Ask") == false)
     }
+
+    @Test func theShortLineSaysWhyItDoesNothingWhileOnAsk() {
+        let ask = approvalsSwitchOf([chat("c", coordinator: true, on: true, permissions: .ask)], slot: "c", macHas: true)
+        #expect(ask?.short == "Does nothing while this chat is on Ask.")
+        #expect(ask?.warns == true)
+        let none = approvalsSwitchOf([chat("c", coordinator: true, on: true)], slot: "c", macHas: true)
+        #expect(none?.short == "Does nothing while this chat is on Ask.")
+        #expect(none?.warns == true)
+    }
+
+    @Test func theShortLineSaysWhatItMayAllowWhileOnAuto() {
+        let auto = approvalsSwitchOf([chat("c", coordinator: true, on: true, permissions: .auto)], slot: "c", macHas: true)
+        #expect(auto?.short == "Reads, read-only git and tests. Only on Auto.")
+        #expect(auto?.warns == false)
+        let off = approvalsSwitchOf([chat("c", coordinator: true, permissions: .ask)], slot: "c", macHas: true)
+        #expect(off?.short == "Reads, read-only git and tests. Only on Auto.")
+        #expect(off?.warns == false)
+    }
 }
