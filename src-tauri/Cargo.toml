@@ -1,6 +1,6 @@
 [package]
 name = "lantern"
-version = "0.1.186"
+version = "0.1.187"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
