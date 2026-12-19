@@ -211,8 +211,8 @@ struct ChatScreen: View {
         VStack(spacing: 0) {
             // What a coordinator suggests stays over whatever holds the box; its threads' button sits beside it.
             SuggestedCard(slot: slot)
-            // One container for the bar's shapes and the threads' circle, so they melt into each other as they come and go.
-            GlassEffectContainer(spacing: 8) {
+            // No shared GlassEffectContainer: inside one, iOS draws the glass as a layer over the shapes' own content, and the
+            // threads' count (which hangs off its circle) went under it. Each shape is its own glass.
             HStack(alignment: .bottom, spacing: 0) {
                 Group {
                     if let docked {
@@ -254,7 +254,6 @@ struct ChatScreen: View {
                 ThreadsButton(slot: slot, openThread: openThread, state: threadsButton, hasOthers: !others.isEmpty, bottom: docked != nil || threadAsk != nil ? 6 : 8)
             }
             .animation(.smooth(duration: 0.3), value: threadsButton != nil)
-            }
         }
         .frame(maxWidth: 760)
     }

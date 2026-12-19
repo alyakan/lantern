@@ -4,8 +4,8 @@ import PhotosUI
 import SwiftUI
 
 /// The message bar at the foot of a chat, as WhatsApp lays it out, each part its own Liquid Glass shape of one height with
-/// nothing behind them: the plus, the field (with Stop at its right end while Claude works), and one circle that is the
-/// microphone until there is something to send, then Send. The chat screen puts the threads' circle beside it, in the same
+/// nothing behind them: the plus, and the field, which holds at its right end Stop while Claude works and one button that
+/// is the microphone until there is something to send, then Send. The chat screen puts the threads' circle beside it, in the same
 /// GlassEffectContainer, so the shapes melt into each other as they come and go.
 struct Composer: View {
     @Binding var text: String
@@ -54,7 +54,6 @@ struct Composer: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
             field
-            action
         }
         .padding(.leading, 12)
         .padding(.trailing, trailing)
@@ -232,15 +231,16 @@ struct Composer: View {
             }
         } label: {
             Image(systemName: glyph)
-                .font(.system(size: mode == .mic ? 19 : 20, weight: mode == .send ? .bold : .semibold))
-                .foregroundStyle(mode == .mic ? theme.ink : mode == .send && !ready ? theme.faint : theme.onAccent)
+                .font(.system(size: mode == .send ? 15 : 17, weight: mode == .send ? .bold : .semibold))
+                .foregroundStyle(mode == .mic ? theme.ink2 : mode == .send && !ready ? theme.faint : theme.onAccent)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.variableColor.iterative, isActive: mode == .listening)
-                .frame(width: Self.height, height: Self.height)
-                .glassEffect(glass(for: mode), in: Circle())
+                .frame(width: 34, height: 34)
+                .background(fill(for: mode), in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .padding(6)
         .disabled(mode == .send && !ready)
         // An iPad's keyboard sends as the Mac does.
         .keyboardShortcut(mode == .send ? KeyboardShortcut(.return, modifiers: .command) : nil)
@@ -249,11 +249,12 @@ struct Composer: View {
         .animation(.snappy(duration: 0.22), value: mode)
     }
 
-    private func glass(for mode: Action) -> Glass {
+    /// The mic is a bare glyph in the field; Send is a saffron circle (grey until it can go); listening is red.
+    private func fill(for mode: Action) -> Color {
         switch mode {
-        case .mic: .regular.interactive()
-        case .listening: .regular.tint(theme.del).interactive()
-        case .send: .regular.tint(ready ? theme.accent : theme.raised).interactive()
+        case .mic: .clear
+        case .listening: theme.del
+        case .send: ready ? theme.accent : theme.raised
         }
     }
 
@@ -325,7 +326,6 @@ struct Composer: View {
                     .lineLimit(1 ... 8)
                     .focused($focused)
                     .padding(.leading, 16)
-                    .padding(.trailing, working || (dictation.listening && mode == .send) ? 0 : 16)
                     .padding(.vertical, 13)
                     .submitLabel(.return)
                 if dictation.listening, mode == .send {
@@ -334,6 +334,7 @@ struct Composer: View {
                 if working {
                     stopButton
                 }
+                action
             }
             .frame(minHeight: Self.height)
         }

@@ -57,7 +57,7 @@ struct ThreadsButton: View {
     /// What colours the button: saffron needs you, the working colour works, muted is all idle.
     private func tint(_ t: ThreadsTint) -> Color {
         switch t {
-        case .needsYou: theme.accentInk
+        case .needsYou: theme.onAccent
         case .working: theme.working
         case .idle: theme.muted
         }
@@ -91,14 +91,15 @@ struct ThreadsButton: View {
                 if state.count > 0 {
                     Text("\(state.count)")
                         .font(.system(size: 11, weight: .bold).monospacedDigit())
-                        .foregroundStyle(state.tint == .idle ? theme.ink2 : theme.onAccent)
+                        .foregroundStyle(state.tint == .idle ? theme.ink : theme.onAccent)
                         .padding(.horizontal, 5)
                         .frame(minWidth: 18, minHeight: 18)
-                        .background(fill(state.tint).opacity(state.tint == .idle ? 0.35 : 1), in: Capsule())
+                        .background(state.tint == .idle ? theme.raised : fill(state.tint), in: Capsule())
                         .overlay(Capsule().stroke(theme.ground, lineWidth: 1.5))
                         .offset(x: 4, y: -4)
                 }
             }
+            .zIndex(1)
             .contentShape(Circle())
     }
 }
