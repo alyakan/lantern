@@ -7,6 +7,8 @@ import SwiftUI
 /// on the words opens the whole of it; how many more wait sits at the foot and goes through them.
 struct NeedsYouHero: View {
     let hero: Hero
+    /// Told when the swipe allows it, so the screen can keep this card up while the check plays (see `hold`).
+    var allowed: () -> Void = {}
     /// Opens what waits in its sheet: this one, or (`queue`) everything, the oldest first.
     let open: (_ queue: Bool) -> Void
     @Environment(AppModel.self) private var model
@@ -29,6 +31,7 @@ struct NeedsYouHero: View {
             if hero.allows {
                 VStack(spacing: 2) {
                     SwipeToAllow(label: hero.note != nil ? "Swipe to approve" : "Swipe to allow", doneLabel: hero.note != nil ? "Approved" : "Allowed", compact: true) {
+                        allowed()
                         answer(true)
                     }
                     .id(tries)
@@ -118,6 +121,18 @@ struct NeedsYouHero: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Keeps `hero` in `held` for `answerHold` from a swipe, whatever the Mac's list does meanwhile: the card is replaced the
+    /// moment the Mac stops listing the ask, which is usually before the swipe has closed to a check. The screen shows
+    /// `held ?? the card its list gives`.
+    @MainActor
+    static func hold(_ hero: Hero, in held: Binding<Hero?>, reduceMotion: Bool) {
+        held.wrappedValue = hero
+        Task {
+            try? await Task.sleep(for: answerHold(reduceMotion: reduceMotion))
+            if held.wrappedValue == hero { held.wrappedValue = nil }
+        }
+    }
+
     private func answer(_ allow: Bool) {
         guard !sending else { return }
         sending = true
@@ -127,7 +142,9 @@ struct NeedsYouHero: View {
             do {
                 #if DEBUG
                     if Fixture.requested != nil {
-                        try await Task.sleep(for: .milliseconds(300))
+                        // The fixture's Mac stops listing it at once, as the real one does, well before the check has played.
+                        try await Task.sleep(for: .milliseconds(120))
+                        model.sync.apply(.waiting(model.sync.state.waiting.filter { $0.requestId != hero.requestId }, observed: [:]))
                         return
                     }
                 #endif

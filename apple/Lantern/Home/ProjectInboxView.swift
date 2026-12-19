@@ -16,6 +16,9 @@ struct ProjectInboxView: View {
     #else
         @State private var closing: Closing?
     #endif
+    /// The card just swiped to allow, kept while its check plays though the Mac has stopped listing the ask.
+    @State private var heldHero: Hero?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var deciding: DecideRequest?
     /// "Start a coordinator" asks first: the project's open chats move under it.
     @State private var confirmingCoordinator = false
@@ -51,12 +54,12 @@ struct ProjectInboxView: View {
         // On the iPad the open chat stands beside this page and docks its asks in its box: the card skips those.
         let waits = cards(s.waiting, chats: s.chats)
         let skip = sideBySide ? askedIn(open, waiting: s.waiting, chats: s.chats) : []
-        let hero = heroOf(waits, in: project, skipping: skip)
+        let hero = heldHero ?? heroOf(waits, in: project, skipping: skip)
         let elsewhere = waits.contains { skip.contains($0.waiting.requestId) }
         return List(selection: $open) {
             // The project's own card: the oldest thing waiting in it, or, when nothing does, what works in it and what finished last.
             if let hero {
-                NeedsYouHero(hero: hero) { queue in
+                NeedsYouHero(hero: hero, allowed: { NeedsYouHero.hold(hero, in: $heldHero, reduceMotion: reduceMotion) }) { queue in
                     deciding = DecideRequest(slot: hero.slot, requestId: hero.requestId, queue: queue)
                 }
                 .id(hero.requestId)

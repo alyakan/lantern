@@ -17,6 +17,9 @@ struct HomeView: View {
     var startNew: () -> Void = {}
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    /// The card just swiped to allow, kept while its check plays though the Mac has stopped listing the ask.
+    @State private var heldHero: Hero?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var searching = false
     @FocusState private var searchFocused: Bool
@@ -74,11 +77,11 @@ struct HomeView: View {
         if sideBySide, let project {
             skip.formUnion(waits.filter { ($0.chat?.project?.trimmingCharacters(in: .whitespaces) ?? "") == project }.map(\.waiting.requestId))
         }
-        let hero = heroOf(waits, skipping: skip)
+        let hero = heldHero ?? heroOf(waits, skipping: skip)
         let elsewhere = waits.contains { skip.contains($0.waiting.requestId) }
         return List(selection: picking) {
             if query.isEmpty, let hero {
-                NeedsYouHero(hero: hero) { queue in
+                NeedsYouHero(hero: hero, allowed: { NeedsYouHero.hold(hero, in: $heldHero, reduceMotion: reduceMotion) }) { queue in
                     deciding = DecideRequest(slot: hero.slot, requestId: hero.requestId, queue: queue)
                 }
                 .id(hero.requestId)
