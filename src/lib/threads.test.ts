@@ -3,6 +3,7 @@ import { initialState, type MergeProposal, type State } from "../store";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
 import { parentOf, threadQuestion, threadsLine, threadsOf } from "./threads";
 import { describeStep } from "./activity";
+import { POST_PREFIX } from "./chatHooks";
 
 const base: State = { ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/p" };
 const lead: State = { ...base, orchestrator: true };
@@ -102,6 +103,26 @@ describe("threadsOf", () => {
     d = set(d, "w1", { status: "idle" });
     d = chatsReducer(d, { type: "set_resolved", slot: "w1", resolved: true, at: 8 });
     expect(d.agents.w1.resolved).toBe(8);
+  });
+
+  it("keeps a resolved thread resolved while Claude only carries on by itself: compacting, a hook's note", () => {
+    const resolved = () => chatsReducer(three(), { type: "set_resolved", slot: "w1", resolved: true, at: 5 });
+    // It compacts its own conversation: the chat runs, but nobody wrote to it.
+    let c = chatsReducer(resolved(), { type: "in", slot: "w1", action: { type: "ui_event", event: { kind: "compacting" } } });
+    expect(c.slots.w1.status).toBe("running");
+    expect(c.agents.w1.resolved).toBe(5);
+    // A post-hook's note sent live is Lantern's own message, not a prompt.
+    c = chatsReducer(resolved(), { type: "in", slot: "w1", action: { type: "ui_event", event: { kind: "user_text", text: `${POST_PREFIX}lint passed`, sent_by: "hook" } as never } });
+    expect(c.agents.w1.resolved).toBe(5);
+  });
+
+  it("brings a resolved thread back for its lead's message (message_thread) and for the user's from the phone", () => {
+    const resolved = () => chatsReducer(three(), { type: "set_resolved", slot: "w1", resolved: true, at: 5 });
+    const lead = chatsReducer(resolved(), { type: "in", slot: "w1", action: { type: "ui_event", event: { kind: "agent_message", from: "main agent", text: "one more thing" } } });
+    expect(lead.slots.w1.status).toBe("running");
+    expect(lead.agents.w1.resolved).toBeUndefined();
+    const phone = chatsReducer(resolved(), { type: "in", slot: "w1", action: { type: "ui_event", event: { kind: "user_text", text: "and this", sent_by: "phone" } as never } });
+    expect(phone.agents.w1.resolved).toBeUndefined();
   });
 
   it("says a thread Lantern stopped to save memory is Asleep, under Idle", () => {

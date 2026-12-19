@@ -355,6 +355,8 @@ private struct PromptCard: View {
     @State private var tries = 0
     /// Set from the swipe until the check has had its time: the card stays as it was though the Mac has already said "allowed".
     @State private var holding = false
+    /// The timer that ends it: cancelled by a failed answer and by the next swipe, so an old one can't cut a new hold short.
+    @State private var holdTimer: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -435,12 +437,14 @@ private struct PromptCard: View {
         if allow, answers == nil {
             holding = true
             let hold = answerHold(reduceMotion: reduceMotion)
-            Task {
+            holdTimer?.cancel()
+            holdTimer = Task {
                 try? await Task.sleep(for: hold)
-                holding = false
+                if !Task.isCancelled { holding = false }
             }
         }
         if await !answer(item.id, allow, answers) {
+            holdTimer?.cancel()
             holding = false
             sent = nil
             tries += 1

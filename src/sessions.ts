@@ -1,6 +1,7 @@
 import { endpointChoice } from "./lib/provider";
 import { hasPendingPrompt, initialState, reducer, type Action, type State, type Status } from "./store";
 import type { UiEvent } from "./types";
+import { postText } from "./lib/chatHooks";
 
 /** A worker agent: whose it is and where it works (told by the main agent's `agent_spawned`). */
 export interface AgentMeta {
@@ -90,6 +91,14 @@ function spawnWorker(chats: Chats, main: string, ev: Extract<UiEvent, { kind: "a
   return { ...chats, slots: { ...chats.slots, [ev.worker]: worker }, agents: { ...chats.agents, [ev.worker]: meta } };
 }
 
+/** A message to the chat from the user or from its lead: a turn begins, as opposed to Claude carrying on by itself. */
+function startsTurn(action: Action): boolean {
+  if (action.type === "user_sent") return true;
+  if (action.type !== "ui_event") return false;
+  const ev = action.event;
+  return ev.kind === "agent_message" || (ev.kind === "user_text" && postText(ev.text) === null);
+}
+
 export function chatsReducer(chats: Chats, action: ChatsAction): Chats {
   switch (action.type) {
     case "in": {
@@ -99,10 +108,11 @@ export function chatsReducer(chats: Chats, action: ChatsAction): Chats {
       if (inner.type === "ui_event" && inner.event.kind === "agent_spawned") return spawnWorker(chats, action.slot, inner.event);
       const next = reducer(current, inner);
       const slots = { ...chats.slots, [action.slot]: next };
-      // A resolved thread that starts a turn again (its lead wrote to it, or the user did in its own chat) is active work, not
-      // done: it leaves Resolved. Mac and phone both read this flag, so the one place clears it for both.
+      // A resolved thread that gets a new message (its lead wrote to it, or the user did, in its own chat or from the phone) is
+      // active work, not done: it leaves Resolved. Claude running on its own (a hook's note, compaction, a background task's
+      // report) is not a new message. Mac and phone both read this flag, so the one place clears it for both.
       const meta = chats.agents[action.slot];
-      if (meta?.resolved && next.status === "running" && current.status !== "running") {
+      if (meta?.resolved && next.status === "running" && current.status !== "running" && startsTurn(inner)) {
         const { resolved: _, ...rest } = meta;
         return { ...chats, slots, agents: { ...chats.agents, [action.slot]: rest } };
       }

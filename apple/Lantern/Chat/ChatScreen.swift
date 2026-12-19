@@ -67,18 +67,25 @@ struct ChatScreen: View {
     /// The docked ask just swiped to allow: kept on screen while the swipe closes to a check, though the Mac has usually stopped
     /// listing it by then.
     @State private var allowed: AllowedDock?
+    /// The timer that ends that hold: a second swipe (after a failed answer) cancels the first one's, so it can't cut this one short.
+    @State private var allowedTimer: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The ask docked where this chat's box is: the one just allowed while its check plays, else the last open one that docks.
+    /// The ask docked where this chat's box is: the last open one that docks, or the one just allowed while its check plays, as
+    /// long as nothing else is open. A newer ask (a run of approvals asks again within the hold) takes the dock at once.
     private func dockedPrompt(in view: ChatView?) -> PromptItem? {
-        if let held = allowed, held.thread == nil { return held.prompt }
-        return view?.openPrompts.last(where: docksInPlaceOfBox)
+        let open = view?.openPrompts.last(where: docksInPlaceOfBox)
+        // An ask that was already open when the swipe was made (waiting under it) doesn't cut the check short; a new one does.
+        if let held = allowed, held.thread == nil, open == nil || open?.id == held.prompt.id || held.known.contains(open?.id ?? "") { return held.prompt }
+        return open
     }
 
     /// A docked ask that was allowed: this chat's own, or (`thread`) one of its threads' questions docked here.
     private struct AllowedDock {
         let prompt: PromptItem
         let thread: ThreadQuestion?
+        /// The ids of what was open in this chat when it was allowed.
+        var known: Set<String> = []
     }
 
     var body: some View {
@@ -233,7 +240,7 @@ struct ChatScreen: View {
                 Group {
                     if let docked {
                         DecisionDock(item: docked, answer: { allow, answers, message in
-                            await answerKeeping(AllowedDock(prompt: docked, thread: nil), allow: allow, answers: answers, message: message)
+                            await answerKeeping(AllowedDock(prompt: docked, thread: nil, known: Set(view?.openPrompts.map(\.id) ?? [])), allow: allow, answers: answers, message: message)
                         }, details: {
                             decide = DecideRequest(slot: slot, requestId: docked.id)
                         })
@@ -494,12 +501,17 @@ struct ChatScreen: View {
         }
         allowed = held
         let hold = answerHold(reduceMotion: reduceMotion)
-        Task {
+        allowedTimer?.cancel()
+        let timer = Task {
             try? await Task.sleep(for: hold)
+            if !Task.isCancelled { allowed = nil }
+        }
+        allowedTimer = timer
+        let sent = await answerThread(of, held.prompt.id, allow: allow, answers: answers, message: message)
+        if !sent {
+            timer.cancel()
             if allowed?.prompt.id == held.prompt.id { allowed = nil }
         }
-        let sent = await answerThread(of, held.prompt.id, allow: allow, answers: answers, message: message)
-        if !sent, allowed?.prompt.id == held.prompt.id { allowed = nil }
         return sent
     }
 

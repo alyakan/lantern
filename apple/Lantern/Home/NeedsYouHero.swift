@@ -7,8 +7,10 @@ import SwiftUI
 /// on the words opens the whole of it; how many more wait sits at the foot and goes through them.
 struct NeedsYouHero: View {
     let hero: Hero
-    /// Told when the swipe allows it, so the screen can keep this card up while the check plays (see `hold`).
+    /// Told when the swipe's answer is being sent, so the screen can keep this card up while the check plays (see `hold`).
     var allowed: () -> Void = {}
+    /// Told when that answer didn't go: the card is the live one again, with its swipe back.
+    var failed: () -> Void = {}
     /// Opens what waits in its sheet: this one, or (`queue`) everything, the oldest first.
     let open: (_ queue: Bool) -> Void
     @Environment(AppModel.self) private var model
@@ -31,7 +33,6 @@ struct NeedsYouHero: View {
             if hero.allows {
                 VStack(spacing: 2) {
                     SwipeToAllow(label: hero.note != nil ? "Swipe to approve" : "Swipe to allow", doneLabel: hero.note != nil ? "Approved" : "Allowed", compact: true) {
-                        allowed()
                         answer(true)
                     }
                     .id(tries)
@@ -123,13 +124,13 @@ struct NeedsYouHero: View {
 
     /// Keeps `hero` in `held` for `answerHold` from a swipe, whatever the Mac's list does meanwhile: the card is replaced the
     /// moment the Mac stops listing the ask, which is usually before the swipe has closed to a check. The screen shows
-    /// `held ?? the card its list gives`.
+    /// `held.shown(the card its list gives)`.
     @MainActor
-    static func hold(_ hero: Hero, in held: Binding<Hero?>, reduceMotion: Bool) {
-        held.wrappedValue = hero
+    static func hold(_ hero: Hero, waiting: Set<String>, in held: Binding<HeroHold>, reduceMotion: Bool) {
+        let token = held.wrappedValue.begin(hero, waiting: waiting)
         Task {
             try? await Task.sleep(for: answerHold(reduceMotion: reduceMotion))
-            if held.wrappedValue == hero { held.wrappedValue = nil }
+            held.wrappedValue.end(token)
         }
     }
 
@@ -137,6 +138,7 @@ struct NeedsYouHero: View {
         guard !sending else { return }
         sending = true
         problem = nil
+        if allow { allowed() }
         Task {
             defer { sending = false }
             do {
@@ -151,9 +153,45 @@ struct NeedsYouHero: View {
                 // Once the Mac has it, it stops listing it and the next thing waiting takes this card's place.
                 try await model.sync.answer(hero.slot, requestId: hero.requestId, allow: allow, answers: nil, message: nil)
             } catch {
+                failed()
                 tries += 1
                 problem = error.localizedDescription
             }
         }
+    }
+}
+
+/// The card just swiped to allow, kept while its check plays. Each hold has a token, so the timer of an earlier one (its answer
+/// failed, and the swipe was made again) can't end a later one early.
+struct HeroHold {
+    private(set) var hero: Hero?
+    private var token = 0
+    /// The request ids waiting when it began: a card among them was queued behind this one and waits for the hold to end.
+    private var known: Set<String> = []
+
+    mutating func begin(_ hero: Hero, waiting: Set<String>) -> Int {
+        token += 1
+        self.hero = hero
+        known = waiting
+        return token
+    }
+
+    /// The hold's time is up (a later hold's is not).
+    mutating func end(_ token: Int) {
+        if token == self.token { hero = nil }
+    }
+
+    /// The answer didn't go: the live card is shown again.
+    mutating func clear() {
+        token += 1
+        hero = nil
+    }
+
+    /// What the screen shows: the held card, unless an ask that wasn't waiting when it began has come (it takes over at once);
+    /// else `fresh`.
+    func shown(_ fresh: Hero?) -> Hero? {
+        guard let hero else { return fresh }
+        if let fresh, fresh.requestId != hero.requestId, !known.contains(fresh.requestId) { return fresh }
+        return hero
     }
 }
