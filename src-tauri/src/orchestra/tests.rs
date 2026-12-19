@@ -2514,6 +2514,23 @@ async fn closing_a_worker_withdraws_its_merge_proposal_frees_its_place_and_tells
 }
 
 #[tokio::test]
+async fn a_merged_thread_no_longer_holds_a_place_but_a_declined_one_does() {
+    let (_host, o, _r, _w) = setup();
+    for i in 0..MAX_WORKERS {
+        spawn_idle(&o, &format!("w{i}")).await;
+    }
+    // Full: a new thread is refused.
+    assert!(call(&o, "start_thread", json!({"name": "one too many", "brief": "y"})).await.is_err());
+    // A declined proposal still holds its place: its work may yet be wanted.
+    o.set_merge("w1", Merge::Declined);
+    assert!(call(&o, "start_thread", json!({"name": "still too many", "brief": "y"})).await.is_err());
+    // A merged thread is done, so it frees its place even while it stays in the list, asleep.
+    o.set_merge("w2", Merge::Merged);
+    assert!(call(&o, "start_thread", json!({"name": "fits now", "brief": "y"})).await.is_ok());
+    assert!(o.is_worker("w2"));
+}
+
+#[tokio::test]
 async fn a_worker_the_user_starts_is_started_like_any_other_and_the_main_agent_is_told_it_was_theirs() {
     let (host, o, _r, _w) = setup();
     let id = o.spawn_for_user("s1", "  Add dark mode to the settings page, please\nwith a toggle ", None, "worktree", Some("opus")).await.unwrap();

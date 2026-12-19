@@ -315,6 +315,14 @@ enum Merge {
     Declined,
 }
 
+impl Merge {
+    /// Whether the thread's merge is settled for good: its branch is in, so it is done and need not hold a place against the
+    /// per-chat cap. A declined proposal is not resolved: its work may still be wanted, so it keeps its place until stopped.
+    fn resolved(self) -> bool {
+        matches!(self, Merge::Merged)
+    }
+}
+
 struct Worker {
     parent: String,
     name: String,
@@ -1175,7 +1183,8 @@ impl Orchestra {
         if let Some((used, resets)) = reading.filter(|(used, at)| *used >= PLAN_STOP && at.is_none_or(|at| at > now)) {
             return Some(format!("{} usage is at {:.0}%{}. Don't start more agents now: wait for it to reset, or ask the user.", provider.name(), used * 100.0, resets_in(resets)));
         }
-        let live = inner.workers.values().filter(|w| w.parent == main && w.status.live()).count();
+        // A merged thread is done: its branch is in, so it no longer holds a place, though it stays in the list until stopped.
+        let live = inner.workers.values().filter(|w| w.parent == main && w.status.live() && !w.merge.resolved()).count();
         if live >= MAX_WORKERS {
             return Some(format!("{live} agents are already going (the most is {MAX_WORKERS}). Wait for one to finish, or stop_thread one."));
         }
