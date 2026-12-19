@@ -263,6 +263,15 @@ export function describeRule(rule: Rule): string {
   return `${rule.tool}: ${rulePattern(rule)}`;
 }
 
+/**
+ * Whether an exact Bash rule is for a chain of commands (joined with &&, ;, | and the like). Nothing shorter covers such a
+ * command, since a prefix never matches one with a shell operator in it (see ruleChoices), so its row says so and lets the
+ * long text wait under it.
+ */
+export function isChainedExact(rule: Rule): boolean {
+  return rule.tool === "Bash" && rule.kind === "exact" && /[;&|]/.test(rule.text);
+}
+
 /** The menu's two scopes, with their headings. */
 export const RULE_SCOPES: [RuleScope, string][] = [
   ["chat", "This chat"],

@@ -4,7 +4,7 @@ import { Md } from "./Md";
 import type { ChatItem } from "../store";
 import { DockedPrompt, QuestionCard, type AskedBy } from "./QuestionCard";
 import { QUESTION_TOOL } from "../lib/questions";
-import { BASH_KEYS, describeRule, newRule, RULE_PROVIDERS, RULE_SCOPES, ruleChoices, ruleChoicesForCalls, sshRuleHost } from "../lib/permissionRules";
+import { BASH_KEYS, describeRule, isChainedExact, newRule, RULE_PROVIDERS, RULE_SCOPES, ruleChoices, ruleChoicesForCalls, sshRuleHost } from "../lib/permissionRules";
 import { providerName } from "../lib/provider";
 import type { NewRule } from "../types";
 
@@ -73,6 +73,28 @@ function Chevron() {
   );
 }
 
+/**
+ * One rule in the menu. Its text clamps to two lines inside the row, wrapped anywhere (a path has no spaces), and the row's
+ * title holds all of it. A chain of commands is named as the exact command, the long text under that name.
+ */
+function RuleRow({ rule, onClick }: { rule: ReturnType<typeof ruleChoices>[number]; onClick: () => void }) {
+  const full = describeRule(rule);
+  // aria-label: the one name the row has had, whole, however it is laid out.
+  if (isChainedExact(rule) && rule.kind === "exact") {
+    return (
+      <button className="always-rule" title={full} aria-label={full} onClick={onClick}>
+        <span className="always-rule-kind">This exact command</span>
+        <span className="always-clamp">{rule.text}</span>
+      </button>
+    );
+  }
+  return (
+    <button className="always-rule" title={full} aria-label={full} onClick={onClick}>
+      <span className="always-clamp">{full}</span>
+    </button>
+  );
+}
+
 /** The menu of rules, in both scopes: "This chat" lasts as long as the chat does, "This folder" is saved. */
 function AlwaysMenu({ id, choices, menu, onDecide }: { id: string; choices: ReturnType<typeof ruleChoices>; menu: React.RefObject<HTMLDivElement | null>; onDecide: Decide }) {
   const ssh = choices.find((r) => r.kind === "prefix" && sshRuleHost(r.text));
@@ -82,9 +104,7 @@ function AlwaysMenu({ id, choices, menu, onDecide }: { id: string; choices: Retu
         <div key={scope} role="group" aria-label={heading} className="always-group">
           <div className="always-heading">{heading}</div>
           {choices.map((rule) => (
-            <button key={describeRule(rule)} onClick={() => onDecide(id, true, undefined, undefined, newRule(scope, rule))}>
-              {describeRule(rule)}
-            </button>
+            <RuleRow key={describeRule(rule)} rule={rule} onClick={() => onDecide(id, true, undefined, undefined, newRule(scope, rule))} />
           ))}
         </div>
       ))}

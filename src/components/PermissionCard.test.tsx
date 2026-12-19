@@ -206,6 +206,34 @@ describe("PermissionCard", () => {
     expect(screen.queryByRole("button", { name: "Bash: python …" })).toBeNull();
   });
 
+  it("keeps a long chained command inside its row: clamped, with the whole command in the row's title, and named as the exact command", () => {
+    const command =
+      "scp /Users/alyyakan/dev/Github/Personal/lantern/aa/one.png mac-mini:/Users/alyyakan/Desktop/one.png && scp /Users/alyyakan/dev/Github/Personal/lantern/aa/two\\[1\\].png mac-mini:/Users/alyyakan/Desktop/two.png && scp /Users/alyyakan/dev/Github/Personal/lantern/aa/three.png mac-mini:/Users/alyyakan/Desktop/three.png";
+    const onDecide = vi.fn();
+    render(<PermissionCard item={{ ...item, input: { command } }} onDecide={onDecide} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
+    for (const heading of ["This chat", "This folder"]) {
+      const row = within(screen.getByRole("group", { name: heading })).getByTitle(`Bash: ${command}`);
+      expect(row.tagName).toBe("BUTTON");
+      expect(row).toHaveClass("always-rule");
+      // The label says what the rule is; the command sits under it in a text that clamps to two lines.
+      expect(within(row).getByText("This exact command")).toBeInTheDocument();
+      expect(within(row).getByText(command)).toHaveClass("always-clamp");
+    }
+    fireEvent.click(within(screen.getByRole("group", { name: "This folder" })).getByTitle(`Bash: ${command}`));
+    expect(onDecide).toHaveBeenCalledWith("perm-1", true, undefined, undefined, { scope: "folder", tool: "Bash", kind: "exact", text: command });
+  });
+
+  it("clamps any rule row's text, and gives its whole text as the title", () => {
+    render(<PermissionCard item={item} onDecide={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
+    const row = within(screen.getByRole("group", { name: "This chat" })).getByRole("button", { name: "Bash: npm test …" });
+    expect(row).toHaveAttribute("title", "Bash: npm test …");
+    expect(row).toHaveClass("always-rule");
+    // A plain command keeps its one-line name.
+    expect(within(row).queryByText("This exact command")).toBeNull();
+  });
+
   it("offers an ssh command's exact text, and its host with a note that it allows anything run there", () => {
     const onDecide = vi.fn();
     const command = "ssh user@mac-mini 'launchctl kickstart -k gui/501/com.x; curl -s localhost:8080'";
