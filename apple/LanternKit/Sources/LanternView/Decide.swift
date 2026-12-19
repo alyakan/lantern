@@ -99,6 +99,14 @@ public func closeAfter(_ o: DecideOutcome) -> Duration? {
     }
 }
 
+/// How long an approval's card stays on screen once it is swiped to allow: the track filling and the knob closing to a check take
+/// about half a second, then a beat to see it. The Mac usually stops listing the ask before that is over, so the card is held
+/// for this long from the swipe whatever the list says. The answer itself is not held: it goes at once. With Reduce Motion the
+/// check just appears, so the beat is shorter.
+public func answerHold(reduceMotion: Bool) -> Duration {
+    reduceMotion ? .milliseconds(500) : .milliseconds(850)
+}
+
 /// What Home's Review opens first: the oldest thing waiting.
 public func firstWaiting(_ waiting: [Waiting]) -> Waiting? {
     waiting.min { $0.at < $1.at }

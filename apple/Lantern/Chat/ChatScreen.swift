@@ -64,6 +64,22 @@ struct ChatScreen: View {
     @State private var drawn = Drawn()
     /// Bumped when pages that stopped coming should be drawn after all.
     @State private var stallTick = 0
+    /// The docked ask just swiped to allow: kept on screen while the swipe closes to a check, though the Mac has usually stopped
+    /// listing it by then.
+    @State private var allowed: AllowedDock?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The ask docked where this chat's box is: the one just allowed while its check plays, else the last open one that docks.
+    private func dockedPrompt(in view: ChatView?) -> PromptItem? {
+        if let held = allowed, held.thread == nil { return held.prompt }
+        return view?.openPrompts.last(where: docksInPlaceOfBox)
+    }
+
+    /// A docked ask that was allowed: this chat's own, or (`thread`) one of its threads' questions docked here.
+    private struct AllowedDock {
+        let prompt: PromptItem
+        let thread: ThreadQuestion?
+    }
 
     var body: some View {
         let chat = model.sync.state.chats.first { $0.slot == slot }
@@ -72,7 +88,7 @@ struct ChatScreen: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = Int(context.date.timeIntervalSince1970 * 1000)
             // A prompt that docks is asked where the message box is, so it isn't drawn in the chat as well.
-            let docked = view?.openPrompts.last(where: docksInPlaceOfBox)
+            let docked = dockedPrompt(in: view)
             let _ = stallTick
             let items = view.map { drawn.hold.items($0, now: Int(Date().timeIntervalSince1970 * 1000)) } ?? []
             let rows = timeline(items, now: now, working: working).filter { row in
@@ -201,8 +217,8 @@ struct ChatScreen: View {
         let chat = model.sync.state.chats.first { $0.slot == slot }
         let view = model.sync.state.views[slot]
         let working = chat?.status == .working
-        let docked = view?.openPrompts.last(where: docksInPlaceOfBox)
-        let threadAsk = docked == nil ? threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot) : nil
+        let docked = dockedPrompt(in: view)
+        let threadAsk = docked == nil ? allowed?.thread ?? threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot) : nil
         // The threads' button: worked out once, for the button and for the animation that brings it in and out.
         let now = Int(Date().timeIntervalSince1970 * 1000)
         let sync = model.sync.state
@@ -217,7 +233,7 @@ struct ChatScreen: View {
                 Group {
                     if let docked {
                         DecisionDock(item: docked, answer: { allow, answers, message in
-                            await answerDocked(docked.id, allow: allow, answers: answers, message: message)
+                            await answerKeeping(AllowedDock(prompt: docked, thread: nil), allow: allow, answers: answers, message: message)
                         }, details: {
                             decide = DecideRequest(slot: slot, requestId: docked.id)
                         })
@@ -225,7 +241,7 @@ struct ChatScreen: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if let threadAsk {
                         DecisionDock(item: threadAsk.prompt, answer: { allow, answers, message in
-                            await answerThread(threadAsk.slot, threadAsk.prompt.id, allow: allow, answers: answers, message: message)
+                            await answerKeeping(AllowedDock(prompt: threadAsk.prompt, thread: threadAsk), allow: allow, answers: answers, message: message)
                         }, details: {
                             decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
                         }, from: (title: threadAsk.title, open: { openThread(threadAsk.slot) }))
@@ -436,13 +452,7 @@ struct ChatScreen: View {
         var a = ChatActions()
         a.send = { text in Task { await model.sync.send(slot, text) } }
         a.answer = { requestId, allow, answers in
-            do {
-                try await model.sync.answer(slot, requestId: requestId, allow: allow, answers: answers)
-                return true
-            } catch {
-                problem = error.localizedDescription
-                return false
-            }
+            await answerThread(slot, requestId, allow: allow, answers: answers, message: nil)
         }
         a.activity = { activity = $0 }
         // A Started or report card opens its thread, found by its name among this chat's threads.
@@ -474,14 +484,43 @@ struct ChatScreen: View {
         return nil
     }
 
-    private func answerDocked(_ requestId: String, allow: Bool, answers: [(String, String)]?, message: String?) async -> Bool {
-        await answerThread(slot, requestId, allow: allow, answers: answers, message: message)
+    /// Answers a docked ask. One swiped to allow is sent at once, but its card stays up for `answerHold` from the swipe (the check
+    /// closing, and a beat) however soon the Mac's list drops it; an answer that didn't go gives the card back at once. Anything
+    /// else (a denial, a question's answers) leaves as the list says.
+    private func answerKeeping(_ held: AllowedDock, allow: Bool, answers: [(String, String)]?, message: String?) async -> Bool {
+        let of = held.thread?.slot ?? slot
+        guard allow, answers == nil, message == nil else {
+            return await answerThread(of, held.prompt.id, allow: allow, answers: answers, message: message)
+        }
+        allowed = held
+        let hold = answerHold(reduceMotion: reduceMotion)
+        Task {
+            try? await Task.sleep(for: hold)
+            if allowed?.prompt.id == held.prompt.id { allowed = nil }
+        }
+        let sent = await answerThread(of, held.prompt.id, allow: allow, answers: answers, message: message)
+        if !sent, allowed?.prompt.id == held.prompt.id { allowed = nil }
+        return sent
     }
 
     /// Answers a docked prompt of chat `of`: this chat's own, or one of its threads' questions docked here.
     private func answerThread(_ of: String, _ requestId: String, allow: Bool, answers: [(String, String)]?, message: String?) async -> Bool {
         #if DEBUG
-            if Fixture.requested != nil { return true }
+            if Fixture.requested != nil {
+                // The fixture's Mac stops listing an ask as soon as it has the answer, as the real one does: well before a
+                // swipe's check has played.
+                try? await Task.sleep(for: .milliseconds(120))
+                if var v = model.sync.state.views[of] {
+                    v.items = v.items.map { item in
+                        guard case var .prompt(p) = item, p.id == requestId else { return item }
+                        p.state = allow ? .allowed : .denied
+                        return .prompt(p)
+                    }
+                    model.sync.pretend(v, for: of)
+                }
+                model.sync.apply(.waiting(model.sync.state.waiting.filter { $0.requestId != requestId }, observed: [:]))
+                return true
+            }
         #endif
         do {
             try await model.sync.answer(of, requestId: requestId, allow: allow, answers: answers, message: message)

@@ -91,6 +91,14 @@ struct OutcomeTests {
         #expect(closeAfter(.failed("x")) == nil)
     }
 
+    @Test func anApprovalsCardStaysForItsTick() {
+        #expect(answerHold(reduceMotion: false) == .milliseconds(850))
+        #expect(answerHold(reduceMotion: true) == .milliseconds(500))
+        // Long enough for the swipe's 250 ms close and the check's change, and shorter than the sheet's own 1 s.
+        #expect(answerHold(reduceMotion: true) > .milliseconds(250))
+        #expect(answerHold(reduceMotion: false) < .milliseconds(1000))
+    }
+
     @Test func stillOpenUntilItIsDecided() {
         #expect(DecideOutcome.none.isOpen)
         #expect(DecideOutcome.sending.isOpen)

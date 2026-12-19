@@ -353,10 +353,13 @@ private struct PromptCard: View {
     @State private var sent: Bool?
     /// Answers that didn't go: each brings a fresh swipe back.
     @State private var tries = 0
+    /// Set from the swipe until the check has had its time: the card stays as it was though the Mac has already said "allowed".
+    @State private var holding = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let view = promptView(item.toolName, item.input)
-        if item.state == .open {
+        if item.state == .open || holding {
             open(view)
                 .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
         } else {
@@ -428,7 +431,17 @@ private struct PromptCard: View {
     private func go(_ allow: Bool, _ answers: [(String, String)]?) async {
         guard sent == nil else { return }
         sent = allow
+        // A swipe closes to a check: the card waits for it (the answer itself isn't held), then lets the Mac's word replace it.
+        if allow, answers == nil {
+            holding = true
+            let hold = answerHold(reduceMotion: reduceMotion)
+            Task {
+                try? await Task.sleep(for: hold)
+                holding = false
+            }
+        }
         if await !answer(item.id, allow, answers) {
+            holding = false
             sent = nil
             tries += 1
         }

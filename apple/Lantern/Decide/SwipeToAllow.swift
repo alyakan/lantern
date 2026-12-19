@@ -59,6 +59,14 @@ struct SwipeToAllow: View {
         .accessibilityLabel(allowed ? doneLabel : label)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { allow() }
+        #if DEBUG
+            // `-autoallow YES`: swipes itself two seconds after it appears, for screen recordings (nothing can tap in a simulator here).
+            .task {
+                guard Fixture.requested != nil, UserDefaults.standard.bool(forKey: "autoallow") else { return }
+                try? await Task.sleep(for: .seconds(2))
+                allow()
+            }
+        #endif
     }
 
     private func drag(_ room: CGFloat) -> some Gesture {
