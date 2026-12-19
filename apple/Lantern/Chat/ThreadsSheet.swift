@@ -16,6 +16,8 @@ struct ThreadsButton: View {
     let state: ThreadsButtonState?
     /// The chat has other chats beside it (a coordinator's project), which the sheet lists too.
     let hasOthers: Bool
+    /// Its gap to the screen's foot: the bar's 8pt, or the docked card's 6pt, so the circle sits level with what is beside it.
+    var bottom: CGFloat = 8
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     #if DEBUG
@@ -47,7 +49,7 @@ struct ThreadsButton: View {
                 }
                 // Level with the bar: its shapes are 46pt tall and sit 8pt up from the edge.
                 .padding(.trailing, 12)
-                .padding(.bottom, 8)
+                .padding(.bottom, bottom)
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
         }
     }

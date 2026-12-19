@@ -251,7 +251,7 @@ struct ChatScreen: View {
                 }
                 .animation(.smooth(duration: 0.35), value: docked?.id ?? threadAsk?.prompt.id)
                 .frame(maxWidth: .infinity)
-                ThreadsButton(slot: slot, openThread: openThread, state: threadsButton, hasOthers: !others.isEmpty)
+                ThreadsButton(slot: slot, openThread: openThread, state: threadsButton, hasOthers: !others.isEmpty, bottom: docked != nil || threadAsk != nil ? 6 : 8)
             }
             .animation(.smooth(duration: 0.3), value: threadsButton != nil)
             }

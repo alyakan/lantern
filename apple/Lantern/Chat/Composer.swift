@@ -197,12 +197,19 @@ struct Composer: View {
         send(asCommand)
     }
 
-    /// What the circle on the right is: the microphone while there is nothing to send, then Send; the red wave while it listens.
+    /// What the circle on the right is: the microphone while there is nothing to send, then Send. It is the red wave (a tap
+    /// stops dictation) only while listening with nothing written; once there are words, Send comes first, and what says it
+    /// is listening is the field's red tint and the wave at the field's end.
     private enum Action { case mic, send, listening }
 
+    /// Anything to send, whether or not it can go yet (photos still being prepared make it wait, not turn back into a mic).
+    private var hasContent: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty || !held.isEmpty
+    }
+
     private var mode: Action {
-        if dictation.listening { return .listening }
-        return ready || terminal ? .send : .mic
+        if terminal || hasContent { return .send }
+        return dictation.listening ? .listening : .mic
     }
 
     /// The one circle: it turns from the microphone into Send as soon as there is something to send, and back.
@@ -226,7 +233,7 @@ struct Composer: View {
         } label: {
             Image(systemName: glyph)
                 .font(.system(size: mode == .mic ? 19 : 20, weight: mode == .send ? .bold : .semibold))
-                .foregroundStyle(mode == .mic ? theme.ink : theme.onAccent)
+                .foregroundStyle(mode == .mic ? theme.ink : mode == .send && !ready ? theme.faint : theme.onAccent)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.variableColor.iterative, isActive: mode == .listening)
                 .frame(width: Self.height, height: Self.height)
@@ -248,6 +255,23 @@ struct Composer: View {
         case .listening: .regular.tint(theme.del).interactive()
         case .send: .regular.tint(ready ? theme.accent : theme.raised).interactive()
         }
+    }
+
+    /// While dictation listens and there are words already (so the circle is Send), the way to stop it without sending:
+    /// the red wave at the field's end.
+    private var listeningButton: some View {
+        Button { dictation.stop() } label: {
+            Image(systemName: "waveform")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.onAccent)
+                .symbolEffect(.variableColor.iterative)
+                .frame(width: 34, height: 34)
+                .background(theme.del, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Stop dictation")
+        .padding(6)
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
     }
 
     /// Stop, at the field's right end while Claude works: the saffron circle with a square.
@@ -301,9 +325,12 @@ struct Composer: View {
                     .lineLimit(1 ... 8)
                     .focused($focused)
                     .padding(.leading, 16)
-                    .padding(.trailing, working ? 0 : 16)
+                    .padding(.trailing, working || (dictation.listening && mode == .send) ? 0 : 16)
                     .padding(.vertical, 13)
                     .submitLabel(.return)
+                if dictation.listening, mode == .send {
+                    listeningButton
+                }
                 if working {
                     stopButton
                 }
@@ -311,7 +338,7 @@ struct Composer: View {
             .frame(minHeight: Self.height)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
+        .glassEffect(.regular.tint(dictation.listening ? theme.del.opacity(0.22) : nil), in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous).strokeBorder(terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
     }
 }
