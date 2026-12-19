@@ -97,7 +97,16 @@ export function chatsReducer(chats: Chats, action: ChatsAction): Chats {
       if (!current) return chats; // closed while a request was in flight
       const inner = action.action;
       if (inner.type === "ui_event" && inner.event.kind === "agent_spawned") return spawnWorker(chats, action.slot, inner.event);
-      return { ...chats, slots: { ...chats.slots, [action.slot]: reducer(current, inner) } };
+      const next = reducer(current, inner);
+      const slots = { ...chats.slots, [action.slot]: next };
+      // A resolved thread that starts a turn again (its lead wrote to it, or the user did in its own chat) is active work, not
+      // done: it leaves Resolved. Mac and phone both read this flag, so the one place clears it for both.
+      const meta = chats.agents[action.slot];
+      if (meta?.resolved && next.status === "running" && current.status !== "running") {
+        const { resolved: _, ...rest } = meta;
+        return { ...chats, slots, agents: { ...chats.agents, [action.slot]: rest } };
+      }
+      return { ...chats, slots };
     }
     case "add": {
       const from = chats.slots[chats.active] ?? initialState;

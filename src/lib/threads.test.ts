@@ -84,6 +84,26 @@ describe("threadsOf", () => {
     expect(threadsOf(chatsReducer(c, { type: "set_resolved", slot: "w1", resolved: false }), "s1")!.groups.map((g) => g.key)).toEqual(["waiting", "working", "idle"]);
   });
 
+  it("brings a resolved thread back when a new turn starts in it", () => {
+    let c = chatsReducer(three(), { type: "set_resolved", slot: "w1", resolved: true, at: 5 });
+    // Its lead writes to it (message_thread): a turn starts, so it is working again, in Working and not Resolved.
+    c = chatsReducer(c, { type: "in", slot: "w1", action: { type: "user_sent", text: "one more thing", auto: true } });
+    expect(c.slots.w1.status).toBe("running");
+    expect(c.agents.w1.resolved).toBeUndefined();
+    const view = threadsOf(c, "s1")!;
+    expect(view.groups.find((g) => g.key === "working")!.rows.map((r) => r.slot)).toContain("w1");
+    expect(view.groups.some((g) => g.key === "resolved")).toBe(false);
+    expect(view.counts.resolved).toBe(0);
+    // The same when the user writes in the thread's own chat.
+    let d = chatsReducer(three(), { type: "set_resolved", slot: "w1", resolved: true, at: 5 });
+    d = chatsReducer(d, { type: "in", slot: "w1", action: { type: "user_sent", text: "and this" } });
+    expect(d.agents.w1.resolved).toBeUndefined();
+    // Resolving it again after that sticks until the next turn.
+    d = set(d, "w1", { status: "idle" });
+    d = chatsReducer(d, { type: "set_resolved", slot: "w1", resolved: true, at: 8 });
+    expect(d.agents.w1.resolved).toBe(8);
+  });
+
   it("says a thread Lantern stopped to save memory is Asleep, under Idle", () => {
     const view = threadsOf(set(three(), "w1", { agentAsleep: true }), "s1")!;
     expect(view.groups[2].rows.map((r) => [r.slot, r.label])).toEqual([["w1", "Asleep"]]);
