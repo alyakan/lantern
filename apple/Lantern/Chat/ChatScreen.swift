@@ -189,46 +189,55 @@ struct ChatScreen: View {
         let working = chat?.status == .working
         let docked = view?.openPrompts.last(where: docksInPlaceOfBox)
         let threadAsk = docked == nil ? threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot) : nil
+        // The threads' button: worked out once, for the button and for the animation that brings it in and out.
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let sync = model.sync.state
+        let others = otherChatsOf(sync.chats, coordinator: slot, now: now, workingSince: sync.workingSince)
+        let threadsButton = threadsButtonOf(threads: threadsOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince), others: others)
         VStack(spacing: 0) {
-            // What a coordinator suggests, then its threads: both stay over whatever holds the box.
+            // What a coordinator suggests stays over whatever holds the box; its threads' button sits beside it.
             SuggestedCard(slot: slot)
-            ThreadsLine(slot: slot, openThread: openThread)
-            Group {
-                if let docked {
-                    DecisionDock(item: docked, answer: { allow, answers, message in
-                        await answerDocked(docked.id, allow: allow, answers: answers, message: message)
-                    }, details: {
-                        decide = DecideRequest(slot: slot, requestId: docked.id)
-                    })
-                    .id(docked.id)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if let threadAsk {
-                    DecisionDock(item: threadAsk.prompt, answer: { allow, answers, message in
-                        await answerThread(threadAsk.slot, threadAsk.prompt.id, allow: allow, answers: answers, message: message)
-                    }, details: {
-                        decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
-                    }, from: (title: threadAsk.title, open: { openThread(threadAsk.slot) }))
-                    .id("\(threadAsk.slot):\(threadAsk.prompt.id)")
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if chat?.status == .asleep {
-                    WakeBar(slot: slot)
-                        .transition(.opacity)
-                } else {
-                    VStack(spacing: 0) {
-                        // Paused after its cap of automatic turns: Continue sends its threads' notes (writing to it does too).
-                        if let line = autoPausedLine(chat, features: pausable) {
-                            AutoPausedBar(slot: slot, text: line)
-                                .transition(.opacity)
+            HStack(alignment: .bottom, spacing: 0) {
+                Group {
+                    if let docked {
+                        DecisionDock(item: docked, answer: { allow, answers, message in
+                            await answerDocked(docked.id, allow: allow, answers: answers, message: message)
+                        }, details: {
+                            decide = DecideRequest(slot: slot, requestId: docked.id)
+                        })
+                        .id(docked.id)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if let threadAsk {
+                        DecisionDock(item: threadAsk.prompt, answer: { allow, answers, message in
+                            await answerThread(threadAsk.slot, threadAsk.prompt.id, allow: allow, answers: answers, message: message)
+                        }, details: {
+                            decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
+                        }, from: (title: threadAsk.title, open: { openThread(threadAsk.slot) }))
+                        .id("\(threadAsk.slot):\(threadAsk.prompt.id)")
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if chat?.status == .asleep {
+                        WakeBar(slot: slot)
+                            .transition(.opacity)
+                    } else {
+                        VStack(spacing: 0) {
+                            // Paused after its cap of automatic turns: Continue sends its threads' notes (writing to it does too).
+                            if let line = autoPausedLine(chat, features: pausable) {
+                                AutoPausedBar(slot: slot, text: line)
+                                    .transition(.opacity)
+                            }
+                            PlanCard(todos: view?.todos ?? [])
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                            Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop)
                         }
-                        PlanCard(todos: view?.todos ?? [])
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop)
+                        .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
+                        .transition(.opacity)
                     }
-                    .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
-                    .transition(.opacity)
                 }
+                .animation(.smooth(duration: 0.35), value: docked?.id ?? threadAsk?.prompt.id)
+                .frame(maxWidth: .infinity)
+                ThreadsButton(slot: slot, openThread: openThread, state: threadsButton, hasOthers: !others.isEmpty)
             }
-            .animation(.smooth(duration: 0.35), value: docked?.id ?? threadAsk?.prompt.id)
+            .animation(.smooth(duration: 0.3), value: threadsButton != nil)
         }
         .frame(maxWidth: 760)
     }

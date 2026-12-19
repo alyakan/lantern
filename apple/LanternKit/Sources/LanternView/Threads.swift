@@ -90,6 +90,43 @@ public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSinc
                        needsYou: waiting.count, ready: ready.count)
 }
 
+/// How the round Threads button beside the message box stands: the colour it takes and the count on its corner.
+public enum ThreadsTint: Equatable, Sendable {
+    /// A thread waits on you: saffron.
+    case needsYou
+    /// None waits on you, one is working.
+    case working
+    /// All idle (or only other chats): muted.
+    case idle
+}
+
+public struct ThreadsButtonState: Equatable, Sendable {
+    /// The open threads (or, for a chat with only other chats beside it, those chats). The badge shows it, hidden at 0.
+    public let count: Int
+    public let tint: ThreadsTint
+    /// The line the button is named after: "3 threads · 1 needs you · 2 working".
+    public let line: String
+
+    public init(count: Int, tint: ThreadsTint, line: String) {
+        self.count = count
+        self.tint = tint
+        self.line = line
+    }
+}
+
+/// The button over a chat's box: nil when it has neither threads nor other chats. The count is the threads still open (the rows of
+/// the groups, not the resolved); tint comes from the same threads, so the other chats of a coordinator's project only count when
+/// there are no threads, and then stay muted.
+public func threadsButtonOf(threads: ChatThreads?, others: [ThreadEntry]) -> ThreadsButtonState? {
+    if let threads {
+        let rows = threads.groups.flatMap(\.rows)
+        let tint: ThreadsTint = threads.needsYou > 0 ? .needsYou : rows.contains { $0.status == .working } ? .working : .idle
+        return ThreadsButtonState(count: rows.count, tint: tint, line: threads.line)
+    }
+    guard !others.isEmpty else { return nil }
+    return ThreadsButtonState(count: others.count, tint: .idle, line: otherChatsLine(others.count))
+}
+
 /// A thread a coordinator suggested, waiting for the user to start or dismiss it.
 public struct SuggestedThread: Equatable, Identifiable, Sendable {
     public let id: String

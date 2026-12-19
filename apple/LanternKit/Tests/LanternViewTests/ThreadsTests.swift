@@ -258,3 +258,47 @@ struct ApprovalsSwitchTests {
         #expect(off?.warns == false)
     }
 }
+
+@Suite("The round Threads button beside a chat's message box")
+struct ThreadsButtonTests {
+    let now = 100 * 60000
+
+    @Test func theButtonCountsTheOpenThreadsAndNotTheResolvedOnes() {
+        let list = [chat("main"), chat("w1", status: .idle, lead: "main"), chat("w2", status: .working, lead: "main"), chat("w3", status: .idle, lead: "main", resolved: true)]
+        let b = threadsButtonOf(threads: threadsOf(list, lead: "main", now: now), others: [])
+        #expect(b?.count == 2)
+        #expect(b?.line == "2 threads · 1 working")
+    }
+
+    @Test func theButtonIsSaffronWhenAThreadNeedsYouEvenWithOthersWorking() {
+        let list = [chat("main"), chat("w1", status: .needsYou, lead: "main"), chat("w2", status: .working, lead: "main")]
+        #expect(threadsButtonOf(threads: threadsOf(list, lead: "main", now: now), others: [])?.tint == .needsYou)
+    }
+
+    @Test func theButtonIsTheWorkingColourWhenOnlyWorkAndMutedWhenAllIdle() {
+        let working = [chat("main"), chat("w1", status: .working, lead: "main"), chat("w2", status: .idle, lead: "main")]
+        #expect(threadsButtonOf(threads: threadsOf(working, lead: "main", now: now), others: [])?.tint == .working)
+        let idle = [chat("main"), chat("w1", status: .idle, lead: "main"), chat("w2", status: .asleep, lead: "main")]
+        let b = threadsButtonOf(threads: threadsOf(idle, lead: "main", now: now), others: [])
+        #expect(b?.tint == .idle)
+        #expect(b?.line == "2 threads · all idle")
+    }
+
+    @Test func aChatWithOnlyOtherChatsShowsThatCountMuted() {
+        let list = [chat("main", coordinator: true), chat("r1", status: .needsYou), chat("r2", status: .working)]
+        let others = otherChatsOf(list, coordinator: "main", now: now)
+        let b = threadsButtonOf(threads: threadsOf(list, lead: "main", now: now), others: others)
+        #expect(b == ThreadsButtonState(count: 2, tint: .idle, line: "2 other chats"))
+    }
+
+    @Test func noButtonWithoutThreadsOrOtherChats() {
+        #expect(threadsButtonOf(threads: nil, others: []) == nil)
+    }
+
+    @Test func aChatWhoseThreadsAreAllResolvedKeepsTheButtonWithoutACount() {
+        let list = [chat("main"), chat("w1", status: .idle, lead: "main", resolved: true)]
+        let b = threadsButtonOf(threads: threadsOf(list, lead: "main", now: now), others: [])
+        #expect(b?.count == 0)
+        #expect(b?.tint == .idle)
+    }
+}

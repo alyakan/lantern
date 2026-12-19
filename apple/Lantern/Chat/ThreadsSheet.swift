@@ -3,12 +3,19 @@ import LanternStore
 import LanternView
 import SwiftUI
 
-/// Over a chat's message box, as on the Mac: in a chat with threads, one slim line saying how they stand ("3 threads · 1 needs
-/// you · 2 working") that opens them in a half sheet. Nothing otherwise (a thread is on top of its chat, so Back is its way back).
-struct ThreadsLine: View {
+/// Beside a chat's message box, as on the Mac's line over it: in a chat with threads, a round button with a threads glyph and the
+/// count of its open threads on its corner. It takes the colour of how they stand (saffron when one needs you, the working colour
+/// when one works, muted when all are idle) and opens them in a half sheet. Nothing, and no room, otherwise (a thread is on top
+/// of its chat, so Back is its way back).
+struct ThreadsButton: View {
     let slot: String
     /// Opens a thread on top of this chat.
     let openThread: (String) -> Void
+    /// How the threads stand, nil for a chat without threads or other chats (then there is no button): the chat screen works it out
+    /// once, to animate the button in and out on the same condition.
+    let state: ThreadsButtonState?
+    /// The chat has other chats beside it (a coordinator's project), which the sheet lists too.
+    let hasOthers: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     #if DEBUG
@@ -20,17 +27,11 @@ struct ThreadsLine: View {
     @State private var picked: String?
 
     var body: some View {
-        let s = model.sync.state
-        let now = Int(Date().timeIntervalSince1970 * 1000)
-        let threads = threadsOf(s.chats, lead: slot, now: now, workingSince: s.workingSince)
-        // A coordinator stands for its project, so the chats beside it (a routine's) are listed here too.
-        let others = otherChatsOf(s.chats, coordinator: slot, now: now, workingSince: s.workingSince)
-        if threads != nil || !others.isEmpty {
-            let text = threads?.line ?? otherChatsLine(others.count)
-            Button { open = true } label: { line(text: text, needsYou: (threads?.needsYou ?? 0) > 0) }
+        if let state {
+            Button { open = true } label: { round(state) }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Threads, \(text)")
-                .accessibilityHint(others.isEmpty ? "Lists this chat's threads" : "Lists this chat's threads and the other chats in this project")
+                .accessibilityLabel("Threads, \(state.line)")
+                .accessibilityHint(!hasOthers ? "Lists this chat's threads" : "Lists this chat's threads and the other chats in this project")
                 .sheet(isPresented: $open, onDismiss: {
                     guard let thread = picked else { return }
                     picked = nil
@@ -44,39 +45,51 @@ struct ThreadsLine: View {
                     .environment(model)
                     .presentationDetents([.medium, .large])
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 6)
-                .transition(.opacity)
+                // Level with the bar's middle: the composer's bar is 54pt tall and sits 8pt up from the edge.
+                .padding(.trailing, 12)
+                .padding(.bottom, 11)
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
         }
     }
 
-    /// The slim line: a dot, how they stand ("needs you" lit), and a chevron up.
-    private func line(text: String, needsYou: Bool) -> some View {
-        HStack(spacing: 8) {
-            Circle().fill(needsYou ? theme.accent : theme.working).frame(width: 8, height: 8)
-            standing(text)
-                .font(.lantern(.footnote))
-                .foregroundStyle(theme.ink2)
-                .lineLimit(1)
-            Spacer(minLength: 6)
-            Image(systemName: "chevron.up")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(theme.faint)
+    /// What colours the button: saffron needs you, the working colour works, muted is all idle.
+    private func tint(_ t: ThreadsTint) -> Color {
+        switch t {
+        case .needsYou: theme.accentInk
+        case .working: theme.working
+        case .idle: theme.muted
         }
-        .padding(.horizontal, 14)
-        .frame(height: 40)
-        .contentShape(Capsule())
-        .background(theme.surface, in: Capsule())
-        .overlay(Capsule().stroke(theme.line, lineWidth: 0.5))
     }
 
-    /// "3 threads · 1 needs you · 1 working", with the part that needs you in saffron.
-    private func standing(_ text: String) -> Text {
-        text.components(separatedBy: " · ").enumerated().reduce(Text("")) { all, part in
-            let (n, words) = part
-            let piece = words.contains("need") ? Text(words).foregroundColor(theme.accentInk).fontWeight(.semibold) : Text(words)
-            return n == 0 ? piece : all + Text(" · ") + piece
+    private func fill(_ t: ThreadsTint) -> Color {
+        switch t {
+        case .needsYou: theme.accent
+        case .working: theme.working
+        case .idle: theme.faint
         }
+    }
+
+    /// The 48pt circle: the glyph, a border in the tint, and the count on its top-right corner.
+    private func round(_ state: ThreadsButtonState) -> some View {
+        Image(systemName: "arrow.triangle.branch")
+            .font(.system(size: 19, weight: .semibold))
+            .foregroundStyle(tint(state.tint))
+            .frame(width: 48, height: 48)
+            .background(theme.surface, in: Circle())
+            .overlay(Circle().stroke(state.tint == .idle ? theme.line : fill(state.tint), lineWidth: state.tint == .idle ? 0.5 : 1.5))
+            .overlay(alignment: .topTrailing) {
+                if state.count > 0 {
+                    Text("\(state.count)")
+                        .font(.system(size: 11, weight: .bold).monospacedDigit())
+                        .foregroundStyle(state.tint == .idle ? theme.ink2 : theme.onAccent)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(fill(state.tint).opacity(state.tint == .idle ? 0.35 : 1), in: Capsule())
+                        .overlay(Capsule().stroke(theme.surface, lineWidth: 1.5))
+                        .offset(x: 4, y: -4)
+                }
+            }
+            .contentShape(Circle())
     }
 }
 
