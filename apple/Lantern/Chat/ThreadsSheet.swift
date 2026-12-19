@@ -45,9 +45,9 @@ struct ThreadsButton: View {
                     .environment(model)
                     .presentationDetents([.medium, .large])
                 }
-                // Level with the bar's middle: the composer's bar is 54pt tall and sits 8pt up from the edge.
+                // Level with the bar: its shapes are 46pt tall and sit 8pt up from the edge.
                 .padding(.trailing, 12)
-                .padding(.bottom, 11)
+                .padding(.bottom, 8)
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
         }
     }
@@ -69,14 +69,22 @@ struct ThreadsButton: View {
         }
     }
 
-    /// The 48pt circle: the glyph, a border in the tint, and the count on its top-right corner.
+    /// The glass circle: its tint says how the threads stand, and the count sits on its top-right corner.
+    private func glass(_ t: ThreadsTint) -> Glass {
+        switch t {
+        case .needsYou: .regular.tint(theme.accent.opacity(0.65)).interactive()
+        case .working: .regular.tint(theme.working.opacity(0.3)).interactive()
+        case .idle: .regular.interactive()
+        }
+    }
+
+    /// The 46pt circle, as tall as the bar's other shapes: the glyph, glass tinted by the threads' state, and the count.
     private func round(_ state: ThreadsButtonState) -> some View {
         Image(systemName: "arrow.triangle.branch")
             .font(.system(size: 19, weight: .semibold))
             .foregroundStyle(tint(state.tint))
-            .frame(width: 48, height: 48)
-            .background(theme.surface, in: Circle())
-            .overlay(Circle().stroke(state.tint == .idle ? theme.line : fill(state.tint), lineWidth: state.tint == .idle ? 0.5 : 1.5))
+            .frame(width: 46, height: 46)
+            .glassEffect(glass(state.tint), in: Circle())
             .overlay(alignment: .topTrailing) {
                 if state.count > 0 {
                     Text("\(state.count)")
@@ -85,7 +93,7 @@ struct ThreadsButton: View {
                         .padding(.horizontal, 5)
                         .frame(minWidth: 18, minHeight: 18)
                         .background(fill(state.tint).opacity(state.tint == .idle ? 0.35 : 1), in: Capsule())
-                        .overlay(Capsule().stroke(theme.surface, lineWidth: 1.5))
+                        .overlay(Capsule().stroke(theme.ground, lineWidth: 1.5))
                         .offset(x: 4, y: -4)
                 }
             }

@@ -3,8 +3,10 @@ import LanternView
 import PhotosUI
 import SwiftUI
 
-/// The message box at the foot of a chat: the words, and Send (saffron, once there is something to send) or Stop while Claude
-/// works and nothing is typed.
+/// The message bar at the foot of a chat, as WhatsApp lays it out, each part its own Liquid Glass shape of one height with
+/// nothing behind them: the plus, the field (with Stop at its right end while Claude works), and one circle that is the
+/// microphone until there is something to send, then Send. The chat screen puts the threads' circle beside it, in the same
+/// GlassEffectContainer, so the shapes melt into each other as they come and go.
 struct Composer: View {
     @Binding var text: String
     let working: Bool
@@ -23,6 +25,8 @@ struct Composer: View {
     /// that starts with "!" goes first in the message and must not turn it into a command.
     let send: (_ asCommand: Bool) -> Void
     let stop: () -> Void
+    /// The room on the right: less where the threads' circle sits beside the bar.
+    var trailing: CGFloat = 12
     @Environment(\.theme) private var theme
     @FocusState private var focused: Bool
     @State private var library = false
@@ -40,35 +44,21 @@ struct Composer: View {
         return !(terminal ? commandOf(text) : text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !held.isEmpty))
     }
 
+    /// The height of every shape in the bar (the circles, and the field when it holds one line).
+    private static let height: CGFloat = 46
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // A "!" first makes the box a terminal, as on the Mac: what is typed runs in the chat's folder, after a swipe.
-            if terminal {
-                Label("Terminal: runs in this chat's folder on your Mac", systemImage: "terminal")
-                    .font(.lantern(.caption).weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
+        HStack(alignment: .bottom, spacing: 8) {
             if !terminal {
-                HeldCards(held: $held, inset: 12)
-            }
-            if !attached.isEmpty || preparing {
-                thumbnails
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
-            if let problem = photoProblem ?? dictation.problem {
-                Text(problem)
-                    .font(.lantern(.caption))
-                    .foregroundStyle(theme.del)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
+                plus
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
             field
+            action
         }
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 27, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 27, style: .continuous).strokeBorder(terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
+        .padding(.leading, 12)
+        .padding(.trailing, trailing)
+        .padding(.bottom, 8)
         .animation(.snappy(duration: 0.22), value: ready)
         .animation(.snappy(duration: 0.22), value: working)
         .animation(.smooth(duration: 0.25), value: terminal)
@@ -91,8 +81,6 @@ struct Composer: View {
             if dictation.listening, now != dictation.lastWritten || terminal { dictation.cancel() }
         }
         .onDisappear { dictation.cancel() }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
         .photosPicker(isPresented: $library, selection: $picked, maxSelectionCount: photoRoom(attached: attached.count), selectionBehavior: .ordered, matching: .images)
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
@@ -167,10 +155,11 @@ struct Composer: View {
             }
         } label: {
             Image(systemName: "plus")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(theme.ink)
-                .frame(width: 36, height: 36)
-                .background(theme.raised, in: Circle())
+                .frame(width: Self.height, height: Self.height)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
         }
         .accessibilityLabel("Add photos or code")
     }
@@ -208,85 +197,122 @@ struct Composer: View {
         send(asCommand)
     }
 
-    /// The microphone: says the message instead of typing it. Red while it listens; a tap then stops it.
-    private var mic: some View {
-        Button {
-            if dictation.listening {
+    /// What the circle on the right is: the microphone while there is nothing to send, then Send; the red wave while it listens.
+    private enum Action { case mic, send, listening }
+
+    private var mode: Action {
+        if dictation.listening { return .listening }
+        return ready || terminal ? .send : .mic
+    }
+
+    /// The one circle: it turns from the microphone into Send as soon as there is something to send, and back.
+    private var action: some View {
+        let mode = mode
+        let glyph = switch mode {
+        case .mic: "mic"
+        case .listening: "waveform"
+        case .send: terminal ? "return" : "arrow.up"
+        }
+        return Button {
+            switch mode {
+            case .send:
+                sendAll()
+            case .listening:
                 dictation.stop()
-            } else {
+            case .mic:
                 photoProblem = nil
                 Task { await dictation.start(from: text) { text = $0 } }
             }
         } label: {
-            Image(systemName: dictation.listening ? "waveform" : "mic")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(dictation.listening ? theme.onAccent : theme.ink)
-                .symbolEffect(.variableColor.iterative, isActive: dictation.listening)
-                .frame(width: 36, height: 36)
-                .background(dictation.listening ? theme.del : theme.raised, in: Circle())
+            Image(systemName: glyph)
+                .font(.system(size: mode == .mic ? 19 : 20, weight: mode == .send ? .bold : .semibold))
+                .foregroundStyle(mode == .mic ? theme.ink : theme.onAccent)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.variableColor.iterative, isActive: mode == .listening)
+                .frame(width: Self.height, height: Self.height)
+                .glassEffect(glass(for: mode), in: Circle())
+                .contentShape(Circle())
         }
-        .accessibilityLabel(dictation.listening ? "Stop dictation" : "Dictate")
+        .buttonStyle(.plain)
+        .disabled(mode == .send && !ready)
+        // An iPad's keyboard sends as the Mac does.
+        .keyboardShortcut(mode == .send ? KeyboardShortcut(.return, modifiers: .command) : nil)
+        .accessibilityLabel(mode == .listening ? "Stop dictation" : mode == .mic ? "Dictate" : terminal ? "Run" : working ? "Send after this turn" : "Send")
+        .sensoryFeedback(.impact(weight: .light), trigger: ready)
+        .animation(.snappy(duration: 0.22), value: mode)
+    }
+
+    private func glass(for mode: Action) -> Glass {
+        switch mode {
+        case .mic: .regular.interactive()
+        case .listening: .regular.tint(theme.del).interactive()
+        case .send: .regular.tint(ready ? theme.accent : theme.raised).interactive()
+        }
+    }
+
+    /// Stop, at the field's right end while Claude works: the saffron circle with a square.
+    private var stopButton: some View {
+        Button(action: stop) {
+            Image(systemName: "stop.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(theme.onAccent)
+                .frame(width: 34, height: 34)
+                .background(theme.accent, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(".", modifiers: .command)
+        .accessibilityLabel("Stop")
+        .padding(6)
         .transition(.scale(scale: 0.6).combined(with: .opacity))
     }
 
-    private var showsMic: Bool {
-        !terminal && (dictation.listening || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    }
-
+    /// The field, a glass shape of its own: what is held above the words (the terminal line, pastes, photos) and the words,
+    /// growing upward as lines are added, with Stop at its right end while Claude works.
     private var field: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
+            // A "!" first makes the box a terminal, as on the Mac: what is typed runs in the chat's folder, after a swipe.
+            if terminal {
+                Label("Terminal: runs in this chat's folder on your Mac", systemImage: "terminal")
+                    .font(.lantern(.caption).weight(.semibold))
+                    .foregroundStyle(theme.accentInk)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
             if !terminal {
-                plus
-                    .padding(.leading, 9)
-                    .padding(.bottom, 9)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                HeldCards(held: $held, inset: 12)
             }
-            TextField(dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude"), text: $text, axis: .vertical)
-                .font(terminal ? .lantern(.mono) : .lantern(.body))
-                .textInputAutocapitalization(terminal ? .never : .sentences)
-                .autocorrectionDisabled(terminal)
-                .lineLimit(1 ... 8)
-                .focused($focused)
-                .padding(.leading, terminal ? 16 : 2)
-                .padding(.vertical, 16)
-                .submitLabel(.return)
-            if showsMic {
-                mic
-                    .padding(.bottom, 9)
+            if !attached.isEmpty || preparing {
+                thumbnails
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            Group {
-                if ready || !working || terminal {
-                    Button(action: sendAll) {
-                        Image(systemName: terminal ? "return" : "arrow.up")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(ready ? theme.onAccent : theme.faint)
-                            .frame(width: 36, height: 36)
-                            .background(ready ? theme.accent : theme.raised, in: Circle())
-                    }
-                    .disabled(!ready)
-                    // An iPad's keyboard sends as the Mac does.
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .accessibilityLabel(terminal ? "Run" : working ? "Send after this turn" : "Send")
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
-                } else {
-                    // While Claude works and nothing is written, the one saffron button is Stop.
-                    Button(action: stop) {
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(theme.onAccent)
-                            .frame(width: 12, height: 12)
-                            .frame(width: 36, height: 36)
-                            .background(theme.accent, in: Circle())
-                            .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
-                    }
-                    .keyboardShortcut(".", modifiers: .command)
-                    .accessibilityLabel("Stop")
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            if let problem = photoProblem ?? dictation.problem {
+                Text(problem)
+                    .font(.lantern(.caption))
+                    .foregroundStyle(theme.del)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
+            HStack(alignment: .bottom, spacing: 0) {
+                TextField(dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude"), text: $text, axis: .vertical)
+                    .font(terminal ? .lantern(.mono) : .lantern(.body))
+                    .textInputAutocapitalization(terminal ? .never : .sentences)
+                    .autocorrectionDisabled(terminal)
+                    .lineLimit(1 ... 8)
+                    .focused($focused)
+                    .padding(.leading, 16)
+                    .padding(.trailing, working ? 0 : 16)
+                    .padding(.vertical, 13)
+                    .submitLabel(.return)
+                if working {
+                    stopButton
                 }
             }
-            .padding(.trailing, 9)
-            .padding(.bottom, 9)
-            .sensoryFeedback(.impact(weight: .light), trigger: ready)
+            .frame(minHeight: Self.height)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous).strokeBorder(terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
     }
 }
 

@@ -211,6 +211,8 @@ struct ChatScreen: View {
         VStack(spacing: 0) {
             // What a coordinator suggests stays over whatever holds the box; its threads' button sits beside it.
             SuggestedCard(slot: slot)
+            // One container for the bar's shapes and the threads' circle, so they melt into each other as they come and go.
+            GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 0) {
                 Group {
                     if let docked {
@@ -241,7 +243,7 @@ struct ChatScreen: View {
                             }
                             PlanCard(todos: view?.todos ?? [])
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                            Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop)
+                            Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop, trailing: threadsButton != nil ? 8 : 12)
                         }
                         .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
                         .transition(.opacity)
@@ -252,6 +254,7 @@ struct ChatScreen: View {
                 ThreadsButton(slot: slot, openThread: openThread, state: threadsButton, hasOthers: !others.isEmpty)
             }
             .animation(.smooth(duration: 0.3), value: threadsButton != nil)
+            }
         }
         .frame(maxWidth: 760)
     }

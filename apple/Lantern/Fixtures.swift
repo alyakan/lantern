@@ -25,6 +25,8 @@
             if requested == .chat, at == "paste" { return "a" }
             // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
             if requested == .chat, at == "quiet" { return "a" }
+            // `-at typing`: a quiet chat with a line typed in its box (Send shows); `-at draft3`: three lines typed.
+            if requested == .chat, at == "typing" || at == "draft3" { return "a" }
             // `-at working`: a chat Claude works in, with nothing in its box (Stop shows).
             if requested == .chat, at == "working" { return "c" }
             return [.chat, .diff, .settings, .approval, .changes, .files, .terminal, .artifacts].contains(requested) ? "b" : nil
@@ -356,6 +358,10 @@
             case .home, .review, .newchat, .teamclose, .live:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
+            case .chat where Fixture.at == "typing" || Fixture.at == "draft3":
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                m.drafts.save("a", Fixture.at == "typing" ? "and release to TestFlight" : "Three things:\n1. Check the drafts store\n2. Fix the login form's email\n3. Find why CI failed last night")
             case .chat where Fixture.at == "photos":
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
