@@ -139,6 +139,20 @@ struct ChatScreen: View {
                 .themed()
         })
         .onChange(of: panel != nil) { _, open in panelOpened(open) }
+        // A window that turns compact with a panel open (Split View, Slide Over) has no room beside the chat for it: what it
+        // showed moves into the sheet a compact window opens it in, and clearing `panel` tells the layout it closed. The sheet
+        // is set a turn later: this same change rebuilds what the sheets hang on (see PanelBeside), and a sheet whose item is
+        // set in the pass that creates it can be dropped.
+        .onChange(of: widthClass) { _, now in
+            guard now != .regular, let open = panel else { return }
+            panel = nil
+            Task { @MainActor in
+                switch open {
+                case let .changes(focus): changes = ChangesRequest(focus: focus)
+                case let .deck(id): deck = DeckRequest(id: id)
+                }
+            }
+        }
         .onDisappear { panelOpened(false) }
         .alert("Couldn't do that", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
