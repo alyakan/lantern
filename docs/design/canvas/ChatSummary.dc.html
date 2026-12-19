@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A finished turn's summary</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:var(--saffron-text)}a:hover{color:var(--saffron)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Done" status-kind="done" pane-open="{{no}}" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" hint-size="232px,852px"></dc-import>
+    </div>
+
+    <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 0 32px;">
+      <div style="flex: 1; width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 18px; padding-top: 28px;">
+        <div style="align-self: flex-end; max-width: 460px; background: var(--raised); border-radius: 20px 20px 6px 20px; padding: 10px 16px; font-size: 15px; line-height: 22px;">When the phone wakes up, it should reconnect on its own. Can you fix that?</div>
+
+        <button class="pill" style="align-self: flex-start; height: 32px; color: var(--ink2);">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--green)"></circle><path d="m4.5 8.2 2.3 2.3 4.7-4.9" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          Read 14 files · edited 7 · ran 3 commands
+          <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="m1.5 1.5 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.6" stroke-linecap="round"></path></svg>
+        </button>
+
+        <p style="margin: 0; font-size: 19px; line-height: 27px; font-weight: 600;">The phone now reconnects on its own after it wakes.</p>
+
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <div class="eyebrow">What changed</div>
+          <div style="display: flex; gap: 12px; font-size: 15px; line-height: 24px;">
+            <span aria-hidden="true" style="flex-shrink: 0; width: 6px; height: 6px; margin-top: 9px; border-radius: 9999px; background: var(--saffron);"></span>
+            <span><b>Wake check.</b> <span class="code">wake.ts</span> listens for the app coming back and tests the socket. A dead one is replaced. <a href="PaneDiff.dc.html" class="chip" style="color: var(--ink);">wake.ts:18</a></span>
+          </div>
+          <div style="display: flex; gap: 12px; font-size: 15px; line-height: 24px;">
+            <span aria-hidden="true" style="flex-shrink: 0; width: 6px; height: 6px; margin-top: 9px; border-radius: 9999px; background: var(--saffron);"></span>
+            <span><b>Fresh link.</b> <span class="code">reconnect()</span> closes the old socket instead of handing it back. <a href="PaneDiff.dc.html" class="chip" style="color: var(--ink);">link.ts:84</a></span>
+          </div>
+          <div style="display: flex; gap: 12px; font-size: 15px; line-height: 24px;">
+            <span aria-hidden="true" style="flex-shrink: 0; width: 6px; height: 6px; margin-top: 9px; border-radius: 9999px; background: var(--saffron);"></span>
+            <span><b>Honest list.</b> Chats say “may be out of date” until the first update lands. <a href="PaneDiff.dc.html" class="chip" style="color: var(--ink);">HomeScreen.tsx:212</a></span>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <div class="eyebrow">Not done</div>
+          <div style="display: flex; gap: 12px; font-size: 15px; line-height: 24px; color: var(--ink2);">
+            <span aria-hidden="true" style="flex-shrink: 0; width: 6px; height: 6px; margin-top: 9px; border-radius: 9999px; background: var(--ink3);"></span>
+            <span>Android isn't covered. It never suspends sockets this way, so it didn't need the check.</span>
+          </div>
+        </div>
+
+        <button style="align-self: flex-start; border: none; background: transparent; padding: 0; color: var(--ink2); font-size: 13px; display: inline-flex; align-items: center; gap: 6px;">
+          <span class="num" style="font-size: 13px;">2</span> more sections
+          <svg width="9" height="6" viewBox="0 0 9 6" aria-hidden="true"><path d="m1 1 3.5 3.5L8 1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        </button>
+
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <a href="PaneTests.dc.html" class="pill" style="height: 32px;">
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--green)"></circle><path d="m4.5 8.2 2.3 2.3 4.7-4.9" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <span style="color: var(--green); font-weight: 600;"><span class="num">312</span> passed</span>
+            <span style="color: var(--ink3);">·</span>
+            <span class="num">7</span><span style="color: var(--ink2);">files</span>
+            <span class="num" style="color: var(--green);">+184</span><span class="num" style="color: var(--coral);">−52</span>
+            <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="m1.5 1.5 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.6" stroke-linecap="round"></path></svg>
+          </a>
+          <a href="#" class="pill" style="height: 32px;">
+            <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true"><circle cx="3" cy="3" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"></circle><circle cx="3" cy="10" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"></circle><circle cx="10" cy="10" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"></circle><path d="M3 4.8v3.4M10 8.2V6a2 2 0 0 0-2-2H6" fill="none" stroke="currentColor" stroke-width="1.4"></path></svg>
+            <span style="color: var(--ink2);">Draft PR</span>
+            <span style="max-width: 300px; overflow: hidden; text-overflow: ellipsis;">fix: the phone reconnects after it wakes</span>
+          </a>
+          <span style="font-size: 12px; color: var(--ink3);">4m 12s · $0.61</span>
+        </div>
+      </div>
+      <div style="width: 100%; max-width: 760px;">
+        <dc-import name="PartComposer" theme="{{theme}}" working="{{no}}" hint-size="100%,136px"></dc-import>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme: theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', yes: true, no: false };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step by step dock</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<!-- The message box and the page's answer in one glass dock: ask about the page above, or move on with the saffron action. While Claude writes, the action gives way to what it is doing and Stop. -->
+<div class="sai {{tc}}" style="width: 100%; max-width: 760px; box-sizing: border-box; padding: 8px 0 20px; color: var(--ink);">
+  <div class="glass" style="border-radius: 22px; padding: 14px 12px 10px 18px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box;">
+    <label style="display: block;">
+      <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Message</span>
+      <input placeholder="{{placeholder}}" style="width: 100%; background: transparent; border: none; outline: none; color: var(--ink); font-size: 15px; line-height: 22px; padding: 0;">
+    </label>
+    <div style="display: flex; align-items: center; gap: 6px;">
+      <button aria-label="Add a picture, code or a file" style="width: 30px; height: 30px; border-radius: 9999px; border: none; background: var(--fill-tertiary); color: var(--ink); display: flex; align-items: center; justify-content: center; padding: 0; flex-shrink: 0;">
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+      </button>
+      <button class="pill" style="background: var(--fill-tertiary); height: 30px; padding: 0 10px 0 7px;">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="var(--track)" stroke-width="2.4"></circle><circle cx="8" cy="8" r="6" fill="none" stroke="var(--saffron)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="23.4 37.7" transform="rotate(-90 8 8)"></circle></svg>
+        <span style="font-weight: 600;">Opus 5.5</span>
+      </button>
+      <div style="flex: 1; min-width: 8px;"></div>
+      <sc-if value="{{hasHint}}" hint-placeholder-val="{{ true }}">
+        <span style="font-size: 12.5px; color: var(--ink2); white-space: nowrap; padding-right: 6px;">{{hint}}</span>
+      </sc-if>
+      <sc-if value="{{working}}" hint-placeholder-val="{{ false }}">
+        <span style="display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; white-space: nowrap;"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--track)" stroke-width="2"></circle><path d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5" fill="none" stroke="var(--cyan)" stroke-width="2" stroke-linecap="round"></path></svg><span>{{work}}</span><span class="num" style="font-size: 12px; color: var(--cyan);">{{time}}</span></span>
+        <button aria-label="Stop" style="margin-left: 8px; width: 34px; height: 34px; border-radius: 9999px; border: 1px solid var(--saffron-edge); background: var(--saffron); display: flex; align-items: center; justify-content: center; padding: 0; box-shadow: var(--glass-shadow); flex-shrink: 0;">
+          <svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><rect width="11" height="11" rx="2.5" fill="#1a1712"></rect></svg>
+        </button>
+      </sc-if>
+      <sc-if value="{{hasSecondary}}" hint-placeholder-val="{{ false }}">
+        <button class="btn-quiet" style="height: 34px;">{{secondary}}</button>
+      </sc-if>
+      <sc-if value="{{hasPrimary}}" hint-placeholder-val="{{ true }}">
+        <button class="btn-saffron" style="height: 34px; padding: 0 14px 0 16px;">{{primary}}<svg width="12" height="10" viewBox="0 0 12 10" aria-hidden="true"><path d="M1 5h9.5M6.5 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></button>
+      </sc-if>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"placeholder":{"editor":null},"hint":{"editor":null},"primary":{"editor":null},"secondary":{"editor":null},"work":{"editor":null},"time":{"editor":null},"$preview":{"width":760,"height":136}}'>
+class Component extends DCLogic {
+renderVals() {
+const work = this.props.work ?? '';
+const primary = this.props.primary ?? (work ? '' : 'Commit & next');
+const secondary = this.props.secondary ?? '';
+const hint = this.props.hint ?? '';
+return {
+tc: (this.props.theme ?? 'dark') === 'light' ? 'sai-light' : 'sai-dark',
+placeholder: this.props.placeholder ?? 'Ask about this page, or say what to change',
+working: !!work, work, time: this.props.time ?? '',
+hasPrimary: !!primary && !work, primary,
+hasSecondary: !!secondary && !work, secondary,
+hasHint: !!hint, hint,
+};
+}
+}
+</script>
+</body>
+</html>

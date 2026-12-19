@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sidebar, collapsed and opened over the chat</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Working" status-kind="working" hint-size="100%,48px"></dc-import>
+  <div style="position: relative; flex: 1; display: flex; min-height: 852px;">
+    <div style="flex: 0 0 56px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartRail" theme="{{theme}}" hint-size="56px,852px"></dc-import>
+    </div>
+    <main style="flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 0 32px;">
+      <div style="flex: 1; width: 100%; max-width: 720px; padding-top: 28px;">
+        <dc-import name="PartChatMini" theme="{{theme}}" hint-size="100%,520px"></dc-import>
+      </div>
+      <div style="width: 100%; max-width: 760px; padding-bottom: 20px;">
+        <dc-import name="PartComposer" theme="{{theme}}" working="{{yes}}" hint-size="100%,136px"></dc-import>
+      </div>
+    </main>
+    <!-- Resting the pointer on the rail opens the list over the chat: floating, so it carries glass's edge and shadow. -->
+    <div style="position: absolute; left: 56px; top: 0; width: 232px; height: 852px; border-radius: 0 14px 14px 0; overflow: hidden; border: 1px solid var(--glass-edge); border-left: none; box-shadow: var(--glass-shadow);">
+      <dc-import name="PartSidebar" theme="{{theme}}" floating="{{yes}}" hint-size="232px,852px"></dc-import>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', yes: true, no: false };
+}
+}
+</script>
+</body>
+</html>

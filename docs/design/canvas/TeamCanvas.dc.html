@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Team canvas</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.tc-card{position:absolute;background:var(--surface);border-radius:18px;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
+.tc-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:0.5px solid var(--line)}
+.tc-role{font-size:13px;font-weight:700}
+.tc-task{flex:1;min-width:0;font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc-state{font-size:11.5px;font-weight:600}
+.tc-body{flex:1;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;line-height:18px}
+.tc-pill{display:inline-flex;align-self:flex-start;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:9999px;background:var(--raised);font-size:11.5px;color:var(--ink2)}
+.tc-box{margin:0 10px 10px;height:32px;border-radius:9999px;background:var(--raised);display:flex;align-items:center;padding:0 12px;font-size:12px;color:var(--ink3)}
+.tc-tool{width:30px;height:30px;border-radius:9999px;display:flex;align-items:center;justify-content:center;color:var(--ink)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Mac facelift team" place="lantern · 4 agents" status="1 needs you" status-kind="needs" pane-open="{{no}}" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" current="team" team="{{yes}}" hint-size="232px,852px"></dc-import>
+    </div>
+    <!-- The canvas: dots that move with it, each agent a floating chat card, tethered to the Lead. -->
+    <main aria-label="Team canvas" style="position: relative; flex: 1; min-width: 0; overflow: hidden; background-color: var(--ground); background-image: radial-gradient(var(--line) 1.2px, transparent 1.3px); background-size: 28px 28px;">
+      <svg width="100%" height="100%" viewBox="0 0 1208 852" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; inset: 0;">
+        <path d="M410 270 C 520 270, 560 190, 650 188" fill="none" stroke="var(--cyan)" stroke-width="2" stroke-dasharray="6 6" stroke-linecap="round"></path>
+        <path d="M410 330 C 520 330, 560 470, 650 472" fill="none" stroke="var(--saffron)" stroke-width="2.5" stroke-linecap="round"></path>
+        <path d="M250 440 C 250 540, 240 620, 250 680" fill="none" stroke="var(--green)" stroke-width="2" stroke-linecap="round" opacity="0.7"></path>
+      </svg>
+
+      <!-- The Lead: working (cyan), the chat you talk to. -->
+      <section class="tc-card" aria-label="Lead" style="left: 90px; top: 150px; width: 320px; height: 290px;">
+        <div class="tc-head"><span style="width: 8px; height: 8px; border-radius: 9999px; border: 1.5px solid var(--cyan); box-sizing: border-box;"></span><span class="tc-role">Lead</span><span class="tc-task">Mac facelift in Saffron & Ink</span><span class="tc-state" style="color: var(--cyan);">Working</span></div>
+        <div class="tc-body">
+          <span>The token check passed. Settings boards are being drawn; the sidebar boards wait on your answer.</span>
+          <span class="tc-pill"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--track)" stroke-width="2"></circle><path d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5" fill="none" stroke="var(--cyan)" stroke-width="2" stroke-linecap="round"></path></svg>Merging the Designer's branch · 4 steps</span>
+          <span style="color: var(--ink2);">Agents: 2 working, 1 waiting on you, 1 done.</span>
+        </div>
+        <div class="tc-box">Message the Lead</div>
+      </section>
+
+      <!-- A worker, working: the tether flows in cyan. -->
+      <section class="tc-card" aria-label="Designer, working" style="left: 650px; top: 100px; width: 300px; height: 176px;">
+        <div class="tc-head"><span style="width: 8px; height: 8px; border-radius: 9999px; border: 1.5px solid var(--cyan); box-sizing: border-box;"></span><span class="tc-role">Designer</span><span class="tc-task">Settings boards</span><span class="tc-state" style="color: var(--cyan);">40s</span></div>
+        <div class="tc-body">
+          <span>Drawing the Models page: presets as rows that open, the editor in four columns.</span>
+          <span class="tc-pill">Edited 2 files <span class="num" style="color: var(--green);">+212</span></span>
+        </div>
+        <div class="tc-box">Message the Designer</div>
+      </section>
+
+      <!-- A worker that needs you: the waiting ring, the tether solid saffron, the question answered right on the card. -->
+      <section class="tc-card" aria-label="Designer, needs you" style="left: 650px; top: 380px; width: 340px; height: 186px; border: 1px solid var(--saffron); box-shadow: 0 0 0 4px var(--saffron-soft);">
+        <div class="tc-head"><span style="width: 8px; height: 8px; border-radius: 9999px; background: var(--saffron);"></span><span class="tc-role">Designer</span><span class="tc-task">Sidebar boards</span><span class="tc-state" style="color: var(--saffron-text);">Needs you · 2m</span></div>
+        <div class="tc-body">
+          <span style="font-weight: 600;">Run the render check on every board?</span>
+          <span class="mono" style="font-size: 11.5px; color: var(--ink2); background: var(--code-bg); border-radius: 8px; padding: 6px 8px;">bash shoot.sh SidebarStates:1440:960 …</span>
+          <span style="display: flex; gap: 6px;"><button class="btn-saffron" style="height: 28px; font-size: 12px; box-shadow: none;">Allow</button><button class="btn-quiet" style="height: 28px; font-size: 12px;">Deny</button><button class="btn-quiet" style="height: 28px; font-size: 12px; background: transparent; color: var(--ink2);">Open full size</button></span>
+        </div>
+      </section>
+
+      <!-- A worker that finished: folded to its title bar, green. -->
+      <section class="tc-card" aria-label="Reviewer, done" style="left: 110px; top: 680px; width: 280px; height: 44px;">
+        <div class="tc-head" style="border-bottom: none;"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--green)"></circle><path d="m4.5 8.2 2.3 2.3 4.7-4.9" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="tc-role">Reviewer</span><span class="tc-task">Token check · Codex</span><span class="tc-state" style="color: var(--green);">Done</span></div>
+      </section>
+
+      <!-- The canvas's own bar, floating glass at the top: the team and its cost, an update, the next one waiting. -->
+      <div class="glass" style="position: absolute; left: 50%; top: 16px; transform: translateX(-50%); height: 40px; border-radius: 9999px; padding: 0 5px 0 6px; display: flex; align-items: center; gap: 4px; box-sizing: border-box;">
+        <button class="btn-quiet" style="height: 30px; font-size: 12.5px; background: transparent;"><svg width="14" height="12" viewBox="0 0 16 14" aria-hidden="true"><path d="M5.5 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM11 6.5a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2zM1.5 12c.4-2.3 2-3.5 4-3.5s3.6 1.2 4 3.5M10 8.6c2 0 3.6 1 4 3.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>Team · <span class="num">4</span> · <span class="num">6.2M</span> tokens</button>
+        <button class="btn-quiet" style="height: 30px; font-size: 12.5px; background: transparent;">Ask for an update</button>
+        <button class="btn-saffron" style="height: 30px; font-size: 12.5px; box-shadow: none;">Next waiting <span class="num">1</span></button>
+        <span class="tc-tool" aria-label="More: add an agent, hide, clean up"><svg width="14" height="4" viewBox="0 0 14 4" aria-hidden="true"><circle cx="2" cy="2" r="1.6" fill="currentColor"></circle><circle cx="7" cy="2" r="1.6" fill="currentColor"></circle><circle cx="12" cy="2" r="1.6" fill="currentColor"></circle></svg></span>
+      </div>
+      <div class="glass" style="position: absolute; right: 18px; bottom: 18px; border-radius: 9999px; padding: 4px; display: flex; gap: 2px; align-items: center;">
+        <span class="tc-tool" aria-label="Zoom out"><svg width="12" height="2" viewBox="0 0 12 2" aria-hidden="true"><path d="M1 1h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg></span>
+        <span class="num" style="font-size: 11.5px; color: var(--ink2); padding: 0 4px;">85%</span>
+        <span class="tc-tool" aria-label="Zoom in"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg></span>
+        <span class="tc-tool" aria-label="Fit everything"><svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><path d="M1.5 5V1.5H5M9 1.5h3.5V5M12.5 9v3.5H9M5 12.5H1.5V9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg></span>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', yes: true, no: false };
+}
+}
+</script>
+</body>
+</html>
