@@ -4,8 +4,8 @@ import PhotosUI
 import SwiftUI
 
 /// The message bar at the foot of a chat, as WhatsApp lays it out, each part its own Liquid Glass shape of one height with
-/// nothing behind them: the plus, and the field, which holds at its right end Stop while Claude works and one button that
-/// is the microphone until there is something to send, then Send. The chat screen puts the threads' circle beside it, in the same
+/// nothing behind them: the plus, and the field, which holds at its right end one button: the microphone until there is
+/// something to send, then Send; while Claude works with nothing written, Stop in its place. The chat screen puts the threads' circle beside it, in the same
 /// GlassEffectContainer, so the shapes melt into each other as they come and go.
 struct Composer: View {
     @Binding var text: String
@@ -196,10 +196,11 @@ struct Composer: View {
         send(asCommand)
     }
 
-    /// What the circle on the right is: the microphone while there is nothing to send, then Send. It is the red wave (a tap
-    /// stops dictation) only while listening with nothing written; once there are words, Send comes first, and what says it
-    /// is listening is the field's red tint and the wave at the field's end.
-    private enum Action { case mic, send, listening }
+    /// What the circle on the right is: the microphone while there is nothing to send, then Send. While Claude works with
+    /// nothing written it is Stop (and no microphone: the keyboard's own still dictates). It is the red wave (a tap stops
+    /// dictation) only while listening with nothing written and Claude idle; otherwise what says it is listening is the
+    /// field's red tint and the wave at the field's end.
+    private enum Action { case mic, send, listening, stop }
 
     /// Anything to send, whether or not it can go yet (photos still being prepared make it wait, not turn back into a mic).
     private var hasContent: Bool {
@@ -208,15 +209,18 @@ struct Composer: View {
 
     private var mode: Action {
         if terminal || hasContent { return .send }
+        if working { return .stop }
         return dictation.listening ? .listening : .mic
     }
 
-    /// The one circle: it turns from the microphone into Send as soon as there is something to send, and back.
+    /// The one circle: it turns from the microphone into Send as soon as there is something to send, and back; while Claude
+    /// works with nothing written it is Stop.
     private var action: some View {
         let mode = mode
         let glyph = switch mode {
         case .mic: "mic"
         case .listening: "waveform"
+        case .stop: "stop.fill"
         case .send: terminal ? "return" : "arrow.up"
         }
         return Button {
@@ -225,13 +229,15 @@ struct Composer: View {
                 sendAll()
             case .listening:
                 dictation.stop()
+            case .stop:
+                stop()
             case .mic:
                 photoProblem = nil
                 Task { await dictation.start(from: text) { text = $0 } }
             }
         } label: {
             Image(systemName: glyph)
-                .font(.system(size: mode == .send ? 15 : 17, weight: mode == .send ? .bold : .semibold))
+                .font(.system(size: mode == .stop ? 13 : mode == .send ? 15 : 17, weight: mode == .send || mode == .stop ? .bold : .semibold))
                 .foregroundStyle(mode == .mic ? theme.ink2 : mode == .send && !ready ? theme.faint : theme.onAccent)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.variableColor.iterative, isActive: mode == .listening)
@@ -243,23 +249,24 @@ struct Composer: View {
         .padding(6)
         .disabled(mode == .send && !ready)
         // An iPad's keyboard sends as the Mac does.
-        .keyboardShortcut(mode == .send ? KeyboardShortcut(.return, modifiers: .command) : nil)
-        .accessibilityLabel(mode == .listening ? "Stop dictation" : mode == .mic ? "Dictate" : terminal ? "Run" : working ? "Send after this turn" : "Send")
+        .keyboardShortcut(mode == .send ? KeyboardShortcut(.return, modifiers: .command) : mode == .stop ? KeyboardShortcut(".", modifiers: .command) : nil)
+        .accessibilityLabel(mode == .listening ? "Stop dictation" : mode == .mic ? "Dictate" : mode == .stop ? "Stop" : terminal ? "Run" : working ? "Send after this turn" : "Send")
         .sensoryFeedback(.impact(weight: .light), trigger: ready)
         .animation(.snappy(duration: 0.22), value: mode)
     }
 
-    /// The mic is a bare glyph in the field; Send is a saffron circle (grey until it can go); listening is red.
+    /// The mic is a bare glyph in the field; Send and Stop are saffron circles (Send grey until it can go); listening is red.
     private func fill(for mode: Action) -> Color {
         switch mode {
         case .mic: .clear
         case .listening: theme.del
+        case .stop: theme.accent
         case .send: ready ? theme.accent : theme.raised
         }
     }
 
-    /// While dictation listens and there are words already (so the circle is Send), the way to stop it without sending:
-    /// the red wave at the field's end.
+    /// While dictation listens and the circle is Send or Stop, the way to stop listening without either: the red wave at the
+    /// field's end.
     private var listeningButton: some View {
         Button { dictation.stop() } label: {
             Image(systemName: "waveform")
@@ -275,24 +282,8 @@ struct Composer: View {
         .transition(.scale(scale: 0.6).combined(with: .opacity))
     }
 
-    /// Stop, at the field's right end while Claude works: the saffron circle with a square.
-    private var stopButton: some View {
-        Button(action: stop) {
-            Image(systemName: "stop.fill")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(theme.onAccent)
-                .frame(width: 34, height: 34)
-                .background(theme.accent, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .keyboardShortcut(".", modifiers: .command)
-        .accessibilityLabel("Stop")
-        .padding(6)
-        .transition(.scale(scale: 0.6).combined(with: .opacity))
-    }
-
     /// The field, a glass shape of its own: what is held above the words (the terminal line, pastes, photos) and the words,
-    /// growing upward as lines are added, with Stop at its right end while Claude works.
+    /// growing upward as lines are added, with the one button at its right end.
     private var field: some View {
         VStack(alignment: .leading, spacing: 0) {
             // A "!" first makes the box a terminal, as on the Mac: what is typed runs in the chat's folder, after a swipe.
@@ -328,11 +319,8 @@ struct Composer: View {
                     .padding(.leading, 16)
                     .padding(.vertical, 13)
                     .submitLabel(.return)
-                if dictation.listening, mode == .send {
+                if dictation.listening, mode != .listening {
                     listeningButton
-                }
-                if working {
-                    stopButton
                 }
                 action
             }
