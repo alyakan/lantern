@@ -59,10 +59,11 @@ struct ProjectInboxView: View {
         return List(selection: $open) {
             // The project's own card: the oldest thing waiting in it, or, when nothing does, what works in it and what finished last.
             if let hero {
-                NeedsYouHero(hero: hero, allowed: { NeedsYouHero.hold(hero, waiting: Set(waits.map(\.waiting.requestId)), in: $hold, reduceMotion: reduceMotion) }, failed: { hold.clear() }) { queue in
+                NeedsYouHero(hero: hero, allowed: { NeedsYouHero.hold(hero, waiting: Set(waits.map(\.waiting.requestId)), in: $hold, reduceMotion: reduceMotion) }, failed: { hold.clear(ifFor: hero.requestId) }) { queue in
                     deciding = DecideRequest(slot: hero.slot, requestId: hero.requestId, queue: queue)
                 }
                 .id(hero.requestId)
+                .onAppear { hold.drop(unless: hero.requestId) }
                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)

@@ -181,10 +181,20 @@ struct HeroHold {
         if token == self.token { hero = nil }
     }
 
-    /// The answer didn't go: the live card is shown again.
-    mutating func clear() {
+    /// The answer for `requestId` didn't go: its hold ends, so the live card is shown again. A late failure of an earlier
+    /// card's answer leaves a later hold (another card, swiped since) alone.
+    mutating func clear(ifFor requestId: String) {
+        guard hero?.requestId == requestId else { return }
         token += 1
         hero = nil
+    }
+
+    /// The card now on screen is `requestId`: if a hold is on another card, an ask that wasn't waiting has taken over from it,
+    /// and that card is not to come back when this one goes.
+    mutating func drop(unless requestId: String) {
+        guard let hero, hero.requestId != requestId else { return }
+        token += 1
+        self.hero = nil
     }
 
     /// What the screen shows: the held card, unless an ask that wasn't waiting when it began has come (it takes over at once);

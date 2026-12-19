@@ -81,10 +81,11 @@ struct HomeView: View {
         let elsewhere = waits.contains { skip.contains($0.waiting.requestId) }
         return List(selection: picking) {
             if query.isEmpty, let hero {
-                NeedsYouHero(hero: hero, allowed: { NeedsYouHero.hold(hero, waiting: Set(waits.map(\.waiting.requestId)), in: $hold, reduceMotion: reduceMotion) }, failed: { hold.clear() }) { queue in
+                NeedsYouHero(hero: hero, allowed: { NeedsYouHero.hold(hero, waiting: Set(waits.map(\.waiting.requestId)), in: $hold, reduceMotion: reduceMotion) }, failed: { hold.clear(ifFor: hero.requestId) }) { queue in
                     deciding = DecideRequest(slot: hero.slot, requestId: hero.requestId, queue: queue)
                 }
                 .id(hero.requestId)
+                .onAppear { hold.drop(unless: hero.requestId) }
                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
