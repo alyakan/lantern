@@ -133,11 +133,11 @@ struct ChatScreen: View {
         .sheet(item: $diff) { request in
             DiffSheet(request: request, load: loadDiff).themed()
         }
-        .inspector(isPresented: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) {
+        .modifier(PanelBeside(wide: widthClass == .regular, shown: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) {
             panelView
                 .inspectorColumnWidth(min: 340, ideal: 400, max: 520)
                 .themed()
-        }
+        })
         .onChange(of: panel != nil) { _, open in panelOpened(open) }
         .onDisappear { panelOpened(false) }
         .alert("Couldn't do that", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
@@ -733,6 +733,32 @@ struct WakeBar: View {
                 since = nil
                 problem = error.localizedDescription
             }
+        }
+    }
+}
+
+/// The panel beside the chat, on a window wide enough to have room for one.
+///
+/// Not an `.inspector` on a phone: there it only ever becomes a sheet (the phone opens Changes in its own sheet, never this
+/// panel), but its mere presence puts the whole chat inside a second split view controller, in the navigation stack,
+/// in the tab bar controller, and on a first launch that stack of containers could keep laying each other out for good.
+private struct PanelBeside<Panel: View>: ViewModifier {
+    let wide: Bool
+    @Binding var shown: Bool
+    let panel: () -> Panel
+
+    init(wide: Bool, shown: Binding<Bool>, @ViewBuilder panel: @escaping () -> Panel) {
+        self.wide = wide
+        _shown = shown
+        self.panel = panel
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if wide {
+            content.inspector(isPresented: $shown, content: panel)
+        } else {
+            content
         }
     }
 }
