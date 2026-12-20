@@ -661,6 +661,22 @@ describe("reducer", () => {
     expect(reducer(s, { type: "session_ready" }).status).toBe("idle");
   });
 
+  it("history_loaded does not put back a thread note already delivered: it comes back only if the Mac still keeps it", () => {
+    const s = reducer({ ...running, status: "idle" }, {
+      type: "history_loaded",
+      sessionId: "past-1",
+      events: [
+        { kind: "user_text", text: "Run the login form thread" },
+        { kind: "agent_wake", text: '[Lantern: thread "Login form" (w1) finished its turn.]' },
+        { kind: "assistant_text", parent: null, block_id: "b1", text: "Noted." },
+      ],
+    });
+    expect(s.wakes).toEqual([]);
+    // A note the Mac still keeps (never sent) is put back by waits_restored, after the history.
+    const kept = reducer(s, { type: "waits_restored", notes: ['[Lantern: thread "Login form" (w2) finished its turn.]'], paused: false });
+    expect(kept.wakes).toEqual(['[Lantern: thread "Login form" (w2) finished its turn.]']);
+  });
+
   it("folder_cleared goes back to the open-folder screen", () => {
     const s = reducer({ ...running, status: "starting", folder: "/gone" }, { type: "folder_cleared" });
     expect(s).toMatchObject({ status: "no_folder", folder: null, banner: null });

@@ -963,7 +963,9 @@ export function reducer(state: State, action: Action): State {
       const first = !action.earlier && items.some((it) => it.type === "user" && !it.auto);
       // A card the saved copy never saw end (Lantern quit while it waited, or an older build didn't save the answer) has
       // nothing waiting on it any more: no claude of the run that asked it is left to take an answer.
-      return { ...replayed, status: "starting", thinking: false, items: denyPending(settleRunning(withoutTimes(items))), movedFrom: action.movedFrom ?? null, earlierTurns: action.earlier ?? 0, asleepTitle: first ? null : name };
+      // The replayed wakes were notes already sent (the Mac cleared them from its waiting list when they went): they wait
+      // for nothing, and only a note the Mac still keeps comes back, with waits_restored after this.
+      return { ...replayed, wakes: [], status: "starting", thinking: false, items: denyPending(settleRunning(withoutTimes(items))), movedFrom: action.movedFrom ?? null, earlierTurns: action.earlier ?? 0, asleepTitle: first ? null : name };
     }
     case "earlier_loaded": {
       // A page for a chat that has moved on (another session, or loaded further since) is let go.
