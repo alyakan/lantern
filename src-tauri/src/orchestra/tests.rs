@@ -311,6 +311,11 @@ async fn spawn(o: &Arc<Orchestra>, name: &str) -> String {
     call(o, "start_thread", json!({"name": name, "brief": "Do the thing"})).await.unwrap()
 }
 
+/// Puts worker `id` in `status` (a thread that has gone to sleep, been stopped, and so on).
+fn set_status(o: &Arc<Orchestra>, id: &str, status: Status) {
+    o.inner.lock().unwrap().workers.get_mut(id).unwrap().status = status;
+}
+
 /// A worker that has finished its turn, which is when its branch can be proposed for merging.
 async fn spawn_idle(o: &Arc<Orchestra>, name: &str) -> String {
     let reply = spawn(o, name).await;
@@ -758,7 +763,7 @@ async fn a_folder_without_git_cannot_give_a_worktree_but_still_takes_shared_work
 }
 
 #[tokio::test]
-async fn the_cap_counts_live_workers_only() {
+async fn the_cap_counts_running_workers_only() {
     let (_h, o, _r, _w) = setup();
     for i in 0..MAX_WORKERS {
         spawn(&o, &format!("w{i}")).await;
@@ -767,6 +772,71 @@ async fn the_cap_counts_live_workers_only() {
     assert!(err.contains("the most is 6"), "{err}");
     call(&o, "stop_thread", json!({"id": "w1"})).await.unwrap();
     assert!(call(&o, "start_thread", json!({"name": "fits now", "brief": "y"})).await.is_ok());
+}
+
+#[tokio::test]
+async fn threads_that_rest_hold_no_place_so_six_asleep_and_one_idle_still_leave_room() {
+    let (_h, o, _r, _w) = setup();
+    for i in 0..MAX_WORKERS {
+        spawn_idle(&o, &format!("w{i}")).await;
+    }
+    for i in 1..=MAX_WORKERS {
+        set_status(&o, &format!("w{i}"), Status::Asleep);
+    }
+    // One more that finished its turn and rests.
+    spawn_idle(&o, "extra").await;
+    assert!(call(&o, "start_thread", json!({"name": "fits", "brief": "y"})).await.is_ok());
+    // Six working and a waiting one are what the cap counts: a seventh is refused with how many run.
+    let (_h, o, _r, _w) = setup();
+    for i in 0..MAX_WORKERS - 1 {
+        spawn(&o, &format!("w{i}")).await;
+    }
+    set_status(&o, "w1", Status::Waiting);
+    spawn(&o, "last").await;
+    let err = call(&o, "start_thread", json!({"name": "one too many", "brief": "y"})).await.unwrap_err();
+    assert!(err.contains("6 agents are already working") && err.contains("the most is 6"), "{err}");
+    // Ended and stopped ones hold none either; the asleep ones are all still listed.
+    set_status(&o, "w2", Status::Ended);
+    assert!(call(&o, "start_thread", json!({"name": "after one ended", "brief": "y"})).await.is_ok());
+}
+
+#[tokio::test]
+async fn six_working_refuse_a_new_thread_and_a_message_that_would_wake_one_but_five_do_not() {
+    let (host, o, _r, _w) = setup();
+    spawn_idle(&o, "sleeper").await;
+    set_status(&o, "w1", Status::Asleep);
+    spawn_idle(&o, "resting").await;
+    for i in 0..MAX_WORKERS - 1 {
+        spawn(&o, &format!("busy{i}")).await;
+    }
+    // Five working: a new thread fits, and so does waking the asleep one or messaging the idle one.
+    assert!(call(&o, "start_thread", json!({"name": "sixth", "brief": "y"})).await.is_ok());
+    // That made six working. Now a new thread, a wake and a message to an idle thread are all refused, and nothing is woken.
+    assert!(call(&o, "start_thread", json!({"name": "seventh", "brief": "y"})).await.is_err());
+    let woken = host.restarted.lock().unwrap().len();
+    let err = call(&o, "message_thread", json!({"id": "w1", "text": "one more thing"})).await.unwrap_err();
+    assert!(err.contains("6 agents are already working") && err.contains("Wait for one to finish") && err.contains("asleep"), "{err}");
+    assert_eq!(host.restarted.lock().unwrap().len(), woken, "it was woken past the cap");
+    assert!(host.sent.lock().unwrap().iter().all(|(slot, _)| slot != "w1"));
+    assert!(call(&o, "message_thread", json!({"id": "w2", "text": "and you"})).await.unwrap_err().contains("already working"));
+    // A message to a thread that is working already adds none, so it goes through.
+    assert!(call(&o, "message_thread", json!({"id": "w3", "text": "keep going"})).await.is_ok());
+    // One finishes: the asleep thread can be woken now.
+    set_status(&o, "w3", Status::Idle);
+    call(&o, "message_thread", json!({"id": "w1", "text": "one more thing"})).await.unwrap();
+    assert!(host.sent.lock().unwrap().iter().any(|(slot, text)| slot == "w1" && text.ends_with("one more thing")));
+}
+
+#[tokio::test]
+async fn five_working_let_a_message_wake_an_asleep_thread() {
+    let (host, o, _r, _w) = setup();
+    spawn_idle(&o, "sleeper").await;
+    set_status(&o, "w1", Status::Asleep);
+    for i in 0..MAX_WORKERS - 1 {
+        spawn(&o, &format!("busy{i}")).await;
+    }
+    call(&o, "message_thread", json!({"id": "w1", "text": "wake up"})).await.unwrap();
+    assert!(host.sent.lock().unwrap().iter().any(|(slot, text)| slot == "w1" && text.ends_with("wake up")));
 }
 
 #[tokio::test]
@@ -2506,6 +2576,10 @@ async fn closing_a_worker_withdraws_its_merge_proposal_frees_its_place_and_tells
     }
     commit_in_worktree(&o, "w1", "b.txt", "b\n");
     call(&o, "propose_merge", json!({"id": "w1", "summary": "x"})).await.unwrap();
+    // All six working again (the cap counts only those): a seventh is refused until one is closed.
+    for i in 1..=MAX_WORKERS {
+        set_status(&o, &format!("w{i}"), Status::Working);
+    }
     assert!(call(&o, "start_thread", json!({"name": "one too many", "brief": "y"})).await.is_err());
     o.close_worker("w1", Some(Agreed { uncommitted: 0, unmerged_commits: 1 })).await.unwrap();
     assert!(host.events_for("s1").iter().any(|e| matches!(e, UiEvent::MergeResolved { worker, outcome, .. } if worker == "w1" && outcome == "declined")));
@@ -2517,15 +2591,17 @@ async fn closing_a_worker_withdraws_its_merge_proposal_frees_its_place_and_tells
 async fn a_merged_thread_no_longer_holds_a_place_but_a_declined_one_does() {
     let (_host, o, _r, _w) = setup();
     for i in 0..MAX_WORKERS {
-        spawn_idle(&o, &format!("w{i}")).await;
+        spawn(&o, &format!("w{i}")).await;
     }
     // Full: a new thread is refused.
     assert!(call(&o, "start_thread", json!({"name": "one too many", "brief": "y"})).await.is_err());
     // A declined proposal still holds its place: its work may yet be wanted.
     o.set_merge("w1", Merge::Declined);
     assert!(call(&o, "start_thread", json!({"name": "still too many", "brief": "y"})).await.is_err());
-    // A merged thread is done, so it frees its place even while it stays in the list, asleep.
+    // A merged thread is done, so it frees its place even while it stays in the list.
+    // (Done means finished: it rests, so Lantern's own limit on what runs doesn't count it either.)
     o.set_merge("w2", Merge::Merged);
+    set_status(&o, "w2", Status::Idle);
     assert!(call(&o, "start_thread", json!({"name": "fits now", "brief": "y"})).await.is_ok());
     assert!(o.is_worker("w2"));
 }

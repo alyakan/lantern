@@ -297,6 +297,12 @@ impl Status {
     fn live(self) -> bool {
         !matches!(self, Status::Ended | Status::Stopped)
     }
+    /// Working now: in a turn, or blocked mid-turn on a permission prompt or a question (its claude holds the turn open). What
+    /// the cap counts. An idle thread (turn finished) or an asleep one (its claude stopped) is not, and an ended or stopped one
+    /// is gone; they stay in the list, and a message that would make an idle or asleep one work counts against the cap then.
+    fn runs(self) -> bool {
+        matches!(self, Status::Working | Status::Waiting)
+    }
     /// Not changing its worktree: it finished its turn, or it isn't running at all (stopped, or ended), so what is in
     /// its branch now is what a merge takes.
     fn settled(self) -> bool {
@@ -1183,15 +1189,23 @@ impl Orchestra {
         if let Some((used, resets)) = reading.filter(|(used, at)| *used >= PLAN_STOP && at.is_none_or(|at| at > now)) {
             return Some(format!("{} usage is at {:.0}%{}. Don't start more agents now: wait for it to reset, or ask the user.", provider.name(), used * 100.0, resets_in(resets)));
         }
-        // A merged thread is done: its branch is in, so it no longer holds a place, though it stays in the list until stopped.
-        let live = inner.workers.values().filter(|w| w.parent == main && w.status.live() && !w.merge.resolved()).count();
-        if live >= MAX_WORKERS {
-            return Some(format!("{live} agents are already going (the most is {MAX_WORKERS}). Wait for one to finish, or stop_thread one."));
+        Self::at_cap(inner, main, limit).map(|full| format!("{full}. Wait for one to finish, or stop_thread one."))
+    }
+
+    /// Whether `main` already has as many threads working as it may, or Lantern as a whole has as many as the user allows: what
+    /// is wrong, in a clause, else nil. Only threads working now count (see `Status::runs`): one that rests (idle, asleep)
+    /// holds no place, and a stopped or ended one is gone. A merged thread is done: its branch is in, so it holds none either,
+    /// though it stays in the list until stopped. Starting a thread asks this, and so does a message that would make an idle
+    /// or asleep one work again; a message to one already working adds nothing.
+    fn at_cap(inner: &Inner, main: &str, limit: usize) -> Option<String> {
+        let working = inner.workers.values().filter(|w| w.parent == main && w.status.runs() && !w.merge.resolved()).count();
+        if working >= MAX_WORKERS {
+            return Some(format!("{working} agents are already working (the most is {MAX_WORKERS})"));
         }
-        // The user's concurrency limit still covers every provider and project.
-        let running = inner.workers.values().filter(|w| matches!(w.status, Status::Working | Status::Waiting)).count();
+        // The user's concurrency limit still covers every provider and project: the same count, across all of them.
+        let running = inner.workers.values().filter(|w| w.status.runs()).count();
         if running >= limit {
-            return Some(format!("{running} agent{} running across Lantern (your limit in Settings). Wait for one to finish, or stop_thread one.", if running == 1 { " is" } else { "s are" }));
+            return Some(format!("{running} agent{} running across Lantern (your limit in Settings)", if running == 1 { " is" } else { "s are" }));
         }
         None
     }
@@ -1653,6 +1667,14 @@ impl Orchestra {
         }
         if !status.live() {
             return Err(format!("Thread {id} (\"{name}\") has {}, so it can't take messages.{}", status.label(), if status.live() { "" } else { " Only the user can restart it; or start_thread a new thread with the remaining task, with `why_new` naming this one." }));
+        }
+        // A message to a thread that rests makes it work again, which is a place like a new thread's: refused when they are all
+        // taken, and not woken. One already working takes the message without adding anything.
+        if !status.runs() {
+            let full = Self::at_cap(&self.inner.lock().unwrap(), main, self.host.agent_limit());
+            if let Some(full) = full {
+                return Err(format!("Thread {id} (\"{name}\") has {}, and a message would make it work again, but {full}. Wait for one to finish, then message it again.", status.label()));
+            }
         }
         // An agent that is asleep is woken first: its claude starts again on its conversation, then it gets the message.
         self.wake_agent(&id).await.map_err(|e| format!("Thread {id} (\"{name}\") was asleep and couldn't be woken: {e}"))?;
