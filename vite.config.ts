@@ -28,7 +28,7 @@ export default defineConfig(() => ({
       : undefined,
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**", "**/mobile/**"],
+      ignored: ["**/src-tauri/**"],
     },
   },
 
@@ -36,7 +36,5 @@ export default defineConfig(() => ({
     environment: "jsdom",
     globals: true,
     setupFiles: "./src/test-setup.ts",
-    // The phone app (mobile/) has its own tests, run by its own Jest.
-    exclude: [...configDefaults.exclude, "mobile/**"],
   },
 }));

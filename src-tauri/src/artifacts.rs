@@ -388,7 +388,7 @@ fn read_text(folder: &Path, name: &str, max: u64) -> Result<String, String> {
 pub const PHONE_MAX: u64 = 1024 * 1024;
 
 /// An artifact's text for a phone. Any kind: the phone has no frame to serve from, so it draws HTML and SVG itself, in a web
-/// view with scripts off and a policy that blocks every request (see mobile/src/ui/ArtifactPage.tsx and PAGE_POLICY in mobile/src/view/artifacts.ts, which this goes with). The policy
+/// view with scripts off and a policy that blocks every request (the phone app's artifact page, in apple/, applies the same policy). The policy
 /// doesn't stop a page's `<link rel=preconnect>` or a link's host being looked up ahead of a tap, which reach a server
 /// without a request the policy sees; so those are taken out here, where they are text, before the phone has the page.
 pub fn read_for_phone(folder: &Path, name: &str) -> Result<String, String> {

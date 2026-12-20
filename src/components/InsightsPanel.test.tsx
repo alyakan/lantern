@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Insights } from "../../mobile/src/protocol/generated/Insights";
+import type { Insights } from "../../shared/protocol/generated/Insights";
 import { InsightsPanel } from "./InsightsPanel";
 
 const week: Insights = {

@@ -4,7 +4,7 @@
 //! swaps them in, so Apple carries only bytes it can't read. If the extension can't (no key, a bad tag, any trouble) the generic
 //! words are shown, as they always were.
 //!
-//! The format, shared with the extension (mobile/src/protocol/push-vector.json is checked by both): `enc` is the standard base64
+//! The format, shared with the extension (shared/protocol/push-vector.json is checked by both): `enc` is the standard base64
 //! of `nonce(12) || ciphertext || tag(16)`; the key is 32 bytes; the AAD is `lantern.push.v1:<slot>:<request id>` (the id is empty
 //! when the push has none), so words can't be moved to another chat's push or to another prompt's Allow button; the plaintext is
 //! JSON `{"title", "subtitle"?, "body"}`.
@@ -275,9 +275,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The vector node's OpenSSL made (see mobile/src/protocol/push-vector.json): the phone's extension is checked against it too.
+    /// The vector node's OpenSSL made (see shared/protocol/push-vector.json): the phone's extension is checked against it too.
     fn vector() -> Value {
-        serde_json::from_str(include_str!("../../../mobile/src/protocol/push-vector.json")).unwrap()
+        serde_json::from_str(include_str!("../../../shared/protocol/push-vector.json")).unwrap()
     }
 
     fn text(needs: Needs, tool: &str, input: Value, folder: Option<&str>) -> String {

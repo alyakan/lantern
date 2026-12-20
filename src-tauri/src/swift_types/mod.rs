@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn every_ts_type_has_a_schema() {
-        let ts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mobile/src/protocol/generated");
+        let ts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shared/protocol/generated");
         let names = schema_names();
         let mut missing = Vec::new();
         for entry in std::fs::read_dir(&ts).expect("the TypeScript types are generated") {

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
-import type { Insights } from "../../mobile/src/protocol/generated/Insights";
-import type { InsightsCompare } from "../../mobile/src/protocol/generated/InsightsCompare";
-import type { InsightsRange } from "../../mobile/src/protocol/generated/InsightsRange";
-import type { InsightsShare } from "../../mobile/src/protocol/generated/InsightsShare";
+import type { Insights } from "../../shared/protocol/generated/Insights";
+import type { InsightsCompare } from "../../shared/protocol/generated/InsightsCompare";
+import type { InsightsRange } from "../../shared/protocol/generated/InsightsRange";
+import type { InsightsShare } from "../../shared/protocol/generated/InsightsShare";
 import { change, percent, tokens, wait } from "../lib/insights";
 
 const RANGES: { id: InsightsRange; label: string }[] = [

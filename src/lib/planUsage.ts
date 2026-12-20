@@ -1,4 +1,4 @@
-import type { ProviderUsage } from "../../mobile/src/protocol/generated/ProviderUsage";
+import type { ProviderUsage } from "../../shared/protocol/generated/ProviderUsage";
 import { useEffect, useState } from "react";
 import { elapsed } from "./time";
 

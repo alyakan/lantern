@@ -35,7 +35,7 @@ pub fn with_answers(tool_name: &str, original: &Value, answers: &BTreeMap<String
 }
 
 /// The question asked that a phone's `key` is to, in Claude's own words. The phone was shown it with the spaces around it
-/// trimmed (mobile/src/view/prompts.ts), and a long one cut short (protocol::trimmed), so either of those is it too, as
+/// trimmed (the phone's own prompt text), and a long one cut short (protocol::trimmed), so either of those is it too, as
 /// long as it is that one question alone (two long ones may read the same, cut short).
 fn asked_as<'a>(questions: &[&'a str], key: &str) -> Option<&'a str> {
     if let Some(q) = questions.iter().copied().find(|q| *q == key) {

@@ -1,5 +1,5 @@
-import type { Insights } from "../mobile/src/protocol/generated/Insights";
-import type { InsightsRange } from "../mobile/src/protocol/generated/InsightsRange";
+import type { Insights } from "../shared/protocol/generated/Insights";
+import type { InsightsRange } from "../shared/protocol/generated/InsightsRange";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ChangedFile } from "./store";
@@ -131,7 +131,7 @@ export const api = {
   conversationMetadata: (sessionId: string) => invoke<string | null>("conversation_metadata", { sessionId }),
   /** Continues a long chat in a fresh session with only its words carried over (see continue_fresh in lib.rs). */
   continueFresh: (slot: string) => invoke<void>("continue_fresh", { slot }),
-  conversationSettings: (slot: string, change?: { provider?: string; model?: string | null; effort?: string | null }) => invoke<import("../mobile/src/protocol/generated/ConversationConfiguration").ConversationConfiguration>("conversation_settings", { slot, change: change ?? null }),
+  conversationSettings: (slot: string, change?: { provider?: string; model?: string | null; effort?: string | null }) => invoke<import("../shared/protocol/generated/ConversationConfiguration").ConversationConfiguration>("conversation_settings", { slot, change: change ?? null }),
   conversationAction: (slot: string, action: "compact" | "clear") => invoke<void>("conversation_action", { slot, action }),
   /** `moved`: the change put the chat on another provider. */
   onConversationConfigured: (f: (r: { slot: string; provider: import("./types").ProviderInfo; moved?: boolean; mode: import("./types").Mode; autoApprove: boolean; model: string | null; effort: string | null }) => void) => listen<{ slot: string; provider: import("./types").ProviderInfo; moved?: boolean; mode: import("./types").Mode; autoApprove: boolean; model: string | null; effort: string | null }>("conversation-configured", (e) => f(e.payload)),

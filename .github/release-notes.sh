@@ -2,7 +2,7 @@
 # What's new in the release tagged $1: feat/fix changes and user-facing PRs with a plain title merged since the previous tag, oldest first. A PR whose
 # description has a "## Changelog" section adds its bullets; any other adds its title. Version bumps, chores, docs and
 # Dependabot are left out. It is for the person using the app, so what only builds, signs or documents it is left out too: a
-# change that only touched mobile/fastlane, mobile/scripts, .github or docs, and a PR whose "## Changelog" says "- none" (an
+# change that only touched apple/fastlane, .github or docs, and a PR whose "## Changelog" says "- none" (an
 # internal change). Needs the full history with tags, and gh logged in (GH_TOKEN in CI).
 set -euo pipefail
 
@@ -37,7 +37,7 @@ while IFS= read -r subject; do
     # Capitalised by hand: macOS's bash 3.2 has no ${title^}.
     notes+="- $(printf %s "${title:0:1}" | tr '[:lower:]' '[:upper:]')${title:1}"$'\n'
   fi
-done < <(git log --reverse --format=%s "${prev:+$prev..}$tag" -- . ':(exclude)mobile/fastlane' ':(exclude)mobile/scripts' ':(exclude).github' ':(exclude)docs')
+done < <(git log --reverse --format=%s "${prev:+$prev..}$tag" -- . ':(exclude)apple/fastlane' ':(exclude).github' ':(exclude)docs')
 
 if [ -n "$notes" ]; then
   printf "## What's new\n\n%s\n" "$notes"

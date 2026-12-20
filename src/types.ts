@@ -1,4 +1,4 @@
-import type { ProviderUsage } from "../mobile/src/protocol/generated/ProviderUsage";
+import type { ProviderUsage } from "../shared/protocol/generated/ProviderUsage";
 
 /**
  * How a chat launches: Permissions Ask, Permissions Auto, or the Step by step workflow (a page per message, in a flavour:

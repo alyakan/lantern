@@ -30,7 +30,7 @@ const REPOS_MAX: usize = 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub enum InsightsRange {
     Today,
     Week,
@@ -57,7 +57,7 @@ impl InsightsRange {
 /// One bar of a chart: an hour (today) or a day, and its weighted tokens.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct InsightsBar {
     pub label: String,
     #[ts(type = "number")]
@@ -67,7 +67,7 @@ pub struct InsightsBar {
 /// A part of the whole (a project, a model): its weighted tokens and its share, 0 to 1.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct InsightsShare {
     pub name: String,
     #[ts(type = "number")]
@@ -78,7 +78,7 @@ pub struct InsightsShare {
 /// One of the chats that cost the most, and why when it is plain ("410k context", "6 agents").
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct InsightsChat {
     pub title: String,
     pub project: String,
@@ -89,7 +89,7 @@ pub struct InsightsChat {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct InsightsUsage {
     /// One sentence that answers "where is my usage going?".
     pub headline: String,
@@ -107,7 +107,7 @@ pub struct InsightsUsage {
 /// A figure now, and in the stretch before (None: nothing then to compare with).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct InsightsCompare {
     pub now: f64,
     pub before: Option<f64>,
@@ -115,7 +115,7 @@ pub struct InsightsCompare {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct InsightsSavings {
     /// One sentence that answers "are the savings working?".
     pub headline: String,
@@ -131,7 +131,7 @@ pub struct InsightsSavings {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct InsightsDone {
     /// One sentence that answers "what did I get done?".
     pub headline: String,
@@ -168,7 +168,7 @@ pub struct InsightsDone {
 /// A name and how many: the busiest project and its chats.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct InsightsCount {
     pub name: String,
     pub n: u32,
@@ -218,7 +218,7 @@ pub fn approvals_between(text: &str, from: u64, to: u64) -> (u32, u32) {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct InsightsHabits {
     /// One sentence that answers "how am I working?".
     pub headline: String,
@@ -234,7 +234,7 @@ pub struct InsightsHabits {
 /// Insights for one stretch of time (the answer to Request::Insights, and the window's Insights panel).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct Insights {
     pub range: InsightsRange,
     #[ts(type = "number")]

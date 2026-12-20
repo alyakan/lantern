@@ -6,7 +6,7 @@ use std::sync::Arc;
 /// A provider-reported limit; durations are supplied by the provider, never assumed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct UsageWindow {
     pub label: String,
     pub used: f64,
@@ -17,7 +17,7 @@ pub struct UsageWindow {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct ProviderUsage {
     pub provider: String,
     pub windows: Vec<UsageWindow>,

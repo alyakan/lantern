@@ -156,7 +156,7 @@ impl Ask {
     }
 }
 
-/// The buttons a notification has, by the category the phone registered (see mobile/src/notificationActions.ts).
+/// The buttons a notification has, by the category the phone registered (see the notification categories in apple/Lantern).
 const CATEGORY_DECIDE: &str = "lantern_decide";
 const CATEGORY_TODO: &str = "lantern_todo";
 

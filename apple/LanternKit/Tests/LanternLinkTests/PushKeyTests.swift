@@ -2,7 +2,7 @@ import Foundation
 import LanternLink
 import Testing
 
-/// mobile/src/protocol/push-vector.json's key: what the Mac and the notification extension are checked against.
+/// shared/protocol/push-vector.json's key: what the Mac and the notification extension are checked against.
 private let vectorKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 private let counting: (Int) -> [UInt8] = { n in (0 ..< n).map { UInt8($0) } }
 

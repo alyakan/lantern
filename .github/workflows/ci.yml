@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 
-# Both jobs run on GitHub's runners, never the maintainer's own Mac (that is only for release builds: see release.yml).
+# The jobs run on GitHub's runners, never the maintainer's own Mac (that is only for release builds: see release.yml).
 jobs:
   test:
     runs-on: macos-latest
@@ -38,47 +38,16 @@ jobs:
 
       - run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      # The phone apps' protocol types are generated from the Rust ones (the test above writes them, in TypeScript for the
-      # React Native app and in Swift for the native one, with the native one's test messages): a change to either side
-      # that wasn't regenerated and committed fails here, a new type's file included.
-      - name: Phone protocol types match the Rust ones
+      # The protocol types are generated from the Rust ones (the test above writes them: TypeScript for the Mac's own
+      # screens, Swift for the phone app, with the phone app's test messages): a change to either side that wasn't
+      # regenerated and committed fails here, a new type's file included.
+      - name: Protocol types match the Rust ones
         run: |
-          git status --porcelain -- mobile/src/protocol/generated apple/LanternKit/Sources/LanternProtocol/Generated apple/LanternKit/Tests/LanternProtocolTests/Fixtures apple/LanternKit/Sources/LanternTestSupport/Resources
-          test -z "$(git status --porcelain -- mobile/src/protocol/generated apple/LanternKit/Sources/LanternProtocol/Generated apple/LanternKit/Tests/LanternProtocolTests/Fixtures apple/LanternKit/Sources/LanternTestSupport/Resources)"
+          git status --porcelain -- shared/protocol/generated apple/LanternKit/Sources/LanternProtocol/Generated apple/LanternKit/Tests/LanternProtocolTests/Fixtures apple/LanternKit/Sources/LanternTestSupport/Resources
+          test -z "$(git status --porcelain -- shared/protocol/generated apple/LanternKit/Sources/LanternProtocol/Generated apple/LanternKit/Tests/LanternProtocolTests/Fixtures apple/LanternKit/Sources/LanternTestSupport/Resources)"
 
       # Clean today; a new warning in the crate fails the check.
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-
-      # The phone app's real client (Noise, WebSocket, connection, sync) against the real gateway, which the example runs
-      # behind three scripted chats: pairing, following, answering, reconnecting, nothing recorded or faked.
-      - run: cargo build --manifest-path src-tauri/Cargo.toml --example fixture_gateway
-      - run: npm ci
-        working-directory: mobile
-      - name: Phone app against the real gateway
-        run: LANTERN_FIXTURE_GATEWAY="$GITHUB_WORKSPACE/src-tauri/target/debug/examples/fixture_gateway" npm test
-        working-directory: mobile
-
-  # The phone app (mobile/): its tests (Noise against the Mac's transcripts and the published vectors, the sync, the
-  # connection) and its types.
-  mobile:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: mobile
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: mobile/package-lock.json
-
-      - run: npm ci
-
-      - run: npm test
-
-      - run: npm run typecheck
 
   # The native app (apple/): its Swift package's tests (the protocol types, the tokens, and later the link and the sync) on
   # the Mac, then the app and its tests on an iPhone simulator.

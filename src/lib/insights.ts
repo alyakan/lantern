@@ -1,5 +1,5 @@
-/** How Insights' figures are said: the phone says them the same way (mobile/src/view/insights.ts), whose files this app's build can't load. */
-import type { InsightsCompare } from "../../mobile/src/protocol/generated/InsightsCompare";
+/** How Insights' figures are said: the phone says them the same way (apple/LanternKit's LanternView), whose files this app's build can't load. */
+import type { InsightsCompare } from "../../shared/protocol/generated/InsightsCompare";
 
 /** A count of tokens, short: "820", "54k", "9.1M", "1.1B". */
 export function tokens(n: number): string {

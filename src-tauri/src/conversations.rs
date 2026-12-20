@@ -561,7 +561,7 @@ impl Store {
 /// the clients do not classify providers by their names.
 #[derive(Clone, Serialize, Deserialize, ts_rs::TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[ts(export, export_to = "../../mobile/src/protocol/generated/")]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct ConversationConfiguration {
     pub provider: String,
     pub capabilities: crate::provider::Capabilities,

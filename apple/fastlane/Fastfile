@@ -4,7 +4,7 @@
 #   fastlane ios notes         # say what the next build's notes would be (what changed since the last tagged build); sends nothing
 #   fastlane ios beta          # build for the App Store and upload to TestFlight, with those notes as What to Test
 #
-# It replaces the React Native app's lane (mobile/fastlane) on the same App Store record: the same bundle id, the same build
+# It replaced the React Native app's lane on the same App Store record: the same bundle id, the same build
 # numbers (mobile-build-0.1.0-N tags), the same push and keychain groups, so an update keeps the phone's pairing.
 #
 # Nothing secret is in this file or in the repository. ASC_KEY_ID and ASC_ISSUER_ID name the App Store Connect API key; the key
@@ -59,7 +59,7 @@ def whats_new
     UI.important("No #{BUILD_TAG}* tag yet, so there is nothing to say what is new since.")
     return []
   end
-  out = `#{File.join(repo_dir, "mobile", "scripts", "build-notes.sh")} #{previous} HEAD`
+  out = `#{File.join(repo_dir, "scripts", "release", "build-notes.sh")} #{previous} HEAD`
   UI.user_error!("build-notes.sh failed, so the notes can't be made.") unless $?.success?
   UI.message("Since #{previous}:\n#{out}")
   out.lines.map { |l| l.strip.sub(/\A- /, "") }.reject(&:empty?)

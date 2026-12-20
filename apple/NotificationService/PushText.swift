@@ -12,7 +12,7 @@ struct PushText: Equatable {
 /// scrambled bytes. `enc` is base64 of nonce (12) + ciphertext + tag (16), and the chat's slot and the prompt's request id (empty
 /// when the push has none) are authenticated with it, so a text can't be moved to another chat's push, or to another prompt's
 /// Allow button. Nothing here touches the Keychain or the network: it can be compiled and tested
-/// alone (mobile/scripts/verify-push-text.sh). Neither the key nor the text is ever logged.
+/// alone (scripts/verify-push-text.sh). Neither the key nor the text is ever logged.
 enum PushCrypto {
     /// Authenticated with the text: the Mac builds the same words (src-tauri/src/remote/notifier.rs).
     static let aadPrefix = "lantern.push.v1:"
