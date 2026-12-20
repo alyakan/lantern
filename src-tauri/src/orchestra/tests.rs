@@ -56,6 +56,8 @@ struct FakeHost {
     /// The requests allowed for the main agent, as (thread, request id); and the answer the app gives (None: it was pending).
     allowed: Mutex<Vec<(String, String)>>,
     allow_fails: Mutex<Option<String>>,
+    /// Set: a message to a chat is held in its send until this is notified (a turn that takes a moment to start).
+    send_waits: Mutex<Option<Arc<tokio::sync::Notify>>>,
 }
 
 impl Host for FakeHost {
@@ -144,6 +146,10 @@ impl Host for FakeHost {
     }
     fn send_to<'a>(&'a self, slot: &'a str, text: String) -> Fut<'a, Result<(), String>> {
         Box::pin(async move {
+            let gate = self.send_waits.lock().unwrap().clone();
+            if let Some(gate) = gate {
+                gate.notified().await;
+            }
             self.sent.lock().unwrap().push((slot.to_string(), text));
             Ok(())
         })
@@ -825,6 +831,77 @@ async fn six_working_refuse_a_new_thread_and_a_message_that_would_wake_one_but_f
     set_status(&o, "w3", Status::Idle);
     call(&o, "message_thread", json!({"id": "w1", "text": "one more thing"})).await.unwrap();
     assert!(host.sent.lock().unwrap().iter().any(|(slot, text)| slot == "w1" && text.ends_with("one more thing")));
+}
+
+#[tokio::test]
+async fn two_messages_at_once_that_would_wake_threads_take_one_place_between_them() {
+    let (host, o, _r, _w) = setup();
+    spawn_idle(&o, "first").await;
+    spawn_idle(&o, "second").await;
+    set_status(&o, "w2", Status::Asleep);
+    for i in 0..MAX_WORKERS - 1 {
+        spawn(&o, &format!("busy{i}")).await;
+    }
+    // Five working. The first message is held while its turn starts; its place is taken already.
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *host.send_waits.lock().unwrap() = Some(gate.clone());
+    let first = {
+        let o = o.clone();
+        tokio::spawn(async move { call(&o, "message_thread", json!({"id": "w1", "text": "go"})).await })
+    };
+    until("the first message to reach its send", || o.inner.lock().unwrap().workers.get("w1").is_some_and(|w| w.reserved)).await;
+    // The second message, and a new thread, find no place left.
+    let err = call(&o, "message_thread", json!({"id": "w2", "text": "you too"})).await.unwrap_err();
+    assert!(err.contains("6 agents are already working"), "{err}");
+    assert!(call(&o, "start_thread", json!({"name": "late", "brief": "y"})).await.unwrap_err().contains("6 agents are already working"));
+    assert!(host.restarted.lock().unwrap().is_empty(), "the second was woken");
+    // The first goes through, and is working; the place stays taken.
+    *host.send_waits.lock().unwrap() = None;
+    gate.notify_one();
+    first.await.unwrap().unwrap();
+    {
+        let inner = o.inner.lock().unwrap();
+        let w = &inner.workers["w1"];
+        assert!(w.status == Status::Working && !w.reserved);
+    }
+    assert!(call(&o, "message_thread", json!({"id": "w2", "text": "you too"})).await.is_err());
+}
+
+#[tokio::test]
+async fn a_message_that_fails_to_send_gives_its_reserved_place_back() {
+    let (host, o, _r, _w) = setup();
+    spawn_idle(&o, "first").await;
+    set_status(&o, "w1", Status::Asleep);
+    for i in 0..MAX_WORKERS - 1 {
+        spawn(&o, &format!("busy{i}")).await;
+    }
+    *host.restart_fails.lock().unwrap() = Some("no claude".into());
+    let err = call(&o, "message_thread", json!({"id": "w1", "text": "go"})).await.unwrap_err();
+    assert!(err.contains("couldn't be woken"), "{err}");
+    assert!(!o.inner.lock().unwrap().workers["w1"].reserved);
+    // Its place is free again: a new thread starts.
+    assert!(call(&o, "start_thread", json!({"name": "fits", "brief": "y"})).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_failed_setup_that_waits_for_the_user_holds_no_place_but_a_running_one_does() {
+    let (host, o, _r, _w) = setup();
+    for i in 0..MAX_WORKERS - 1 {
+        spawn(&o, &format!("busy{i}")).await;
+    }
+    // The sixth thread's setup is running: it is about to start, so it takes the last place.
+    *host.setup_lines.lock().unwrap() = vec!["sleep 30".into()];
+    spawn(&o, "Setting up").await;
+    assert!(call(&o, "start_thread", json!({"name": "no room", "brief": "y"})).await.unwrap_err().contains("6 agents are already working"));
+    // Its setup is stopped: it waits for the user, and nothing runs for it.
+    call(&o, "stop_thread", json!({"id": "w6"})).await.unwrap();
+    until("the card to hear it stopped", || setup_phases(&host, "w6").contains(&"failed".to_string())).await;
+    assert_eq!(o.inner.lock().unwrap().workers["w6"].status, Status::Waiting);
+    *host.setup_lines.lock().unwrap() = vec![];
+    assert!(call(&o, "start_thread", json!({"name": "fits", "brief": "y"})).await.is_ok());
+    // Run again, it takes its place back.
+    o.setup_answer("w6", "again").await.unwrap();
+    assert!(o.inner.lock().unwrap().workers["w6"].holds_place());
 }
 
 #[tokio::test]

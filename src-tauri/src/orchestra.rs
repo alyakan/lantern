@@ -361,6 +361,9 @@ struct Worker {
     tests: TestsState,
     /// Its worktree is being set up, or setup failed and the user hasn't said what next: its claude hasn't started.
     pending: Option<Pending>,
+    /// A message is about to make this resting thread work again: its place is taken now, under the lock, so a second message or
+    /// a new thread can't take it before the first has started the turn (see `message`). Cleared when that ends, either way.
+    reserved: bool,
     /// The user's own chat, moved under the main agent (see `adopt_chat`): it runs with the tools it was started with and
     /// was never told it is a thread, so what the main agent sends it is marked as not the user's.
     adopted: bool,
@@ -372,6 +375,18 @@ struct Worker {
     area: String,
     /// What decides whether the end of its turn wakes the main agent (see `observe`).
     notice: Notice,
+}
+
+impl Worker {
+    /// Whether it takes one of the places the cap counts (see `Orchestra::at_cap`): it works now (see `Status::runs`), or a
+    /// message has reserved its place. Not while its project's setup has failed and waits for the user: nothing runs then,
+    /// though it shows as waiting. A setup that is running counts: it is about to start the thread.
+    fn holds_place(&self) -> bool {
+        match &self.pending {
+            Some(p) => p.running,
+            None => self.status.runs() || self.reserved,
+        }
+    }
 }
 
 /// What a worker's turn is, for the note its end makes: the main agent is woken only when it has something to do.
@@ -606,6 +621,7 @@ impl Orchestra {
                 tests: TestsState::default(),
                 proposed: None,
                 pending: None,
+                reserved: false,
                 adopted: false,
                 dormant: false,
                 area: String::new(),
@@ -1082,6 +1098,7 @@ impl Orchestra {
                     tests: TestsState::default(),
                     proposed: None,
                     pending: None,
+                    reserved: false,
                     adopted: false,
                     dormant: false,
                     area: untrusted(brief.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), 160),
@@ -1198,12 +1215,12 @@ impl Orchestra {
     /// though it stays in the list until stopped. Starting a thread asks this, and so does a message that would make an idle
     /// or asleep one work again; a message to one already working adds nothing.
     fn at_cap(inner: &Inner, main: &str, limit: usize) -> Option<String> {
-        let working = inner.workers.values().filter(|w| w.parent == main && w.status.runs() && !w.merge.resolved()).count();
+        let working = inner.workers.values().filter(|w| w.parent == main && w.holds_place() && !w.merge.resolved()).count();
         if working >= MAX_WORKERS {
             return Some(format!("{working} agents are already working (the most is {MAX_WORKERS})"));
         }
         // The user's concurrency limit still covers every provider and project: the same count, across all of them.
-        let running = inner.workers.values().filter(|w| w.status.runs()).count();
+        let running = inner.workers.values().filter(|w| w.holds_place()).count();
         if running >= limit {
             return Some(format!("{running} agent{} running across Lantern (your limit in Settings)", if running == 1 { " is" } else { "s are" }));
         }
@@ -1669,23 +1686,45 @@ impl Orchestra {
             return Err(format!("Thread {id} (\"{name}\") has {}, so it can't take messages.{}", status.label(), if status.live() { "" } else { " Only the user can restart it; or start_thread a new thread with the remaining task, with `why_new` naming this one." }));
         }
         // A message to a thread that rests makes it work again, which is a place like a new thread's: refused when they are all
-        // taken, and not woken. One already working takes the message without adding anything.
-        if !status.runs() {
-            let full = Self::at_cap(&self.inner.lock().unwrap(), main, self.host.agent_limit());
-            if let Some(full) = full {
-                return Err(format!("Thread {id} (\"{name}\") has {}, and a message would make it work again, but {full}. Wait for one to finish, then message it again.", status.label()));
+        // taken, and not woken. One already working takes the message without adding anything. The place is taken here, in the
+        // same lock section as the check, and held until the message has been sent: the thread only works once it has, and
+        // another message or a new thread would otherwise pass the same check meanwhile and take the count over the cap.
+        let reserved = {
+            let mut inner = self.inner.lock().unwrap();
+            let resting = inner.workers.get(&id).is_some_and(|w| !w.holds_place());
+            if resting {
+                if let Some(full) = Self::at_cap(&inner, main, self.host.agent_limit()) {
+                    return Err(format!("Thread {id} (\"{name}\") has {}, and a message would make it work again, but {full}. Wait for one to finish, then message it again.", status.label()));
+                }
+                if let Some(w) = inner.workers.get_mut(&id) {
+                    w.reserved = true;
+                }
+            }
+            resting
+        };
+        let sent = self.wake_and_send(&id, &name, text).await;
+        if reserved {
+            // Working by now if it was sent; if not, it rests as it did (a wake that worked leaves it idle).
+            if let Some(w) = self.inner.lock().unwrap().workers.get_mut(&id) {
+                w.reserved = false;
             }
         }
+        sent?;
+        Ok(format!("Sent to {id} (\"{name}\")."))
+    }
+
+    /// Wakes thread `id` if it is asleep, then sends it the lead's message, and marks it as working.
+    async fn wake_and_send(self: &Arc<Self>, id: &str, name: &str, text: String) -> Result<(), String> {
         // An agent that is asleep is woken first: its claude starts again on its conversation, then it gets the message.
-        self.wake_agent(&id).await.map_err(|e| format!("Thread {id} (\"{name}\") was asleep and couldn't be woken: {e}"))?;
+        self.wake_agent(id).await.map_err(|e| format!("Thread {id} (\"{name}\") was asleep and couldn't be woken: {e}"))?;
         // A chat the user moved under the main agent was never told it is a thread: it is told who this is from.
-        let adopted = self.inner.lock().unwrap().workers.get(&id).is_some_and(|w| w.adopted);
+        let adopted = self.inner.lock().unwrap().workers.get(id).is_some_and(|w| w.adopted);
         let from = if adopted { ADOPTED_FROM } else { "[From the lead]" };
-        self.host.send_to(&id, format!("{from} {text}")).await?;
-        self.host.emit(&id, UiEvent::AgentMessage { from: "main agent".into(), text });
+        self.host.send_to(id, format!("{from} {text}")).await?;
+        self.host.emit(id, UiEvent::AgentMessage { from: "main agent".into(), text });
         {
             let mut inner = self.inner.lock().unwrap();
-            if let Some(w) = inner.workers.get_mut(&id) {
+            if let Some(w) = inner.workers.get_mut(id) {
                 if w.status == Status::Idle {
                     w.status = Status::Working;
                 }
@@ -1696,7 +1735,7 @@ impl Orchestra {
                 w.notice.switching = w.notice.switching.map(|_| false);
             }
         }
-        Ok(format!("Sent to {id} (\"{name}\")."))
+        Ok(())
     }
 
     async fn stop(self: &Arc<Self>, main: &str, args: &Value) -> Result<String, String> {
