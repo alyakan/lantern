@@ -137,7 +137,8 @@ import { useThreadShortcuts } from "./lib/useThreadShortcuts";
 import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
 import { PAUSED_REFUSAL } from "./lib/autoTurns";
 import { AutoPausedBar } from "./components/AutoPausedBar";
-import { hasThreads, parentOf, parkedToSeed, threadQuestion, threadsOf } from "./lib/threads";
+import { hasThreads, parentOf, parkedToSeed, threadsOf } from "./lib/threads";
+import { useThreadAnswering } from "./lib/useThreadAnswering";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
 import { windowKey, windowOf, withEndpointWindows } from "./lib/contextShare";
@@ -2859,16 +2860,6 @@ export default function App() {
   const storyKey = `${state.status}|${state.todos.map((t) => t.status[0]).join("")}|${state.testRuns.length}|${state.changedFiles.length}|${threadProposal?.status ?? ""}:${threadProposal?.commits ?? 0}`;
   const canThread = !!state.orchestrator && !chats.agents[active] && !!state.folder;
   const [newThreadFor, setNewThreadFor] = useState<string | null>(null);
-  // The thread whose question the user pressed Answer on, and that very question: it docks where the box is until answered. A
-  // second question of the same thread is a card of its own again, not docked on its own.
-  const [answering, setAnswering] = useState<{ slot: string; id: string } | null>(null);
-  const answer = (slot: string) => {
-    const id = threadQuestion(chats, active, slot)?.item.id;
-    if (id) setAnswering({ slot, id });
-  };
-  useEffect(() => {
-    if (answering && threadQuestion(chats, active, answering.slot)?.item.id !== answering.id) setAnswering(null);
-  }, [chats, active, answering]);
   useAction("new-thread", () => setNewThreadFor(active), canThread);
   // On a coordinator the threads live in the pane's Threads tab: the line over its box brings that tab up (and the pane).
   const coordinator = !!state.coordinator && !chats.agents[active];
@@ -3571,8 +3562,7 @@ export default function App() {
   // Only once the user pressed Answer on its card over the box: until then the card says who asks and what.
   // The checklist sits on the threads line's row, when the chat has that line (it has threads and isn't one).
   const planInBar = !!threads && !threadParent;
-  const asked = docked || !answering ? null : threadQuestion(chats, active, answering.slot);
-  const threadAsk = asked && asked.item.id === answering?.id ? asked : null;
+  const { threadAsk, answer } = useThreadAnswering(chats, active, !!docked);
   const todoChatList: Record<string, TodoChat> = Object.fromEntries(Object.entries(chats.slots).map(([slot, s]) => [slot, { title: chats.agents[slot]?.name ?? chatTitle(s, titles), working: isBusy(s) }]));
   const composer = (
     <MessageInput

@@ -342,6 +342,10 @@ fn emitter(app: &AppHandle) -> impl Fn(SlotEvent) + Send + Sync + Clone + 'stati
         if let ui_event::UiEvent::Models { models } = &ev.event {
             if let Ok(slot) = state.slots.get(&ev.slot) { *slot.models.lock().unwrap() = models.clone(); }
         }
+        // The end of a claude that was killed on purpose isn't a crash: nothing says so, as with a session's own stop.
+        if state.slots.get(&ev.slot).is_ok_and(|slot| slot.quiet_end(&ev.event)) {
+            return;
+        }
         // A turn that a post-hook follows is not over yet: its end is held back (see hooks.rs).
         if let Some(event) = hooks_at(&app, &state, &ev.slot, ev.event) {
             sent_out(&app, &state, &ev.slot, event);
@@ -1920,6 +1924,8 @@ impl orchestra::Host for AppHost {
                     // Only if that pid is still a process this app started: one that has exited may have had its number
                     // given to something else, and a group signal would reach that.
                     if pid > 1 && process::is_child_of(pid, std::process::id()) {
+                        // The end that follows is this, not a crash: said so before the signal, so it can't be heard first.
+                        s.killed_on_purpose.store(true, std::sync::atomic::Ordering::SeqCst);
                         // Its own session and group (the pid is the group id), as Session::stop signals it.
                         unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
                     }

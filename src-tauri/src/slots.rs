@@ -53,6 +53,9 @@ pub struct Slot {
     pub hooks: crate::hooks::SlotHooks,
     /// A message on its way to claude, and a Stop pressed meanwhile (see `Sending`).
     pub sending: Sending,
+    /// Its claude was killed on purpose without the session's own stop (a sleep or a lead stop that couldn't take the session's
+    /// lock): the end that follows is that, not a crash, so it is not told (see `quiet_end`).
+    pub killed_on_purpose: std::sync::atomic::AtomicBool,
 }
 
 /// A message on its way to claude. Sending holds the session while the folder's restore point is taken (up to 8 seconds),
@@ -144,7 +147,7 @@ impl Slots {
         let socket = socket_dir.join(format!("lantern-{}-{id}.sock", std::process::id()));
         let claude_pid: Arc<std::sync::atomic::AtomicU32> = Arc::default();
         let bridge = PermissionBridge::start(socket, tagged(id, emit), folder_rules, auth(claude_pid.clone())).map_err(|e| e.to_string())?;
-        let slot = Arc::new(Slot { control: Default::default(), models: Default::default(), session: tokio::sync::Mutex::new(None), config: Mutex::new(None), changes: Arc::default(), bridge, file_index: Mutex::new(None), text_search: Default::default(), shells: Arc::default(), claude_pid, checkpoints: Default::default(), view_main: Default::default(), pin: Default::default(), settings_note: Mutex::new(None), hooks: Default::default(), sending: Default::default() });
+        let slot = Arc::new(Slot { control: Default::default(), models: Default::default(), session: tokio::sync::Mutex::new(None), config: Mutex::new(None), changes: Arc::default(), bridge, file_index: Mutex::new(None), text_search: Default::default(), shells: Arc::default(), claude_pid, checkpoints: Default::default(), view_main: Default::default(), pin: Default::default(), settings_note: Mutex::new(None), hooks: Default::default(), sending: Default::default(), killed_on_purpose: Default::default() });
         slots.insert(id.to_string(), slot.clone());
         Ok(slot)
     }
@@ -205,6 +208,21 @@ pub fn tagged(id: &str, emit: impl Fn(SlotEvent) + Send + Sync + 'static) -> Sin
 }
 
 impl Slot {
+    /// Whether `event` is the end of a claude that was killed on purpose (`killed_on_purpose`), which a session's own stop never
+    /// says either: it is dropped, not shown as a crash. The next session's start clears the mark, so a later real crash is told.
+    pub fn quiet_end(&self, event: &crate::ui_event::UiEvent) -> bool {
+        use crate::ui_event::UiEvent;
+        use std::sync::atomic::Ordering::SeqCst;
+        match event {
+            UiEvent::SessionEnded { .. } => self.killed_on_purpose.swap(false, SeqCst),
+            UiEvent::SessionStarted { .. } => {
+                self.killed_on_purpose.store(false, SeqCst);
+                false
+            }
+            _ => false,
+        }
+    }
+
     /// Stops the session (denying pending prompts) and removes the bridge's socket.
     pub async fn shut_down(&self) {
         self.bridge.cancel_all();
@@ -281,6 +299,26 @@ mod tests {
         assert!(!valid_slot("../x"));
         assert!(!valid_slot("a b"));
         assert!(!valid_slot(&"s".repeat(17)));
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_claude_killed_on_purpose_is_dropped_once_and_a_later_crash_is_told() {
+        use crate::ui_event::UiEvent;
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().unwrap();
+        let slots = Slots::default();
+        let slot = slots.get_or_create("s1", dir.path(), |_| {}, Arc::new(FolderRules::load(None)), this_process).unwrap();
+        let ended = UiEvent::SessionEnded { code: Some(137), stderr_tail: String::new() };
+        let started = UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() };
+        assert!(!slot.quiet_end(&ended), "a crash nobody caused is told");
+        slot.killed_on_purpose.store(true, SeqCst);
+        assert!(slot.quiet_end(&ended), "the end of the claude that was killed on purpose is not");
+        assert!(!slot.quiet_end(&ended), "and only that one");
+        // A kill whose end never came is forgotten when the next session starts, so it can't hide that session's crash.
+        slot.killed_on_purpose.store(true, SeqCst);
+        assert!(!slot.quiet_end(&started));
+        assert!(!slot.quiet_end(&ended));
+        slot.shut_down().await;
     }
 
     #[tokio::test]
