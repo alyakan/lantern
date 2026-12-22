@@ -219,7 +219,9 @@ fn check_tool_args(at: &str, name: &str, command: &[String]) -> Result<(), Strin
     }
     for arg in &command[2..] {
         let option = arg.split('=').next().unwrap_or(arg);
-        if PROGRAM_OPTIONS.contains(&option) || arg.contains("::") || (arg.starts_with("-c") && !arg.starts_with("--")) {
+        // git takes an option cut short (`--upload-pa=...`) as long as only one option starts that way, so a start of any listed one is refused.
+        let cut_short = option.len() > 2 && option.starts_with("--") && PROGRAM_OPTIONS.iter().any(|o| o.starts_with(option));
+        if PROGRAM_OPTIONS.contains(&option) || cut_short || arg.contains("::") || (arg.starts_with("-c") && !arg.starts_with("--")) {
             return Err(format!("{at}: {kind} {first}: {arg:?} isn't allowed in a recipe, since it can start a program or reach outside the project"));
         }
     }
@@ -707,6 +709,10 @@ mod tests {
             "[\"git\", \"fetch\", \"--upload-pack=x\", \"origin\"]",
             "[\"git\", \"push\", \"--receive-pack=x\", \"origin\"]",
             "[\"git\", \"push\", \"--exec=x\", \"origin\"]",
+            "[\"git\", \"fetch\", \"--upload-pa=x\", \"origin\"]",
+            "[\"git\", \"push\", \"--receive-p=x\", \"origin\"]",
+            "[\"git\", \"push\", \"--exe=x\", \"origin\"]",
+            "[\"git\", \"log\", \"--git=/tmp\"]",
             "[\"git\", \"push\", \"origin\", \"-c\"]",
             "[\"git\", \"ls-remote\", \"ext::sh -c x\"]",
             "[\"gh\"]",
@@ -719,7 +725,7 @@ mod tests {
             assert!(err.contains("steps[1]"), "{bad}: {err}");
         }
         // A script run by an interpreter (with ./ in front, too), a script run by itself, git and an absolute interpreter are all fine.
-        for good in ["[\"bash\", \"./scripts/release/testflight.sh\"]", "[\"./scripts/release/testflight.sh\"]", "[\"/bin/bash\", \"scripts/release/testflight.sh\"]", "[\"git\", \"push\", \"origin\", \"main\"]", "[\"gh\", \"run\", \"list\"]", "[\"node\", \"scripts/release/draft.mjs\", \"wait\"]", "[\"/usr/bin/git\", \"push\"]", "[\"./x.sh\"]"] {
+        for good in ["[\"bash\", \"./scripts/release/testflight.sh\"]", "[\"./scripts/release/testflight.sh\"]", "[\"/bin/bash\", \"scripts/release/testflight.sh\"]", "[\"git\", \"push\", \"origin\", \"main\"]", "[\"git\", \"push\", \"--no-verify\", \"origin\", \"x\"]", "[\"git\", \"log\", \"--oneline\", \"--\", \"scripts\"]", "[\"gh\", \"run\", \"list\"]", "[\"node\", \"scripts/release/draft.mjs\", \"wait\"]", "[\"/usr/bin/git\", \"push\"]", "[\"./x.sh\"]"] {
             assert!(parse(&edit(publish, good)).is_ok(), "{good}");
         }
         // The phone's newest-build command and the install and rollback steps are held to the same rule.
