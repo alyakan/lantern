@@ -155,40 +155,81 @@ const TAKEOVER_STALE_SECS: u64 = 60;
 /// How many times, 20 ms apart, `acquire` looks again while another taker is taking a stale lock over.
 const TAKE_TRIES: usize = 100;
 
-/// Takes a stale lock out of the way, for one taker at a time. `seen` is the token read as stale ("" for a file that isn't a lock).
+/// Who a file is, for "is it still the one I looked at": the token of a lock; `?` and a digest of what it says for a file that isn't a
+/// lock; None when there is no file. Two reads that give the same answer are the same file.
+fn identity(path: &Path) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    match std::fs::read(path) {
+        Ok(bytes) => Some(match parse(&String::from_utf8_lossy(&bytes)) {
+            Some(h) => h.token,
+            None => {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                bytes.hash(&mut hasher);
+                format!("?{:016x}", hasher.finish())
+            }
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some("?unreadable".into()),
+    }
+}
+
+/// Moves `path` away and deletes it, only if it is the file that was looked at (`seen`, from `identity`). Whatever else it turns out
+/// to be (a new file made between the look and the move) is linked back as it was. True when the file looked at was removed.
+fn remove_if_same(path: &Path, seen: &str) -> bool {
+    let moved = sibling(path, &format!(".stale.{}.{}", std::process::id(), &token()[..8]));
+    if std::fs::rename(path, &moved).is_err() {
+        return false; // Gone already.
+    }
+    let same = identity(&moved).as_deref() == Some(seen);
+    if !same {
+        let _ = std::fs::hard_link(&moved, path);
+    }
+    let _ = std::fs::remove_file(&moved);
+    same
+}
+
+/// Takes a stale lock out of the way, for one taker at a time. `seen` is the identity (see `identity`) of the file read as stale: a
+/// file that exists, and is a dead holder's lock or isn't a lock at all. A lock that is missing is never taken over: the caller links
+/// its own again (a taker that moved a file away on the strength of having read none could move a live lock that was linked since).
+///
 /// Two takers that both read the same stale lock must not both remove it: the first would link its own lock, and the second would then
 /// delete that one, and both would hold the lock. So taking over is done under a second lock of its own (`<lock>.takeover`), made by
-/// linking `tmp` (whole or not at all: one taker gets it; one left by a taker that died is cleared after a minute). Whoever holds it
-/// renames the lock file to a name of its own (atomic) and reads its token again: the one it read as stale means it is the stale one,
-/// deleted; any other means a live lock was just made, and it is linked back. (Looked at once more first, under its own lock, so a
-/// taker that was late for its turn leaves the winner's live lock alone.) True when it took its turn (look again), false when
-/// another taker is at it (wait a moment). `scripts/release/lock.sh` and `lock.mjs` do the same.
-fn take_over(path: &Path, tmp: &Path, seen: &str) -> bool {
+/// linking a file written for it alone (whole or not at all: one taker gets it, and its time is when it was made). Whoever holds it looks
+/// at the lock once more and leaves it alone unless it is still the file read as stale, then moves it away (atomic) and checks it was
+/// that one (`remove_if_same`). A takeover lock left by a taker that died (its process gone, or a minute old) is cleared by the same
+/// rule: only the file that was seen to be stale. True when it took its turn (look again), false when another taker is at it (wait a
+/// moment). `scripts/release/lock.sh` and `lock.mjs` do the same.
+///
+/// What is left: a lock released after more than six hours, in the instant between the second look and the move, while another
+/// process links its own; and two cleaners of the same dead takeover lock arriving after a third made a new one. Both need a holder that
+/// outlived any release, or a taker that died, and then the exact instant.
+fn take_over(path: &Path, seen: &str) -> bool {
     // The same name in lock.sh and lock.mjs: `<lock file>.takeover`, so takers in different languages wait for each other.
     let mutex = sibling(path, ".takeover");
-    if std::fs::hard_link(tmp, &mutex).is_err() {
-        let old = std::fs::metadata(&mutex).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > TAKEOVER_STALE_SECS);
-        if old {
-            let _ = std::fs::remove_file(&mutex);
+    let mine = token();
+    let fresh = sibling(path, &format!(".takeover-new.{}.{}", std::process::id(), &mine[..8]));
+    if std::fs::write(&fresh, format!("token={mine}\npid={}\nwhat=taking over a release lock\nsince={}\n", std::process::id(), now_secs())).is_err() {
+        return false;
+    }
+    let linked = std::fs::hard_link(&fresh, &mutex).is_ok();
+    let _ = std::fs::remove_file(&fresh);
+    if !linked {
+        if let Some(id) = identity(&mutex) {
+            let dead = match read(&mutex) {
+                Some(h) => !alive(h.pid) || now_secs().saturating_sub(h.since) > TAKEOVER_STALE_SECS,
+                None => std::fs::metadata(&mutex).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > TAKEOVER_STALE_SECS),
+            };
+            if dead {
+                remove_if_same(&mutex, &id);
+            }
         }
         return false;
     }
     // Our turn: look again. Another taker may have finished its own turn before we got this one, and the file is its live lock now.
-    // Only the lock read as stale is moved: nothing but a takeover (which this excludes) puts a lock where a stale one is.
-    let now_there = read(path).map(|h| h.token).unwrap_or_default();
-    if now_there != seen {
-        let _ = std::fs::remove_file(&mutex);
-        return true;
+    if identity(path).as_deref() == Some(seen) {
+        remove_if_same(path, seen);
     }
-    let moved = sibling(path, &format!(".stale.{}.{}", std::process::id(), &token()[..8]));
-    if std::fs::rename(path, &moved).is_ok() {
-        let got = read(&moved).map(|h| h.token).unwrap_or_default();
-        if got != seen {
-            let _ = std::fs::hard_link(&moved, path);
-        }
-        let _ = std::fs::remove_file(&moved);
-    }
-    let _ = std::fs::remove_file(&mutex);
+    remove_if(&mutex, &mine);
     true
 }
 
@@ -208,12 +249,16 @@ pub fn acquire(path: &Path, what: &str, pid: u32) -> Result<Guard, Holder> {
             if std::fs::hard_link(&tmp, path).is_ok() {
                 return Ok(Guard { path: path.to_path_buf(), token: token.clone(), armed: true });
             }
-            let seen = read(path);
-            match &seen {
-                Some(h) if !stale(h) => return Err(h.clone()),
+            // No file: it was released since the link failed. Nothing to take over: link again.
+            let Some(seen) = identity(path) else {
+                std::thread::yield_now();
+                continue;
+            };
+            match read(path) {
+                Some(h) if !stale(&h) => return Err(h),
                 // Stale (its holder is gone), or not a lock at all: taken over, by one taker only.
                 _ => {
-                    if !take_over(path, &tmp, seen.as_ref().map_or("", |h| h.token.as_str())) {
+                    if !take_over(path, &seen) {
                         std::thread::sleep(std::time::Duration::from_millis(20));
                     }
                 }
@@ -355,47 +400,147 @@ mod tests {
         }
     }
 
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
     #[test]
     fn taking_over_never_removes_a_lock_that_is_live_but_only_the_one_that_was_read_as_stale() {
         let dir = tempfile::tempdir().unwrap();
         let path = lock_in(dir.path());
-        let tmp = dir.path().join("mine.tmp");
-        std::fs::write(&tmp, "token=mine\npid=0\nwhat=x\nsince=0\n").unwrap();
         // A taker that read token "old" as stale finds another's live lock when it gets its turn: put back untouched.
         std::fs::write(&path, format!("token=live\npid={}\nwhat=somebody\nsince={}\n", me(), now_secs())).unwrap();
-        assert!(take_over(&path, &tmp, "old"));
+        assert!(take_over(&path, "old"));
         assert_eq!(read(&path).unwrap().token, "live");
         assert_eq!(read(&path).unwrap().what, "somebody");
         // The one it did read is removed, and the way is clear.
         write_stale(&path, "old");
-        assert!(take_over(&path, &tmp, "old"));
+        assert!(take_over(&path, "old"));
         assert!(!path.exists());
-        // A file that isn't a lock reads as "" and is cleared by a taker that saw it so.
+        // A file that isn't a lock is known by what it says, and is cleared by a taker that saw that.
         std::fs::write(&path, "garbage").unwrap();
-        assert!(take_over(&path, &tmp, ""));
+        let seen = identity(&path).unwrap();
+        assert!(seen.starts_with('?'));
+        std::fs::write(&path, "other garbage").unwrap();
+        assert!(take_over(&path, &seen));
+        assert!(path.exists(), "a different file is not the one that was seen");
+        let seen = identity(&path).unwrap();
+        assert!(take_over(&path, &seen));
         assert!(!path.exists());
-        let names: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!(names, ["mine.tmp"], "no takeover file or moved lock is left behind");
+        assert!(names_in(dir.path()).is_empty(), "no takeover file or moved lock is left behind: {:?}", names_in(dir.path()));
     }
 
     #[test]
-    fn another_takers_turn_is_waited_for_and_one_left_by_a_taker_that_died_is_cleared_after_a_minute() {
+    fn a_lock_that_is_missing_is_left_alone_and_nothing_is_made_in_its_place() {
         let dir = tempfile::tempdir().unwrap();
         let path = lock_in(dir.path());
-        let tmp = dir.path().join("mine.tmp");
-        std::fs::write(&tmp, "token=mine\npid=0\nwhat=x\nsince=0\n").unwrap();
+        // A taker that read a stale lock finds none when it gets its turn (released, or taken over by another): it does nothing.
+        assert!(take_over(&path, "old"));
+        assert!(!path.exists());
+        assert!(names_in(dir.path()).is_empty());
+        // And a live lock linked at that moment is never moved: it is not the file that was seen.
+        std::fs::write(&path, format!("token=live\npid={}\nwhat=x\nsince={}\n", me(), now_secs())).unwrap();
+        assert!(take_over(&path, "old"));
+        assert_eq!(read(&path).unwrap().token, "live");
+        // `acquire` treats a missing lock as a lock to link, never to take over: it just gets it.
+        std::fs::remove_file(&path).unwrap();
+        let mine = acquire(&path, "shipping", me()).unwrap();
+        assert_eq!(read(&path).unwrap().token, mine.token());
+        assert_eq!(identity(&dir.path().join("nothing")), None);
+    }
+
+    #[test]
+    fn another_takers_turn_is_waited_for_and_one_left_by_a_taker_that_died_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = lock_in(dir.path());
         write_stale(&path, "old");
         let mutex = sibling(&path, ".takeover");
+        // A live taker that has just started its turn: wait, touch nothing.
+        std::fs::write(&mutex, format!("token=other\npid={}\nwhat=x\nsince={}\n", me(), now_secs())).unwrap();
+        assert!(!take_over(&path, "old"), "somebody else is taking it over: wait");
+        assert!(path.exists() && mutex.exists(), "and nothing was touched");
+        // A taker whose process is gone.
+        std::fs::write(&mutex, format!("token=dead\npid=0\nwhat=x\nsince={}\n", now_secs())).unwrap();
+        assert!(!take_over(&path, "old"), "this look clears it");
+        assert!(!mutex.exists());
+        // One too old to be a taker's turn (its process id may be someone else's by now).
+        std::fs::write(&mutex, format!("token=old\npid={}\nwhat=x\nsince={}\n", me(), now_secs() - TAKEOVER_STALE_SECS - 30)).unwrap();
+        assert!(!take_over(&path, "old"));
+        assert!(!mutex.exists());
+        // One that isn't a takeover lock at all, left a long time ago.
         std::fs::write(&mutex, "token=other\n").unwrap();
-        assert!(!take_over(&path, &tmp, "old"), "somebody else is taking it over: wait");
-        assert!(path.exists(), "and nothing was touched");
-        // Left a long time ago by a taker that died.
         let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(TAKEOVER_STALE_SECS + 30);
         std::fs::File::options().write(true).open(&mutex).unwrap().set_modified(long_ago).unwrap();
-        assert!(!take_over(&path, &tmp, "old"), "this look clears it");
+        assert!(!take_over(&path, "old"), "this look clears it");
         assert!(!mutex.exists());
         let mine = acquire(&path, "shipping", me()).expect("and the next one gets through");
         assert_eq!(read(&path).unwrap().token, mine.token());
+        assert_eq!(names_in(dir.path()), [FILE_NAME.to_string()]);
+    }
+
+    #[test]
+    fn a_takeover_lock_that_was_made_a_moment_ago_is_not_old_because_the_taker_waited_before_making_it() {
+        // The takeover lock's age is when it was made, not when the taker's own lock file was written.
+        let dir = tempfile::tempdir().unwrap();
+        let path = lock_in(dir.path());
+        write_stale(&path, "old");
+        let mutex = sibling(&path, ".takeover");
+        std::fs::write(&mutex, format!("token=fresh\npid={}\nwhat=x\nsince={}\n", me(), now_secs())).unwrap();
+        // The file's own time is old (as a hard link to an old file's would be); what it says is what counts.
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(TAKEOVER_STALE_SECS + 30);
+        std::fs::File::options().write(true).open(&mutex).unwrap().set_modified(long_ago).unwrap();
+        assert!(!take_over(&path, "old"));
+        assert!(mutex.exists(), "a live taker's turn is not cleared");
+    }
+
+    /// Releases come and go while others look: at no moment may two of them hold the lock. The lock is missing for an instant after
+    /// every release, and a taker that reads it as missing must never treat that as a lock to take over (it could move away the live
+    /// one another process has just linked, and a third would then link its own beside it).
+    #[test]
+    fn a_lock_that_vanishes_and_comes_back_is_never_held_by_two() {
+        for round in 0..15 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = lock_in(dir.path());
+            if round % 2 == 0 {
+                write_stale(&path, "deadbeef");
+            }
+            let inside = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let both = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let start = std::sync::Arc::new(std::sync::Barrier::new(10));
+            let threads: Vec<_> = (0..10)
+                .map(|i| {
+                    let (path, inside, both, start) = (path.clone(), inside.clone(), both.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        start.wait();
+                        let mut got = 0;
+                        while got < 40 {
+                            let Ok(guard) = acquire(&path, &format!("t{i}"), std::process::id()) else {
+                                std::thread::sleep(std::time::Duration::from_millis(1));
+                                continue;
+                            };
+                            {
+                                if inside.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                                    both.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                }
+                                // The file says who holds it while they do.
+                                if read(&path).map(|h| h.token) != Some(guard.token().to_string()) {
+                                    both.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                }
+                                inside.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                                drop(guard);
+                                got += 1;
+                            }
+                        }
+                    })
+                })
+                .collect();
+            for t in threads {
+                t.join().unwrap();
+            }
+            assert_eq!(both.load(std::sync::atomic::Ordering::SeqCst), 0, "round {round}: two held the lock at once");
+        }
     }
 
     #[test]

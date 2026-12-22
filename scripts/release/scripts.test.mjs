@@ -374,6 +374,64 @@ try {
     }, 60_000);
   }
 
+  it("never moves a lock that isn't the one it read as stale, nor makes one where there is none (bash and node)", async () => {
+    const p = project();
+    const live = (token) => `token=${token}\npid=${process.pid}\nwhat=somebody\nsince=${Math.floor(Date.now() / 1000)}\n`;
+    const sh = (call) => spawnSync("bash", ["-c", `source "${path.join(p.repo, "scripts/release/lock.sh")}"; _LOCK_PATH="${p.lock}"; ${call}`], { encoding: "utf8", env: p.env() });
+    const { takeOver, identity } = await import(path.join(p.repo, "scripts/release/lock.mjs"));
+    const left = () => fs.readdirSync(path.dirname(p.lock)).filter((f) => f.startsWith("lantern-release"));
+    // A live lock was linked since the taker read a stale one (or none): the taker's turn leaves it exactly as it is.
+    fs.writeFileSync(p.lock, live("live"));
+    expect(sh('_lock_takeover "old"').status).toBe(0);
+    expect(takeOver(p.lock, "old")).toBe(true);
+    expect(fs.readFileSync(p.lock, "utf8")).toBe(live("live"));
+    expect(left()).toEqual(["lantern-release.lock"]);
+    // No lock at all: nothing is made, nothing is moved.
+    fs.rmSync(p.lock);
+    expect(sh('_lock_takeover "old"').status).toBe(0);
+    expect(takeOver(p.lock, "old")).toBe(true);
+    expect(left()).toEqual([]);
+    // A taker that looks at a lock that is missing (released since) just links its own: it is taken without any takeover.
+    expect(identity(p.lock)).toBe(null);
+    const r = take(p);
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    // The file that was read as stale is removed; one that isn't a lock is known by what it says.
+    fs.writeFileSync(p.lock, "garbage");
+    const seen = identity(p.lock);
+    expect(seen).toMatch(/^\?/);
+    fs.writeFileSync(p.lock, "other garbage");
+    expect(takeOver(p.lock, seen)).toBe(true);
+    expect(fs.existsSync(p.lock), "a different file is not the one that was seen").toBe(true);
+    expect(takeOver(p.lock, identity(p.lock))).toBe(true);
+    expect(fs.existsSync(p.lock)).toBe(false);
+    fs.writeFileSync(p.lock, "garbage");
+    expect(sh(`_lock_takeover "$(_lock_identity "${p.lock}")"`).status).toBe(0);
+    expect(fs.existsSync(p.lock)).toBe(false);
+    expect(left()).toEqual([]);
+  });
+
+  it("clears a takeover lock that a taker left behind (its process gone, or old), waits for a live one, and judges it by when it was made", () => {
+    const p = project();
+    const gone = spawnSync("bash", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();
+    const mutex = `${p.lock}.takeover`;
+    const now = () => Math.floor(Date.now() / 1000);
+    const body = (pid, since) => `token=other\npid=${pid}\nwhat=x\nsince=${since}\n`;
+    holder(p, { pid: gone });
+    // A live taker's turn that just began: wait for it, touch nothing, even if the file's own time is old.
+    fs.writeFileSync(mutex, body(process.pid, now()));
+    const old = new Date(Date.now() - 5 * 60_000);
+    fs.utimesSync(mutex, old, old);
+    const sh = (call) => spawnSync("bash", ["-c", `source "${path.join(p.repo, "scripts/release/lock.sh")}"; _LOCK_PATH="${p.lock}"; ${call}`], { encoding: "utf8", env: p.env() });
+    expect(sh('_lock_takeover "old"').status, "bash waits").toBe(1);
+    expect(fs.existsSync(mutex)).toBe(true);
+    // Its process is gone, or what it says is old.
+    for (const text of [body(gone, now()), body(process.pid, now() - 300)]) {
+      fs.writeFileSync(mutex, text);
+      expect(sh('_lock_takeover "old"').status, "this look clears it").toBe(1);
+      expect(fs.existsSync(mutex)).toBe(false);
+    }
+  });
+
   it("clears a takeover lock that a taker left behind when it died, and waits for one that is fresh", () => {
     const p = project();
     const gone = spawnSync("bash", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();

@@ -38,29 +38,68 @@ _lock_write() { # file token pid what since
   printf 'token=%s\npid=%s\nwhat=%s\nsince=%s\n' "$2" "$3" "$4" "$5" > "$1"
 }
 
-# Takes a stale lock out of the way, for one taker at a time. Two takers that both read the same stale lock must not both remove it:
-# the first would link its own lock and the second would then delete that one, and both would hold the lock. So taking over is done
-# under a second lock of its own, `lantern-release.lock.takeover`, that is made by linking (made whole or not at all, one taker gets
-# it; one left by a taker that died is cleared after a minute). Whoever holds it moves the lock file to a name of its own (atomic) and
-# reads its token again: the token it read as stale means it is the stale one, so it is deleted; any other means a live lock was just
-# made, and it is put back. Returns 0 when it took its turn (the caller tries to link again), 1 when another taker is at it (wait).
-_lock_takeover() { # seen tmp
-  local seen="$1" tmp="$2" mutex="$_LOCK_PATH.takeover" moved="$_LOCK_PATH.stale.$$.$RANDOM" got
-  if ! ln "$tmp" "$mutex" 2>/dev/null; then
-    if [ -n "$(find "$mutex" -mmin +1 2>/dev/null)" ]; then rm -f "$mutex"; fi
+# Who a file is, for "is it still the one I looked at": prints the token of a lock; `?` and a checksum of what it says for a file that
+# isn't one. Returns 1 when there is no file.
+_lock_identity() { # file
+  local f="$1" tok pid sum
+  [ -e "$f" ] || return 1
+  tok=$(sed -n 's/^token=//p' "$f" 2>/dev/null | head -1)
+  pid=$(sed -n 's/^pid=//p' "$f" 2>/dev/null | head -1)
+  if [ -n "$tok" ] && [ -n "$pid" ]; then
+    echo "$tok"
+  else
+    sum=$(cksum < "$f" 2>/dev/null | tr -d ' ') || return 1
+    [ -n "$sum" ] || return 1
+    echo "?$sum"
+  fi
+}
+
+# Moves a file away and deletes it, only if it is the file that was looked at (`seen`, from _lock_identity). Anything else (a new file
+# made between the look and the move) is linked back as it was. Returns 0 when the file looked at was removed.
+_lock_remove_if_same() { # file seen
+  local f="$1" seen="$2" moved="$1.stale.$$.$RANDOM" same=1 id
+  mv "$f" "$moved" 2>/dev/null || return 1
+  id=$(_lock_identity "$moved")
+  if [ "$id" = "$seen" ]; then same=0; else ln "$moved" "$f" 2>/dev/null; fi
+  rm -f "$moved"
+  return $same
+}
+
+# Takes a stale lock out of the way, for one taker at a time. `seen` is the identity of the file read as stale: a file that exists, and
+# is a dead holder's lock or isn't a lock at all. A lock that is missing is never taken over: the caller links its own again (a taker
+# that moved a file away on the strength of having read none could move a live lock that was linked since).
+#
+# Two takers that both read the same stale lock must not both remove it: the first would link its own lock and the second would then
+# delete that one, and both would hold the lock. So taking over is done under a second lock of its own, `lantern-release.lock.takeover`,
+# made by linking a file written for it alone (whole or not at all, one taker gets it; its time is when it was made). Whoever holds it
+# looks at the lock once more and leaves it alone unless it is still the file read as stale, then moves it away (atomic) and checks it was
+# that one. A takeover lock left by a taker that died (its process gone, or a minute old) is cleared by the same rule. Returns 0 when it
+# took its turn (the caller tries to link again), 1 when another taker is at it (wait). Same as lock.mjs and src-tauri/src/ship/lock.rs.
+_lock_takeover() { # seen
+  local seen="$1" mutex="$_LOCK_PATH.takeover" mine fresh id mpid msince dead
+  mine=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  fresh="$_LOCK_PATH.takeover-new.$$.${mine:0:8}"
+  _lock_write "$fresh" "$mine" "$$" "taking over a release lock" "$(date +%s)"
+  if ! ln "$fresh" "$mutex" 2>/dev/null; then
+    rm -f "$fresh"
+    if id=$(_lock_identity "$mutex"); then
+      mpid=$(sed -n 's/^pid=//p' "$mutex" 2>/dev/null | head -1)
+      msince=$(sed -n 's/^since=//p' "$mutex" 2>/dev/null | head -1)
+      dead=1
+      if [ -n "$mpid" ]; then
+        _lock_alive "$mpid" || dead=0
+        if [ -n "$msince" ] && [ $(($(date +%s) - msince)) -gt 60 ] 2>/dev/null; then dead=0; fi
+      elif [ -n "$(find "$mutex" -mmin +1 2>/dev/null)" ]; then
+        dead=0
+      fi
+      if [ "$dead" = 0 ]; then _lock_remove_if_same "$mutex" "$id"; fi
+    fi
     return 1
   fi
-  # Our turn: look again. Another taker may have finished its own turn first, and the file is its live lock now: leave it alone.
-  if [ "$(_lock_get token)" != "$seen" ]; then
-    rm -f "$mutex"
-    return 0
-  fi
-  if mv "$_LOCK_PATH" "$moved" 2>/dev/null; then
-    got=$(sed -n 's/^token=//p' "$moved" 2>/dev/null | head -1)
-    if [ "$got" != "$seen" ]; then ln "$moved" "$_LOCK_PATH" 2>/dev/null; fi
-    rm -f "$moved"
-  fi
-  rm -f "$mutex"
+  rm -f "$fresh"
+  # Our turn: look again. Another taker may have finished its own turn first, and the file is its live lock now.
+  if [ "$(_lock_identity "$_LOCK_PATH")" = "$seen" ]; then _lock_remove_if_same "$_LOCK_PATH" "$seen"; fi
+  if [ "$(sed -n 's/^token=//p' "$mutex" 2>/dev/null | head -1)" = "$mine" ]; then rm -f "$mutex"; fi
   return 0
 }
 
@@ -113,14 +152,15 @@ release_lock_take() {
       trap release_lock_drop EXIT
       return 0
     fi
-    seen=$(_lock_get token)
-    if ! _lock_stale && [ -n "$seen" ]; then
+    tries=$((tries + 1))
+    # No file: it was released since the link failed. Nothing to take over: link again.
+    seen=$(_lock_identity "$_LOCK_PATH") || continue
+    if ! _lock_stale; then
       rm -f "$tmp"
       echo "Another release is running: $(_lock_get what). Wait for it to finish, or stop it from the Ship card."
       exit 1
     fi
-    _lock_takeover "$seen" "$tmp" || sleep 0.02
-    tries=$((tries + 1))
+    _lock_takeover "$seen" || sleep 0.02
   done
   rm -f "$tmp"
   echo "release lock: could not take the lock"
