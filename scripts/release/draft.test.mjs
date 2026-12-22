@@ -508,8 +508,16 @@ describe("release.yml", () => {
     expect(yml).not.toMatch(/git (commit|push)/);
     expect(yml).not.toMatch(/--tag-name|gh release create/);
   });
-  it("uses the maintainer's Mac only for a tag, never for a push to main", () => {
-    expect(job("pick")).toMatch(/github\.ref_type == 'tag'/);
+  it("lets a push to main use the maintainer's Mac like a tag, only for a pusher in CI_RUNNER_USERS, and only when pick-runner.sh finds it free", () => {
+    const pick = job("pick");
+    expect(pick).toMatch(/USE_MAC: \$\{\{ contains\(fromJSON\(vars\.CI_RUNNER_USERS \|\| '\[\]'\), github\.actor\) \}\}/);
+    expect(pick).not.toMatch(/ref_type/);
+    expect(pick).toContain("bash .github/pick-runner.sh");
+    // Only the compile goes there: it holds no secrets, and the release job (signing) stays on GitHub's.
+    expect(job("build")).toMatch(/needs\.pick\.outputs\.mac == 'true'/);
+    expect(job("release")).toMatch(/runs-on: macos-latest/);
+    expect(job("release")).not.toMatch(/CI_RUNNER/);
+    expect(job("build")).not.toMatch(/secrets\./);
   });
   it("makes a draft at the commit, named for the version, replacing an older draft of it", () => {
     const r = job("release");

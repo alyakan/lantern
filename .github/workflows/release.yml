@@ -13,8 +13,7 @@ permissions:
 # number out (the newest version anyone holds, plus one patch), and both jobs write it into the five files of their own checkout
 # (scripts/release/bump-version.mjs), so the app, the dmg and latest.json all say it while the repository's files stay as they
 # are. A newer push replaces the older build (its draft is deleted when the new build starts). A v* tag still builds, as it
-# always did (the fallback, and what a release made by hand does): it has the same jobs, on the maintainer's Mac if that
-# is where the pusher is allowed to build.
+# always did (the fallback, and what a release made by hand does): it has the same jobs, and the same choice of where to compile.
 #
 # The `release` environment holds the signing secrets. It must allow `main` as well as v* tags, or a push to main builds an
 # app it can't sign.
@@ -22,14 +21,16 @@ concurrency:
   group: release-${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
-# `build` compiles the app, with no secrets: a tag pushed by someone in CI_RUNNER_USERS compiles on CI_RUNNER, that
-# person's own Mac (as CI does, see ci.yml), anyone else's on GitHub's; a push to main always compiles on GitHub's, so four
-# builds a day don't load the maintainer's Mac. `release` always runs on GitHub's Mac, the only place
+# `build` compiles the app, with no secrets: a push (to main or of a tag) by someone in CI_RUNNER_USERS compiles on CI_RUNNER,
+# that person's own Mac (as CI does, see ci.yml) when it is online and idle, and anyone else's, or one that finds the Mac busy or
+# offline, on GitHub's. A push to main may use the Mac too: GitHub's arm64 runners were sometimes not given out at all (a run's
+# build job waited 15 minutes for one, four times in a day), and a build that can't start is worse than a Mac that is busy for
+# 20 minutes. `release` always runs on GitHub's Mac, the only place
 # the signing secrets reach: it signs the compiled app, makes the dmg and the self-update, the draft, and notarizes. On the
 # maintainer's Mac, codesign failed with errSecInternalComponent for a reason not found (#356 didn't cure it), and keeping
 # the secrets off a machine that also runs CI is better anyway.
 #
-# `pick` asks when the tag is pushed whether that Mac is online and idle (.github/pick-runner.sh, with the repo secret
+# `pick` asks when the push happens whether that Mac is online and idle (.github/pick-runner.sh, with the repo secret
 # RUNNER_STATUS_TOKEN): if not, `build` goes to GitHub's runner instead of waiting for it. Another run can take the Mac
 # between that answer and the job starting; the job then waits its turn. Without the secret the Mac is always used. On
 # the Mac nothing is uploaded to or restored from the Actions cache (its upload took about 20 of a release's 30 minutes):
@@ -84,12 +85,13 @@ jobs:
     permissions:
       contents: read
     env:
-      # Only a tag may use the maintainer's Mac: a push to main is always built on GitHub's.
-      USE_MAC: ${{ github.ref_type == 'tag' && contains(fromJSON(vars.CI_RUNNER_USERS || '[]'), github.actor) }}
+      # Only a push by someone in CI_RUNNER_USERS may use the maintainer's Mac (a push to main as well as a tag); anyone else's
+      # build goes to GitHub's. Whether the Mac is online and idle is pick-runner.sh's answer.
+      USE_MAC: ${{ contains(fromJSON(vars.CI_RUNNER_USERS || '[]'), github.actor) }}
     outputs:
       mac: ${{ steps.pick.outputs.mac || 'false' }}
     steps:
-      # Only for a tag pushed by someone who may use the Mac at all.
+      # Only for a push by someone who may use the Mac at all.
       - if: env.USE_MAC == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
