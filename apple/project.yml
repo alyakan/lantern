@@ -19,6 +19,9 @@ settings:
 packages:
   LanternKit:
     path: LanternKit
+  # Knobs for the chat's motion. In a Release build every call is a shim that returns its default and nothing listens.
+  LanternTweaks:
+    path: LanternTweaks
 targets:
   Lantern:
     type: application
@@ -35,6 +38,8 @@ targets:
     dependencies:
       - package: LanternKit
         product: LanternKit
+      - package: LanternTweaks
+        product: LanternTweaks
       - target: NotificationService
         embed: true
       - target: LanternWidgets

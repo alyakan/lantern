@@ -29,12 +29,14 @@ struct TimelineRowView: View {
     let row: TimelineRow
     let actions: ChatActions
     let now: Int
+    /// Your own message that a flight from the box is carrying in: it waits unseen where it will be.
+    var flying = false
     @Environment(\.theme) private var theme
 
     var body: some View {
         switch row {
         case let .user(item, showTime):
-            UserBubble(item: item, showTime: showTime, now: now, retry: actions.retry)
+            UserBubble(item: item, showTime: showTime, now: now, flying: flying, retry: actions.retry)
         case let .assistant(item, _):
             MarkdownView(text: item.streaming ? item.text + " ▍" : item.text, message: item.text)
         case let .page(page):
@@ -77,9 +79,10 @@ struct UserBubble: View {
     let item: UserItem
     let showTime: Bool
     let now: Int
+    var flying = false
     let retry: (String) -> Void
     @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.sendFlights) private var flights
     /// A long message being read in full, once its bubble is tapped.
     @State private var reading: PastedRead?
 
@@ -115,12 +118,12 @@ struct UserBubble: View {
                     if isLong(item.text) {
                         longBubble
                     } else {
-                        // Selectable where it is, as a reply is (see SelectableText).
-                        SelectableText(text: ProseStyle(theme: theme, size: size).plain(item.text), message: item.text, hug: true)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .opacity(item.sending || item.held ? 0.6 : 1)
+                        // Selectable where it is, as a reply is (see SelectableText). Faint while it is being taken; fully there once it was.
+                        let faint = item.sending || item.held
+                        PlainBubble(text: item.text)
+                            .opacity(flying ? 0 : faint ? 0.6 : 1)
+                            .animation(.smooth(duration: 0.3), value: faint)
+                            .flightTarget(flights, row: "u-\(item.id)", flying: flying, dim: faint ? 0.6 : 1)
                     }
                 }
             }
@@ -184,6 +187,22 @@ struct UserBubble: View {
     }
 }
 
+/// A short message's bubble: what a message you sent is, and what flies from the box to become it.
+struct PlainBubble: View {
+    let text: String
+    /// How much of the bubble's colour is there (the flight brings it in as the message leaves the box).
+    var fill = 1.0
+    @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        SelectableText(text: ProseStyle(theme: theme, size: size).plain(text), message: text, hug: true)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(theme.raised.opacity(fill), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
 /// A run of steps as one quiet line ("Read 6 files · edited 2 · ran tests"), and how long the turn took. A tap lists them.
 private struct StepsLine: View {
     let row: StepsRow
@@ -211,6 +230,9 @@ private struct StepsLine: View {
                     .font(.lantern(.footnote))
                     .foregroundStyle(theme.muted)
                     .lineLimit(1)
+                    // The line counts up as steps run ("Read 3 files" to "Read 4"): the words change in place.
+                    .contentTransition(.numericText())
+                    .animation(.smooth(duration: 0.3), value: line.text)
                 if !row.notes.isEmpty {
                     Text("· \(row.notes.count == 1 ? "1 note" : "\(row.notes.count) notes")")
                         .font(.lantern(.footnote))

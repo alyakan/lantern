@@ -1,6 +1,7 @@
 import LanternProtocol
 import LanternStore
 import LanternSync
+import LanternTweaks
 import LanternView
 import SwiftUI
 
@@ -70,6 +71,9 @@ struct ChatScreen: View {
     @State private var position = ScrollPosition(edge: .bottom)
     /// What of the chat is drawn while its pages come (see PageHold), and how many rows were drawn last.
     @State private var drawn = Drawn()
+    /// The chat's motion (ChatMotion.swift): a message flying from the box, and whether the reader is at the foot.
+    @State private var flights = SendFlights()
+    @State private var foot = FootTracker()
     /// Bumped when pages that stopped coming should be drawn after all.
     @State private var stallTick = 0
     /// The docked ask just swiped to allow: kept on screen while the swipe closes to a check, though the Mac has usually stopped
@@ -112,9 +116,18 @@ struct ChatScreen: View {
                 if case let .prompt(p) = row, p.id == docked?.id { return false }
                 return true
             }
-            chatList(rows: rows, now: now)
+            #if DEBUG
+                // `-fixture chat -at motion`: a scripted turn to watch the chat's motion (Replay in Lantern's knobs plays it again).
+                chatList(rows: rows, now: now)
+                    .task(id: Tweaks.replayCount) {
+                        await MotionDemo.run(model: model, slot: slot, say: { draft = $0; send(asCommand: false) }, scrollUp: { position.scrollTo(edge: .top) })
+                    }
+            #else
+                chatList(rows: rows, now: now)
+            #endif
         }
         .background(theme.ground)
+        .chatMotion(flights)
         .overlay { loading(view, held: drawn.hold.holding && drawn.nothing) }
         .navigationTitle(chat?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
@@ -378,6 +391,10 @@ struct ChatScreen: View {
         let view = model.sync.state.views[slot]
         let chat = model.sync.state.chats.first { $0.slot == slot }
         let working = chat?.status == .working
+        let knobs = Knobs()
+        let reduce = Knobs.reduced(reduceMotion)
+        let plan = drawn.plan(rows)
+        let acts = actions(rows)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let story = storyContext(chat) {
@@ -409,8 +426,10 @@ struct ChatScreen: View {
                     .buttonStyle(.plain)
                 }
                 ForEach(shownRows) { row in
-                    TimelineRowView(row: row, actions: actions(rows), now: now)
+                    let flying = flights.flies(row.id)
+                    TimelineRowView(row: row, actions: acts, now: now, flying: flying)
                         .id(row.id)
+                        .transition(knobs.transition(for: row, flying: flying, reduce: reduce))
                 }
                 // What the Mac has that this phone hasn't drawn yet is on its way (the whole chat waiting shows the spinner).
                 if (model.sync.catchingUp[slot] != nil || drawn.hold.holding), !rows.isEmpty {
@@ -419,6 +438,7 @@ struct ChatScreen: View {
                 }
                 if working {
                     WorkingLine(since: model.sync.state.workingSince[slot], now: now)
+                        .transition(reduce ? .opacity : .arriving(Lift(y: 6)))
                 }
             }
             .padding(.horizontal, 16)
@@ -426,9 +446,10 @@ struct ChatScreen: View {
             .padding(.bottom, 16)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
-            // Only a row or two arriving at the foot comes in with a glide; a page of history, or the whole chat once
-            // its pages are in, just is (animating those flashed).
-            .animation(drawn.arrives(rows.count) ? .smooth(duration: 0.3) : nil, value: rows.last?.id)
+            // A row or two coming or going (or one changing shape) comes in with the arrival spring, the rows around it moving with
+            // it; a page of history, or the whole chat once its pages are in, just is (animating those flashed).
+            .animation(plan.animate ? knobs.arrival(reduce: reduce) : nil, value: plan.token)
+            .animation(knobs.arrival(reduce: reduce), value: working)
         }
         .scrollPosition($position)
         // The transcript passes under the bar's title: a hard edge hides it there, so words never run through the chat's name.
@@ -438,11 +459,14 @@ struct ChatScreen: View {
         .scrollDismissesKeyboard(.interactively)
         // A tap anywhere in the chat puts the keyboard away (what the tap lands on still gets it).
         .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
-        .safeAreaInset(edge: .bottom, spacing: 0) { overTheBox() }
+        .followsFoot($position, tracker: foot, plan: plan, knobs: knobs)
+        .safeAreaInset(edge: .bottom, spacing: 0) { overTheBox().measuring(foot) }
         // The room the chat has, measured outside the inset (so the dock's own height never shrinks it): a docked card may take
         // all of it but a strip of the chat.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
-        .onChange(of: rows.last?.id) { position.scrollTo(edge: .bottom) }
+        .jumpToLatest(foot, knobs: knobs) {
+            withAnimation(knobs.scrolling(reduce: reduce)) { position.scrollTo(edge: .bottom) }
+        }
         .task(id: view?.items.count) {
             // Pages that stop coming are drawn after a while (PageHold.stallMs): look again then.
             guard view?.resetting == true else { return }
@@ -694,10 +718,16 @@ struct ChatScreen: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let images = photos
         guard !text.isEmpty || !images.isEmpty else { return }
-        draft = ""
-        photos = []
-        withAnimation(.smooth) { position.scrollTo(edge: .bottom) }
-        Task { await model.sync.send(slot, text, images: images) }
+        // The message gets its own id so the chat knows which row is it before the row is there: a short plain one flies in
+        // from the box (ChatMotion.swift); the chat goes to the foot when its row arrives.
+        let cid = "m-\(String(Int(Date().timeIntervalSince1970 * 1000), radix: 36))-\(UUID().uuidString.prefix(5).lowercased())"
+        let reduce = Knobs.reduced(reduceMotion)
+        _ = flights.begin(row: "u-local-\(cid)", text: text, flies: images.isEmpty && !isLong(text), reduce: reduce)
+        withAnimation(Knobs().settle(reduce: reduce)) {
+            draft = ""
+            photos = []
+        }
+        Task { await model.sync.send(slot, text, images: images, clientId: cid) }
     }
 
     /// A command typed in the terminal: refused if it holds a character that can't be seen (it can't be read back to be
@@ -989,21 +1019,14 @@ private struct PanelBeside<Panel: View>: ViewModifier {
 @MainActor
 private final class Drawn {
     var hold = PageHold()
-    /// The rows drawn before the last change, and the last count seen (a redraw with no change asks again: same answer).
-    private var before = 0
-    private var count = 0
+    /// Which rows are new since the last drawing (a redraw with no change gets the same answer: a streaming reply costs nothing).
+    private var arrivals = Arrivals()
 
     /// Nothing drawn yet (a chat still on its first pages shows the spinner).
-    var nothing: Bool { count == 0 }
+    var nothing: Bool { arrivals.count == 0 }
 
-    /// Whether going to `rows` rows is a row or two arriving (true) or a page or a whole chat landing (false).
-    func arrives(_ rows: Int) -> Bool {
-        if rows != count {
-            before = count
-            count = rows
-        }
-        return before > 0 && count > before && count - before <= 2
-    }
+    /// What coming to `rows` asks of the screen: whether to animate, and what arrived.
+    func plan(_ rows: [TimelineRow]) -> ArrivalPlan { arrivals.plan(rows) }
 }
 
 /// A Cards deck to open, by its message's id.
