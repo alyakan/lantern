@@ -902,6 +902,12 @@ impl Orchestra {
         self.inner.lock().unwrap().workers.get(slot).is_some_and(|w| w.notice.parked(w.status))
     }
 
+    /// `is_parked` that never waits: for a caller that holds a lock the orchestra's own events may need (the phone hub's), so the two
+    /// can never wait on each other. A busy orchestra says "not parked", and the thread's next change says the rest.
+    pub fn is_parked_nowait(&self, slot: &str) -> bool {
+        self.inner.try_lock().ok().is_some_and(|inner| inner.workers.get(slot).is_some_and(|w| w.notice.parked(w.status)))
+    }
+
     /// Every thread parked now (see `is_parked`): what a window opened after they parked is told, as it missed the event.
     pub fn parked_slots(&self) -> Vec<String> {
         self.inner.lock().unwrap().workers.iter().filter(|(_, w)| w.notice.parked(w.status)).map(|(slot, _)| slot.clone()).collect()

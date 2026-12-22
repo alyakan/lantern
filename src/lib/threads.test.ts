@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, type MergeProposal, type State } from "../store";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
-import { parentOf, threadQuestion, threadsLine, threadsOf } from "./threads";
+import { parentOf, parkedToSeed, threadQuestion, threadsLine, threadsOf } from "./threads";
 import { describeStep } from "./activity";
 import { POST_PREFIX } from "./chatHooks";
 
@@ -224,5 +224,16 @@ describe("a thread's pill: dot, step and progress", () => {
   it("counts a finished checklist as full, and fills the bar for a thread that is done", () => {
     const all = [todo("completed", "a"), todo("completed", "b")];
     expect(row(set(three(), "w1", { todos: all }), "w1").progress).toEqual({ done: 2, total: 2, current: null });
+  });
+});
+
+describe("a window opened after a thread parked", () => {
+  it("tells only the chats it has, and a chat that exists takes the parked flag", () => {
+    let c = start(initialChats(lead), "w1", "Login");
+    expect(parkedToSeed(["w1", "gone"], Object.keys(c.slots))).toEqual(["w1"]);
+    // Told of a chat it doesn't have yet, it drops it: the ask is made again when the chat exists.
+    expect(chatsReducer(c, { type: "in", slot: "later", action: { type: "ui_event", event: { kind: "thread_parked", parked: true } } })).toBe(c);
+    c = chatsReducer(c, { type: "in", slot: "w1", action: { type: "ui_event", event: { kind: "thread_parked", parked: true } } });
+    expect(c.slots.w1.threadParked).toBe(true);
   });
 });

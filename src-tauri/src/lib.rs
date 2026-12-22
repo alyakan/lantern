@@ -6422,7 +6422,8 @@ pub fn run() {
             // A chat's log made after its thread parked learns that from the orchestra.
             {
                 let (orchestra, hub) = (app.state::<AppState>().orchestra.clone(), app.state::<AppState>().remote.hub.clone());
-                hub.seed_parked(Arc::new(move |slot| orchestra.is_parked(slot)));
+                // Never waits: the hub calls it with its own lock held.
+                hub.seed_parked(Arc::new(move |slot| orchestra.is_parked_nowait(slot)));
             }
             // Web Claude: its cards and Settings follow what changes, it follows the turns it started, and if it was left on it
             // listens again from launch.

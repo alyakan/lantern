@@ -246,3 +246,9 @@ export function visibleProposals(all: MergeProposal[], worker: string | null): M
     })
     .reverse();
 }
+
+/** Which of the threads the Mac says are parked are chats this window has: it can only be told of a chat it has made. */
+export function parkedToSeed(parked: string[], slots: string[]): string[] {
+  const have = new Set(slots);
+  return parked.filter((slot) => have.has(slot));
+}

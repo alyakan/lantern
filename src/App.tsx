@@ -137,7 +137,7 @@ import { useThreadShortcuts } from "./lib/useThreadShortcuts";
 import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
 import { PAUSED_REFUSAL } from "./lib/autoTurns";
 import { AutoPausedBar } from "./components/AutoPausedBar";
-import { hasThreads, parentOf, threadQuestion, threadsOf } from "./lib/threads";
+import { hasThreads, parentOf, parkedToSeed, threadQuestion, threadsOf } from "./lib/threads";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
 import { windowKey, windowOf, withEndpointWindows } from "./lib/contextShare";
@@ -453,17 +453,30 @@ export default function App() {
         batch.push({ slot, event });
       }
     });
-    // Threads that parked before this window was listening: it is told now, as the event is only sent when it changes.
-    api.parkedThreads().then(
-      (slots) => slots.forEach((slot) => batch.push({ slot, event: { kind: "thread_parked", parked: true } })),
-      () => {},
-    );
     locate(null);
     return () => {
       batch.flush();
       unlisten.then((stop) => stop());
     };
   }, []);
+
+  // Threads that parked before this window knew their chat (it was opened or reloaded after): the event is only sent when it changes, so
+  // the window asks whenever the set of chats changes, and a chat it has not made yet would drop what it is told.
+  const slotIds = Object.keys(chats.slots).join("\n");
+  useEffect(() => {
+    if (!slotIds) return;
+    let current = true;
+    api.parkedThreads().then(
+      (parked) => {
+        if (!current) return;
+        for (const slot of parkedToSeed(parked, slotIds.split("\n"))) dispatchChats({ type: "in", slot, action: { type: "ui_event", event: { kind: "thread_parked", parked: true } } });
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [slotIds]);
 
   // The update may have been found before this window was listening, so ask as well as listen. Its notes are kept for
   // the version that installs it, which shows them on its first launch.
