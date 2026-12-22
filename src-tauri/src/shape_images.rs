@@ -130,8 +130,9 @@ fn gif_size(b: &[u8]) -> Option<(u32, u32)> {
             }
             _ => break,
         }
+        // Too many frames to check each one: a later, bigger frame must not pass for the size seen so far.
         if frames > 10_000 {
-            break;
+            return None;
         }
     }
     Some((w, h))
@@ -459,6 +460,14 @@ mod tests {
         assert_eq!(header_size(&gif_of((10, 10), (20000, 20000))), Some((20000, 20000)));
         // A cut-off file still says what it has said so far.
         assert_eq!(header_size(&gif_of((10, 10), (30, 40))[..30]), Some((10, 10)));
+        // So many small frames that each can't be checked, then a huge one: refused, not passed for the size so far.
+        let mut many = b"GIF89a".to_vec();
+        many.extend([10, 0, 10, 0, 0, 0, 0]);
+        for _ in 0..10_005 {
+            many.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0x00, 0x02, 0x00]);
+        }
+        many.extend([0x2C, 0, 0, 0, 0, 0x20, 0x4E, 0x20, 0x4E, 0x00, 0x02, 0x00, 0x3B]);
+        assert_eq!(header_size(&many), None);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -355,8 +355,9 @@ pub struct KnobLink {
     /// The knobs this card shows (a call may ask for fewer than the app has): the only ones it may set.
     pub ids: Vec<String>,
     initial: Vec<(String, f64)>,
-    /// Keep has read the values: nothing turns the app from here on.
-    keeping: AtomicBool,
+    /// How many Keeps have read the values and not been given up: while any has, nothing turns the app. A Keep that lost (two
+    /// clients answering together) gives up only its own, so the winner's stays.
+    keeping: AtomicUsize,
     /// The answer was taken (Keep won): only then is the app left as it is. A card closed instead is put back.
     kept: AtomicBool,
     /// The runtime the card was opened on: a card dropped from any thread still puts the app back.
@@ -377,7 +378,7 @@ impl KnobLink {
         }
         let mut link = self.link.lock().await;
         // Checked under the lock: a turn that was waiting behind Keep must not change the app after the values went to Claude.
-        if self.keeping.load(Ordering::SeqCst) {
+        if self.keeping.load(Ordering::SeqCst) > 0 || self.kept.load(Ordering::SeqCst) {
             return Err("This card was kept already.".into());
         }
         link.as_mut().ok_or("The app is gone.")?.set(id, value).await
@@ -385,7 +386,7 @@ impl KnobLink {
 
     pub async fn replay(&self) -> Result<(), String> {
         let mut link = self.link.lock().await;
-        if self.keeping.load(Ordering::SeqCst) {
+        if self.keeping.load(Ordering::SeqCst) > 0 || self.kept.load(Ordering::SeqCst) {
             return Err("This card was kept already.".into());
         }
         link.as_mut().ok_or("The app is gone.")?.replay().await
@@ -397,14 +398,14 @@ impl KnobLink {
         let now = link.as_mut().ok_or("The app is gone.")?.list().await?;
         let values: Vec<(String, f64)> = self.ids.iter().filter_map(|id| now.iter().find(|k| &k.id == id).map(|k| (id.clone(), k.value))).collect();
         // Still under the lock: nothing turns the app between reading its values and the answer being taken.
-        self.keeping.store(true, Ordering::SeqCst);
+        self.keeping.fetch_add(1, Ordering::SeqCst);
         Ok(values)
     }
 
     /// The answer that Keep read the values for did not land (it lost, or a later step failed): the card, if it is still open, can be
     /// turned and kept again. Without this a failed answer left it stuck.
     pub fn unkeep(&self) {
-        self.keeping.store(false, Ordering::SeqCst);
+        let _ = self.keeping.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
     }
 
     /// The answer was taken, so the app stays as it is. Called only once the answer won (a Close that got there first is not undone
@@ -451,7 +452,7 @@ pub async fn open(args: &KnobsArgs, folder: &Path) -> Result<(Value, KnobLink), 
         picked
     };
     let input = json!({"title": args.title, "app": link.name, "tweaks": shown});
-    let knobs = KnobLink { ids: shown.iter().map(|k| k.id.clone()).collect(), initial: shown.iter().map(|k| (k.id.clone(), k.value)).collect(), link: tokio::sync::Mutex::new(Some(link)), keeping: AtomicBool::new(false), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
+    let knobs = KnobLink { ids: shown.iter().map(|k| k.id.clone()).collect(), initial: shown.iter().map(|k| (k.id.clone(), k.value)).collect(), link: tokio::sync::Mutex::new(Some(link)), keeping: AtomicUsize::new(0), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
     Ok((input, knobs))
 }
 
@@ -707,6 +708,29 @@ mod tests {
         knobs.keep().await.unwrap();
         crate::shape::card_done(Some(knobs.clone()), true, true);
         assert!(knobs.set("Card radius", 6.0).await.unwrap_err().contains("kept already"));
+    }
+
+    #[tokio::test]
+    async fn two_keeps_answering_together_cannot_unfreeze_the_one_that_won_whichever_settles_first() {
+        for winner_first in [true, false] {
+            let app = fake_app("secret", two_knobs()).await;
+            let dir = tempfile::tempdir().unwrap();
+            running(dir.path(), app.port, "secret");
+            let (_, knobs) = open(&KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap(), dir.path()).await.unwrap();
+            let knobs = std::sync::Arc::new(knobs);
+            knobs.keep().await.unwrap();
+            knobs.keep().await.unwrap();
+            if winner_first {
+                crate::shape::card_done(Some(knobs.clone()), true, true);
+                crate::shape::card_done(Some(knobs.clone()), true, false);
+            } else {
+                crate::shape::card_done(Some(knobs.clone()), true, false);
+                crate::shape::card_done(Some(knobs.clone()), true, true);
+            }
+            assert!(knobs.set("Card radius", 5.0).await.unwrap_err().contains("kept already"), "winner_first {winner_first}");
+            assert!(knobs.replay().await.unwrap_err().contains("kept already"));
+            assert!(app.sets.lock().unwrap().is_empty());
+        }
     }
 
     #[test]
