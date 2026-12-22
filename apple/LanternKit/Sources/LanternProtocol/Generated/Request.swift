@@ -56,7 +56,9 @@ public enum Request: Codable, Sendable, Hashable {
     case threadPicture(ThreadPicture)
     /// The user approves the merge their coordinator proposed for the thread `slot`, as Merge on the Mac's card does (the Mac
     /// merges exactly what the proposal showed, and says no if the branch changed). Only sent to a Mac whose Welcome lists
-    /// "threadexperience".
+    /// "threadexperience". `token` is the open proposal's (RemoteThreadMerge's): a different or missing one is refused. `confirmed` says
+    /// yes to "merge anyway?" over tests that are running or failed on this branch (RemoteMergeTests' `confirm`); without it the Mac
+    /// refuses then.
     case approveThreadMerge(ApproveThreadMerge)
     /// Turns the coordinator `slot`'s "Let it answer its threads' approvals" on or off (RemoteChat's `answers_approvals`). It works only while
     /// the chat's Permissions are Auto, and the Mac says nothing different when they aren't. Only sent to a Mac whose Welcome lists
@@ -652,24 +654,34 @@ public enum Request: Codable, Sendable, Hashable {
     }
 
     public struct ApproveThreadMerge: Codable, Sendable, Hashable {
+        public var confirmed: Bool
         public var slot: String
+        public var token: String
 
-        public init(slot: String) {
+        public init(confirmed: Bool = false, slot: String, token: String = "") {
+            self.confirmed = confirmed
             self.slot = slot
+            self.token = token
         }
 
         enum CodingKeys: String, CodingKey {
+            case confirmed
             case slot
+            case token
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            confirmed = try c.decodeIfPresent(Bool.self, forKey: .confirmed) ?? false
             slot = try c.decode(String.self, forKey: .slot)
+            token = try c.decodeIfPresent(String.self, forKey: .token) ?? ""
         }
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(confirmed, forKey: .confirmed)
             try c.encode(slot, forKey: .slot)
+            try c.encode(token, forKey: .token)
         }
     }
 

@@ -302,6 +302,8 @@ export interface State {
   asleepTitle: string | null;
   /** A team's agent whose claude was stopped to save memory: it is idle, and a message wakes it (see the orchestra's `sleep_agent`). */
   agentAsleep: boolean;
+  /** A thread's turn ended with jobs still running and its coordinator isn't told yet (the orchestra says so, and when it stops holding). */
+  threadParked: boolean;
   /** Asleep in the window, and its coordinator now allows no more than Ask: the mode saved for it is lowered (see
    * `sessionModesToSave`), and its wake is capped by the backend whatever it asks for. */
   asleepCapped: boolean;
@@ -417,6 +419,7 @@ export const initialState: State = {
   asleepTitle: null,
   asleepSaved: null,
   agentAsleep: false,
+  threadParked: false,
   asleepCapped: false,
   earlierTurns: 0,
   provider: null,
@@ -600,7 +603,7 @@ function withoutTimes(items: ChatItem[]): ChatItem[] {
 
 // An empty conversation for `folder`, as after opening it.
 function freshSession(state: State, folder: string | null): State {
-  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, asleepCapped: false, earlierTurns: 0 };
+  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, threadParked: false, asleepCapped: false, earlierTurns: 0 };
 }
 
 // Claude replying with no prompt from here (a background task ended and it reports back) is a turn like any other,
@@ -875,6 +878,8 @@ function applyEvent(state: State, ev: UiEvent): State {
     }
     case "agent_asleep":
       return state.agentAsleep === ev.asleep ? state : { ...state, agentAsleep: ev.asleep };
+    case "thread_parked":
+      return state.threadParked === ev.parked ? state : { ...state, threadParked: ev.parked };
     // Stopped by the main agent, which is a decision of its own: the user's earlier Stop (if any) must not turn it into a
     // restart (the app restarts a chat that ended after the user pressed Stop).
     case "agent_stopped":

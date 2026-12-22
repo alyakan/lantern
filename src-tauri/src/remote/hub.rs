@@ -162,6 +162,9 @@ struct Log {
     window: Option<u64>,
     /// What the chat still runs in the background (a dev server, a subagent): the transcript a phone's history comes from doesn't say.
     background: Vec<crate::ui_event::BackgroundTask>,
+    /// Whether the thread's coordinator hasn't been told of its last turn because jobs still run, as the orchestra last said
+    /// (UiEvent::ThreadParked): that rule, the cap and a stop are its own, so the pill takes it from there.
+    parked: bool,
     /// The chat runs on another provider than Claude Code (a gateway's model, Codex): what is said in it is never put to Claude
     /// for the phone's suggestions, which are made on the user's own Claude login.
     off_claude: bool,
@@ -300,10 +303,10 @@ impl Log {
     }
 
     /// A thread's checklist progress for its pill: steps done and in all, the step it is on, and whether it ended its turn with a
-    /// background job still running (it waits on that, and isn't done). None when it has neither a checklist nor a job.
+    /// background job still running and its coordinator not told (it waits on that, and isn't done). None when it has neither a checklist nor that.
     fn thread_progress(&self) -> Option<super::protocol::RemoteThreadProgress> {
         let todos = self.todos.as_deref().unwrap_or_default();
-        let parked = self.status() == ChatStatus::Idle && !self.background.is_empty();
+        let parked = self.status() == ChatStatus::Idle && self.parked && !self.background.is_empty();
         if todos.is_empty() && !parked {
             return None;
         }
@@ -372,6 +375,7 @@ impl Log {
                 (self.working, self.ended) = (false, true);
                 self.pending.clear();
                 self.background.clear();
+                self.parked = false;
             }
             UiEvent::AgentAsleep { asleep } => {
                 self.asleep = *asleep;
@@ -380,6 +384,7 @@ impl Log {
                 }
             }
             UiEvent::BackgroundTasks { tasks } => self.background = tasks.clone(),
+            UiEvent::ThreadParked { parked } => self.parked = *parked,
             UiEvent::ProviderChanged { .. } => { self.commands = None; self.context = None; self.window = None; },
             UiEvent::ConversationReset => {
                 self.session_id = None;
@@ -1160,11 +1165,18 @@ mod tests {
         feed(&hub, "w1", vec![UiEvent::Todos { parent: None, items: vec![todo("completed", "Tests"), todo("in_progress", "Card"), todo("pending", "Phone")] }]);
         let p = hub.chat("w1").unwrap().progress.unwrap();
         assert_eq!((p.done, p.total, p.step.as_deref(), p.parked), (1, 3, Some("Card…"), false));
-        // Its turn ended with a command running in the background: parked, and it says on what.
+        // A job runs, but the orchestra hasn't parked the thread (a dev server it already told its coordinator of): not parked.
         let job = crate::ui_event::BackgroundTask { id: "b".into(), task_type: "local_bash".into(), description: "cargo build".into() };
         feed(&hub, "w1", vec![UiEvent::BackgroundTasks { tasks: vec![job] }]);
+        assert!(!hub.chat("w1").unwrap().progress.unwrap().parked);
+        // Its turn ended with that command running and its coordinator not told: parked, and it says on what.
+        feed(&hub, "w1", vec![UiEvent::ThreadParked { parked: true }]);
         let p = hub.chat("w1").unwrap().progress.unwrap();
         assert!(p.parked && p.waiting_on.as_deref() == Some("cargo build"), "{p:?}");
+        // The cap ran out, though the job still runs: parked no longer.
+        feed(&hub, "w1", vec![UiEvent::ThreadParked { parked: false }]);
+        let p = hub.chat("w1").unwrap().progress.unwrap();
+        assert!(!p.parked && p.waiting_on.is_none(), "{p:?}");
         // Not a thread: never has it, so a plain chat's row stays as it was.
         hub.opened("plain", "/p");
         feed(&hub, "plain", vec![UiEvent::Todos { parent: None, items: vec![todo("pending", "x")] }]);

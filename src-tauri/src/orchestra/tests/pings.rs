@@ -158,3 +158,124 @@ async fn a_job_left_running_past_a_told_ending_does_not_park_the_turns_after_it(
     o.observe("w1", &done("Waiting for the build."));
     assert_eq!(host.wakes().len(), 2, "{:?}", host.wakes());
 }
+
+#[tokio::test]
+async fn a_turn_that_does_real_work_after_a_stop_hook_is_a_real_ending_and_tells_its_own_result() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.observe("w1", &said("Added the form."));
+    o.observe("w1", &done("Added the form."));
+    assert_eq!(host.wakes().len(), 1, "{:?}", host.wakes());
+    // The hook's reminder sends it off to run the tests, and they fail: that is news.
+    o.observe("w1", &hook_says("Before you finish: run the tests."));
+    o.observe("w1", &tool());
+    o.observe("w1", &said("3 tests fail."));
+    o.observe("w1", &done("3 tests fail."));
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 2, "{wakes:?}");
+    assert!(wakes[1].ends_with("\"3 tests fail.\"]"), "{wakes:?}");
+}
+
+#[tokio::test]
+async fn work_after_a_stop_hook_tells_the_final_result_and_not_what_it_said_before_the_hook() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.observe("w1", &tool());
+    o.observe("w1", &said("Added the form."));
+    o.observe("w1", &hook_says("Before you finish: run the tests."));
+    o.observe("w1", &tool());
+    o.observe("w1", &said("Ran them: 3 tests fail."));
+    o.observe("w1", &done("Ran them: 3 tests fail."));
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].ends_with("\"Ran them: 3 tests fail.\"]"), "{wakes:?}");
+    let list = call(&o, "list_threads", json!({})).await.unwrap();
+    assert!(list.contains("latest: Ran them: 3 tests fail"), "{list}");
+}
+
+#[test]
+fn the_park_cap_fires_even_when_the_ending_is_seen_from_outside_a_tokio_runtime() {
+    let (host, o, _r, _w) = setup_with(|host| Orchestra::with_park_cap(host, Duration::from_millis(40)));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(spawn(&o, "a"));
+    // Events reach the orchestra from threads that are not in a tokio runtime: the cap's timer must still run.
+    o.observe("w1", &jobs(&[("dev", "local_bash")]));
+    o.observe("w1", &done("Started the dev server."));
+    assert!(host.wakes().is_empty(), "{:?}", host.wakes());
+    let start = std::time::Instant::now();
+    while host.wakes().is_empty() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(host.wakes().len(), 1, "{:?}", host.wakes());
+    assert!(host.wakes()[0].contains("still running"), "{:?}", host.wakes());
+}
+
+#[tokio::test]
+async fn stopping_a_parked_thread_tells_the_coordinator_once_and_leaves_nothing_behind_for_its_next_ending() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.observe("w1", &jobs(&[("dev", "local_bash")]));
+    o.observe("w1", &done("Started the dev server."));
+    assert!(o.is_parked("w1"));
+    // It is Idle and no turn is going, so no TurnDone will ever come to carry the stop.
+    o.note_user_stop("w1");
+    assert!(!o.is_parked("w1"));
+    assert_eq!(host.wakes_with("the user stopped thread").len(), 1, "{:?}", host.wakes());
+    // Its claude ending after that is no second note.
+    o.observe("w1", &jobs(&[]));
+    assert_eq!(host.wakes().len(), 1, "{:?}", host.wakes());
+    // The next real ending is an ordinary one: nothing says the user stopped it.
+    o.observe("w1", &said("Restarted by the user."));
+    o.observe("w1", &done("Restarted by the user, and the build passes."));
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 2, "{wakes:?}");
+    assert!(wakes[1].contains("finished its turn") && !wakes[1].contains("user stopped"), "{wakes:?}");
+}
+
+#[tokio::test]
+async fn a_stop_with_a_turn_going_is_still_the_turns_own_stop() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.observe("w1", &said("Working on it."));
+    set_status(&o, "w1", Status::Working);
+    o.note_user_stop("w1");
+    o.observe("w1", &done("Stopped."));
+    assert_eq!(host.wakes_with("the user stopped thread").len(), 1, "{:?}", host.wakes());
+}
+
+fn parked_says(host: &Arc<FakeHost>) -> Vec<bool> {
+    host.events_for("w1").into_iter().filter_map(|e| if let UiEvent::ThreadParked { parked } = e { Some(parked) } else { None }).collect()
+}
+
+#[tokio::test]
+async fn the_window_is_told_when_a_thread_is_parked_and_when_it_is_not_any_more() {
+    let (host, o, _r, _w) = setup_with(|host| Orchestra::with_park_cap(host, Duration::from_millis(40)));
+    spawn(&o, "a").await;
+    o.observe("w1", &jobs(&[("dev", "local_bash")]));
+    assert!(parked_says(&host).is_empty(), "a running job alone is not a park");
+    o.observe("w1", &done("Started the dev server."));
+    assert_eq!(parked_says(&host), [true]);
+    // The cap runs out: the coordinator is told and it no longer shows as parked, though the server still runs.
+    until("the cap", || host.wakes().len() == 1).await;
+    until("the window told", || parked_says(&host) == [true, false]).await;
+    // Said once per change, not once per event.
+    o.observe("w1", &jobs(&[("dev", "local_bash")]));
+    o.observe("w1", &jobs(&[("dev", "local_bash")]));
+    assert_eq!(parked_says(&host), [true, false]);
+}
+
+#[tokio::test]
+async fn a_thread_that_goes_on_working_or_is_stopped_is_not_parked_any_more() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    spawn(&o, "b").await;
+    for id in ["w1", "w2"] {
+        o.observe(id, &jobs(&[("b1", "local_bash")]));
+        o.observe(id, &done("Waiting for the build."));
+    }
+    o.observe("w1", &said("The build passed."));
+    assert_eq!(parked_says(&host), [true, false]);
+    o.note_user_stop("w2");
+    let w2: Vec<bool> = host.events_for("w2").into_iter().filter_map(|e| if let UiEvent::ThreadParked { parked } = e { Some(parked) } else { None }).collect();
+    assert_eq!(w2, [true, false]);
+}

@@ -371,6 +371,7 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
         | U::AgentWake { .. }
         // Said of the chat in its listing instead (RemoteChat::auto_paused).
         | U::AutoPaused { .. }
+        | U::ThreadParked { .. }
         | U::AgentMessage { .. }
         | U::AgentStopped { .. }
         | U::AgentMode { .. }
@@ -563,7 +564,7 @@ pub struct RemoteChat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session: Option<String>,
-    /// For a thread, from a Mac whose Welcome lists "threadprogress": how far its own checklist has got and what it waits on.
+    /// For a thread, from a Mac whose Welcome lists "threadexperience": how far its own checklist has got and what it waits on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub progress: Option<RemoteThreadProgress>,
@@ -655,6 +656,29 @@ pub struct RemoteThreadMerge {
     pub uncommitted: u32,
     /// What the coordinator's reviewer found, when it said (a line or two).
     pub verdict: Option<String>,
+    /// Names this very proposal (the branch it goes into and what it showed): ApproveThreadMerge sends it back, and the Mac says no
+    /// to a proposal that was made again since.
+    pub token: String,
+    /// What Lantern's own run of the project's tests says of the branch, as the Mac's merge card knows it.
+    pub tests: Option<RemoteMergeTests>,
+}
+
+/// Lantern's own test run for a thread's merge (not the counts the thread reported: those are RemoteThreadTests).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteMergeTests {
+    /// A run is going now.
+    pub running: bool,
+    /// How the last finished run went: "passed", "failed" or "timed_out"; none if it never ran.
+    pub last: Option<String>,
+    /// The branch (or its loose work) isn't what it was when that run ended.
+    pub stale: bool,
+    pub passed: Option<u32>,
+    pub failed: Option<u32>,
+    /// What the Mac's Merge button asks "merge anyway?" over: "running" or "failed" (a run on this very branch that did not pass); none
+    /// when it merges with no question. ApproveThreadMerge's `confirmed` must say yes to merge over either.
+    pub confirm: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1596,8 +1620,16 @@ pub enum Request {
     ThreadPicture { slot: String, id: String },
     /// The user approves the merge their coordinator proposed for the thread `slot`, as Merge on the Mac's card does (the Mac
     /// merges exactly what the proposal showed, and says no if the branch changed). Only sent to a Mac whose Welcome lists
-    /// "threadexperience".
-    ApproveThreadMerge { slot: String },
+    /// "threadexperience". `token` is the open proposal's (RemoteThreadMerge's): a different or missing one is refused. `confirmed` says
+    /// yes to "merge anyway?" over tests that are running or failed on this branch (RemoteMergeTests' `confirm`); without it the Mac
+    /// refuses then.
+    ApproveThreadMerge {
+        slot: String,
+        #[serde(default)]
+        token: String,
+        #[serde(default)]
+        confirmed: bool,
+    },
     /// Turns the coordinator `slot`'s "Let it answer its threads' approvals" on or off (RemoteChat's `answers_approvals`). It works only while
     /// the chat's Permissions are Auto, and the Mac says nothing different when they aren't. Only sent to a Mac whose Welcome lists
     /// "answerapprovals".

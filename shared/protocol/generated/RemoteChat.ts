@@ -91,6 +91,6 @@ auto_paused?: boolean,
  */
 session?: string, 
 /**
- * For a thread, from a Mac whose Welcome lists "threadprogress": how far its own checklist has got and what it waits on.
+ * For a thread, from a Mac whose Welcome lists "threadexperience": how far its own checklist has got and what it waits on.
  */
 progress?: RemoteThreadProgress, };

@@ -2030,7 +2030,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
             slot: w.id, name: w.name, goal: w.brief.split(". ")[0], started_ms: st.started, model: w.id === "w2" ? "claude-opus-5-5" : "claude-sonnet-5-5",
             branch: w.branch, base: w.branch ? "main" : null, steps: st.todos, tests: st.tests,
             files_changed: w.branch ? files.length : null, added: w.branch ? 147 : null, removed: w.branch ? 1 : null, images,
-            merge: w.id === "w1" && mockMerge.proposed ? { state: st.merged ? "merged" : "open", into: "main", summary: "Adds the login form with inline validation. Its 6 tests pass.", commits: 3, files, uncommitted: 1, verdict: "The reviewer read the diff and found nothing that blocks it; one nit about a field name, left for later." } : null,
+            merge: w.id === "w1" && mockMerge.proposed ? { state: st.merged ? "merged" : "open", into: "main", summary: "Adds the login form with inline validation. Its 6 tests pass.", commits: 3, files, uncommitted: 1, verdict: "The reviewer read the diff and found nothing that blocks it; one nit about a field name, left for later.", token: "00aa11bb22cc33dd", tests: null } : null,
             tidy_bytes: st.merged ? 4_200_000_000 : null,
           };
         }

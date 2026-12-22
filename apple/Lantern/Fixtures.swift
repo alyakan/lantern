@@ -22,7 +22,7 @@
             // `-at thread-story`: thread "Chat rows" of chat "b", with its story header (`thread-merge`: "Home screen", its Ready to merge
             // sheet open; `thread-merged`: the same after the merge, offering to tidy up).
             if requested == .chat, at == "thread-story" { return "t2" }
-            if requested == .chat, at == "thread-merge" || at == "thread-merged" { return "t3" }
+            if requested == .chat, at == "thread-merge" || at == "thread-merged" || at == "thread-merge-failed" { return "t3" }
             // `-at photos`: a quiet chat with two photos attached in its box.
             if requested == .chat, at == "photos" { return "a" }
             // `-at paste`: a chat with a long paste and a code block held above its box, and a long message of yours in it.
@@ -60,8 +60,13 @@
                 ? [RemoteTodo(activeForm: "Writing the home screen", content: "Write the home screen", status: "completed"), RemoteTodo(activeForm: "Testing it", content: "Test it", status: "completed")]
                 : [RemoteTodo(activeForm: "Writing the rows", content: "Write the rows", status: "completed"), RemoteTodo(activeForm: "Writing ChatRow.swift", content: "Write ChatRow.swift", status: "in_progress"),
                    RemoteTodo(activeForm: "Checking it on a small phone", content: "Check it on a small phone", status: "pending"), RemoteTodo(activeForm: "Writing the tests", content: "Write the tests", status: "pending")]
+            // Lantern's own run: failed on this branch for `-at thread-merge-failed` (the phone asks "merge anyway?"), else it passed.
+            let failed = at == "thread-merge-failed"
+            let own = failed ? RemoteMergeTests(confirm: "failed", failed: 2, last: "failed", passed: 310, running: false, stale: false)
+                             : RemoteMergeTests(last: "passed", passed: 312, running: false, stale: false)
             let merge = ready ? RemoteThreadMerge(commits: 3, files: files, into: "main", state: merged ? "merged" : "open",
-                                                  summary: "Builds the home screen with the Saffron & Ink rows, and tests the grouping.", uncommitted: 0,
+                                                  summary: "Builds the home screen with the Saffron & Ink rows, and tests the grouping.", tests: own,
+                                                  token: "a1b2c3d4e5f60718", uncommitted: 0,
                                                   verdict: "Reviewed: nothing serious. One small fix was made.") : nil
             return RemoteThreadStory(added: ready ? 223 : 96, base: "main", branch: ready ? "lantern/home-screen" : "lantern/chat-rows", filesChanged: ready ? 3 : 2,
                                      goal: ready ? "Build the home screen" : "Rebuild the chat rows in the Saffron & Ink style",

@@ -3,7 +3,7 @@
 
 use super::text::{clip, invisible};
 use super::*;
-use crate::remote::protocol::{RemoteImage, RemoteThreadFile, RemoteThreadImage, RemoteThreadMerge, RemoteThreadStory, RemoteThreadTests, RemoteTodo, IMAGE_BYTES_MAX};
+use crate::remote::protocol::{RemoteImage, RemoteMergeTests, RemoteThreadFile, RemoteThreadImage, RemoteThreadMerge, RemoteThreadStory, RemoteThreadTests, RemoteTodo, IMAGE_BYTES_MAX};
 use base64::Engine;
 
 /// The most pictures a story shows, and how many mentioned paths are kept to choose them from.
@@ -26,6 +26,9 @@ pub(super) struct Story {
     tests: Vec<(String, u32, u32)>,
     /// Paths of pictures it mentioned (absolute, as it wrote them), oldest first. Untrusted until `resolved`.
     pub(super) shots: Vec<String>,
+    /// What its worktree held once it was merged, counted once: walking a tree with its `target` and `node_modules` is slow, and a
+    /// phone asks for the story often. What tidying up would free; nothing changes the worktree after the merge.
+    pub(super) tidy_bytes: Option<u64>,
 }
 
 fn now_ms() -> Option<u64> {
@@ -193,6 +196,19 @@ fn read_picture(shot: &Shot) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// What the phone is told of Lantern's own test run for a merge.
+fn merge_tests_of(info: &TestsInfo) -> RemoteMergeTests {
+    let last = info.last.as_ref();
+    RemoteMergeTests {
+        running: info.running.is_some(),
+        last: last.map(|l| l.report.result.clone()),
+        stale: last.is_some_and(|l| l.stale),
+        passed: last.and_then(|l| l.report.passed),
+        failed: last.and_then(|l| l.report.failed),
+        confirm: super::confirm_of(info).map(str::to_string),
+    }
+}
+
 /// How many bytes `root` holds, links not followed.
 fn tree_bytes(root: &Path) -> u64 {
     let (mut total, mut seen) = (0u64, 0usize);
@@ -222,7 +238,7 @@ impl Orchestra {
             let inner = self.inner.lock().unwrap();
             let w = inner.workers.get(worker).ok_or(GONE)?;
             let s = &w.story;
-            let copy = Story { started_ms: s.started_ms, model: s.model.clone(), todos: s.todos.clone(), tests: s.tests.clone(), shots: s.shots.clone() };
+            let copy = Story { started_ms: s.started_ms, model: s.model.clone(), todos: s.todos.clone(), tests: s.tests.clone(), shots: s.shots.clone(), tidy_bytes: s.tidy_bytes };
             (w.parent.clone(), w.name.clone(), w.area.clone(), copy, w.worktree.clone(), w.session_id.clone(), w.merge, w.proposed.clone())
         };
         let repo = self.host.main_folder(&main).ok();
@@ -231,6 +247,7 @@ impl Orchestra {
         let (wt2, base) = (wt.clone(), into.clone());
         let merged = state == Merge::Merged;
         let mentioned = story.shots.clone();
+        let counted = story.tidy_bytes;
         let (changes, shots, tidy) = tokio::task::spawn_blocking(move || {
             let gone = wt2.as_ref().is_none_or(|w| git::worktree_gone(&w.root));
             let compare = base.or_else(|| wt2.as_ref().and_then(|w| w.base.clone())).or_else(|| repo.as_deref().and_then(|r| git::branch_of(r, env.as_deref())));
@@ -248,11 +265,18 @@ impl Orchestra {
             };
             let root = wt2.as_ref().filter(|_| !gone).map(|w| w.root.clone());
             let shots: Vec<(String, String)> = shots_of(&mentioned, root.as_deref(), session.as_deref(), &temp_roots()).into_iter().take(SHOTS_SHOWN).map(|s| (s.id, s.name)).collect();
-            let tidy = if merged { root.as_deref().map(tree_bytes) } else { None };
+            let tidy = if merged { counted.or_else(|| root.as_deref().map(tree_bytes)) } else { None };
             (changes, shots, tidy)
         })
         .await
         .map_err(|e| e.to_string())?;
+        if let (true, Some(bytes)) = (merged && counted.is_none(), tidy) {
+            if let Some(w) = self.inner.lock().unwrap().workers.get_mut(worker) {
+                w.story.tidy_bytes = Some(bytes);
+            }
+        }
+        // Lantern's own run of the project's tests, as the Mac's merge card knows it: what the phone confirms over.
+        let own_tests = if state == Merge::Proposed { self.merge_tests_info(worker).await.ok().map(|i| merge_tests_of(&i)) } else { None };
         let merge = proposed.as_ref().and_then(|p| {
             let state = match state {
                 Merge::Proposed | Merge::Merging => "open",
@@ -268,6 +292,8 @@ impl Orchestra {
                 files: p.files.iter().take(FILES_SHOWN).map(|f| RemoteThreadFile { path: plain(&f.path, 200), added: f.added, removed: f.removed }).collect(),
                 uncommitted: p.seen.loose.len() as u32,
                 verdict: p.verdict.clone(),
+                token: p.token(),
+                tests: own_tests,
             })
         });
         Ok(RemoteThreadStory {

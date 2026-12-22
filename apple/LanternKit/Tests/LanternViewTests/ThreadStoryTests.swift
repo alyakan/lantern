@@ -54,17 +54,45 @@ struct ThreadStoryTests {
     }
 
     @Test func theMergeSheetHasWhatChangedTheTestsTheVerdictAndWhatTidyingFrees() {
-        let merge = RemoteThreadMerge(commits: 2, files: (1 ... 8).map { RemoteThreadFile(added: $0, path: "f\($0).swift", removed: 1) }, into: "main", state: "open", summary: "Adds the story header", uncommitted: 2, verdict: "Reviewed: fine.")
+        let merge = RemoteThreadMerge(commits: 2, files: (1 ... 8).map { RemoteThreadFile(added: $0, path: "f\($0).swift", removed: 1) }, into: "main", state: "open", summary: "Adds the story header", token: "00aa11bb22cc33dd", uncommitted: 2, verdict: "Reviewed: fine.")
         let sheet = mergeSheetOf(story(tests: [RemoteThreadTests(failed: 1, framework: "cargo", passed: 10)], merge: merge))!
         #expect(sheet.state == .open)
         #expect(sheet.changes == "2 commits · 8 files · +36 −8")
         #expect(sheet.files.count == 6 && sheet.moreFiles == 2)
-        #expect(sheet.testsFailed)
+        // What the thread reported is shown, but it is Lantern's own run that the Merge button asks over (as the Mac's does).
+        #expect(sheet.tests.map(\.failed) == [true])
+        #expect(sheet.confirm == nil && sheet.ownTests == nil)
+        #expect(sheet.token == "00aa11bb22cc33dd")
         #expect(sheet.verdict == "Reviewed: fine.")
         #expect(sheet.loose == "2 files of loose work will be committed with it.")
         #expect(sheet.tidy == nil)
-        let merged = RemoteThreadMerge(commits: 1, files: [], into: "main", state: "merged", summary: "x", uncommitted: 0)
+        let merged = RemoteThreadMerge(commits: 1, files: [], into: "main", state: "merged", summary: "x", token: "00", uncommitted: 0)
         #expect(mergeSheetOf(story(merge: merged, tidy: 4_200_000_000))!.tidy == "Removing its worktree, branch and build folders frees about 4.2 GB.")
         #expect(mergeSheetOf(story()) == nil)
+    }
+
+    private func sheet(_ tests: RemoteMergeTests?) -> MergeSheet {
+        mergeSheetOf(story(merge: RemoteThreadMerge(commits: 1, files: [], into: "main", state: "open", summary: "x", tests: tests, token: "t1", uncommitted: 0)))!
+    }
+
+    @Test func mergingAsksOverTestsRunningOrFailedOnThisBranchAndNotOverTheOthers() {
+        #expect(sheet(RemoteMergeTests(confirm: "running", running: true, stale: false)).confirm == .running)
+        #expect(sheet(RemoteMergeTests(confirm: "failed", failed: 2, last: "failed", passed: 310, running: false, stale: false)).confirm == .failed)
+        // Never ran, passed, or out of date: the Mac's button merges with no question, and so does the phone's.
+        #expect(sheet(RemoteMergeTests(running: false, stale: false)).confirm == nil)
+        #expect(sheet(RemoteMergeTests(last: "passed", passed: 12, running: false, stale: false)).confirm == nil)
+        #expect(sheet(RemoteMergeTests(failed: 1, last: "failed", running: false, stale: true)).confirm == nil)
+        #expect(sheet(nil).confirm == nil)
+        #expect(MergeConfirm.running.title == "Tests are still running. Merge anyway?")
+        #expect(MergeConfirm.failed.title == "Tests failed. Merge anyway?")
+    }
+
+    @Test func lanternsOwnRunIsToldInAWordOrTwo() {
+        #expect(sheet(RemoteMergeTests(running: true, stale: false)).ownTests.map { [$0.text, "\($0.failed)"] } == ["Lantern's tests are running…", "false"])
+        #expect(sheet(RemoteMergeTests(last: "passed", passed: 12, running: false, stale: false)).ownTests.map { [$0.text, "\($0.failed)"] } == ["Lantern's run: 12 passed", "false"])
+        #expect(sheet(RemoteMergeTests(failed: 2, last: "failed", running: false, stale: false)).ownTests.map { [$0.text, "\($0.failed)"] } == ["Lantern's run: 2 failed", "true"])
+        #expect(sheet(RemoteMergeTests(last: "timed_out", running: false, stale: false)).ownTests.map { [$0.text, "\($0.failed)"] } == ["Lantern's run timed out", "true"])
+        #expect(sheet(RemoteMergeTests(failed: 2, last: "failed", running: false, stale: true)).ownTests.map { [$0.text, "\($0.failed)"] } == ["Lantern's run: 2 failed (out of date: the branch changed since)", "false"])
+        #expect(sheet(RemoteMergeTests(running: false, stale: false)).ownTests == nil)
     }
 }

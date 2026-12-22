@@ -250,3 +250,112 @@ async fn a_verdict_with_text_that_reverses_or_hides_is_refused_like_one_with_a_n
         assert!(call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b", "verdict": bad})).await.is_err(), "{bad:?}");
     }
 }
+
+#[tokio::test]
+async fn what_tidying_up_frees_is_counted_once_however_often_the_story_is_asked_for() {
+    let (_host, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    std::fs::create_dir_all(wt.folder.join("target")).unwrap();
+    std::fs::write(wt.folder.join("target/big.bin"), vec![1u8; 50_000]).unwrap();
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b"})).await.unwrap();
+    o.approve_merge("w1").await.unwrap();
+    let first = o.thread_story("w1").await.unwrap().tidy_bytes.unwrap();
+    // Walking the tree again would see this; the count taken is the one kept.
+    std::fs::write(wt.folder.join("target/more.bin"), vec![1u8; 70_000]).unwrap();
+    assert_eq!(o.thread_story("w1").await.unwrap().tidy_bytes, Some(first));
+}
+
+async fn token_of(o: &Arc<Orchestra>) -> String {
+    o.thread_story("w1").await.unwrap().merge.unwrap().token
+}
+
+#[tokio::test]
+async fn the_phones_merge_asks_to_confirm_where_the_macs_button_does_and_not_elsewhere() {
+    let (_host, o, _r, _w) = setup();
+    proposed_worker(&o).await;
+    // Never ran: the Mac's button merges with no question, and so does the phone's (and the story says nothing needs confirming).
+    let merge = o.thread_story("w1").await.unwrap().merge.unwrap();
+    assert!(merge.tests.as_ref().is_some_and(|t| !t.running && t.last.is_none() && t.confirm.is_none()), "{merge:?}");
+    // A run that failed on this very branch: confirm, and the phone's merge is refused without a yes.
+    o.run_merge_tests("w1", sh("echo broke; exit 2")).await.unwrap();
+    let tests = o.thread_story("w1").await.unwrap().merge.unwrap().tests.unwrap();
+    assert_eq!((tests.last.as_deref(), tests.stale, tests.confirm.as_deref()), (Some("failed"), false, Some("failed")));
+    let token = token_of(&o).await;
+    let refused = o.approve_merge_from_phone("w1", &token, false).await.unwrap_err();
+    assert!(refused.contains("tests failed"), "{refused}");
+    assert_eq!(o.thread_story("w1").await.unwrap().merge.unwrap().state, "open", "nothing was merged");
+    // The branch moves on: the failure no longer describes it, and the Mac's button would not ask.
+    commit_in_worktree(&o, "w1", "c.txt", "c\n");
+    let tests = o.thread_story("w1").await.unwrap().merge.unwrap().tests.unwrap();
+    assert_eq!((tests.stale, tests.confirm), (true, None));
+}
+
+#[tokio::test]
+async fn the_phones_merge_over_failed_tests_goes_through_once_it_says_yes() {
+    let (_host, o, repo, _w) = setup();
+    proposed_worker(&o).await;
+    o.run_merge_tests("w1", sh("exit 2")).await.unwrap();
+    let token = token_of(&o).await;
+    o.approve_merge_from_phone("w1", &token, true).await.unwrap();
+    assert_eq!(o.thread_story("w1").await.unwrap().merge.unwrap().state, "merged");
+    assert!(repo.path().join("b.txt").is_file());
+}
+
+#[tokio::test]
+async fn the_phones_merge_is_refused_while_the_tests_run_unless_it_says_yes() {
+    let (_host, o, _r, _w) = setup();
+    proposed_worker(&o).await;
+    let slow = tokio::spawn({
+        let o = o.clone();
+        async move { o.run_merge_tests("w1", sh("sleep 30")).await }
+    });
+    for _ in 0..200 {
+        if o.merge_tests_info("w1").await.unwrap().running.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let tests = o.thread_story("w1").await.unwrap().merge.unwrap().tests.unwrap();
+    assert_eq!((tests.running, tests.confirm.as_deref()), (true, Some("running")));
+    let token = token_of(&o).await;
+    let refused = o.approve_merge_from_phone("w1", &token, false).await.unwrap_err();
+    assert!(refused.contains("still running"), "{refused}");
+    // Yes: merges, and the tests it was racing are stopped as the Mac's button stops them.
+    o.approve_merge_from_phone("w1", &token, true).await.unwrap();
+    assert!(slow.await.unwrap().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn the_phones_merge_names_the_proposal_it_showed_and_a_proposal_made_again_is_refused() {
+    let (_host, o, _r, _w) = setup();
+    proposed_worker(&o).await;
+    let shown = token_of(&o).await;
+    // The coordinator proposes again with the thread's newer work while the sheet is open.
+    commit_in_worktree(&o, "w1", "c.txt", "c\n");
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "x and c"})).await.unwrap();
+    let now = token_of(&o).await;
+    assert_ne!(shown, now);
+    let refused = o.approve_merge_from_phone("w1", &shown, true).await.unwrap_err();
+    assert!(refused.contains("changed while you looked"), "{refused}");
+    assert!(o.approve_merge_from_phone("w1", "", true).await.is_err());
+    // Nothing was merged, and the proposal it shows now is approved by its own name.
+    assert_eq!(o.thread_story("w1").await.unwrap().merge.unwrap().state, "open");
+    o.approve_merge_from_phone("w1", &now, false).await.unwrap();
+    assert_eq!(o.thread_story("w1").await.unwrap().merge.unwrap().state, "merged");
+}
+
+#[tokio::test]
+async fn the_phones_merge_is_refused_for_a_thread_with_no_proposal_open_or_one_already_merged() {
+    let (_host, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    assert!(o.approve_merge_from_phone("w1", "00aa", true).await.is_err());
+    assert!(o.approve_merge_from_phone("w9", "00aa", true).await.is_err());
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "x"})).await.unwrap();
+    let token = token_of(&o).await;
+    o.approve_merge_from_phone("w1", &token, false).await.unwrap();
+    let again = o.approve_merge_from_phone("w1", &token, true).await.unwrap_err();
+    assert!(again.contains("no merge proposal"), "{again}");
+}

@@ -1501,10 +1501,11 @@ public final class Sync {
         return try await ask(.threadPicture(.init(id: id, slot: slot)), as: RemoteImage.self)
     }
 
-    /// Approves the merge the thread's coordinator proposed: the Mac merges it exactly as its own Merge button does.
-    public func approveThreadMerge(_ slot: String) async throws {
+    /// Approves the merge the thread's coordinator proposed: the Mac merges it as its own Merge button does, for the proposal `token`
+    /// names (the one the user saw), and over tests that are running or failed only when `confirmed` says the user chose to.
+    public func approveThreadMerge(_ slot: String, token: String, confirmed: Bool) async throws {
         try need("threadexperience", "Update Lantern on your Mac to merge from here.")
-        _ = try await ask(.approveThreadMerge(.init(slot: slot)))
+        _ = try await ask(.approveThreadMerge(.init(confirmed: confirmed, slot: slot, token: token)))
     }
 
     // MARK: Terminal

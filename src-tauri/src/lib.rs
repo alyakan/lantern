@@ -1102,9 +1102,9 @@ impl remote::gateway::Host for RemoteHost {
         Box::pin(async move { app.state::<AppState>().orchestra.clone().thread_picture(&slot, &id).await })
     }
 
-    fn approve_thread_merge(&self, slot: String) -> remote::gateway::BoxFut<Result<(), String>> {
+    fn approve_thread_merge(&self, slot: String, token: String, confirmed: bool) -> remote::gateway::BoxFut<Result<(), String>> {
         let app = self.app.clone();
-        Box::pin(async move { app.state::<AppState>().orchestra.clone().approve_merge(&slot).await })
+        Box::pin(async move { app.state::<AppState>().orchestra.clone().approve_merge_from_phone(&slot, &token, confirmed).await })
     }
 
     fn set_answer_approvals(&self, slot: &str, on: bool) -> Result<(), String> {

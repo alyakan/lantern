@@ -213,8 +213,10 @@ describe("a thread's pill: dot, step and progress", () => {
     c = set(c, "s1", { proposals: [proposal("w1")] });
     expect(row(c, "w1")).toMatchObject({ dot: "done", pill: "Ready to merge" });
     const job = { id: "b", taskType: "local_bash", description: "cargo build", since: 1 };
-    const parked = row(set(three(), "w1", { status: "idle", todos: plan, backgroundTasks: [job] }), "w1");
+    const parked = row(set(three(), "w1", { status: "idle", todos: plan, backgroundTasks: [job], threadParked: true }), "w1");
     expect(parked).toMatchObject({ dot: "parked", pill: "2 of 5 · waiting on cargo build" });
+    // A job that still runs after the orchestra stopped holding the thread (the cap ran out, a dev server it was told of) is no park.
+    expect(row(set(three(), "w1", { status: "idle", todos: plan, backgroundTasks: [job], threadParked: false }), "w1").dot).toBe("done");
     // A job on a thread that is working is just working.
     expect(row(set(three(), "w3", { status: "running", backgroundTasks: [job] }), "w3").dot).toBe("working");
   });

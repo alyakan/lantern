@@ -85,6 +85,31 @@ func changesLine(_ s: RemoteThreadStory) -> String? {
     return "\(files) \(files == 1 ? "file" : "files") · +\(s.added ?? 0) −\(s.removed ?? 0)"
 }
 
+extension MergeConfirm {
+    init?(wire: String) {
+        switch wire {
+        case "running": self = .running
+        case "failed": self = .failed
+        default: return nil
+        }
+    }
+}
+
+/// What Lantern's own test run says, in a line; nil when it never ran.
+func ownTestsLine(_ t: RemoteMergeTests) -> StoryTests? {
+    if t.running { return StoryTests(text: "Lantern's tests are running…", failed: false) }
+    guard let last = t.last else { return nil }
+    let old = t.stale ? " (out of date: the branch changed since)" : ""
+    switch last {
+    case "passed":
+        return StoryTests(text: "Lantern's run: \(t.passed.map { "\($0) passed" } ?? "passed")\(old)", failed: false)
+    case "timed_out":
+        return StoryTests(text: "Lantern's run timed out\(old)", failed: !t.stale)
+    default:
+        return StoryTests(text: "Lantern's run: \(t.failed.map { "\($0) failed" } ?? "failed")\(old)", failed: !t.stale)
+    }
+}
+
 /// "4.2 GB", "310 MB", "12 KB": sizes as a person says them.
 public func bytesText(_ n: Int) -> String {
     let units: [(Double, String)] = [(1_000_000_000, "GB"), (1_000_000, "MB"), (1_000, "KB")]
@@ -109,14 +134,32 @@ public struct MergeSheet: Equatable, Sendable {
     public let moreFiles: Int
     /// Loose work that gets committed first: "2 files of loose work will be committed with it".
     public let loose: String?
+    /// The counts the thread reported.
     public let tests: [StoryTests]
-    /// Some test it reported failed: merging asks once more first.
-    public let testsFailed: Bool
+    /// Lantern's own run of the project's tests, as the Mac's merge card knows it: "Lantern's run: 12 passed", "still running…".
+    public let ownTests: StoryTests?
+    /// What the Mac's Merge button asks "merge anyway?" over (tests still running, or a run that failed on this very branch); the
+    /// phone asks the same, and sends the answer with the merge.
+    public let confirm: MergeConfirm?
+    /// Names this proposal: the merge is refused if the coordinator proposed it again since.
+    public let token: String
     public let pictures: [String]
     /// What the reviewer the coordinator asked found, when it said.
     public let verdict: String?
     /// After the merge: "Removing its worktree, branch and build folders frees about 4.2 GB."
     public let tidy: String?
+}
+
+public enum MergeConfirm: Equatable, Sendable {
+    case running, failed
+
+    /// The question put to the user.
+    public var title: String {
+        switch self {
+        case .running: "Tests are still running. Merge anyway?"
+        case .failed: "Tests failed. Merge anyway?"
+        }
+    }
 }
 
 public struct MergeFile: Equatable, Identifiable, Sendable {
@@ -136,13 +179,14 @@ public func mergeSheetOf(_ s: RemoteThreadStory) -> MergeSheet? {
     let commits = "\(m.commits) \(m.commits == 1 ? "commit" : "commits")"
     let files = "\(m.files.count) \(m.files.count == 1 ? "file" : "files")"
     let tests = s.tests.map(testsLine)
+    let own = m.tests.flatMap(ownTestsLine)
     return MergeSheet(
         state: state, into: m.into, summary: m.summary,
         changes: "\(commits) · \(files) · +\(added) −\(removed)",
         files: m.files.prefix(filesShown).map { MergeFile(path: $0.path, added: $0.added, removed: $0.removed) },
         moreFiles: max(0, m.files.count - filesShown),
         loose: m.uncommitted > 0 ? "\(m.uncommitted) \(m.uncommitted == 1 ? "file" : "files") of loose work will be committed with it." : nil,
-        tests: tests, testsFailed: tests.contains { $0.failed },
+        tests: tests, ownTests: own, confirm: m.tests?.confirm.flatMap { MergeConfirm(wire: $0) }, token: m.token,
         pictures: s.images.map(\.id), verdict: m.verdict,
         tidy: state == .merged ? s.tidyBytes.map { "Removing its worktree, branch and build folders frees about \(bytesText($0))." } : nil
     )

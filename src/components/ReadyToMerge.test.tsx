@@ -47,7 +47,7 @@ const story = (over: Partial<RemoteThreadStory> = {}): RemoteThreadStory => ({
   added: 86,
   removed: 1,
   images: [{ id: "a1", name: "login.png" }],
-  merge: { state: "open", into: "main", summary: "Adds the form.", commits: 3, files: proposal.files, uncommitted: 0, verdict: null },
+  merge: { state: "open", into: "main", summary: "Adds the form.", commits: 3, files: proposal.files, uncommitted: 0, verdict: null, token: "00aa11bb22cc33dd", tests: null },
   tidy_bytes: null,
   ...over,
 });

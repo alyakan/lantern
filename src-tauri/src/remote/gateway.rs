@@ -198,7 +198,7 @@ pub trait Host: Send + Sync + 'static {
         Box::pin(async { Err("Open this thread on your Mac.".to_string()) })
     }
     /// Approves the merge a thread's coordinator proposed, as the Mac's own Merge button does (the gateway has checked the chat is a thread).
-    fn approve_thread_merge(&self, _slot: String) -> BoxFut<Result<(), String>> {
+    fn approve_thread_merge(&self, _slot: String, _token: String, _confirmed: bool) -> BoxFut<Result<(), String>> {
         Box::pin(async { Err("Merge this on your Mac.".to_string()) })
     }
     /// Asks the window to turn a coordinator's "Let it answer its threads' approvals" on or off (the gateway has checked the chat is a Lead).
@@ -1842,9 +1842,12 @@ impl<'a> Session<'a> {
                 }
                 Ok(json(&host.thread_picture(slot, id).await?))
             }
-            Request::ApproveThreadMerge { slot } => {
+            Request::ApproveThreadMerge { slot, token, confirmed } => {
                 self.thread_slot(&slot)?;
-                host.approve_thread_merge(slot).await.map(|()| serde_json::Value::Null)
+                if token.is_empty() || token.len() > 64 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err("That merge changed while you looked. Open it again to see what it is now.".into());
+                }
+                host.approve_thread_merge(slot, token, confirmed).await.map(|()| serde_json::Value::Null)
             }
             Request::SetAnswerApprovals { slot, on } => {
                 let chat = self.gw.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
@@ -2345,8 +2348,8 @@ pub(crate) mod tests {
             self.switched.lock().unwrap().push(format!("{slot}:picture:{id}"));
             Box::pin(async { Err("no picture in this test".to_string()) })
         }
-        fn approve_thread_merge(&self, slot: String) -> BoxFut<Result<(), String>> {
-            self.switched.lock().unwrap().push(format!("{slot}:merge"));
+        fn approve_thread_merge(&self, slot: String, token: String, confirmed: bool) -> BoxFut<Result<(), String>> {
+            self.switched.lock().unwrap().push(format!("{slot}:merge:{token}:{confirmed}"));
             Box::pin(async { Ok(()) })
         }
         fn storage(&self) -> Result<protocol::RemoteStorage, String> {
@@ -4925,17 +4928,22 @@ pub(crate) mod tests {
         // The Mac's answer to the story is its own (this host has none), but the request got through to it.
         assert!(p.ask(Request::ThreadStory { slot: "w1".into() }).await.1.is_some());
         assert!(p.ask(Request::ThreadPicture { slot: "w1".into(), id: "00ff00ff00ff00ff".into() }).await.1.is_some());
-        assert!(p.ask(Request::ApproveThreadMerge { slot: "w1".into() }).await.1.is_none());
-        assert_eq!(*r.host.switched.lock().unwrap(), vec!["w1:story".to_string(), "w1:picture:00ff00ff00ff00ff".to_string(), "w1:merge".to_string()]);
+        let approve = |slot: &str, token: &str, confirmed: bool| Request::ApproveThreadMerge { slot: slot.into(), token: token.into(), confirmed };
+        assert!(p.ask(approve("w1", "00aa11bb22cc33dd", true)).await.1.is_none());
+        assert_eq!(*r.host.switched.lock().unwrap(), vec!["w1:story".to_string(), "w1:picture:00ff00ff00ff00ff".to_string(), "w1:merge:00aa11bb22cc33dd:true".to_string()]);
         // Not a thread (a coordinator, a chat that isn't open): none of the three reaches the Mac.
         for slot in ["lead", "nope"] {
             assert!(p.ask(Request::ThreadStory { slot: slot.into() }).await.1.is_some(), "{slot}");
             assert!(p.ask(Request::ThreadPicture { slot: slot.into(), id: "00ff".into() }).await.1.is_some(), "{slot}");
-            assert!(p.ask(Request::ApproveThreadMerge { slot: slot.into() }).await.1.is_some(), "{slot}");
+            assert!(p.ask(approve(slot, "00aa11bb22cc33dd", false)).await.1.is_some(), "{slot}");
         }
         // A picture id is a short run of hex digits: a path, a link or something long is turned away before the Mac sees it.
         for id in ["../../etc/passwd", "a/b", "", "zz", &"a".repeat(65)] {
             assert!(p.ask(Request::ThreadPicture { slot: "w1".into(), id: id.into() }).await.1.is_some(), "{id:?}");
+        }
+        // A merge with no proposal named (or a made-up one) is refused before the Mac is asked.
+        for token in ["", "not hex", &"a".repeat(65)] {
+            assert!(p.ask(approve("w1", token, true)).await.1.is_some(), "{token:?}");
         }
         assert_eq!(r.host.switched.lock().unwrap().len(), 3);
     }

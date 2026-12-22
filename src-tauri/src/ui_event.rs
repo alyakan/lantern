@@ -248,6 +248,10 @@ pub enum UiEvent {
     /// On a worker's slot: its claude was stopped to save memory (`asleep`), or started again (not): the conversation is kept,
     /// and a message from its Lead or the user wakes it.
     AgentAsleep { asleep: bool },
+    /// On a worker's slot: its turn ended while a background job runs and its coordinator is not told yet (`parked`), or that no
+    /// longer holds (its work went on, the jobs ended, the cap ran out or the user stopped it). Said by the orchestra, which alone
+    /// knows: the pills show it. Never kept with the conversation.
+    ThreadParked { parked: bool },
     /// On a worker's slot: its worktree is being set up before it starts (see setup.rs). `phase`: "running" (command number
     /// `index` of `total` is running; `line` is what it printed last), "failed" (it stopped at `command`, for `reason`, with the
     /// end of what it printed in `tail`) or "done" (the worker starts now, or was told to start without the rest).

@@ -28,7 +28,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// One short line for the chat's row: the tool it is in while it works, else the last thing it said (None until it has done
     /// either, and from a Mac that doesn't say).
     public var preview: String?
-    /// For a thread, from a Mac whose Welcome lists "threadprogress": how far its own checklist has got and what it waits on.
+    /// For a thread, from a Mac whose Welcome lists "threadexperience": how far its own checklist has got and what it waits on.
     public var progress: RemoteThreadProgress?
     /// The project's folder name (not its whole path).
     public var project: String?

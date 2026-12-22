@@ -128,6 +128,8 @@ describe("mergeSheet", () => {
     ],
     uncommitted: 0,
     verdict: null,
+    token: "00aa11bb22cc33dd",
+    tests: null,
   };
 
   it("is nothing before the branch was proposed", () => {

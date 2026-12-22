@@ -108,7 +108,7 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
     const resolved = !!meta.resolved;
     const asks = status === "waiting" ? asksOf(s.items) : null;
     const progress = progressOf(s.todos);
-    const parked = status === "idle" && s.backgroundTasks.length > 0 && !ready;
+    const parked = status === "idle" && s.threadParked && s.backgroundTasks.length > 0 && !ready;
     const dot: ThreadDot = status === "waiting" ? "needs" : parked ? "parked" : status === "working" || status === "starting" ? "working" : "done";
     rows.get(groupOf(status, ready, resolved))!.push({
       slot,

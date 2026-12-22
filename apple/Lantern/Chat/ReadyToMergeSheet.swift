@@ -5,7 +5,8 @@ import SwiftUI
 import UIKit
 
 /// A thread's branch, ready to merge: what changed, how its tests went, the pictures it made, what the coordinator's reviewer said.
-/// Merge to main (the Mac merges it as its own button does, and the tests that failed are asked about once more), Send back… (a note to
+/// Merge to main (the Mac merges it as its own button does, and asks "merge anyway?" over tests that are running or failed, as it does),
+/// Send back… (a note to
 /// the thread), or Later. After a merge it offers to remove the thread's worktree, branch and build folders, and says what that frees.
 struct ReadyToMergeSheet: View {
     let slot: String
@@ -15,7 +16,8 @@ struct ReadyToMergeSheet: View {
     @State private var story: RemoteThreadStory?
     @State private var pictures: [String: UIImage] = [:]
     @State private var merging = false
-    @State private var confirming = false
+    /// The question to put before merging over tests that are running or failed, and the proposal it is about.
+    @State private var confirming: (kind: MergeConfirm, token: String)?
     @State private var sendingBack = false
     @State private var note = ""
     @State private var problem: String?
@@ -31,7 +33,7 @@ struct ReadyToMergeSheet: View {
                         Text(story.name).font(.lantern(.heading)).foregroundStyle(theme.ink)
                         if !sheet.summary.isEmpty { Text(sheet.summary).font(.lantern(.callout)).foregroundStyle(theme.ink2) }
                         section("What changed") { changes(sheet) }
-                        if !sheet.tests.isEmpty { section("Tests") { tests(sheet) } }
+                        if !sheet.tests.isEmpty || sheet.ownTests != nil { section("Tests") { tests(sheet) } }
                         if !sheet.pictures.isEmpty { section("Proof") { proof(sheet.pictures) } }
                         if let verdict = sheet.verdict { section("The reviewer") { Text(verdict).font(.lantern(.callout)).foregroundStyle(theme.ink) } }
                         if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").font(.lantern(.footnote)).foregroundStyle(theme.del) }
@@ -52,13 +54,19 @@ struct ReadyToMergeSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
-        .task { await reload() }
+        .task {
+            await reload()
+            #if DEBUG
+                // `-at thread-merge-failed`: the question the phone puts over a failed run, shown without a tap.
+                if Fixture.at == "thread-merge-failed", let s = story.flatMap(mergeSheetOf), let kind = s.confirm { confirming = (kind, s.token) }
+            #endif
+        }
         .sheet(isPresented: $sendingBack) { sendBack.themed().presentationDetents([.medium]) }
         .sheet(item: $shown) { request in PictureSheet(slot: request.slot, id: request.id).themed() }
-        .alert("Tests failed. Merge anyway?", isPresented: $confirming) {
+        .alert(confirming?.kind.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { ask in
             Button("Go back", role: .cancel) {}
-            Button("Merge anyway", role: .destructive) { merge() }
-        } message: {
+            Button("Merge anyway", role: .destructive) { merge(token: ask.token, confirmed: true) }
+        } message: { _ in
             Text("Only merge over this if you know why.")
         }
     }
@@ -96,7 +104,7 @@ struct ReadyToMergeSheet: View {
 
     private func tests(_ sheet: MergeSheet) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(sheet.tests.enumerated()), id: \.offset) { _, t in
+            ForEach(Array((sheet.tests + [sheet.ownTests].compactMap { $0 }).enumerated()), id: \.offset) { _, t in
                 HStack(spacing: 6) {
                     Image(systemName: t.failed ? "xmark.circle.fill" : "checkmark.circle.fill").foregroundStyle(t.failed ? theme.del : theme.done)
                     Text(t.text).foregroundStyle(t.failed ? theme.del : theme.ink)
@@ -131,7 +139,7 @@ struct ReadyToMergeSheet: View {
         case .open:
             VStack(spacing: 10) {
                 Button {
-                    if sheet.testsFailed { confirming = true } else { merge() }
+                    mergeTapped(sheet.token)
                 } label: {
                     Text(merging ? "Merging…" : "Merge to main")
                         .font(.lantern(.body).weight(.semibold))
@@ -210,8 +218,40 @@ struct ReadyToMergeSheet: View {
         }
     }
 
-    /// Asks the Mac to merge, then looks until it says it did (or the proposal went).
-    private func merge() {
+    /// Merge was pressed on the proposal `token` names. The tests are looked at again first, as the Mac's button does (a thread may
+    /// have fixed the branch since the sheet was drawn), and if they are running or failed the user is asked once more; a proposal
+    /// that changed meanwhile is shown as it is now, and not merged.
+    private func mergeTapped(_ token: String) {
+        problem = nil
+        merging = true
+        Task {
+            defer { merging = false }
+            #if DEBUG
+                if Fixture.requested != nil { confirming = story.flatMap(mergeSheetOf).flatMap { s in s.confirm.map { ($0, s.token) } }; return }
+            #endif
+            guard let fresh = try? await loadStory(model, slot) else {
+                problem = "The Mac didn't answer. Try again."
+                return
+            }
+            story = fresh
+            guard let now = mergeSheetOf(fresh), now.state == .open else {
+                problem = "It changed before it could be merged. The coordinator can propose it again."
+                return
+            }
+            guard now.token == token else {
+                problem = "It changed while you looked. Check what it is now, then merge."
+                return
+            }
+            if let kind = now.confirm {
+                confirming = (kind, token)
+            } else {
+                await approve(token: token, confirmed: false)
+            }
+        }
+    }
+
+    /// Asks the Mac to merge the proposal `token` names, after the user said yes to any question over the tests.
+    private func merge(token: String, confirmed: Bool) {
         problem = nil
         merging = true
         Task {
@@ -219,18 +259,23 @@ struct ReadyToMergeSheet: View {
             #if DEBUG
                 if Fixture.requested != nil { return }
             #endif
-            do {
-                try await model.sync.approveThreadMerge(slot)
-                for _ in 0 ..< 20 {
-                    await reload()
-                    if story?.merge?.state != "open" { break }
-                    try? await Task.sleep(for: .milliseconds(700))
-                }
-                if story?.merge == nil { problem = "It changed before it could be merged. The coordinator can propose it again." }
-            } catch {
-                problem = error.localizedDescription
+            await approve(token: token, confirmed: confirmed)
+        }
+    }
+
+    /// Sends the merge, then looks until the Mac says it did (or the proposal went).
+    private func approve(token: String, confirmed: Bool) async {
+        do {
+            try await model.sync.approveThreadMerge(slot, token: token, confirmed: confirmed)
+            for _ in 0 ..< 20 {
                 await reload()
+                if story?.merge?.state != "open" { break }
+                try? await Task.sleep(for: .milliseconds(700))
             }
+            if story?.merge == nil { problem = "It changed before it could be merged. The coordinator can propose it again." }
+        } catch {
+            problem = error.localizedDescription
+            await reload()
         }
     }
 
