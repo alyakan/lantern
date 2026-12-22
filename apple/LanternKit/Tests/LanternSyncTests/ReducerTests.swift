@@ -183,6 +183,19 @@ struct TurnTests {
         #expect(s.views["a"]?.stopping == false)
     }
 
+    @Test func aStepTheMacSaysWasTurnedAwayIsNotAFailure() {
+        let s = run(live([
+            user("go", at: 1),
+            .toolStarted(.init(name: "Bash", summary: "rm x", toolUseId: "t1")),
+            .toolFinished(.init(blocked: true, isError: true, toolUseId: "t1")),
+            .toolStarted(.init(name: "Bash", summary: "cargo test", toolUseId: "t2")),
+            .toolFinished(.init(isError: true, toolUseId: "t2")),
+        ]))
+        let steps = items(s).compactMap { item -> StepItem? in if case let .step(step) = item { step } else { nil } }
+        #expect(steps.map(\.blocked) == [true, false])
+        #expect(steps.map(\.isError) == [false, true])
+    }
+
     @Test func aFailureAfterTheStopIsOverIsAFailureAgain() {
         let s = run(live([
             .turnStopping,

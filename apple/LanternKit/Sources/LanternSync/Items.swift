@@ -70,6 +70,8 @@ public struct StepItem: Equatable, Hashable, Sendable, Codable {
     public var summary: String
     public var done = false
     public var isError = false
+    /// Turned away (declined, blocked by a permission or a hook, refused by the tool's own guard): not a failure of the work.
+    public var blocked = false
     public var edits: [FileEdit] = []
     public var tests: StepTests?
 
@@ -77,6 +79,21 @@ public struct StepItem: Equatable, Hashable, Sendable, Codable {
         self.id = id
         self.name = name
         self.summary = summary
+    }
+
+    // A step saved before `blocked` existed has none: it was told as it was.
+    enum CodingKeys: String, CodingKey { case id, name, summary, done, isError, blocked, edits, tests }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        summary = try c.decode(String.self, forKey: .summary)
+        done = try c.decodeIfPresent(Bool.self, forKey: .done) ?? false
+        isError = try c.decodeIfPresent(Bool.self, forKey: .isError) ?? false
+        blocked = try c.decodeIfPresent(Bool.self, forKey: .blocked) ?? false
+        edits = try c.decodeIfPresent([FileEdit].self, forKey: .edits) ?? []
+        tests = try c.decodeIfPresent(StepTests.self, forKey: .tests)
     }
 }
 

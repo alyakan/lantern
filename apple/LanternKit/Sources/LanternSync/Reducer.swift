@@ -118,7 +118,8 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         // A step the person's Stop cut short ends with an error result: that is the stop's doing, not the work failing.
         v.items = onStep(items, e.toolUseId) {
             $0.done = true
-            $0.isError = e.isError && !view.stopping
+            $0.isError = e.isError && e.blocked != true && !view.stopping
+            $0.blocked = e.isError && e.blocked == true && !view.stopping
         }
     case let .fileEdited(e):
         v.items = onStep(items, e.toolUseId) { s in

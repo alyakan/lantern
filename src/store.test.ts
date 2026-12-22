@@ -528,6 +528,14 @@ describe("reducer", () => {
     expect(s.status).not.toBe("waiting");
   });
 
+  it("a step that was turned away reads as stopped, and one that failed as an error", () => {
+    let s = ev(running, { kind: "tool_started", parent: null, tool_use_id: "t1", name: "Bash", summary: "rm x" });
+    s = ev(s, { kind: "tool_started", parent: null, tool_use_id: "t2", name: "Bash", summary: "cargo test" });
+    s = ev(s, { kind: "tool_finished", parent: null, tool_use_id: "t1", is_error: true, output: "PreToolUse:Bash hook error: Blocked: no" });
+    s = ev(s, { kind: "tool_finished", parent: null, tool_use_id: "t2", is_error: true, output: "error[E0308]: mismatched types" });
+    expect(s.items.map((it) => it.type === "tool" && it.status)).toEqual(["stopped", "error"]);
+  });
+
   it("stop_requested denies undecided permission cards", () => {
     let s = ev(running, { kind: "permission_requested", request_id: "perm-1", tool_name: "Bash", input: {} });
     s = reducer(s, { type: "stop_requested" });

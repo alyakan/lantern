@@ -183,27 +183,34 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
     }
 
     public struct ToolFinished: Codable, Sendable, Hashable {
+        /// The step was turned away (declined, blocked by a permission or a hook, or refused by the tool's own guard) and not a
+        /// failure of the work: shown calmly, never red. Left out when it wasn't, and from a Mac that doesn't say.
+        public var blocked: Bool?
         public var isError: Bool
         public var toolUseId: String
 
-        public init(isError: Bool, toolUseId: String) {
+        public init(blocked: Bool? = nil, isError: Bool, toolUseId: String) {
+            self.blocked = blocked
             self.isError = isError
             self.toolUseId = toolUseId
         }
 
         enum CodingKeys: String, CodingKey {
+            case blocked
             case isError = "is_error"
             case toolUseId = "tool_use_id"
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            blocked = try c.decodeIfPresent(Bool.self, forKey: .blocked)
             isError = try c.decode(Bool.self, forKey: .isError)
             toolUseId = try c.decode(String.self, forKey: .toolUseId)
         }
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(blocked, forKey: .blocked)
             try c.encode(isError, forKey: .isError)
             try c.encode(toolUseId, forKey: .toolUseId)
         }

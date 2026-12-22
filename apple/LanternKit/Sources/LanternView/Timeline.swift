@@ -71,7 +71,11 @@ private func toolWords(_ name: String) -> String {
 }
 
 /// One row of chips for a run of steps.
-public func stepChips(_ steps: [StepItem]) -> [StepChip] {
+public func stepChips(_ all: [StepItem]) -> [StepChip] {
+    // A step that was turned away (declined, blocked by a permission or a hook, refused by the tool's guard) never ran: it is not
+    // counted among what was done, and is told once, calmly, at the end. It is not a failure, so it is never red.
+    let turned = all.filter(\.blocked)
+    let steps = all.filter { !$0.blocked }
     var chips: [StepChip] = []
     func going(_ of: [StepItem]) -> Bool { of.contains { !$0.done } }
 
@@ -145,6 +149,7 @@ public func stepChips(_ steps: [StepItem]) -> [StepChip] {
     group("other", "Used \(plural(other.count, "other tool"))", other) { $0.name.isEmpty ? "A step" : "\($0.name)\($0.summary.isEmpty ? "" : " \($0.summary)")" }
     let failed = steps.filter(\.isError)
     if !failed.isEmpty { chips.append(StepChip(key: "failed", label: "\(plural(failed.count, "step")) failed", tone: .bad)) }
+    if !turned.isEmpty { chips.append(StepChip(key: "blocked", label: "\(plural(turned.count, "step")) didn't run", tone: .plain)) }
     return chips
 }
 

@@ -15,6 +15,12 @@ private func step(_ id: String, _ name: String, summary: String = "", done: Bool
     return .step(s)
 }
 
+private func turnedAway(_ id: String, _ name: String) -> Item {
+    guard case var .step(s) = step(id, name) else { fatalError() }
+    s.blocked = true
+    return .step(s)
+}
+
 private func stepsOf(_ items: [Item]) -> [StepItem] {
     items.compactMap { if case let .step(s) = $0 { s } else { nil } }
 }
@@ -131,6 +137,17 @@ struct ChipTests {
     @Test func anEditStillGoingIsTheEditsChip() {
         #expect(stepChips(stepsOf([step("1", "Edit", summary: "a.ts", done: false)])) == [StepChip(key: "edits", label: "Editing 1 file", tone: .plain, running: true)])
         #expect(stepChips(stepsOf([step("1", "Edit", isError: true)])).map(\.label) == ["Used 1 other tool", "1 step failed"])
+    }
+
+    /// Steps a permission, a hook or the tool's own guard turned away are routine: told once and calmly, never as failures.
+    @Test func stepsThatWereTurnedAwayDidNotRunAndAreNotFailures() {
+        let chips = stepChips(stepsOf([step("1", "Read"), turnedAway("2", "Bash"), turnedAway("3", "Bash"), step("4", "Edit", isError: true)]))
+        #expect(chips.map(\.label) == ["Read 1 file", "Used 1 other tool", "1 step failed", "2 steps didn't run"])
+        #expect(chips.first { $0.key == "blocked" }?.tone == .plain)
+        // Nothing but refusals: no "ran 2 commands", and no failure.
+        #expect(stepChips(stepsOf([turnedAway("1", "Bash"), turnedAway("2", "Bash")])).map(\.label) == ["2 steps didn't run"])
+        let line = activityLine(stepChips(stepsOf([turnedAway("1", "Bash"), turnedAway("2", "Bash")])))
+        #expect(!line.bad && line.failing.isEmpty && line.text == "2 steps didn't run")
     }
 }
 
