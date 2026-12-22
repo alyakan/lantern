@@ -36,6 +36,8 @@ struct ThreadStoryHeader: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var story: RemoteThreadStory?
     @State private var pictures: [String: UIImage] = [:]
+    /// Pictures the Mac no longer has (or that couldn't be read): never drawn, so no empty box is left in the row.
+    @State private var missing: Set<String> = []
     @State private var shown: PictureRequest?
     @State private var mergeSheet = false
     @State private var beat = false
@@ -82,7 +84,7 @@ struct ThreadStoryHeader: View {
             meta(header)
             if !header.steps.isEmpty { steps(header) }
             chips(header)
-            if !header.pictures.isEmpty { thumbnails(header.pictures) }
+            thumbnails(header.pictures.filter { !missing.contains($0) })
             if let sheet, sheet.state == .open {
                 Button { mergeSheet = true } label: {
                     Text("Ready to merge")
@@ -190,26 +192,38 @@ struct ThreadStoryHeader: View {
         }
     }
 
+    /// The pictures that exist: a quiet placeholder with a spinner while one is fetched, the picture fading in when it is here, and
+    /// one that can't be had taken out of the row (a row with none is not drawn at all).
+    @ViewBuilder
     private func thumbnails(_ ids: [String]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(ids, id: \.self) { id in
-                    Button { shown = PictureRequest(id: id, slot: slot) } label: {
-                        Group {
-                            if let image = pictures[id] {
-                                Image(uiImage: image).resizable().scaledToFill()
-                            } else {
-                                Rectangle().fill(theme.surface)
+        if !ids.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(ids, id: \.self) { id in
+                        Button { shown = PictureRequest(id: id, slot: slot) } label: {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.surface)
+                                if let image = pictures[id] {
+                                    Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
+                                } else {
+                                    ProgressView().controlSize(.small).tint(theme.muted)
+                                }
                             }
+                            .frame(width: 72, height: 72)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(theme.line, lineWidth: 0.5))
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: pictures[id] != nil)
                         }
-                        .frame(width: 72, height: 72)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("A picture the thread made")
-                    .accessibilityHint("Shows it in full")
-                    .task(id: id) {
-                        if pictures[id] == nil, let image = await loadPicture(model, slot, id) { pictures[id] = image }
+                        .buttonStyle(.plain)
+                        .disabled(pictures[id] == nil)
+                        .accessibilityLabel(pictures[id] == nil ? "A picture the thread made, loading" : "A picture the thread made")
+                        .accessibilityHint("Shows it in full")
+                        .task(id: id) {
+                            guard pictures[id] == nil else { return }
+                            let image = await loadPicture(model, slot, id)
+                            if Task.isCancelled { return }
+                            if let image { pictures[id] = image } else { missing.insert(id) }
+                        }
                     }
                 }
             }

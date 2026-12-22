@@ -46,7 +46,9 @@ export function bytesText(n: number): string {
   return `${n} bytes`;
 }
 
-export function testsLine(t: RemoteThreadTests): StoryTests {
+/** A run's counts, or null for a run that counted nothing (no tests ran yet: "swift 0 passed" says nothing). */
+export function testsLine(t: RemoteThreadTests): StoryTests | null {
+  if (t.passed === 0 && t.failed === 0) return null;
   return { text: t.failed > 0 ? `${t.framework} ${t.passed} passed, ${t.failed} failed` : `${t.framework} ${t.passed} passed`, failed: t.failed > 0 };
 }
 
@@ -75,7 +77,7 @@ export function storyHeader(s: RemoteThreadStory, now: number): StoryHeader {
     branch: s.branch,
     steps: s.steps.map((t, i) => ({ text: t.status === "in_progress" && t.active_form ? t.active_form : t.content, state: t.status === "completed" ? "done" : i === current ? "current" : "pending" })),
     stepsLine: s.steps.length ? `${done} of ${s.steps.length} steps` : null,
-    tests: s.tests.map(testsLine),
+    tests: s.tests.flatMap((t) => testsLine(t) ?? []),
     changes: s.files_changed === null ? null : `${s.files_changed} ${s.files_changed === 1 ? "file" : "files"} · +${s.added ?? 0} −${s.removed ?? 0}`,
     pictures: s.images.map((i) => i.id),
   };
@@ -108,7 +110,7 @@ export function mergeSheet(s: RemoteThreadStory): MergeSheetData | null {
   const state = m.state === "merged" ? "merged" : m.state === "declined" ? "declined" : "open";
   const added = m.files.reduce((n, f) => n + f.added, 0);
   const removed = m.files.reduce((n, f) => n + f.removed, 0);
-  const tests = s.tests.map(testsLine);
+  const tests = s.tests.flatMap((t) => testsLine(t) ?? []);
   return {
     state,
     into: m.into,

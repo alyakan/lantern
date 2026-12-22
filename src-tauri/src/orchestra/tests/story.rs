@@ -457,3 +457,57 @@ async fn a_card_drawn_again_with_a_new_verdict_has_another_token() {
     assert!(refused.contains("changed while you looked"), "{refused}");
     o.approve_merge_from_phone("w1", &after, true).await.unwrap();
 }
+
+#[tokio::test]
+async fn the_files_of_a_story_are_the_threads_own_work_not_the_difference_from_a_branch_that_is_elsewhere() {
+    let (_host, o, repo, _w) = setup();
+    // The project's checkout sits on a detached commit well ahead of `main` (so the thread has no branch it started on)...
+    git(repo.path(), &["checkout", "-q", "-b", "ahead"]);
+    for n in 0..5 {
+        std::fs::write(repo.path().join(format!("big{n}.txt")), "x\n".repeat(100)).unwrap();
+        git(repo.path(), &["add", "-A"]);
+        git(repo.path(), &["commit", "-q", "-m", &format!("big{n}")]);
+    }
+    git(repo.path(), &["checkout", "-q", "--detach"]);
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "mine.txt", "one\ntwo\n");
+    // ...and then the checkout goes back to a `main` that never had them: against that, the thread would own all of it.
+    git(repo.path(), &["checkout", "-q", "main"]);
+    let story = o.thread_story("w1").await.unwrap();
+    assert_eq!((story.files_changed, story.added, story.removed), (Some(1), Some(2), Some(0)), "{story:?}");
+}
+
+#[tokio::test]
+async fn a_test_run_that_counted_nothing_is_left_out_of_the_story_and_does_not_hide_an_earlier_count() {
+    let (_host, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    o.observe("w1", &test_run("swift", 0, 0));
+    assert!(o.thread_story("w1").await.unwrap().tests.is_empty());
+    o.observe("w1", &test_run("swift", 30, 0));
+    o.observe("w1", &test_run("swift", 0, 0));
+    let tests = o.thread_story("w1").await.unwrap().tests;
+    assert_eq!(tests.iter().map(|t| (t.framework.as_str(), t.passed)).collect::<Vec<_>>(), [("swift", 30)]);
+}
+
+#[tokio::test]
+async fn a_worktree_reset_onto_newer_work_counts_only_what_the_thread_did_after_it() {
+    let (_host, o, repo, _w) = setup();
+    spawn_idle(&o, "login").await;
+    // The remote's main moved on well past where the thread started (and the project's own `main` did not follow)...
+    git(repo.path(), &["checkout", "-q", "-b", "newer"]);
+    for n in 0..5 {
+        std::fs::write(repo.path().join(format!("big{n}.txt")), "x\n".repeat(100)).unwrap();
+        git(repo.path(), &["add", "-A"]);
+        git(repo.path(), &["commit", "-q", "-m", &format!("big{n}")]);
+    }
+    git(repo.path(), &["checkout", "-q", "main"]);
+    git(repo.path(), &["update-ref", "refs/remotes/origin/main", "refs/heads/newer"]);
+    git(repo.path(), &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    git(repo.path(), &["remote", "add", "origin", "https://example.invalid/x.git"]);
+    // ...and the thread's worktree was reset onto it, then did a little work.
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    git(&wt.folder, &["reset", "-q", "--hard", "refs/remotes/origin/main"]);
+    commit_in_worktree(&o, "w1", "mine.txt", "one\ntwo\n");
+    let story = o.thread_story("w1").await.unwrap();
+    assert_eq!((story.files_changed, story.added, story.removed), (Some(1), Some(2), Some(0)), "{story:?}");
+}

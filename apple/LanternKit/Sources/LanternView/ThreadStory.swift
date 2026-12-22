@@ -44,15 +44,15 @@ public func storyHeaderOf(_ s: RemoteThreadStory, now: Int) -> StoryHeader {
         StoryStep(id: i, text: (t.status == "in_progress" && !t.activeForm.isEmpty ? t.activeForm : t.content),
                   state: t.status == "completed" ? .done : i == current ? .current : .pending)
     }
-    let done = s.steps.filter { $0.status == "completed" }.count
     return StoryHeader(
         goal: s.goal,
         started: s.startedMs.map { "Started \(storyAgo($0, now: now))" },
         model: s.model.flatMap { $0.isEmpty ? nil : modelName($0) },
         branch: s.branch,
         steps: steps,
-        stepsLine: s.steps.isEmpty ? nil : "\(done) of \(s.steps.count) steps",
-        tests: s.tests.map(testsLine),
+        // The very count the checklist line over the box shows (planOf), so the two never differ.
+        stepsLine: s.steps.isEmpty ? nil : "\(planOf(s.steps).count) steps",
+        tests: s.tests.compactMap(testsLine),
         changes: changesLine(s),
         pictures: s.images.map(\.id)
     )
@@ -76,8 +76,10 @@ public func modelName(_ id: String) -> String {
     return "\(family.capitalized) \(digits.joined(separator: "."))".trimmingCharacters(in: .whitespaces)
 }
 
-func testsLine(_ t: RemoteThreadTests) -> StoryTests {
-    StoryTests(text: t.failed > 0 ? "\(t.framework) \(t.passed) passed, \(t.failed) failed" : "\(t.framework) \(t.passed) passed", failed: t.failed > 0)
+/// A run's counts, or nil for a run that counted nothing (no tests ran yet: "swift 0 passed" says nothing).
+func testsLine(_ t: RemoteThreadTests) -> StoryTests? {
+    if t.passed == 0, t.failed == 0 { return nil }
+    return StoryTests(text: t.failed > 0 ? "\(t.framework) \(t.passed) passed, \(t.failed) failed" : "\(t.framework) \(t.passed) passed", failed: t.failed > 0)
 }
 
 func changesLine(_ s: RemoteThreadStory) -> String? {
@@ -178,7 +180,7 @@ public func mergeSheetOf(_ s: RemoteThreadStory) -> MergeSheet? {
     let removed = m.files.reduce(0) { $0 + $1.removed }
     let commits = "\(m.commits) \(m.commits == 1 ? "commit" : "commits")"
     let files = "\(m.files.count) \(m.files.count == 1 ? "file" : "files")"
-    let tests = s.tests.map(testsLine)
+    let tests = s.tests.compactMap(testsLine)
     let own = m.tests.flatMap(ownTestsLine)
     return MergeSheet(
         state: state, into: m.into, summary: m.summary,

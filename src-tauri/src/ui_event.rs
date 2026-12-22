@@ -283,9 +283,47 @@ pub enum UiEvent {
     ParseError { line: String },
 }
 
+/// Whether a step's error output is a routine refusal and not the work failing: the person declined it, a permission or a hook
+/// blocked it, or the tool's own guard turned it away (a file edited before it was read). Claude reads these and carries on, so
+/// they are told apart from a step that really failed: calm words, never red.
+pub fn is_refusal(output: &str) -> bool {
+    let lower = output.to_lowercase();
+    const SIGNS: [&str; 11] = [
+        "doesn't want to proceed",
+        "doesn't want to take this action",
+        "tool use was rejected",
+        "haven't granted it yet",
+        "has been denied",
+        "permission denied by",
+        "hook error",
+        "blocked by",
+        "was blocked",
+        "has not been read yet",
+        "has been modified since read",
+    ];
+    lower.trim_start().starts_with("blocked:") || SIGNS.iter().any(|s| lower.contains(s))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_declined_blocked_or_guarded_step_is_a_refusal_and_a_failing_one_is_not() {
+        for refused in [
+            "The user doesn't want to proceed with this tool use. The tool use was rejected",
+            "Claude requested permissions to use Bash, but you haven't granted it yet.",
+            "Permission to use Edit has been denied.",
+            "PreToolUse:Bash hook error: Blocked: command contains chaining operator ';'.",
+            "Blocked: no.",
+            "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>",
+        ] {
+            assert!(is_refusal(refused), "{refused}");
+        }
+        for failed in ["error[E0308]: mismatched types", "Exit code 101\nthread 'main' panicked", "No such file or directory", ""] {
+            assert!(!is_refusal(failed), "{failed}");
+        }
+    }
 
     #[test]
     fn a_spawned_worker_carries_its_provider_when_it_is_known_and_the_field_is_absent_otherwise() {

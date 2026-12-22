@@ -12,7 +12,8 @@ private func todo(_ content: String, _ status: String, _ active: String? = nil) 
 struct PlanTests {
     @Test func countsWhatIsDoneAndSaysWhatIsBeingDoneNow() {
         let p = planOf([todo("A", "completed"), todo("B", "in_progress", "Doing B"), todo("C", "pending")])
-        #expect(p == PlanProgress(done: 1, total: 3, current: "Doing B", finished: false, count: "2 of 3"))
+        #expect(p == PlanProgress(done: 1, total: 3, current: "Doing B", finished: false, count: "1 of 3"))
+        // The thread story header says the very same.
     }
 
     @Test func namesTheFirstNotDoneWhenNothingIsInProgress() {

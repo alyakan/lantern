@@ -8,7 +8,7 @@ public struct PlanProgress: Equatable, Sendable {
     /// What is being done now ("Fixing the bug"), else the first step not done yet; nil once every step is done.
     public var current: String?
     public var finished: Bool
-    /// "3 of 5": the step under way, or with none under way how many are done.
+    /// "3 of 5": how many steps are done of all of them. The checklist line, the thread's story header and the Mac all say it so.
     public var count: String
 
     public init(done: Int, total: Int, current: String?, finished: Bool, count: String) {
@@ -29,7 +29,7 @@ public func planOf(_ todos: [RemoteTodo]) -> PlanProgress {
     let now = doing.map { todos[$0] } ?? todos.first { $0.status != "completed" }
     let current = now.map { $0.status == "in_progress" ? $0.activeForm : $0.content }
     return PlanProgress(done: done, total: todos.count, current: current, finished: !todos.isEmpty && done == todos.count,
-                        count: "\(doing.map { $0 + 1 } ?? done) of \(todos.count)")
+                        count: "\(done) of \(todos.count)")
 }
 
 public enum PlanStepState: Sendable, Equatable {

@@ -96,3 +96,16 @@ struct ThreadStoryTests {
         #expect(sheet(RemoteMergeTests(running: false, stale: false)).ownTests == nil)
     }
 }
+
+@Suite("What a story says before there is anything to say")
+struct StoryQuietTests {
+    @Test func aTestRunThatCountedNothingIsNotAChip() {
+        let h = storyHeaderOf(story(tests: [RemoteThreadTests(failed: 0, framework: "swift", passed: 0), RemoteThreadTests(failed: 0, framework: "cargo", passed: 5)]), now: 0)
+        #expect(h.tests.map(\.text) == ["cargo 5 passed"])
+    }
+
+    @Test func theStepsLineIsTheChecklistLinesCount() {
+        let todos = [todo("completed", "a"), todo("in_progress", "b"), todo("pending", "c")]
+        #expect(storyHeaderOf(story(steps: todos), now: 0).stepsLine == "\(planOf(todos).count) steps")
+    }
+}

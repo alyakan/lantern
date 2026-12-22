@@ -52,7 +52,8 @@ impl Story {
             UiEvent::Todos { parent: None, items } => {
                 self.todos = items.iter().take(TODOS_KEPT).map(|t| crate::ui_event::Todo { content: plain(&t.content, 160), status: t.status.clone(), active_form: plain(&t.active_form, 160) }).collect();
             }
-            UiEvent::TestRun { parent: None, run, .. } => {
+            // A run that counted nothing (no tests ran yet) is not worth a chip: "swift 0 passed" says nothing.
+            UiEvent::TestRun { parent: None, run, .. } if run.passed > 0 || run.failed > 0 => {
                 let framework = plain(&run.framework, 40);
                 let entry = (framework.clone(), run.passed, run.failed);
                 match self.tests.iter_mut().find(|t| t.0 == framework) {
@@ -253,7 +254,11 @@ impl Orchestra {
             let compare = base.or_else(|| wt2.as_ref().and_then(|w| w.base.clone())).or_else(|| repo.as_deref().and_then(|r| git::branch_of(r, env.as_deref())));
             let changes = match (&repo, &wt2, &compare) {
                 (Some(r), Some(w), Some(base)) if !gone && !w.branch.is_empty() => {
-                    let summary = git::branch_summary(r, base, &w.branch, env.as_deref()).ok();
+                    // Only the thread's own work: from where its branch leaves what it is compared with, the remote's default or the commit
+                    // it was made at, whichever is nearest. The branch to compare with alone may be behind or elsewhere, or the worktree
+                    // reset onto newer work, and would count the whole of the difference.
+                    let from = git::own_base(r, &w.branch, Some(base.as_str()), env.as_deref()).unwrap_or_else(|| base.clone());
+                    let summary = git::branch_summary(r, &from, &w.branch, env.as_deref()).ok();
                     let loose = git::verify_worktree(r, &w.root, env.as_deref()).and_then(|c| git::loose_files(&c, env.as_deref())).unwrap_or_default();
                     summary.map(|s| {
                         let paths: std::collections::HashSet<&str> = s.files.iter().map(|f| f.path.as_str()).collect();

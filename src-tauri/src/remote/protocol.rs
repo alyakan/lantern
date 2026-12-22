@@ -237,7 +237,15 @@ pub enum RemoteEvent {
     ToolStarted { tool_use_id: String, name: String, summary: String },
     /// The step ended; its output isn't sent with it (the phone shows steps as a line each): only a few kinds of step's output
     /// is sent, and only when asked for (Request::StepOutput).
-    ToolFinished { tool_use_id: String, is_error: bool },
+    ToolFinished {
+        tool_use_id: String,
+        is_error: bool,
+        /// The step was turned away (declined, blocked by a permission or a hook, or refused by the tool's own guard) and not a
+        /// failure of the work: shown calmly, never red. Left out when it wasn't, and from a Mac that doesn't say.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        blocked: bool,
+    },
     /// A file the step changed, as counts: its diff is a request of its own.
     FileEdited { tool_use_id: String, path: String, created: bool, added: u32, removed: u32 },
     TestsRan { tool_use_id: String, command: String, passed: u32, failed: u32, skipped: u32 },
@@ -344,7 +352,7 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
         U::TextDelta { parent: None, block_id, text } => R::TextDelta { block_id: block_id.clone(), text: text.clone() },
         U::AssistantText { parent: None, block_id, text } => R::AssistantText { block_id: block_id.clone(), text: text.clone() },
         U::ToolStarted { parent: None, tool_use_id, name, summary } => R::ToolStarted { tool_use_id: tool_use_id.clone(), name: name.clone(), summary: summary.clone() },
-        U::ToolFinished { parent: None, tool_use_id, is_error, .. } => R::ToolFinished { tool_use_id: tool_use_id.clone(), is_error: *is_error },
+        U::ToolFinished { parent: None, tool_use_id, is_error, output } => R::ToolFinished { tool_use_id: tool_use_id.clone(), is_error: *is_error, blocked: *is_error && crate::ui_event::is_refusal(output) },
         U::EditApplied { parent: None, tool_use_id, path, created, hunks, .. } => {
             let count = |mark: char| hunks.iter().flat_map(|h| &h.lines).filter(|l| l.starts_with(mark)).count() as u32;
             R::FileEdited { tool_use_id: tool_use_id.clone(), path: path.clone(), created: *created, added: count('+'), removed: count('-') }

@@ -553,6 +553,52 @@ fn usable_ref(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && !name.chars().any(char::is_control)
 }
 
+/// The commit `branch` was made at, as its own log first noted it (a worker's branch is created from the commit it starts on), if it
+/// is still an ancestor of the branch.
+pub fn branch_start(repo: &Path, branch: &str, path_env: Option<&str>) -> Option<String> {
+    if !usable_ref(branch) {
+        return None;
+    }
+    let full = format!("refs/heads/{branch}");
+    let log = run(repo, &["reflog", "show", "--format=%H", &full], path_env).ok()?;
+    let start = log.lines().last()?.trim().to_string();
+    if start.len() != 40 || !start.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    run(repo, &["merge-base", "--is-ancestor", &start, &full], path_env).ok()?;
+    Some(start)
+}
+
+/// Where a branch's own work begins: of the commit it was made at, and where it leaves the branch it is compared with (`compare`)
+/// and the remote's default branch, as the last fetch left them, the one nearest its tip. A branch to compare with may be behind,
+/// or elsewhere altogether, and a worktree reset onto newer work is no longer near the commit it was made at: counting from either
+/// of those would take the difference between lines of history for the thread's work. None when none of them can be told.
+pub fn own_base(repo: &Path, branch: &str, compare: Option<&str>, path_env: Option<&str>) -> Option<String> {
+    if !usable_ref(branch) {
+        return None;
+    }
+    let full = format!("refs/heads/{branch}");
+    let mut candidates: Vec<String> = branch_start(repo, branch, path_env).into_iter().collect();
+    let remote = push_remote(repo, path_env);
+    let default = default_branch(repo, remote.as_deref(), path_env);
+    let remote_default = remote.zip(default).map(|(r, d)| format!("refs/remotes/{r}/{d}"));
+    for other in compare.into_iter().map(String::from).chain(remote_default) {
+        if !usable_ref(&other) {
+            continue;
+        }
+        if let Ok(fork) = run(repo, &["merge-base", &other, &full], path_env) {
+            if fork.len() == 40 {
+                candidates.push(fork);
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .filter_map(|c| run(repo, &["rev-list", "--count", &format!("{c}..{full}")], path_env).ok()?.parse::<u32>().ok().map(|n| (n, c)))
+        .min_by_key(|(n, _)| *n)
+        .map(|(_, c)| c)
+}
+
 pub fn branch_summary(repo: &Path, base: &str, branch: &str, path_env: Option<&str>) -> Result<BranchSummary, String> {
     if !usable_ref(base) || !usable_ref(branch) {
         return Err("The branch to compare isn't usable.".into());

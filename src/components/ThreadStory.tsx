@@ -25,10 +25,11 @@ export function useThreadStory(slot: string, refreshKey: string): RemoteThreadSt
 /** Pictures already fetched, so scrolling back to a thread doesn't ask for them again. */
 const pictures = new Map<string, string>();
 
-/** A picture a thread made, as a data address; null while it loads or when it couldn't be read. */
-export function usePicture(slot: string, id: string): string | null {
+/** A picture a thread made, as a data address (null while it loads), and whether it turned out not to be there to be had. */
+export function usePicture(slot: string, id: string): { src: string | null; missing: boolean } {
   const key = `${slot}:${id}`;
   const [src, setSrc] = useState<string | null>(pictures.get(key) ?? null);
+  const [missing, setMissing] = useState(false);
   useEffect(() => {
     if (pictures.has(key)) return setSrc(pictures.get(key)!);
     let live = true;
@@ -38,25 +39,28 @@ export function usePicture(slot: string, id: string): string | null {
         pictures.set(key, url);
         if (live) setSrc(url);
       },
-      () => {},
+      () => live && setMissing(true),
     );
     return () => {
       live = false;
     };
   }, [key, slot, id]);
-  return src;
+  return { src, missing };
 }
 
 /** The pictures a thread made, as small squares; one opens full size. */
 export function Thumbnails({ slot, images, size = 64 }: { slot: string; images: RemoteThreadStory["images"]; size?: number }) {
   const [open, setOpen] = useState<RemoteThreadStory["images"][number] | null>(null);
-  if (images.length === 0) return null;
+  // Pictures the machine no longer has are left out, so the row never holds an empty box.
+  const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
+  const shown = images.filter((img) => !missing.has(img.id));
+  if (shown.length === 0) return null;
   return (
     <>
       <ul className="story-shots" aria-label="Pictures it made">
-        {images.map((img) => (
+        {shown.map((img) => (
           <li key={img.id}>
-            <Shot slot={slot} id={img.id} name={img.name} size={size} onOpen={() => setOpen(img)} />
+            <Shot slot={slot} id={img.id} name={img.name} size={size} onOpen={() => setOpen(img)} onMissing={() => setMissing((m) => new Set(m).add(img.id))} />
           </li>
         ))}
       </ul>
@@ -65,17 +69,20 @@ export function Thumbnails({ slot, images, size = 64 }: { slot: string; images: 
   );
 }
 
-function Shot({ slot, id, name, size, onOpen }: { slot: string; id: string; name: string; size: number; onOpen: () => void }) {
-  const src = usePicture(slot, id);
+function Shot({ slot, id, name, size, onOpen, onMissing }: { slot: string; id: string; name: string; size: number; onOpen: () => void; onMissing: () => void }) {
+  const { src, missing } = usePicture(slot, id);
+  useEffect(() => {
+    if (missing) onMissing();
+  }, [missing, onMissing]);
   return (
-    <button type="button" className="story-shot" style={{ width: size, height: size }} aria-label={`Open ${name} full size`} title={name} onClick={onOpen}>
+    <button type="button" className="story-shot" style={{ width: size, height: size }} aria-label={src ? `Open ${name} full size` : `${name}, loading`} aria-busy={!src} disabled={!src} title={name} onClick={onOpen}>
       {src ? <img src={src} alt={name} /> : <span className="story-shot-wait" aria-hidden />}
     </button>
   );
 }
 
 function FullPicture({ slot, id, name, onClose }: { slot: string; id: string; name: string; onClose: () => void }) {
-  const src = usePicture(slot, id);
+  const { src, missing } = usePicture(slot, id);
   const title = useId();
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -95,7 +102,7 @@ function FullPicture({ slot, id, name, onClose }: { slot: string; id: string; na
             Close
           </button>
         </div>
-        {src ? <img src={src} alt={name} /> : <div className="empty">Loading…</div>}
+        {src ? <img src={src} alt={name} /> : <div className="empty">{missing ? "That picture isn't there any more." : "Loading…"}</div>}
       </div>
     </div>
   );

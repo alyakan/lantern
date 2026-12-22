@@ -64,6 +64,10 @@ describe("testsLine", () => {
     expect(testsLine({ framework: "vitest", passed: 4, failed: 0 })).toEqual({ text: "vitest 4 passed", failed: false });
     expect(testsLine({ framework: "cargo", passed: 4, failed: 2 })).toEqual({ text: "cargo 4 passed, 2 failed", failed: true });
   });
+
+  it("says nothing for a run that counted nothing", () => {
+    expect(testsLine({ framework: "swift", passed: 0, failed: 0 })).toBeNull();
+  });
 });
 
 describe("storyHeader", () => {
