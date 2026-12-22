@@ -173,6 +173,8 @@ export interface MergeProposal {
   uncommitted: number;
   /** The loose files' names: what approving commits on top of the branch before it is merged. */
   loose: string[];
+  /** What the coordinator's reviewer found, when the coordinator said (shown on the Ready to merge sheet). */
+  verdict?: string | null;
   status: "open" | "merged" | "declined";
   /** Why the last approval didn't merge (conflicting files, a dirty checkout); the proposal stays open to try again. */
   problem: string | null;
@@ -891,7 +893,7 @@ function applyEvent(state: State, ev: UiEvent): State {
     case "review_target":
       return { ...state, reviewTarget: { pr: ev.pr, base: ev.base } };
     case "merge_proposed": {
-      const proposal: MergeProposal = { worker: ev.worker, name: ev.name, branch: ev.branch, into: ev.into, summary: ev.summary, commits: ev.commits, files: ev.files, uncommitted: ev.uncommitted, loose: ev.loose, status: "open", problem: null, attempts: 0, at: Date.now() };
+      const proposal: MergeProposal = { worker: ev.worker, name: ev.name, branch: ev.branch, into: ev.into, summary: ev.summary, commits: ev.commits, files: ev.files, uncommitted: ev.uncommitted, loose: ev.loose, verdict: ev.verdict ?? null, status: "open", problem: null, attempts: 0, at: Date.now() };
       return { ...state, proposals: [...state.proposals.filter((p) => p.worker !== ev.worker), proposal] };
     }
     case "thread_suggestions":

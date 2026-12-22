@@ -740,6 +740,7 @@ async function playOrchestraTurn(slot: string) {
  * can say it is quiet. An interrupt ends its turn, as the real one does.
  */
 const QUIET = typeof location !== "undefined" && new URLSearchParams(location.search).has("quiet");
+const NO_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("noask");
 const THREAD_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("threadask");
 const pendingInterrupt: Record<string, () => void> = {};
 /** The threads in the middle of a turn, which don't follow their coordinator to another account until it ends. */
@@ -747,8 +748,14 @@ const mockBusy = new Set<string>();
 /** ?movefails=w1: that thread's claude doesn't start on the other account the first time (its name or id, or part of one). */
 const mockMoveFails = new Set(typeof location === "undefined" ? [] : new URLSearchParams(location.search).getAll("movefails"));
 
+/** What a mock thread planned and reported, for its story header and its Ready to merge sheet. */
+const mockStory: Record<string, { todos: { content: string; status: string; active_form: string }[]; tests: { framework: string; passed: number; failed: number }[]; merged: boolean; started: number }> = {};
+const PLANS: Record<string, string[]> = { w1: ["Read the auth screens", "Build the form", "Check it on a small window", "Write the tests"], w2: ["Read the signup route", "Add the checks", "Write the tests"], w3: ["List the routes", "Find the undocumented ones"] };
+const planOf = (id: string, doneCount: number, running: boolean) => (PLANS[id] ?? []).map((content, i) => ({ content, active_form: `${content.replace(/^\w+/, (v) => v.replace(/e?$/, "ing"))}`, status: i < doneCount ? "completed" : running && i === doneCount ? "in_progress" : "pending" }));
+
 async function playWorker(main: string, w: (typeof MOCK_WORKERS)[number]) {
   const send = sendTo(w.id);
+  mockStory[w.id] = { todos: planOf(w.id, 0, true), tests: [], merged: false, started: Date.now() - 14 * 60000 };
   await sleep(500 + Number(w.id.slice(1)) * 400);
   // Signup validation drifts to Opus, which its card shows in amber.
   await send({ kind: "session_started", session_id: `mock-${w.id}`, model: slotProvider[w.id] === "codex" ? "gpt-5-codex" : w.id === "w2" ? "claude-opus-5-5" : "claude-sonnet-5-5", cwd: FOLDER, permission_mode: "auto", claude_version: "2.1.284" });
@@ -761,6 +768,8 @@ async function playWorker(main: string, w: (typeof MOCK_WORKERS)[number]) {
     await sleep(450);
     await send({ kind: "tool_finished", parent: null, tool_use_id: `${w.id}-t${i}`, is_error: false, output: "ok" });
   }
+  mockStory[w.id].todos = planOf(w.id, 1, true);
+  await send({ kind: "todos", parent: null, items: mockStory[w.id].todos });
   if (QUIET && w.id === "w2") {
     await new Promise<void>((resolve) => (pendingInterrupt[w.id] = resolve));
     await send({ kind: "turn_done", is_error: false, result: null, cost_usd: 0, duration_ms: 1000, auth_hint: false, denied: 0, context_window: 200_000 });
@@ -772,7 +781,8 @@ async function playWorker(main: string, w: (typeof MOCK_WORKERS)[number]) {
     await send({ kind: "edit_applied", parent: null, tool_use_id: `${w.id}-e`, path: `${FOLDER}/${w.file}`, created: true, hunks: [{ old_start: 0, old_lines: 0, new_start: 1, new_lines: 3, lines: ["+export function validate(value: string) {", "+  return value.trim().length > 0;", "+}"] }] });
     await send({ kind: "tool_finished", parent: null, tool_use_id: `${w.id}-e`, is_error: false, output: "ok" });
   }
-  if (w.ask) {
+  // &noask: no thread stops to ask, so the coordinator reaches its merge proposal by itself.
+  if (w.ask && !NO_ASK) {
     await send({ kind: "permission_requested", request_id: `perm-${w.id}`, tool_name: "Bash", input: { command: "npm test -- signup" } });
     await new Promise<boolean>((resolve) => (pendingPermission[w.id] = resolve));
   }
@@ -782,6 +792,16 @@ async function playWorker(main: string, w: (typeof MOCK_WORKERS)[number]) {
     await send({ kind: "permission_requested", request_id: `ask-${w.id}`, tool_name: "AskUserQuestion", input: { questions } });
     await new Promise<boolean>((resolve) => (pendingPermission[w.id] = resolve));
   }
+  if (w.id !== "w3") {
+    const passed = w.id === "w1" ? 6 : 9;
+    mockStory[w.id].tests = [{ framework: "vitest", passed, failed: 0 }];
+    await send({ kind: "tool_started", parent: null, tool_use_id: `${w.id}-vt`, name: "Bash", summary: "npx vitest run" });
+    await sleep(300);
+    await send({ kind: "tool_finished", parent: null, tool_use_id: `${w.id}-vt`, is_error: false, output: `Tests  ${passed} passed (${passed})` });
+    await send({ kind: "test_run", parent: null, tool_use_id: `${w.id}-vt`, command: "npx vitest run", run: { framework: "vitest", outcome: "passed", passed, failed: 0, skipped: 0, duration_ms: 1100, cases: [], tail: `Tests  ${passed} passed (${passed})` } });
+  }
+  mockStory[w.id].todos = planOf(w.id, (PLANS[w.id] ?? []).length, false);
+  await send({ kind: "todos", parent: null, items: mockStory[w.id].todos });
   await streamText(send, `${w.id}:1`, w.final);
   if (slotProvider[w.id] === "codex") {
     await send({ kind: "turn_done", is_error: false, result: w.final, cost_usd: null, tokens: 9_400, session_cost_usd: null, session_tokens: 9_400, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
@@ -824,6 +844,7 @@ async function playOrchestraWake(slot: string, text: string) {
     await streamText(send, `ow:${done}`, "All three are done. The login form and the signup validation are ready, so I'm proposing the login branch for merging first.");
     await send({ kind: "tool_started", parent: null, tool_use_id: "merge-1", name: "mcp__lantern__propose_merge", summary: "w1" });
     await sleep(300);
+    mockMerge.proposed = true;
     await send({
       kind: "merge_proposed",
       worker: "w1",
@@ -831,6 +852,7 @@ async function playOrchestraWake(slot: string, text: string) {
       branch: "lantern/login-form",
       into: "main",
       summary: "Adds the login form with inline validation. Its 6 tests pass.",
+      verdict: "The reviewer read the diff and found nothing that blocks it; one nit about a field name, left for later.",
       commits: 3,
       files: [{ path: "src/auth/LoginForm.tsx", added: 84, removed: 0 }, { path: "src/auth/LoginForm.test.tsx", added: 61, removed: 0 }, { path: "src/App.tsx", added: 2, removed: 1 }],
       uncommitted: 1,
@@ -840,6 +862,9 @@ async function playOrchestraWake(slot: string, text: string) {
   }
   await send({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 2500, auth_hint: false, denied: 0, context_window: HOT ? 200_000 : 1_000_000 });
 }
+
+/** Whether the mock coordinator has proposed the login branch yet (its thread's story then has a merge to show). */
+const mockMerge = { proposed: false };
 
 /** How many workers' notes the mock main agent has been told of, per chat. */
 const mockDone: Record<string, number> = {};
@@ -1247,11 +1272,20 @@ function autoplay(allow: boolean, openOnly: boolean, history = false) {
       box = await until(() => document.querySelector<HTMLTextAreaElement>(".composer textarea:not(:disabled)"));
     }
     const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
-    setValue.call(box, new URLSearchParams(location.search).has("longprompt") ? LONG_PROMPT : "Add retries with backoff to fetchJson for transient errors, then run the retry tests.");
+    const flags = new URLSearchParams(location.search);
+    // &threads: the message asks for threads, so the mock coordinator starts three (their pills show over the box). &openthread then
+    // opens the login thread once its branch is proposed (its story header); &sheet opens its Ready to merge sheet.
+    setValue.call(box, flags.has("longprompt") ? LONG_PROMPT : flags.has("threads") ? "Use threads: one for the login form, one for signup validation and one to audit the API docs." : "Add retries with backoff to fetchJson for transient errors, then run the retry tests.");
     box.dispatchEvent(new Event("input", { bubbles: true }));
     await sleep(50);
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     if (allow) (await until(() => [...document.querySelectorAll("button")].find((b) => /^Allow(⌘⏎)?$/.test(b.textContent ?? "")))).click();
+    if (flags.has("openthread")) {
+      await until(() => (mockMerge.proposed ? document.querySelector(".tpill") : null));
+      await sleep(800);
+      [...document.querySelectorAll<HTMLButtonElement>(".tpill")].find((b) => /^Login form/.test(b.getAttribute("aria-label") ?? ""))?.click();
+      if (flags.has("sheet")) (await until(() => document.querySelector<HTMLButtonElement>(".story-ready")))?.click();
+    }
   })();
 }
 
@@ -1987,7 +2021,26 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           void emit("aside-event", { aside: String(a.aside), note: "Stopped." }).catch(() => {});
           return null;
         // The user's answers to a worker's merge proposal, which the main agent's chat hears of.
+        case "orchestra_thread_story": {
+          const w = MOCK_WORKERS.find((x) => x.id === String(a.worker)) ?? MOCK_WORKERS[0];
+          const st = (mockStory[w.id] ??= { todos: planOf(w.id, 0, true), tests: [], merged: false, started: Date.now() - 14 * 60000 });
+          const files = w.id === "w1" ? [{ path: "src/auth/LoginForm.tsx", added: 84, removed: 0 }, { path: "src/auth/LoginForm.test.tsx", added: 61, removed: 0 }, { path: "src/App.tsx", added: 2, removed: 1 }] : [];
+          const images = w.id === "w1" ? [{ id: "a1", name: "login-empty.png" }, { id: "a2", name: "login-error.png" }, { id: "a3", name: "login-narrow.png" }] : w.id === "w2" ? [{ id: "b1", name: "signup.png" }] : [];
+          return {
+            slot: w.id, name: w.name, goal: w.brief.split(". ")[0], started_ms: st.started, model: w.id === "w2" ? "claude-opus-5-5" : "claude-sonnet-5-5",
+            branch: w.branch, base: w.branch ? "main" : null, steps: st.todos, tests: st.tests,
+            files_changed: w.branch ? files.length : null, added: w.branch ? 147 : null, removed: w.branch ? 1 : null, images,
+            merge: w.id === "w1" && mockMerge.proposed ? { state: st.merged ? "merged" : "open", into: "main", summary: "Adds the login form with inline validation. Its 6 tests pass.", commits: 3, files, uncommitted: 1, verdict: "The reviewer read the diff and found nothing that blocks it; one nit about a field name, left for later." } : null,
+            tidy_bytes: st.merged ? 4_200_000_000 : null,
+          };
+        }
+        case "orchestra_thread_picture": {
+          const hue = { a1: "#fb8c2a", a2: "#d9534f", a3: "#5b50f2", b1: "#00bfce" }[String(a.id)] ?? "#888";
+          const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="220"><rect width="320" height="220" rx="12" fill="${hue}"/><rect x="24" y="24" width="140" height="14" rx="7" fill="#fff" opacity=".85"/><rect x="24" y="60" width="272" height="34" rx="8" fill="#fff" opacity=".6"/><rect x="24" y="108" width="272" height="34" rx="8" fill="#fff" opacity=".6"/><rect x="24" y="162" width="120" height="34" rx="17" fill="#fff"/></svg>`;
+          return { media_type: "image/svg+xml", data: btoa(svg) };
+        }
         case "orchestra_approve_merge":
+          if (mockStory[String(a.worker)]) mockStory[String(a.worker)].merged = true;
           if (mockMain) void sendTo(mockMain)({ kind: "merge_resolved", worker: String(a.worker), outcome: "merged", detail: "main" });
           return null;
         case "orchestra_decline_merge":

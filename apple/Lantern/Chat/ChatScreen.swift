@@ -32,6 +32,8 @@ struct ChatScreen: View {
     /// On an iPad, what stands beside the chat instead of a sheet: its Changes, or a deck. One at a time.
     @State private var panel: ChatPanel?
     @State private var problem: String?
+    /// A thread's raw work is folded behind "Show the raw work" until asked for.
+    @State private var rawShown = false
     /// Photos attached to the next message.
     @State private var photos: [PickedImage] = []
     /// Long pastes taken out of the box and held above it, not sent yet.
@@ -231,9 +233,15 @@ struct ChatScreen: View {
         let sync = model.sync.state
         let others = otherChatsOf(sync.chats, coordinator: slot, now: now, workingSince: sync.workingSince)
         let threadsButton = threadsButtonOf(threads: threadsOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince), others: others)
+        let pills = threadPillsOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince, waiting: sync.waiting)
         VStack(spacing: 0) {
             // What a coordinator suggests stays over whatever holds the box; its threads' button sits beside it.
             SuggestedCard(slot: slot)
+            // One pill per open thread (its step and how far its checklist has got), when the Mac sends that.
+            if threadPillsShown, !pills.isEmpty {
+                ThreadPillsRow(pills: pills, open: openThread)
+                    .transition(.opacity)
+            }
             // No shared GlassEffectContainer: inside one, iOS draws the glass as a layer over the shapes' own content, and the
             // threads' count (which hangs off its circle) went under it. Each shape is its own glass.
             HStack(alignment: .bottom, spacing: 0) {
@@ -281,6 +289,29 @@ struct ChatScreen: View {
         .frame(maxWidth: 760)
     }
 
+    /// Whether the Mac sends progress, stories and merge sheets (a fixture has no Mac, so it says yes).
+    private var threadPillsShown: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.hasThreadExperience
+    }
+
+    /// What a thread's story header needs: nil for a chat that isn't a thread, or from a Mac that doesn't send stories.
+    private func storyContext(_ chat: RemoteChat?) -> (refresh: String, parent: String?)? {
+        guard threadPillsShown, let chat, chat.lead != nil, chat.lead != chat.slot else { return nil }
+        let parent = threadParentOf(model.sync.state.chats, slot: slot)?.title
+        return ("\(chat.activeAt)-\(chat.status)-\(chat.progress?.done ?? -1)-\(chat.readyToMerge == true)", parent)
+    }
+
+    /// A thread with a long conversation shows its header first and keeps the raw work folded: the last few rows only, until
+    /// "Show the raw work" is tapped. Never while something waits on you in it.
+    private func foldedRows(_ rows: [TimelineRow], chat: RemoteChat?) -> [TimelineRow] {
+        guard !rawShown, storyContext(chat) != nil, rows.count > 24 else { return rows }
+        if rows.contains(where: { if case .prompt = $0 { return true } else { return false } }) { return rows }
+        return Array(rows.suffix(6))
+    }
+
     /// The chat's own list: the rows, the "load earlier" button, the catching-up and working lines — and the message box
     /// under them. Its own method because the whole chain was one expression too big for the type-checker.
     @ViewBuilder
@@ -290,6 +321,9 @@ struct ChatScreen: View {
         let working = chat?.status == .working
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if let story = storyContext(chat) {
+                    ThreadStoryHeader(slot: slot, refresh: story.refresh, parentTitle: story.parent, back: { dismiss() })
+                }
                 if let view, view.hidden > 0 {
                     let fetching = model.sync.loadingEarlier.contains(slot)
                     Button { earlier() } label: {
@@ -303,7 +337,19 @@ struct ChatScreen: View {
                     .disabled(fetching)
                     .frame(maxWidth: .infinity)
                 }
-                ForEach(rows) { row in
+                let shownRows = foldedRows(rows, chat: chat)
+                if shownRows.count < rows.count {
+                    Button { rawShown = true } label: {
+                        Text("Show the raw work · \(rows.count - shownRows.count) earlier")
+                            .font(.lantern(.footnote).weight(.semibold))
+                            .foregroundStyle(theme.ink2)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 38)
+                            .background(theme.raised, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                ForEach(shownRows) { row in
                     TimelineRowView(row: row, actions: actions(rows), now: now)
                         .id(row.id)
                 }

@@ -19,6 +19,10 @@
             if requested == .chat, at == "asleep" { return "f" }
             // `-at thread`: a thread of chat "b", on top of it (`-at threads`: "b" with its Threads line).
             if requested == .chat, at == "thread" { return "t1" }
+            // `-at thread-story`: thread "Chat rows" of chat "b", with its story header (`thread-merge`: "Home screen", its Ready to merge
+            // sheet open; `thread-merged`: the same after the merge, offering to tidy up).
+            if requested == .chat, at == "thread-story" { return "t2" }
+            if requested == .chat, at == "thread-merge" || at == "thread-merged" { return "t3" }
             // `-at photos`: a quiet chat with two photos attached in its box.
             if requested == .chat, at == "photos" { return "a" }
             // `-at paste`: a chat with a long paste and a code block held above its box, and a long message of yours in it.
@@ -43,6 +47,42 @@
         static var at: String? {
             let args = ProcessInfo.processInfo.arguments
             return args.firstIndex(of: "-at").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+        }
+
+        /// What the Mac would say of thread `slot`'s story (`-at thread-story`, `thread-merge`, `thread-merged`).
+        static func story(_ slot: String) -> RemoteThreadStory {
+            let now = Int(Date().timeIntervalSince1970 * 1000)
+            let ready = slot == "t3"
+            let merged = at == "thread-merged"
+            let files = [RemoteThreadFile(added: 118, path: "apple/Lantern/Home/HomeView.swift", removed: 12), RemoteThreadFile(added: 64, path: "apple/LanternKit/Sources/LanternView/Home.swift", removed: 3),
+                         RemoteThreadFile(added: 41, path: "apple/LanternKit/Tests/LanternViewTests/HomeTests.swift", removed: 0)]
+            let steps = ready
+                ? [RemoteTodo(activeForm: "Writing the home screen", content: "Write the home screen", status: "completed"), RemoteTodo(activeForm: "Testing it", content: "Test it", status: "completed")]
+                : [RemoteTodo(activeForm: "Writing the rows", content: "Write the rows", status: "completed"), RemoteTodo(activeForm: "Writing ChatRow.swift", content: "Write ChatRow.swift", status: "in_progress"),
+                   RemoteTodo(activeForm: "Checking it on a small phone", content: "Check it on a small phone", status: "pending"), RemoteTodo(activeForm: "Writing the tests", content: "Write the tests", status: "pending")]
+            let merge = ready ? RemoteThreadMerge(commits: 3, files: files, into: "main", state: merged ? "merged" : "open",
+                                                  summary: "Builds the home screen with the Saffron & Ink rows, and tests the grouping.", uncommitted: 0,
+                                                  verdict: "Reviewed: nothing serious. One small fix was made.") : nil
+            return RemoteThreadStory(added: ready ? 223 : 96, base: "main", branch: ready ? "lantern/home-screen" : "lantern/chat-rows", filesChanged: ready ? 3 : 2,
+                                     goal: ready ? "Build the home screen" : "Rebuild the chat rows in the Saffron & Ink style",
+                                     images: [RemoteThreadImage(id: "0a", name: "home.png"), RemoteThreadImage(id: "0b", name: "rows.png"), RemoteThreadImage(id: "0c", name: "small.png")],
+                                     merge: merge, model: "claude-sonnet-5-5", name: ready ? "Home screen" : "Chat rows", removed: ready ? 15 : 9, slot: slot,
+                                     startedMs: now - 38 * 60000, steps: steps,
+                                     tests: [RemoteThreadTests(failed: 0, framework: "swift", passed: 312), RemoteThreadTests(failed: ready ? 0 : 1, framework: "xcodebuild", passed: ready ? 18 : 17)],
+                                     tidyBytes: merged ? 4_200_000_000 : nil)
+        }
+
+        /// A made-up picture a thread made: a coloured card with a few bars, as a screenshot is.
+        static func sampleImage(_ id: String) -> UIImage {
+            let colors: [String: UIColor] = ["0a": .systemOrange, "0b": .systemTeal, "0c": .systemIndigo]
+            return UIGraphicsImageRenderer(size: CGSize(width: 390, height: 844)).image { ctx in
+                (colors[id] ?? .systemGray).setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 390, height: 844))
+                UIColor.white.withAlphaComponent(0.6).setFill()
+                ctx.fill(CGRect(x: 30, y: 120, width: 330, height: 56))
+                ctx.fill(CGRect(x: 30, y: 200, width: 330, height: 56))
+                ctx.fill(CGRect(x: 30, y: 280, width: 200, height: 56))
+            }
         }
 
         /// A made-up photo, drawn and made small the way a picked one is.
@@ -433,6 +473,10 @@
                 m.sync.flush()
                 m.sync.pretend(chatView(), for: "b")
                 if Fixture.at == "thread" { m.sync.pretend(chatView(), for: "t1") }
+                if Fixture.at?.hasPrefix("thread-") == true {
+                    m.sync.pretend(threadView(), for: "t2")
+                    m.sync.pretend(threadView(), for: "t3")
+                }
             }
             m.sync.flush()
             return m
@@ -456,14 +500,15 @@
             // resolved) and two suggestions (`coordinator-threads` opens its Threads sheet, `coordinator-resolved` with Resolved unfolded).
             let coordinating = Fixture.at?.hasPrefix("coordinator") == true
             let threads = coordinating ? [
-                thread("t1", "Drafts offline", .working, ago: 6 * min, preview: "Writing the draft store"),
+                { var c = thread("t1", "Drafts offline", .working, ago: 6 * min, preview: "Writing the draft store"); c.progress = RemoteThreadProgress(done: 2, step: "Write the draft store", total: 5); return c }(),
                 { var c = thread("t2", "API docs audit", .idle, ago: 12 * min, preview: "3 commits · tests pass"); c.readyToMerge = true; return c }(),
-                thread("t3", "Login form", .needsYou, ago: 2 * min, preview: "Should the form remember the email?"),
+                { var c = thread("t3", "Login form", .needsYou, ago: 2 * min, preview: "Should the form remember the email?"); c.progress = RemoteThreadProgress(done: 1, total: 3); return c }(),
+                { var c = thread("t5", "Flaky test", .idle, ago: 4 * min, preview: "Waiting on the build"); c.progress = RemoteThreadProgress(done: 1, parked: true, total: 3, waitingOn: "cargo build"); return c }(),
                 { var c = thread("t4", "Retry backoff", .idle, ago: 3 * 60 * min, preview: "Adds jitter to the retries."); c.resolved = true; return c }(),
             ] : Fixture.at?.hasPrefix("thread") == true ? [
                 thread("t1", "Sync layer", .needsYou, ago: min, preview: "Push the branch for review?"),
-                thread("t2", "Chat rows", .working, ago: 6 * min, preview: "Writing ChatRow.swift"),
-                thread("t3", "Home screen", .idle, ago: 20 * min, preview: "Built the home screen; it needs a review."),
+                { var c = thread("t2", "Chat rows", .working, ago: 6 * min, preview: "Writing ChatRow.swift"); c.progress = RemoteThreadProgress(done: 1, step: "Write ChatRow.swift", total: 4); return c }(),
+                { var c = thread("t3", "Home screen", .idle, ago: 20 * min, preview: "Built the home screen; it needs a review."); c.readyToMerge = Fixture.at?.hasPrefix("thread-merge") == true; return c }(),
             ] : []
             var coordinator = chat("b", coordinating ? "Coordinator" : "Native app: chats list", "lantern", coordinating ? .idle : .working, ago: 14 * min, color: "#e0a100", preview: coordinating ? "Drafts offline is going; the docs audit is ready." : "Writing HomeView.swift")
             if coordinating {
@@ -534,6 +579,19 @@
             m.pins.set("d", pinned: true)
             m.seen.markSeen("e", at: now)
         }
+    }
+
+    /// A thread's short conversation, so its story header shows without scrolling (`-at thread-story`).
+    @MainActor
+    private func threadView() -> ChatView {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        var v = ChatView()
+        v.loaded = true
+        v.items = [
+            .user(UserItem(id: "u1", text: "Rebuild the chat rows in the Saffron & Ink style.", at: now - 38 * 60000, sentBy: nil)),
+            .assistant(AssistantItem(id: "a1", text: "Starting with the rows: the message, the steps line and the summary card.", streaming: false)),
+        ]
+        return v
     }
 
     /// A chat in the middle of its work: a finished turn with its summary, a page, then a turn still going that waits on an approval.

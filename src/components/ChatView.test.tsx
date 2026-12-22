@@ -15,6 +15,38 @@ const byHand = (el: HTMLElement) => {
   fireEvent.scroll(el);
 };
 
+describe("ChatView under a thread's story", () => {
+  const long: ChatItem[] = Array.from({ length: 30 }, (_, i): ChatItem => ({ type: "assistant", id: `a${i}`, text: `Step ${i}.` }));
+  const props = { onDecide: () => {}, onOpenFile: () => {} };
+
+  it("shows the header over the conversation, and folds a long conversation behind Show the raw work", () => {
+    const { container } = render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items: long }} top={<div>The story</div>} foldRaw {...props} />);
+    expect(screen.getByText("The story")).toBeTruthy();
+    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Show the raw work/ }));
+    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Hide the raw work" }));
+    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(true);
+  });
+
+  it("leaves a short conversation open", () => {
+    const { container } = render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items }} top={<div>The story</div>} foldRaw {...props} />);
+    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(false);
+    expect(screen.queryByRole("button", { name: /raw work/ })).toBeNull();
+  });
+
+  it("never folds a chat that isn't a thread's", () => {
+    const { container } = render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items: long }} {...props} />);
+    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(false);
+  });
+
+  it("shows a waiting card even in a long folded conversation", () => {
+    const waiting: ChatItem[] = [...long, { type: "permission", id: "p1", toolName: "Bash", input: { command: "ls" }, decision: null }];
+    const { container } = render(<ChatView state={{ ...initialState, status: "running", folder: "/p", items: waiting }} top={<div>The story</div>} foldRaw {...props} />);
+    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(false);
+  });
+});
+
 describe("ChatView", () => {
   it("offers a way back to the end once you've scrolled up from it", () => {
     const { container } = render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items }} onDecide={() => {}} onOpenFile={() => {}} />);

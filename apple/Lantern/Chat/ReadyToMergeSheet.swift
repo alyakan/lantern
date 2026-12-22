@@ -1,0 +1,259 @@
+import LanternProtocol
+import LanternStore
+import LanternView
+import SwiftUI
+import UIKit
+
+/// A thread's branch, ready to merge: what changed, how its tests went, the pictures it made, what the coordinator's reviewer said.
+/// Merge to main (the Mac merges it as its own button does, and the tests that failed are asked about once more), Send back… (a note to
+/// the thread), or Later. After a merge it offers to remove the thread's worktree, branch and build folders, and says what that frees.
+struct ReadyToMergeSheet: View {
+    let slot: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @State private var story: RemoteThreadStory?
+    @State private var pictures: [String: UIImage] = [:]
+    @State private var merging = false
+    @State private var confirming = false
+    @State private var sendingBack = false
+    @State private var note = ""
+    @State private var problem: String?
+    @State private var tidying = false
+    @State private var tidied = false
+    @State private var shown: ThreadStoryHeader.PictureRequest?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let story, let sheet = mergeSheetOf(story) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(story.name).font(.lantern(.heading)).foregroundStyle(theme.ink)
+                        if !sheet.summary.isEmpty { Text(sheet.summary).font(.lantern(.callout)).foregroundStyle(theme.ink2) }
+                        section("What changed") { changes(sheet) }
+                        if !sheet.tests.isEmpty { section("Tests") { tests(sheet) } }
+                        if !sheet.pictures.isEmpty { section("Proof") { proof(sheet.pictures) } }
+                        if let verdict = sheet.verdict { section("The reviewer") { Text(verdict).font(.lantern(.callout)).foregroundStyle(theme.ink) } }
+                        if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").font(.lantern(.footnote)).foregroundStyle(theme.del) }
+                    }
+                    .padding(16)
+                } else {
+                    ProgressView().padding(40).frame(maxWidth: .infinity)
+                }
+            }
+            .background(theme.surface)
+            .safeAreaInset(edge: .bottom) {
+                // The buttons stay in view however long the sheet's story is, and at the half-height sheet too.
+                if let story, let sheet = mergeSheetOf(story) {
+                    actions(sheet).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).background(theme.surface)
+                }
+            }
+            .navigationTitle("Ready to merge")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
+        .task { await reload() }
+        .sheet(isPresented: $sendingBack) { sendBack.themed().presentationDetents([.medium]) }
+        .sheet(item: $shown) { request in PictureSheet(slot: request.slot, id: request.id).themed() }
+        .alert("Tests failed. Merge anyway?", isPresented: $confirming) {
+            Button("Go back", role: .cancel) {}
+            Button("Merge anyway", role: .destructive) { merge() }
+        } message: {
+            Text("Only merge over this if you know why.")
+        }
+    }
+
+    private func reload() async {
+        if let fresh = try? await loadStory(model, slot) { story = fresh }
+    }
+
+    private func section(_ title: String, @ViewBuilder _ body: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.ink2).accessibilityAddTraits(.isHeader)
+            body()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.sheetCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func changes(_ sheet: MergeSheet) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(sheet.changes) · into \(sheet.into)").font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(theme.ink)
+            ForEach(sheet.files) { file in
+                HStack(spacing: 8) {
+                    Text(file.path).font(.system(size: 12, design: .monospaced)).foregroundStyle(theme.ink2).lineLimit(1).truncationMode(.head)
+                    Spacer(minLength: 6)
+                    Text("+\(file.added)").foregroundStyle(theme.add)
+                    Text("−\(file.removed)").foregroundStyle(theme.del)
+                }
+                .font(.system(size: 12).monospacedDigit())
+            }
+            if sheet.moreFiles > 0 { Text("and \(sheet.moreFiles) more").font(.system(size: 12)).foregroundStyle(theme.muted) }
+            if let loose = sheet.loose { Text(loose).font(.system(size: 12)).foregroundStyle(theme.muted) }
+        }
+    }
+
+    private func tests(_ sheet: MergeSheet) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(sheet.tests.enumerated()), id: \.offset) { _, t in
+                HStack(spacing: 6) {
+                    Image(systemName: t.failed ? "xmark.circle.fill" : "checkmark.circle.fill").foregroundStyle(t.failed ? theme.del : theme.done)
+                    Text(t.text).foregroundStyle(t.failed ? theme.del : theme.ink)
+                }
+                .font(.system(size: 13).monospacedDigit())
+            }
+        }
+    }
+
+    private func proof(_ ids: [String]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(ids, id: \.self) { id in
+                    Button { shown = ThreadStoryHeader.PictureRequest(id: id, slot: slot) } label: {
+                        Group {
+                            if let image = pictures[id] { Image(uiImage: image).resizable().scaledToFill() } else { Rectangle().fill(theme.surface) }
+                        }
+                        .frame(width: 96, height: 96)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("A picture the thread made")
+                    .task(id: id) { if pictures[id] == nil, let image = await loadPicture(model, slot, id) { pictures[id] = image } }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actions(_ sheet: MergeSheet) -> some View {
+        switch sheet.state {
+        case .open:
+            VStack(spacing: 10) {
+                Button {
+                    if sheet.testsFailed { confirming = true } else { merge() }
+                } label: {
+                    Text(merging ? "Merging…" : "Merge to main")
+                        .font(.lantern(.body).weight(.semibold))
+                        .foregroundStyle(theme.onAccent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(theme.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(merging)
+                HStack(spacing: 10) {
+                    secondary("Send back…") { sendingBack = true }
+                    secondary("Later") { dismiss() }
+                }
+            }
+        case .merged:
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Merged into \(sheet.into).", systemImage: "checkmark.circle.fill").font(.lantern(.callout).weight(.semibold)).foregroundStyle(theme.done)
+                if tidied {
+                    Text("Tidied up: the thread is closed and its worktree and branch are gone.").font(.lantern(.footnote)).foregroundStyle(theme.ink2)
+                } else {
+                    if let tidy = sheet.tidy { Text(tidy).font(.lantern(.footnote)).foregroundStyle(theme.ink2) }
+                    HStack(spacing: 10) {
+                        secondary(tidying ? "Tidying up…" : "Tidy up") { tidyUp() }.disabled(tidying)
+                        secondary("Keep it") { dismiss() }
+                    }
+                }
+            }
+        case .declined:
+            Text("You said not yet; the coordinator was told.").font(.lantern(.footnote)).foregroundStyle(theme.ink2)
+        }
+    }
+
+    private func secondary(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.lantern(.callout).weight(.medium)).foregroundStyle(theme.ink)
+                .frame(maxWidth: .infinity).frame(height: 44)
+                .background(theme.raised, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var sendBack: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("It goes to the thread as a message, and the thread carries on from it.").font(.lantern(.footnote)).foregroundStyle(theme.ink2)
+                TextField("What should it change?", text: $note, axis: .vertical)
+                    .lineLimit(3 ... 8)
+                    .padding(12)
+                    .background(theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Spacer()
+            }
+            .padding(16)
+            .background(theme.surface)
+            .navigationTitle("Send back")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { sendingBack = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") {
+                        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty else { return }
+                        note = ""
+                        sendingBack = false
+                        #if DEBUG
+                            if Fixture.requested != nil { dismiss(); return }
+                        #endif
+                        Task {
+                            await model.sync.send(slot, text)
+                            dismiss()
+                        }
+                    }
+                    .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    /// Asks the Mac to merge, then looks until it says it did (or the proposal went).
+    private func merge() {
+        problem = nil
+        merging = true
+        Task {
+            defer { merging = false }
+            #if DEBUG
+                if Fixture.requested != nil { return }
+            #endif
+            do {
+                try await model.sync.approveThreadMerge(slot)
+                for _ in 0 ..< 20 {
+                    await reload()
+                    if story?.merge?.state != "open" { break }
+                    try? await Task.sleep(for: .milliseconds(700))
+                }
+                if story?.merge == nil { problem = "It changed before it could be merged. The coordinator can propose it again." }
+            } catch {
+                problem = error.localizedDescription
+                await reload()
+            }
+        }
+    }
+
+    /// Closes the merged thread, removing its worktree and branch, but only when nothing would be lost.
+    private func tidyUp() {
+        problem = nil
+        tidying = true
+        Task {
+            defer { tidying = false }
+            #if DEBUG
+                if Fixture.requested != nil { return }
+            #endif
+            do {
+                let check = try await model.sync.closeCheck(slot)
+                if check.agents.contains(where: { $0.uncommitted > 0 || $0.unmergedCommits > 0 }) {
+                    problem = "It still has work that isn't merged. Close it from your Mac to choose what to keep."
+                    return
+                }
+                try await model.sync.close(slot, agreed: agreedOf(check))
+                tidied = true
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+}

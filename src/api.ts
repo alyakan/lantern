@@ -179,6 +179,9 @@ export const api = {
   /** Removes a worker's worktree; loose work needs `force`, and an unmerged branch is kept either way. */
   discardWorktree: (worker: string, force: boolean) => invoke<void>("orchestra_discard", { worker, force }),
   /** What closing a worker would throw away. Nothing is stopped or removed by asking. */
+  /** A thread's story (its goal, steps, test counts, pictures, and merge sheet), and one of its pictures by the id the story gave. */
+  threadStory: (worker: string) => invoke<import("../shared/protocol/generated/RemoteThreadStory").RemoteThreadStory>("orchestra_thread_story", { worker }),
+  threadPicture: (worker: string, id: string) => invoke<import("../shared/protocol/generated/RemoteImage").RemoteImage>("orchestra_thread_picture", { worker, id }),
   closeWorkerCheck: (worker: string) => invoke<CloseCheck>("orchestra_close_check", { worker }),
   /** Stops a worker and removes its worktree and branch (and tells its main agent). Work that would be thrown away needs `agreed`: the numbers the user confirmed, which a worker that has gone on since is refused over. */
   /** How many workers may run at once across all of Lantern (Settings → General). */

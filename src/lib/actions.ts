@@ -43,6 +43,14 @@ const CATALOGUE = [
   { id: "pane-tab-7", title: "Side Panel Tab 7", group: "View", key: "7", skipInEditor: true },
   { id: "pane-tab-8", title: "Side Panel Tab 8", group: "View", key: "8", skipInEditor: true },
   { id: "pane-tab-9", title: "Side Panel Tab 9", group: "View", key: "9", skipInEditor: true },
+  // ⌃⌘0 the coordinator, ⌃⌘1 to ⌃⌘6 its threads in the order its threads line shows them (⌘1 to ⌘9 are the side panel's tabs).
+  { id: "go-coordinator", title: "Go to the Coordinator", group: "View", key: "0", ctrl: true },
+  { id: "go-thread-1", title: "Go to Thread 1", group: "View", key: "1", ctrl: true },
+  { id: "go-thread-2", title: "Go to Thread 2", group: "View", key: "2", ctrl: true },
+  { id: "go-thread-3", title: "Go to Thread 3", group: "View", key: "3", ctrl: true },
+  { id: "go-thread-4", title: "Go to Thread 4", group: "View", key: "4", ctrl: true },
+  { id: "go-thread-5", title: "Go to Thread 5", group: "View", key: "5", ctrl: true },
+  { id: "go-thread-6", title: "Go to Thread 6", group: "View", key: "6", ctrl: true },
   { id: "command-palette", title: "Command Palette…", group: "View", key: "p", shift: true, menu: true, native: true },
   { id: "settings", title: "Settings…", group: "View", key: ",", menu: true, native: true },
   // Ways to start work (the Work menu): Build, Debug and Design are Step by step in that flavour, Review a PR lists the

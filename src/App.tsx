@@ -132,6 +132,8 @@ import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, l
 import { SplitPane } from "./components/SplitPane";
 import { TopBar } from "./components/TopBar";
 import { ThreadsBar } from "./components/ThreadsBar";
+import { ThreadHeader } from "./components/ThreadHeader";
+import { useThreadShortcuts } from "./lib/useThreadShortcuts";
 import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
 import { PAUSED_REFUSAL } from "./lib/autoTurns";
 import { AutoPausedBar } from "./components/AutoPausedBar";
@@ -2834,11 +2836,23 @@ export default function App() {
     Object.fromEntries(Object.entries(threadAccounts.behind).flatMap(([slot, b]) => (chats.agents[slot]?.parent === active ? [[slot, lineOf(b, accountOf(active) ?? "", accountName)]] : []))),
   );
   const threadParent = parentOf(chats, active, (slot) => chatTitle(chats.slots[slot], titles));
+  // What a thread's header reads again for: its status, its checklist, a test run and its merge proposal, not every line it writes.
+  const threadProposal = threadParent ? chats.slots[threadParent.slot]?.proposals.find((p) => p.worker === active) : undefined;
+  const storyKey = `${state.status}|${state.todos.map((t) => t.status[0]).join("")}|${state.testRuns.length}|${state.changedFiles.length}|${threadProposal?.status ?? ""}:${threadProposal?.commits ?? 0}`;
   const canThread = !!state.orchestrator && !chats.agents[active] && !!state.folder;
   const [newThreadFor, setNewThreadFor] = useState<string | null>(null);
   useAction("new-thread", () => setNewThreadFor(active), canThread);
   // On a coordinator the threads live in the pane's Threads tab: the line over its box brings that tab up (and the pane).
   const coordinator = !!state.coordinator && !chats.agents[active];
+  // ⌃⌘0 and ⌃⌘1 to ⌃⌘6: the coordinator, and its threads in the order of its line, from it or from one of them.
+  const leadSlot = threadParent?.slot ?? (hasThreads(chats, active) ? active : null);
+  const leadView = leadSlot === active ? threads : leadSlot ? threadsOf(chats, leadSlot) : null;
+  useThreadShortcuts(
+    leadSlot,
+    (leadView?.groups ?? []).filter((g) => g.key !== "resolved").flatMap((g) => g.rows.map((r) => r.slot)),
+    active,
+    switchTo,
+  );
   const [threadsKey, setThreadsKey] = useState(0);
   const showThreads = () => {
     if (reviewCollapsed) setReviewCollapsed(false);
@@ -3738,7 +3752,19 @@ export default function App() {
                         <StepsView key={`steps-${active}`} state={state} {...streamHandlers} onNext={(message) => sendIn(active, message ?? "Next")} onSend={(text, switchTo) => sendIn(active, text, undefined, false, switchTo ? { flavour: switchTo, explain: false } : undefined)} flavour={flavour} explain={explain} onPickFlavour={pickFlavourNow} onPage={setPageRange} onShown={(page) => setShownPage({ slot: active, page })} onReviewFile={(paths) => setReviewFiles((now) => (now.join("\n") === paths.join("\n") ? now : paths))} jump={pageJump?.slot === active ? pageJump : null} handoff={handoff} onFindings={(findings) => setPageFindings({ slot: active, findings })} reviewNotes={{ items: diffComments[active] ?? [], remove: (ids) => updateComments((all) => all.filter((c) => !ids.includes(c.id))) }} />
                         </ReviewDiffsProvider>
                       ) : (
-                        <ChatView key={`chat-${active}`} front state={state} {...streamHandlers} resend={resendHandlers} restore={restoreEvents} loadEarlier={() => loadEarlier(active)} onSendDeck={(text) => sendIn(active, text)} />
+                        <ChatView
+                          key={`chat-${active}`}
+                          front
+                          state={state}
+                          {...streamHandlers}
+                          resend={resendHandlers}
+                          restore={restoreEvents}
+                          loadEarlier={() => loadEarlier(active)}
+                          onSendDeck={(text) => sendIn(active, text)}
+                          // A thread opens on its story: what it is for and how far it has got, with the raw work below.
+                          top={threadParent ? <ThreadHeader slot={active} parent={threadParent} onOpenParent={switchTo} proposal={threadProposal} refreshKey={storyKey} /> : undefined}
+                          foldRaw={!!threadParent}
+                        />
                       )}
                     </FileLinksProvider>
                     </ArchitecturePane.Provider>

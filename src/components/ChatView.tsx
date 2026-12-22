@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
 import { AWAY_FROM_END, JumpToLatest } from "./JumpToLatest";
 import { useSlot } from "../lib/slot";
 import { recallScroll, rememberScroll } from "../lib/scrollMemory";
@@ -21,6 +21,9 @@ const ENTER_AT_ONCE = 4;
 /** What a row opens to, anywhere in a turn: it settles in as a new row does. */
 const ENTERS = ".steps, .step-output, .file-changes, .step-children, .hook-card-body, .always-menu, .plan-body";
 
+/** A thread's conversation longer than this many steps starts folded behind "Show the raw work". */
+export const RAW_FOLD_AFTER = 8;
+
 /** What "Restore files to here" tells the app: a restore was done or undone, so it can show it and say it to Claude. */
 export interface RestoreEvents {
   onRestored: (since: string, result: RestoreResult, summary: string, files: { path: string; trashed: boolean }[]) => void;
@@ -40,7 +43,7 @@ export type LoadEarlier = () => Promise<void>;
  * `front`: the chat in front of the window (not a card on the canvas): Escape answers its waiting card. `onSendDeck`: how a
  * deck Claude wrote in this chat is answered (its marks, a question about a card); without it a deck stays markdown.
  */
-export function ChatView({ state, resend, restore, loadEarlier, front = false, onSendDeck, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; loadEarlier?: LoadEarlier; front?: boolean; onSendDeck?: (text: string) => void } & StreamHandlers) {
+export function ChatView({ state, resend, restore, loadEarlier, front = false, onSendDeck, top, foldRaw = false, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; loadEarlier?: LoadEarlier; front?: boolean; onSendDeck?: (text: string) => void; top?: ReactNode; foldRaw?: boolean } & StreamHandlers) {
   const scroller = useRef<HTMLDivElement>(null);
   // Back in this chat: where you left it; at the end if you were there (or it's new). Kept as a place in the chat, not
   // pixels, since the same chat shows at other widths (its card on the canvas, the chat itself, a resized pane).
@@ -235,6 +238,9 @@ export function ChatView({ state, resend, restore, loadEarlier, front = false, o
   // gives. Not while typing (a word in the box, an open menu), nor in a dialog, nor once something else took the key.
   const denyNow = useRef<(() => void) | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  // A thread's long conversation sits behind "Show the raw work" under its story header; a card waiting for an answer always shows.
+  const [rawShown, setRawShown] = useState(false);
+  const folded = foldRaw && !rawShown && state.items.length > RAW_FOLD_AFTER && !hasPendingPrompt(state.items);
   const pending = front && hasPendingPrompt(state.items) ? state.items.filter((it) => it.type === "permission" && it.decision === null) : [];
   denyNow.current = pending.length === 1 ? () => handlers.onDecide(pending[0].id, false) : null;
   useEffect(() => {
@@ -272,7 +278,8 @@ export function ChatView({ state, resend, restore, loadEarlier, front = false, o
         </div>
       )}
       <div
-        className="chat"
+        // Folded (a thread's long conversation under its story): the CSS hides every row but the header and the live line.
+        className={`chat${folded ? " raw-folded" : ""}`}
         ref={scroller}
         onScroll={onScroll}
         onWheel={byHand}
@@ -285,6 +292,18 @@ export function ChatView({ state, resend, restore, loadEarlier, front = false, o
         onTouchStart={byHand}
         onTouchMove={byHand}
       >
+        {top}
+        {folded && (
+          <button type="button" className="story-fold" aria-expanded={false} onClick={() => setRawShown(true)}>
+            Show the raw work
+            <span className="story-fold-count">{state.items.length} steps</span>
+          </button>
+        )}
+        {rawShown && foldRaw && state.items.length > RAW_FOLD_AFTER && (
+          <button type="button" className="story-fold" aria-expanded onClick={() => setRawShown(false)}>
+            Hide the raw work
+          </button>
+        )}
         {state.earlierTurns > 0 && loadEarlier && (
           <button className="earlier-bar" onClick={showEarlier} disabled={loadingEarlier}>
             {loadingEarlier ? "Loading…" : "Show earlier messages"}
