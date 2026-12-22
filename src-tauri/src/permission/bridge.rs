@@ -861,7 +861,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_knobs_card_lists_the_running_apps_knobs_turns_them_and_keep_leaves_the_app_as_set() {
-        let (bridge, mut rx, dir) = setup();
+        let (bridge, mut rx, _dir) = setup();
         for scope in [Scope::Chat, Scope::Folder] {
             assert!(bridge.add_rule(scope, Rule { tool: crate::shape::KNOBS.into(), matcher: rules::Matcher::Any }).is_err());
         }
