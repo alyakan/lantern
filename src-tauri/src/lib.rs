@@ -1929,7 +1929,16 @@ impl orchestra::Host for AppHost {
                         // Its own session and group (the pid is the group id), as Session::stop signals it.
                         unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
                     }
-                    return;
+                    // The write that held the lock dies with the process: the session is taken now, so what follows is the
+                    // normal stop (it is remembered for the chat's resume, and a later message starts a fresh claude).
+                    match tokio::time::timeout(std::time::Duration::from_secs(2), s.session.lock()).await {
+                        Ok(mut guard) => guard.take(),
+                        // Still held: nothing took the session, so its end is told after all, as a crash is.
+                        Err(_) => {
+                            s.killed_on_purpose.store(false, std::sync::atomic::Ordering::SeqCst);
+                            return;
+                        }
+                    }
                 }
             };
             s.claude_pid.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -3071,6 +3080,8 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
         if let Some(events) = queued.take() { for event in events { forward(event); } }
     }
     slot.claude_pid.store(started.pid(), std::sync::atomic::Ordering::SeqCst);
+    // A kill on purpose of the claude before this one has had its say by now (or never will): it can't hide this one's crash.
+    slot.killed_on_purpose.store(false, std::sync::atomic::Ordering::SeqCst);
     *session = Some(started);
     if let Some(state) = app.try_state::<AppState>() {
         state.remote.hub.opened(id, &cfg.folder.display().to_string());
