@@ -485,7 +485,7 @@ mod tests {
         // Whatever a step starts (a script that runs git) gets the same settings in its environment.
         for c in [&git, &bash] {
             let env: Vec<_> = c.as_std().get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
-            assert!(env.contains(&("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()))) && env.contains(&("GIT_CONFIG_VALUE_1".into(), Some("/dev/null".into()))), "{env:?}");
+            assert!(!env.iter().any(|(k, _)| k == "GIT_CONFIG_NOSYSTEM") && env.contains(&("GIT_CONFIG_VALUE_1".into(), Some("/dev/null".into()))), "{env:?}");
         }
     }
 

@@ -10,7 +10,7 @@
 # With a commit the build worktree is reset to it and cleaned of everything else (ignored files too) before the build; without one it is
 # left as it is, as it always was.
 # No git here runs the repository's own fsmonitor or hooks (the same settings Lantern gives the git it starts; see ship/gitsafe.rs).
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
 EXPECT_BUILD="$1"
 SHA="$2"
 LOG="${LANTERN_TESTFLIGHT_LOG:-/tmp/lantern-testflight.log}"

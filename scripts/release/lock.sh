@@ -12,7 +12,7 @@
 # go of it when it ends.
 
 # No git started from a release script runs the repository's own fsmonitor or hooks (what Lantern gives the git it starts: ship/gitsafe.rs).
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
 LOCK_FILE_NAME=lantern-release.lock
 LOCK_MAX_AGE=${LANTERN_RELEASE_LOCK_MAX_AGE:-21600}
 _LOCK_PATH=""

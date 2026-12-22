@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 // No git started from here runs the repository's own fsmonitor or hooks (what Lantern gives the git it starts: ship/gitsafe.rs).
-Object.assign(process.env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: "/dev/null" });
+Object.assign(process.env, { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: "/dev/null" });
 
 export const LOCK_FILE_NAME = "lantern-release.lock";
 const MAX_AGE_SECONDS = Number(process.env.LANTERN_RELEASE_LOCK_MAX_AGE ?? 21600);
