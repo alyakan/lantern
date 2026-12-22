@@ -277,7 +277,8 @@ pub fn parse(text: &str) -> Result<Recipe, String> {
     if raw.title.trim().is_empty() || raw.title.chars().count() > 60 || raw.title.chars().any(char::is_control) {
         return Err("title: one short line".into());
     }
-    if !(raw.repo.split_once('/').is_some_and(|(o, n)| word_ok(o, "._-") && word_ok(n, "._-"))) {
+    // Exactly `owner/name`, and neither part a "." or "..": the repo is put into a GitHub API path, where "../.." would climb out of it.
+    if !(raw.repo.split_once('/').is_some_and(|(o, n)| [o, n].iter().all(|p| word_ok(p, "._-") && *p != "." && *p != ".."))) {
         return Err("repo: owner/name, as on GitHub".into());
     }
     if !word_ok(&raw.base, "._-/") || raw.base.contains("..") {
@@ -357,6 +358,38 @@ pub fn load(folder: &Path) -> Result<Option<Recipe>, String> {
     let mut recipe = parse(&text)?;
     recipe.hash = hash_of(&bytes);
     Ok(Some(recipe))
+}
+
+/// Every command of the recipe, as written.
+fn all_commands(recipe: &Recipe) -> impl Iterator<Item = &Vec<String>> {
+    let latest = recipe.phone.iter().filter_map(|p| p.latest.as_ref());
+    let steps = recipe.steps.iter().chain(recipe.publish.iter()).chain(recipe.install.iter()).chain(recipe.rollback.iter().flat_map(|b| std::iter::once(&b.mark).chain(b.restore.iter())));
+    steps.map(|s| &s.command).chain(latest)
+}
+
+/// The places whose files a run executes, relative to the project: `.lantern` (the recipe), and the folder of every script a command
+/// names (an argument with a file name that has an extension, like `scripts/release/draft.mjs`), or that file when it has no folder.
+/// A run is refused unless these are the same as on the base branch and have nothing uncommitted in them: the user trusted the
+/// recipe's commands, and the scripts they name are part of what they trusted.
+pub fn pinned_paths(recipe: &Recipe) -> Vec<String> {
+    let mut out = vec![".lantern".to_string()];
+    for arg in all_commands(recipe).flatten() {
+        let arg = arg.strip_prefix("./").unwrap_or(arg);
+        let plain = !arg.is_empty() && arg.len() <= 200 && arg.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/')) && !arg.starts_with(['/', '-', '.']) && !arg.split('/').any(|p| p == ".." || p.is_empty());
+        if !plain {
+            continue;
+        }
+        let (dir, file) = arg.rsplit_once('/').unwrap_or(("", arg));
+        // A script has a name and a letters-only extension (.sh, .mjs, .py): a version like 0.1 or a ref like origin/main has none.
+        if !file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphabetic())) {
+            continue;
+        }
+        let pin = if dir.is_empty() { file.to_string() } else { dir.to_string() };
+        if !out.contains(&pin) {
+            out.push(pin);
+        }
+    }
+    out
 }
 
 // MARK: - Filling a command
@@ -503,6 +536,11 @@ mod tests {
         assert!(parse(&edit("\"paths\": [\"apple/\"]", "\"paths\": [\"../apple/\"]")).is_err());
         assert!(parse(&edit("\"paths\": [\"apple/\"]", "\"paths\": [\"/etc/\"]")).is_err());
         assert!(parse(&edit("alyakan/lantern", "alyakan/lantern; rm -rf ~")).is_err());
+        // The repo is exactly owner/name: no "." or ".." part to climb out of the GitHub API path with.
+        for bad in ["../..", "../../user", "alyakan/..", "./lantern", "alyakan/.", "alyakan", "alyakan/lantern/extra", "/lantern", "alyakan/"] {
+            assert!(parse(&edit("alyakan/lantern", bad)).is_err(), "{bad}");
+        }
+        assert!(parse(&edit("alyakan/lantern", "some-org/.github")).is_ok(), "a repository may be named .github");
         assert!(parse(&edit("release.yml", "../release.yml")).is_err());
         assert!(parse(&edit("\"title\": \"Lantern\"", "\"title\": \"Lan\\ntern\"")).is_err());
         assert!(parse(&edit("\"timeout\": 3000", "\"timeout\": 99999")).is_err());
@@ -522,6 +560,17 @@ mod tests {
         assert!(plan(&parse(GOOD).unwrap(), Which::Mac, &v).is_err());
         // A value that isn't known isn't guessed.
         assert!(plan(&parse(GOOD).unwrap(), Which::Phone, &Values { build: None, ..values() }).is_err());
+    }
+
+    #[test]
+    fn a_run_pins_the_recipe_and_the_folder_of_every_script_it_names() {
+        let r = parse(GOOD).unwrap();
+        assert_eq!(pinned_paths(&r), [".lantern", "scripts/release"], "the phone's latest command and every step count, each folder once");
+        let other = parse(&edit("\"scripts/release/stage-mac.sh\", \"{version}\"]", "\"tools/stage.sh\", \"{version}\"]")).unwrap();
+        assert!(pinned_paths(&other).contains(&"tools".to_string()));
+        // A value, a flag, an absolute path, a ref and a version are not scripts.
+        let odd = parse(&edit("[\"bash\", \"scripts/release/testflight.sh\"]", "[\"bash\", \"scripts/release/testflight.sh\", \"-x\", \"origin/main\", \"/usr/bin/x.sh\", \"../a.sh\", \":(glob)*.sh\", \"0.1\"]")).unwrap();
+        assert_eq!(pinned_paths(&odd), [".lantern", "scripts/release"]);
     }
 
     #[test]

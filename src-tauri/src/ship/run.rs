@@ -63,11 +63,17 @@ pub struct RunView {
     pub error: Option<String>,
 }
 
+/// A check made before a step starts.
+pub type Before = std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
 pub struct Job {
     pub folder: PathBuf,
     pub steps: Vec<Planned>,
     /// The PATH steps run with: the one a login shell has, since the app doesn't have it when opened from Finder.
     pub path_env: String,
+    /// Asked before each step starts: an Err (in words) fails the run there. Blocking (it reads git), so it is run off the async threads.
+    /// What a step runs is read from the folder when it starts, so the folder is looked at again each time, not once at the start.
+    pub before: Option<Before>,
 }
 
 /// A run that has not started: every step waiting.
@@ -181,6 +187,17 @@ pub async fn execute(job: Job, guard: Guard, mut stop: watch::Receiver<bool>, up
         view.steps[i].state = StepState::Running;
         update(&view);
         let started = Instant::now();
+        if let Some(check) = job.before.clone() {
+            let verdict = tokio::task::spawn_blocking(move || check()).await.unwrap_or_else(|_| Err("the check didn't finish".into()));
+            if let Err(why) = verdict {
+                view.steps[i].state = StepState::Failed;
+                view.steps[i].error = Some(why.clone());
+                view.state = RunState::Failed;
+                view.error = Some(format!("{} didn't start: {why}", step.label));
+                update(&view);
+                break;
+            }
+        }
         if step.detached && i == last {
             // The script is started and left: it quits this app. The lock goes with it, so nothing else starts in between.
             let g = guard.take().expect("the guard is held until the last step");
@@ -386,7 +403,7 @@ mod tests {
             Rig { dir, lock }
         }
         fn job(&self, steps: Vec<Planned>) -> Job {
-            Job { folder: self.dir.path().to_path_buf(), steps, path_env: "/usr/bin:/bin:/usr/sbin:/sbin".into() }
+            Job { folder: self.dir.path().to_path_buf(), steps, path_env: "/usr/bin:/bin:/usr/sbin:/sbin".into(), before: None }
         }
         fn guard(&self) -> Guard {
             lock::acquire(&self.lock, "shipping 0.1.191", std::process::id()).unwrap()
@@ -528,6 +545,32 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&envfile).unwrap().trim(), held.token);
         assert!(lock::acquire(&rig.lock, "another", std::process::id()).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_check_before_each_step_stops_the_run_where_the_folder_changed_and_the_step_never_starts() {
+        let rig = Rig::new();
+        let marker = rig.dir.path().join("second-ran");
+        let second = script(rig.dir.path(), "second.sh", &format!("touch {}", marker.display()));
+        let asked = Arc::new(Mutex::new(0u32));
+        let a2 = asked.clone();
+        // The first look is fine; by the second the scripts have been changed.
+        let before: Before = Arc::new(move || {
+            let mut n = a2.lock().unwrap();
+            *n += 1;
+            if *n >= 2 { Err("The release scripts here (scripts/release) have changes that aren't committed: draft.mjs.".into()) } else { Ok(()) }
+        });
+        let mut job = rig.job(vec![step("first", vec!["true".into()]), step("second", vec![second])]);
+        job.before = Some(before);
+        let (_tx, rx) = watch::channel(false);
+        let view = execute(job, rig.guard(), rx, |_| {}).await;
+        assert_eq!(view.state, RunState::Failed);
+        assert_eq!(view.steps[0].state, StepState::Done);
+        assert_eq!(view.steps[1].state, StepState::Failed);
+        assert!(view.error.as_deref().unwrap().contains("didn't start") && view.error.as_deref().unwrap().contains("aren't committed"));
+        assert!(!marker.exists(), "the changed script must not run");
+        assert_eq!(*asked.lock().unwrap(), 2);
+        assert!(!rig.lock.exists());
     }
 
     #[test]

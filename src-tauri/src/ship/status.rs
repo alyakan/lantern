@@ -5,7 +5,7 @@
 //! Everything is read, never changed: `git fetch` (no pruning, so no local branch or tag is lost) and reads of GitHub. The
 //! commands go through a `Probe`, so tests answer them from a script and nothing here calls the real `gh` unless the app does.
 
-use super::recipe::{Recipe, TrackInfo};
+use super::recipe::{self, Recipe, TrackInfo};
 use super::rules::{self, clean_text, Change, Needs, Rel};
 use serde::Serialize;
 use serde_json::Value;
@@ -132,10 +132,6 @@ pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) 
     if head.is_none() {
         note(format!("{} isn't known here.", recipe.base));
     }
-    // The scripts a run executes are this checkout's: if main has commits it hasn't, they may be old.
-    if head.is_some() && probe.run(folder, "git", &["merge-base", "--is-ancestor", &recipe.base, "HEAD"], READ).is_err() {
-        note(format!("This folder doesn't have everything on {} yet, so the release scripts it runs may be old. Pull first.", recipe.base));
-    }
     let tags: Vec<String> = probe.run(folder, "git", &["tag", "--list"], READ).map(|s| s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
     let releases_raw = match probe.run(folder, "gh", &["api", &format!("repos/{}/releases?per_page=100", recipe.repo)], READ) {
         Ok(text) => releases_of(&text).unwrap_or_else(|e| {
@@ -215,6 +211,30 @@ pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) 
         needs,
         draft,
         problems,
+    }
+}
+
+/// Why a run must not start from this folder, or None when it may. A run executes the scripts in this checkout, and the user trusted
+/// the recipe's commands, not whatever those scripts say today: so the recipe's folder and every folder of a script it names must be
+/// exactly what `against` has (the commit the person confirmed, once a run is under way: the base branch moves when a script fetches),
+/// with nothing changed, added or staged in them. Called after `gather` has fetched.
+pub fn scripts_problem(probe: &dyn Probe, folder: &Path, recipe: &Recipe, against: &str) -> Option<String> {
+    let pins = recipe::pinned_paths(recipe);
+    let shown = pins.join(", ");
+    let names = |text: &str| clean_text(&text.lines().take(4).map(|l| l.get(3..).filter(|_| l.len() > 3 && l.as_bytes()[2] == b' ').unwrap_or(l)).collect::<Vec<_>>().join(", "), 120);
+    let mut diff = vec!["diff", "--name-only", against, "--"];
+    diff.extend(pins.iter().map(String::as_str));
+    match probe.run(folder, "git", &diff, READ) {
+        Ok(out) if out.trim().is_empty() => {}
+        Ok(out) => return Some(format!("The release scripts here ({shown}) are not the same as on {}: {}. Pull, or put them back, before a release.", recipe.base, names(&out))),
+        Err(e) => return Some(format!("Couldn't check the release scripts ({shown}) against {}: {}", recipe.base, clean_text(&e, 120))),
+    }
+    let mut status = vec!["status", "--porcelain", "--untracked-files=all", "--"];
+    status.extend(pins.iter().map(String::as_str));
+    match probe.run(folder, "git", &status, READ) {
+        Ok(out) if out.trim().is_empty() => None,
+        Ok(out) => Some(format!("The release scripts here ({shown}) have changes that aren't committed: {}. Commit or discard them before a release.", names(&out))),
+        Err(e) => Some(format!("Couldn't check the release scripts ({shown}) for changes: {}", clean_text(&e, 120))),
     }
 }
 
@@ -414,10 +434,29 @@ mod tests {
     }
 
     #[test]
-    fn a_checkout_behind_main_is_warned_about_because_its_scripts_may_be_old() {
-        let s = status(&fake(&[("git merge-base", Err("exit 1".into()))]), false);
-        assert!(s.problems.iter().any(|p| p.contains("Pull first")), "{:?}", s.problems);
-        assert!(status(&fake(&[]), false).problems.is_empty());
+    fn a_run_is_refused_unless_the_scripts_are_what_origin_main_has_and_nothing_in_them_is_uncommitted() {
+        let clean = [("git diff --name-only", Ok(String::new())), ("git status --porcelain", Ok(String::new()))];
+        let f = fake(&clean);
+        assert_eq!(scripts_problem(&f, Path::new("."), &lantern(), "origin/main"), None);
+        let asked = f.asked.lock().unwrap().clone();
+        assert!(asked.iter().any(|a| a == "git diff --name-only origin/main -- .lantern scripts/release"), "{asked:?}");
+        assert!(asked.iter().any(|a| a == "git status --porcelain --untracked-files=all -- .lantern scripts/release"), "{asked:?}");
+        // A script that differs from main (a checkout behind main, or edited and committed on a branch).
+        let changed = fake(&[("git diff --name-only", Ok("scripts/release/testflight.sh\n".into())), clean[1].clone()]);
+        let why = scripts_problem(&changed, Path::new("."), &lantern(), "origin/main").unwrap();
+        assert!(why.contains("testflight.sh") && why.contains("origin/main"), "{why}");
+        // An edited, a staged and a brand new file in those folders.
+        for line in [" M scripts/release/draft.mjs", "M  scripts/release/lock.sh", "?? scripts/release/evil.sh", "?? .lantern/other.json"] {
+            let dirty = fake(&[clean[0].clone(), ("git status --porcelain", Ok(format!("{line}\n")))]);
+            let why = scripts_problem(&dirty, Path::new("."), &lantern(), "origin/main").unwrap();
+            assert!(why.contains("aren't committed") && why.contains(line.get(3..).unwrap()), "{why}");
+        }
+        // What can't be checked is not assumed fine.
+        assert!(scripts_problem(&fake(&[("git diff --name-only", Err("fatal: bad revision".into())), clean[1].clone()]), Path::new("."), &lantern(), "origin/main").unwrap().contains("Couldn't check"));
+        assert!(scripts_problem(&fake(&[clean[0].clone(), ("git status --porcelain", Err("boom".into()))]), Path::new("."), &lantern(), "origin/main").unwrap().contains("Couldn't check"));
+        // A file name from git is shown as plain words.
+        let odd = fake(&[("git diff --name-only", Ok("scripts/release/a\u{1b}[31m.sh\n".into())), clean[1].clone()]);
+        assert!(!scripts_problem(&odd, Path::new("."), &lantern(), "origin/main").unwrap().contains('\u{1b}'));
     }
 
     #[test]

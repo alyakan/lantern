@@ -17,10 +17,12 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
-const MAX_TRUSTED: usize = 20;
+/// How long a read of git and GitHub is kept for the next card read (the phone asks every few seconds). A run moving, trusting a
+/// recipe or dismissing a card throws it away.
+const CACHE_TTL: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -170,6 +172,10 @@ fn track_word(t: Option<recipe::Track>) -> Option<&'static str> {
 pub fn commands_of(recipe: &Recipe) -> Vec<CommandInfo> {
     let info = |s: &Step, group: &'static str| CommandInfo { id: s.id.clone(), label: s.label.clone(), group, track: track_word(s.track), command: shown(&s.command) };
     let mut out: Vec<CommandInfo> = recipe.steps.iter().map(|s| info(s, "release")).collect();
+    // The phone's `latest` command runs on every trusted card read, so it is read before it is trusted like the rest.
+    if let Some(latest) = recipe.phone.as_ref().and_then(|p| p.latest.as_ref()) {
+        out.push(CommandInfo { id: "phone-latest".into(), label: "Ask TestFlight for the newest build".into(), group: "release", track: Some("phone"), command: shown(latest) });
+    }
     out.extend(recipe.publish.iter().map(|s| info(s, "publish")));
     out.extend(recipe.install.iter().map(|s| info(s, "install")));
     if let Some(r) = &recipe.rollback {
@@ -294,8 +300,13 @@ struct Inner {
 type Listener = Arc<dyn Fn() + Send + Sync>;
 type OnChange = Arc<Mutex<Vec<(String, Listener)>>>;
 
+/// What one read of git and GitHub found, kept briefly: the status, and why a run is refused from this folder (if it is).
+type Read = (Status, Option<String>);
+
 pub struct Service {
     inner: Arc<Mutex<Inner>>,
+    cache: Mutex<HashMap<String, (Instant, Read)>>,
+    cache_ttl: Duration,
     trust_file: Option<PathBuf>,
     probe: Arc<dyn Probe>,
     on_change: OnChange,
@@ -304,7 +315,7 @@ pub struct Service {
 impl Service {
     pub fn load(trust_file: Option<PathBuf>, probe: Arc<dyn Probe>) -> Service {
         let trusted = trust_file.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Service { inner: Arc::new(Mutex::new(Inner { trusted, runs: HashMap::new() })), trust_file, probe, on_change: Arc::new(Mutex::new(Vec::new())) }
+        Service { inner: Arc::new(Mutex::new(Inner { trusted, runs: HashMap::new() })), cache: Mutex::new(HashMap::new()), cache_ttl: CACHE_TTL, trust_file, probe, on_change: Arc::new(Mutex::new(Vec::new())) }
     }
 
     /// Calls `f` whenever a card or a run moves. A listener is kept under its name: setting the same name again (Remote control
@@ -343,14 +354,12 @@ impl Service {
             return Err("The recipe changed since you read it. Look at it again.".into());
         }
         let mut inner = self.inner.lock().unwrap();
-        let list = inner.trusted.entry(key.to_string()).or_default();
-        list.retain(|h| h != hash);
-        list.push(hash.to_string());
-        if list.len() > MAX_TRUSTED {
-            list.remove(0);
-        }
+        // Only the recipe the person just read is trusted. An older one that was trusted before is not kept: putting a file back to
+        // what it was is a change too, and the commands are read again.
+        inner.trusted.insert(key.to_string(), vec![hash.to_string()]);
         self.save(&inner);
         drop(inner);
+        self.forget_reads(key);
         self.changed();
         Ok(())
     }
@@ -361,6 +370,11 @@ impl Service {
 
     /// The whole card for a project. Reads git and GitHub, so it is slow (seconds): call it off the main thread.
     pub fn card(&self, folder: &Path, key: &str, installed: Installed) -> Card {
+        self.card_with(folder, key, installed, false)
+    }
+
+    /// `fresh`: read git and GitHub again now, not what a read in the last half minute found.
+    pub fn card_with(&self, folder: &Path, key: &str, installed: Installed, fresh: bool) -> Card {
         let mut card = Card { recipe: None, recipe_error: None, status: None, installed: installed.clone(), busy: None, run: self.run_card(key), ship: vec![], recommended: None, publish: None, install: None, rollback: None };
         let recipe = match recipe::load(folder) {
             Ok(Some(r)) => r,
@@ -373,8 +387,12 @@ impl Service {
         let trusted = self.is_trusted(key, &recipe.hash);
         card.recipe = Some(RecipeCard { title: recipe.title.clone(), hash: recipe.hash.clone(), trusted, commands: commands_of(&recipe) });
         card.busy = self.lock_path(folder).and_then(|p| lock::read(&p)).filter(|h: &Holder| !lock::stale(h)).filter(|h| !self.holds(key, h)).map(|h| lock::words(&h));
-        let status = status::gather(self.probe.as_ref(), folder, &recipe, trusted);
-        if trusted {
+        let (mut status, scripts) = self.read(folder, key, &recipe, trusted, fresh);
+        if let Some(why) = &scripts {
+            status.problems.push(why.clone());
+        }
+        // Nothing is offered from a folder whose scripts aren't what main has: a confirm would run them.
+        if trusted && scripts.is_none() {
             card.ship = [Which::Both, Which::Mac, Which::Phone].into_iter().filter_map(|w| proposal(key, &recipe, &status, &installed, Action::Ship(w))).collect();
             card.recommended = recommended(status.needs).filter(|w| card.ship.iter().any(|p| p.which == Some(*w)));
             card.publish = proposal(key, &recipe, &status, &installed, Action::Publish);
@@ -383,6 +401,27 @@ impl Service {
         }
         card.status = Some(status);
         card
+    }
+
+    fn read(&self, folder: &Path, key: &str, recipe: &Recipe, trusted: bool, fresh: bool) -> Read {
+        let cache_key = format!("{key}\n{}\n{trusted}", recipe.hash);
+        if !fresh {
+            if let Some((at, read)) = self.cache.lock().unwrap().get(&cache_key) {
+                if at.elapsed() < self.cache_ttl {
+                    return read.clone();
+                }
+            }
+        }
+        let status = status::gather(self.probe.as_ref(), folder, recipe, trusted);
+        let scripts = status::scripts_problem(self.probe.as_ref(), folder, recipe, status.head.as_deref().unwrap_or(&recipe.base));
+        self.cache.lock().unwrap().insert(cache_key, (Instant::now(), (status.clone(), scripts.clone())));
+        (status, scripts)
+    }
+
+    /// Throws away what was read for a project: its numbers and its draft are about to be different.
+    fn forget_reads(&self, key: &str) {
+        let prefix = format!("{key}\n");
+        self.cache.lock().unwrap().retain(|k, _| !k.starts_with(&prefix));
     }
 
     fn holds(&self, key: &str, holder: &Holder) -> bool {
@@ -402,6 +441,7 @@ impl Service {
             inner.runs.remove(key);
         }
         drop(inner);
+        self.forget_reads(key);
         self.changed();
     }
 
@@ -416,6 +456,9 @@ impl Service {
     /// Starts an action. Everything is worked out again here, from the recipe and a fresh reading of git and GitHub: the request
     /// only says which action and carries the token of what the person was shown. Returns once the run is under way.
     pub fn start(self: &Arc<Self>, folder: &Path, key: &str, action: Action, token: &str, installed: &Installed, path_env: String) -> Result<(), String> {
+        if path_env.trim().is_empty() {
+            return Err("Lantern couldn't read your shell's PATH, so it can't run a release. Try again in a moment.".into());
+        }
         let recipe = recipe::load(folder)?.ok_or("There is no recipe in this project.")?;
         if !self.is_trusted(key, &recipe.hash) {
             return Err("You haven't trusted this recipe yet. Read its commands and trust it first.".into());
@@ -427,6 +470,12 @@ impl Service {
         // Refused up front, before anything is read: another release (a script run by hand, another window) holds the lock.
         let guard = lock::acquire(&lock_path, &format!("{} {}", action.doing(), recipe.title), std::process::id()).map_err(|h| lock::words(&h))?;
         let status = status::gather(self.probe.as_ref(), folder, &recipe, true);
+        // The scripts this run executes are the ones the person trusted: main's, with nothing changed in them. Checked again before
+        // each step, against the commit confirmed (a script that fetches moves origin/main).
+        let confirmed = status.head.clone().unwrap_or_else(|| recipe.base.clone());
+        if let Some(why) = status::scripts_problem(self.probe.as_ref(), folder, &recipe, &confirmed) {
+            return Err(why);
+        }
         let proposed = proposal(key, &recipe, &status, installed, action).ok_or("That isn't possible right now. Look at the card again.")?;
         if proposed.token != token {
             return Err("What you confirmed isn't what the Mac would run now (a new commit, version or build number). Look at the card again.".into());
@@ -436,7 +485,12 @@ impl Service {
         let (tx, rx) = watch::channel(false);
         let view = run::initial_view(&steps);
         self.inner.lock().unwrap().runs.insert(key.to_string(), Active { action, version: values.version.clone(), build: values.build, started: now(), view, stop: Some(tx) });
-        let job = Job { folder: folder.to_path_buf(), steps, path_env };
+        let before: run::Before = {
+            let (probe, folder, recipe) = (self.probe.clone(), folder.to_path_buf(), recipe.clone());
+            Arc::new(move || status::scripts_problem(probe.as_ref(), &folder, &recipe, &confirmed).map_or(Ok(()), Err))
+        };
+        let job = Job { folder: folder.to_path_buf(), steps, path_env, before: Some(before) };
+        self.forget_reads(key);
         let me = self.clone();
         let key = key.to_string();
         tokio::spawn(async move {
@@ -446,6 +500,7 @@ impl Service {
                 if let Some(a) = on.inner.lock().unwrap().runs.get_mut(&k) {
                     a.view = v.clone();
                 }
+                on.forget_reads(&k);
                 on.changed();
             })
             .await;
@@ -453,6 +508,7 @@ impl Service {
                 a.view = final_view;
                 a.stop = None;
             }
+            me.forget_reads(&key);
             me.changed();
         });
         self.changed();
@@ -494,7 +550,8 @@ mod tests {
         s.set("git tag --list", Ok("v0.1.189\nv0.1.190\nbuild-142\n".into()));
         s.set("git rev-parse origin/main", Ok(format!("{SHA}\n")));
         s.set("git fetch", Ok(String::new()));
-        s.set("git merge-base", Ok(String::new()));
+        s.set("git diff --name-only", Ok(String::new()));
+        s.set("git status --porcelain", Ok(String::new()));
         Arc::new(s)
     }
 
@@ -523,8 +580,11 @@ mod tests {
         (dir, root)
     }
 
+    /// A service that reads git and GitHub on every card (no kept read), so a test sees each change it makes to the script.
     fn service(p: Arc<Script>, dir: &Path) -> Arc<Service> {
-        Arc::new(Service::load(Some(dir.join("trust.json")), p))
+        let mut svc = Service::load(Some(dir.join("trust.json")), p);
+        svc.cache_ttl = Duration::ZERO;
+        Arc::new(svc)
     }
     fn installed(v: &str) -> Installed {
         Installed { version: v.into(), dev: false }
@@ -616,9 +676,97 @@ mod tests {
         p.set("git rev-parse origin/main", Ok(format!("{SHA}\n")));
         let phone = svc.card(&root, "k", installed("0.1.190")).ship.into_iter().find(|p| p.which == Some("phone")).unwrap();
         assert!(svc.start(&root, "k", Action::Ship(Which::Mac), &phone.token, &installed("0.1.190"), PATH.into()).is_err());
+        // An empty PATH (the login shell couldn't be read) would mean the current directory: refused before anything is read.
+        for empty in ["", "  "] {
+            assert!(svc.start(&root, "k", Action::Ship(Which::Mac), &shown.token, &installed("0.1.190"), empty.into()).unwrap_err().contains("PATH"));
+        }
         assert!(!root.join("ran.log").exists(), "nothing ran");
         assert!(svc.run_card("k").is_none());
         assert!(lock::read(&lock::path_for(&root).unwrap()).is_none(), "a refused start leaves no lock behind");
+    }
+
+    #[tokio::test]
+    async fn a_folder_whose_scripts_are_not_what_main_has_offers_nothing_and_starts_nothing() {
+        let (dir, root) = project("");
+        let p = probe();
+        let svc = service(p.clone(), dir.path());
+        let hash = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        svc.trust("k", &root, &hash).unwrap();
+        let shown = svc.card(&root, "k", installed("0.1.190")).ship.into_iter().find(|p| p.which == Some("mac")).unwrap();
+        for (what, answer) in [("git diff --name-only", "fake/draft.sh\n"), ("git status --porcelain", "?? fake/new.sh\n")] {
+            p.set(what, Ok(answer.into()));
+            let card = svc.card(&root, "k", installed("0.1.190"));
+            assert!(card.ship.is_empty() && card.publish.is_none(), "{what}: nothing is offered");
+            assert!(card.status.unwrap().problems.iter().any(|m| m.contains("release scripts")), "{what}: the card says why");
+            // Even with a token that was right a moment ago, the Mac refuses to run what the person did not trust.
+            let err = svc.start(&root, "k", Action::Ship(Which::Mac), &shown.token, &installed("0.1.190"), PATH.into()).unwrap_err();
+            assert!(err.contains("release scripts"), "{err}");
+            assert!(!root.join("ran.log").exists(), "{what}: nothing ran");
+            assert!(lock::read(&lock::path_for(&root).unwrap()).is_none(), "{what}: no lock left behind");
+            p.set(what, Ok(String::new()));
+        }
+        // Compared with the commit the person confirmed, not with whatever origin/main has become.
+        svc.start(&root, "k", Action::Ship(Which::Mac), &shown.token, &installed("0.1.190"), PATH.into()).unwrap();
+        let asked = p.asked.lock().unwrap().clone();
+        assert!(asked.iter().any(|a| a == &format!("git diff --name-only {SHA} -- .lantern fake")), "{asked:?}");
+        finished(&svc, "k").await;
+    }
+
+    #[test]
+    fn only_the_recipe_just_read_is_trusted_so_putting_an_old_one_back_asks_again() {
+        let (dir, root) = project("");
+        let svc = service(probe(), dir.path());
+        let path = root.join(".lantern/ship.json");
+        let original = std::fs::read_to_string(&path).unwrap();
+        let first = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        svc.trust("k", &root, &first).unwrap();
+        std::fs::write(&path, original.replace("Draft {version}", "Draft  {version}")).unwrap();
+        let second = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        svc.trust("k", &root, &second).unwrap();
+        assert!(svc.is_trusted("k", &second) && !svc.is_trusted("k", &first), "the older one is no longer trusted");
+        std::fs::write(&path, &original).unwrap();
+        let card = svc.card(&root, "k", installed("0.1.190"));
+        assert!(!card.recipe.unwrap().trusted, "back to the first recipe: it has to be trusted again");
+        assert!(card.ship.is_empty());
+        // And it stays that way after a restart.
+        assert!(!Service::load(Some(dir.path().join("trust.json")), probe()).is_trusted("k", &first));
+    }
+
+    #[test]
+    fn the_phones_latest_command_is_listed_among_the_commands_the_person_trusts() {
+        let recipe = recipe::parse(include_str!("../../../.lantern/ship.json")).unwrap();
+        let latest = commands_of(&recipe).into_iter().find(|c| c.id == "phone-latest").expect("it runs on every card read, so it is shown");
+        assert_eq!((latest.command.as_str(), latest.track, latest.group), ("bash scripts/release/testflight-latest.sh", Some("phone"), "release"));
+    }
+
+    #[test]
+    fn what_was_read_from_git_and_github_is_kept_briefly_and_thrown_away_when_something_changes() {
+        let (dir, root) = project("");
+        let p = probe();
+        let mut svc = Service::load(Some(dir.path().join("trust.json")), p.clone());
+        svc.cache_ttl = Duration::from_secs(60);
+        let svc = Arc::new(svc);
+        let fetches = || p.asked.lock().unwrap().iter().filter(|a| a.starts_with("git fetch")).count();
+        let hash = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        assert_eq!(fetches(), 1);
+        for _ in 0..5 {
+            svc.card(&root, "k", installed("0.1.190"));
+        }
+        assert_eq!(fetches(), 1, "a phone asking every few seconds does not fetch every time");
+        svc.card_with(&root, "k", installed("0.1.190"), true);
+        assert_eq!(fetches(), 2, "asking for a fresh read reads again");
+        svc.trust("k", &root, &hash).unwrap();
+        assert!(!svc.card(&root, "k", installed("0.1.190")).ship.is_empty(), "trusting is seen at once");
+        assert_eq!(fetches(), 3);
+        svc.card(&root, "k", installed("0.1.190"));
+        svc.dismiss("k");
+        svc.card(&root, "k", installed("0.1.190"));
+        assert_eq!(fetches(), 4, "dismissing a card reads again");
+        // The live parts are never kept: another release taking the lock shows at once.
+        let lock_path = lock::path_for(&root).unwrap();
+        let _held = lock::acquire(&lock_path, "shipping elsewhere", std::process::id()).map_err(|h| lock::words(&h)).unwrap();
+        assert!(svc.card(&root, "k", installed("0.1.190")).busy.is_some());
+        assert_eq!(fetches(), 4);
     }
 
     #[test]
