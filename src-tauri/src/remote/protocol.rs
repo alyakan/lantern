@@ -584,7 +584,7 @@ pub struct RemoteChat {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub ready_to_merge: bool,
-    /// Its session ended on its own with an error (not stopped by the user). Left out when it didn't.
+    /// Its session ended on its own, not because the user stopped it (the Mac shows an error banner). Left out when it didn't.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub failed: bool,

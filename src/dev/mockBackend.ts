@@ -1336,7 +1336,7 @@ function autoplay(allow: boolean, openOnly: boolean, history = false) {
     }
     const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     const flags = new URLSearchParams(location.search);
-    // &threads: the message asks for threads, so the mock coordinator starts three (their pills show over the box). &openthread then
+    // &threads: the message asks for threads, so the mock coordinator starts three (the line over the box shows them). &openthread then
     // opens the login thread once its branch is proposed (its story header); &sheet opens its Ready to merge sheet. &say=... types
     // that instead (the Shape it live cards: "show variations", "show knobs").
     setValue.call(box, flags.get("say") ?? (flags.has("longprompt") ? LONG_PROMPT : flags.has("threads") ? "Use threads: one for the login form, one for signup validation and one to audit the API docs." : "Add retries with backoff to fetchJson for transient errors, then run the retry tests."));

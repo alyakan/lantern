@@ -230,8 +230,13 @@ struct ChatScreen: View {
         let view = model.sync.state.views[slot]
         let working = chat?.status == .working
         let docked = dockedPrompt(in: view)
-        // A thread's question docks only once Answer was pressed on its card; until then the card says who asks and what.
-        let threadAsk = docked == nil ? allowed?.thread ?? answering.flatMap { threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot, only: $0) } : nil
+        // A thread's question docks only once Answer was pressed on its card; until then the card says who asks and what. A Mac that
+        // sends no cards docks it at once, as it always did.
+        let threadAsk: ThreadQuestion? = docked == nil
+            ? allowed?.thread ?? (threadPillsShown
+                ? answering.flatMap { threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot, only: $0) }
+                : threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot))
+            : nil
         // The threads' button: worked out once, for the button and for the animation that brings it in and out.
         let now = Int(Date().timeIntervalSince1970 * 1000)
         let sync = model.sync.state

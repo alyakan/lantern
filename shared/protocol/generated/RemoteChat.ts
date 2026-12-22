@@ -80,7 +80,7 @@ suggestions?: Array<RemoteThreadSuggestion>,
  */
 ready_to_merge?: boolean, 
 /**
- * Its session ended on its own with an error (not stopped by the user). Left out when it didn't.
+ * Its session ended on its own, not because the user stopped it (the Mac shows an error banner). Left out when it didn't.
  */
 failed?: boolean, 
 /**

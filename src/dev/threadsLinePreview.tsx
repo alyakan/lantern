@@ -63,7 +63,7 @@ export function ThreadsLinePreview({ state, checklist }: { state: string; checkl
     : [];
   const view = state === "none" ? null : threadsOf(chats, "s1");
   return (
-    <div style={{ width: 720, margin: "24px auto", padding: "16px 0 12px", background: "var(--pane)", border: "1px solid var(--line)", borderRadius: "var(--radius-card)" }}>
+    <div style={{ width: "min(720px, calc(100% - 32px))", margin: "24px auto", padding: "16px 0 12px", background: "var(--pane)", border: "1px solid var(--line)", borderRadius: "var(--radius-card)" }}>
       <ChatStoreContext.Provider value={store}>
         <NodeActionsContext.Provider value={actions}>
           <MessageInput

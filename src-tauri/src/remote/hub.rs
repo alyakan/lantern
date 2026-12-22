@@ -182,8 +182,10 @@ struct Log {
     /// A merge proposal for it is open: its Lead said so (MergeProposed) and nothing has ended it (MergeResolved).
     merge_open: bool,
     auto_paused: bool,
-    /// Its last session ended with a non-zero exit code.
+    /// Its last session ended without the user stopping it: the window shows that as a red error banner, whatever the exit code.
     failed: bool,
+    /// The user pressed Stop on the turn in flight (the window's `stopRequested`): the session ending next is that, not a failure.
+    stopping: bool,
 }
 
 impl Log {
@@ -350,7 +352,7 @@ impl Log {
         self.note_preview(event);
         match event {
             UiEvent::UserText { text, .. } => {
-                self.working = true;
+                (self.working, self.stopping) = (true, false);
                 if self.first_prompt.is_none() {
                     self.first_prompt = title_from(text);
                 }
@@ -360,8 +362,9 @@ impl Log {
             UiEvent::Thinking { parent: None } | UiEvent::TextDelta { parent: None, .. } | UiEvent::ToolStarted { parent: None, .. } => self.working = true,
             // Both Claude's /compact and Codex's compaction end with a turn's end, which makes the chat free again.
             UiEvent::Compacting => self.working = true,
+            UiEvent::TurnStopping => self.stopping = self.working,
             UiEvent::TurnDone { context_window, .. } => {
-                self.working = false;
+                (self.working, self.stopping) = (false, false);
                 self.window = context_window.or(self.window);
             }
             UiEvent::PermissionRequested { request_id, .. } => {
@@ -371,14 +374,14 @@ impl Log {
                 self.pending.remove(request_id);
             }
             UiEvent::SessionStarted { session_id, cwd, .. } => {
-                (self.ended, self.asleep, self.failed) = (false, false, false);
+                (self.ended, self.asleep, self.failed, self.stopping) = (false, false, false, false);
                 self.pending.clear();
                 self.session_id = Some(session_id.clone());
                 self.folder.get_or_insert_with(|| cwd.clone());
             }
-            UiEvent::SessionEnded { code, .. } => {
+            UiEvent::SessionEnded { .. } => {
                 (self.working, self.ended) = (false, true);
-                self.failed = matches!(code, Some(c) if *c != 0);
+                self.failed = !self.stopping;
                 self.pending.clear();
                 self.background.clear();
                 self.parked = false;
@@ -1335,16 +1338,26 @@ mod tests {
     }
 
     #[test]
-    fn a_session_that_ends_with_an_error_code_is_failed_until_a_new_one_starts() {
+    fn a_session_that_ends_on_its_own_is_failed_until_a_new_one_starts_but_a_stop_by_the_user_is_not() {
         let hub = hub();
         hub.opened("a", "/p");
         assert!(!hub.chat("a").unwrap().failed);
-        feed(&hub, "a", vec![UiEvent::SessionEnded { code: Some(0), stderr_tail: String::new() }]);
-        assert!(!hub.chat("a").unwrap().failed, "a clean end is not a failure");
-        feed(&hub, "a", vec![UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }]);
+        // As the window shows it: any end the user didn't ask for is the red banner, whatever the exit code says.
+        for code in [Some(1), Some(0), None] {
+            feed(&hub, "a", vec![UiEvent::SessionEnded { code, stderr_tail: String::new() }]);
+            assert!(hub.chat("a").unwrap().failed, "{code:?}");
+            feed(&hub, "a", vec![UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }]);
+            assert!(!hub.chat("a").unwrap().failed, "a new session clears it");
+        }
+        // Stop on a turn in flight, then the session ends: quiet.
+        feed(&hub, "a", vec![user("go"), UiEvent::TurnStopping, UiEvent::SessionEnded { code: Some(137), stderr_tail: String::new() }]);
+        assert!(!hub.chat("a").unwrap().failed);
+        // The stop is forgotten once the next message goes in.
+        feed(&hub, "a", vec![UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }, user("again"), UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }]);
         assert!(hub.chat("a").unwrap().failed);
-        feed(&hub, "a", vec![UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }]);
-        assert!(!hub.chat("a").unwrap().failed, "a new session clears it");
+        // A stop with no turn running is nothing to remember.
+        feed(&hub, "a", vec![UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }, UiEvent::TurnStopping, UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }]);
+        assert!(hub.chat("a").unwrap().failed);
     }
 
     #[test]
