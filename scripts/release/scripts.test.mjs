@@ -207,6 +207,25 @@ describe("testflight.sh", () => {
     expect(fs.readFileSync(path.join(p.repo, "mine.env"), "utf8"), "the project's own checkout is never cleaned").toBe("mine");
   });
 
+  it("with a commit, also removes a git repository nested in the worktree (a package checkout), so the next build isn't refused for it", () => {
+    const p = project();
+    looksAt(p);
+    const first = head(p);
+    fs.appendFileSync(path.join(p.repo, ".git", "info", "exclude"), ".build/\n");
+    expect(p.run("testflight.sh", ["143", first], { ASC_TOOL: "true" }).status).toBe(0);
+    git(p.repo, "tag", "-d", "mobile-build-0.1.0-143");
+    const nested = path.join(wtOf(p), "apple", ".build", "checkouts", "pkg");
+    fs.mkdirSync(nested, { recursive: true });
+    git(nested, "init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(nested, "Package.swift"), "x");
+    git(nested, "add", ".");
+    git(nested, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x");
+    const r = p.run("testflight.sh", ["143", first], { ASC_TOOL: "true" });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(fs.existsSync(path.join(wtOf(p), "apple", ".build"))).toBe(false);
+    expect(seen(p, "seen-status")).toBe("");
+  });
+
   it("without a commit (the hand run) leaves the worktree as it was, as before", () => {
     const p = project();
     looksAt(p);

@@ -4,7 +4,7 @@
 # The worktree is kept between builds (the build caches live in it), so what an earlier hand run, an editor or a tool left in it would
 # otherwise be built and uploaded with the commit: a changed Fastfile (a tracked file the checkout keeps), a fastlane/.env or any other
 # ignored file. With $4 = 1 (a build of a commit the person confirmed) the worktree is first put back exactly to that commit: reset to it,
-# and everything git doesn't track or ignores removed from it (`git clean -fdx`), and it is refused unless nothing is left after that.
+# and everything git doesn't track or ignores removed from it (`git clean -ffdx`, twice -f so a nested git repository goes too), and it is refused unless nothing is left after that.
 # With $4 = 0 (a hand run with no commit) it is as it always was: the commit is checked out and nothing is removed.
 #
 # Only this worktree is ever cleaned: it has to be a checkout of its own that belongs to the same repository as $1, and not $1 itself.
@@ -39,7 +39,9 @@ worktree_prepare() {
   fi
   git -C "$wt" checkout --detach --force "$target" --quiet || return 1
   git -C "$wt" reset --hard --quiet || return 1
-  git -C "$wt" clean -fdxq || return 1
+  # -ff: a single -f leaves a nested git repository alone (SwiftPM's .build/checkouts, a cloned source package), and the check below
+  # would then refuse every later build.
+  git -C "$wt" clean -ffdxq || return 1
   if [ -n "$(git -C "$wt" status --porcelain --ignored --untracked-files=all)" ]; then
     echo "The build worktree $wt still has files that aren't the commit's after cleaning it, so nothing was built."
     return 1
