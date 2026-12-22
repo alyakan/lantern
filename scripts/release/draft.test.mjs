@@ -33,7 +33,7 @@ const manifestFor = (v, over = {}) => ({
   ...over,
 });
 const READY_ASSETS = [{ name: "Lantern_0.1.191_aarch64.dmg" }, { name: "Lantern_aarch64.app.tar.gz" }, { name: "Lantern_aarch64.app.tar.gz.sig" }, { name: "latest.json" }];
-const goodRun = { databaseId: 7, headSha: SHA, status: "completed", conclusion: "success", url: "https://github.com/alyakan/lantern/actions/runs/7", workflowName: "Release" };
+const goodRun = { databaseId: 7, headSha: SHA, status: "completed", conclusion: "success", url: "https://github.com/alyakan/lantern/actions/runs/7", workflowName: "Release", event: "push", headBranch: "main" };
 
 /**
  * A git repo with `tags` (pushed to its `origin`, a bare repository beside it) and `localTags` (only in the folder), a `gh` that
@@ -149,8 +149,17 @@ describe("a build a pushed tag started", () => {
         expect(r.err).toMatch(/draft/);
       }
     });
-    it("passes when there is no draft of it (a published one is the version job's to skip)", () => {
-      const w = world({ releases: [release("v0.1.191", { id: 11 }), release("v0.1.192", { id: 12, draft: true })] });
+    it("fails when that tag's release was published after the version job looked (a build must not be uploaded into it), a prerelease too", () => {
+      for (const extra of [{}, { prerelease: true }]) {
+        const w = world({ releases: [release("v0.1.191", { id: 11, ...extra })] });
+        const r = w.run("tag-clear", "v0.1.191");
+        expect(r.code, JSON.stringify(extra)).not.toBe(0);
+        expect(r.out).toBe("");
+        expect(r.err).toMatch(/already published/);
+      }
+    });
+    it("passes when there is neither a draft nor a published release of that tag, whatever the other versions are", () => {
+      const w = world({ releases: [release("v0.1.190", { id: 10 }), release("v0.1.192", { id: 12, draft: true })] });
       expect(w.run("tag-clear", "v0.1.191")).toMatchObject({ code: 0 });
     });
   });
@@ -302,6 +311,26 @@ describe("publishing a draft", () => {
     expect(w.asked("-X PATCH")).toHaveLength(0);
   });
 
+  it("never takes a run a tag started for the same commit as the build: a skipped one reads as a success, even newest first", () => {
+    const tagRun = { ...goodRun, databaseId: 9, headBranch: "v0.1.191", event: "push", conclusion: "success", url: "https://github.com/alyakan/lantern/actions/runs/9" };
+    // The real build failed; the tag's run (listed first, as the newest) skipped everything and says success.
+    const w = world({ releases: [ready()], runs: [tagRun, { ...goodRun, conclusion: "failure" }] });
+    const r = w.run("publish", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/failed/);
+    expect(w.asked("-X PATCH")).toHaveLength(0);
+    // With only the tag's run there is no build to go by at all.
+    const only = world({ releases: [ready()], runs: [tagRun] });
+    const o = only.run("publish", "0.1.191", SHA);
+    expect(o.code).not.toBe(0);
+    expect(o.err).toMatch(/no build/);
+    // Nor is a run of another event (a manual or scheduled run of the workflow) one of main's pushes.
+    for (const other of [{ event: "workflow_dispatch" }, { event: "pull_request" }, { headBranch: "feature" }]) {
+      const x = world({ releases: [ready()], runs: [{ ...goodRun, ...other }] });
+      expect(x.run("publish", "0.1.191", SHA).code, JSON.stringify(other)).not.toBe(0);
+    }
+  });
+
   it("says so when, once published, the updater would still not serve it (a newer release is the latest)", () => {
     const newer = release("v0.1.192", { id: 30, created_at: "2026-12-21T10:00:00Z" });
     const w = world({ tags: ["v0.1.192"], releases: [newer, ready({ created_at: "2026-12-20T10:00:00Z" })], runs: [goodRun] });
@@ -326,6 +355,14 @@ describe("waiting for the draft", () => {
     const r = world().run("wait", "0.1.191", SHA);
     expect(r.code).not.toBe(0);
     expect(r.out).not.toMatch(/ready/);
+  });
+  it("does not take a skipped tag run for the build: only the push to main counts", () => {
+    const tagRun = { ...goodRun, databaseId: 9, headBranch: "v0.1.191" };
+    const r = world({ releases: [], runs: [tagRun, { ...goodRun, conclusion: "failure" }] }).run("wait", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/failure/);
+    const ok = world({ releases: [release("v0.1.191", { draft: true, target_commitish: SHA, assets: READY_ASSETS })], runs: [tagRun, goodRun] });
+    expect(ok.run("wait", "0.1.191", SHA)).toMatchObject({ code: 0 });
   });
   it("fails when the build passed but made no draft", () => {
     const r = world({ runs: [goodRun] }).run("wait", "0.1.191", SHA);
@@ -448,6 +485,16 @@ describe("release.yml", () => {
     expect(job("version")).not.toContain("tag-clear");
     expect(job("version")).toMatch(/skip: \$\{\{ steps\.v\.outputs\.skip \}\}/);
     for (const name of ["pick", "build", "release"]) expect(job(name), name).toMatch(/if: needs\.version\.outputs\.skip != 'true'/);
+  });
+  it("looks again, in the release job, for a draft or a published release of its tag, using that job's own token, before it builds into anything", () => {
+    const r = job("release");
+    expect(r).toMatch(/permissions:\n\s+contents: write/);
+    const step = r.slice(r.indexOf("- name: No draft or published release of this tag is in the way"));
+    const block = step.slice(0, step.indexOf("\n      - name:", 10));
+    expect(block).toContain("GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}");
+    expect(block).toContain("draft.mjs tag-clear");
+    expect(block).toContain("if: github.ref_type == 'tag'");
+    expect(r.indexOf("No draft or published release")).toBeLessThan(r.indexOf("tauri-apps/tauri-action"));
   });
   it("takes its version from the version job, not from the ref name", () => {
     expect(job("release")).not.toContain("github.ref_name");

@@ -255,8 +255,10 @@ jobs:
           fi
 
       # A tag build never builds over a draft of its tag: one a push to main made was built from main's commit, and publishing
-      # it would not be this tag's. It fails, so this run can't pass for the build that notarized that draft's dmg.
-      - name: No draft of this tag is in the way
+      # it would not be this tag's. Nor into a release that is published by now: the `version` job looked at that before the build
+      # (which takes a long time), and this job's token is the one that sees drafts. It fails, so this run can't pass for the
+      # build that notarized that draft's dmg.
+      - name: No draft or published release of this tag is in the way
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

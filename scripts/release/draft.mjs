@@ -6,7 +6,8 @@
 //   draft.mjs version-for-tag v0.1.191  a tag build's version (refuses anything that isn't a plain vX.Y.Z)
 //   draft.mjs tag-state v0.1.191        for a build a pushed tag started: `skip` when that release is already published (publishing
 //                                       made the tag), `build` otherwise
-//   draft.mjs tag-clear v0.1.191        refuses when a draft of that tag exists (a build over it, or a publish of it, would be wrong)
+//   draft.mjs tag-clear v0.1.191        refuses when a draft of that tag exists, or it has been published since the build was
+//                                       started (a build over either would be wrong)
 //   draft.mjs replace 0.1.191           deletes the older DRAFT of that version (never a published release)
 //   draft.mjs check-manifest 0.1.191    the draft's latest.json says that version and points at that release's files
 //   draft.mjs wait 0.1.191 <sha>        waits until the build of that commit has finished well and its draft is there
@@ -111,10 +112,18 @@ function shaArg(sha) {
   return sha;
 }
 
-/** The builds of the release workflow for one commit, newest first. */
+/** The branch whose pushes make the drafts. */
+const BRANCH = "main";
+
+/**
+ * The builds of the release workflow for one commit that a push to main started, newest first. Only those make a draft. A run a
+ * tag started for the same commit (publishing makes the tag) is a different run: it builds nothing when the release is
+ * published, and a run that skipped everything reads as a success, so it must never stand in for the build that made the draft.
+ * (A run a tag started has the tag's name as its branch.)
+ */
 function runsFor(sha) {
-  const { out } = gh(["run", "list", "--repo", REPO, "--workflow", WORKFLOW, "--commit", sha, "--json", "databaseId,status,conclusion,url,headSha", "--limit", "20"]);
-  return JSON.parse(out || "[]").filter((r) => r.headSha === sha);
+  const { out } = gh(["run", "list", "--repo", REPO, "--workflow", WORKFLOW, "--commit", sha, "--json", "databaseId,status,conclusion,url,headSha,event,headBranch", "--limit", "20"]);
+  return JSON.parse(out || "[]").filter((r) => r.headSha === sha && r.event === "push" && r.headBranch === BRANCH);
 }
 
 const BASE = (v) => `https://github.com/${REPO}/releases/download/v${v}/`;
@@ -176,12 +185,17 @@ async function main(argv) {
       return;
     }
     case "tag-clear": {
-      // For a build started by a pushed tag, in the `release` job before anything is made: there must be no draft of that tag. One
+      // For a build started by a pushed tag, in the `release` job before anything is made: there must be no draft of that tag, and
+      // no published release of it either (the version job looked at that before the build, which takes a long time, and the release job
+      // has the token that sees drafts: a release published meanwhile must not have a build uploaded into it). A draft: one
       // made by a push to main of that version was built from main's commit (publishing it would not be this tag's commit), and
       // one left by an earlier try of this tag's own build would be built over. Either way this fails, red, rather than pass without
       // having built anything: a run that built nothing must never look like the build that notarized the dmg.
       if (!TAG.test(a ?? "")) refuse(`"${a ?? ""}" is not a release tag like v0.1.191`);
-      const drafts = listReleases().filter((r) => r.tag_name === a && r.draft);
+      const found = listReleases().filter((r) => r.tag_name === a);
+      const live = found.find((r) => !r.draft);
+      if (live) refuse(`${a} is already published: a build now would upload into a release people can download. Nothing was built.`);
+      const drafts = found.filter((r) => r.draft);
       if (drafts.length) refuse(`there is already a draft of ${a} (built from ${String(drafts[0].target_commitish).slice(0, 8)}): publish it, or delete it on GitHub, and run this again.`);
       console.log(`no draft of ${a} is in the way`);
       return;
