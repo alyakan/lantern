@@ -5,6 +5,7 @@ import { testsHeadline } from "../lib/mergeTests";
 import type { ThreadGroup, ThreadRow, ThreadsView } from "../lib/threads";
 import type { ThreadSuggestion } from "../types";
 import { useMergeApproval } from "./MergeCard";
+import { ReadyToMergeHost } from "./ThreadHeader";
 import { ApprovalsSwitch } from "./ApprovalsSwitch";
 import { ReviewMenu } from "./ReviewMenu";
 
@@ -137,6 +138,7 @@ export function ThreadAccount({ row, onRetry }: { row: ThreadRow; onRetry?: (slo
 /** A branch waiting on the user's merge: what it adds, and Merge or See the diff (the same test checks as the merge card). */
 function Ready({ proposal, onResolve }: { proposal: NonNullable<ThreadRow["proposal"]>; onResolve: () => void }) {
   const m = useMergeApproval(proposal);
+  const [details, setDetails] = useState(false);
   const added = proposal.files.reduce((n, f) => n + f.added, 0);
   const removed = proposal.files.reduce((n, f) => n + f.removed, 0);
   const last = m.tests.info?.last;
@@ -176,12 +178,16 @@ function Ready({ proposal, onResolve }: { proposal: NonNullable<ThreadRow["propo
           <button type="button" className="tp-quiet" onClick={m.review}>
             See the diff
           </button>
+          <button type="button" className="tp-quiet" onClick={() => setDetails(true)} title="What changed, its tests, its pictures and the reviewer's verdict, in one place">
+            Details
+          </button>
           <span className="tp-spacer" />
           <button type="button" className="tp-quiet" onClick={onResolve} title="Done with it without merging: fold it away under Resolved">
             Resolve
           </button>
         </div>
       )}
+      {details && <ReadyToMergeHost proposal={proposal} onClose={() => setDetails(false)} />}
     </>
   );
 }
