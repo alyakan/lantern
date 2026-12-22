@@ -122,8 +122,28 @@ const BRANCH = "main";
  * (A run a tag started has the tag's name as its branch.)
  */
 function runsFor(sha) {
+  return allRunsFor(sha).filter((r) => r.event === "push" && r.headBranch === BRANCH);
+}
+
+function allRunsFor(sha) {
   const { out } = gh(["run", "list", "--repo", REPO, "--workflow", WORKFLOW, "--commit", sha, "--json", "databaseId,status,conclusion,url,headSha,event,headBranch", "--limit", "20"]);
-  return JSON.parse(out || "[]").filter((r) => r.headSha === sha && r.event === "push" && r.headBranch === BRANCH);
+  return JSON.parse(out || "[]").filter((r) => r.headSha === sha);
+}
+
+/**
+ * The builds a pushed tag started for this commit, by what they say about the draft: "running" (one is still building, and the dmg
+ * in the draft is replaced by the notarized one in its last steps), "failed" (one ended any way but well: it may have been building
+ * over this draft), "ok" or "none". A tag build that skipped everything (the release was published) reads as a success, and is
+ * harmless here. A draft that a hand-pushed tag built is therefore held to the push to main's build AND to every tag build of the
+ * commit: when the two disagree, it is for a person to publish by hand.
+ */
+function tagBuildOf(sha, version) {
+  const mine = allRunsFor(sha).filter((r) => r.event === "push" && r.headBranch === `v${version}`);
+  const running = mine.find((r) => r.status !== "completed");
+  if (running) return { state: "running", run: running };
+  const failed = mine.find((r) => r.conclusion !== "success");
+  if (failed) return { state: "failed", run: failed };
+  return { state: mine.length ? "ok" : "none" };
 }
 
 const BASE = (v) => `https://github.com/${REPO}/releases/download/v${v}/`;
@@ -217,7 +237,9 @@ async function main(argv) {
       const deadline = Date.now() + Number(process.env.DRAFT_WAIT_MINUTES ?? 50) * 60_000;
       for (;;) {
         const newest = runsFor(sha)[0];
-        if (newest?.status === "completed") {
+        const tag = tagBuildOf(sha, version);
+        if (tag.state === "failed") refuse(`the build the tag v${version} started for ${sha.slice(0, 8)} ${tag.run.conclusion || "did not finish"}, so the draft may be half made: ${tag.run.url}. Look at it, and publish by hand if it is right.`);
+        if (newest?.status === "completed" && tag.state !== "running") {
           if (newest.conclusion !== "success") refuse(`the build of ${sha.slice(0, 8)} ${newest.conclusion || "did not finish"}: ${newest.url}`);
           const draft = findRelease(version);
           if (draft?.draft && draft.target_commitish === sha) {
@@ -226,7 +248,7 @@ async function main(argv) {
           }
           refuse(`the build passed but there is no draft of v${version} for ${sha.slice(0, 8)}: ${newest.url}`);
         }
-        console.log(newest ? `building (${newest.status}): ${newest.url}` : `no build for ${sha.slice(0, 8)} yet`);
+        console.log(tag.state === "running" ? `building, started by the tag (${tag.run.status}): ${tag.run.url}` : newest ? `building (${newest.status}): ${newest.url}` : `no build for ${sha.slice(0, 8)} yet`);
         if (Date.now() >= deadline) refuse(newest ? `the build is still ${newest.status} after the time allowed: ${newest.url}` : `no build of ${sha.slice(0, 8)} was found in the time allowed`);
         await sleep(pollSeconds());
       }
@@ -284,6 +306,9 @@ async function publish(a, b) {
   if (!newest) refuse(`no build of commit ${target.slice(0, 8)} is known, so the draft may not be finished`);
   if (newest.status !== "completed") refuse(`the build of commit ${target.slice(0, 8)} is still running (${newest.status}): publish when it has finished`);
   if (newest.conclusion !== "success") refuse(`the build of commit ${target.slice(0, 8)} failed (${newest.conclusion || "no result"}): ${newest.url}`);
+  const built = tagBuildOf(target, version);
+  if (built.state === "running") refuse(`the build the tag ${built.run.headBranch} started for commit ${target.slice(0, 8)} is still running (${built.run.status}), and it is making this draft: publish when it has finished`);
+  if (built.state === "failed") refuse(`the build the tag ${built.run.headBranch} started for commit ${target.slice(0, 8)} ${built.run.conclusion || "did not finish"}, so the draft may be half made: ${built.run.url}. Publish by hand if it is right.`);
   checkManifest(version);
   // Everything above took a while, and a newer push's build may have replaced this draft since. The edit goes to this draft by its
   // id (not by tag name, which would also reach a draft made after it), and only if it is still the draft that was checked.

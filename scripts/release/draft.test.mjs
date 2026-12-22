@@ -331,6 +331,25 @@ describe("publishing a draft", () => {
     }
   });
 
+  it("refuses a draft a hand-pushed tag is still building (an old good run of main must not stand in for it), and one whose tag build did not end well", () => {
+    const tagRun = (over) => ({ ...goodRun, databaseId: 9, headBranch: "v0.1.191", url: "https://github.com/alyakan/lantern/actions/runs/9", ...over });
+    const running = world({ releases: [ready()], runs: [goodRun, tagRun({ status: "in_progress", conclusion: "" })] });
+    const r = running.run("publish", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/still running/);
+    for (const conclusion of ["failure", "cancelled"]) {
+      const w = world({ releases: [ready()], runs: [goodRun, tagRun({ conclusion })] });
+      const x = w.run("publish", "0.1.191", SHA);
+      expect(x.code, conclusion).not.toBe(0);
+      expect(x.err, conclusion).toMatch(/by hand/);
+      expect(w.asked("-X PATCH")).toHaveLength(0);
+    }
+    // A tag run that finished well (or skipped everything because the release was published) changes nothing: main's build is still the one.
+    expect(world({ releases: [ready()], runs: [goodRun, tagRun({})] }).run("publish", "0.1.191", SHA)).toMatchObject({ code: 0 });
+    // A run of another tag for the same commit is not this version's.
+    expect(world({ releases: [ready()], runs: [goodRun, tagRun({ headBranch: "v0.1.192", conclusion: "failure" })] }).run("publish", "0.1.191", SHA)).toMatchObject({ code: 0 });
+  });
+
   it("says so when, once published, the updater would still not serve it (a newer release is the latest)", () => {
     const newer = release("v0.1.192", { id: 30, created_at: "2026-12-21T10:00:00Z" });
     const w = world({ tags: ["v0.1.192"], releases: [newer, ready({ created_at: "2026-12-20T10:00:00Z" })], runs: [goodRun] });
@@ -363,6 +382,17 @@ describe("waiting for the draft", () => {
     expect(r.err).toMatch(/failure/);
     const ok = world({ releases: [release("v0.1.191", { draft: true, target_commitish: SHA, assets: READY_ASSETS })], runs: [tagRun, goodRun] });
     expect(ok.run("wait", "0.1.191", SHA)).toMatchObject({ code: 0 });
+  });
+  it("keeps waiting while a hand-pushed tag's build of the commit is still running, and fails when it did not end well", () => {
+    const draft = release("v0.1.191", { draft: true, target_commitish: SHA, assets: READY_ASSETS });
+    const tagRun = (over) => ({ ...goodRun, databaseId: 9, headBranch: "v0.1.191", ...over });
+    const slow = world({ releases: [draft], runs: [goodRun, tagRun({ status: "in_progress", conclusion: "" })] }).run("wait", "0.1.191", SHA);
+    expect(slow.code).not.toBe(0);
+    expect(slow.out).toMatch(/started by the tag/);
+    expect(slow.out).not.toMatch(/ready/);
+    const bad = world({ releases: [draft], runs: [goodRun, tagRun({ conclusion: "failure" })] }).run("wait", "0.1.191", SHA);
+    expect(bad.code).not.toBe(0);
+    expect(bad.err).toMatch(/by hand/);
   });
   it("fails when the build passed but made no draft", () => {
     const r = world({ runs: [goodRun] }).run("wait", "0.1.191", SHA);
