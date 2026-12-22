@@ -4,6 +4,9 @@
 # (nohup bash scripts/release/swap-mac.sh 0.1.66 >/dev/null 2>&1 &), then read /tmp/lantern-swap-<version>.log.
 V="$1"
 [ -n "$V" ] || { echo "usage: swap-mac.sh <version>"; exit 1; }
+# One release at a time. The Ship card starts this detached with the lock already handed to it (see lock.sh).
+source "$(dirname "$0")/lock.sh"
+release_lock_take "swapping in Lantern $V"
 STAGED=/tmp/lantern-install-$V/Lantern.app
 [ -d "$STAGED" ] || { echo "stage it first: stage-mac.sh $V"; exit 1; }
 LOG=/tmp/lantern-swap-$V.log

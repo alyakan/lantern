@@ -8,13 +8,18 @@
 //   draft.mjs check-manifest 0.1.191    the draft's latest.json says that version and points at that release's files
 //   draft.mjs wait 0.1.191 <sha>        waits until the build of that commit has finished well and its draft is there
 //   draft.mjs publish 0.1.191 [sha]     promotes the draft: makes the tag at the commit it was built from and publishes it
+//   draft.mjs hold-back 0.1.191         rollback: marks the published release a prerelease, so GitHub's "latest" (what the
+//                                       updater reads) goes back to the one before. It deletes nothing and never un-publishes.
 //
+// publish and hold-back take the release lock (lock.mjs) like the shell scripts do: one release at a time.
+
 // Nothing here builds anything. It reads git's tags and GitHub's releases through `gh` and prints what it found.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { withReleaseLock } from "./lock.mjs";
 
 const REPO = process.env.GITHUB_REPOSITORY || "alyakan/lantern";
 const WORKFLOW = "release.yml";
@@ -170,45 +175,75 @@ async function main(argv) {
       }
     }
     case "publish": {
-      const version = versionArg(a);
-      const tag = `v${version}`;
-      if (b !== undefined) shaArg(b);
-      const draft = findRelease(version);
-      if (!draft) refuse(`there is no draft of ${tag} to publish`);
-      if (!draft.draft) refuse(`${tag} is not a draft: it is already published`);
-      const target = draft.target_commitish;
-      if (!SHA.test(target ?? "")) refuse(`the draft of ${tag} names no commit (${String(target).slice(0, 40)}): it was not built from main`);
-      if (b !== undefined && b !== target) refuse(`the draft of ${tag} was built from commit ${target.slice(0, 8)}, not ${b.slice(0, 8)}`);
-      const names = (draft.assets ?? []).map((x) => x.name);
-      for (const [label, ok] of [["a dmg", names.some((n) => n.endsWith(".dmg"))], ["the update archive", names.some((n) => n.endsWith(".app.tar.gz"))], ["its signature", names.some((n) => n.endsWith(".app.tar.gz.sig"))], ["latest.json", names.includes("latest.json")]]) {
-        if (!ok) refuse(`the draft of ${tag} has no ${label}`);
-      }
-      // The draft is complete only when the build has finished: the dmg is replaced by the notarized one in its last steps.
-      const newest = runsFor(target)[0];
-      if (!newest) refuse(`no build of commit ${target.slice(0, 8)} is known, so the draft may not be finished`);
-      if (newest.status !== "completed") refuse(`the build of commit ${target.slice(0, 8)} is still running (${newest.status}): publish when it has finished`);
-      if (newest.conclusion !== "success") refuse(`the build of commit ${target.slice(0, 8)} failed (${newest.conclusion || "no result"}): ${newest.url}`);
-      checkManifest(version);
-      gh(["release", "edit", tag, "--repo", REPO, "--draft=false", "--tag", tag, "--target", target, "--latest"]);
-      console.log(`published ${tag} at ${target.slice(0, 8)}`);
-      // What installed apps read is whichever release GitHub calls the latest: check that it is this one, now.
-      const tries = Number(process.env.DRAFT_LATEST_TRIES ?? 6);
-      let latest = "";
-      for (let i = 0; i < tries; i++) {
-        const r = gh(["api", `repos/${REPO}/releases/latest`], { allowFail: true });
-        latest = r.ok ? (JSON.parse(r.out || "{}").tag_name ?? "") : "";
-        if (latest === tag) {
-          console.log(`GitHub's latest release is ${tag}: installed apps will be offered it`);
-          return;
-        }
-        if (i < tries - 1) await sleep(pollSeconds());
-      }
-      refuse(`${tag} is published, but GitHub's latest release is ${latest || "not known yet"}, so the updater will not offer it`);
-      return;
+      return withReleaseLock(`publishing ${a}`, () => publish(a, b));
+    }
+    case "hold-back": {
+      return withReleaseLock(`holding back ${a}`, () => holdBack(a));
     }
     default:
-      refuse("usage: draft.mjs next-version | version-for-tag <tag> | replace <version> | check-manifest <version> | wait <version> <sha> | publish <version> [sha]");
+      refuse("usage: draft.mjs next-version | version-for-tag <tag> | replace <version> | check-manifest <version> | wait <version> <sha> | publish <version> [sha] | hold-back <version>");
   }
+}
+
+async function publish(a, b) {
+  const version = versionArg(a);
+  const tag = `v${version}`;
+  if (b !== undefined) shaArg(b);
+  const draft = findRelease(version);
+  if (!draft) refuse(`there is no draft of ${tag} to publish`);
+  if (!draft.draft) refuse(`${tag} is not a draft: it is already published`);
+  const target = draft.target_commitish;
+  if (!SHA.test(target ?? "")) refuse(`the draft of ${tag} names no commit (${String(target).slice(0, 40)}): it was not built from main`);
+  if (b !== undefined && b !== target) refuse(`the draft of ${tag} was built from commit ${target.slice(0, 8)}, not ${b.slice(0, 8)}`);
+  const names = (draft.assets ?? []).map((x) => x.name);
+  for (const [label, ok] of [["a dmg", names.some((n) => n.endsWith(".dmg"))], ["the update archive", names.some((n) => n.endsWith(".app.tar.gz"))], ["its signature", names.some((n) => n.endsWith(".app.tar.gz.sig"))], ["latest.json", names.includes("latest.json")]]) {
+    if (!ok) refuse(`the draft of ${tag} has no ${label}`);
+  }
+  // The draft is complete only when the build has finished: the dmg is replaced by the notarized one in its last steps.
+  const newest = runsFor(target)[0];
+  if (!newest) refuse(`no build of commit ${target.slice(0, 8)} is known, so the draft may not be finished`);
+  if (newest.status !== "completed") refuse(`the build of commit ${target.slice(0, 8)} is still running (${newest.status}): publish when it has finished`);
+  if (newest.conclusion !== "success") refuse(`the build of commit ${target.slice(0, 8)} failed (${newest.conclusion || "no result"}): ${newest.url}`);
+  checkManifest(version);
+  gh(["release", "edit", tag, "--repo", REPO, "--draft=false", "--tag", tag, "--target", target, "--latest"]);
+  console.log(`published ${tag} at ${target.slice(0, 8)}`);
+  // What installed apps read is whichever release GitHub calls the latest: check that it is this one, now.
+  const tries = Number(process.env.DRAFT_LATEST_TRIES ?? 6);
+  let latest = "";
+  for (let i = 0; i < tries; i++) {
+    const r = gh(["api", `repos/${REPO}/releases/latest`], { allowFail: true });
+    latest = r.ok ? (JSON.parse(r.out || "{}").tag_name ?? "") : "";
+    if (latest === tag) {
+      console.log(`GitHub's latest release is ${tag}: installed apps will be offered it`);
+      return;
+    }
+    if (i < tries - 1) await sleep(pollSeconds());
+  }
+  refuse(`${tag} is published, but GitHub's latest release is ${latest || "not known yet"}, so the updater will not offer it`);
+}
+
+/** Marks a published release a prerelease and checks what GitHub now calls the latest. */
+async function holdBack(a) {
+  const version = versionArg(a);
+  const tag = `v${version}`;
+  const release = findRelease(version);
+  if (!release) refuse(`there is no release ${tag}`);
+  if (release.draft) refuse(`${tag} is a draft, not published: there is nothing to hold back`);
+  gh(["release", "edit", tag, "--repo", REPO, "--prerelease", "--latest=false"]);
+  console.log(`${tag} is marked as a prerelease`);
+  const tries = Number(process.env.DRAFT_LATEST_TRIES ?? 6);
+  let latest = "";
+  for (let i = 0; i < tries; i++) {
+    const r = gh(["api", `repos/${REPO}/releases/latest`], { allowFail: true });
+    latest = r.ok ? (JSON.parse(r.out || "{}").tag_name ?? "") : "";
+    if (latest && latest !== tag) {
+      console.log(`GitHub's latest release is now ${latest}: apps that have not updated yet will be offered that, not ${tag}.`);
+      console.log(`Apps that already updated to ${tag} are not taken back by the updater: they need a fix on top (a newer version).`);
+      return;
+    }
+    if (i < tries - 1) await sleep(pollSeconds());
+  }
+  refuse(`${tag} is marked a prerelease, but GitHub's latest release is ${latest || "not known yet"}: check the releases page`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

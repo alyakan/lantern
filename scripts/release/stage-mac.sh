@@ -18,4 +18,6 @@ echo "version: $(defaults read "$OUT/Lantern.app/Contents/Info" CFBundleShortVer
 codesign --verify --deep --strict "$OUT/Lantern.app" && echo "codesign: ok"
 codesign -dv "$OUT/Lantern.app" 2>&1 | grep -E "Authority=Developer ID Application|TeamIdentifier"
 spctl --assess --type execute -v "$OUT/Lantern.app" 2>&1
-xcrun stapler validate "$OUT/Lantern.app" 2>&1 | tail -1
+# Not piped into tail: a failed validate must fail this script, or an unnotarized app would be swapped in.
+xcrun stapler validate "$OUT/Lantern.app" > "$DL/stapler.txt" 2>&1 || { cat "$DL/stapler.txt"; echo "stapler: the ticket is not valid"; exit 1; }
+tail -1 "$DL/stapler.txt"

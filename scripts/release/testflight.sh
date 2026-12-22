@@ -4,6 +4,13 @@
 # background; needs the user's typed go-ahead first.
 # LANTERN_NOTES may name a file of bullets for What to Test, in place of the changes since the last build.
 # The lane tags the build locally (mobile-build-0.1.0-N): push the tag after (needs approval), once the compliance step is done.
+# $1 (optional): the build number the run planned; the script fails if the lane made another.
+EXPECT_BUILD="$1"
+LOG="${LANTERN_TESTFLIGHT_LOG:-/tmp/lantern-testflight.log}"
+case "$EXPECT_BUILD" in ''|*[!0-9]*) [ -z "$EXPECT_BUILD" ] || { echo "usage: testflight.sh [build]"; exit 1; } ;; esac
+# One release at a time: refused here if the Ship card (or another script) is running one. See lock.sh.
+source "$(dirname "$0")/lock.sh"
+release_lock_take "uploading a TestFlight build"
 source "$(dirname "$0")/asc.sh"
 # Xcode 27.2 or later (Aly's rule for mobile releases); the Mac's default Xcode may be older.
 source "$(dirname "$0")/xcode.sh"
@@ -18,7 +25,21 @@ fi
 export LANG=en_US.UTF-8 FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_OPT_OUT_USAGE=1
 cd "$WT/apple" || exit 1
 git -C .. log --oneline -1
-echo "DEVELOPER_DIR=$DEVELOPER_DIR" > /tmp/lantern-testflight.log
-fastlane ios beta >> /tmp/lantern-testflight.log 2>&1
-echo "exit: $?" >> /tmp/lantern-testflight.log
-grep -E "Build [0-9]+ of|Uploaded build|error|Error|exit:" /tmp/lantern-testflight.log | tail -8 | cut -c1-220
+echo "DEVELOPER_DIR=$DEVELOPER_DIR" > "$LOG"
+fastlane ios beta >> "$LOG" 2>&1
+RC=$?
+echo "exit: $RC" >> "$LOG"
+grep -E "Build [0-9]+ of|Uploaded build|error|Error|exit:" "$LOG" | tail -8 | cut -c1-220
+# A failed upload fails this script: Ship stops the run here instead of waiting for a build that never arrives.
+if [ "$RC" -ne 0 ]; then
+  echo "fastlane failed (exit $RC). The log is $LOG"
+  exit "$RC"
+fi
+# The lane picks the build number itself. If a run planned another one (someone uploaded in between), stop: the steps after this one
+# are for the planned number.
+if [ -n "$EXPECT_BUILD" ]; then
+  git -C "$REPO" rev-parse -q --verify "refs/tags/mobile-build-0.1.0-$EXPECT_BUILD" >/dev/null || {
+    echo "The lane did not make build $EXPECT_BUILD (no tag mobile-build-0.1.0-$EXPECT_BUILD). Someone else may have uploaded first: look at testflight-latest.sh."
+    exit 1
+  }
+fi

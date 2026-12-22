@@ -17,4 +17,6 @@ for i in $(seq 1 180); do
   sleep 10
 done
 echo "run $run: $s"
+# Only a run that finished and succeeded is a success: a run still going after the wait, or a failed one, fails this script.
+case "$s" in "completed success") ;; *) echo "the release run did not succeed"; exit 1 ;; esac
 gh release view "v$V" --repo "$REPO" --json isDraft,name,url,assets --jq '"draft=\(.isDraft) \(.name) \(.url)\n" + ([.assets[].name] | join("\n"))' 2>&1

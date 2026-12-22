@@ -1,0 +1,258 @@
+// @vitest-environment node
+// The release scripts a Ship run executes: that each one FAILS when its job failed (a run stops at the first failing step, so a
+// script that exits 0 on failure would carry on to the next step), and the release lock they share (lock.sh, lock.mjs and the Ship
+// card's lock.rs all read and write the same file). Everything runs in a throwaway repository with a fake `fastlane`, a fake App
+// Store Connect tool and a fake `gh`: nothing here reaches Apple or GitHub, and the real repository's lock is never touched.
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const dirs = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+// macOS's /usr/bin/git is a shim that looks for git inside DEVELOPER_DIR, which a fake Xcode doesn't have: the real git goes first on PATH.
+const realGitDir = path.dirname(spawnSync("xcrun", ["--find", "git"], { encoding: "utf8", env: { ...process.env, DEVELOPER_DIR: "" } }).stdout.trim() || "/usr/bin/git");
+
+const git = (cwd, ...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+
+/** A throwaway project: its own copy of the release scripts, an origin to fetch from, a fake home, a fake Xcode and fake tools. */
+function project() {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ship-scripts-")));
+  dirs.push(base);
+  const repo = path.join(base, "repo");
+  const origin = path.join(base, "origin.git");
+  fs.mkdirSync(path.join(repo, "scripts"), { recursive: true });
+  fs.mkdirSync(path.join(repo, "apple"), { recursive: true });
+  fs.cpSync(here, path.join(repo, "scripts", "release"), { recursive: true, filter: (src) => !/\.test\.mjs$|node_modules/.test(src) });
+  fs.writeFileSync(path.join(repo, "apple", "README"), "x");
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  git(base, "init", "-q", "--bare", origin);
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "fetch", "-q", "origin");
+  // A home with the App Store Connect ids (never a key) and a fake tool in place of Aly's asc.swift.
+  const home = path.join(base, "home");
+  fs.mkdirSync(path.join(home, ".appstoreconnect"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".appstoreconnect", "lantern.env"), "ASC_KEY_ID=KEY\nASC_ISSUER_ID=ISSUER\n");
+  const bin = path.join(base, "bin");
+  fs.mkdirSync(bin);
+  // A fake Xcode that is new enough.
+  const xcode = path.join(base, "Xcode.app");
+  fs.mkdirSync(path.join(xcode, "Contents", "Developer"), { recursive: true });
+  fs.writeFileSync(path.join(xcode, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>99.0</string></dict></plist>`);
+  const lock = path.join(repo, ".git", "lantern-release.lock");
+  const write = (name, body) => {
+    const f = path.join(bin, name);
+    fs.writeFileSync(f, `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    return f;
+  };
+  const env = (extra = {}) => ({ PATH: `${bin}:${realGitDir}:${process.env.PATH}`, HOME: home, DEVELOPER_DIR: path.join(xcode, "Contents", "Developer"), LANTERN_TESTFLIGHT_LOG: path.join(base, "tf.log"), COMPLIANCE_POLL_SECONDS: "0", ...extra });
+  const run = (script, args = [], extra = {}) => spawnSync("bash", [path.join(repo, "scripts", "release", script), ...args], { cwd: repo, encoding: "utf8", env: env(extra), timeout: 60_000 });
+  return { base, repo, lock, bin, write, env, run, home };
+}
+
+const holder = (p, over = {}) => {
+  const f = { token: "tok123", pid: String(process.pid), what: "shipping Lantern", since: String(Math.floor(Date.now() / 1000)), ...over };
+  fs.writeFileSync(p.lock, `token=${f.token}\npid=${f.pid}\nwhat=${f.what}\nsince=${f.since}\n`);
+  return f;
+};
+
+describe("testflight-compliance.sh", () => {
+  const fakeAsc = (p, { state = "VALID", patch = "HTTP 200" } = {}) => {
+    const tool = p.write("asc-fake", `if [ "$1" = GET ]; then printf '"id" : "build-1"\\n"processingState" : "${state}"\\n'; else echo '${patch}'; fi`);
+    return { ASC_TOOL: tool };
+  };
+
+  it("succeeds when the build is processed and Apple takes the encryption answer", () => {
+    const p = project();
+    const r = p.run("testflight-compliance.sh", ["143"], fakeAsc(p));
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toContain("build 143 is build-1 and VALID");
+  });
+
+  it("FAILS when the build never finishes processing (it used to exit 0 and let the run go on)", () => {
+    const p = project();
+    const r = p.run("testflight-compliance.sh", ["143"], fakeAsc(p, { state: "PROCESSING" }));
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("did not finish processing");
+  });
+
+  it("FAILS when Apple does not take the answer", () => {
+    const p = project();
+    const r = p.run("testflight-compliance.sh", ["143"], fakeAsc(p, { patch: "HTTP 403 forbidden" }));
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("did not accept");
+  });
+
+  it("needs a build number", () => {
+    const p = project();
+    expect(p.run("testflight-compliance.sh", [], fakeAsc(p)).status).toBe(1);
+  });
+});
+
+describe("testflight.sh", () => {
+  const fakeFastlane = (p, { rc = 0, tag = "143" } = {}) => p.write("fastlane", `echo "Build ${tag} of Lantern uploaded"\n${tag ? `git -C .. tag mobile-build-0.1.0-${tag}` : "true"}\nexit ${rc}`);
+
+  it("succeeds when the lane uploads and makes the build the run planned", () => {
+    const p = project();
+    fakeFastlane(p);
+    const r = p.run("testflight.sh", ["143"], { ASC_TOOL: "true" });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(fs.existsSync(p.lock), "the lock is let go when the script ends").toBe(false);
+  });
+
+  it("FAILS when the lane fails (it used to end in grep|tail|cut and exit 0)", () => {
+    const p = project();
+    fakeFastlane(p, { rc: 7, tag: "" });
+    const r = p.run("testflight.sh", ["143"], { ASC_TOOL: "true" });
+    expect(r.status).toBe(7);
+    expect(r.stdout).toContain("fastlane failed (exit 7)");
+  });
+
+  it("FAILS when the lane made another build than the run planned, since the steps after it are for the planned one", () => {
+    const p = project();
+    fakeFastlane(p, { tag: "144" });
+    const r = p.run("testflight.sh", ["143"], { ASC_TOOL: "true" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("did not make build 143");
+  });
+
+  it("takes a build number that is only digits", () => {
+    const p = project();
+    fakeFastlane(p);
+    const r = p.run("testflight.sh", ["143; rm -rf ~"], { ASC_TOOL: "true" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("usage");
+  });
+
+  it("is refused, before it does anything, while another release holds the lock", () => {
+    const p = project();
+    fakeFastlane(p);
+    holder(p, { what: "shipping Lantern" });
+    const r = p.run("testflight.sh", ["143"], { ASC_TOOL: "true" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("Another release is running: shipping Lantern");
+    expect(fs.existsSync(path.join(p.base, "lantern-wt")), "it never got as far as making its worktree").toBe(false);
+  });
+});
+
+describe("the release lock", () => {
+  const take = (p, extra = {}, hold = "") =>
+    spawnSync("bash", ["-c", `source "${path.join(p.repo, "scripts/release/lock.sh")}"; release_lock_take "testing" "${p.repo}"; echo took; ${hold}`], { encoding: "utf8", env: p.env(extra) });
+
+  it("is taken, held while the script runs and let go at the end", () => {
+    const p = project();
+    const r = take(p, {}, `cat "${p.lock}"`);
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/token=[0-9a-f]{32}\npid=\d+\nwhat=testing\nsince=\d+/);
+    expect(fs.existsSync(p.lock)).toBe(false);
+  });
+
+  it("refuses a second release, naming what the first is doing", () => {
+    const p = project();
+    holder(p, { what: "installing Lantern 0.1.191" });
+    const r = take(p);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("Another release is running: installing Lantern 0.1.191");
+    expect(fs.existsSync(p.lock), "a refused release never removes the holder's lock").toBe(true);
+  });
+
+  it("takes over a lock whose process is gone, or that is too old", () => {
+    const p = project();
+    const gone = spawnSync("bash", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();
+    holder(p, { pid: gone });
+    expect(take(p).status).toBe(0);
+    holder(p, { since: String(Math.floor(Date.now() / 1000) - 7 * 3600) });
+    expect(take(p).status).toBe(0);
+    fs.writeFileSync(p.lock, "garbage");
+    expect(take(p).status).toBe(0);
+  });
+
+  it("lets a script run by a Ship run through, if the run's token is the lock's", () => {
+    const p = project();
+    holder(p, { token: "runtoken" });
+    expect(take(p, { LANTERN_RELEASE_LOCK: "runtoken" }).status).toBe(0);
+    expect(fs.existsSync(p.lock), "the script does not take the run's lock away").toBe(true);
+    const wrong = take(p, { LANTERN_RELEASE_LOCK: "someone-elses" });
+    expect(wrong.status).toBe(1);
+    expect(wrong.stdout).toContain("no longer holds the lock");
+    fs.rmSync(p.lock);
+    expect(take(p, { LANTERN_RELEASE_LOCK: "runtoken" }).status, "a token whose lock is gone is no pass").toBe(1);
+  });
+
+  it("is adopted by the script a run hands it to (the swap, which quits the app that held it) and let go when that ends", () => {
+    const p = project();
+    const gone = spawnSync("bash", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();
+    holder(p, { token: "runtoken", pid: gone });
+    const r = take(p, { LANTERN_RELEASE_LOCK: "runtoken", LANTERN_RELEASE_HANDOFF: "1" }, `grep pid "${p.lock}"; grep token "${p.lock}"`);
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).not.toContain(`pid=${gone}`);
+    expect(r.stdout).toContain("token=runtoken");
+    expect(fs.existsSync(p.lock)).toBe(false);
+  });
+
+  it("is checked by swap-mac.sh before it touches anything", () => {
+    const p = project();
+    holder(p, { what: "shipping Lantern" });
+    const r = p.run("swap-mac.sh", ["0.1.191"]);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("Another release is running");
+    fs.rmSync(p.lock);
+    // With the lock free it takes it, finds nothing staged, stops, and lets go.
+    const none = p.run("swap-mac.sh", ["0.1.999"]);
+    expect(none.status).toBe(1);
+    expect(none.stdout).toContain("stage it first");
+    expect(fs.existsSync(p.lock)).toBe(false);
+  });
+
+  it("is shared with node: draft.mjs publish and hold-back are refused while another release holds it", () => {
+    const p = project();
+    holder(p, { what: "shipping Lantern" });
+    for (const args of [["publish", "0.1.191"], ["hold-back", "0.1.191"]]) {
+      const r = spawnSync("node", [path.join(p.repo, "scripts/release/draft.mjs"), ...args], { cwd: p.repo, encoding: "utf8", env: p.env() });
+      expect(r.status, args.join(" ")).toBe(1);
+      expect(r.stderr).toContain("Another release is running: shipping Lantern");
+    }
+  });
+
+  it("lets a node release through with the run's token and refuses a wrong one", () => {
+    const p = project();
+    holder(p, { token: "runtoken" });
+    const run = (token) => spawnSync("node", [path.join(p.repo, "scripts/release/draft.mjs"), "publish", "not-a-version"], { cwd: p.repo, encoding: "utf8", env: p.env({ LANTERN_RELEASE_LOCK: token }) });
+    // With the right token it gets as far as checking its arguments; with a wrong one it stops at the lock.
+    expect(run("runtoken").stderr).toContain("is not a version");
+    expect(run("wrong").stderr).toContain("no longer holds the lock");
+  });
+
+  it("is held by one process and refused to the other when two start at once", async () => {
+    const p = project();
+    const start = () =>
+      new Promise((resolve) => {
+        const c = spawn("bash", ["-c", `source "${path.join(p.repo, "scripts/release/lock.sh")}"; release_lock_take race "${p.repo}"; echo took; sleep 1`], { env: p.env() });
+        let out = "";
+        c.stdout.on("data", (d) => (out += d));
+        c.on("close", (code) => resolve({ code, out }));
+      });
+    const results = await Promise.all([start(), start(), start()]);
+    expect(results.filter((r) => r.code === 0).length).toBe(1);
+    expect(results.filter((r) => r.code === 1).every((r) => r.out.includes("Another release is running"))).toBe(true);
+  });
+});
+
+describe("the other scripts a run uses", () => {
+  it("wait-release.sh fails unless the release run succeeded", () => {
+    const p = project();
+    p.write("gh", `case "$*" in *"run list"*) echo 77;; *"run view"*) echo "completed failure";; *) echo "draft=true";; esac`);
+    const r = p.run("wait-release.sh", ["0.1.191"]);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("did not succeed");
+  });
+});
