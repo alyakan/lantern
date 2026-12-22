@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import Network
 
 /// Who the listener lets in, kept apart from the network so it can be tested: how many connections are open and whether each has
 /// signed in, and who has been giving wrong proofs. Nothing here waits or sleeps; the caller says what time it is.
@@ -29,6 +30,18 @@ struct Admission {
         let address: String
         let opened: Date
         var signedIn = false
+    }
+
+    /// Who an address is, for counting: an IPv4 address that came in IPv6 dress (`::ffff:10.0.0.5`) is the IPv4 address, an IPv6 host
+    /// is its /64 (the rest of the address is the machine's own to change at will), and the interface it came in on is dropped.
+    static func key(for text: String) -> String {
+        let bare = text.split(separator: "%").first.map(String.init) ?? text
+        if let v4 = IPv4Address(bare) { return "\(v4)" }
+        if let v6 = IPv6Address(bare) {
+            if v6.isIPv4Mapped, let mapped = v6.asIPv4 { return "\(mapped)" }
+            return v6.rawValue.prefix(8).map { String(format: "%02x", $0) }.joined() + "/64"
+        }
+        return bare
     }
 
     let limits: Limits

@@ -16,12 +16,22 @@ enum TweakAuth {
     static func newToken() -> String { hex(randomBytes(24)) }
     static func newNonce() -> Data { randomBytes(16) }
 
-    /// A token someone chose (LANTERN_TWEAKS_TOKEN) if it is strong enough to hold the door: at least 32 characters, all hex or base64
-    /// (128 bits when hex), else nil and a fresh one is made. A short or wordy one could be guessed.
+    /// A token someone chose (LANTERN_TWEAKS_TOKEN) if it is strong enough to hold the door, else nil and a fresh one is made: real hex
+    /// of 32 or more digits (16 bytes), or real base64 that decodes to 16 or more bytes, and not made of a handful of characters
+    /// repeated (fewer than 8 different ones). A short or wordy one could be guessed.
     static func chosenToken(_ given: String) -> String? {
-        let allowed = CharacterSet(charactersIn: "0123456789abcdefABCDEF").union(CharacterSet(charactersIn: "ghijklmnopqrstuvwxyzGHIJKLMNOPQRSTUVWXYZ+/=_-"))
-        guard given.unicodeScalars.count >= 32, given.unicodeScalars.count <= 256, given.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
-        return given
+        guard given.utf8.count <= 256, Set(given).count >= 8 else { return nil }
+        let hexDigits = Set("0123456789abcdefABCDEF")
+        if given.allSatisfy({ hexDigits.contains($0) }) {
+            return (data(hex: given)?.count ?? 0) >= 16 ? given : nil
+        }
+        // Base64, or its URL-safe form, with or without the `=` at the end.
+        var body = given.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while body.hasSuffix("=") { body.removeLast() }
+        let alphabet = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+        guard !body.isEmpty, body.allSatisfy({ alphabet.contains($0) }), body.count % 4 != 1 else { return nil }
+        body += String(repeating: "=", count: (4 - body.count % 4) % 4)
+        return (Data(base64Encoded: body)?.count ?? 0) >= 16 ? given : nil
     }
 
     static func code(token: String, nonce: Data) -> String {

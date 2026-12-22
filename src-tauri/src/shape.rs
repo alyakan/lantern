@@ -288,8 +288,12 @@ pub fn knobs_link(bridge: &crate::permission::bridge::PermissionBridge, card: &c
 /// After the card's answer was offered to it: a Keep that won leaves the app as set. A Keep that lost (a Close or a stop got there
 /// first, `answered` false) leaves the card to be dropped, and its knobs are put back.
 pub fn card_done(link: Option<std::sync::Arc<crate::tweaks::KnobLink>>, allow: bool, answered: bool) {
-    if let (Some(link), true, true) = (link, allow, answered) {
+    let (Some(link), true) = (link, allow) else { return };
+    if answered {
         link.commit();
+    } else {
+        // The answer did not land: a card that is still open must not stay frozen by the Keep that read its values.
+        link.unkeep();
     }
 }
 

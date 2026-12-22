@@ -89,10 +89,10 @@ final class TweakServer: @unchecked Sendable {
 
     // MARK: Connections
 
-    /// Where a connection comes from: its address, without the interface it came in on.
+    /// Who a connection comes from, as Admission counts them (see `Admission.key`).
     private static func address(of connection: NWConnection) -> String {
         guard case let .hostPort(host, _) = connection.endpoint else { return "unknown" }
-        return "\(host)".split(separator: "%").first.map(String.init) ?? "unknown"
+        return Admission.key(for: "\(host)")
     }
 
     private func accept(_ connection: NWConnection) {

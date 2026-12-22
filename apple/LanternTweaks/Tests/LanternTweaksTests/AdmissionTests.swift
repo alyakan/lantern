@@ -63,6 +63,26 @@ struct AdmissionTests {
         #expect(!table.isBlocked("a", at: later(400)))
     }
 
+    @Test func anAddressIsKeyedSoThatChangingItsFormOrItsLowBitsDoesNotMakeANewOne() {
+        // An IPv4 address that arrives in its IPv6 dress is the same address.
+        #expect(Admission.key(for: "::ffff:10.0.0.5") == Admission.key(for: "10.0.0.5"))
+        // An IPv6 host is one of a /64: the rest is the machine's to rotate.
+        #expect(Admission.key(for: "2001:db8:1:2::1") == Admission.key(for: "2001:db8:1:2:aaaa:bbbb:cccc:dddd"))
+        #expect(Admission.key(for: "2001:db8:1:2::1") != Admission.key(for: "2001:db8:1:3::1"))
+        #expect(Admission.key(for: "10.0.0.5") != Admission.key(for: "10.0.0.6"))
+        // The interface it came in on is not part of who it is.
+        #expect(Admission.key(for: "fe80::1%en0") == Admission.key(for: "fe80::2%en1"))
+        #expect(Admission.key(for: "::1") == Admission.key(for: "::2"))
+        #expect(Admission.key(for: "not-an-address") == "not-an-address")
+    }
+
+    @Test func rotatingInsideASixtyFourDoesNotGetPastTheLimit() {
+        var table = table { $0.failuresMax = 3 }
+        for i in 0..<3 { table.failed(from: Admission.key(for: "2001:db8:1:2::\(i + 1)"), at: later(Double(i))) }
+        #expect(table.isBlocked(Admission.key(for: "2001:db8:1:2:ffff::9"), at: later(4)))
+        #expect(!table.isBlocked(Admission.key(for: "2001:db8:1:9::9"), at: later(4)))
+    }
+
     @Test func theMemoryOfWhoFailedIsBounded() {
         var table = table { $0.addressesMax = 8 }
         for i in 0..<100 { table.failed(from: "host-\(i)", at: later(Double(i))) }

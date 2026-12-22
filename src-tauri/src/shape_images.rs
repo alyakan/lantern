@@ -51,34 +51,90 @@ pub fn check_path(path: &str, roots: &[PathBuf]) -> Result<PathBuf, String> {
     Ok(real)
 }
 
-/// The size of a JPEG, from its first frame header.
+/// The size of a JPEG, from its frame header, read the way a decoder reads segments (so a file can't show this one a size and the
+/// decoder another). Bytes of 0x00 after a 0xFF are stuffing and fill bytes (0xFF) are padding: neither has a length to jump by.
+/// A file with a second frame header is refused: it has no single size to cap.
 pub fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if !bytes.starts_with(&[0xFF, 0xD8]) {
         return None;
     }
+    let mut size = None;
     let mut i = 2;
-    while i + 9 < bytes.len() {
+    while i + 1 < bytes.len() {
         if bytes[i] != 0xFF {
             i += 1;
             continue;
         }
-        let marker = bytes[i + 1];
-        match marker {
+        match bytes[i + 1] {
+            // Fill before a marker: the next byte decides.
             0xFF => i += 1,
-            0x01 | 0xD0..=0xD8 => i += 2,
+            // A stuffed byte, a standalone marker (TEM, RSTn, SOI): nothing follows it.
+            0x00 | 0x01 | 0xD0..=0xD8 => i += 2,
+            // The end of the picture.
+            0xD9 => break,
             // A frame header that names the size (not a table: DHT, JPG, DAC).
-            0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC) => {
-                let height = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
-                let width = u32::from(u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]));
-                return (width > 0 && height > 0).then_some((width, height));
+            marker @ 0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC) => {
+                let at = bytes.get(i + 5..i + 9)?;
+                if size.is_some() {
+                    return None;
+                }
+                let (height, width) = (u32::from(u16::from_be_bytes([at[0], at[1]])), u32::from(u16::from_be_bytes([at[2], at[3]])));
+                if width == 0 || height == 0 {
+                    return None;
+                }
+                size = Some((width, height));
+                let len = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
+                i += 2 + len.max(2);
             }
             _ => {
-                let len = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
+                let len = usize::from(u16::from_be_bytes([*bytes.get(i + 2)?, *bytes.get(i + 3)?]));
                 i += 2 + len.max(2);
             }
         }
     }
-    None
+    size
+}
+
+/// The size of a GIF: the biggest of its logical screen and each frame's own size (a frame may be bigger than the screen it is
+/// meant for, and a decoder allocates for the frame). Cut-off files say what they said so far.
+fn gif_size(b: &[u8]) -> Option<(u32, u32)> {
+    let le = |at: usize| b.get(at..at + 2).map(|x| u32::from(u16::from_le_bytes([x[0], x[1]])));
+    let (mut w, mut h) = (le(6)?, le(8)?);
+    let Some(&packed) = b.get(10) else { return Some((w, h)) };
+    let table = |flags: u8| if flags & 0x80 != 0 { 3usize << ((flags & 7) + 1) } else { 0 };
+    let mut i = 13 + table(packed);
+    let mut frames = 0;
+    while let Some(&block) = b.get(i) {
+        match block {
+            0x2C => {
+                let (Some(fw), Some(fh), Some(&flags)) = (le(i + 5), le(i + 7), b.get(i + 9)) else { break };
+                (w, h) = (w.max(fw), h.max(fh));
+                frames += 1;
+                // The colour table, the code size, then data in sub-blocks that end with an empty one.
+                i += 10 + table(flags) + 1;
+                while let Some(&n) = b.get(i) {
+                    i += 1 + usize::from(n);
+                    if n == 0 {
+                        break;
+                    }
+                }
+            }
+            0x21 => {
+                i += 2;
+                while let Some(&n) = b.get(i) {
+                    i += 1 + usize::from(n);
+                    if n == 0 {
+                        break;
+                    }
+                }
+            }
+            _ => break,
+        }
+        if frames > 10_000 {
+            break;
+        }
+    }
+    Some((w, h))
 }
 
 /// The size a picture's header claims, without decoding it: PNG, GIF, WebP and JPEG. None: not one of those, cut off, or a zero side.
@@ -88,8 +144,7 @@ pub fn header_size(b: &[u8]) -> Option<(u32, u32)> {
         (b.get(12..16)? == b"IHDR").then_some(())?;
         (be(16)?, be(20)?)
     } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
-        let le = |at: usize| b.get(at..at + 2).map(|x| u32::from(u16::from_le_bytes([x[0], x[1]])));
-        (le(6)?, le(8)?)
+        gif_size(b)?
     } else if b.len() >= 30 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
         match &b[12..16] {
             b"VP8 " => (u32::from(u16::from_le_bytes([b[26], b[27]]) & 0x3fff), u32::from(u16::from_le_bytes([b[28], b[29]]) & 0x3fff)),
@@ -114,7 +169,8 @@ fn open_checked(real: &Path, roots: &[PathBuf]) -> Result<std::fs::File, String>
     use std::os::unix::fs::OpenOptionsExt;
     let name = real.display();
     let unreadable = || format!("{name} isn't a file Lantern can read. It has to exist inside this chat's folder or in /tmp.");
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(real).map_err(|_| unreadable())?;
+    // Not through a link, and never waiting on a pipe that took the file's place (the check below says it is no file).
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(real).map_err(|_| unreadable())?;
     let meta = file.metadata().map_err(|_| unreadable())?;
     if !meta.is_file() {
         return Err(format!("{name} isn't a file."));
@@ -187,19 +243,36 @@ pub fn prepare(real: &Path, roots: &[PathBuf]) -> Result<Prepared, String> {
 
 /// How long `sips` may take on one picture.
 const SIPS_SECONDS: u64 = 20;
+/// How much memory `sips` may hold. A fair picture (at most PIXELS_MAX, shrunk) takes a few hundred MB; a decode bomb that got past
+/// the header check is killed here, not left to eat the machine. (macOS doesn't enforce RLIMIT_AS or RLIMIT_DATA, so this is watched.)
+const SIPS_MEMORY_MAX: u64 = 2 << 30;
 
-/// Runs `sips`, and stops it if it takes longer than SIPS_SECONDS (a damaged file must not hold a card up for ever).
+/// Runs `sips`, stopped if it takes longer than SIPS_SECONDS or more memory than SIPS_MEMORY_MAX.
 fn run_sips(cmd: Command) -> Result<std::process::Output, String> {
-    run_for(cmd, SIPS_SECONDS)
+    run_limited(cmd, SIPS_SECONDS, SIPS_MEMORY_MAX)
 }
 
-fn run_for(mut cmd: Command, seconds: u64) -> Result<std::process::Output, String> {
+/// How much memory a process holds right now.
+fn resident_bytes(pid: u32) -> Option<u64> {
+    // SAFETY: proc_pidinfo fills the struct given, of the size given, for a process of ours.
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+    let got = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTASKINFO, 0, std::ptr::addr_of_mut!(info).cast(), size) };
+    (got == size).then_some(info.pti_resident_size)
+}
+
+fn run_limited(mut cmd: Command, seconds: u64, memory_max: u64) -> Result<std::process::Output, String> {
     use std::process::Stdio;
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| "Lantern couldn't shrink the picture (sips isn't available).".to_string())?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     loop {
         match child.try_wait() {
             Ok(Some(_)) => return child.wait_with_output().map_err(|_| "Lantern couldn't shrink the picture.".to_string()),
+            Ok(None) if resident_bytes(child.id()).is_some_and(|m| m > memory_max) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("The picture needed too much memory to shrink.".into());
+            }
             Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(20)),
             _ => {
                 let _ = child.kill();
@@ -322,6 +395,100 @@ mod tests {
         let mut bad = call(json!({"app": "com.example.App", "variation": "B"}));
         bad["running"]["variation"] = json!(7);
         assert!(prepare_all(Some(dir.path()), &bad).is_err());
+    }
+
+    /// A JPEG made of the given segments (each `FF marker length-and-payload`), after SOI.
+    fn jpeg_of(parts: &[&[u8]]) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xD8];
+        for p in parts {
+            out.extend_from_slice(p);
+        }
+        out.extend_from_slice(&[0xFF, 0xD9]);
+        out.extend_from_slice(&[0; 16]);
+        out
+    }
+
+    fn sof(w: u16, h: u16) -> Vec<u8> {
+        let mut v = vec![0xFF, 0xC0, 0x00, 0x0B, 0x08];
+        v.extend(h.to_be_bytes());
+        v.extend(w.to_be_bytes());
+        v.extend([0x01, 0x01, 0x11, 0x00]);
+        v
+    }
+
+    #[test]
+    fn a_jpeg_cannot_hide_its_real_size_behind_a_decoy_the_decoder_would_not_see() {
+        // FF 00 is a stuffed byte, not a segment: it has no length to jump by. The big frame header right after it is the real one.
+        let mut hidden = vec![0xFF, 0x00, 0x00, 0x20];
+        hidden.extend(sof(20000, 20000));
+        hidden.extend([0; 40]);
+        assert_eq!(jpeg_size(&jpeg_of(&[&hidden])), Some((20000, 20000)));
+        // With a small decoy frame header after it, the file has two: it is refused, whatever either says.
+        let decoy = sof(10, 10);
+        assert_eq!(jpeg_size(&jpeg_of(&[&hidden, &decoy])), None);
+        assert_eq!(jpeg_size(&jpeg_of(&[&sof(10, 10), &sof(20000, 20000)])), None);
+        // Fill bytes before a marker are skipped, and one frame header is a JPEG.
+        let mut filled = vec![0xFF, 0xFF, 0xFF];
+        filled.extend(&sof(320, 240)[1..]);
+        assert_eq!(jpeg_size(&jpeg_of(&[&filled])), Some((320, 240)));
+        // A frame header inside another segment's payload (an EXIF thumbnail) is not a second frame.
+        let mut exif = vec![0xFF, 0xE1, 0x00, 0x20];
+        exif.extend(sof(160, 120));
+        exif.extend([0; 17]);
+        assert_eq!(jpeg_size(&jpeg_of(&[&exif, &sof(320, 240)])), Some((320, 240)));
+    }
+
+    /// A GIF with a logical screen of `screen` and one frame of `frame`.
+    fn gif_of(screen: (u16, u16), frame: (u16, u16)) -> Vec<u8> {
+        let mut g = b"GIF89a".to_vec();
+        g.extend(screen.0.to_le_bytes());
+        g.extend(screen.1.to_le_bytes());
+        g.extend([0x80, 0, 0, 1, 2, 3, 4, 5, 6]); // a 2-colour global table
+        g.extend([0x21, 0xF9, 0x04, 0, 0, 0, 0, 0]); // a graphic control extension
+        g.push(0x2C);
+        g.extend([0, 0, 0, 0]);
+        g.extend(frame.0.to_le_bytes());
+        g.extend(frame.1.to_le_bytes());
+        g.extend([0x00, 0x02, 0x01, 0x44, 0x00, 0x3B]);
+        g
+    }
+
+    #[test]
+    fn a_gif_is_as_big_as_its_biggest_frame_not_only_its_logical_screen() {
+        assert_eq!(header_size(&gif_of((320, 240), (320, 240))), Some((320, 240)));
+        assert_eq!(header_size(&gif_of((10, 10), (20000, 20000))), Some((20000, 20000)));
+        // A cut-off file still says what it has said so far.
+        assert_eq!(header_size(&gif_of((10, 10), (30, 40))[..30]), Some((10, 10)));
+    }
+
+    #[test]
+    fn a_tool_that_uses_too_much_memory_is_stopped() {
+        let mut hog = Command::new("/usr/bin/perl");
+        hog.args(["-e", "my $x = 'a' x (400 * 1024 * 1024); sleep 20;"]);
+        let started = std::time::Instant::now();
+        let said = run_limited(hog, 15, 100 << 20).unwrap_err();
+        assert!(said.contains("too much memory"), "{said}");
+        assert!(started.elapsed().as_secs() < 10);
+        // A small one is let finish.
+        let mut fine = Command::new("/bin/echo");
+        fine.arg("ok");
+        assert!(run_limited(fine, 5, 100 << 20).unwrap().status.success());
+    }
+
+    #[test]
+    fn a_file_swapped_for_a_pipe_does_not_hold_the_card_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = vec![std::fs::canonicalize(dir.path()).unwrap()];
+        let fifo = std::fs::canonicalize(dir.path()).unwrap().join("shot.png");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: a plain mkfifo of a fresh path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(open_checked(&fifo, &roots).map(|_| ()));
+        });
+        let said = rx.recv_timeout(std::time::Duration::from_secs(3)).expect("opening a pipe must not block");
+        assert!(said.unwrap_err().contains("isn't a file"));
     }
 
     #[test]
@@ -486,7 +653,7 @@ mod tests {
         let mut slow = Command::new("/bin/sleep");
         slow.arg("30");
         let started = std::time::Instant::now();
-        assert!(run_for(slow, 1).unwrap_err().contains("too long"));
+        assert!(run_limited(slow, 1, 1 << 30).unwrap_err().contains("too long"));
         assert!(started.elapsed().as_secs() < 10);
     }
 

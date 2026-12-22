@@ -181,16 +181,19 @@ pub fn find(folder: &Path, app: &str, host: Option<&str>, port: Option<u16>) -> 
         }
         // One refusal for everything that isn't a listed device (no file, no entry, another host or port): it says nothing of what the
         // file holds, and nothing is dialled, so a call can't use this to feel out the network.
-        let refuse = || format!("Lantern isn't set up to connect to {app} at {host}. The user adds the device to {} as {{\"{app}\": {{\"host\": \"<its address>\", \"token\": \"<the token the app printed>\"}}}}.", folder.join("tokens.json").display());
-        let tokens = read_private(&folder.join("tokens.json"))?.ok_or_else(refuse)?;
-        let tokens: Value = serde_json::from_str(&tokens).map_err(|_| "tokens.json isn't a JSON object of app: {host, port, token}.".to_string())?;
+        let refuse = || format!("Lantern isn't set up to connect to {app} at {host}. The user adds the device to {} (a private file, chmod 600) as {{\"{app}\": {{\"host\": \"<its address>\", \"port\": <its port>, \"token\": \"<the token the app printed>\"}}}}.", folder.join("tokens.json").display());
+        // A file that is missing, can't be read, is open to others or isn't JSON says the same as an app that isn't listed.
+        let tokens = read_private(&folder.join("tokens.json")).ok().flatten().ok_or_else(refuse)?;
+        let tokens: Value = serde_json::from_str(&tokens).map_err(|_| refuse())?;
         let entry = tokens[app].as_object().ok_or_else(refuse)?;
-        let bare = |h: &str| h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
-        let same_host = entry.get("host").and_then(Value::as_str).is_some_and(|h| bare(h) == bare(host));
-        let same_port = entry.get("port").map_or(true, |p| p.as_u64() == Some(u64::from(port)));
+        let bare = |h: &str| h.trim_start_matches('[').trim_end_matches(']').to_string();
+        let same_host = entry.get("host").and_then(Value::as_str).is_some_and(|h| bare(h).eq_ignore_ascii_case(&bare(host)));
+        // The port is part of the entry: without it a call could pick any port on a listed host.
+        let same_port = entry.get("port").and_then(Value::as_u64) == Some(u64::from(port));
         let token = entry.get("token").and_then(Value::as_str).filter(|t| !t.is_empty());
         let (true, true, Some(token)) = (same_host, same_port, token) else { return Err(refuse()) };
-        return Ok(Target { host: host.to_string(), port, token: token.to_string() });
+        // Dialled without brackets: a name lookup takes `::1`, not `[::1]`.
+        return Ok(Target { host: bare(host), port, token: token.to_string() });
     }
     let not_running = || format!("{app} isn't running on the Simulator with LanternTweaks. Launch its Debug build (the app must call Tweaks.start()) and try again.");
     #[derive(Deserialize)]
@@ -398,6 +401,12 @@ impl KnobLink {
         Ok(values)
     }
 
+    /// The answer that Keep read the values for did not land (it lost, or a later step failed): the card, if it is still open, can be
+    /// turned and kept again. Without this a failed answer left it stuck.
+    pub fn unkeep(&self) {
+        self.keeping.store(false, Ordering::SeqCst);
+    }
+
     /// The answer was taken, so the app stays as it is. Called only once the answer won (a Close that got there first is not undone
     /// by a Keep that read the values a moment too late: that card is dropped, and the app put back).
     pub fn commit(&self) {
@@ -577,14 +586,29 @@ mod tests {
         // No tokens.json at all, and one with other apps and other places: the same refusal, saying nothing of what is in it.
         let none = find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap_err();
         assert!(none.contains("isn't set up to connect"), "{none}");
-        private_file(dir.path(), "tokens.json", &json!({"com.example.App": {"host": "192.168.1.5", "port": 5000, "token": "devtoken"}, "com.example.Open": {"host": "my-phone.local", "token": "opentoken"}}).to_string());
+        private_file(dir.path(), "tokens.json", &json!({"com.example.App": {"host": "192.168.1.5", "port": 5000, "token": "devtoken"}, "com.example.Open": {"host": "my-phone.local", "port": 6000, "token": "opentoken"}, "com.example.NoPort": {"host": "192.168.1.5", "token": "t"}, "com.example.Six": {"host": "::1", "port": 7000, "token": "sixtoken"}}).to_string());
         assert_eq!(find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap(), Target { host: "192.168.1.5".into(), port: 5000, token: "devtoken".into() });
         // Another app, another host, another port: refused before anything is dialled, all with the one message.
         for (app, host, port) in [("com.example.Other", "192.168.1.5", 5000), ("com.example.App", "192.168.1.6", 5000), ("com.example.App", "10.0.0.7", 5000), ("com.example.App", "192.168.1.5", 5001)] {
             assert_eq!(find(dir.path(), app, Some(host), Some(port)).unwrap_err(), none.replace("com.example.App", app).replace("192.168.1.5", host), "{app} {host} {port}");
         }
-        // An entry with no port takes the port the call names; a name matches whatever its case.
+        // A name matches whatever its case. An entry must name its port: one without it is no entry (a call could pick any port).
         assert_eq!(find(dir.path(), "com.example.Open", Some("My-Phone.local"), Some(6000)).unwrap(), Target { host: "My-Phone.local".into(), port: 6000, token: "opentoken".into() });
+        let no_port = find(dir.path(), "com.example.NoPort", Some("192.168.1.5"), Some(6000)).unwrap_err();
+        assert_eq!(no_port, none.replace("com.example.App", "com.example.NoPort"));
+        // An IPv6 host written with brackets is dialled without them, and matches its entry either way.
+        assert_eq!(find(dir.path(), "com.example.Six", Some("[::1]"), Some(7000)).unwrap(), Target { host: "::1".into(), port: 7000, token: "sixtoken".into() });
+        assert_eq!(find(dir.path(), "com.example.Six", Some("::1"), Some(7000)).unwrap().host, "::1");
+        // A file that can't be read, isn't JSON, or can be read by others says the same as no entry.
+        std::fs::write(dir.path().join("tokens.json"), "not json").unwrap();
+        std::fs::set_permissions(dir.path().join("tokens.json"), std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        assert_eq!(find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap_err(), none);
+        private_file(dir.path(), "tokens.json", &json!({"com.example.App": {"host": "192.168.1.5", "port": 5000, "token": "devtoken"}}).to_string());
+        std::fs::set_permissions(dir.path().join("tokens.json"), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        assert_eq!(find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap_err(), none);
+        private_file(dir.path(), "tokens.json", &json!({"com.example.App": {"host": "192.168.1.5", "port": 5000, "token": "devtoken"}}).to_string());
+        std::fs::write(dir.path().join("tokens.json"), vec![b' '; 70 * 1024]).unwrap();
+        assert_eq!(find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap_err(), none);
         // The old shape (just a token) is not taken: it would pair the token with any address.
         private_file(dir.path(), "tokens.json", &json!({"com.example.App": "devtoken"}).to_string());
         assert!(find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap_err().contains("isn't set up to connect"));
@@ -664,6 +688,25 @@ mod tests {
         assert!(knobs.set("Card radius", 5.0).await.unwrap_err().contains("kept already"));
         assert!(knobs.replay().await.unwrap_err().contains("kept already"));
         assert_eq!(app.sets.lock().unwrap().len(), 1, "a turn after Keep reached the app");
+    }
+
+    #[tokio::test]
+    async fn a_keep_whose_answer_did_not_land_leaves_the_card_open_to_turn_and_keep_again() {
+        let app = fake_app("secret", two_knobs()).await;
+        let dir = tempfile::tempdir().unwrap();
+        running(dir.path(), app.port, "secret");
+        let (_, knobs) = open(&KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap(), dir.path()).await.unwrap();
+        let knobs = std::sync::Arc::new(knobs);
+        knobs.keep().await.unwrap();
+        assert!(knobs.set("Card radius", 5.0).await.is_err());
+        // The answer was refused after the values were read.
+        crate::shape::card_done(Some(knobs.clone()), true, false);
+        assert_eq!(knobs.set("Card radius", 5.0).await.unwrap(), 5.0);
+        knobs.replay().await.unwrap();
+        // A Keep that did land stays final.
+        knobs.keep().await.unwrap();
+        crate::shape::card_done(Some(knobs.clone()), true, true);
+        assert!(knobs.set("Card radius", 6.0).await.unwrap_err().contains("kept already"));
     }
 
     #[test]
