@@ -548,6 +548,7 @@ mod tests {
         s.set("git log --reverse", Ok(format!("\u{1e}{SHA}\u{1f}feat: the Ship card\n\nsrc/a.ts\n\u{1e}{SHA}\u{1f}fix: the phone\n\napple/a.swift\n")));
         s.set("gh api repos/acme/app/releases", Ok(r#"[{"tag_name":"v0.1.190","draft":false,"prerelease":false},{"tag_name":"v0.1.189","draft":false,"prerelease":false}]"#.into()));
         s.set("git tag --list", Ok("v0.1.189\nv0.1.190\nbuild-142\n".into()));
+        s.set("git ls-remote --tags origin", Ok("1111111111111111111111111111111111111111\trefs/tags/v0.1.189\n2222222222222222222222222222222222222222\trefs/tags/v0.1.190\n".into()));
         s.set("git rev-parse origin/main", Ok(format!("{SHA}\n")));
         s.set("git fetch", Ok(String::new()));
         s.set("git diff --name-only", Ok(String::new()));

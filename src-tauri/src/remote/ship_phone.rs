@@ -177,7 +177,7 @@ pub fn project(folder: &str, card: &Card) -> RemoteShip {
         needs: needs_word(mac, phone).to_string(),
         draft: status.map_or("none", |s| draft_word(s.draft.state)).to_string(),
         draft_note: status.map(|s| clean_text(&s.draft.note, 200)).unwrap_or_default(),
-        changes: status.map_or_else(Vec::new, |s| s.changes.iter().take(CHANGES_MAX).map(|c| RemoteShipChange { kind: if c.kind == "fix" { "fix".into() } else { "feat".into() }, title: clean_text(&c.title, TITLE_MAX), mac: c.needs.mac, phone: c.needs.phone }).collect()),
+        changes: status.map_or_else(Vec::new, |s| s.changes.iter().take(CHANGES_MAX).map(|c| RemoteShipChange { kind: if matches!(c.kind.as_str(), "fix" | "perf" | "revert" | "change") { c.kind.clone() } else { "feat".into() }, title: clean_text(&c.title, TITLE_MAX), mac: c.needs.mac, phone: c.needs.phone }).collect()),
         more_changes: status.is_some_and(|s| s.more_changes || s.changes.len() > CHANGES_MAX),
         problems: status.map_or_else(Vec::new, |s| s.problems.iter().take(PROBLEMS_MAX).map(|p| clean_text(p, LINE_MAX)).collect()),
         busy: card.busy.as_deref().map(|b| clean_text(b, LINE_MAX)),

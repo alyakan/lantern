@@ -1,5 +1,5 @@
-//! What the Ship card shows: the project's state against its recipe. What is on main since the last release (feat and fix commits
-//! only, with what each needs), the numbers the next release gets, the draft CI has built for it, what is published, and what is
+//! What the Ship card shows: the project's state against its recipe. What is on main since each side's last release (feat, fix, perf
+//! and revert commits, and any commit that changes the apps' code, with what each needs), the numbers the next release gets, the draft CI has built for it, what is published, and what is
 //! installed on this Mac.
 //!
 //! Everything is read, never changed: `git fetch` (no pruning, so no local branch or tag is lost) and reads of GitHub. The
@@ -9,6 +9,7 @@ use super::recipe::{self, Recipe, TrackInfo};
 use super::rules::{self, clean_text, Change, Needs, Rel};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -132,7 +133,18 @@ pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) 
     if head.is_none() {
         note(format!("{} isn't known here.", recipe.base));
     }
-    let tags: Vec<String> = probe.run(folder, "git", &["tag", "--list"], READ).map(|s| s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
+    let local_tags: Vec<String> = probe.run(folder, "git", &["tag", "--list"], READ).map(|s| s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
+    // The Mac's version counts the tags the remote has (as CI does): a tag only in this folder holds no number for anyone else. When
+    // the remote can't be asked, the number is not guessed from this folder's tags.
+    let (tags, remote_known) = match probe.run(folder, "git", &["ls-remote", "--tags", "origin"], FETCH) {
+        Ok(text) => (rules::remote_tag_names(&text), true),
+        Err(e) => {
+            note(format!("Couldn't ask origin for its tags, so the next version isn't known: {}", clean_text(&e, 120)));
+            (local_tags.clone(), false)
+        }
+    };
+    // A phone build's tag is made here by the lane and pushed later (the last step): it counts as soon as it exists.
+    let phone_tags: Vec<String> = tags.iter().chain(local_tags.iter()).cloned().collect();
     let releases_raw = match probe.run(folder, "gh", &["api", &format!("repos/{}/releases?per_page=100", recipe.repo)], READ) {
         Ok(text) => releases_of(&text).unwrap_or_else(|e| {
             note(e);
@@ -147,33 +159,60 @@ pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) 
     let mac_prefix = recipe.mac.as_ref().map_or("v", |m| m.tag_prefix.as_str());
     let newest = rules::newest_held(&tags, &rels, mac_prefix);
     let last_version = newest.map(|(a, b, c)| format!("{a}.{b}.{c}"));
-    let next_version = rules::next_version(&tags, &rels);
+    let next_version = if remote_known { rules::next_version(&tags, &rels) } else { None };
     // What the updater serves: GitHub's "latest" is the newest published release that is not a prerelease.
     let mut served: Vec<(u64, u64, u64)> = rels.iter().filter(|r| !r.draft && !r.prerelease).filter_map(|r| rules::parse_version(&r.tag, "v")).collect();
     served.sort();
     let published = served.last().map(|(a, b, c)| format!("{a}.{b}.{c}"));
     let previous = (served.len() >= 2).then(|| served[served.len() - 2]).map(|(a, b, c)| format!("{a}.{b}.{c}"));
-    let (changes, more_changes) = match (&last_version, &head) {
-        (Some(last), Some(_)) => {
-            let range = format!("v{last}..{}", recipe.base);
-            match probe.run(folder, "git", &["log", "--reverse", "--format=%x1e%H%x1f%s", "--name-only", &range], READ) {
-                Ok(text) => {
-                    let mut all = rules::parse_log(&text, &recipe.rules);
-                    let more = all.len() > LOG_LIMIT;
-                    all.truncate(LOG_LIMIT);
-                    (all, more)
-                }
-                Err(e) => {
-                    note(format!("Couldn't list the changes since v{last}: {}", clean_text(&e, 120)));
-                    (Vec::new(), false)
-                }
+    // The Mac's changes are the commits since its newest version, the phone's since its newest build's tag: each side needs a release
+    // for what came after its own last one, not after the other's. One of the two lists holds the other (both end at the base), so
+    // that one gives the order and each commit is marked by which of the two it is in.
+    let phone_tag = recipe.phone.as_ref().and_then(|p| rules::newest_build(&phone_tags, &p.tag_prefix).map(|n| format!("{}{n}", p.tag_prefix)));
+    let mut read_log = |range: String, since: &str| -> Option<Vec<Change>> {
+        match probe.run(folder, "git", &["log", "--reverse", "--format=%x1e%H%x1f%s", "--name-only", &range], READ) {
+            Ok(text) => Some(rules::parse_log(&text, &recipe.rules)),
+            Err(e) => {
+                note(format!("Couldn't list the changes since {since}: {}", clean_text(&e, 120)));
+                None
             }
         }
-        _ => (Vec::new(), false),
+    };
+    let mac_log = match (&last_version, &head) {
+        (Some(last), Some(_)) => read_log(format!("{mac_prefix}{last}..{}", recipe.base), &format!("{mac_prefix}{last}")),
+        _ => None,
+    };
+    let phone_log = match (&phone_tag, &head) {
+        (Some(tag), Some(_)) => read_log(format!("{tag}..{}", recipe.base), tag),
+        _ => None,
+    };
+    let (changes, more_changes) = {
+        let shas = |log: &Option<Vec<Change>>| -> HashSet<String> { log.iter().flatten().map(|c| c.sha.clone()).collect() };
+        let (mac_shas, phone_shas) = (shas(&mac_log), shas(&phone_log));
+        let order = match (&mac_log, &phone_log) {
+            (Some(m), Some(p)) if p.len() > m.len() => p.clone(),
+            (Some(m), _) => m.clone(),
+            (None, Some(p)) => p.clone(),
+            (None, None) => Vec::new(),
+        };
+        let mut all: Vec<Change> = order
+            .into_iter()
+            .filter_map(|mut c| {
+                let in_mac = mac_shas.contains(&c.sha);
+                // Without a phone range (no build tag yet) the phone is judged by the Mac's range, as it always was.
+                let in_phone = if phone_log.is_some() { phone_shas.contains(&c.sha) } else { in_mac };
+                let wanted = c.needs;
+                c.needs = Needs { mac: wanted.mac && in_mac, phone: wanted.phone && in_phone };
+                (!c.needs.none() || (wanted.none() && in_mac)).then_some(c)
+            })
+            .collect();
+        let more = all.len() > LOG_LIMIT;
+        all.truncate(LOG_LIMIT);
+        (all, more)
     };
     let needs = changes.iter().fold(Needs::default(), |n, c| n.or(c.needs));
     let mut build_from_tags = true;
-    let mut build_base = recipe.phone.as_ref().and_then(|p| rules::newest_build(&tags, &p.tag_prefix));
+    let mut build_base = recipe.phone.as_ref().and_then(|p| rules::newest_build(&phone_tags, &p.tag_prefix));
     if let (true, Some(TrackInfo { latest: Some(cmd), .. })) = (trusted, &recipe.phone) {
         let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
         match probe.run(folder, &cmd[0], &args, Duration::from_secs(60)) {
@@ -313,6 +352,10 @@ mod tests {
             self.answers.iter().find(|(k, _)| line.starts_with(k.as_str())).map(|(_, v)| v.clone()).unwrap_or_else(|| Err(format!("not faked: {line}")))
         }
     }
+    /// What `git ls-remote --tags origin` prints for these tags (an annotated one has a second, peeled line).
+    fn remote_list(tags: &[&str]) -> String {
+        tags.iter().enumerate().map(|(i, t)| format!("{:040x}\trefs/tags/{t}\n{:040x}\trefs/tags/{t}^{{}}\n", i + 1, i + 100)).collect()
+    }
     fn fake(extra: &[(&str, Result<String, String>)]) -> Fake {
         let mut answers: Vec<(String, Result<String, String>)> = extra.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
         let base: Vec<(String, Result<String, String>)> = vec![
@@ -320,6 +363,7 @@ mod tests {
             ("git merge-base".into(), Ok(String::new())),
             ("git rev-parse origin/main".into(), Ok(format!("{SHA}\n"))),
             ("git tag --list".into(), Ok("v0.1.189\nv0.1.190\nmobile-build-0.1.0-141\nmobile-build-0.1.0-142\nnot-a-release\n".into())),
+            ("git ls-remote --tags origin".into(), Ok(remote_list(&["v0.1.189", "v0.1.190", "mobile-build-0.1.0-141", "mobile-build-0.1.0-142", "not-a-release"]))),
             (
                 "gh api repos/alyakan/lantern/releases".into(),
                 Ok(r#"[{"tag_name":"v0.1.190","draft":false,"prerelease":false,"html_url":"https://github.com/alyakan/lantern/releases/tag/v0.1.190"},
@@ -362,6 +406,93 @@ mod tests {
         let f = fake(&[]);
         status(&f, false);
         assert!(f.asked.lock().unwrap().iter().any(|a| a.ends_with("v0.1.190..origin/main")), "{:?}", f.asked.lock().unwrap());
+    }
+
+    const MAC_LOG: &str = "git log --reverse --format=%x1e%H%x1f%s --name-only v0.1.190..origin/main";
+    const PHONE_LOG: &str = "git log --reverse --format=%x1e%H%x1f%s --name-only mobile-build-0.1.0-142..origin/main";
+    fn rec(sha: &str, subject: &str, file: &str) -> String {
+        format!("\u{1e}{}\u{1f}{subject}\n\n{file}\n", sha.repeat(40))
+    }
+
+    #[test]
+    fn the_mac_is_counted_from_its_newest_version_and_the_phone_from_its_newest_build() {
+        let f = fake(&[]);
+        status(&f, false);
+        let asked = f.asked.lock().unwrap().clone();
+        assert!(asked.iter().any(|a| a.ends_with("--name-only v0.1.190..origin/main")), "{asked:?}");
+        assert!(asked.iter().any(|a| a.ends_with("--name-only mobile-build-0.1.0-142..origin/main")), "{asked:?}");
+    }
+
+    #[test]
+    fn a_change_older_than_a_sides_last_release_does_not_ask_that_side_for_another() {
+        // The phone's newest build (142) is older than the Mac's newest version: the apple change between them is the phone's to
+        // ship and not the Mac's; the Mac change after both is the Mac's.
+        let phone = format!("{}{}", rec("a", "fix: an old phone thing", "apple/Lantern/Foo.swift"), rec("b", "feat: a new Mac thing", "src-tauri/src/lib.rs"));
+        let mac = rec("b", "feat: a new Mac thing", "src-tauri/src/lib.rs");
+        let s = status(&fake(&[(PHONE_LOG, Ok(phone)), (MAC_LOG, Ok(mac))]), false);
+        let got: Vec<(String, Needs)> = s.changes.iter().map(|c| (c.title.clone(), c.needs)).collect();
+        assert_eq!(got, vec![("an old phone thing".to_string(), Needs { mac: false, phone: true }), ("a new Mac thing".to_string(), Needs { mac: true, phone: false })]);
+        assert_eq!(s.needs, Needs { mac: true, phone: true });
+    }
+
+    #[test]
+    fn what_a_release_already_shipped_is_not_asked_for_again() {
+        // The phone's newest build is newer than the Mac's newest version: the apple change before that build is shipped, the Mac
+        // change before it is still the Mac's, and the apple change after it is the phone's.
+        let mac = format!("{}{}{}", rec("a", "feat: for the mac", "src-tauri/src/lib.rs"), rec("b", "feat: apple, already in build 142", "apple/Lantern/Foo.swift"), rec("c", "fix: after the build", "apple/Lantern/Bar.swift"));
+        let phone = rec("c", "fix: after the build", "apple/Lantern/Bar.swift");
+        let s = status(&fake(&[(MAC_LOG, Ok(mac)), (PHONE_LOG, Ok(phone))]), false);
+        let got: Vec<(String, Needs)> = s.changes.iter().map(|c| (c.title.clone(), c.needs)).collect();
+        assert_eq!(got, vec![("for the mac".to_string(), Needs { mac: true, phone: false }), ("after the build".to_string(), Needs { mac: false, phone: true })]);
+        assert_eq!(s.needs, Needs { mac: true, phone: true });
+    }
+
+    #[test]
+    fn a_perf_a_revert_and_a_plain_title_that_change_the_apps_code_are_counted() {
+        let log = [
+            rec("a", "perf: faster lists", "src-tauri/src/ship/status.rs"),
+            rec("b", "Revert \"feat: a thing\"", "apple/Lantern/Foo.swift"),
+            rec("c", "tidy the card", "src-tauri/src/ship/mod.rs"),
+            rec("d", "chore: bump to 0.1.191", "src-tauri/Cargo.toml"),
+            rec("e", "docs: words", "docs/a.md"),
+        ]
+        .concat();
+        let s = status(&fake(&[(MAC_LOG, Ok(log.clone())), (PHONE_LOG, Ok(log))]), false);
+        let got: Vec<(String, String, Needs)> = s.changes.iter().map(|c| (c.kind.clone(), c.title.clone(), c.needs)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("perf".into(), "faster lists".into(), Needs { mac: true, phone: false }),
+                ("revert".into(), "feat: a thing".into(), Needs { mac: false, phone: true }),
+                ("change".into(), "tidy the card".into(), Needs { mac: true, phone: false }),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_next_version_counts_the_tags_origin_has_and_not_the_ones_only_here() {
+        let local = "v0.1.189\nv0.1.190\nv0.1.250\nmobile-build-0.1.0-142\n";
+        let s = status(&fake(&[("git tag --list", Ok(local.into()))]), false);
+        assert_eq!(s.next_version.as_deref(), Some("0.1.191"), "a tag only in this folder holds no number");
+        // A tag origin has and this folder never fetched does.
+        let s = status(&fake(&[("git ls-remote --tags origin", Ok(remote_list(&["v0.1.190", "v0.1.195", "mobile-build-0.1.0-142"])))]), false);
+        assert_eq!(s.next_version.as_deref(), Some("0.1.196"));
+    }
+
+    #[test]
+    fn when_origin_cant_be_asked_for_its_tags_the_next_version_is_not_guessed() {
+        let s = status(&fake(&[("git ls-remote", Err("could not resolve host".into()))]), false);
+        assert_eq!(s.next_version, None);
+        assert!(s.problems.iter().any(|p| p.contains("origin") && p.contains("tags")), "{:?}", s.problems);
+        // The rest still shows: the last version is read from what is here.
+        assert_eq!(s.last_version.as_deref(), Some("0.1.190"));
+    }
+
+    #[test]
+    fn a_phone_build_tagged_here_and_not_pushed_yet_still_holds_its_number() {
+        let local = "v0.1.190\nmobile-build-0.1.0-142\nmobile-build-0.1.0-143\n";
+        let s = status(&fake(&[("git tag --list", Ok(local.into()))]), false);
+        assert_eq!(s.next_build, Some(144));
     }
 
     #[test]

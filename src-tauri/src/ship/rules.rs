@@ -91,6 +91,14 @@ pub fn newest_build(tags: &[String], prefix: &str) -> Option<u32> {
     tags.iter().filter_map(|t| t.strip_prefix(prefix)).filter(|n| !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit())).filter_map(|n| n.parse().ok()).max()
 }
 
+/// The tag names in `git ls-remote --tags` output (`<sha>\trefs/tags/<name>`, with a `^{}` line for each annotated tag).
+pub fn remote_tag_names(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = text.lines().filter_map(|l| l.split('\t').nth(1)).filter_map(|r| r.trim().strip_prefix("refs/tags/")).map(|n| n.trim_end_matches("^{}").to_string()).filter(|n| !n.is_empty()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// A version as text, `X.Y.Z`: the only shape a placeholder may be filled with.
 pub fn is_version(text: &str) -> bool {
     parse_version(text, "").is_some()
@@ -106,7 +114,7 @@ pub fn is_sha(text: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Change {
     pub sha: String,
-    /// "feat" or "fix".
+    /// "feat", "fix", "perf", "revert", or "change" (a commit that changes the apps' code without saying so in its title).
     pub kind: String,
     /// The title with the "feat:" removed, cleaned for showing.
     pub title: String,
@@ -126,10 +134,18 @@ pub fn clean_text(text: &str, max: usize) -> String {
     }
 }
 
-/// "feat" or "fix", and what follows `feat:` / `fix(scope)!:`, for a commit subject that is one; None for anything else (a chore,
-/// a docs change, a version bump, a plain title).
-pub fn feat_or_fix(subject: &str) -> Option<(&'static str, &str)> {
-    for kind in ["feat", "fix"] {
+/// Code that ships in the apps. A commit that changes a file under one of these is a change worth a release, whatever its title says
+/// (a refactor, a plain title, a chore): a version bump or a docs change touches other files and is not. A recipe's own folders can't
+/// be used for this, since the Mac's paths include files (Cargo.toml, tauri.conf.json) that every version bump changes.
+const CODE_PATHS: [&str; 2] = ["src-tauri/src/", "apple/"];
+
+/// "feat", "fix", "perf" or "revert", and what follows `feat:` / `fix(scope)!:`, for a commit subject that is one (a revert made by
+/// git has the title `Revert "…"`); None for anything else (a chore, a docs change, a version bump, a plain title).
+pub fn typed_change(subject: &str) -> Option<(&'static str, &str)> {
+    if let Some(rest) = subject.strip_prefix("Revert \"") {
+        return Some(("revert", rest.strip_suffix('"').unwrap_or(rest)));
+    }
+    for kind in ["feat", "fix", "perf", "revert"] {
         let Some(rest) = subject.strip_prefix(kind) else { continue };
         let rest = match rest.strip_prefix('(') {
             Some(scoped) => scoped.split_once(')').map(|(_, after)| after)?,
@@ -144,7 +160,8 @@ pub fn feat_or_fix(subject: &str) -> Option<(&'static str, &str)> {
 }
 
 /// Reads `git log --reverse --format=%x1e%H%x1f%s --name-only` (a record per commit: the id, the subject, then its files).
-/// Only feat and fix commits are kept, oldest first; each says what it needs by the files it changed.
+/// Kept, oldest first: feat, fix, perf and revert commits, and any other commit that changes code the apps ship (CODE_PATHS), as a
+/// "change". Each says what it needs by the files it changed.
 pub fn parse_log(text: &str, rules: &PathRules) -> Vec<Change> {
     let mut out = Vec::new();
     for record in text.split('\u{1e}').filter(|r| !r.trim().is_empty()) {
@@ -154,8 +171,14 @@ pub fn parse_log(text: &str, rules: &PathRules) -> Vec<Change> {
         if !is_sha(sha) {
             continue;
         }
-        let Some((kind, title)) = feat_or_fix(subject.trim()) else { continue };
-        let needs = needs_of(files.lines().map(str::trim).filter(|l| !l.is_empty()), rules);
+        let files: Vec<&str> = files.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let subject = subject.trim();
+        let (kind, title) = match typed_change(subject) {
+            Some(found) => found,
+            None if files.iter().any(|f| CODE_PATHS.iter().any(|p| f.starts_with(p))) => ("change", subject),
+            None => continue,
+        };
+        let needs = needs_of(files.iter().copied(), rules);
         out.push(Change { sha: sha.to_string(), kind: kind.to_string(), title: clean_text(title, 140), needs });
     }
     out
@@ -266,6 +289,42 @@ mod tests {
         let summary: Vec<(String, String, Needs)> = got.iter().map(|c| (c.kind.clone(), c.title.clone(), c.needs)).collect();
         assert_eq!(summary, vec![("feat".into(), "Threads line progress".into(), BOTH), ("fix".into(), "a note that [31m arrives".into(), BOTH), ("fix".into(), "apple only".into(), PHONE)]);
         assert_eq!(got[0].sha, sha('a'));
+    }
+
+    #[test]
+    fn perf_and_revert_commits_are_listed_and_so_is_any_commit_that_changes_the_apps_code() {
+        let sha = |c: char| c.to_string().repeat(40);
+        let rec = |c: char, subject: &str, file: &str| format!("\u{1e}{}\u{1f}{subject}\n{file}\n", sha(c));
+        let log = [
+            rec('a', "perf(list): faster", "src/List.tsx"),
+            rec('b', "revert: take the card out", "apple/Lantern/Card.swift"),
+            rec('c', "Revert \"feat: the card\"", "src-tauri/src/ship/mod.rs"),
+            rec('d', "refactor: the status", "src-tauri/src/ship/status.rs"),
+            rec('e', "Make the card quieter", "apple/Lantern/Ship/ShipView.swift"),
+            rec('f', "chore: release 0.1.190", "src-tauri/Cargo.toml"),
+            rec('g', "docs: words", "docs/a.md"),
+            rec('h', "ci: a workflow", ".github/workflows/ci.yml"),
+            rec('i', "test: more", "src/App.test.tsx"),
+        ]
+        .concat();
+        let got: Vec<(String, String, Needs)> = parse_log(&log, &rules()).iter().map(|c| (c.kind.clone(), c.title.clone(), c.needs)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("perf".into(), "faster".into(), MAC),
+                ("revert".into(), "take the card out".into(), PHONE),
+                ("revert".into(), "feat: the card".into(), MAC),
+                ("change".into(), "refactor: the status".into(), MAC),
+                ("change".into(), "Make the card quieter".into(), PHONE),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_tags_origin_has_are_read_from_ls_remote_without_the_peeled_lines_twice() {
+        let text = "1111111111111111111111111111111111111111\trefs/tags/v0.1.190\n2222222222222222222222222222222222222222\trefs/tags/v0.1.190^{}\n3333333333333333333333333333333333333333\trefs/tags/mobile-build-0.1.0-142\nnoise\n";
+        assert_eq!(remote_tag_names(text), vec!["mobile-build-0.1.0-142".to_string(), "v0.1.190".to_string()]);
+        assert!(remote_tag_names("").is_empty());
     }
 
     #[test]
