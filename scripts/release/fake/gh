@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+// A stand-in for the GitHub CLI, for the release scripts' tests and the Ship card's dry run. It never talks to GitHub: it reads
+// and writes one JSON file, $FAKE_GH_STATE, that holds what GitHub would say:
+//   { repo, releases: [{id, tag_name, name, draft, prerelease, target_commitish, created_at, assets: [{name}], html_url}],
+//     tags: ["v0.1.1"], runs: [{databaseId, headSha, status, conclusion, url, workflowName}], manifest: {...}, calls: [] }
+// Every call is appended to `calls`, so a test can say what was (and was not) asked. Only what the scripts use is here; anything
+// else exits 2, so a script can't quietly ask for something the fake doesn't know.
+import fs from "node:fs";
+
+const file = process.env.FAKE_GH_STATE;
+if (!file) {
+  console.error("fake gh: FAKE_GH_STATE is not set");
+  process.exit(2);
+}
+const state = JSON.parse(fs.readFileSync(file, "utf8"));
+const argv = process.argv.slice(2);
+state.calls = [...(state.calls ?? []), argv];
+const save = () => fs.writeFileSync(file, JSON.stringify(state, null, 2));
+const out = (value) => process.stdout.write(typeof value === "string" ? value : JSON.stringify(value) + "\n");
+const flag = (name) => {
+  const i = argv.findIndex((a) => a === name || a.startsWith(`${name}=`));
+  if (i < 0) return undefined;
+  if (argv[i].includes("=")) return argv[i].split("=").slice(1).join("=");
+  return argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") ? argv[i + 1] : true;
+};
+const fail = (message, code = 1) => {
+  save();
+  console.error(`fake gh: ${message}`);
+  process.exit(code);
+};
+const [group, sub] = argv;
+const releases = (state.releases ??= []);
+const byTag = (tag) => releases.find((r) => r.tag_name === tag);
+
+if (state.failOn?.some((f) => argv.join(" ").includes(f))) fail("told to fail on this call");
+
+if (group === "api") {
+  const method = flag("-X") ?? "GET";
+  const path = argv.find((a, i) => i > 0 && /^repos\//.test(a)) ?? "";
+  const m = path.match(/^repos\/[^/]+\/[^/]+\/(releases(?:\/latest|\/\d+)?)(?:\?.*)?$/);
+  if (m && method === "GET" && m[1] === "releases") {
+    save();
+    out(releases);
+  } else if (m && method === "GET" && m[1] === "releases/latest") {
+    const live = releases.filter((r) => !r.draft && !r.prerelease).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    if (!live[0]) fail("Not Found", 1);
+    save();
+    out(live[0]);
+  } else if (m && method === "DELETE" && /^releases\/\d+$/.test(m[1])) {
+    const id = Number(m[1].split("/")[1]);
+    const i = releases.findIndex((r) => r.id === id);
+    if (i < 0) fail("Not Found");
+    releases.splice(i, 1);
+    save();
+  } else {
+    fail(`api ${method} ${path} is not known`, 2);
+  }
+} else if (group === "release" && sub === "list") {
+  save();
+  out(releases.map((r) => ({ tagName: r.tag_name, name: r.name, isDraft: !!r.draft, isPrerelease: !!r.prerelease, publishedAt: r.created_at })));
+} else if (group === "release" && sub === "view") {
+  const r = byTag(argv[2]);
+  if (!r) fail("release not found");
+  save();
+  out({ tagName: r.tag_name, name: r.name, isDraft: !!r.draft, isPrerelease: !!r.prerelease, targetCommitish: r.target_commitish, url: r.html_url ?? `https://github.com/x/y/releases/tag/${r.tag_name}`, assets: (r.assets ?? []).map((a) => ({ name: a.name })) });
+} else if (group === "release" && sub === "edit") {
+  const r = byTag(argv[2]);
+  if (!r) fail("release not found");
+  if (flag("--draft") === "false") r.draft = false;
+  if (flag("--draft") === "true") r.draft = true;
+  if (flag("--prerelease") === true || flag("--prerelease") === "true") r.prerelease = true;
+  if (flag("--prerelease") === "false") r.prerelease = false;
+  const target = flag("--target");
+  if (typeof target === "string") r.target_commitish = target;
+  const tag = flag("--tag");
+  if (typeof tag === "string") r.tag_name = tag;
+  // Publishing makes the tag, at the release's target.
+  if (!r.draft) state.tags = [...new Set([...(state.tags ?? []), r.tag_name])];
+  save();
+} else if (group === "release" && sub === "download") {
+  const r = byTag(argv[2]);
+  if (!r) fail("release not found");
+  const dir = flag("--dir") ?? ".";
+  const pattern = flag("--pattern");
+  if (pattern === "latest.json") {
+    if (!(r.assets ?? []).some((a) => a.name === "latest.json")) fail("no assets match the file pattern");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(`${dir}/latest.json`, JSON.stringify(r.manifest ?? state.manifest ?? {}));
+  } else if (typeof pattern === "string" && pattern.endsWith(".dmg")) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(`${dir}/Lantern_${argv[2].replace(/^v/, "")}_aarch64.dmg`, "dmg");
+  } else {
+    fail(`download of ${pattern} is not known`, 2);
+  }
+  save();
+} else if (group === "run" && sub === "list") {
+  const sha = flag("--commit");
+  save();
+  out((state.runs ?? []).filter((r) => !sha || r.headSha === sha));
+} else {
+  fail(`${argv.join(" ")} is not known`, 2);
+}

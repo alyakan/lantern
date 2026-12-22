@@ -1,0 +1,331 @@
+// @vitest-environment node
+// The release scripts that CI and the Ship card share (draft.mjs, bump-version.mjs, release-notes.sh) and the shape of release.yml,
+// tested against a fake `gh` (scripts/release/fake/gh) and a throwaway git repository: nothing here reaches GitHub.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import cases from "./next-version.cases.json";
+import { nextVersion } from "./draft.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, "../..");
+const DRAFT = path.join(here, "draft.mjs");
+const FAKE_GH = path.join(here, "fake", "gh");
+const SHA = "a".repeat(40);
+const OTHER = "b".repeat(40);
+
+const dirs = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+const git = (cwd, ...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+
+const release = (tag, over = {}) => ({ id: Math.floor(Math.random() * 1e6) + 1000, tag_name: tag, name: `Lantern ${tag}`, draft: false, prerelease: false, target_commitish: SHA, created_at: "2026-12-20T10:00:00Z", assets: [], ...over });
+const manifestFor = (v, over = {}) => ({
+  version: v,
+  notes: "x",
+  pub_date: "2026-12-20T10:00:00Z",
+  platforms: { "darwin-aarch64": { signature: "c2ln", url: `https://github.com/alyakan/lantern/releases/download/v${v}/Lantern_aarch64.app.tar.gz` } },
+  ...over,
+});
+const READY_ASSETS = [{ name: "Lantern_0.1.191_aarch64.dmg" }, { name: "Lantern_aarch64.app.tar.gz" }, { name: "Lantern_aarch64.app.tar.gz.sig" }, { name: "latest.json" }];
+const goodRun = { databaseId: 7, headSha: SHA, status: "completed", conclusion: "success", url: "https://github.com/alyakan/lantern/actions/runs/7", workflowName: "Release" };
+
+/** A git repo with `tags`, a `gh` that answers from `state`, and a way to run draft.mjs against them. */
+function world({ tags = [], releases = [], runs = [], manifest } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ship-test-"));
+  dirs.push(dir);
+  const repo = path.join(dir, "repo");
+  fs.mkdirSync(repo);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "commit", "-q", "--allow-empty", "-m", "start");
+  for (const t of tags) git(repo, "tag", t);
+  const bin = path.join(dir, "bin");
+  fs.mkdirSync(bin);
+  fs.symlinkSync(FAKE_GH, path.join(bin, "gh"));
+  const stateFile = path.join(dir, "gh.json");
+  fs.writeFileSync(stateFile, JSON.stringify({ releases, runs, manifest, tags }));
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_GH_STATE: stateFile, GITHUB_REPOSITORY: "alyakan/lantern", DRAFT_POLL_SECONDS: "0.01", DRAFT_WAIT_MINUTES: "0.001", DRAFT_LATEST_TRIES: "2" };
+  const state = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  const run = (...args) => {
+    const r = spawnSync("node", [DRAFT, ...args], { cwd: repo, env, encoding: "utf8" });
+    return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
+  };
+  const asked = (needle) => (state().calls ?? []).filter((c) => c.join(" ").includes(needle));
+  return { dir, repo, run, state, asked };
+}
+
+describe("the next version", () => {
+  for (const c of cases) {
+    it(c.name, () => {
+      expect(nextVersion({ tags: c.tags, releases: c.releases ?? [] })).toBe(c.next);
+    });
+  }
+
+  it("is printed by `next-version` from the repository's tags and GitHub's releases", () => {
+    const w = world({ tags: ["v0.1.189", "v0.1.190"], releases: [release("v0.1.190"), release("v0.1.191", { prerelease: true }), release("v0.1.192", { draft: true })] });
+    expect(w.run("next-version")).toMatchObject({ code: 0, out: "0.1.192" });
+  });
+
+  it("says so, and prints nothing, when there is nothing to count from", () => {
+    const w = world();
+    const r = w.run("next-version");
+    expect(r.code).not.toBe(0);
+    expect(r.out).toBe("");
+  });
+});
+
+describe("the version a tag build has", () => {
+  it("is the tag's own, when it is a plain version", () => {
+    expect(world().run("version-for-tag", "v0.1.191")).toMatchObject({ code: 0, out: "0.1.191" });
+  });
+  it("refuses a tag name that is anything else, so it never reaches a shell", () => {
+    for (const bad of ["v0.1", "0.1.191", "v0.1.191; rm -rf ~", "v0.1.191-rc1", "$(id)"]) {
+      const r = world().run("version-for-tag", bad);
+      expect(r.code, bad).not.toBe(0);
+      expect(r.out, bad).toBe("");
+    }
+  });
+});
+
+describe("replacing an older draft", () => {
+  it("deletes the draft of that version, and only it", () => {
+    const old = release("v0.1.191", { id: 11, draft: true });
+    const other = release("v0.1.192", { id: 12, draft: true });
+    const w = world({ tags: ["v0.1.190"], releases: [release("v0.1.190", { id: 10 }), old, other] });
+    expect(w.run("replace", "0.1.191").code).toBe(0);
+    expect(w.state().releases.map((r) => r.id)).toEqual([10, 12]);
+    expect(w.asked("-X DELETE")).toHaveLength(1);
+  });
+  it("has nothing to do when there is no draft", () => {
+    const w = world({ tags: ["v0.1.190"], releases: [release("v0.1.190", { id: 10 })] });
+    expect(w.run("replace", "0.1.191").code).toBe(0);
+    expect(w.asked("-X DELETE")).toHaveLength(0);
+  });
+  it("never deletes a release that is published", () => {
+    const w = world({ tags: ["v0.1.191"], releases: [release("v0.1.191", { id: 11 })] });
+    const r = w.run("replace", "0.1.191");
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/published/);
+    expect(w.state().releases).toHaveLength(1);
+  });
+  it("refuses when the tag is already in the repository (a tag build got there first)", () => {
+    const w = world({ tags: ["v0.1.191"], releases: [release("v0.1.191", { id: 11, draft: true })] });
+    const r = w.run("replace", "0.1.191");
+    expect(r.code).not.toBe(0);
+    expect(w.asked("-X DELETE")).toHaveLength(0);
+  });
+});
+
+describe("the update manifest", () => {
+  const draft = (m) => release("v0.1.191", { draft: true, assets: READY_ASSETS, manifest: m });
+  it("passes when it says the version and points at that release's files", () => {
+    const w = world({ releases: [draft(manifestFor("0.1.191"))] });
+    expect(w.run("check-manifest", "0.1.191").code).toBe(0);
+  });
+  for (const [name, m, why] of [
+    ["another version", manifestFor("0.1.190"), /version/],
+    ["a file of another release", manifestFor("0.1.191", { platforms: { "darwin-aarch64": { signature: "c2ln", url: "https://github.com/alyakan/lantern/releases/download/v0.1.190/Lantern_aarch64.app.tar.gz" } } }), /url/],
+    ["a file somewhere else", manifestFor("0.1.191", { platforms: { "darwin-aarch64": { signature: "c2ln", url: "https://evil.example/Lantern_aarch64.app.tar.gz" } } }), /url/],
+    ["no signature", manifestFor("0.1.191", { platforms: { "darwin-aarch64": { signature: "", url: "https://github.com/alyakan/lantern/releases/download/v0.1.191/Lantern_aarch64.app.tar.gz" } } }), /signature/],
+    ["no Apple Silicon build", manifestFor("0.1.191", { platforms: {} }), /darwin-aarch64/],
+  ]) {
+    it(`fails for ${name}`, () => {
+      const r = world({ releases: [draft(m)] }).run("check-manifest", "0.1.191");
+      expect(r.code).not.toBe(0);
+      expect(r.err).toMatch(why);
+    });
+  }
+  it("fails when the release has no latest.json at all", () => {
+    const r = world({ releases: [release("v0.1.191", { draft: true, assets: [] })] }).run("check-manifest", "0.1.191");
+    expect(r.code).not.toBe(0);
+  });
+});
+
+describe("publishing a draft", () => {
+  const ready = (over = {}) => release("v0.1.191", { id: 21, draft: true, target_commitish: SHA, assets: READY_ASSETS, manifest: manifestFor("0.1.191"), created_at: "2026-12-20T12:00:00Z", ...over });
+
+  it("promotes the draft at the commit it was built from: no rebuild, and it becomes the latest release", () => {
+    const w = world({ tags: ["v0.1.190"], releases: [release("v0.1.190", { id: 20 }), ready()], runs: [goodRun] });
+    const r = w.run("publish", "0.1.191", SHA);
+    expect(r, r.err).toMatchObject({ code: 0 });
+    const edit = w.asked("release edit")[0];
+    expect(edit).toEqual(["release", "edit", "v0.1.191", "--repo", "alyakan/lantern", "--draft=false", "--tag", "v0.1.191", "--target", SHA, "--latest"]);
+    expect(w.state().tags).toContain("v0.1.191");
+    expect(w.state().releases.find((x) => x.id === 21).draft).toBe(false);
+    expect(w.asked("release create")).toHaveLength(0);
+  });
+
+  it("publishes the commit the draft says, not whatever the caller thinks main is", () => {
+    const w = world({ releases: [ready({ target_commitish: OTHER })], runs: [{ ...goodRun, headSha: OTHER }] });
+    expect(w.run("publish", "0.1.191").code).toBe(0);
+    expect(w.asked("release edit")[0]).toContain(OTHER);
+  });
+
+  const refusals = [
+    ["the draft is for another commit than the one shown", () => world({ releases: [ready({ target_commitish: OTHER })], runs: [{ ...goodRun, headSha: OTHER }] }), [SHA], /commit/],
+    ["it is already published", () => world({ tags: ["v0.1.191"], releases: [ready({ draft: false })], runs: [goodRun] }), [SHA], /draft/],
+    ["there is no such draft", () => world({ releases: [], runs: [goodRun] }), [SHA], /draft/],
+    ["its build is still running (the dmg is not notarized yet)", () => world({ releases: [ready()], runs: [{ ...goodRun, status: "in_progress", conclusion: "" }] }), [SHA], /running|finished/],
+    ["its build failed", () => world({ releases: [ready()], runs: [{ ...goodRun, conclusion: "failure" }] }), [SHA], /failed|success/],
+    ["no build is known for that commit", () => world({ releases: [ready()], runs: [] }), [SHA], /build/],
+    ["its update manifest is wrong", () => world({ releases: [ready({ manifest: manifestFor("0.1.190") })], runs: [goodRun] }), [SHA], /version/],
+    ["the commit is not a commit id", () => world({ releases: [ready()], runs: [goodRun] }), ["main"], /commit/],
+  ];
+  for (const [name, make, args, why] of refusals) {
+    it(`refuses when ${name}, and changes nothing`, () => {
+      const w = make();
+      const r = w.run("publish", "0.1.191", ...args);
+      expect(r.code).not.toBe(0);
+      expect(r.err).toMatch(why);
+      expect(w.asked("release edit")).toHaveLength(0);
+    });
+  }
+
+  it("says so when, once published, the updater would still not serve it (a newer release is the latest)", () => {
+    const newer = release("v0.1.192", { id: 30, created_at: "2026-12-21T10:00:00Z" });
+    const w = world({ tags: ["v0.1.192"], releases: [newer, ready({ created_at: "2026-12-20T10:00:00Z" })], runs: [goodRun] });
+    const r = w.run("publish", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/latest/);
+  });
+});
+
+describe("waiting for the draft", () => {
+  it("is ready once the build for that commit finished well and its draft is there", () => {
+    const w = world({ releases: [release("v0.1.191", { draft: true, target_commitish: SHA, assets: READY_ASSETS })], runs: [goodRun] });
+    expect(w.run("wait", "0.1.191", SHA)).toMatchObject({ code: 0 });
+  });
+  it("fails, with the run's address, when the build failed", () => {
+    const w = world({ releases: [], runs: [{ ...goodRun, conclusion: "failure" }] });
+    const r = w.run("wait", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain(goodRun.url);
+  });
+  it("fails when the build never shows up in time (it does not wait forever, and does not say it is ready)", () => {
+    const r = world().run("wait", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.out).not.toMatch(/ready/);
+  });
+  it("fails when the build passed but made no draft", () => {
+    const r = world({ runs: [goodRun] }).run("wait", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+  });
+});
+
+describe("the version bump", () => {
+  /** The five files bump-version.mjs edits, at `v`, in a throwaway folder. */
+  function files(v) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bump-test-"));
+    dirs.push(dir);
+    fs.mkdirSync(path.join(dir, "src-tauri"));
+    fs.writeFileSync(path.join(dir, "package.json"), `{\n  "name": "lantern",\n  "version": "${v}"\n}\n`);
+    fs.writeFileSync(path.join(dir, "package-lock.json"), `{\n  "name": "lantern",\n  "version": "${v}",\n  "packages": {\n    "": {\n      "name": "lantern",\n      "version": "${v}"\n    }\n  }\n}\n`);
+    fs.writeFileSync(path.join(dir, "src-tauri", "tauri.conf.json"), `{\n  "version": "${v}"\n}\n`);
+    fs.writeFileSync(path.join(dir, "src-tauri", "Cargo.toml"), `[package]\nname = "lantern"\nversion = "${v}"\n`);
+    fs.writeFileSync(path.join(dir, "src-tauri", "Cargo.lock"), `[[package]]\nname = "lantern"\nversion = "${v}"\n`);
+    return dir;
+  }
+  const bump = (dir, ...args) => {
+    const r = spawnSync("node", [path.join(here, "bump-version.mjs"), ...args], { cwd: dir, encoding: "utf8" });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+
+  it("writes the version into all five files", () => {
+    const dir = files("0.1.190");
+    expect(bump(dir, "0.1.191").code).toBe(0);
+    for (const f of ["package.json", "package-lock.json", "src-tauri/tauri.conf.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock"]) {
+      expect(fs.readFileSync(path.join(dir, f), "utf8"), f).toContain("0.1.191");
+      expect(fs.readFileSync(path.join(dir, f), "utf8"), f).not.toContain("0.1.190");
+    }
+  });
+  it("still refuses the same version by hand, as before", () => {
+    expect(bump(files("0.1.191"), "0.1.191").code).not.toBe(0);
+  });
+  it("accepts the same version in CI, where a tag pushed after an old-style version PR already has it", () => {
+    const dir = files("0.1.191");
+    const r = bump(dir, "0.1.191", "--ci");
+    expect(r.code).toBe(0);
+    expect(fs.readFileSync(path.join(dir, "package.json"), "utf8")).toContain("0.1.191");
+  });
+  it("never goes down, even in CI", () => {
+    expect(bump(files("0.1.192"), "0.1.191", "--ci").code).not.toBe(0);
+  });
+});
+
+describe("the release notes", () => {
+  /** A commit that changes a file (the notes list the history of paths, and an empty commit has none). */
+  const change = (repo, subject) => {
+    fs.appendFileSync(path.join(repo, "f.txt"), `${subject}\n`);
+    git(repo, "add", "f.txt");
+    git(repo, "commit", "-q", "-m", subject);
+  };
+
+  it("can be written for a commit that has no tag yet, from the newest tag before it", () => {
+    const w = world({ tags: [] });
+    git(w.repo, "tag", "v0.1.1");
+    change(w.repo, "feat: the first thing");
+    change(w.repo, "chore: release 0.1.2");
+    change(w.repo, "fix: the second thing");
+    const sha = git(w.repo, "rev-parse", "HEAD").stdout.trim();
+    const r = spawnSync("bash", [path.join(repoRoot, ".github", "release-notes.sh"), "v0.1.2", sha], { cwd: w.repo, encoding: "utf8" });
+    expect(r.stdout).toContain("- The first thing");
+    expect(r.stdout).toContain("- The second thing");
+    expect(r.stdout).not.toContain("release 0.1.2");
+  });
+  it("still works from a tag, as before", () => {
+    const w = world({ tags: [] });
+    git(w.repo, "tag", "v0.1.1");
+    change(w.repo, "feat: only this");
+    git(w.repo, "tag", "v0.1.2");
+    const r = spawnSync("bash", [path.join(repoRoot, ".github", "release-notes.sh"), "v0.1.2"], { cwd: w.repo, encoding: "utf8" });
+    expect(r.stdout).toContain("- Only this");
+  });
+});
+
+describe("release.yml", () => {
+  const yml = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
+  const job = (name) => {
+    const start = yml.indexOf(`\n  ${name}:\n`);
+    expect(start, `job ${name}`).toBeGreaterThan(-1);
+    const next = yml.slice(start + 1).search(/\n  [a-z]+:\n/);
+    return next < 0 ? yml.slice(start) : yml.slice(start, start + 1 + next);
+  };
+
+  it("builds on every push to main, and still on a v* tag", () => {
+    expect(yml).toMatch(/on:\n {2}push:\n {4}branches: \[main\]\n {4}tags: \["v\*"\]/);
+  });
+  it("lets a newer push to main replace the build of an older one, and never cancels a tag build", () => {
+    expect(yml).toMatch(/concurrency:/);
+    expect(yml).toMatch(/cancel-in-progress: \$\{\{ github\.ref_type != 'tag' \}\}/);
+  });
+  it("works the version out once, in a job of its own", () => {
+    expect(job("version")).toContain("scripts/release/draft.mjs");
+    expect(job("version")).toMatch(/next-version/);
+    expect(job("version")).toMatch(/version-for-tag/);
+  });
+  it("writes the version into the five files in both jobs' checkouts, and never commits or pushes it", () => {
+    expect(job("build")).toContain("bump-version.mjs");
+    expect(job("release")).toContain("bump-version.mjs");
+    expect(yml).not.toMatch(/git (commit|push)/);
+    expect(yml).not.toMatch(/--tag-name|gh release create/);
+  });
+  it("uses the maintainer's Mac only for a tag, never for a push to main", () => {
+    expect(job("pick")).toMatch(/github\.ref_type == 'tag'/);
+  });
+  it("makes a draft at the commit, named for the version, replacing an older draft of it", () => {
+    const r = job("release");
+    expect(r).toContain("releaseDraft: true");
+    expect(r).toMatch(/commitish: \$\{\{ github\.sha \}\}/);
+    expect(r).toContain("draft.mjs replace");
+    expect(r).toContain("draft.mjs check-manifest");
+  });
+  it("takes its version from the version job, not from the ref name", () => {
+    expect(job("release")).not.toContain("github.ref_name");
+    expect(job("build")).not.toContain("github.ref_name");
+  });
+});

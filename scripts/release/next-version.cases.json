@@ -1,0 +1,11 @@
+[
+  { "name": "the newest tag plus one patch", "tags": ["v0.1.189", "v0.1.190"], "releases": [], "next": "0.1.191" },
+  { "name": "numbers are compared as numbers, not as text", "tags": ["v0.1.9", "v0.1.10", "v0.1.2"], "releases": [], "next": "0.1.11" },
+  { "name": "a published release counts even when its tag is not here", "tags": ["v0.1.190"], "releases": [{ "tag": "v0.1.191", "draft": false, "prerelease": false }], "next": "0.1.192" },
+  { "name": "a rolled-back release (a prerelease) still holds its number", "tags": ["v0.1.190", "v0.1.191"], "releases": [{ "tag": "v0.1.191", "draft": false, "prerelease": true }], "next": "0.1.192" },
+  { "name": "a draft holds no number: it is the one being replaced", "tags": ["v0.1.190"], "releases": [{ "tag": "v0.1.191", "draft": true, "prerelease": false }], "next": "0.1.191" },
+  { "name": "a tag with no release (a build that was never published) holds its number", "tags": ["v0.1.190", "v0.1.191"], "releases": [], "next": "0.1.192" },
+  { "name": "phone builds and other tags are not releases of the Mac", "tags": ["mobile-build-0.1.0-143", "v0.1.190", "vNext", "v0.2", "release-9.9.9"], "releases": [], "next": "0.1.191" },
+  { "name": "a newer minor starts its own patch count", "tags": ["v0.1.190", "v0.2.0"], "releases": [], "next": "0.2.1" },
+  { "name": "nothing to count from is not guessed", "tags": [], "releases": [], "next": null }
+]

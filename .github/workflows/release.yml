@@ -2,13 +2,29 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
 permissions:
   contents: read
 
-# Two jobs. `build` compiles the app, with no secrets: a tag pushed by someone in CI_RUNNER_USERS compiles on CI_RUNNER, that
-# person's own Mac (as CI does, see ci.yml), anyone else's on GitHub's. `release` always runs on GitHub's Mac, the only place
+# A push to main builds the NEXT release as a draft, and publishing it later (the Ship card, or `draft.mjs publish`) is only a
+# promotion: the tag is made at the draft's commit and the draft goes live. No bump commit is made: `version` works the
+# number out (the newest version anyone holds, plus one patch), and both jobs write it into the five files of their own checkout
+# (scripts/release/bump-version.mjs), so the app, the dmg and latest.json all say it while the repository's files stay as they
+# are. A newer push replaces the older build (its draft is deleted when the new build starts). A v* tag still builds, as it
+# always did (the fallback, and what a release made by hand does): it has the same jobs, on the maintainer's Mac if that
+# is where the pusher is allowed to build.
+#
+# The `release` environment holds the signing secrets. It must allow `main` as well as v* tags, or a push to main builds an
+# app it can't sign.
+concurrency:
+  group: release-${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+# `build` compiles the app, with no secrets: a tag pushed by someone in CI_RUNNER_USERS compiles on CI_RUNNER, that
+# person's own Mac (as CI does, see ci.yml), anyone else's on GitHub's; a push to main always compiles on GitHub's, so four
+# builds a day don't load the maintainer's Mac. `release` always runs on GitHub's Mac, the only place
 # the signing secrets reach: it signs the compiled app, makes the dmg and the self-update, the draft, and notarizes. On the
 # maintainer's Mac, codesign failed with errSecInternalComponent for a reason not found (#356 didn't cure it), and keeping
 # the secrets off a machine that also runs CI is better anyway.
@@ -19,12 +35,46 @@ permissions:
 # the Mac nothing is uploaded to or restored from the Actions cache (its upload took about 20 of a release's 30 minutes):
 # the Mac keeps its own build folder and npm cache between runs.
 jobs:
+  # The number this build is for, worked out once so `build` and `release` agree. A tag build's is the tag's; a build of main's is
+  # the newest version anyone holds plus one patch (scripts/release/draft.mjs: tags, published releases and prereleases count,
+  # drafts don't).
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - id: v
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            version=$(node scripts/release/draft.mjs version-for-tag "$REF_NAME")
+          else
+            version=$(node scripts/release/draft.mjs next-version)
+          fi
+          echo "This build is for $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   pick:
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
-      USE_MAC: ${{ contains(fromJSON(vars.CI_RUNNER_USERS || '[]'), github.actor) }}
+      # Only a tag may use the maintainer's Mac: a push to main is always built on GitHub's.
+      USE_MAC: ${{ github.ref_type == 'tag' && contains(fromJSON(vars.CI_RUNNER_USERS || '[]'), github.actor) }}
     outputs:
       mac: ${{ steps.pick.outputs.mac || 'false' }}
     steps:
@@ -43,7 +93,7 @@ jobs:
         run: bash .github/pick-runner.sh
 
   build:
-    needs: pick
+    needs: [version, pick]
     runs-on: ${{ needs.pick.outputs.mac == 'true' && fromJSON(vars.CI_RUNNER || '"macos-latest"') || 'macos-latest' }}
     env:
       # A self-hosted runner's background service sets no locale.
@@ -56,12 +106,19 @@ jobs:
           node-version-file: .nvmrc
           cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
 
-      - name: Tag matches the app version
+      # The repository's files keep the version of the last version PR; this build is for another. The number goes into the
+      # five files here, in this checkout only: the binary compiled below says it (the app reads its own version from them).
+      - name: Write the version into the files
         env:
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node scripts/release/bump-version.mjs "$VERSION" --ci
+
+      - name: The files carry the version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          # Every file that carries the version has to agree with the tag, or the build ships under the wrong number.
-          version=${TAG#v}
+          # Every file that carries the version has to agree with it, or the build ships under the wrong number.
+          version=$VERSION
           mismatches=()
           check() {
             if [ "$2" != "$version" ]; then
@@ -74,7 +131,7 @@ jobs:
           check src-tauri/Cargo.lock "$(awk '/^name = "lantern"$/{getline; gsub(/"/, ""); print $3; exit}' src-tauri/Cargo.lock)"
           if [ ${#mismatches[@]} -gt 0 ]; then
             for m in "${mismatches[@]}"; do
-              echo "::error::$m; the tag $TAG needs version $version"
+              echo "::error::$m; this build needs version $version"
             done
             exit 1
           fi
@@ -129,9 +186,9 @@ jobs:
         run: node .github/prune-target.mjs end
 
   release:
-    needs: build
+    needs: [version, build]
     runs-on: macos-latest
-    # The Apple signing secrets live in this environment, which only v* tags can use.
+    # The Apple signing secrets live in this environment. Its deployment rules must allow `main` and v* tags.
     environment: release
     permissions:
       contents: write
@@ -154,6 +211,12 @@ jobs:
 
       - run: npm ci
 
+      # The same number as `build` wrote: the bundle's Info.plist, the dmg's name and latest.json read it from tauri.conf.json.
+      - name: Write the version into the files
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node scripts/release/bump-version.mjs "$VERSION" --ci
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: lantern-binary
@@ -167,16 +230,39 @@ jobs:
           [ "$(lipo -archs "$dir/lantern")" = arm64 ] || { echo "::error::lantern is not an arm64 Mach-O binary"; exit 1; }
           chmod +x "$dir/lantern"
 
-      # What's new since the previous tag, from the merged PRs, above the install line.
+      # A newer push to main cancels this run, but a step already under way can finish: before anything is made, check this
+      # commit still is main's head, so an older build never replaces the draft of a newer one.
+      - name: Main hasn't moved on
+        if: github.ref_type != 'tag'
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::main is at $head now, not $GITHUB_SHA: a newer build replaces this one"
+            exit 1
+          fi
+
+      # The draft of this version an earlier push made goes (never a published release, never one whose tag exists): this
+      # build's replaces it, with the assets deleted along with it.
+      - name: Replace the older draft
+        if: github.ref_type != 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node scripts/release/draft.mjs replace "$VERSION"
+
+      # What's new since the previous tag, from the merged PRs, above the install line. A build of main has no tag yet: the
+      # notes run up to its commit.
       - name: Write the release notes
         id: notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: v${{ needs.version.outputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
+          if [ "$REF_TYPE" = tag ]; then end=""; else end="$GITHUB_SHA"; fi
           {
             echo 'body<<END_OF_NOTES'
-            .github/release-notes.sh "$TAG"
+            .github/release-notes.sh "$TAG" $end
             echo 'Download the dmg, open it and drag Lantern to Applications. Requires Claude Code or Codex installed and logged in. From 0.1.1 on, Lantern updates itself.'
             echo 'END_OF_NOTES'
           } >> "$GITHUB_OUTPUT"
@@ -197,11 +283,20 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tauriScript: bash .github/tauri-bundle.sh
-          tagName: ${{ github.ref_name }}
-          releaseName: Lantern ${{ github.ref_name }}
+          tagName: v${{ needs.version.outputs.version }}
+          releaseName: Lantern v${{ needs.version.outputs.version }}
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
+          # The draft is made at this commit: its tag is made there when the draft is published (a tag build's exists already).
+          commitish: ${{ github.sha }}
           args: --target aarch64-apple-darwin --bundles app,dmg
+
+      # What installed apps will read once this is published: it must say this version and point at this release's files.
+      - name: The update manifest is right
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node scripts/release/draft.mjs check-manifest "$VERSION"
 
       # notarytool wants the App Store Connect key as a file: written only now, so it isn't on disk while the build runs.
       - name: Write the notarization key
@@ -220,7 +315,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          TAG: ${{ github.ref_name }}
+          TAG: v${{ needs.version.outputs.version }}
         run: |
           dmg=$(ls src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg)
           app=$(ls -d src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app)
