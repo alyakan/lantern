@@ -139,7 +139,7 @@ pub fn clean_text(text: &str, max: usize) -> String {
 /// be used for this, since the Mac's paths include files (Cargo.toml, tauri.conf.json) that every version bump changes.
 const CODE_PATHS: [&str; 2] = ["src-tauri/src/", "apple/"];
 
-/// Whether a changed file is part of what ships in an app. A test (a `Tests` or `tests` folder, a file called `…Tests.swift`, the
+/// Whether a changed file is part of what ships in an app. A test (a `Tests` or `tests` folder, a file called `…Tests.swift` outside a Sources folder, the
 /// apple/ folder of a test target like `apple/LanternTests/`), the App Store text and pictures (apple/fastlane/metadata and
 /// screenshots) and the notes and docs under apple/ (`.md` files, apple/docs/) change nothing a person using the app gets, so they never
 /// ask for a release by themselves, and a feat or fix that only touched them asks for none. Nothing else is left out: a `.txt` or `.html`
@@ -148,7 +148,8 @@ pub fn ships(file: &str) -> bool {
     let parts: Vec<&str> = file.split('/').collect();
     let (name, dirs) = parts.split_last().map_or(("", &parts[..0]), |(n, d)| (*n, d));
     let test_dir = dirs.iter().any(|d| matches!(*d, "Tests" | "tests")) || (dirs.len() >= 2 && dirs[0] == "apple" && dirs[1].ends_with("Tests"));
-    let test_file = name.ends_with("Tests.swift");
+    // A file called …Tests.swift counts only outside Sources/: the protocol's generated RemoteMergeTests.swift and RemoteThreadTests.swift ship.
+    let test_file = name.ends_with("Tests.swift") && !dirs.contains(&"Sources");
     let apple = dirs.first() == Some(&"apple");
     let not_the_app = apple && (name.ends_with(".md") || file.starts_with("apple/docs/") || file.starts_with("apple/fastlane/metadata/") || file.starts_with("apple/fastlane/screenshots/"));
     !(test_dir || test_file || not_the_app)
@@ -283,6 +284,8 @@ mod tests {
         for f in [
             "apple/Lantern/Ship/ShipCard.swift",
             "apple/LanternKit/Sources/LanternView/Home.swift",
+            "apple/LanternKit/Sources/LanternProtocol/Generated/RemoteMergeTests.swift",
+            "apple/LanternKit/Sources/LanternProtocol/Generated/RemoteThreadTests.swift",
             "apple/Lantern/Chat/Diagram/mermaid-LICENSE.txt",
             "apple/Lantern/Chat/Diagram/diagram-renderer.html",
             "apple/fastlane/Fastfile",
