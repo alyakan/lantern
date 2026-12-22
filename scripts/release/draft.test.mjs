@@ -120,30 +120,39 @@ describe("the version a tag build has", () => {
 describe("a build a pushed tag started", () => {
   it("is skipped when that tag's release is already published: publishing made the tag, nothing is left to build", () => {
     const w = world({ tags: ["v0.1.191"], releases: [release("v0.1.191", { id: 11 })] });
-    expect(w.run("tag-state", "v0.1.191", SHA)).toMatchObject({ code: 0, out: "skip" });
+    expect(w.run("tag-state", "v0.1.191")).toMatchObject({ code: 0, out: "skip" });
   });
   it("is skipped for a prerelease too (a release held back still is published)", () => {
     const w = world({ tags: ["v0.1.191"], releases: [release("v0.1.191", { id: 11, prerelease: true })] });
-    expect(w.run("tag-state", "v0.1.191", SHA)).toMatchObject({ code: 0, out: "skip" });
+    expect(w.run("tag-state", "v0.1.191")).toMatchObject({ code: 0, out: "skip" });
   });
   it("builds when there is no release of that version, as a tag always did (the hand-made release)", () => {
     const w = world({ tags: ["v0.1.190"], releases: [release("v0.1.190", { id: 10 })] });
-    expect(w.run("tag-state", "v0.1.191", SHA)).toMatchObject({ code: 0, out: "build" });
+    expect(w.run("tag-state", "v0.1.191")).toMatchObject({ code: 0, out: "build" });
   });
-  it("is skipped when the draft of it is this very commit's (publish that draft instead)", () => {
+  it("never skips on a draft: a run that skipped would pass for the build that notarized the dmg, and the version job can't see drafts anyway", () => {
     const w = world({ releases: [release("v0.1.191", { id: 11, draft: true, target_commitish: SHA })] });
-    expect(w.run("tag-state", "v0.1.191", SHA)).toMatchObject({ code: 0, out: "skip" });
+    expect(w.run("tag-state", "v0.1.191")).toMatchObject({ code: 0, out: "build" });
   });
-  it("fails, saying why, when a hand-pushed tag is at another commit than the draft of that version was built from", () => {
-    const w = world({ releases: [release("v0.1.191", { id: 11, draft: true, target_commitish: OTHER })] });
-    const r = w.run("tag-state", "v0.1.191", SHA);
-    expect(r.code).not.toBe(0);
-    expect(r.out).toBe("");
-    expect(r.err).toMatch(/draft/);
+  it("refuses anything that is not a plain tag", () => {
+    expect(world().run("tag-state", "v0.1.191; id").code).not.toBe(0);
+    expect(world().run("tag-clear", "main").code).not.toBe(0);
   });
-  it("refuses anything that is not a plain tag or a commit id", () => {
-    expect(world().run("tag-state", "v0.1.191; id", SHA).code).not.toBe(0);
-    expect(world().run("tag-state", "v0.1.191", "main").code).not.toBe(0);
+
+  describe("before it makes anything", () => {
+    it("fails, red, when a draft of that tag exists, whichever commit it was built from (a skipped run must never look like a finished build)", () => {
+      for (const target of [SHA, OTHER]) {
+        const w = world({ releases: [release("v0.1.191", { id: 11, draft: true, target_commitish: target })] });
+        const r = w.run("tag-clear", "v0.1.191");
+        expect(r.code, target).not.toBe(0);
+        expect(r.out).toBe("");
+        expect(r.err).toMatch(/draft/);
+      }
+    });
+    it("passes when there is no draft of it (a published one is the version job's to skip)", () => {
+      const w = world({ releases: [release("v0.1.191", { id: 11 }), release("v0.1.192", { id: 12, draft: true })] });
+      expect(w.run("tag-clear", "v0.1.191")).toMatchObject({ code: 0 });
+    });
   });
 });
 
@@ -433,6 +442,10 @@ describe("release.yml", () => {
   });
   it("builds nothing for a tag whose release is already published (publishing makes the tag, and would rebuild it)", () => {
     expect(job("version")).toContain("draft.mjs tag-state");
+    // The draft check is in the job whose token GitHub shows drafts to, before anything is made.
+    expect(job("release")).toContain("draft.mjs tag-clear");
+    expect(job("release").indexOf("draft.mjs tag-clear")).toBeLessThan(job("release").indexOf("tauri-apps/tauri-action"));
+    expect(job("version")).not.toContain("tag-clear");
     expect(job("version")).toMatch(/skip: \$\{\{ steps\.v\.outputs\.skip \}\}/);
     for (const name of ["pick", "build", "release"]) expect(job(name), name).toMatch(/if: needs\.version\.outputs\.skip != 'true'/);
   });

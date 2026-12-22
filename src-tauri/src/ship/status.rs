@@ -186,7 +186,7 @@ pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) 
         (Some(tag), Some(_)) => read_log(format!("{tag}..{}", recipe.base), tag),
         _ => None,
     };
-    let (changes, more_changes) = {
+    let (changes, more_changes, needs) = {
         let shas = |log: &Option<Vec<Change>>| -> HashSet<String> { log.iter().flatten().map(|c| c.sha.clone()).collect() };
         let (mac_shas, phone_shas) = (shas(&mac_log), shas(&phone_log));
         let order = match (&mac_log, &phone_log) {
@@ -206,11 +206,12 @@ pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) 
                 (!c.needs.none() || (wanted.none() && in_mac)).then_some(c)
             })
             .collect();
+        // What is needed comes from every commit, not only the ones listed: a Mac change past the hundredth is still a Mac release.
+        let needs = all.iter().fold(Needs::default(), |n, c| n.or(c.needs));
         let more = all.len() > LOG_LIMIT;
         all.truncate(LOG_LIMIT);
-        (all, more)
+        (all, more, needs)
     };
-    let needs = changes.iter().fold(Needs::default(), |n, c| n.or(c.needs));
     let mut build_from_tags = true;
     let mut build_base = recipe.phone.as_ref().and_then(|p| rules::newest_build(&phone_tags, &p.tag_prefix));
     if let (true, Some(TrackInfo { latest: Some(cmd), .. })) = (trusted, &recipe.phone) {
@@ -467,6 +468,17 @@ mod tests {
                 ("change".into(), "tidy the card".into(), Needs { mac: true, phone: false }),
             ]
         );
+    }
+
+    #[test]
+    fn what_is_needed_is_counted_from_every_commit_and_not_only_the_hundred_that_are_listed() {
+        let mut log: String = (0..100).map(|i| rec("a", &format!("fix: docs-like {i}"), "docs/a.md")).collect();
+        log.push_str(&rec("b", "feat: a mac change past the hundredth", "src-tauri/src/lib.rs"));
+        let s = status(&fake(&[(MAC_LOG, Ok(log.clone())), (PHONE_LOG, Ok(log))]), false);
+        assert_eq!(s.changes.len(), 100);
+        assert!(s.more_changes);
+        assert!(s.needs.mac, "the Mac change at 101 still asks for a Mac release");
+        assert_eq!(s.draft.version.as_deref(), Some("0.1.191"));
     }
 
     #[test]

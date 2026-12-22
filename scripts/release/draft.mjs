@@ -4,9 +4,9 @@
 //
 //   draft.mjs next-version              the version the next build is for: the newest one anyone holds (tags the remote has), plus one patch
 //   draft.mjs version-for-tag v0.1.191  a tag build's version (refuses anything that isn't a plain vX.Y.Z)
-//   draft.mjs tag-state v0.1.191 <sha>  for a build a pushed tag started: `skip` when the release is already published (publishing
-//                                       made that tag) or its draft is this commit's, `build` when there is none, a refusal when the
-//                                       draft was built from another commit
+//   draft.mjs tag-state v0.1.191        for a build a pushed tag started: `skip` when that release is already published (publishing
+//                                       made the tag), `build` otherwise
+//   draft.mjs tag-clear v0.1.191        refuses when a draft of that tag exists (a build over it, or a publish of it, would be wrong)
 //   draft.mjs replace 0.1.191           deletes the older DRAFT of that version (never a published release)
 //   draft.mjs check-manifest 0.1.191    the draft's latest.json says that version and points at that release's files
 //   draft.mjs wait 0.1.191 <sha>        waits until the build of that commit has finished well and its draft is there
@@ -166,21 +166,24 @@ async function main(argv) {
       return;
     }
     case "tag-state": {
-      // For a build started by a pushed tag: is there anything to build? Prints `build` or `skip` (the reason goes to stderr).
+      // For a build started by a pushed tag, in the `version` job: is there anything to build? Prints `build` or `skip`. Only a
+      // published release makes it skip: publishing made this tag, and that release is built and finished. Drafts are not looked
+      // at here: that job's token (contents: read) is never shown drafts by GitHub. `tag-clear` does that, in the release job.
       if (!TAG.test(a ?? "")) refuse(`"${a ?? ""}" is not a release tag like v0.1.191`);
-      const sha = shaArg(b);
-      const mine = listReleases().filter((r) => r.tag_name === a);
-      if (mine.some((r) => !r.draft)) {
-        console.error(`${a} is already published (publishing makes this tag): nothing to build`);
-        console.log("skip");
-      } else if (mine.length > 0) {
-        const other = mine.find((r) => r.target_commitish !== sha);
-        if (other) refuse(`${a} was pushed at ${sha.slice(0, 8)}, but there is already a draft of it built from ${String(other.target_commitish).slice(0, 8)}: publishing that draft would not be this commit. Delete the draft or the tag.`);
-        console.error(`there is already a draft of ${a}, built from this commit: nothing to build, publish the draft`);
-        console.log("skip");
-      } else {
-        console.log("build");
-      }
+      const published = listReleases().some((r) => r.tag_name === a && !r.draft);
+      if (published) console.error(`${a} is already published (publishing makes this tag): nothing to build`);
+      console.log(published ? "skip" : "build");
+      return;
+    }
+    case "tag-clear": {
+      // For a build started by a pushed tag, in the `release` job before anything is made: there must be no draft of that tag. One
+      // made by a push to main of that version was built from main's commit (publishing it would not be this tag's commit), and
+      // one left by an earlier try of this tag's own build would be built over. Either way this fails, red, rather than pass without
+      // having built anything: a run that built nothing must never look like the build that notarized the dmg.
+      if (!TAG.test(a ?? "")) refuse(`"${a ?? ""}" is not a release tag like v0.1.191`);
+      const drafts = listReleases().filter((r) => r.tag_name === a && r.draft);
+      if (drafts.length) refuse(`there is already a draft of ${a} (built from ${String(drafts[0].target_commitish).slice(0, 8)}): publish it, or delete it on GitHub, and run this again.`);
+      console.log(`no draft of ${a} is in the way`);
       return;
     }
     case "replace": {
@@ -221,7 +224,7 @@ async function main(argv) {
       return withReleaseLock(`holding back ${a}`, () => holdBack(a));
     }
     default:
-      refuse("usage: draft.mjs next-version | version-for-tag <tag> | tag-state <tag> <sha> | replace <version> | check-manifest <version> | wait <version> <sha> | publish <version> [sha] | hold-back <version>");
+      refuse("usage: draft.mjs next-version | version-for-tag <tag> | tag-state <tag> | tag-clear <tag> | replace <version> | check-manifest <version> | wait <version> <sha> | publish <version> [sha] | hold-back <version>");
   }
 }
 

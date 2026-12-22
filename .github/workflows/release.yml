@@ -66,8 +66,9 @@ jobs:
             version=$(node scripts/release/draft.mjs version-for-tag "$REF_NAME")
             # Publishing a draft (the Ship card, draft.mjs publish) makes this very tag, which starts this workflow again. That
             # release is built and finished, so nothing is built a second time over it. A tag pushed by hand for a version that has
-            # no release builds as before; one at another commit than that version's draft fails here, saying so.
-            state=$(node scripts/release/draft.mjs tag-state "$REF_NAME" "$GITHUB_SHA")
+            # no published release builds as before (the `release` job refuses if a draft of it is in the way: this token can't
+            # see drafts).
+            state=$(node scripts/release/draft.mjs tag-state "$REF_NAME")
             if [ "$state" = skip ]; then skip=true; fi
           else
             version=$(node scripts/release/draft.mjs next-version)
@@ -252,6 +253,15 @@ jobs:
             echo "::error::main is at $head now, not $GITHUB_SHA: a newer build replaces this one"
             exit 1
           fi
+
+      # A tag build never builds over a draft of its tag: one a push to main made was built from main's commit, and publishing
+      # it would not be this tag's. It fails, so this run can't pass for the build that notarized that draft's dmg.
+      - name: No draft of this tag is in the way
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.version.outputs.version }}
+        run: node scripts/release/draft.mjs tag-clear "$TAG"
 
       # The draft of this version an earlier push made goes (never a published release, never one whose tag exists): this
       # build's replaces it, with the assets deleted along with it.
