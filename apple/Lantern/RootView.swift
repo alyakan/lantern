@@ -14,6 +14,8 @@ struct RootView: View {
             #if DEBUG
                 if Fixture.requested == .live {
                     LiveCardPreview()
+                } else if Fixture.requested == .shiplive {
+                    ShipLivePreview()
                 } else if model.state == .unpaired {
                     PairView()
                 } else {
@@ -29,6 +31,28 @@ struct RootView: View {
         }
         .tint(theme.ink)
         .animation(.smooth(duration: 0.35), value: model.state == .unpaired)
+        // The Ship card's Publish on the lock screen is a link to here: it opens a screen that asks again (with Face ID after).
+        .onOpenURL { url in
+            guard model.state != .unpaired else { return }
+            ShipCenter.shared.open(url: url)
+        }
+        .sheet(item: Bindable(ShipCenter.shared).target) { target in
+            ShipSheet(target: target)
+                .themed()
+                .environment(model)
+        }
+        .alert("Couldn't open the release", isPresented: Binding(get: { ShipCenter.shared.problem != nil }, set: { if !$0 { ShipCenter.shared.problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(ShipCenter.shared.problem ?? "")
+        }
+        #if DEBUG
+            // `-fixture ship -at ready` (and running, publish, failed, untrusted): the Ship screen open on a made-up card.
+            .task {
+                guard Fixture.requested == .ship, let at = Fixture.at, at != "row" else { return }
+                ShipCenter.shared.open(folder: "/Users/aly/dev/lantern", name: "lantern", publish: at == "publish")
+            }
+        #endif
     }
 }
 

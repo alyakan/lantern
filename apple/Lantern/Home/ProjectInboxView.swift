@@ -85,6 +85,14 @@ struct ProjectInboxView: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
                     .selectionDisabled()
             }
+            if mayShip, !project.isEmpty {
+                ShipRow(name: project) { ShipCenter.shared.open(project: project, model: model) }
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                    .selectionDisabled()
+            }
             ForEach(starts, id: \.id) { start in
                 StartRow(start: start, color: mine.lazy.compactMap(\.projectColor).first)
                     .tag(startTag(start.id))
@@ -154,6 +162,14 @@ struct ProjectInboxView: View {
                     }
                 }
             }
+    }
+
+    /// Whether this Mac can ship from a phone, so a project shows its release.
+    private var mayShip: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.has("ship")
     }
 
     /// Whether this Mac has coordinators, so a project may start one.

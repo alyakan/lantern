@@ -1668,6 +1668,39 @@ public final class Sync {
         _ = try await ask(.dashboardTrust(.init(file: file, hash: hash, slot: slot)))
     }
 
+    // MARK: Ship (a project's release as one card)
+
+    /// A project's release card: what would ship, the draft, and what may be started now. `folder` is one of Request.projects' ids.
+    public func ship(_ folder: String) async throws -> RemoteShip {
+        try needShip()
+        return try await ask(.ship(.init(folder: folder)), as: RemoteShip.self, within: Self.slowWait)
+    }
+
+    /// Starts a ship or a publish, as the offer the Mac showed (its token says which). Never an install or a roll back, and nothing the
+    /// Mac didn't offer: the Mac checks the token against what it would run now, and refuses any other.
+    public func shipStart(_ folder: String, _ offer: RemoteShipOffer) async throws {
+        try needShip()
+        guard shipPhoneMay(offer) else { throw SyncError("A phone can start a ship or a publish. Do the rest on your Mac.") }
+        guard offer.token.count == 64, offer.token.allSatisfy(\.isHexDigit) else { throw SyncError("That offer isn't one your Mac made.") }
+        _ = try await ask(.shipStart(.init(action: offer.action, folder: folder, token: offer.token, which: offer.which)), within: Self.slowWait)
+    }
+
+    /// Stops the project's release that is running.
+    public func shipStop(_ folder: String) async throws {
+        try needShip()
+        _ = try await ask(.shipStop(.init(folder: folder)))
+    }
+
+    /// Hands the Mac the push token of this phone's Ship Live Activity for the project (nil: forget it).
+    public func shipLive(_ folder: String, token: String?) async throws {
+        try needShip()
+        _ = try await ask(.shipLive(.init(folder: folder, token: token)))
+    }
+
+    private func needShip() throws {
+        try need("ship", "Update Lantern on your Mac to ship from here.")
+    }
+
     public func registerPushToken(_ token: String) async throws {
         _ = try await ask(.pushToken(.init(token: token)))
     }

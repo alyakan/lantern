@@ -1,6 +1,7 @@
 #if DEBUG
     import Foundation
     import LanternLink
+    import LanternLive
     import LanternProtocol
     import LanternStore
     import LanternSync
@@ -11,7 +12,7 @@
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
     /// nothing is kept: the phone's own marks live in memory.
     enum Fixture: String {
-        case home, calm, byproject, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose, live, work, notsent
+        case home, calm, byproject, empty, pair, offline, chat, diff, settings, review, approval, newchat, starting, changes, files, terminal, web, artifacts, usage, teamclose, live, work, notsent, ship, shiplive
 
         /// The chat a fixture opens on, when it opens on one.
         static var openSlot: String? {
@@ -41,7 +42,7 @@
 
         /// The project a fixture opens on: `byproject` opens lantern's inbox.
         static var openProject: String? {
-            requested == .byproject || requested == .teamclose ? "lantern" : nil
+            requested == .byproject || requested == .teamclose || (requested == .ship && at == "row") ? "lantern" : nil
         }
 
         /// What `-at` names, if anything.
@@ -415,6 +416,57 @@
             ], looked: true)
         }
 
+        /// `-fixture ship -at ready|running|publish|failed|untrusted|busy|done`: what the Mac would say of the project's release.
+        static func shipCard(_ at: String?) -> RemoteShip {
+            let now = Int(Date().timeIntervalSince1970)
+            let token = String(repeating: "ab12", count: 16)
+            let bothSteps = [RemoteShipStep(command: "gh workflow run draft.yml", label: "Check the Mac draft"),
+                             RemoteShipStep(command: "scripts/release/testflight.sh", label: "Upload to TestFlight"),
+                             RemoteShipStep(command: "scripts/release/testflight-compliance.sh", label: "Answer the export question"),
+                             RemoteShipStep(command: "git push origin build/143", label: "Tag the build")]
+            let changes = [RemoteShipChange(kind: "feat", mac: true, phone: true, title: "feat: a phone can see a project's release card"),
+                           RemoteShipChange(kind: "fix", mac: true, phone: false, title: "fix: the thread cap counts only working threads"),
+                           RemoteShipChange(kind: "feat", mac: false, phone: true, title: "feat: mic and Send live inside the chat bar")]
+            func card(state: String, run: RemoteShipRun? = nil, offers: [RemoteShipOffer] = [], draft: String = "ready", note: String? = nil,
+                      busy: String? = nil, title: String = "Mac 0.1.191 + TestFlight 143") -> RemoteShip {
+                RemoteShip(busy: busy, changes: changes, draft: draft, draftNote: draft == "ready" ? "The Mac draft for 0.1.191 is built and waiting." : "The Mac draft is still building.",
+                           folder: "/Users/aly/dev/lantern", installed: "0.1.190", installedDev: false, moreChanges: false, needs: "both", nextBuild: 143,
+                           nextVersion: "0.1.191", note: note, offers: offers, problems: [], published: "0.1.190", recommended: "both", run: run, state: state, title: title)
+            }
+            func run(_ states: [String], state: String = "running", error: String? = nil) -> RemoteShipRun {
+                let labels = ["Check the Mac draft", "Upload to TestFlight", "Answer the export question", "Tag the build"]
+                return RemoteShipRun(action: "ship", error: error, line: state == "running" ? "Uploading Lantern.ipa… 62%" : nil, started: now - 190, state: state,
+                                     steps: zip(labels, states).enumerated().map { i, p in
+                                         RemoteShipRunStep(error: p.1 == "failed" ? "App Store Connect said the build number is taken." : nil, label: p.0, secs: p.1 == "waiting" ? 0 : 20 + i * 31, state: p.1)
+                                     }, version: "0.1.191", which: "both")
+            }
+            let ship = [RemoteShipOffer(action: "ship", build: 143, steps: bothSteps, token: token, version: "0.1.191", which: "both"),
+                        RemoteShipOffer(action: "ship", build: 143, steps: Array(bothSteps.prefix(1)), token: String(repeating: "cd34", count: 16), version: "0.1.191", which: "mac"),
+                        RemoteShipOffer(action: "ship", build: 143, steps: Array(bothSteps.dropFirst().prefix(3)), token: String(repeating: "ef56", count: 16), version: "0.1.191", which: "phone")]
+            switch at {
+            case "running": return card(state: "running", run: run(["done", "running", "waiting", "waiting"]))
+            case "failed": return card(state: "finished", run: run(["done", "failed", "skipped", "skipped"], state: "failed", error: "App Store Connect said the build number is taken."))
+            case "done": return card(state: "finished", run: run(["done", "done", "done", "done"], state: "done"))
+            case "untrusted": return card(state: "untrusted", draft: "none", note: "This project's release recipe changed. Look at it on your Mac and trust it there; a phone can't.")
+            case "busy": return card(state: "ready", offers: ship, busy: "Another release holds the lock: lantern started it on your Mac four minutes ago.")
+            case "publish":
+                return card(state: "ready", offers: [RemoteShipOffer(action: "publish", steps: [RemoteShipStep(command: "node scripts/release/draft.mjs publish", label: "Publish the draft")], token: String(repeating: "9a8b", count: 16), version: "0.1.191")], title: "Publish Mac 0.1.191")
+            default: return card(state: "ready", offers: ship)
+            }
+        }
+
+        /// A release's lock-screen card, in the states it passes through (`-fixture shiplive`).
+        static var shipProps: [(ShipProps, Bool)] {
+            let now = Int(Date().timeIntervalSince1970) - 190
+            return [
+                (ShipProps(phase: "running", title: "Mac 0.1.191 + TestFlight 143", step: "Upload to TestFlight", done: 1, total: 4, since: now, publish: false), false),
+                (ShipProps(phase: "ready", title: "Mac 0.1.191 is ready to publish", step: "TestFlight 143 is uploaded", done: 4, total: 4, since: now, publish: true), false),
+                (ShipProps(phase: "failed", title: "Mac 0.1.191 + TestFlight 143", step: "Upload to TestFlight failed", done: 1, total: 4, since: now, publish: false), false),
+                (ShipProps(phase: "published", title: "Mac 0.1.191 is published", step: "", done: 4, total: 4, since: now, publish: false), false),
+                (ShipProps(phase: "running", title: "Mac 0.1.191 + TestFlight 143", step: "Upload to TestFlight", done: 1, total: 4, since: now, publish: false), true),
+            ]
+        }
+
         static var requested: Fixture? {
             let args = ProcessInfo.processInfo.arguments
             guard let i = args.firstIndex(of: "-fixture"), i + 1 < args.count else { return nil }
@@ -436,7 +488,7 @@
             case .offline:
                 m.pretend(.offline(reason: "Your Mac didn't answer.", retryIn: .seconds(8)))
                 fill(m)
-            case .home, .review, .newchat, .teamclose, .live:
+            case .home, .review, .newchat, .teamclose, .live, .ship, .shiplive:
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
             case .chat where Fixture.at == "typing" || Fixture.at == "draft3":

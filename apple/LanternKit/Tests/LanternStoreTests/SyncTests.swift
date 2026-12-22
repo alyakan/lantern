@@ -1360,3 +1360,59 @@ struct KnobSyncTests {
         #expect(s.ops("tweak_replay") == [.tweakReplay(.init(requestId: "k1", slot: "a"))])
     }
 }
+
+@MainActor
+@Suite("Ship")
+struct ShipRequestTests {
+    private func offer(_ action: String, _ which: String? = nil) -> RemoteShipOffer {
+        RemoteShipOffer(action: action, steps: [], token: String(repeating: "a", count: 64), which: which)
+    }
+
+    private static let card: JSONValue = .object(["folder": .string("/p"), "state": .string("ready"), "title": .string("Lantern"), "installed": .string("0.1.189"), "installed_dev": .bool(false), "needs": .string("both"), "draft": .string("ready"), "draft_note": .string(""), "changes": .array([]), "more_changes": .bool(false), "problems": .array([]), "offers": .array([])])
+
+    @Test func readsTheCardStartsAndStopsOnlyWithTheShipsTokenAndSaysShipInItsHello() async throws {
+        #expect(Session.phoneFeatures.contains("ship"))
+        let r = Rig()
+        let s = FakeSession(epoch: 7, answers: ["ship": Self.card], features: ["ship"])
+        r.sync.onSession(s)
+        await settle()
+        #expect(r.sync.has("ship"))
+        let card = try await r.sync.ship("/p")
+        #expect(card.title == "Lantern" && card.state == "ready")
+        try await r.sync.shipStart("/p", offer("ship", "both"))
+        try await r.sync.shipStart("/p", offer("publish"))
+        try await r.sync.shipStop("/p")
+        try await r.sync.shipLive("/p", token: "ab12")
+        try await r.sync.shipLive("/p", token: nil)
+        let token = String(repeating: "a", count: 64)
+        #expect(s.ops("ship") == [.ship(.init(folder: "/p"))])
+        #expect(s.ops("ship_start") == [.shipStart(.init(action: "ship", folder: "/p", token: token, which: "both")), .shipStart(.init(action: "publish", folder: "/p", token: token))])
+        #expect(s.ops("ship_stop") == [.shipStop(.init(folder: "/p"))])
+        #expect(s.ops("ship_live") == [.shipLive(.init(folder: "/p", token: "ab12")), .shipLive(.init(folder: "/p"))])
+    }
+
+    @Test func neverAsksAMacToInstallOrRollBackOrAnythingButAShipOrAPublish() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, features: ["ship"])
+        r.sync.onSession(s)
+        await settle()
+        for bad in [offer("install"), offer("rollback"), offer("trust"), offer("ship", nil), offer("ship", "all"), offer("publish", "mac")] {
+            await #expect(throws: SyncError("A phone can start a ship or a publish. Do the rest on your Mac.")) { try await r.sync.shipStart("/p", bad) }
+        }
+        await #expect(throws: SyncError("That offer isn't one your Mac made.")) { try await r.sync.shipStart("/p", RemoteShipOffer(action: "ship", steps: [], token: "abc", which: "both")) }
+        #expect(s.ops("ship_start").isEmpty, "nothing reached the Mac")
+    }
+
+    @Test func asksNothingOfAMacThatHasNoShipCard() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, features: ["images"])
+        r.sync.onSession(s)
+        await settle()
+        #expect(!r.sync.has("ship"))
+        await #expect(throws: SyncError("Update Lantern on your Mac to ship from here.")) { try await r.sync.ship("/p") }
+        await #expect(throws: SyncError("Update Lantern on your Mac to ship from here.")) { try await r.sync.shipStart("/p", offer("ship", "both")) }
+        await #expect(throws: SyncError("Update Lantern on your Mac to ship from here.")) { try await r.sync.shipStop("/p") }
+        await #expect(throws: SyncError("Update Lantern on your Mac to ship from here.")) { try await r.sync.shipLive("/p", token: "ab") }
+        #expect(s.asked.filter { $0.op.hasPrefix("ship") }.isEmpty)
+    }
+}

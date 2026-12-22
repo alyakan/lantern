@@ -59,6 +59,14 @@ struct HomeView: View {
 
     /// Picking a project opens it. A project with a coordinator is that chat: a phone's page for it is the coordinator's chat
     /// itself (see ChatsView), and an iPad opens the chat beside the project's threads.
+    /// Whether this Mac can ship from a phone.
+    private var mayShip: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.has("ship")
+    }
+
     private var picking: Binding<String?> {
         Binding(get: { project }, set: { picked in
             project = picked
@@ -168,6 +176,12 @@ struct HomeView: View {
                             .listRowBackground(project == group.project ? theme.raised : theme.ground)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                            // A project with a coordinator opens as its chat, so its release is one long press away.
+                            .contextMenu {
+                                if mayShip, !group.project.isEmpty {
+                                    Button("Ship…", systemImage: "shippingbox") { ShipCenter.shared.open(project: group.project, model: model) }
+                                }
+                            }
                     }
                 } header: {
                     SectionHeader(text: "Projects")

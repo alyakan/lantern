@@ -75,6 +75,10 @@ targets:
         NSMicrophoneUsageDescription: Lantern listens only while dictation is on, to turn your voice into text for the message box.
         NSSpeechRecognitionUsageDescription: "Lantern turns your voice into text for the message box. Your phone does this itself where it can; for other languages Apple's speech service does."
         NSSupportsLiveActivities: true
+        # lantern://ship?folder=…&publish=1: the Ship card's Publish on the lock screen. It only opens a screen that asks again.
+        CFBundleURLTypes:
+          - CFBundleURLName: io.github.alyakan.lantern.ship
+            CFBundleURLSchemes: [lantern]
         NSFaceIDUsageDescription: Lantern asks for Face ID before it runs a command on your Mac, and to unlock itself if you turn the lock on.
   # Opens the sealed words a push from the Mac carries (the same code the React Native app shipped; it reads the key the app
   # keeps in the shared push keychain group).
