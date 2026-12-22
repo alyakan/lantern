@@ -3,8 +3,9 @@ import Foundation
 import Network
 
 /// The listener Lantern connects to. It speaks one JSON object per line, and answers nothing until the Mac has proved it holds the
-/// token: on connect it says hello with a fresh nonce, and the first line back must be `{"auth": HMAC-SHA256(token, nonce)}`.
-/// A wrong proof closes the connection; five wrong proofs in a run and it answers no one until the app restarts.
+/// token: on connect it says hello with a fresh nonce, and the first line back must be `{"auth": HMAC-SHA256(token, nonce)}`, within
+/// a few seconds. A wrong proof closes the connection; five wrong proofs from one address within a minute turn that address away
+/// until they age out (see Admission). A connection that hasn't signed in never keeps a signed-in one from being made.
 final class TweakServer: @unchecked Sendable {
     struct AppInfo: Sendable {
         let id: String
@@ -12,8 +13,8 @@ final class TweakServer: @unchecked Sendable {
     }
 
     static let lineMax = 16 * 1024
-    static let failuresMax = 5
-    static let connectionsMax = 4
+    static let failuresMax = Admission.Limits().failuresMax
+    static let connectionsMax = Admission.Limits().connectionsMax
     static let serviceType = "_lantern-tweaks._tcp"
 
     private let store: TweakStore
@@ -25,14 +26,18 @@ final class TweakServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "lantern.tweaks.server")
     private let lock = NSLock()
     private var listener: NWListener?
-    private var connections: [ObjectIdentifier: NWConnection] = [:]
-    private var failures = 0
+    private var connections: [Int: NWConnection] = [:]
+    private var admission: Admission
+    private var nextID = 0
+    private let authSeconds: Double
     private var discoveryFile: URL?
 
     /// `loopbackOnly`: only this machine can connect (the Simulator, where the Mac is the same machine). `advertise`: publish a
     /// Bonjour service so a Mac on the same network can find the port (a device). `writeDiscovery`: leave the port and token in a
     /// file only the user can read, for the Mac on the same machine to pick up.
-    init(store: TweakStore, token: String, app: AppInfo, loopbackOnly: Bool, advertise: Bool, writeDiscovery: Bool) {
+    init(store: TweakStore, token: String, app: AppInfo, loopbackOnly: Bool, advertise: Bool, writeDiscovery: Bool, limits: Admission.Limits = .init(), authSeconds: Double = 8) {
+        self.admission = Admission(limits: limits)
+        self.authSeconds = authSeconds
         self.store = store
         self.token = token
         self.app = app
@@ -40,8 +45,6 @@ final class TweakServer: @unchecked Sendable {
         self.advertise = advertise
         self.writeDiscovery = writeDiscovery
     }
-
-    private var locked: Bool { lock.withLock { failures >= Self.failuresMax } }
 
     /// Starts listening and says the port.
     func start() async throws -> UInt16 {
@@ -76,7 +79,7 @@ final class TweakServer: @unchecked Sendable {
 
     func stop() {
         let (listener, open, file) = lock.withLock { () -> (NWListener?, [NWConnection], URL?) in
-            defer { self.listener = nil; self.connections = [:]; self.discoveryFile = nil }
+            defer { self.listener = nil; self.connections = [:]; self.admission = Admission(limits: self.admission.limits); self.discoveryFile = nil }
             return (self.listener, Array(self.connections.values), self.discoveryFile)
         }
         listener?.cancel()
@@ -86,21 +89,46 @@ final class TweakServer: @unchecked Sendable {
 
     // MARK: Connections
 
+    /// Where a connection comes from: its address, without the interface it came in on.
+    private static func address(of connection: NWConnection) -> String {
+        guard case let .hostPort(host, _) = connection.endpoint else { return "unknown" }
+        return "\(host)".split(separator: "%").first.map(String.init) ?? "unknown"
+    }
+
     private func accept(_ connection: NWConnection) {
-        let admitted = lock.withLock { () -> Bool in
-            guard failures < Self.failuresMax, connections.count < Self.connectionsMax else { return false }
-            connections[ObjectIdentifier(connection)] = connection
-            return true
+        let address = Self.address(of: connection)
+        let (id, evicted): (Int?, NWConnection?) = lock.withLock {
+            nextID += 1
+            let id = nextID
+            switch admission.admit(id, from: address, at: Date()) {
+            case .refuse:
+                return (nil, nil)
+            case .admit(let evict):
+                let dropped = evict.flatMap { connections.removeValue(forKey: $0) }
+                connections[id] = connection
+                return (id, dropped)
+            }
         }
-        guard admitted else { connection.cancel(); return }
+        evicted?.cancel()
+        guard let id else { connection.cancel(); return }
         connection.start(queue: queue)
         let (lines, feed) = AsyncStream<Data>.makeStream()
         let buffer = Buffer()
         pump(connection, buffer: buffer, feed: feed)
+        // Say nothing within the time to sign in and the connection is closed: a silent one never holds a place for long.
+        let signedIn = Once()
+        let deadline = Task { [authSeconds] in
+            try? await Task.sleep(for: .seconds(authSeconds))
+            if !Task.isCancelled, signedIn.peek() == false { connection.cancel() }
+        }
         Task { [weak self] in
-            await self?.serve(connection, lines: lines)
+            await self?.serve(connection, id: id, address: address, signedIn: signedIn, lines: lines)
+            deadline.cancel()
             connection.cancel()
-            self?.lock.withLock { _ = self?.connections.removeValue(forKey: ObjectIdentifier(connection)) }
+            self?.lock.withLock {
+                self?.connections.removeValue(forKey: id)
+                self?.admission.close(id)
+            }
         }
     }
 
@@ -122,19 +150,21 @@ final class TweakServer: @unchecked Sendable {
         }
     }
 
-    private func serve(_ connection: NWConnection, lines: AsyncStream<Data>) async {
+    private func serve(_ connection: NWConnection, id: Int, address: String, signedIn: Once, lines: AsyncStream<Data>) async {
         let nonce = TweakAuth.newNonce()
         send(connection, TweakWire.encode(["hello": "lantern-tweaks", "v": 1, "app": app.id, "name": app.name, "nonce": TweakAuth.hex(nonce)]))
-        var signedIn = false
+        var proved = false
         for await line in lines {
-            if !signedIn {
+            if !proved {
                 struct Auth: Decodable { let auth: String }
-                if !locked, let auth = try? JSONDecoder().decode(Auth.self, from: line), TweakAuth.verify(code: auth.auth, token: token, nonce: nonce) {
-                    signedIn = true
+                if let auth = try? JSONDecoder().decode(Auth.self, from: line), TweakAuth.verify(code: auth.auth, token: token, nonce: nonce) {
+                    proved = true
+                    _ = signedIn.take()
+                    lock.withLock { admission.signedIn(id) }
                     send(connection, TweakWire.encode(["ok": true]))
                     continue
                 }
-                lock.withLock { failures += 1 }
+                lock.withLock { admission.failed(from: address, at: Date()) }
                 return
             }
             let reply = await MainActor.run { [store] in TweakWire.reply(to: line, store: store) }
@@ -185,7 +215,9 @@ final class TweakHost {
         let bundle = Bundle.main
         let id = bundle.bundleIdentifier ?? "app"
         let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String) ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? id
-        let given = ProcessInfo.processInfo.environment["LANTERN_TWEAKS_TOKEN"].flatMap { $0.count >= 16 ? $0 : nil }
+        let asked = ProcessInfo.processInfo.environment["LANTERN_TWEAKS_TOKEN"]
+        let given = asked.flatMap(TweakAuth.chosenToken)
+        if asked != nil, given == nil { print("Lantern tweaks: LANTERN_TWEAKS_TOKEN is too weak (use 32 or more hex or base64 characters), so a fresh token was made.") }
         let token = given ?? TweakAuth.newToken()
         #if targetEnvironment(simulator)
             let onSimulator = true

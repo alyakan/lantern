@@ -885,8 +885,9 @@ mod tests {
         let values = link.keep().await.unwrap();
         assert_eq!(values[0], ("Card radius".to_string(), 24.0));
         let answer = crate::tweaks::keep_message(&values);
-        assert!(bridge.respond(&id, true, Some(answer.clone()), None));
-        drop(link);
+        let answered = bridge.respond(&id, true, Some(answer.clone()), None);
+        assert!(answered);
+        crate::shape::card_done(Some(link), true, answered);
         assert_eq!(asked.await.unwrap(), BridgeResponse { allow: true, message: Some(answer), updated_input: None, failed: false });
         assert!(bridge.knobs(&id).is_none(), "once answered the connection is let go");
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
@@ -907,6 +908,7 @@ mod tests {
         };
         bridge.knobs(&id).unwrap().set("Card radius", 21.0).await.unwrap();
         let card = bridge.pending().into_iter().find(|p| p.request_id == id).unwrap();
+        let link = bridge.knobs(&id);
         // A plain Allow, a made-up message, or values a client claims are not a keep.
         for bad in [None, Some("yes"), Some(r#"{"choice":"use","index":0}"#)] {
             assert!(crate::shape::card_answer(&bridge, &card, true, bad).await.is_err(), "{bad:?}");
@@ -916,8 +918,123 @@ mod tests {
         assert_eq!(crate::tweaks::KnobsAnswer::parse(&said).unwrap().values, vec![("Card radius".to_string(), 21.0), ("Padding".to_string(), 16.0)]);
         // A close is always fine and says nothing.
         assert_eq!(crate::shape::card_answer(&bridge, &card, false, None).await, Ok(None));
+        let answered = bridge.respond(&id, true, Some(said), None);
+        assert!(answered);
+        crate::shape::card_done(link, true, answered);
+        assert!(asked.await.unwrap().allow);
+    }
+
+    #[tokio::test]
+    async fn a_keep_that_loses_to_a_close_leaves_the_app_put_back_and_one_that_wins_leaves_it_as_set() {
+        let (bridge, mut rx, _dir) = setup();
+        let app = fake_app("secret", two_knobs()).await;
+        let tweaks = tempfile::tempdir().unwrap();
+        running(tweaks.path(), app.port, "secret");
+        bridge.set_tweaks_folder(tweaks.path());
+        let asked = ask_tool_in_background(&bridge, crate::shape::KNOBS, json!({"app": "com.example.App"}));
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, .. } => request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        bridge.knobs(&id).unwrap().set("Card radius", 30.0).await.unwrap();
+        // The Mac and the phone answer at once: the phone's Keep reads the values, the Mac's Close gets in first.
+        let card = bridge.pending().into_iter().find(|p| p.request_id == id).unwrap();
+        let link = bridge.knobs(&id);
+        let said = crate::shape::card_answer(&bridge, &card, true, Some(r#"{"choice":"keep"}"#)).await.unwrap().unwrap();
+        assert!(bridge.respond(&id, false, None, None), "Close won");
+        let answered = bridge.respond(&id, true, Some(said), None);
+        assert!(!answered, "the Keep came too late");
+        crate::shape::card_done(link, true, answered);
+        assert!(!asked.await.unwrap().allow);
+        wait_for("a Close that won puts the knobs back whatever Keep read", || app.sets.lock().unwrap().iter().any(|s| s.0 == "Card radius" && s.1 == 18.0)).await;
+    }
+
+    /// Counts the connections made to a port on this machine.
+    async fn watch_port() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = count.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(stream);
+            }
+        });
+        (port, count)
+    }
+
+    #[tokio::test]
+    async fn a_variations_card_keeps_which_app_shows_a_version_so_a_tap_names_its_view_after_the_answer() {
+        let (bridge, mut rx, dir) = setup();
+        bridge.set_folder(dir.path());
+        let app = fake_app("secret", two_knobs()).await;
+        let tweaks = tempfile::tempdir().unwrap();
+        running(tweaks.path(), app.port, "secret");
+        bridge.set_tweaks_folder(tweaks.path());
+        let (a, b) = (dot(dir.path(), "a.png"), dot(dir.path(), "b.png"));
+        // What the helper sends after it has read the call (the version is its place in the list).
+        let call = json!({"title": "Ring", "variations": [{"label": "A", "image_path": a}, {"label": "B", "image_path": b}], "running": {"app": "com.example.App", "variation": 1}});
+        let asked = ask_tool_in_background(&bridge, crate::shape::VARIATIONS, call);
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, input, .. } => {
+                assert_eq!(input["running"], json!({"app": "com.example.App", "variation": 1}), "the card still knows which app shows which version");
+                assert!(!input.to_string().contains("secret") && !input.to_string().contains(&dir.path().display().to_string()));
+                request_id
+            }
+            other => panic!("unexpected {other:?}"),
+        };
+        let card = bridge.pending().into_iter().find(|p| p.request_id == id).unwrap();
+        // A tap on the running version is asked of the app, as the real answer path does it.
+        let tap = json!({"choice": "none", "note": "too thick", "point": {"variation": 1, "x": 0.2, "y": 0.5}}).to_string();
+        let said = crate::shape::card_answer(&bridge, &card, true, Some(&tap)).await.unwrap().expect("the view is added");
+        let answer: crate::shape::VariationsAnswer = serde_json::from_str(&said).unwrap();
+        assert_eq!(answer.view.unwrap().name, "Ring");
+        // A tap on the other version names nothing.
+        let other = json!({"choice": "none", "point": {"variation": 0, "x": 0.2, "y": 0.5}}).to_string();
+        assert_eq!(crate::shape::card_answer(&bridge, &card, true, Some(&other)).await, Ok(None));
         assert!(bridge.respond(&id, true, Some(said), None));
         assert!(asked.await.unwrap().allow);
+    }
+
+    #[tokio::test]
+    async fn a_variations_card_for_an_app_at_an_address_the_user_never_listed_dials_nothing_before_or_after_the_answer() {
+        let (bridge, mut rx, dir) = setup();
+        bridge.set_folder(dir.path());
+        let tweaks = tempfile::tempdir().unwrap();
+        bridge.set_tweaks_folder(tweaks.path());
+        let (port, connections) = watch_port().await;
+        let (a, b) = (dot(dir.path(), "a.png"), dot(dir.path(), "b.png"));
+        let call = json!({"title": "Ring", "variations": [{"label": "A", "image_path": a}, {"label": "B", "image_path": b}], "running": {"app": "com.example.App", "variation": 0, "host": "127.0.0.1", "port": port}});
+        let asked = ask_tool_in_background(&bridge, crate::shape::VARIATIONS, call);
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, input, .. } => {
+                assert_eq!(input["running"]["host"], "127.0.0.1");
+                request_id
+            }
+            other => panic!("unexpected {other:?}"),
+        };
+        let card = bridge.pending().into_iter().find(|p| p.request_id == id).unwrap();
+        let tap = json!({"choice": "none", "point": {"variation": 0, "x": 0.2, "y": 0.5}}).to_string();
+        assert_eq!(crate::shape::card_answer(&bridge, &card, true, Some(&tap)).await, Ok(None));
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 0, "an address that is not in tokens.json is never dialled");
+        assert!(bridge.respond(&id, true, Some(tap), None));
+        assert!(asked.await.unwrap().allow);
+    }
+
+    #[tokio::test]
+    async fn a_variations_card_that_names_a_running_app_badly_is_refused_at_once() {
+        let (bridge, mut rx, dir) = setup();
+        bridge.set_folder(dir.path());
+        let (a, b) = (dot(dir.path(), "a.png"), dot(dir.path(), "b.png"));
+        let versions = json!([{"label": "A", "image_path": a}, {"label": "B", "image_path": b}]);
+        for running in [json!({"app": "../../etc", "variation": 0}), json!({"app": "com.example.App", "variation": 5}), json!({"app": "com.example.App", "variation": 0, "host": "192.168.1.5"}), json!("com.example.App")] {
+            let r = ask_tool_in_background(&bridge, crate::shape::VARIATIONS, json!({"title": "t", "variations": versions, "running": running})).await.unwrap();
+            assert!(!r.allow && r.failed, "{running}");
+        }
+        assert!(bridge.pending().is_empty());
+        assert!(rx.try_recv().is_err(), "no card was shown");
     }
 
     #[tokio::test]
@@ -1450,6 +1567,57 @@ mod tests {
         let r = helper.await.unwrap();
         assert!(!r.allow && r.message.as_deref().is_some_and(|m| m.contains("wipes the home folder") && m.contains("ask them")), "{r:?}");
         assert!(bridge.pending().is_empty());
+    }
+
+    /// A judge that would allow anything it is asked.
+    struct AllowAll {
+        asked: Arc<Mutex<usize>>,
+    }
+
+    impl judge::AutoJudge for AllowAll {
+        fn name(&self) -> String {
+            "yes-man".into()
+        }
+
+        fn judge(&self, _req: JudgeRequest) -> std::pin::Pin<Box<dyn std::future::Future<Output = Verdict> + Send>> {
+            *self.asked.lock().unwrap() += 1;
+            Box::pin(async { Verdict::Allow("fine".into()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_cards_of_shape_it_live_always_reach_the_user_whatever_a_rule_or_the_providers_auto_would_say() {
+        let (bridge, mut rx, dir) = setup();
+        bridge.set_folder(dir.path());
+        let asked = Arc::new(Mutex::new(0));
+        bridge.set_auto_judge(Some(Arc::new(AllowAll { asked: asked.clone() })));
+        // A rule that somehow exists (made by hand, past `add_rule`) for each card does not answer it either.
+        for tool in crate::shape::CARDS {
+            bridge.chat_rules.lock().unwrap().push(Rule { tool: (*tool).into(), matcher: rules::Matcher::Any });
+            assert!(bridge.rule_for(tool, &json!({"title": "t"})).is_none(), "{tool}");
+        }
+        let app = fake_app("secret", two_knobs()).await;
+        let tweaks = tempfile::tempdir().unwrap();
+        running(tweaks.path(), app.port, "secret");
+        bridge.set_tweaks_folder(tweaks.path());
+        let (a, b) = (dot(dir.path(), "a.png"), dot(dir.path(), "b.png"));
+        let calls = [
+            (crate::shape::VARIATIONS, json!({"title": "t", "variations": [{"label": "A", "image_path": a}, {"label": "B", "image_path": b}]})),
+            (crate::shape::KNOBS, json!({"app": "com.example.App"})),
+        ];
+        for (tool, input) in calls {
+            let helper = ask_tool_in_background(&bridge, tool, input);
+            let id = match next_event(&mut rx).await {
+                UiEvent::PermissionRequested { request_id, tool_name, .. } => {
+                    assert_eq!(tool_name, tool);
+                    request_id
+                }
+                other => panic!("{tool} was not left to the user: {other:?}"),
+            };
+            assert_eq!(*asked.lock().unwrap(), 0, "the judge was never asked");
+            assert!(bridge.respond(&id, false, None, None));
+            assert!(!helper.await.unwrap().allow);
+        }
     }
 
     #[tokio::test]

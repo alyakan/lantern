@@ -149,7 +149,7 @@ fn variations_tool() -> Value {
                 "running": {"type": "object", "description": "Optional, for a Debug app that uses the LanternTweaks package and is running right now showing ONE of these versions (the one you built last). When the user taps a spot on that version's picture, the answer also names the view there, with its file and line (the view must be tagged with .lanternTag()). Taps on the other versions get no view name. The picture must be a screenshot of the whole screen.", "properties": {
                     "app": {"type": "string", "maxLength": 128, "description": "The app's bundle identifier."},
                     "variation": {"type": "string", "maxLength": 40, "description": "The label of the version the app shows now."},
-                    "host": {"type": "string", "maxLength": 253, "description": "A device's address on the local network. Leave out for the Simulator."},
+                    "host": {"type": "string", "maxLength": 253, "description": "A device's address on the local network, only if the user has listed that app at that address in Lantern's tokens.json (else it is refused and nothing is dialled). Leave out for the Simulator."},
                     "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "description": "The device app's port. Needed with host."}
                 }, "required": ["app", "variation"], "additionalProperties": false}
             },
@@ -170,7 +170,7 @@ fn knobs_tool() -> Value {
                 "app": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The app's bundle identifier: \"com.example.MyApp\"."},
                 "title": {"type": "string", "minLength": 1, "maxLength": 120, "description": "What is being tuned, on one line: \"Readiness card\". Defaults to the app."},
                 "tweaks": {"type": "array", "maxItems": 64, "items": {"type": "string", "maxLength": 60}, "description": "Only these knobs, by name. Leave out for all of the app's knobs."},
-                "host": {"type": "string", "maxLength": 253, "description": "A device's address on the local network (192.168.x.x or name.local). Leave out for the Simulator."},
+                "host": {"type": "string", "maxLength": 253, "description": "A device's address on the local network (192.168.x.x or name.local), only if the user has listed that app at that address in Lantern's tokens.json (else it is refused and nothing is dialled). Leave out for the Simulator."},
                 "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "description": "The port the device's app listens on (printed in its console). Needed with host."}
             },
             "required": ["app"],

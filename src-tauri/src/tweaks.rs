@@ -172,16 +172,24 @@ pub fn host_allowed(host: &str) -> bool {
     lower.ends_with(".local") && lower.len() > 6 && lower.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
 }
 
-/// How to reach `app`: a device at `host:port` (its token is in `tokens.json` in the folder), or the app on this Mac's Simulator
+/// How to reach `app`: a device at `host:port` (the user listed that app at that address, with its token, in `tokens.json` in the folder), or the app on this Mac's Simulator
 /// (its file in the folder, with the port, the token and the process that wrote them).
 pub fn find(folder: &Path, app: &str, host: Option<&str>, port: Option<u16>) -> Result<Target, String> {
     if let (Some(host), Some(port)) = (host, port) {
         if !host_allowed(host) {
             return Err(format!("{host} isn't on this Mac or a local network, so Lantern won't connect to it."));
         }
-        let tokens = read_private(&folder.join("tokens.json"))?.ok_or_else(|| format!("Lantern has no token for {app}. Put it in {} as {{\"{app}\": \"<the token the app printed>\"}}.", folder.join("tokens.json").display()))?;
-        let tokens: Value = serde_json::from_str(&tokens).map_err(|_| "tokens.json isn't a JSON object of app: token.".to_string())?;
-        let token = tokens[app].as_str().filter(|t| !t.is_empty()).ok_or_else(|| format!("tokens.json has no token for {app}."))?;
+        // One refusal for everything that isn't a listed device (no file, no entry, another host or port): it says nothing of what the
+        // file holds, and nothing is dialled, so a call can't use this to feel out the network.
+        let refuse = || format!("Lantern isn't set up to connect to {app} at {host}. The user adds the device to {} as {{\"{app}\": {{\"host\": \"<its address>\", \"token\": \"<the token the app printed>\"}}}}.", folder.join("tokens.json").display());
+        let tokens = read_private(&folder.join("tokens.json"))?.ok_or_else(refuse)?;
+        let tokens: Value = serde_json::from_str(&tokens).map_err(|_| "tokens.json isn't a JSON object of app: {host, port, token}.".to_string())?;
+        let entry = tokens[app].as_object().ok_or_else(refuse)?;
+        let bare = |h: &str| h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+        let same_host = entry.get("host").and_then(Value::as_str).is_some_and(|h| bare(h) == bare(host));
+        let same_port = entry.get("port").map_or(true, |p| p.as_u64() == Some(u64::from(port)));
+        let token = entry.get("token").and_then(Value::as_str).filter(|t| !t.is_empty());
+        let (true, true, Some(token)) = (same_host, same_port, token) else { return Err(refuse()) };
         return Ok(Target { host: host.to_string(), port, token: token.to_string() });
     }
     let not_running = || format!("{app} isn't running on the Simulator with LanternTweaks. Launch its Debug build (the app must call Tweaks.start()) and try again.");
@@ -228,7 +236,8 @@ async fn within<T>(seconds: u64, what: &str, work: impl std::future::Future<Outp
 
 impl Link {
     pub async fn connect(target: &Target, app: &str) -> Result<Link, String> {
-        let gone = || format!("{app} isn't answering on {}:{}. Is its Debug build running on the Simulator (or the device on this network)?", target.host, target.port);
+        // Nothing there, something that isn't LanternTweaks, another app, a refused token: one message, so a call can't tell them apart.
+        let gone = || format!("{app} isn't answering on {}:{}, or didn't accept Lantern's token. Launch its Debug build (it makes a new token each time it launches) and try again.", target.host, target.port);
         // A name is looked up first and only an address the rule allows is dialled: a ".local" name that answers with a public
         // address is refused, not followed.
         let addr = match tokio::time::timeout(Duration::from_secs(CONNECT_SECONDS), tokio::net::lookup_host((target.host.as_str(), target.port))).await {
@@ -242,10 +251,11 @@ impl Link {
         };
         let mut link = Link { reader: BufReader::new(stream), name: app.to_string() };
         let hello = within(CALL_SECONDS, "The app's hello", link.read_line()).await.map_err(|_| gone())?;
-        if hello["hello"] != "lantern-tweaks" {
-            return Err(format!("That isn't a LanternTweaks app ({app} didn't say hello)."));
+        // It must be the app asked for: a proof is never given to anything else (a token is for one app).
+        if hello["hello"] != "lantern-tweaks" || hello["app"].as_str() != Some(app) {
+            return Err(gone());
         }
-        let nonce = hello["nonce"].as_str().and_then(unhex).filter(|n| n.len() >= 8).ok_or("The app's hello had no nonce.")?;
+        let nonce = hello["nonce"].as_str().and_then(unhex).filter(|n| n.len() >= 8).ok_or_else(gone)?;
         if let Some(name) = hello["name"].as_str().filter(|n| one_line(n, 80)) {
             link.name = name.to_string();
         }
@@ -254,7 +264,7 @@ impl Link {
         let signed_in = within(CALL_SECONDS, "Signing in", link.read_line()).await;
         match signed_in {
             Ok(v) if v["ok"] == true => Ok(link),
-            _ => Err(format!("{app} didn't accept Lantern's token. It may have restarted with a new one (relaunch it), or have shut out new connections after wrong guesses.")),
+            _ => Err(gone()),
         }
     }
 
@@ -342,6 +352,9 @@ pub struct KnobLink {
     /// The knobs this card shows (a call may ask for fewer than the app has): the only ones it may set.
     pub ids: Vec<String>,
     initial: Vec<(String, f64)>,
+    /// Keep has read the values: nothing turns the app from here on.
+    keeping: AtomicBool,
+    /// The answer was taken (Keep won): only then is the app left as it is. A card closed instead is put back.
     kept: AtomicBool,
     /// The runtime the card was opened on: a card dropped from any thread still puts the app back.
     runtime: tokio::runtime::Handle,
@@ -361,7 +374,7 @@ impl KnobLink {
         }
         let mut link = self.link.lock().await;
         // Checked under the lock: a turn that was waiting behind Keep must not change the app after the values went to Claude.
-        if self.kept.load(Ordering::SeqCst) {
+        if self.keeping.load(Ordering::SeqCst) {
             return Err("This card was kept already.".into());
         }
         link.as_mut().ok_or("The app is gone.")?.set(id, value).await
@@ -369,7 +382,7 @@ impl KnobLink {
 
     pub async fn replay(&self) -> Result<(), String> {
         let mut link = self.link.lock().await;
-        if self.kept.load(Ordering::SeqCst) {
+        if self.keeping.load(Ordering::SeqCst) {
             return Err("This card was kept already.".into());
         }
         link.as_mut().ok_or("The app is gone.")?.replay().await
@@ -380,9 +393,15 @@ impl KnobLink {
         let mut link = self.link.lock().await;
         let now = link.as_mut().ok_or("The app is gone.")?.list().await?;
         let values: Vec<(String, f64)> = self.ids.iter().filter_map(|id| now.iter().find(|k| &k.id == id).map(|k| (id.clone(), k.value))).collect();
-        // Still under the lock: nothing turns the app between reading its values and keeping them.
-        self.kept.store(true, Ordering::SeqCst);
+        // Still under the lock: nothing turns the app between reading its values and the answer being taken.
+        self.keeping.store(true, Ordering::SeqCst);
         Ok(values)
+    }
+
+    /// The answer was taken, so the app stays as it is. Called only once the answer won (a Close that got there first is not undone
+    /// by a Keep that read the values a moment too late: that card is dropped, and the app put back).
+    pub fn commit(&self) {
+        self.kept.store(true, Ordering::SeqCst);
     }
 }
 
@@ -423,7 +442,7 @@ pub async fn open(args: &KnobsArgs, folder: &Path) -> Result<(Value, KnobLink), 
         picked
     };
     let input = json!({"title": args.title, "app": link.name, "tweaks": shown});
-    let knobs = KnobLink { ids: shown.iter().map(|k| k.id.clone()).collect(), initial: shown.iter().map(|k| (k.id.clone(), k.value)).collect(), link: tokio::sync::Mutex::new(Some(link)), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
+    let knobs = KnobLink { ids: shown.iter().map(|k| k.id.clone()).collect(), initial: shown.iter().map(|k| (k.id.clone(), k.value)).collect(), link: tokio::sync::Mutex::new(Some(link)), keeping: AtomicBool::new(false), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
     Ok((input, knobs))
 }
 
@@ -552,13 +571,23 @@ mod tests {
     }
 
     #[test]
-    fn a_device_needs_a_local_address_and_a_token_the_user_gave() {
+    fn a_device_needs_a_local_address_and_a_token_the_user_gave_for_that_app_at_that_address() {
         let dir = tempfile::tempdir().unwrap();
         assert!(find(dir.path(), "com.example.App", Some("8.8.8.8"), Some(5000)).unwrap_err().contains("won't connect"));
-        assert!(find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap_err().contains("no token"));
-        private_file(dir.path(), "tokens.json", &json!({"com.example.App": "devtoken"}).to_string());
+        // No tokens.json at all, and one with other apps and other places: the same refusal, saying nothing of what is in it.
+        let none = find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap_err();
+        assert!(none.contains("isn't set up to connect"), "{none}");
+        private_file(dir.path(), "tokens.json", &json!({"com.example.App": {"host": "192.168.1.5", "port": 5000, "token": "devtoken"}, "com.example.Open": {"host": "my-phone.local", "token": "opentoken"}}).to_string());
         assert_eq!(find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap(), Target { host: "192.168.1.5".into(), port: 5000, token: "devtoken".into() });
-        assert!(find(dir.path(), "com.example.Other", Some("192.168.1.5"), Some(5000)).unwrap_err().contains("no token for"));
+        // Another app, another host, another port: refused before anything is dialled, all with the one message.
+        for (app, host, port) in [("com.example.Other", "192.168.1.5", 5000), ("com.example.App", "192.168.1.6", 5000), ("com.example.App", "10.0.0.7", 5000), ("com.example.App", "192.168.1.5", 5001)] {
+            assert_eq!(find(dir.path(), app, Some(host), Some(port)).unwrap_err(), none.replace("com.example.App", app).replace("192.168.1.5", host), "{app} {host} {port}");
+        }
+        // An entry with no port takes the port the call names; a name matches whatever its case.
+        assert_eq!(find(dir.path(), "com.example.Open", Some("My-Phone.local"), Some(6000)).unwrap(), Target { host: "My-Phone.local".into(), port: 6000, token: "opentoken".into() });
+        // The old shape (just a token) is not taken: it would pair the token with any address.
+        private_file(dir.path(), "tokens.json", &json!({"com.example.App": "devtoken"}).to_string());
+        assert!(find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap_err().contains("isn't set up to connect"));
     }
 
     #[tokio::test]
@@ -579,7 +608,8 @@ mod tests {
         assert!(knobs.set("Padding", f64::NAN).await.is_err());
         knobs.replay().await.unwrap();
         assert_eq!(knobs.keep().await.unwrap(), vec![("Card radius".to_string(), 32.0), ("Padding".to_string(), 16.0)]);
-        // A kept card leaves the app as the user set it.
+        // Once the answer is taken, the card leaves the app as the user set it.
+        knobs.commit();
         drop(knobs);
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(app.sets.lock().unwrap().len(), 2, "nothing was put back");
@@ -697,6 +727,56 @@ mod tests {
         let empty = fake_app("secret", vec![]).await;
         running(dir.path(), empty.port, "secret");
         assert!(open(&args, dir.path()).await.err().unwrap().contains("declared no knobs"));
+    }
+
+    #[tokio::test]
+    async fn a_keep_that_was_not_taken_puts_the_app_back_and_one_that_was_leaves_it() {
+        let app = fake_app("secret", two_knobs()).await;
+        let dir = tempfile::tempdir().unwrap();
+        running(dir.path(), app.port, "secret");
+        let args = KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap();
+        // Keep read the values, but Close won the answer: the card is dropped without a commit, and the app is put back.
+        let (_, knobs) = open(&args, dir.path()).await.unwrap();
+        knobs.set("Card radius", 30.0).await.unwrap();
+        knobs.keep().await.unwrap();
+        // No turn gets through while the answer is being taken.
+        assert!(knobs.set("Card radius", 5.0).await.unwrap_err().contains("kept already"));
+        drop(knobs);
+        for _ in 0..50 {
+            if app.sets.lock().unwrap().iter().any(|s| s == &("Card radius".to_string(), 18.0)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(app.sets.lock().unwrap().iter().any(|s| s == &("Card radius".to_string(), 18.0)), "{:?}", app.sets.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn an_app_that_answers_as_another_app_or_not_at_all_gets_the_one_message_the_model_sees() {
+        let dir = tempfile::tempdir().unwrap();
+        // Nothing listening.
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        // A server that isn't LanternTweaks at all.
+        let stranger = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stranger_port = stranger.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = stranger.accept().await {
+                let _ = s.write_all(b"SSH-2.0-OpenSSH_9.0\r\n").await;
+            }
+        });
+        // A LanternTweaks app that takes the token, but is another app than the one asked for.
+        let other = fake_app("secret", two_knobs()).await;
+        // A LanternTweaks app that is the right one but has another token.
+        let wrong = fake_app("other", two_knobs()).await;
+        let mut said = Vec::new();
+        for (name, port) in [("com.example.App", closed), ("com.example.App", stranger_port), ("com.example.Other", other.port), ("com.example.App", wrong.port)] {
+            let file = format!("{name}.json");
+            private_file(dir.path(), &file, &json!({"app": name, "port": port, "token": "secret", "pid": std::process::id()}).to_string());
+            let target = find(dir.path(), name, None, None).unwrap();
+            said.push(Link::connect(&target, name).await.err().unwrap_or_default().replace(&port.to_string(), "PORT").replace(name, "APP"));
+        }
+        assert!(said[0].contains("isn't answering") && said[0].contains("didn't accept Lantern's token"), "{}", said[0]);
+        assert!(said.iter().all(|m| m == &said[0]), "{said:?}");
     }
 
     #[test]

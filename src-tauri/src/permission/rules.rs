@@ -559,6 +559,17 @@ fn read_rules(path: &Path) -> BTreeMap<String, Vec<Rule>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_cards_of_shape_it_live_are_never_answered_by_a_rule_or_judge_or_made_into_one() {
+        for card in crate::shape::CARDS {
+            assert!(NEVER_AUTO.contains(card), "{card} is missing from NEVER_AUTO");
+            assert!(!super::super::judge::judged(card), "{card} may be judged");
+            let rule = Rule { tool: (*card).into(), matcher: Matcher::Any };
+            assert!(!matches(&rule, card, &serde_json::json!({"title": "t"})));
+            assert!(validate(&rule).is_err());
+        }
+    }
+
     use super::*;
     use serde_json::json;
 

@@ -52,10 +52,10 @@ final class LineClient: @unchecked Sendable {
 @MainActor
 @Suite("The tweak server", .serialized)
 struct ServerTests {
-    private func start(token: String = "pair-me") async throws -> (TweakServer, TweakStore, UInt16) {
+    private func start(token: String = "pair-me", limits: Admission.Limits = .init(), authSeconds: Double = 8) async throws -> (TweakServer, TweakStore, UInt16) {
         let store = TweakStore()
         _ = store.declare("Card radius", kind: .number, default: 18, in: 4...32)
-        let server = TweakServer(store: store, token: token, app: .init(id: "test.app", name: "Test"), loopbackOnly: true, advertise: false, writeDiscovery: false)
+        let server = TweakServer(store: store, token: token, app: .init(id: "test.app", name: "Test"), loopbackOnly: true, advertise: false, writeDiscovery: false, limits: limits, authSeconds: authSeconds)
         let port = try await server.start()
         return (server, store, port)
     }
@@ -103,15 +103,50 @@ struct ServerTests {
         #expect(store.value("Card radius") == 18)
     }
 
-    @Test func afterManyWrongProofsItStopsAnsweringUntilTheAppRestarts() async throws {
-        let (server, _, port) = try await start()
+    @Test func afterManyWrongProofsThatAddressIsShutOutForAWhileAndThenLetBackIn() async throws {
+        var limits = Admission.Limits()
+        limits.window = 1.5
+        let (server, _, port) = try await start(limits: limits)
         defer { server.stop() }
-        for _ in 0..<TweakServer.failuresMax {
+        for _ in 0..<limits.failuresMax {
             let c = try await LineClient(port: port)
             _ = await signIn(c, token: "guess")
         }
+        let shut = try await LineClient(port: port)
+        #expect(!(await signIn(shut)), "shut out, even with the right token")
+        try await Task.sleep(for: .seconds(1.8))
+        let back = try await LineClient(port: port)
+        #expect(await signIn(back), "the shut-out wears off")
+    }
+
+    @Test func aConnectionThatSaysNothingIsClosedAfterTheTimeToSignIn() async throws {
+        let (server, _, port) = try await start(authSeconds: 0.4)
+        defer { server.stop() }
+        let silent = try await LineClient(port: port)
+        #expect(await silent.line() != nil, "it says hello")
+        let started = Date()
+        #expect(await silent.line() == nil, "then it is closed when no proof comes")
+        #expect(Date().timeIntervalSince(started) < 2)
+    }
+
+    @Test func aSignedInConnectionIsNotClosedByTheTimeToSignIn() async throws {
+        let (server, _, port) = try await start(authSeconds: 0.4)
+        defer { server.stop() }
+        let client = try await LineClient(port: port)
+        #expect(await signIn(client))
+        try await Task.sleep(for: .seconds(0.8))
+        client.send(#"{"op":"list"}"#)
+        #expect((await client.line()?["tweaks"] as? [[String: Any]])?.count == 1)
+    }
+
+    @Test func silentConnectionsDoNotKeepTheMacOut() async throws {
+        let (server, _, port) = try await start()
+        defer { server.stop() }
+        var hogs: [LineClient] = []
+        for _ in 0..<(TweakServer.connectionsMax + 2) { hogs.append(try await LineClient(port: port)) }
         let right = try await LineClient(port: port)
-        #expect(!(await signIn(right)), "locked out, even with the right token")
+        #expect(await signIn(right), "a silent connection is dropped to make room")
+        _ = hogs
     }
 
     @Test func aLineThatIsTooLongClosesTheConnection() async throws {

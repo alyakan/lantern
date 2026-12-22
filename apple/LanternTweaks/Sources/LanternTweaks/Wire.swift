@@ -7,12 +7,22 @@ final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var taken = false
     func take() -> Bool { lock.lock(); defer { lock.unlock() }; if taken { return false }; taken = true; return true }
+    /// Whether it has been taken, without taking it.
+    func peek() -> Bool { lock.lock(); defer { lock.unlock() }; return taken }
 }
 
 /// How a Mac proves it was given the token, without the token ever crossing the wire: it sends HMAC-SHA256 of a fresh nonce.
 enum TweakAuth {
     static func newToken() -> String { hex(randomBytes(24)) }
     static func newNonce() -> Data { randomBytes(16) }
+
+    /// A token someone chose (LANTERN_TWEAKS_TOKEN) if it is strong enough to hold the door: at least 32 characters, all hex or base64
+    /// (128 bits when hex), else nil and a fresh one is made. A short or wordy one could be guessed.
+    static func chosenToken(_ given: String) -> String? {
+        let allowed = CharacterSet(charactersIn: "0123456789abcdefABCDEF").union(CharacterSet(charactersIn: "ghijklmnopqrstuvwxyzGHIJKLMNOPQRSTUVWXYZ+/=_-"))
+        guard given.unicodeScalars.count >= 32, given.unicodeScalars.count <= 256, given.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        return given
+    }
 
     static func code(token: String, nonce: Data) -> String {
         hex(Data(HMAC<SHA256>.authenticationCode(for: nonce, using: SymmetricKey(data: Data(token.utf8)))))

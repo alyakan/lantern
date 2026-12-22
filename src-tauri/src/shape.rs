@@ -125,6 +125,25 @@ fn one_line(text: &str, max: usize) -> bool {
     text.chars().count() <= max && !text.chars().any(|c| c.is_control() || hides_text(c))
 }
 
+/// The `running` a card is made with, checked again where the card is made (the helper has parsed the call, but this is where the
+/// card's input is built, and what a card keeps is what is acted on later): the app and, for a device, its address, held to the
+/// rules of show_knobs, and the version as a place in the list of `count`. None: the call named no running app.
+pub fn running_of(input: &Value, count: usize) -> Result<Option<Value>, String> {
+    let r = match &input["running"] {
+        Value::Null => return Ok(None),
+        Value::Object(r) => r,
+        _ => return Err("`running` is {\"app\": bundle id, \"variation\": the label the app shows}.".into()),
+    };
+    let app = crate::tweaks::KnobsArgs::parse(&json!({"app": r.get("app"), "host": r.get("host"), "port": r.get("port")}))?;
+    let variation = r.get("variation").and_then(Value::as_u64).filter(|v| (*v as usize) < count).ok_or("`running.variation` has to be one of the versions.")?;
+    let mut out = json!({"app": app.app, "variation": variation});
+    if let (Some(h), Some(p)) = (app.host, app.port) {
+        out["host"] = json!(h);
+        out["port"] = json!(p);
+    }
+    Ok(Some(out))
+}
+
 /// What the user chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -259,6 +278,19 @@ pub async fn card_answer(bridge: &crate::permission::bridge::PermissionBridge, c
         }
     }
     Ok(None)
+}
+
+/// The connection a Knobs card holds, taken before its answer so that it outlives the card's removal while the answer is settled.
+pub fn knobs_link(bridge: &crate::permission::bridge::PermissionBridge, card: &crate::permission::bridge::Pending) -> Option<std::sync::Arc<crate::tweaks::KnobLink>> {
+    if card.tool_name == KNOBS { bridge.knobs(&card.request_id) } else { None }
+}
+
+/// After the card's answer was offered to it: a Keep that won leaves the app as set. A Keep that lost (a Close or a stop got there
+/// first, `answered` false) leaves the card to be dropped, and its knobs are put back.
+pub fn card_done(link: Option<std::sync::Arc<crate::tweaks::KnobLink>>, allow: bool, answered: bool) {
+    if let (Some(link), true, true) = (link, allow, answered) {
+        link.commit();
+    }
 }
 
 /// When the user tapped a spot on the version the running app shows, asks the app what view is there and returns the answer with

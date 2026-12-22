@@ -11,6 +11,9 @@ use std::process::Command;
 pub const LONG_SIDE_MAX: u32 = 1568;
 /// The biggest file read: a Retina simulator screenshot is a few MB.
 pub const SOURCE_MAX: u64 = 40 << 20;
+/// The most pixels a picture may have (width times height), read from its header before anything decodes it: a file of a few
+/// bytes can claim a size that takes gigabytes to decode. A phone's Retina screenshot is about 4 million.
+pub const PIXELS_MAX: u64 = 100_000_000;
 /// The biggest shrunk picture kept. The phone fetches them one at a time, so this only has to fit one message.
 pub const JPEG_MAX: usize = crate::remote::protocol::IMAGE_BYTES_MAX;
 
@@ -78,31 +81,94 @@ pub fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+/// The size a picture's header claims, without decoding it: PNG, GIF, WebP and JPEG. None: not one of those, cut off, or a zero side.
+pub fn header_size(b: &[u8]) -> Option<(u32, u32)> {
+    let be = |at: usize| b.get(at..at + 4).map(|x| u32::from_be_bytes([x[0], x[1], x[2], x[3]]));
+    let sides = if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        (b.get(12..16)? == b"IHDR").then_some(())?;
+        (be(16)?, be(20)?)
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        let le = |at: usize| b.get(at..at + 2).map(|x| u32::from(u16::from_le_bytes([x[0], x[1]])));
+        (le(6)?, le(8)?)
+    } else if b.len() >= 30 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        match &b[12..16] {
+            b"VP8 " => (u32::from(u16::from_le_bytes([b[26], b[27]]) & 0x3fff), u32::from(u16::from_le_bytes([b[28], b[29]]) & 0x3fff)),
+            b"VP8L" => {
+                let bits = u32::from_le_bytes([b[21], b[22], b[23], b[24]]);
+                ((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1)
+            }
+            b"VP8X" => (u32::from_le_bytes([b[24], b[25], b[26], 0]) + 1, u32::from_le_bytes([b[27], b[28], b[29], 0]) + 1),
+            _ => return None,
+        }
+    } else {
+        jpeg_size(b)?
+    };
+    (sides.0 > 0 && sides.1 > 0).then_some(sides)
+}
+
+/// Opens a picture once, and only if it is what the check said: not through a link, a plain file of a fair size, and (asked of the
+/// open file itself, not of its name) inside one of `roots`. Everything after this reads from the handle, so putting another file
+/// at the same path in between changes nothing.
+fn open_checked(real: &Path, roots: &[PathBuf]) -> Result<std::fs::File, String> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let name = real.display();
+    let unreadable = || format!("{name} isn't a file Lantern can read. It has to exist inside this chat's folder or in /tmp.");
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(real).map_err(|_| unreadable())?;
+    let meta = file.metadata().map_err(|_| unreadable())?;
+    if !meta.is_file() {
+        return Err(format!("{name} isn't a file."));
+    }
+    if meta.len() == 0 || meta.len() > SOURCE_MAX {
+        return Err(format!("{name} is empty or bigger than {} MB.", SOURCE_MAX >> 20));
+    }
+    let mut path = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes the open file's path (at most PATH_MAX bytes, with a NUL) into the buffer given.
+    let got = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) };
+    let at = std::ffi::CStr::from_bytes_until_nul(&path).ok().and_then(|c| c.to_str().ok()).map(PathBuf::from);
+    match at {
+        Some(at) if got != -1 && roots.iter().any(|root| at.starts_with(root)) => Ok(file),
+        _ => Err(unreadable()),
+    }
+}
+
 /// Reads one picture and shrinks it (macOS's own `sips`, so there's no image library to ship): a JPEG at most LONG_SIDE_MAX px.
-pub fn prepare(real: &Path) -> Result<Prepared, String> {
+/// The file is opened once; its bytes are checked (a picture by its first bytes, a fair number of pixels by its header) and `sips`
+/// is given a private copy of those bytes, never the path.
+pub fn prepare(real: &Path, roots: &[PathBuf]) -> Result<Prepared, String> {
     use std::io::Read;
     let name = real.display();
-    let mut head = [0u8; 16];
-    let n = std::fs::File::open(real).and_then(|mut f| f.read(&mut head)).map_err(|_| format!("{name} isn't a file Lantern can read."))?;
-    if crate::remote::protocol::kind_of(&head[..n]).is_none() {
+    let mut file = open_checked(real, roots)?;
+    let mut bytes = Vec::new();
+    (&mut file).take(SOURCE_MAX + 1).read_to_end(&mut bytes).map_err(|_| format!("{name} isn't a file Lantern can read."))?;
+    if bytes.len() as u64 > SOURCE_MAX {
+        return Err(format!("{name} is empty or bigger than {} MB.", SOURCE_MAX >> 20));
+    }
+    if crate::remote::protocol::kind_of(&bytes[..bytes.len().min(16)]).is_none() {
         return Err(format!("{name} isn't a picture: only PNG, JPEG, GIF and WebP files are shown."));
     }
-    // sips writes into a folder only this process can open, and the folder goes on every way out.
+    let (width, height) = header_size(&bytes).ok_or_else(|| format!("{name} couldn't be read as a picture."))?;
+    if u64::from(width) * u64::from(height) > PIXELS_MAX {
+        return Err(format!("{name} has too many pixels ({width} x {height}): at most {} million are shown. Photograph a smaller area.", PIXELS_MAX / 1_000_000));
+    }
+    // sips works in a folder only this process can open, on a copy only this process wrote, and the folder goes on every way out.
     let dir = temp_root().join(format!("lantern-shape-{}-{}", std::process::id(), unique()));
     {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|_| "Lantern couldn't make room to shrink the picture.".to_string())?;
     }
-    let out = dir.join("shrunk.jpg");
+    let (source, out) = (dir.join("source"), dir.join("shrunk.jpg"));
     let result = (|| {
+        std::fs::write(&source, &bytes).map_err(|_| "Lantern couldn't make room to shrink the picture.".to_string())?;
+        drop(bytes);
         // `sips -Z` enlarges a small picture too, so it is only asked to shrink one that is too long.
-        let shrink = source_long_side(real).is_none_or(|side| side > LONG_SIDE_MAX);
+        let shrink = width.max(height) > LONG_SIDE_MAX;
         for quality in ["80", "55"] {
             let mut cmd = Command::new("/usr/bin/sips");
             if shrink {
                 cmd.args(["-Z", &LONG_SIDE_MAX.to_string()]);
             }
-            cmd.args(["-s", "format", "jpeg", "-s", "formatOptions", quality]).arg(real).arg("--out").arg(&out);
+            cmd.args(["-s", "format", "jpeg", "-s", "formatOptions", quality]).arg(&source).arg("--out").arg(&out);
             let run = run_sips(cmd)?;
             if !run.status.success() {
                 return Err(format!("{name} couldn't be read as a picture."));
@@ -144,16 +210,6 @@ fn run_for(mut cmd: Command, seconds: u64) -> Result<std::process::Output, Strin
     }
 }
 
-/// The longer side of a picture in pixels, as `sips` reads it (None when it can't say).
-fn source_long_side(real: &Path) -> Option<u32> {
-    let mut cmd = Command::new("/usr/bin/sips");
-    cmd.args(["-g", "pixelWidth", "-g", "pixelHeight"]).arg(real);
-    let run = run_sips(cmd).ok()?;
-    let text = String::from_utf8_lossy(&run.stdout);
-    let side = |key: &str| text.lines().find_map(|l| l.trim().strip_prefix(key)?.trim_start_matches(':').trim().parse::<u32>().ok());
-    Some(side("pixelWidth")?.max(side("pixelHeight")?))
-}
-
 fn unique() -> u128 {
     static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -171,7 +227,7 @@ pub fn prepare_all(folder: Option<&Path>, input: &Value) -> Result<(Value, Vec<P
     for v in versions {
         let path = v["image_path"].as_str().ok_or("A version has no picture.")?;
         let real = check_path(path, &roots)?;
-        let picture = prepare(&real)?;
+        let picture = prepare(&real, &roots)?;
         let mut one = json!({"label": v["label"], "width": picture.width, "height": picture.height});
         if let Some(note) = v.get("note").filter(|n| n.is_string()) {
             one["note"] = note.clone();
@@ -179,7 +235,12 @@ pub fn prepare_all(folder: Option<&Path>, input: &Value) -> Result<(Value, Vec<P
         shown.push(one);
         pictures.push(picture);
     }
-    Ok((json!({"title": input["title"], "variations": shown}), pictures))
+    let mut card = json!({"title": input["title"], "variations": shown});
+    // Which running app shows which version stays on the card: it is what a tap on that picture is asked of, after the answer.
+    if let Some(running) = crate::shape::running_of(input, versions.len())? {
+        card["running"] = running;
+    }
+    Ok((card, pictures))
 }
 
 /// Where the shrunk copy is made: the temp folder (a test may point its own thread somewhere private).
@@ -219,6 +280,104 @@ mod tests {
         let ok = Command::new("/usr/bin/sips").args(["-z", &h.to_string(), &w.to_string(), &small, "--out"]).arg(&out).output().unwrap().status.success();
         assert!(ok);
         out.display().to_string()
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for b in bytes {
+            crc ^= u32::from(*b);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            }
+        }
+        !crc
+    }
+
+    /// A PNG that is only a header claiming `w` x `h` (a decode bomb: nothing real is behind it).
+    fn claims(w: u32, h: u32) -> Vec<u8> {
+        let mut ihdr = b"IHDR".to_vec();
+        ihdr.extend(w.to_be_bytes());
+        ihdr.extend(h.to_be_bytes());
+        ihdr.extend([8, 2, 0, 0, 0]);
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(13u32.to_be_bytes());
+        png.extend(&ihdr);
+        png.extend(crc32(&ihdr).to_be_bytes());
+        png
+    }
+
+    #[test]
+    fn a_pictures_size_is_read_from_its_header_without_decoding_it() {
+        assert_eq!(header_size(&claims(1170, 2532)), Some((1170, 2532)));
+        assert_eq!(header_size(&png()), Some((1, 1)));
+        assert_eq!(header_size(b"GIF89a\x40\x01\xf0\x00rest"), Some((320, 240)));
+        // WebP: lossy ("VP8 "), lossless ("VP8L") and extended ("VP8X").
+        let mut lossy = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0".to_vec();
+        lossy.extend([0, 0, 0, 0x9d, 0x01, 0x2a, 0x40, 0x01, 0xf0, 0x00]);
+        assert_eq!(header_size(&lossy), Some((320, 240)));
+        let mut lossless = b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x2f".to_vec();
+        let bits: u32 = 319 | (239 << 14);
+        lossless.extend(bits.to_le_bytes());
+        lossless.extend([0; 8]);
+        assert_eq!(header_size(&lossless), Some((320, 240)));
+        let mut extended = b"RIFF\0\0\0\0WEBPVP8X\0\0\0\0\0\0\0\0".to_vec();
+        extended.extend([0x3f, 0x01, 0x00, 0xef, 0x00, 0x00]);
+        assert_eq!(header_size(&extended), Some((320, 240)));
+        // A JPEG: its first frame header, past other segments.
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0xF0, 0x01, 0x40, 0x01, 0x01, 0x11, 0x00];
+        assert_eq!(header_size(&jpeg), Some((320, 240)));
+        // Not a picture, a cut-off header, a header with a zero side.
+        assert_eq!(header_size(b"hello"), None);
+        assert_eq!(header_size(&png()[..20]), None);
+        assert_eq!(header_size(&claims(0, 10)), None);
+    }
+
+    #[test]
+    fn a_picture_with_too_many_pixels_is_refused_before_anything_decodes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        TEST_ROOT.with(|r| *r.borrow_mut() = Some(scratch.path().to_path_buf()));
+        // 20000 x 20000 is 400 million pixels; the file is under a hundred bytes. It never reaches sips.
+        let bomb = write(dir.path(), "bomb.png", &claims(20000, 20000));
+        let refused = prepare_all(Some(dir.path()), &json!({"variations": [{"label": "A", "image_path": bomb}]}));
+        // A big but fair Retina screenshot (1320 x 2868) is not.
+        let screenshot = write(dir.path(), "retina.png", &claims(1320, 2868));
+        let allowed_size = header_size(&std::fs::read(&screenshot).unwrap()).map(|(w, h)| u64::from(w) * u64::from(h) <= PIXELS_MAX);
+        TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        let said = refused.unwrap_err();
+        assert!(said.contains("too many pixels"), "{said}");
+        assert_eq!(allowed_size, Some(true));
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0, "no working folder was made for it");
+    }
+
+    #[test]
+    fn the_file_that_was_checked_is_the_file_that_is_read_even_if_the_path_is_swapped_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = vec![std::fs::canonicalize(dir.path()).unwrap()];
+        let first = write(dir.path(), "shot.png", &png());
+        let real = std::fs::canonicalize(&first).unwrap();
+        let mut opened = open_checked(&real, &roots).unwrap();
+        // Another file is put where the path leads: the open handle still reads the first.
+        let other = write(dir.path(), "other.png", b"something else entirely");
+        std::fs::rename(&other, &real).unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut opened, &mut bytes).unwrap();
+        assert_eq!(bytes, png());
+    }
+
+    #[test]
+    fn a_link_or_a_file_outside_the_folders_is_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = vec![std::fs::canonicalize(dir.path()).unwrap()];
+        let outside = tempfile::tempdir().unwrap();
+        let elsewhere = std::fs::canonicalize(write(outside.path(), "a.png", &png())).unwrap();
+        assert!(open_checked(&elsewhere, &roots).is_err(), "outside the roots");
+        let link = dir.path().join("looks-inside.png");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        assert!(open_checked(&std::fs::canonicalize(dir.path()).unwrap().join("looks-inside.png"), &roots).is_err(), "a link is not followed");
+        let fine = std::fs::canonicalize(write(dir.path(), "fine.png", &png())).unwrap();
+        assert!(open_checked(&fine, &roots).is_ok());
+        assert!(open_checked(&std::fs::canonicalize(dir.path()).unwrap(), &roots).is_err(), "a folder is not a picture");
     }
 
     #[test]

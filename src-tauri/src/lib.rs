@@ -5421,6 +5421,8 @@ async fn answer_prompt(state: &AppState, slot: &str, request_id: &str, allow: bo
     // A card of versions or knobs takes only its own choices (an Allow with anything else is no pick, from the window or a phone).
     let card = s.bridge.pending().into_iter().find(|p| p.request_id == request_id).filter(|p| shape::is_card(&p.tool_name));
     let mut message = message;
+    // A Knobs card's connection is held until the answer is settled: a Keep that loses to a Close must find the app put back.
+    let knobs = card.as_ref().and_then(|c| shape::knobs_link(&s.bridge, c));
     if let Some(card) = &card {
         // A Knobs Keep is answered with the values the app has, which the app is asked for here.
         if let Some(said) = shape::card_answer(&s.bridge, card, allow, message.as_deref()).await? {
@@ -5434,6 +5436,7 @@ async fn answer_prompt(state: &AppState, slot: &str, request_id: &str, allow: bo
             answered = session.respond_permission(request_id, allow, updated_input.as_ref()).await;
         }
     }
+    shape::card_done(knobs, allow, answered);
     if answered {
         // An approval (not a question's answers, which come as the tool's new input) is counted for Insights: on the Mac (the
         // window, web Claude's) or on a phone (its device id).
