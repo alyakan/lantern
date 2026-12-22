@@ -7,6 +7,10 @@
 # $1 (optional): the build number the run planned; the script fails if the lane made another.
 # $2 (optional): the commit the person confirmed (40 hex digits). Built exactly: not whatever origin/main has become since, which in
 # a run that waits for the Mac's draft first can be an hour later. Without it, the newest origin/main (the manual way).
+# With a commit the build worktree is reset to it and cleaned of everything else (ignored files too) before the build; without one it is
+# left as it is, as it always was.
+# No git here runs the repository's own fsmonitor or hooks (the same settings Lantern gives the git it starts; see ship/gitsafe.rs).
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
 EXPECT_BUILD="$1"
 SHA="$2"
 LOG="${LANTERN_TESTFLIGHT_LOG:-/tmp/lantern-testflight.log}"
@@ -29,11 +33,11 @@ if [ -n "$SHA" ]; then
   git -C "$REPO" merge-base --is-ancestor "$SHA" origin/main || { echo "The commit $SHA is no longer on origin/main. Look at the card again."; exit 1; }
   TARGET="$SHA"
 fi
-if [ -d "$WT" ]; then
-  git -C "$WT" checkout --detach "$TARGET" --quiet || exit 1
-else
-  git -C "$REPO" worktree add --detach "$WT" "$TARGET" || exit 1
-fi
+# With a commit (the Ship card's run) the worktree is put back exactly to it first, with anything else in it removed: see worktree.sh.
+CLEAN=0
+[ -n "$SHA" ] && CLEAN=1
+source "$(dirname "$0")/worktree.sh"
+worktree_prepare "$REPO" "$WT" "$TARGET" "$CLEAN" || exit 1
 if [ -n "$SHA" ] && [ "$(git -C "$WT" rev-parse HEAD)" != "$SHA" ]; then
   echo "The worktree is not at $SHA, so nothing was built."
   exit 1

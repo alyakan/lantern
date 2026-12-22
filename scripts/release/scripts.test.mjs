@@ -177,6 +177,60 @@ describe("testflight.sh", () => {
     expect(built(p)).toBe(first);
   });
 
+  /** A lane that records what its worktree looks like when it starts (status with ignored files, and the files it can see). */
+  const looksAt = (p) => p.write("fastlane", `git -C .. status --porcelain --ignored --untracked-files=all > "${path.join(p.base, "seen-status")}"\ncat ../apple/README > "${path.join(p.base, "seen-readme")}"\nls -A .. > "${path.join(p.base, "seen-ls")}"\ngit -C .. tag mobile-build-0.1.0-143\nexit 0`);
+  const wtOf = (p) => path.join(p.base, "lantern-wt", "testflight");
+  const seen = (p, name) => fs.readFileSync(path.join(p.base, name), "utf8");
+
+  it("with a commit, builds a worktree that has nothing else in it: not a changed tracked file, an ignored file or a new one (and cleans nothing outside it)", () => {
+    const p = project();
+    looksAt(p);
+    const first = head(p);
+    fs.appendFileSync(path.join(p.repo, ".git", "info", "exclude"), "*.env\nnode_modules/\n");
+    expect(p.run("testflight.sh", ["143", first], { ASC_TOOL: "true" }).status).toBe(0);
+    git(p.repo, "tag", "-d", "mobile-build-0.1.0-143");
+    const wt = wtOf(p);
+    fs.writeFileSync(path.join(wt, "apple", "README"), "edited");
+    fs.writeFileSync(path.join(wt, "apple", "fastlane.env"), "SECRET=1");
+    fs.mkdirSync(path.join(wt, "apple", "node_modules", "x"), { recursive: true });
+    fs.writeFileSync(path.join(wt, "apple", "node_modules", "x", "i.js"), "1");
+    fs.writeFileSync(path.join(wt, "apple", "new.swift"), "1");
+    const outside = path.join(p.base, "lantern-wt", "keep.txt");
+    fs.writeFileSync(outside, "mine");
+    fs.writeFileSync(path.join(p.repo, "mine.env"), "mine");
+    const r = p.run("testflight.sh", ["143", first], { ASC_TOOL: "true" });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(seen(p, "seen-status")).toBe("");
+    expect(seen(p, "seen-readme")).toBe("x");
+    expect(fs.existsSync(path.join(wt, "apple", "fastlane.env"))).toBe(false);
+    expect(fs.readFileSync(outside, "utf8")).toBe("mine");
+    expect(fs.readFileSync(path.join(p.repo, "mine.env"), "utf8"), "the project's own checkout is never cleaned").toBe("mine");
+  });
+
+  it("without a commit (the hand run) leaves the worktree as it was, as before", () => {
+    const p = project();
+    looksAt(p);
+    expect(p.run("testflight.sh", ["143"], { ASC_TOOL: "true" }).status).toBe(0);
+    git(p.repo, "tag", "-d", "mobile-build-0.1.0-143");
+    fs.writeFileSync(path.join(wtOf(p), "apple", "new.swift"), "1");
+    expect(p.run("testflight.sh", ["143"], { ASC_TOOL: "true" }).status).toBe(0);
+    expect(seen(p, "seen-status")).toContain("new.swift");
+  });
+
+  it("refuses to clean a build worktree that isn't a checkout of this repository of its own, and removes nothing from it", () => {
+    const p = project();
+    looksAt(p);
+    const wt = wtOf(p);
+    fs.mkdirSync(wt, { recursive: true });
+    git(wt, "init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(wt, "precious.txt"), "mine");
+    const r = p.run("testflight.sh", ["143", head(p)], { ASC_TOOL: "true" });
+    expect(r.status, r.stdout).toBe(1);
+    expect(r.stdout).toMatch(/another repository|isn't a checkout of its own|worktree/);
+    expect(fs.readFileSync(path.join(wt, "precious.txt"), "utf8")).toBe("mine");
+    expect(fs.existsSync(path.join(p.base, "seen-status")), "nothing was built").toBe(false);
+  });
+
   it("refuses a commit that is not 40 hex digits, one without a build number, one that isn't here and one main no longer has", () => {
     const p = project();
     recordingFastlane(p);
