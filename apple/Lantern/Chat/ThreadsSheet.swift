@@ -4,8 +4,8 @@ import LanternView
 import SwiftUI
 
 /// Beside a chat's message box, as on the Mac's line over it: in a chat with threads, a round button with a threads glyph and the
-/// count of its open threads on its corner. It takes the colour of how they stand (saffron when one needs you, the working colour
-/// when one works, muted when all are idle) and opens them in a half sheet. Nothing, and no room, otherwise (a thread is on top
+/// count of its open threads on its corner. A thin ring turns while any works and the count turns saffron when one needs you; it
+/// is the only place the threads are listed, and opens them in a half sheet. Nothing, and no room, otherwise (a thread is on top
 /// of its chat, so Back is its way back).
 struct ThreadsButton: View {
     let slot: String
@@ -20,6 +20,7 @@ struct ThreadsButton: View {
     var bottom: CGFloat = 8
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if DEBUG
         @State private var open = Fixture.at == "threads-open" || Fixture.at?.hasPrefix("coordinator-") == true
     #else
@@ -54,53 +55,50 @@ struct ThreadsButton: View {
         }
     }
 
-    /// What colours the button: saffron needs you, the working colour works, muted is all idle.
-    private func tint(_ t: ThreadsTint) -> Color {
-        switch t {
-        case .needsYou: theme.onAccent
-        case .working: theme.working
-        case .idle: theme.muted
-        }
-    }
-
-    private func fill(_ t: ThreadsTint) -> Color {
-        switch t {
-        case .needsYou: theme.accent
-        case .working: theme.working
-        case .idle: theme.faint
-        }
-    }
-
-    /// The glass circle: its tint says how the threads stand, and the count sits on its top-right corner.
-    private func glass(_ t: ThreadsTint) -> Glass {
-        switch t {
-        case .needsYou: .regular.tint(theme.accent.opacity(0.65)).interactive()
-        case .working: .regular.tint(theme.working.opacity(0.3)).interactive()
-        case .idle: .regular.interactive()
-        }
-    }
-
-    /// The 46pt circle, as tall as the bar's other shapes: the glyph, glass tinted by the threads' state, and the count.
+    /// The 46pt circle, as tall as the bar's other shapes: a threads glyph on plain glass, a thin ring that turns while a thread
+    /// works, and the count on its corner (saffron when a thread needs you).
     private func round(_ state: ThreadsButtonState) -> some View {
         Image(systemName: "arrow.triangle.branch")
             .font(.system(size: 19, weight: .semibold))
-            .foregroundStyle(tint(state.tint))
+            .foregroundStyle(theme.ink)
             .frame(width: 46, height: 46)
-            .glassEffect(glass(state.tint), in: Circle())
+            .glassEffect(.regular.interactive(), in: Circle())
+            .overlay { ring(working: state.working) }
             .overlay(alignment: .topTrailing) {
                 if state.count > 0 {
+                    let needs = state.tint == .needsYou
                     Text("\(state.count)")
                         .font(.system(size: 11, weight: .bold).monospacedDigit())
-                        .foregroundStyle(state.tint == .idle ? theme.ink : theme.onAccent)
+                        .foregroundStyle(needs ? theme.onAccent : theme.ink)
                         .padding(.horizontal, 5)
                         .frame(minWidth: 18, minHeight: 18)
-                        .background(state.tint == .idle ? theme.raised : fill(state.tint), in: Capsule())
+                        .background(needs ? theme.accent : theme.raised, in: Capsule())
                         .overlay(Capsule().stroke(theme.ground, lineWidth: 1.5))
                         .offset(x: 4, y: -4)
                 }
             }
             .zIndex(1)
             .contentShape(Circle())
+    }
+
+    /// The thin ring: an arc that goes round the edge while any thread works, nothing otherwise (a still button is a quiet one).
+    @ViewBuilder
+    private func ring(working: Bool) -> some View {
+        if working {
+            TimelineView(.animation(paused: reduceMotion)) { context in
+                let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
+                ZStack {
+                    Circle()
+                        .trim(from: 0, to: reduceMotion ? 1 : 0.28)
+                        .stroke(theme.working, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(turn * 360 - 90))
+                }
+                .padding(1)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transition(.opacity)
+        }
     }
 }
 

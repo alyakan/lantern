@@ -2859,6 +2859,11 @@ export default function App() {
   const storyKey = `${state.status}|${state.todos.map((t) => t.status[0]).join("")}|${state.testRuns.length}|${state.changedFiles.length}|${threadProposal?.status ?? ""}:${threadProposal?.commits ?? 0}`;
   const canThread = !!state.orchestrator && !chats.agents[active] && !!state.folder;
   const [newThreadFor, setNewThreadFor] = useState<string | null>(null);
+  // The thread whose question the user pressed Answer on: it docks where the box is until answered.
+  const [answering, setAnswering] = useState<string | null>(null);
+  useEffect(() => {
+    if (answering && !threadQuestion(chats, active, answering)) setAnswering(null);
+  }, [chats, active, answering]);
   useAction("new-thread", () => setNewThreadFor(active), canThread);
   // On a coordinator the threads live in the pane's Threads tab: the line over its box brings that tab up (and the pane).
   const coordinator = !!state.coordinator && !chats.agents[active];
@@ -3558,13 +3563,16 @@ export default function App() {
   // when there are several).
   const docked = state.items.find((it): it is Extract<ChatItem, { type: "permission" }> => it.type === "permission" && docksInPlaceOfBox(it)) ?? null;
   // Else one of its threads' questions, docked there too and answered for the thread (the same card waits in the thread).
-  const threadAsk = docked ? null : threadQuestion(chats, active);
+  // Only once the user pressed Answer on its card over the box: until then the card says who asks and what.
+  // The checklist sits on the threads line's row, when the chat has that line (it has threads and isn't one).
+  const planInBar = !!threads && !threadParent;
+  const threadAsk = docked || !answering ? null : threadQuestion(chats, active, answering);
   const todoChatList: Record<string, TodoChat> = Object.fromEntries(Object.entries(chats.slots).map(([slot, s]) => [slot, { title: chats.agents[slot]?.name ?? chatTitle(s, titles), working: isBusy(s) }]));
   const composer = (
     <MessageInput
       key={`input-${active}-${composerEpoch}`}
-      todos={state.todos}
-      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} />}
+      todos={planInBar ? [] : state.todos}
+      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={setAnswering} todos={planInBar ? state.todos : undefined} />}
       status={state.status}
       waiting={state.status === "running" && hasPendingPrompt(state.items)}
       provider={state.provider}

@@ -2,9 +2,9 @@ import LanternProtocol
 import LanternView
 import SwiftUI
 
-/// The plan Claude keeps (its to-do list, or Lantern's checklist), over the message box: one slim line with its steps as
-/// segments, what is being done now and "3 of 5"; tap it, or pull it up, to see every step, and tuck it away again. Gone with
-/// no plan, or once every step is done (the RN app's PlanCard).
+/// The plan Claude keeps (its to-do list, or Lantern's checklist), over the message box: one quiet line of text with its steps as
+/// small bars, what is being done now and "3 of 5". Never a card: tap it, or pull it up, to see every step (that is a card), and
+/// tuck it away again. Gone with no plan, or once every step is done.
 struct PlanCard: View {
     let todos: [RemoteTodo]
 
@@ -20,30 +20,30 @@ struct PlanCard: View {
         let p = planOf(todos)
         if p.shows {
             VStack(alignment: .leading, spacing: 0) {
+                if open {
+                    ScrollView {
+                        steps.padding(.horizontal, 14).padding(.vertical, 12)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: 280)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(theme.line, lineWidth: 0.5))
+                    .padding(.bottom, 4)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
                 Button { toggle(!open) } label: { line(p) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Plan, \(p.done) of \(p.total) done\(p.current.map { ", now: \($0)" } ?? "")")
                     .accessibilityHint(open ? "Hides the steps" : "Shows every step")
                     .accessibilityAddTraits(.isButton)
-                if open {
-                    ScrollView {
-                        steps.padding(.horizontal, 14).padding(.bottom, 12)
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: 280)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .transition(.opacity)
-                }
             }
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(theme.line, lineWidth: 0.5))
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .gesture(DragGesture(minimumDistance: 12).onEnded { g in
                 guard abs(g.translation.height) > abs(g.translation.width) else { return }
                 toggle(g.translation.height < 0)
             })
             .padding(.horizontal, 12)
-            .padding(.bottom, 6)
+            .padding(.bottom, 4)
             .sensoryFeedback(.selection, trigger: open)
         }
     }
@@ -52,32 +52,38 @@ struct PlanCard: View {
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { open = to }
     }
 
-    /// The slim line: segments, then what is under way and how far along.
+    /// The quiet line: small bars for the steps, then what is under way and how far along.
     private func line(_ p: PlanProgress) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 3) {
-                ForEach(Array(planSteps(todos).enumerated()), id: \.offset) { _, s in
-                    Capsule().fill(color(s.state)).frame(height: 4)
-                }
-            }
-            HStack(spacing: 8) {
-                Text(p.current ?? "Plan")
-                    .font(.lantern(.callout).weight(.semibold))
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 6)
-                Text(p.count)
-                    .font(.lantern(.footnote).monospacedDigit())
-                    .foregroundStyle(theme.muted)
-                Image(systemName: "chevron.up")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(theme.faint)
-                    .rotationEffect(.degrees(open ? 180 : 0))
+        HStack(spacing: 10) {
+            bars(p)
+            Text(p.current ?? "Plan")
+                .font(.lantern(.footnote))
+                .foregroundStyle(theme.ink2)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Text(p.count)
+                .font(.lantern(.footnote).monospacedDigit())
+                .foregroundStyle(theme.muted)
+            Image(systemName: "chevron.up")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(theme.faint)
+                .rotationEffect(.degrees(open ? 180 : 0))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: 36)
+        .contentShape(Rectangle())
+    }
+
+    /// The steps as small bars (a to-do list of more than eight shows eight, scaled).
+    private func bars(_ p: PlanProgress) -> some View {
+        let all = planSteps(todos)
+        return HStack(spacing: 2) {
+            ForEach(Array(all.prefix(8).enumerated()), id: \.offset) { _, s in
+                Capsule().fill(color(s.state)).frame(width: max(5, 44 / CGFloat(min(all.count, 8))), height: 3)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .contentShape(Rectangle())
+        .accessibilityHidden(true)
     }
 
     /// Every step: a dot on a rail, green when done, cyan while under way.

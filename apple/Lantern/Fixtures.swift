@@ -592,7 +592,29 @@
             // `-at coordinator`: chat "b" is the project's coordinator, with three threads (one working, one ready to merge, one
             // resolved) and two suggestions (`coordinator-threads` opens its Threads sheet, `coordinator-resolved` with Resolved unfolded).
             let coordinating = Fixture.at?.hasPrefix("coordinator") == true
-            let threads = coordinating ? [
+            // `-at line-working1|working4|ask1|ask2|failed|none`: chat "b" with what sits over its box in each state of its threads
+            // (seven threads, a checklist except for `none`).
+            let lining = Fixture.at?.hasPrefix("line-") == true
+            func lineThread(_ n: Int, _ title: String, _ status: ChatStatus) -> RemoteChat {
+                var c = thread("t\(n)", title, status, ago: (n + 1) * min, preview: status == .working ? "Writing the \(title.lowercased())" : "Done")
+                c.progress = status == .working ? RemoteThreadProgress(done: 1, step: "Write the \(title.lowercased())", total: 4) : nil
+                return c
+            }
+            let lineNames = ["Ship card", "Insights tab", "Sync layer", "Login form", "Signup checks", "API docs", "Retry tests"]
+            var lineThreads: [RemoteChat] {
+                var list = lineNames.enumerated().map { lineThread($0.offset + 1, $0.element, .idle) }
+                func set(_ n: Int, _ status: ChatStatus) { list[n - 1].status = status; list[n - 1].progress = status == .working ? RemoteThreadProgress(done: 1, step: "Write the \(lineNames[n - 1].lowercased())", total: 4) : nil }
+                switch Fixture.at {
+                case "line-working1": set(2, .working)
+                case "line-working4": for n in 2...5 { set(n, .working) }
+                case "line-ask1": set(1, .needsYou); for n in 2...4 { set(n, .working) }
+                case "line-ask2": set(1, .needsYou); set(2, .working); set(3, .working); list[3].readyToMerge = true; list[3].preview = "Fixes checked, security check passed."
+                case "line-failed": set(1, .ended); list[0].failed = true; set(2, .working); set(3, .working)
+                default: break
+                }
+                return list
+            }
+            let threads = lining && Fixture.at != "line-none" ? lineThreads : coordinating ? [
                 { var c = thread("t1", "Drafts offline", .working, ago: 6 * min, preview: "Writing the draft store"); c.progress = RemoteThreadProgress(done: 2, step: "Write the draft store", total: 5); return c }(),
                 { var c = thread("t2", "API docs audit", .idle, ago: 12 * min, preview: "3 commits · tests pass"); c.readyToMerge = true; return c }(),
                 { var c = thread("t3", "Login form", .needsYou, ago: 2 * min, preview: "Should the form remember the email?"); c.progress = RemoteThreadProgress(done: 1, total: 3); return c }(),
@@ -603,7 +625,7 @@
                 { var c = thread("t2", "Chat rows", .working, ago: 6 * min, preview: "Writing ChatRow.swift"); c.progress = RemoteThreadProgress(done: 1, step: "Write ChatRow.swift", total: 4); return c }(),
                 { var c = thread("t3", "Home screen", .idle, ago: 20 * min, preview: "Built the home screen; it needs a review."); c.readyToMerge = Fixture.at?.hasPrefix("thread-merge") == true; return c }(),
             ] : []
-            var coordinator = chat("b", coordinating ? "Coordinator" : "Native app: chats list", "lantern", coordinating ? .idle : .working, ago: 14 * min, color: "#e0a100", preview: coordinating ? "Drafts offline is going; the docs audit is ready." : "Writing HomeView.swift")
+            var coordinator = chat("b", coordinating ? "Coordinator" : "Native app: chats list", "lantern", coordinating || lining ? .idle : .working, ago: 14 * min, color: "#e0a100", preview: coordinating ? "Drafts offline is going; the docs audit is ready." : "Writing HomeView.swift")
             if coordinating {
                 coordinator.coordinator = true
                 coordinator.suggestions = [
@@ -663,6 +685,16 @@
                     "options": .array([
                         .object(["label": .string("Keep them on the phone (Recommended)"), "description": .string("Open at once, sync behind")]),
                         .object(["label": .string("Ask the Mac"), "description": .string("Always fresh, slower to open")]),
+                    ]),
+                ])])]), requestId: "t1q", slot: "t1", toolName: "AskUserQuestion"),
+            ] : Fixture.at == "line-ask1" || Fixture.at == "line-ask2" ? [
+                Waiting(at: now - 3 * min, chatTitle: "Ship card", input: .object(["questions": .array([.object([
+                    "question": .string("Keep the old lock for hand runs?"),
+                    "header": .string("Lock"),
+                    "multiSelect": .bool(false),
+                    "options": .array([
+                        .object(["label": .string("Keep it (Recommended)"), "description": .string("Hand runs still take the lock")]),
+                        .object(["label": .string("Drop it"), "description": .string("One path for every run")]),
                     ]),
                 ])])]), requestId: "t1q", slot: "t1", toolName: "AskUserQuestion"),
             ] : Fixture.at?.hasPrefix("coordinator") == true ? [
@@ -839,12 +871,12 @@
         ]
         // `-at thread-ask`: nothing of its own open, so its thread's question docks where the box is.
         // `-at paused`: nothing open either, so the paused bar shows over the box.
-        if Fixture.at == "thread-ask" || Fixture.at == "paused" {
+        if Fixture.at == "thread-ask" || Fixture.at == "paused" || Fixture.at?.hasPrefix("line-") == true {
             v.items.removeLast()
         }
         // `-at plan` (or `plan-open`): no question open, and the plan card over the message box.
-        if Fixture.at?.hasPrefix("plan") == true {
-            v.items.removeLast()
+        if Fixture.at?.hasPrefix("plan") == true || (Fixture.at?.hasPrefix("line-") == true && Fixture.at != "line-none") {
+            if Fixture.at?.hasPrefix("plan") == true { v.items.removeLast() }
             v.todos = [
                 RemoteTodo(activeForm: "Porting the timeline", content: "Port the timeline", status: "completed"),
                 RemoteTodo(activeForm: "Drawing the rows", content: "Draw the rows", status: "completed"),

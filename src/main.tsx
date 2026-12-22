@@ -25,6 +25,16 @@ async function boot() {
   if (import.meta.env.DEV && new URLSearchParams(location.search).has("mock")) {
     (await import("./dev/mockBackend")).installMockBackend();
   }
+  // `/?threadsline=ask2` draws the line over the box in one state (dev builds only).
+  const preview = import.meta.env.DEV ? new URLSearchParams(location.search).get("threadsline") : null;
+  if (preview) {
+    const { ThreadsLinePreview } = await import("./dev/threadsLinePreview");
+    applySaved();
+    const theme = new URLSearchParams(location.search).get("theme");
+    if (theme) document.documentElement.dataset.theme = theme;
+    ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(<ThreadsLinePreview state={preview} checklist={new URLSearchParams(location.search).has("checklist")} />);
+    return;
+  }
   const panel = isMenuBarPanel();
   // Once for the app, not per component: closing the window asks about unsaved edits in any file. Not the panel's: it holds no
   // edits, and closing it is only hiding it.

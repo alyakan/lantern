@@ -25,6 +25,8 @@ public struct ThreadEntry: Equatable, Identifiable, Sendable {
     public let readyToMerge: Bool
     /// Waiting on you: what it asks ("Remember the email?"), or the tool it wants to use; nil otherwise.
     public var asks: String? = nil
+    /// Its session ended on its own with an error (the Mac says so), and it isn't resolved.
+    public var failed: Bool = false
 }
 
 public struct ThreadGroup: Equatable, Identifiable, Sendable {
@@ -44,6 +46,8 @@ public struct ChatThreads: Equatable, Sendable {
     public let needsYou: Int
     /// How many wait on a merge.
     public let ready: Int
+    /// How many stopped on an error.
+    public let failed: Int
 }
 
 /// What a thread waiting on you asks: its question's words, or what it wants to do. Nil when nothing of it waits.
@@ -64,7 +68,8 @@ private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int],
     let spent = c.status == .working ? ago(workingSince[c.slot] ?? c.activeAt, now: now) : "now"
     return ThreadEntry(slot: c.slot, title: clean(c.title) ?? "A thread", status: c.status, label: label,
                        line: clean(c.preview), when: spent == "now" ? nil : spent, resolved: c.resolved == true, readyToMerge: c.readyToMerge == true,
-                       asks: c.status == .needsYou ? asksOf(c.slot, waiting: waiting) : nil)
+                       asks: c.status == .needsYou ? asksOf(c.slot, waiting: waiting) : nil,
+                       failed: c.failed == true && c.resolved != true && c.status == .ended)
 }
 
 /// The threads of chat `lead`, grouped; nil when it has none (or is a thread itself, which has none). A thread the user marked
@@ -87,7 +92,7 @@ public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSinc
     let groups = [("Waiting on you", waiting), ("Ready to merge", ready.map(entry)), ("Working", working), ("Idle", idle)].filter { !$0.1.isEmpty }.map { ThreadGroup(title: $0.0, rows: $0.1) }
     let resolved = mine.filter { $0.resolved == true && $0.status != .needsYou }.sorted { $0.activeAt > $1.activeAt }.map(entry)
     return ChatThreads(groups: groups, resolved: resolved, line: open.isEmpty ? "\(resolved.count) resolved" : threadsLine(total: open.count, working: working.count, needsYou: waiting.count, ready: ready.count),
-                       needsYou: waiting.count, ready: ready.count)
+                       needsYou: waiting.count, ready: ready.count, failed: others.filter { $0.status == .ended && $0.failed == true }.count)
 }
 
 /// How the round Threads button beside the message box stands: the colour it takes and the count on its corner.
@@ -106,11 +111,14 @@ public struct ThreadsButtonState: Equatable, Sendable {
     public let tint: ThreadsTint
     /// The line the button is named after: "3 threads · 1 needs you · 2 working".
     public let line: String
+    /// A thread is at work: the button's thin ring turns.
+    public let working: Bool
 
-    public init(count: Int, tint: ThreadsTint, line: String) {
+    public init(count: Int, tint: ThreadsTint, line: String, working: Bool = false) {
         self.count = count
         self.tint = tint
         self.line = line
+        self.working = working
     }
 }
 
@@ -120,8 +128,10 @@ public struct ThreadsButtonState: Equatable, Sendable {
 public func threadsButtonOf(threads: ChatThreads?, others: [ThreadEntry]) -> ThreadsButtonState? {
     if let threads {
         let rows = threads.groups.flatMap(\.rows)
-        let tint: ThreadsTint = threads.needsYou > 0 ? .needsYou : rows.contains { $0.status == .working } ? .working : .idle
-        return ThreadsButtonState(count: rows.count, tint: tint, line: threads.line)
+        let working = rows.contains { $0.status == .working }
+        // Amber for anything that needs you: a question, a merge, a thread that stopped on an error.
+        let tint: ThreadsTint = threads.needsYou + threads.ready + threads.failed > 0 ? .needsYou : working ? .working : .idle
+        return ThreadsButtonState(count: rows.count, tint: tint, line: threads.line, working: working)
     }
     guard !others.isEmpty else { return nil }
     return ThreadsButtonState(count: others.count, tint: .idle, line: otherChatsLine(others.count))
@@ -232,10 +242,11 @@ public struct ThreadQuestion: Equatable, Sendable {
 
 /// The oldest question one of chat `lead`'s threads waits on you to answer (from what waits in every chat, as Needs you gets
 /// it), to dock in the lead's chat where its box is, as the Mac does: you are looking there, not at the thread. Only questions:
-/// a thread's ask to run something stays in the thread. Nil when none waits, or `lead` is a thread itself.
-public func threadQuestionOf(_ chats: [RemoteChat], waiting: [Waiting], lead: String) -> ThreadQuestion? {
+/// a thread's ask to run something stays in the thread. Nil when none waits, or `lead` is a thread itself. `only`: just that thread's
+/// (the one whose card's Answer was pressed).
+public func threadQuestionOf(_ chats: [RemoteChat], waiting: [Waiting], lead: String, only: String? = nil) -> ThreadQuestion? {
     guard let owner = chats.first(where: { $0.slot == lead }), owner.lead == nil else { return nil }
-    let mine = Dictionary(chats.filter { $0.lead == lead && $0.slot != lead }.map { ($0.slot, $0) }, uniquingKeysWith: { a, _ in a })
+    let mine = Dictionary(chats.filter { $0.lead == lead && $0.slot != lead && (only == nil || $0.slot == only) }.map { ($0.slot, $0) }, uniquingKeysWith: { a, _ in a })
     guard let w = waiting.filter({ $0.toolName == "AskUserQuestion" && mine[$0.slot] != nil }).min(by: { $0.at < $1.at }), let thread = mine[w.slot] else { return nil }
     let title = clean(thread.title) ?? "A thread"
     return ThreadQuestion(slot: w.slot, title: title, prompt: PromptItem(id: w.requestId, toolName: w.toolName, input: w.input, state: .open, by: nil))

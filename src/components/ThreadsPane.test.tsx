@@ -6,7 +6,7 @@ import type { MergeProposal } from "../store";
 import { SuggestedTab, ThreadsTab } from "./ThreadsPane";
 
 const proposal: MergeProposal = { worker: "w4", name: "API docs", branch: "lantern/api-docs", into: "main", summary: "", commits: 2, files: [{ path: "a.md", added: 30, removed: 4 }], uncommitted: 0, loose: [], status: "open", problem: null, attempts: 0 };
-const row = (slot: string, name: string, over: Partial<ThreadRow> = {}): ThreadRow => ({ slot, name, status: "idle", dot: "done", pill: "Done", progress: null, label: "Done", line: "", branch: null, resolved: false, since: null, asks: null, step: null, proposal: null, ...over });
+const row = (slot: string, name: string, over: Partial<ThreadRow> = {}): ThreadRow => ({ slot, name, status: "idle", dot: "done", pill: "Done", progress: null, label: "Done", line: "", branch: null, resolved: false, since: null, asks: null, askKind: null, step: null, proposal: null, ...over });
 const view: ThreadsView = {
   lead: "lead",
   groups: [

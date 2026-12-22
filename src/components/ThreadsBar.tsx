@@ -1,14 +1,15 @@
 import { useId, useState } from "react";
 import { api } from "../api";
 import { useChatState } from "../lib/canvasContext";
-import { threadsLine, visibleProposals, type ThreadGroup, type ThreadsView } from "../lib/threads";
-import type { ThreadSuggestion } from "../types";
+import { askCardsOf, mergeAskOf, threadsLine, threadsWords, visibleProposals, type ThreadGroup, type ThreadsView } from "../lib/threads";
+import type { AgentTodo, ThreadSuggestion } from "../types";
 import { MergeCard } from "./MergeCard";
 import { NewAgent } from "./NewAgent";
 import { ApprovalsSwitch } from "./ApprovalsSwitch";
 import { ReviewMenu } from "./ReviewMenu";
 import { ThreadAccount } from "./ThreadsPane";
-import { ThreadPills } from "./ThreadPills";
+import { AgentPlanSheet } from "./AgentPlanSheet";
+import { ThreadAsks } from "./ThreadAsks";
 
 interface Props {
   /** The chat on screen. */
@@ -33,14 +34,19 @@ interface Props {
    * opening upward, and the merges are on the threads' cards there.
    */
   onShowPane?: () => void;
+  /** A card's Answer: docks the thread's question where the box is. */
+  onAnswer?: (slot: string) => void;
+  /** The chat's checklist: it sits on the line's row, so the box has it only when there is no line. */
+  todos?: AgentTodo[];
 }
 
 /**
- * What sits over a chat's box about its threads, as the Claude app shows them: the merges its threads wait on, then one slim
- * line ("3 threads · 1 needs you · 2 working") that opens upward into the threads grouped Waiting on you, Working and Idle.
- * A thread has the way back to the chat that started it instead.
+ * What sits over a chat's box about its threads, one job each: a card for what needs the user (a question, a merge, a thread
+ * that stopped on an error, stacked when several wait), and one quiet line ("◌ 4 working · 7 threads ›") that opens the
+ * threads, in the side pane on a coordinator and upward over the box elsewhere. A thread has the way back to the chat that
+ * started it instead. With nothing to say, nothing sits there.
  */
-export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNewOpen, onResolve, onRetryAccount, onShowPane }: Props) {
+export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNewOpen, onResolve, onRetryAccount, onShowPane, onAnswer, todos = [] }: Props) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [resolvedOpen, setResolvedOpen] = useState(false);
@@ -49,11 +55,17 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
   const proposals = visibleProposals(leadState?.proposals ?? [], parent ? slot : null);
   const suggestions = parent ? [] : (leadState?.suggestions ?? []);
   const shown = { open: newOpen, setOpen: onNewOpen };
+  const answer = onAnswer ?? (() => {});
+  // A merge still to answer is a card; one answered (merged, "not yet") stays a quiet line with its own button.
+  const settled = proposals.filter((p) => p.status !== "open");
+  const cards = askCardsOf(view);
 
-  if (parent)
+  if (parent) {
+    const own = proposals.filter((p) => p.status === "open").map((p) => mergeAskOf(p));
     return (
       <div className="threads">
-        {proposals.length > 0 && <Merges proposals={proposals} />}
+        {own.length > 0 && <ThreadAsks cards={own} onAnswer={answer} onOpen={onOpen} />}
+        {settled.length > 0 && <Merges proposals={settled} />}
         <button type="button" className="threads-back" aria-label={`Back to ${parent.title}`} onClick={() => onOpen(parent.slot)}>
           <svg className="threads-back-mark" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <path d="M6.5 2 3.5 5 6.5 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -62,6 +74,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
         </button>
       </div>
     );
+  }
 
   if (!view)
     return (canStart && newOpen) || suggestions.length > 0 ? (
@@ -76,25 +89,28 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
     ) : null;
 
   const words = threadsLine(view.counts);
+  const control = threadsWords(view.counts, cards.length);
   if (onShowPane)
     return (
       <section className="threads">
+        {cards.length > 0 && <ThreadAsks cards={cards} onAnswer={answer} onOpen={onOpen} />}
+        {settled.length > 0 && <Merges proposals={settled} />}
         {suggestions.length > 0 && <Suggested lead={slot} suggestions={suggestions} />}
-        <ThreadPills view={view} onOpen={onOpen} />
         <div className="threads-tools">
           <button type="button" className="threads-handle" aria-label={`Threads, ${words}. Show them in the side pane`} onClick={onShowPane}>
-            <CoordinatorMark />
-            <ThreadsWords counts={view.counts} />
+            <ThreadsWords control={control} />
             <svg className="threads-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
               <path d="M3.5 2 6.5 5 3.5 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
+          <AgentPlanSheet todos={todos} />
         </div>
       </section>
     );
   return (
     <section className={`threads${open ? " open" : ""}`}>
-      {proposals.length > 0 && <Merges proposals={proposals} />}
+      {cards.length > 0 && <ThreadAsks cards={cards} onAnswer={answer} onOpen={onOpen} />}
+      {settled.length > 0 && <Merges proposals={settled} />}
       {suggestions.length > 0 && <Suggested lead={slot} suggestions={suggestions} />}
       <div id={id} className="threads-details" role="region" aria-label="Threads" aria-hidden={!open} inert={!open}>
         <div className="threads-card">
@@ -122,7 +138,6 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
           )}
         </div>
       </div>
-      {!open && <ThreadPills view={view} onOpen={onOpen} />}
       <div className="threads-tools">
         <button
           type="button"
@@ -138,8 +153,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
             }
           }}
         >
-          <ThreadsMark />
-          <span className="threads-words" aria-hidden="true">{words}</span>
+          <ThreadsWords control={control} />
           <svg className="threads-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <path d="M2 6.5 5 3.5 8 6.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -156,6 +170,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
             <NewAgent main={slot} shown={shown} />
           </>
         )}
+        <AgentPlanSheet todos={todos} />
       </div>
     </section>
   );
@@ -253,40 +268,19 @@ function Merges({ proposals }: { proposals: Parameters<typeof MergeCard>[0]["pro
   );
 }
 
-/** The line's words, with what needs the user lit: "3 threads · 1 needs you · 1 working". */
-function ThreadsWords({ counts }: { counts: ThreadsView["counts"] }) {
-  const parts = threadsLine(counts).split(" · ");
+/** The line's words, led by a small ring that turns while a thread works: "◌ 4 working · 2 need you · 7 threads". */
+function ThreadsWords({ control }: { control: ReturnType<typeof threadsWords> }) {
   return (
-    <span className="threads-words" aria-hidden="true">
-      {parts.map((p, i) => (
-        <span key={i}>
-          {i > 0 && " · "}
-          <span className={/need/.test(p) ? "threads-needs" : undefined}>{p}</span>
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** A coordinator's mark: a hub and the threads around it. */
-export function CoordinatorMark({ className = "threads-mark coord" }: { className?: string }) {
-  return (
-    <svg className={className} width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-      <circle cx="7" cy="7" r="2.2" fill="currentColor" />
-      <circle cx="7" cy="1.8" r="1.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
-      <circle cx="2" cy="10.8" r="1.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
-      <circle cx="12" cy="10.8" r="1.4" fill="none" stroke="currentColor" strokeWidth="1.2" />
-      <path d="M7 4.8V3.2M5.2 8.3 3.2 9.9M8.8 8.3l2 1.6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-/** Branches from one line: a chat and the threads it started. */
-function ThreadsMark() {
-  return (
-    <svg className="threads-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-      <path d="M3 1.5v9M3 4.5c0 2 1.5 2.5 3.5 2.5H9" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <circle cx="9.5" cy="7" r="1.3" fill="currentColor" />
-    </svg>
+    <>
+      <span className={`threads-spin${control.busy ? " busy" : ""}`} aria-hidden="true" />
+      <span className="threads-words" aria-hidden="true">
+        {control.parts.map((p, i) => (
+          <span key={i}>
+            {i > 0 && " · "}
+            <span className={p.needs ? "threads-needs" : undefined}>{p.text}</span>
+          </span>
+        ))}
+      </span>
+    </>
   );
 }

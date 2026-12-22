@@ -80,6 +80,10 @@ suggestions?: Array<RemoteThreadSuggestion>,
  */
 ready_to_merge?: boolean, 
 /**
+ * Its session ended on its own with an error (not stopped by the user). Left out when it didn't.
+ */
+failed?: boolean, 
+/**
  * It has had its cap of automatic turns in a row: its threads' notes wait until the user says Continue
  * (`ContinueAutoTurns`) or writes to it. Only from a Mac whose Welcome lists "autoturns".
  */

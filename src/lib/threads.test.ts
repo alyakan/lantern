@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, type MergeProposal, type State } from "../store";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
-import { parentOf, parkedToSeed, threadQuestion, threadsLine, threadsOf } from "./threads";
+import { askCardsOf, parentOf, parkedToSeed, threadQuestion, threadsLine, threadsOf } from "./threads";
 import { describeStep } from "./activity";
 import { POST_PREFIX } from "./chatHooks";
 
@@ -235,5 +235,40 @@ describe("a window opened after a thread parked", () => {
     expect(chatsReducer(c, { type: "in", slot: "later", action: { type: "ui_event", event: { kind: "thread_parked", parked: true } } })).toBe(c);
     c = chatsReducer(c, { type: "in", slot: "w1", action: { type: "ui_event", event: { kind: "thread_parked", parked: true } } });
     expect(c.slots.w1.threadParked).toBe(true);
+  });
+});
+
+describe("askCardsOf: what over the box needs the user", () => {
+  const question = (text: string): Partial<State> => ({ status: "running", items: [{ type: "permission", id: "q", toolName: "AskUserQuestion", input: { questions: [{ question: text }] }, decision: null }] as State["items"] });
+  const failed: Partial<State> = { status: "ended", banner: { kind: "error", text: "It stopped." } as State["banner"] };
+  const cards = (c: Chats) => askCardsOf(threadsOf(c, "s1"));
+
+  it("has nothing when no thread needs the user, even with threads working", () => {
+    expect(cards(initialChats(lead))).toEqual([]);
+    expect(cards(set(three(), "w2", { status: "running", items: [] }))).toEqual([]);
+  });
+
+  it("makes a card for a question, with who asks, the words and Answer", () => {
+    const [card] = cards(set(three(), "w2", question("Keep the old lock for hand runs?")));
+    expect(card).toMatchObject({ kind: "question", slot: "w2", name: "Sync layer", text: "Keep the old lock for hand runs?", action: "Answer" });
+  });
+
+  it("makes a card for a tool approval that says Look, and for a merge that says Merge…", () => {
+    let c = set(three(), "s1", { proposals: [{ ...proposal("w1"), summary: "Fixes checked, security check passed." }] });
+    const all = cards(c);
+    expect(all.map((a) => [a.kind, a.slot, a.action])).toEqual([["approval", "w2", "Look"], ["merge", "w1", "Merge…"]]);
+    expect(all[0].text).toMatch(/^Asks to use /);
+    expect(all[1]).toMatchObject({ name: "Login form", text: "Fixes checked, security check passed." });
+    expect(all[1].proposal?.worker).toBe("w1");
+    c = set(c, "w3", failed);
+    expect(cards(c).map((a) => a.kind)).toEqual(["approval", "merge", "failed"]);
+  });
+
+  it("makes a card for a thread that stopped on an error, but not for one stopped on purpose or one marked done", () => {
+    const [card] = cards(set(set(three(), "w2", { status: "idle", items: [] }), "w3", failed));
+    expect(card).toMatchObject({ kind: "failed", slot: "w3", action: "Look" });
+    expect(cards(set(set(three(), "w2", { status: "idle", items: [] }), "w3", { status: "ended", banner: null })).length).toBe(0);
+    const resolved = chatsReducer(set(set(three(), "w2", { status: "idle", items: [] }), "w3", failed), { type: "set_resolved", slot: "w3", resolved: true });
+    expect(cards(resolved)).toEqual([]);
   });
 });

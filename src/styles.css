@@ -672,13 +672,16 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .threads-merges { display: flex; flex-direction: column; gap: 8px; max-height: min(320px, 40vh); overflow-y: auto; overscroll-behavior: contain; margin-bottom: 6px; }
 .threads-tools { position: relative; display: flex; align-items: center; gap: 6px; }
 .threads-handle, .threads-back { display: flex; align-items: center; gap: 8px; border: 0; border-radius: var(--radius); padding: 4px 6px; background: transparent; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); cursor: pointer; transition: color 0.15s, background-color 0.15s; }
-.threads-handle { flex: 1; min-width: 0; }
+.threads-handle { flex: none; max-width: 100%; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); padding: 3px 11px 3px 9px; }
+/* The checklist sits on the line's row when there is room, and under it when there isn't. */
+.threads-tools { flex-wrap: wrap; }
+.threads-tools:has(.agent-plan) { align-items: flex-end; }
+.threads-tools .agent-plan { flex: 1 1 300px; margin: 0; min-width: 0; }
 .threads-back { align-self: flex-start; }
 .threads-handle:hover, .threads-back:hover { color: var(--text); background: var(--bg-hover); }
 .threads-handle:focus-visible, .threads-back:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
-.threads-mark { flex: none; color: var(--accent); }
 .threads-back-mark { flex: none; }
-.threads-words, .threads-back-text { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.threads-words, .threads-back-text { min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .threads-chevron { flex: none; transition: transform 0.2s var(--ease-out); }
 .threads.open .threads-chevron { transform: rotate(180deg); }
 .threads-new, .threads-tools .canvas-fit { flex: none; height: var(--pill-s); padding: 0 9px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: none; color: var(--text-2); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
@@ -3952,7 +3955,6 @@ button.permission-quiet { color: var(--text-2); }
   to merge its branch, counts and Merge.
 */
 .tab-count.attention { color: var(--attn-text); font-weight: 600; }
-.threads-mark.coord { color: var(--accent-ink); }
 .threads-needs { color: var(--attn-text); font-weight: 600; }
 .tp { display: flex; flex-direction: column; gap: 18px; padding: 14px 16px 20px; overflow-y: auto; min-height: 0; }
 .tp-group { display: flex; flex-direction: column; gap: 6px; }
@@ -4069,25 +4071,31 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .threads-suggestion-start { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: none; background: var(--fill-tertiary); color: var(--text); font-weight: 500; font-size: calc(13px * var(--font-scale)); }
 .threads-suggestion-start:hover:not(:disabled) { background: var(--fill-hover); }
 .threads-suggestion-dismiss { height: 30px; border: none; background: none; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); }
-/* The threads line's pills: a dot, what the thread is doing, and a thin bar for its checklist. */
-.tpills { display: flex; gap: 8px; margin: 0 0 6px; padding: 0 0 2px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
-.tpills li { flex: none; }
-.tpill { display: flex; flex-direction: column; gap: 4px; width: 180px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--pane); color: var(--text); text-align: left; cursor: pointer; font-size: calc(12px * var(--font-scale)); transition: background-color 0.15s, border-color 0.15s; }
-.tpill:hover { background: var(--bg-hover); border-color: var(--line-strong); }
-.tpill:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
-.tpill-top { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
-.tpill-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tpill-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--faint); }
-.tpill-dot.working { background: var(--working); animation: agents-pulse 1.2s ease-in-out infinite; }
-.tpill-dot.parked { background: var(--faint); }
-.tpill-dot.needs { background: var(--attn); }
-.tpill-dot.done { background: var(--add); }
-.tpill-step { color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tpill-bar { display: block; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
-.tpill-bar b { display: block; height: 100%; background: var(--accent); }
-.tpill.done .tpill-bar b { background: var(--add); }
-@media (prefers-reduced-motion: reduce) { .tpill-dot.working { animation: none; } }
-
+/* The cards over the box for what needs the user: one at a time, a hint of the next behind it. */
+.asks { position: relative; margin: 0 0 8px; }
+.ask { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 12px; border: 1px solid var(--line-strong); border-left: 3px solid var(--attn); border-radius: var(--radius-chip); background: var(--field); color: var(--text); }
+.asks.failed .ask { border-left-color: var(--del); }
+.asks.stacked::before, .asks.stacked::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -5px; height: 12px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-chip) var(--radius-chip); background: var(--pane); }
+.asks.stacked::after { left: 16px; right: 16px; bottom: -9px; opacity: 0.6; }
+.asks.stacked { margin-bottom: 12px; }
+.ask-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ask-kicker { font-size: calc(11.5px * var(--font-scale)); font-weight: 600; color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ask-words { font-size: calc(13px * var(--font-scale)); line-height: 1.35; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ask-pager { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.ask-count { min-width: 38px; text-align: center; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
+button.ask-arrow { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; min-height: 0; padding: 0; border: none; border-radius: var(--radius-pill); background: none; color: var(--text-2); }
+button.ask-arrow:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+button.ask-arrow:disabled { opacity: 0.35; cursor: default; }
+.ask-chev { width: 6px; height: 6px; border-left: 1.75px solid currentColor; border-bottom: 1.75px solid currentColor; border-radius: 1px; transform: translateX(1.5px) rotate(-135deg); }
+.ask-chev.back { transform: translateX(-1.5px) rotate(45deg); }
+button.ask-action { flex: none; height: 28px; padding: 0 14px; border: 0.5px solid var(--accent-edge); border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); font-size: calc(12.5px * var(--font-scale)); font-weight: 600; cursor: pointer; }
+button.ask-action:hover { filter: brightness(0.97); }
+button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+/* The ring that leads the quiet line: still when nothing works, turning while a thread does. */
+.threads-spin { flex: none; width: 11px; height: 11px; box-sizing: border-box; border: 1.5px solid var(--line-strong); border-radius: 50%; }
+.threads-spin.busy { border-color: var(--line-strong); border-top-color: var(--working); animation: threads-spin 0.9s linear infinite; }
+@keyframes threads-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .threads-spin.busy { animation: none; border-color: var(--working); } }
 /* A thread's story: the header over its conversation, and its Ready to merge sheet. */
 .story { flex: none; margin: 12px 0 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--pane); display: flex; flex-direction: column; gap: 8px; }
 .story-crumb { display: flex; align-items: center; gap: 6px; font-size: calc(12.5px * var(--font-scale)); min-width: 0; }

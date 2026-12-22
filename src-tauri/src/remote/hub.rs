@@ -67,6 +67,8 @@ pub struct ChatInfo {
     pub ready_to_merge: bool,
     /// It has had its cap of automatic turns in a row (said by its AutoPaused).
     pub auto_paused: bool,
+    /// Its session ended on its own with an error code (not stopped by the user, not a clean end); a new session clears it.
+    pub failed: bool,
     /// For a thread: how far its own checklist has got, the step it is on, and whether it is parked on a background job.
     pub progress: Option<super::protocol::RemoteThreadProgress>,
 }
@@ -180,6 +182,8 @@ struct Log {
     /// A merge proposal for it is open: its Lead said so (MergeProposed) and nothing has ended it (MergeResolved).
     merge_open: bool,
     auto_paused: bool,
+    /// Its last session ended with a non-zero exit code.
+    failed: bool,
 }
 
 impl Log {
@@ -298,6 +302,7 @@ impl Log {
             suggestions: self.suggestions.clone(),
             ready_to_merge: self.merge_open,
             auto_paused: self.auto_paused,
+            failed: self.failed,
             progress: self.team.as_ref().and_then(|_| self.thread_progress()),
         }
     }
@@ -366,13 +371,14 @@ impl Log {
                 self.pending.remove(request_id);
             }
             UiEvent::SessionStarted { session_id, cwd, .. } => {
-                (self.ended, self.asleep) = (false, false);
+                (self.ended, self.asleep, self.failed) = (false, false, false);
                 self.pending.clear();
                 self.session_id = Some(session_id.clone());
                 self.folder.get_or_insert_with(|| cwd.clone());
             }
-            UiEvent::SessionEnded { .. } => {
+            UiEvent::SessionEnded { code, .. } => {
                 (self.working, self.ended) = (false, true);
+                self.failed = matches!(code, Some(c) if *c != 0);
                 self.pending.clear();
                 self.background.clear();
                 self.parked = false;
@@ -1326,6 +1332,19 @@ mod tests {
         for tool in ["Bash", "BashOutput", "Skill", "Agent", "Task", "advisor", "mcp__github__get_file"] {
             assert!(output_may_be_read(tool), "{tool}");
         }
+    }
+
+    #[test]
+    fn a_session_that_ends_with_an_error_code_is_failed_until_a_new_one_starts() {
+        let hub = hub();
+        hub.opened("a", "/p");
+        assert!(!hub.chat("a").unwrap().failed);
+        feed(&hub, "a", vec![UiEvent::SessionEnded { code: Some(0), stderr_tail: String::new() }]);
+        assert!(!hub.chat("a").unwrap().failed, "a clean end is not a failure");
+        feed(&hub, "a", vec![UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }]);
+        assert!(hub.chat("a").unwrap().failed);
+        feed(&hub, "a", vec![UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }]);
+        assert!(!hub.chat("a").unwrap().failed, "a new session clears it");
     }
 
     #[test]

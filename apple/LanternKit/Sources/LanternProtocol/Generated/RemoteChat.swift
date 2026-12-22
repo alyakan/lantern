@@ -15,6 +15,8 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     public var autoPaused: Bool?
     /// This chat is its project's coordinator. Left out when it isn't, and from a Mac that doesn't say.
     public var coordinator: Bool?
+    /// Its session ended on its own with an error (not stopped by the user). Left out when it didn't.
+    public var failed: Bool?
     public var lastSeq: Int
     /// For a team's agent: the slot of the Lead it reports to, which the phone lists it under. None for any other chat, and from a
     /// Mac that doesn't say.
@@ -55,12 +57,13 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// Chat, Step by step or Team, as the Mac's window says (None until it has, or from a Mac that doesn't).
     public var workflow: RemoteWorkflow?
 
-    public init(account: String? = nil, activeAt: Int, answersApprovals: Bool? = nil, autoPaused: Bool? = nil, coordinator: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, progress: RemoteThreadProgress? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, readyToMerge: Bool? = nil, resolved: Bool? = nil, role: String? = nil, session: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
+    public init(account: String? = nil, activeAt: Int, answersApprovals: Bool? = nil, autoPaused: Bool? = nil, coordinator: Bool? = nil, failed: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, progress: RemoteThreadProgress? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, readyToMerge: Bool? = nil, resolved: Bool? = nil, role: String? = nil, session: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
         self.account = account
         self.activeAt = activeAt
         self.answersApprovals = answersApprovals
         self.autoPaused = autoPaused
         self.coordinator = coordinator
+        self.failed = failed
         self.lastSeq = lastSeq
         self.lead = lead
         self.pending = pending
@@ -88,6 +91,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         case answersApprovals = "answers_approvals"
         case autoPaused = "auto_paused"
         case coordinator
+        case failed
         case lastSeq = "last_seq"
         case lead
         case pending
@@ -116,6 +120,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         answersApprovals = try c.decodeIfPresent(Bool.self, forKey: .answersApprovals)
         autoPaused = try c.decodeIfPresent(Bool.self, forKey: .autoPaused)
         coordinator = try c.decodeIfPresent(Bool.self, forKey: .coordinator)
+        failed = try c.decodeIfPresent(Bool.self, forKey: .failed)
         lastSeq = try c.decode(Int.self, forKey: .lastSeq)
         lead = try c.decodeIfPresent(String.self, forKey: .lead)
         pending = try c.decodeIfPresent(RemotePending.self, forKey: .pending)
@@ -144,6 +149,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         try c.encodeIfPresent(answersApprovals, forKey: .answersApprovals)
         try c.encodeIfPresent(autoPaused, forKey: .autoPaused)
         try c.encodeIfPresent(coordinator, forKey: .coordinator)
+        try c.encodeIfPresent(failed, forKey: .failed)
         try c.encode(lastSeq, forKey: .lastSeq)
         try c.encodeIfPresent(lead, forKey: .lead)
         try c.encodeIfPresent(pending, forKey: .pending)

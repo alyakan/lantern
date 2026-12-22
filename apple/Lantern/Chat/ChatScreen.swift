@@ -23,6 +23,10 @@ struct ChatScreen: View {
         @State private var running: RunRequest?
     #endif
     @State private var activity: StepsRow?
+    /// The thread whose question the user pressed Answer on: it docks where the box is until it is answered.
+    @State private var answering: String?
+    /// The thread whose Ready to merge sheet its card opened.
+    @State private var mergeFor: MergeTarget?
     /// The Cards deck open full screen, by its message's id.
     #if DEBUG
         @State private var deck: DeckRequest? = Fixture.requested == .chat && ["deck", "deckend"].contains(Fixture.at ?? "") ? DeckRequest(id: "d1") : nil
@@ -226,20 +230,34 @@ struct ChatScreen: View {
         let view = model.sync.state.views[slot]
         let working = chat?.status == .working
         let docked = dockedPrompt(in: view)
-        let threadAsk = docked == nil ? allowed?.thread ?? threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot) : nil
+        // A thread's question docks only once Answer was pressed on its card; until then the card says who asks and what.
+        let threadAsk = docked == nil ? allowed?.thread ?? answering.flatMap { threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot, only: $0) } : nil
         // The threads' button: worked out once, for the button and for the animation that brings it in and out.
         let now = Int(Date().timeIntervalSince1970 * 1000)
         let sync = model.sync.state
         let others = otherChatsOf(sync.chats, coordinator: slot, now: now, workingSince: sync.workingSince)
         let threadsButton = threadsButtonOf(threads: threadsOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince), others: others)
-        let pills = threadPillsOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince, waiting: sync.waiting)
+        // What needs you, as cards over the box (none while a prompt is open there, or a question is being answered).
+        let asks = docked == nil && threadAsk == nil && threadPillsShown ? threadAsksOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince, waiting: sync.waiting) : []
         VStack(spacing: 0) {
             // What a coordinator suggests stays over whatever holds the box; its threads' button sits beside it.
             SuggestedCard(slot: slot)
-            // One pill per open thread (its step and how far its checklist has got), when the Mac sends that.
-            if threadPillsShown, !pills.isEmpty {
-                ThreadPillsRow(pills: pills, open: openThread)
-                    .transition(.opacity)
+            // The one thing that needs you, or the few, stacked: a question, a merge, a thread that stopped on an error.
+            if !asks.isEmpty {
+                ThreadAskStack(asks: asks) { ask in
+                    switch ask.action {
+                    case .answer: answering = ask.slot
+                    case .merge: mergeFor = MergeTarget(id: ask.slot)
+                    case .look: openThread(ask.slot)
+                    }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            // The checklist: one quiet line across the full width, over the box and the threads button alike.
+            if docked == nil, threadAsk == nil, chat?.status != .asleep {
+                PlanCard(todos: view?.todos ?? [])
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
             }
             // No shared GlassEffectContainer: inside one, iOS draws the glass as a layer over the shapes' own content, and the
             // threads' count (which hangs off its circle) went under it. Each shape is its own glass.
@@ -271,8 +289,6 @@ struct ChatScreen: View {
                                 AutoPausedBar(slot: slot, text: line)
                                     .transition(.opacity)
                             }
-                            PlanCard(todos: view?.todos ?? [])
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
                             Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop, trailing: threadsButton != nil ? 8 : 12)
                         }
                         .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
@@ -286,6 +302,17 @@ struct ChatScreen: View {
             .animation(.smooth(duration: 0.3), value: threadsButton != nil)
         }
         .frame(maxWidth: 760)
+        .animation(.smooth(duration: 0.3), value: asks.map(\.id))
+        .onChange(of: model.sync.state.waiting.map(\.requestId)) {
+            // Answered (here, or on the Mac): the question is gone, so the box comes back and the card with it.
+            if let thread = answering, threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot, only: thread) == nil, allowed?.thread == nil { answering = nil }
+        }
+        .sheet(item: $mergeFor) { thread in
+            ReadyToMergeSheet(slot: thread.id)
+                .themed()
+                .environment(model)
+                .presentationDetents([.medium, .large])
+        }
     }
 
     /// Whether the Mac sends progress, stories and merge sheets (a fixture has no Mac, so it says yes).
@@ -898,5 +925,10 @@ private final class Drawn {
 
 /// A Cards deck to open, by its message's id.
 struct DeckRequest: Identifiable {
+    let id: String
+}
+
+/// The thread a card's Merge… opens the Ready to merge sheet for.
+private struct MergeTarget: Identifiable {
     let id: String
 }

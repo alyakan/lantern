@@ -44,6 +44,8 @@ export interface ThreadRow {
   since: number | null;
   /** Waiting: what it asks ("Should the form remember the email?", "Asks to run npm test"); null otherwise. */
   asks: string | null;
+  /** Waiting: whether the ask is a question for the user or a tool's approval; null when it asks nothing. */
+  askKind: "question" | "approval" | null;
   /** Working: what it is doing now ("Editing src/store.ts") and how many steps its turn has taken. */
   step: { text: string; count: number } | null;
   /** Ready to merge: the lead's open proposal for its branch. */
@@ -106,7 +108,8 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
     // A merge to approve is the user's to answer before anything else the thread says.
     const label = ready && status !== "waiting" ? "Ready to merge" : statusLabel(status, "worker", ready, s.agentAsleep);
     const resolved = !!meta.resolved;
-    const asks = status === "waiting" ? asksOf(s.items) : null;
+    const ask = status === "waiting" ? asksOf(s.items) : null;
+    const asks = ask?.text ?? null;
     const progress = progressOf(s.todos);
     const parked = status === "idle" && s.threadParked && s.backgroundTasks.length > 0 && !ready;
     const dot: ThreadDot = status === "waiting" ? "needs" : parked ? "parked" : status === "working" || status === "starting" ? "working" : "done";
@@ -123,6 +126,7 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
       resolved,
       since: lastAsked(s.items),
       asks,
+      askKind: ask?.kind ?? null,
       step: status === "working" || status === "starting" ? stepOf(s.items, s.folder) : null,
       proposal,
       ...(accounts[slot] ? { account: accounts[slot] } : {}),
@@ -162,14 +166,14 @@ function lastAsked(items: ChatItem[]): number | null {
 }
 
 /** What a waiting thread asks: its question's words, or the tool it wants to use. */
-function asksOf(items: ChatItem[]): string | null {
+function asksOf(items: ChatItem[]): { text: string; kind: "question" | "approval" } | null {
   const item = items.find((it): it is PermissionItem => it.type === "permission" && it.decision === null);
   if (!item) return null;
   if (item.toolName === QUESTION_TOOL) {
     const q = (item.input as { questions?: { question?: unknown }[] } | null)?.questions?.[0]?.question;
-    return typeof q === "string" && q.trim() ? q.trim() : "Has a question for you";
+    return { text: typeof q === "string" && q.trim() ? q.trim() : "Has a question for you", kind: "question" };
   }
-  return `Asks to use ${stepLabel({ type: "tool", id: item.id, name: item.toolName, summary: "", status: "running", output: null, edit: null, children: [] })}`;
+  return { text: `Asks to use ${stepLabel({ type: "tool", id: item.id, name: item.toolName, summary: "", status: "running", output: null, edit: null, children: [] })}`, kind: "approval" };
 }
 
 /** What a working thread is doing now, and how many steps its current turn has taken (subagents' steps not counted). */
@@ -199,6 +203,42 @@ export function threadsLine({ total, waiting, ready = 0, working, resolved = 0 }
 
 type PermissionItem = Extract<ChatItem, { type: "permission" }>;
 
+/** What a card over the box asks of the user: a question to answer, a tool to allow, a branch to merge, a thread that stopped. */
+export type AskKind = "question" | "approval" | "merge" | "failed";
+
+/**
+ * One thread that needs the user, as a card over the box says it: who, the words, and the button that does the thing. Only
+ * these four things get a card; a thread at work, or done, or stopped on purpose, never does.
+ */
+export interface AskCard {
+  key: string;
+  kind: AskKind;
+  slot: string;
+  name: string;
+  text: string;
+  /** The card's button: Answer opens the question, Merge… the Ready to merge sheet, Look the thread's chat. */
+  action: "Answer" | "Merge…" | "Look";
+  /** Merge: the lead's open proposal for the thread's branch. */
+  proposal: MergeProposal | null;
+}
+
+/** The card for a branch that waits on the user's merge. */
+export function mergeAskOf(proposal: MergeProposal, name: string = proposal.name): AskCard {
+  return { key: `merge:${proposal.worker}`, kind: "merge", slot: proposal.worker, name, text: proposal.summary || "Its branch is ready to merge.", action: "Merge…", proposal };
+}
+
+/** The cards for a chat's threads, in the order they matter: what Claude asked, then merges, then failures. Empty when nothing needs the user. */
+export function askCardsOf(view: ThreadsView | null): AskCard[] {
+  if (!view) return [];
+  const rows = view.groups.flatMap((g) => g.rows);
+  const card = (r: ThreadRow, kind: AskKind, text: string, action: AskCard["action"]): AskCard => ({ key: `${kind}:${r.slot}`, kind, slot: r.slot, name: r.name, text, action, proposal: r.proposal });
+  return [
+    ...rows.filter((r) => r.status === "waiting" && r.askKind).map((r) => (r.askKind === "question" ? card(r, "question", r.asks ?? "", "Answer") : card(r, "approval", r.asks ?? "", "Look"))),
+    ...rows.filter((r) => r.status !== "waiting" && !r.resolved && r.proposal).map((r) => mergeAskOf(r.proposal!, r.name)),
+    ...rows.filter((r) => r.status === "failed" && !r.resolved).map((r) => card(r, "failed", "It stopped on an error.", "Look")),
+  ];
+}
+
 /** A thread's question, waiting on the user: which thread, its name, and the card. */
 export interface ThreadQuestion {
   slot: string;
@@ -209,12 +249,12 @@ export interface ThreadQuestion {
 /**
  * The first question one of chat `lead`'s threads is waiting on the user to answer, to dock in the lead's chat where its
  * message box is (the user is looking there, not at the thread). Only questions: a thread's ask to use a tool stays in its
- * own chat. Null when none waits, or `lead` is a thread itself.
+ * own chat. Null when none waits, or `lead` is a thread itself. `only`: just that thread's (the one the user pressed Answer on).
  */
-export function threadQuestion(chats: Chats, lead: string): ThreadQuestion | null {
+export function threadQuestion(chats: Chats, lead: string, only?: string | null): ThreadQuestion | null {
   if (!chats.slots[lead] || chats.agents[lead]) return null;
   for (const [slot, meta] of Object.entries(chats.agents)) {
-    if (meta.parent !== lead) continue;
+    if (meta.parent !== lead || (only && slot !== only)) continue;
     const item = chats.slots[slot]?.items.find((it): it is PermissionItem => it.type === "permission" && it.toolName === QUESTION_TOOL && it.decision === null);
     if (item) return { slot, name: meta.name, item };
   }
@@ -251,4 +291,13 @@ export function visibleProposals(all: MergeProposal[], worker: string | null): M
 export function parkedToSeed(parked: string[], slots: string[]): string[] {
   const have = new Set(slots);
   return parked.filter((slot) => have.has(slot));
+}
+
+/** The words of the quiet control over the box: "4 working · 2 need you · 7 threads". `busy`: something is at work (it spins). */
+export function threadsWords({ total, working }: Pick<ThreadCounts, "total" | "working">, asks: number): { parts: { text: string; needs?: boolean }[]; busy: boolean } {
+  const parts: { text: string; needs?: boolean }[] = [];
+  if (working) parts.push({ text: total === 1 && !asks ? "Working" : `${working} working` });
+  if (asks) parts.push({ text: `${asks} ${asks === 1 ? "needs" : "need"} you`, needs: true });
+  parts.push({ text: total === 1 ? "1 thread" : `${total} threads` });
+  return { parts, busy: working > 0 };
 }
