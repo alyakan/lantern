@@ -51,6 +51,11 @@ struct AddCodeSheet: View {
                         .padding(.horizontal, 16)
                 }
                 if source == .paste { paste } else { fromFile }
+            }
+            .padding(.top, 8)
+            // The button is a system bar: what scrolls under it is lifted clear of it at the end of the scroll and softened by the
+            // scroll edge effect, never cut by a drawn fade. What fits sits above it and never goes under it.
+            .safeAreaBar(edge: .bottom) {
                 Button {
                     finish()
                 } label: {
@@ -64,9 +69,9 @@ struct AddCodeSheet: View {
                 .foregroundStyle(theme.onAccent)
                 .disabled(!ready)
                 .padding(.horizontal, 16)
+                .padding(.top, 12)
                 .padding(.bottom, 8)
             }
-            .padding(.top, 8)
             .navigationTitle("Add code")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -78,63 +83,83 @@ struct AddCodeSheet: View {
         .task(id: query) { await search() }
     }
 
+    /// The Paste page lays itself out to the room it has (the keyboard takes half the sheet): the code card takes what the
+    /// language row leaves, so neither is cut and nothing sits under the button. Only when even the smallest card won't fit
+    /// (a phone on its side with the keyboard up) does it scroll, and then the button's bar lifts the end clear of it.
     private var paste: some View {
-        ScrollView {
+        ViewThatFits(in: .vertical) {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text((codeLangs.first { $0.id == lang }?.label ?? (lang.isEmpty ? "Plain text" : lang)) + (picked == nil && !lang.isEmpty ? " · guessed" : ""))
-                        .font(.lantern(.caption).weight(.bold))
-                        .textCase(.uppercase)
-                        .foregroundStyle(theme.muted)
-                    ZStack(alignment: .topLeading) {
-                        if code.isEmpty {
-                            Text("Paste or type code")
-                                .font(.system(size: 14, design: .monospaced))
-                                .foregroundStyle(theme.faint)
-                                .padding(.top, 8)
-                                .padding(.leading, 5)
-                        }
-                        TextEditor(text: $code)
-                            .font(.system(size: 14, design: .monospaced))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .scrollContentBackground(.hidden)
-                            .focused($typing)
-                            .frame(minHeight: 200)
-                    }
+                codeCard.frame(minHeight: 120, maxHeight: .infinity)
+                languages
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    codeCard.frame(height: 200)
+                    languages
                 }
-                .padding(14)
-                .background(theme.raised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Language")
-                        .font(.lantern(.caption).weight(.semibold))
-                        .textCase(.uppercase)
-                        .foregroundStyle(theme.muted)
-                        .padding(.leading, 4)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(codeLangs, id: \.id) { l in
-                                let on = l.id == lang
-                                Button { picked = l.id } label: {
-                                    Text(l.label)
-                                        .font(.lantern(.callout).weight(on ? .bold : .medium))
-                                        .foregroundStyle(theme.ink)
-                                        .padding(.horizontal, 14)
-                                        .frame(minHeight: 36)
-                                        .background(on ? theme.accent.opacity(0.22) : theme.raised, in: Capsule())
-                                        .overlay(Capsule().strokeBorder(on ? theme.accent : .clear, lineWidth: 1.5))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(on ? .isSelected : [])
-                            }
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .onAppear { typing = true }
+    }
+
+    /// Where the code is typed or pasted, under the name of its language.
+    private var codeCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text((codeLangs.first { $0.id == lang }?.label ?? (lang.isEmpty ? "Plain text" : lang)) + (picked == nil && !lang.isEmpty ? " · guessed" : ""))
+                .font(.lantern(.caption).weight(.bold))
+                .textCase(.uppercase)
+                .foregroundStyle(theme.muted)
+            ZStack(alignment: .topLeading) {
+                if code.isEmpty {
+                    Text("Paste or type code")
+                        .font(.system(size: 14, design: .monospaced))
+                        .foregroundStyle(theme.faint)
+                        .padding(.top, 8)
+                        .padding(.leading, 5)
+                }
+                TextEditor(text: $code)
+                    .font(.system(size: 14, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .scrollContentBackground(.hidden)
+                    .focused($typing)
+            }
+        }
+        .padding(14)
+        .background(theme.raised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+
+    /// The languages to pick from, in a row that scrolls sideways.
+    private var languages: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Language")
+                .font(.lantern(.caption).weight(.semibold))
+                .textCase(.uppercase)
+                .foregroundStyle(theme.muted)
+                .padding(.leading, 20)
+            // The row runs to the screen's edges and starts at the page's margin, so a chip is never cut at the margin.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(codeLangs, id: \.id) { l in
+                        let on = l.id == lang
+                        Button { picked = l.id } label: {
+                            Text(l.label)
+                                .font(.lantern(.callout).weight(on ? .bold : .medium))
+                                .foregroundStyle(theme.ink)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 36)
+                                .background(on ? theme.accent.opacity(0.22) : theme.raised, in: Capsule())
+                                .overlay(Capsule().strokeBorder(on ? theme.accent : .clear, lineWidth: 1.5))
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .contentMargins(.horizontal, 16, for: .scrollContent)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .onAppear { typing = true }
     }
 
     private var fromFile: some View {
