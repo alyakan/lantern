@@ -112,6 +112,9 @@ pub struct AppState {
     dashboards: Arc<dashboard_run::Runner>,
     /// A project's release as one card: its recipe, the state against it, the run (see ship/).
     ship: Arc<ship::service::Service>,
+    /// The one-time codes behind the window's start of a release (see remote/ship_phone.rs `Nonces`, which is also the phone's):
+    /// the window asks for one when the person confirms, and the start must carry it.
+    ship_nonces: Arc<remote::ship_phone::Nonces>,
     /// The user's to-do lists, one per project (see todos.rs).
     todos: Arc<todos::Store>,
     /// The folders whose artifacts the `lantern-artifact:` scheme serves, by key, and the theme they get (see artifacts.rs).
@@ -2407,10 +2410,28 @@ async fn ship_trust(state: State<'_, AppState>, folder: String, hash: String) ->
     .map_err(|e| e.to_string())?
 }
 
-/// Starts one of the four actions (ship, publish, install, roll back). The window sends the token of the proposal the user
-/// confirmed; the commands come from the trusted recipe, never from here.
+/// The window's device in the one-time codes: there is one window.
+const SHIP_WINDOW: &str = "window";
+
+/// The one-time code a start from the window must carry: asked for when the person confirms, for the offer `token` of `folder`.
+/// Like the phone's (see remote/ship_phone.rs), it is replay protection: it stops a start that was not just confirmed, or that is
+/// sent twice. It is not proof that the person confirmed: whatever can call this command can ask for a code.
 #[tauri::command]
-async fn ship_start(app: AppHandle, folder: String, action: String, which: Option<String>, token: String) -> Result<(), String> {
+fn ship_prepare(state: State<'_, AppState>, folder: String, token: String) -> Result<String, String> {
+    if !remote::ship_phone::token_ok(&token) {
+        return Err("That isn't an offer the card showed.".into());
+    }
+    state.ship_nonces.issue(SHIP_WINDOW, &folder, &token, now_ms().unwrap_or(0))
+}
+
+/// Starts one of the four actions (ship, publish, install, roll back). The window sends the token of the proposal the user
+/// confirmed and the code it was given when they confirmed; the commands come from the trusted recipe, never from here.
+#[tauri::command]
+async fn ship_start(app: AppHandle, folder: String, action: String, which: Option<String>, token: String, nonce: String) -> Result<(), String> {
+    // Used up here, before anything runs: a second start with the same code, or one with no confirm before it, is refused.
+    if !app.state::<AppState>().ship_nonces.take(SHIP_WINDOW, &folder, &token, &nonce, now_ms().unwrap_or(0)) {
+        return Err("Confirm again: this start wasn't confirmed just now.".into());
+    }
     ship_start_for(&app, folder, action, which, token).await
 }
 
@@ -6600,7 +6621,7 @@ pub fn run() {
                     eprintln!("lantern: removed {gone} system prompt file(s) a Lantern that stopped left behind");
                 }
             });
-            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
+            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, ship_nonces: Default::default(), todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
             // A chat's log made after its thread parked learns that from the orchestra.
             {
                 let (orchestra, hub) = (app.state::<AppState>().orchestra.clone(), app.state::<AppState>().remote.hub.clone());
@@ -6744,6 +6765,7 @@ pub fn run() {
             dashboards_list,
             ship_card,
             ship_trust,
+            ship_prepare,
             ship_start,
             ship_stop,
             ship_dismiss,

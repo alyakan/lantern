@@ -195,7 +195,8 @@ export function ShipCard({ folder }: { folder: string }) {
     setStarting(true);
     setProblem(null);
     api
-      .shipStart(folder, p.action, p.which, p.token)
+      .shipPrepare(folder, p.token)
+      .then((nonce) => api.shipStart(folder, p.action, p.which, p.token, nonce))
       .then(
         () => setConfirming(null),
         (e) => {

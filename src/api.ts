@@ -464,7 +464,9 @@ export const api = {
   /** Trusts the project's release recipe as the user read it (the hash they were shown); rejects if the file changed since. */
   shipTrust: (folder: string, hash: string) => invoke<void>("ship_trust", { folder, hash }),
   /** Starts a release action. Carries only which action and the token of the proposal the user confirmed: the Mac runs the recipe's commands, never one from here. */
-  shipStart: (folder: string, action: ShipAction, which: ShipWhich | null, token: string) => invoke<void>("ship_start", { folder, action, which, token }),
+  /** The one-time code a start must carry, asked for when the person confirms (it is replay protection, not proof of the confirm). */
+  shipPrepare: (folder: string, token: string) => invoke<string>("ship_prepare", { folder, token }),
+  shipStart: (folder: string, action: ShipAction, which: ShipWhich | null, token: string, nonce: string) => invoke<void>("ship_start", { folder, action, which, token, nonce }),
   shipStop: (folder: string) => invoke<boolean>("ship_stop", { folder }),
   shipDismiss: (folder: string) => invoke<void>("ship_dismiss", { folder }),
   /** The run going now (or the last that finished), without reading git and GitHub again. */

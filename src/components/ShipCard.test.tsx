@@ -8,6 +8,7 @@ vi.mock("../api", () => ({
   api: {
     shipCard: vi.fn(),
     shipTrust: vi.fn(),
+    shipPrepare: vi.fn(),
     shipStart: vi.fn(),
     shipStop: vi.fn(),
     shipDismiss: vi.fn(),
@@ -83,6 +84,7 @@ beforeEach(() => {
     changed = cb;
     return () => {};
   });
+  vi.mocked(api.shipPrepare).mockResolvedValue("code-1");
   vi.mocked(api.shipStart).mockResolvedValue(undefined);
   vi.mocked(api.shipTrust).mockResolvedValue(undefined);
   vi.mocked(api.shipStop).mockResolvedValue(true);
@@ -130,10 +132,14 @@ describe("ShipCard", () => {
     render(<ShipCard folder="/p" />);
     fireEvent.click(await screen.findByRole("button", { name: "Ship both" }));
     expect(api.shipStart).not.toHaveBeenCalled();
+    expect(api.shipPrepare).not.toHaveBeenCalled();
     expect(screen.getByText(`node scripts/release/draft.mjs wait 0.1.191 ${SHA}`)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
-    await waitFor(() => expect(api.shipStart).toHaveBeenCalledWith("/p", "ship", "both", "tok-ship-both"));
-    expect(vi.mocked(api.shipStart).mock.calls[0]).toHaveLength(4);
+    await waitFor(() => expect(api.shipStart).toHaveBeenCalledWith("/p", "ship", "both", "tok-ship-both", "code-1"));
+    // The code is asked for when the person confirms, for the offer they confirmed, and the start carries it.
+    expect(api.shipPrepare).toHaveBeenCalledWith("/p", "tok-ship-both");
+    expect(vi.mocked(api.shipPrepare).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.shipStart).mock.invocationCallOrder[0]);
+    expect(vi.mocked(api.shipStart).mock.calls[0]).toHaveLength(5);
   });
 
   it("can be cancelled from the confirm", async () => {
@@ -179,7 +185,7 @@ describe("ShipCard", () => {
     expect(api.shipStart).not.toHaveBeenCalled();
     expect(screen.getByText(/nothing is rebuilt/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
-    await waitFor(() => expect(api.shipStart).toHaveBeenCalledWith("/p", "publish", null, "tok-publish-"));
+    await waitFor(() => expect(api.shipStart).toHaveBeenCalledWith("/p", "publish", null, "tok-publish-", "code-1"));
   });
 
   it("shows a failed step with what it printed and why, and a Dismiss", async () => {

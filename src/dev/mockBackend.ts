@@ -2573,6 +2573,8 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           shipTrusted = true;
           void emit("ship-changed");
           return undefined;
+        case "ship_prepare":
+          return "mock-confirm-code";
         case "ship_start": {
           if (shipRun?.view.state === "running") return Promise.reject("A release is already running in this project.");
           shipPlay(a.action as ShipAction, (a.which as ShipWhich | null) ?? null);
