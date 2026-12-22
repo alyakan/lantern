@@ -553,6 +553,7 @@ mod tests {
         s.set("git fetch", Ok(String::new()));
         s.set("git diff --name-only", Ok(String::new()));
         s.set("git status --porcelain", Ok(String::new()));
+        s.set("git ls-files", Ok(String::new()));
         Arc::new(s)
     }
 

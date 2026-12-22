@@ -196,6 +196,43 @@ fn placeholders(text: &str) -> Result<Vec<String>, String> {
     Ok(found)
 }
 
+/// Programs that run the file named by their first argument: that argument has to be a script that can be pinned.
+const INTERPRETERS: [&str; 15] = ["bash", "sh", "zsh", "dash", "ksh", "node", "deno", "bun", "python", "python3", "ruby", "perl", "php", "tsx", "ts-node"];
+/// Programs that run files of the project that no script check can see (a package.json script, a Makefile, a Fastfile, a build
+/// script): a recipe may not use them, only a script file run by an interpreter.
+/// Programs that start another program from their arguments (`env bash -c ...`) are refused for the same reason.
+const RUNNERS: [&str; 25] = ["npm", "npx", "pnpm", "yarn", "bun", "bunx", "make", "gmake", "just", "task", "rake", "fastlane", "cargo", "swift", "xcodebuild", "gradle", "mvn", "env", "xargs", "nohup", "exec", "eval", "command", "time", "sudo"];
+
+/// A command may only run files that a run pins (see `pinned_paths`): a script run by an interpreter, or a plain tool (git, gh). What
+/// runs project files the pins don't cover is refused here, in words, instead of being left out of the pins without a word.
+fn check_runs_pinned_files(at: &str, command: &[String]) -> Result<(), String> {
+    let program = command[0].as_str();
+    let name = program.rsplit('/').next().unwrap_or(program);
+    if RUNNERS.contains(&name) {
+        return Err(format!("{at}: {name} runs files, or other programs, that Lantern can't check are the ones on main (a package script, a makefile, a lane): put the work in a script file and run it with bash or node"));
+    }
+    if INTERPRETERS.contains(&name) && !command.get(1).is_some_and(|a| script_path(a).is_some()) {
+        return Err(format!("{at}: {name} has to be given a script file to run, as a path with an extension like scripts/release/x.sh (an option such as -c, or a file that isn't a plain relative path, can't be checked)"));
+    }
+    if program.contains('/') && !program.starts_with('/') && script_path(program).is_none() {
+        return Err(format!("{at}: the program {program:?} is a file in the project that isn't a plain relative path with an extension, so it can't be checked"));
+    }
+    Ok(())
+}
+
+/// The plain relative path of a script an argument names (`./` taken off): letters, digits and `_-./`, no `..` and no empty part, not
+/// starting with `-`, `.` or `/`, and a last part with a letters-only extension of one to five letters. None for anything else.
+fn script_path(arg: &str) -> Option<&str> {
+    let arg = arg.strip_prefix("./").unwrap_or(arg);
+    let plain = !arg.is_empty() && arg.len() <= 200 && arg.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/')) && !arg.starts_with(['/', '-', '.']) && !arg.split('/').any(|p| p == ".." || p.is_empty());
+    if !plain {
+        return None;
+    }
+    let file = arg.rsplit_once('/').map_or(arg, |(_, f)| f);
+    // A script has a name and a letters-only extension (.sh, .mjs, .py): a version like 0.1 or a ref like origin/main has none.
+    file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphabetic())).then_some(arg)
+}
+
 fn check_command(at: &str, command: &[String], allowed: &[&str]) -> Result<(), String> {
     if command.is_empty() || command.len() > MAX_ARGS {
         return Err(format!("{at}: a command is a program and up to {MAX_ARGS} arguments"));
@@ -217,7 +254,7 @@ fn check_command(at: &str, command: &[String], allowed: &[&str]) -> Result<(), S
             }
         }
     }
-    Ok(())
+    check_runs_pinned_files(at, command)
 }
 
 fn step_of(at: &str, raw: RawStep, allowed: &[&str], need_track: bool, seen: &mut Vec<String>) -> Result<Step, String> {
@@ -374,16 +411,8 @@ fn all_commands(recipe: &Recipe) -> impl Iterator<Item = &Vec<String>> {
 pub fn pinned_paths(recipe: &Recipe) -> Vec<String> {
     let mut out = vec![".lantern".to_string()];
     for arg in all_commands(recipe).flatten() {
-        let arg = arg.strip_prefix("./").unwrap_or(arg);
-        let plain = !arg.is_empty() && arg.len() <= 200 && arg.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/')) && !arg.starts_with(['/', '-', '.']) && !arg.split('/').any(|p| p == ".." || p.is_empty());
-        if !plain {
-            continue;
-        }
+        let Some(arg) = script_path(arg) else { continue };
         let (dir, file) = arg.rsplit_once('/').unwrap_or(("", arg));
-        // A script has a name and a letters-only extension (.sh, .mjs, .py): a version like 0.1 or a ref like origin/main has none.
-        if !file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphabetic())) {
-            continue;
-        }
         let pin = if dir.is_empty() { file.to_string() } else { dir.to_string() };
         if !out.contains(&pin) {
             out.push(pin);
@@ -571,6 +600,37 @@ mod tests {
         // A value, a flag, an absolute path, a ref and a version are not scripts.
         let odd = parse(&edit("[\"bash\", \"scripts/release/testflight.sh\"]", "[\"bash\", \"scripts/release/testflight.sh\", \"-x\", \"origin/main\", \"/usr/bin/x.sh\", \"../a.sh\", \":(glob)*.sh\", \"0.1\"]")).unwrap();
         assert_eq!(pinned_paths(&odd), [".lantern", "scripts/release"]);
+    }
+
+    #[test]
+    fn a_step_that_runs_a_file_no_pin_covers_is_refused_instead_of_left_out_of_the_pins() {
+        let publish = "[\"bash\", \"scripts/release/testflight.sh\"]";
+        for bad in [
+            "[\"npm\", \"run\", \"release\"]",
+            "[\"npx\", \"tsx\", \"x.ts\"]",
+            "[\"make\", \"release\"]",
+            "[\"fastlane\", \"beta\"]",
+            "[\"env\", \"bash\", \"scripts/release/testflight.sh\"]",
+            "[\"bash\", \"-c\", \"scripts/release/testflight.sh\"]",
+            "[\"node\", \"-e\", \"1\"]",
+            "[\"bash\"]",
+            "[\"bash\", \"release\"]",
+            "[\"bash\", \"../x.sh\"]",
+            "[\"bash\", \"/tmp/x.sh\"]",
+            "[\"./release\"]",
+            "[\"scripts/release\"]",
+            "[\"python3\", \"-m\", \"http.server\"]",
+        ] {
+            let err = parse(&edit(publish, bad)).unwrap_err();
+            assert!(err.contains("steps[1]"), "{bad}: {err}");
+        }
+        // A script run by an interpreter (with ./ in front, too), a script run by itself, git and an absolute interpreter are all fine.
+        for good in ["[\"bash\", \"./scripts/release/testflight.sh\"]", "[\"./scripts/release/testflight.sh\"]", "[\"/bin/bash\", \"scripts/release/testflight.sh\"]", "[\"git\", \"push\", \"origin\", \"main\"]"] {
+            assert!(parse(&edit(publish, good)).is_ok(), "{good}");
+        }
+        // The phone's newest-build command and the install and rollback steps are held to the same rule.
+        assert!(parse(&edit("[\"bash\", \"scripts/release/stage-mac.sh\", \"{version}\"]", "[\"npm\", \"run\", \"stage\"]")).is_err());
+        assert!(parse(&edit("[\"bash\", \"scripts/release/stage-mac.sh\", \"{prev}\"]", "[\"bash\", \"-c\", \"x\"]")).is_err());
     }
 
     #[test]

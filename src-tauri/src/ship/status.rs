@@ -285,10 +285,80 @@ pub fn scripts_problem(probe: &dyn Probe, folder: &Path, recipe: &Recipe, agains
     let mut status = vec!["status", "--porcelain", "--untracked-files=all", "--"];
     status.extend(pins.iter().map(String::as_str));
     match probe.run(folder, "git", &status, READ) {
-        Ok(out) if out.trim().is_empty() => None,
-        Ok(out) => Some(format!("The release scripts here ({shown}) have changes that aren't committed: {}. Commit or discard them before a release.", names(&out))),
-        Err(e) => Some(format!("Couldn't check the release scripts ({shown}) for changes: {}", clean_text(&e, 120))),
+        Ok(out) if out.trim().is_empty() => {}
+        Ok(out) => return Some(format!("The release scripts here ({shown}) have changes that aren't committed: {}. Commit or discard them before a release.", names(&out))),
+        Err(e) => return Some(format!("Couldn't check the release scripts ({shown}) for changes: {}", clean_text(&e, 120))),
     }
+    hidden_or_leaving(probe, folder, &pins, &shown)
+}
+
+/// How many links in the pinned places are followed before the check gives up (a release's scripts have none or a handful).
+const MAX_LINKS: usize = 50;
+
+/// What `git diff` and `git status` can't see. A file marked assume-unchanged or skip-worktree (`git update-index`) is left out of both,
+/// so a changed script in the pinned places would pass; and a link committed in them (the same on main) can point outside them, to a
+/// file nothing here checks. Either one is a problem, said in words.
+fn hidden_or_leaving(probe: &dyn Probe, folder: &Path, pins: &[String], shown: &str) -> Option<String> {
+    let mut hidden = vec!["ls-files", "-v", "--"];
+    hidden.extend(pins.iter().map(String::as_str));
+    match probe.run(folder, "git", &hidden, READ) {
+        // `-v` puts one letter before each name: H is a file as git has it; h is assume-unchanged, S skip-worktree, s both.
+        Ok(out) => {
+            let marked: Vec<&str> = out.lines().filter(|l| l.as_bytes().first().is_some_and(|c| c.is_ascii_lowercase() || *c == b'S')).map(|l| l.get(2..).unwrap_or(l)).collect();
+            if !marked.is_empty() {
+                let list = clean_text(&marked.iter().take(4).copied().collect::<Vec<_>>().join(", "), 120);
+                return Some(format!("The release scripts here ({shown}) have files that git is told to ignore changes to (assume-unchanged or skip-worktree): {list}. Undo that with `git update-index --no-assume-unchanged --no-skip-worktree` before a release."));
+            }
+        }
+        Err(e) => return Some(format!("Couldn't check the release scripts ({shown}) for hidden changes: {}", clean_text(&e, 120))),
+    }
+    let mut staged = vec!["ls-files", "-s", "--"];
+    staged.extend(pins.iter().map(String::as_str));
+    let listing = match probe.run(folder, "git", &staged, READ) {
+        Ok(out) => out,
+        Err(e) => return Some(format!("Couldn't check the release scripts ({shown}) for links: {}", clean_text(&e, 120))),
+    };
+    let links: Vec<(&str, &str)> = listing.lines().filter_map(|l| l.strip_prefix("120000 ")).filter_map(|l| l.split_once('\t').map(|(head, path)| (head.split(' ').next().unwrap_or(""), path))).collect();
+    if links.len() > MAX_LINKS {
+        return Some(format!("The release scripts here ({shown}) have more than {MAX_LINKS} links, which is too many to check."));
+    }
+    for (blob, path) in links {
+        if blob.len() < 40 || !blob.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(format!("Couldn't check the release scripts ({shown}) for links: {}", clean_text(path, 80)));
+        }
+        let target = match probe.run(folder, "git", &["cat-file", "blob", blob], READ) {
+            Ok(t) => t,
+            Err(e) => return Some(format!("Couldn't read the link {} in the release scripts: {}", clean_text(path, 80), clean_text(&e, 120))),
+        };
+        if !link_stays_inside(pins, path, target.trim_end_matches('\n')) {
+            return Some(format!("The release scripts here ({shown}) have a link, {}, that points out of them, to a file nothing here checks. Replace it with the file itself before a release.", clean_text(path, 80)));
+        }
+    }
+    None
+}
+
+/// Whether a link at `path` (from the project's root) with this `target` ends up inside the pinned place that holds it, worked out from the
+/// words alone: an absolute target, or one that climbs out of that place, doesn't. A link that is the pinned place itself can't.
+fn link_stays_inside(pins: &[String], path: &str, target: &str) -> bool {
+    let Some(pin) = pins.iter().filter(|p| path == p.as_str() || path.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('/'))).max_by_key(|p| p.len()) else { return false };
+    if path == pin || target.is_empty() || target.starts_with('/') || target.contains('\0') {
+        return false;
+    }
+    let mut at: Vec<&str> = path.split('/').collect();
+    at.pop();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if at.pop().is_none() {
+                    return false;
+                }
+            }
+            p => at.push(p),
+        }
+    }
+    let inside = pin.split('/').collect::<Vec<_>>();
+    at.len() >= inside.len() && at[..inside.len()] == inside[..]
 }
 
 /// The real thing: runs the command in the folder with the login shell's PATH (the app opened from Finder has a bare one), no stdin,
@@ -377,6 +447,7 @@ mod tests {
             ("git merge-base".into(), Ok(String::new())),
             ("git diff --name-only".into(), Ok(String::new())),
             ("git status --porcelain".into(), Ok(String::new())),
+            ("git ls-files".into(), Ok(String::new())),
             ("git rev-parse origin/main".into(), Ok(format!("{SHA}\n"))),
             ("git tag --list".into(), Ok("v0.1.189\nv0.1.190\nmobile-build-0.1.0-141\nmobile-build-0.1.0-142\nnot-a-release\n".into())),
             ("git ls-remote --tags origin".into(), Ok(remote_list(&["v0.1.189", "v0.1.190", "mobile-build-0.1.0-141", "mobile-build-0.1.0-142", "not-a-release"]))),
@@ -636,6 +707,47 @@ mod tests {
         // A file name from git is shown as plain words.
         let odd = fake(&[("git diff --name-only", Ok("scripts/release/a\u{1b}[31m.sh\n".into())), clean[1].clone()]);
         assert!(!scripts_problem(&odd, Path::new("."), &lantern(), "origin/main").unwrap().contains('\u{1b}'));
+    }
+
+    #[test]
+    fn a_file_git_is_told_to_ignore_and_a_link_leading_out_of_the_scripts_are_both_a_problem() {
+        let blob = "b".repeat(40);
+        // Assume-unchanged (h), skip-worktree (S) and both (s) are left out of git diff and git status, so each one is refused.
+        for letter in ["h", "S", "s"] {
+            let f = fake(&[("git ls-files -v", Ok(format!("H .lantern/ship.json\n{letter} scripts/release/draft.mjs\n")))]);
+            let why = scripts_problem(&f, Path::new("."), &lantern(), "origin/main").unwrap();
+            assert!(why.contains("ignore changes") && why.contains("scripts/release/draft.mjs") && !why.contains(".lantern/ship.json,"), "{letter}: {why}");
+        }
+        assert_eq!(scripts_problem(&fake(&[("git ls-files -v", Ok("H scripts/release/draft.mjs\n".into()))]), Path::new("."), &lantern(), "origin/main"), None);
+        assert!(scripts_problem(&fake(&[("git ls-files -v", Err("boom".into()))]), Path::new("."), &lantern(), "origin/main").unwrap().contains("Couldn't check"));
+        // A link: fine while it stays in its folder, refused when it leaves it, is absolute, or is the pinned place itself.
+        let link = |path: &str, target: &str| fake(&[("git ls-files -s", Ok(format!("120000 {blob} 0\t{path}\n100644 {blob} 0\tscripts/release/other.sh\n"))), ("git cat-file blob", Ok(target.to_string()))]);
+        for (path, target, ok) in [
+            ("scripts/release/a.sh", "draft.mjs", true),
+            ("scripts/release/a.sh", "./sub/../draft.mjs\n", true),
+            ("scripts/release/sub/a.sh", "../draft.mjs", true),
+            ("scripts/release/a.sh", "../../build.sh", false),
+            ("scripts/release/a.sh", "/usr/bin/evil", false),
+            ("scripts/release/a.sh", "../release/../../x", false),
+            ("scripts/release/sub/a.sh", "../../../etc/passwd", false),
+            ("scripts/release/a.sh", "", false),
+            (".lantern/ship.json", "../scripts/x.json", false),
+            (".lantern", "scripts/release", false),
+        ] {
+            let why = scripts_problem(&link(path, target), Path::new("."), &lantern(), "origin/main");
+            assert_eq!(why.is_none(), ok, "{path} -> {target:?}: {why:?}");
+            if !ok {
+                assert!(why.unwrap().contains("points out"), "{path} -> {target:?}");
+            }
+        }
+        // A link that can't be read, or a listing that can't be made, is not taken as fine.
+        let unreadable = fake(&[("git ls-files -s", Ok(format!("120000 {blob} 0\tscripts/release/a.sh\n"))), ("git cat-file blob", Err("missing".into()))]);
+        assert!(scripts_problem(&unreadable, Path::new("."), &lantern(), "origin/main").unwrap().contains("Couldn't read the link"));
+        assert!(scripts_problem(&fake(&[("git ls-files -s", Err("boom".into()))]), Path::new("."), &lantern(), "origin/main").unwrap().contains("Couldn't check"));
+        // A listing with a made-up blob name never reaches git as an argument.
+        let odd = fake(&[("git ls-files -s", Ok("120000 --upload-pack=x 0\tscripts/release/a.sh\n".into()))]);
+        assert!(scripts_problem(&odd, Path::new("."), &lantern(), "origin/main").is_some());
+        assert!(!odd.asked.lock().unwrap().iter().any(|a| a.contains("--upload-pack")));
     }
 
     #[test]
