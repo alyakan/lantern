@@ -68,7 +68,7 @@ async fn the_pictures_in_a_story_are_those_it_mentioned_inside_its_worktree_or_i
     std::fs::write(other.join("secret.png"), PNG).unwrap();
     std::os::unix::fs::symlink(other.join("secret.png"), inside.join("link.png")).unwrap();
     // Too big to send to a phone.
-    std::fs::write(inside.join("huge.png"), vec![0u8; (crate::remote::protocol::IMAGE_BYTES_MAX + 1) as usize]).unwrap();
+    std::fs::write(inside.join("huge.png"), vec![0u8; crate::remote::protocol::IMAGE_BYTES_MAX + 1]).unwrap();
     for path in [inside.join("threads.png"), inside.join("notes.txt"), pad.join("sheet.png"), other.join("secret.png"), inside.join("link.png"), inside.join("huge.png"), inside.join("missing.png")] {
         o.observe("w1", &said(&format!("Saved it to {} for you.", path.display())));
     }

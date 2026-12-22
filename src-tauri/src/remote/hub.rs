@@ -519,11 +519,14 @@ type Window = Option<(f64, Option<u64>)>;
 /// The effort levels a model may take (Claude Code's and Codex's words): anything else the window says is left out.
 pub const EFFORT_WORDS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max"];
 
+/// Asks the orchestra whether a thread is parked now (see `SessionHub::seed_parked`).
+type ParkedNow = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 pub struct SessionHub {
     chats: Mutex<HashMap<String, Log>>,
     /// Whether the orchestra has a thread parked now: a log made after its thread parked (the window listed it again, or the phone
     /// came after) is told so by this, as ThreadParked says it only when it changes.
-    parked_now: Mutex<Option<std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>>>,
+    parked_now: Mutex<Option<ParkedNow>>,
     /// What the window last said of each chat it lists (see `window_said`): kept, because the window says it again only when
     /// something in its list changes, and a chat it lists may not be listed here yet (its claude not started, or asleep and
     /// not said so yet). The hub gives a chat all of it the moment it lists it.
@@ -852,8 +855,7 @@ impl SessionHub {
     /// The chat's log, listing it if it isn't yet, with what the window said of it (`chats` is the locked `self.chats`).
     fn listed<'a>(&self, chats: &'a mut HashMap<String, Log>, slot: &str) -> &'a mut Log {
         if !chats.contains_key(slot) {
-            let mut log = Log::default();
-            log.parked = self.parked_now.lock().unwrap().as_ref().is_some_and(|f| f(slot));
+            let mut log = Log { parked: self.parked_now.lock().unwrap().as_ref().is_some_and(|f| f(slot)), ..Default::default() };
             if let Some(t) = self.told.lock().unwrap().get(slot) {
                 log.take(slot, t);
             }
@@ -863,7 +865,7 @@ impl SessionHub {
     }
 
     /// Where a new log learns whether its thread is parked now.
-    pub fn seed_parked(&self, f: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>) {
+    pub fn seed_parked(&self, f: ParkedNow) {
         *self.parked_now.lock().unwrap() = Some(f);
     }
 
