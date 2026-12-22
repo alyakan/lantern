@@ -57,6 +57,8 @@ export function nextVersion({ tags = [], releases = [] }) {
 }
 
 function run(program, args, { allowFail = false } = {}) {
+  // git runs without the repository's own fsmonitor and hooks (and the same in its environment, set in lock.mjs): see ship/gitsafe.rs.
+  if (program === "git") args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args];
   const r = spawnSync(program, args, { encoding: "utf8", maxBuffer: 64 << 20 });
   if (r.error) refuse(`could not run ${program}: ${r.error.message}`);
   if (r.status !== 0 && !allowFail) refuse(`${program} ${args.slice(0, 3).join(" ")} failed: ${(r.stderr || r.stdout).trim().split("\n").slice(-3).join(" | ")}`);
@@ -135,13 +137,31 @@ function allRunsFor(sha) {
  * in the draft is replaced by the notarized one in its last steps), "failed" (one ended any way but well: it may have been building
  * over this draft), "ok" or "none". A tag build that skipped everything (the release was published) reads as a success, and is
  * harmless here. A draft that a hand-pushed tag built is therefore held to the push to main's build AND to every tag build of the
- * commit: when the two disagree, it is for a person to publish by hand.
+ * commit: when the two disagree, it is for a person to publish by hand. (The card says the same: status.rs `tag_gate`.) A tag build
+ * that failed only because the release job's `tag-clear` step refused, since a draft of its tag was already there, built nothing and
+ * says nothing about the draft: it doesn't count.
  */
+/** True when the only step of a run that failed is the release job's check for a draft or published release of the tag. */
+function refusedBeforeBuilding(run) {
+  const { out, ok } = gh(["run", "view", String(run.databaseId), "--repo", REPO, "--json", "jobs"], { allowFail: true });
+  if (!ok) return false;
+  let jobs;
+  try {
+    jobs = JSON.parse(out).jobs ?? [];
+  } catch {
+    return false;
+  }
+  const failedSteps = jobs.flatMap((j) => j.steps ?? []).filter((s) => s.conclusion === "failure");
+  // A job that failed with no failed step (it couldn't start, or was cancelled) is something else.
+  const jobWithoutStep = jobs.some((j) => j.conclusion === "failure" && !(j.steps ?? []).some((s) => s.conclusion === "failure"));
+  return !jobWithoutStep && failedSteps.length > 0 && failedSteps.every((s) => String(s.name).startsWith("No draft"));
+}
+
 function tagBuildOf(sha, version) {
   const mine = allRunsFor(sha).filter((r) => r.event === "push" && r.headBranch === `v${version}`);
   const running = mine.find((r) => r.status !== "completed");
   if (running) return { state: "running", run: running };
-  const failed = mine.find((r) => r.conclusion !== "success");
+  const failed = mine.find((r) => r.conclusion !== "success" && !refusedBeforeBuilding(r));
   if (failed) return { state: "failed", run: failed };
   return { state: mine.length ? "ok" : "none" };
 }

@@ -294,6 +294,11 @@ export function ShipCard({ folder }: { folder: string }) {
           {status.draft.note} {githubLink(status.draft.url) && <ExternalLink href={status.draft.url!}>See the run</ExternalLink>}
         </div>
       )}
+      {status.draft.state === "building" && status.draft.note && (
+        <div className="rel-meta">
+          {status.draft.note} {githubLink(status.draft.url) && <ExternalLink href={status.draft.url!}>See the run</ExternalLink>}
+        </div>
+      )}
       {card.busy && <div className="rel-error">{card.busy}</div>}
       {status.problems.map((p, i) => (
         <div key={i} className="rel-note">

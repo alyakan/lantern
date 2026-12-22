@@ -90,8 +90,58 @@ fn assets_complete(release: &Value) -> bool {
     ASSETS.iter().all(|suffix| names.iter().any(|n| n.ends_with(suffix)))
 }
 
+/// What the builds a hand-pushed tag started for this commit say about its draft: the same rule as `tagBuildOf` in
+/// scripts/release/draft.mjs, so the card never says Ready for a draft that publishing then refuses.
+#[derive(Debug, Clone, PartialEq)]
+enum TagGate {
+    /// No such build, or each ended well, or was refused before it built anything (a draft of the tag was already there).
+    Clear,
+    /// One is still building: the dmg in the draft is replaced by the notarized one in its last steps.
+    Running(Option<String>),
+    /// One ended any other way: it may have been building over this draft. For a person to publish by hand.
+    Blocked(Option<String>, String),
+    /// They couldn't be read.
+    Unknown(String),
+}
+
+/// Whether a tag build that failed was the release job's check that refused because a draft or a published release of its tag was
+/// already there (`draft.mjs tag-clear`): it built nothing, so it says nothing about the draft. Only that step failed.
+fn refused_before_building(probe: &dyn Probe, folder: &Path, recipe: &Recipe, id: u64) -> bool {
+    let id = id.to_string();
+    let Ok(text) = probe.run(folder, "gh", &["run", "view", &id, "--repo", &recipe.repo, "--json", "jobs"], READ) else { return false };
+    let Some(jobs) = serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get("jobs").and_then(Value::as_array).cloned()) else { return false };
+    let steps: Vec<&Value> = jobs.iter().flat_map(|j| j.get("steps").and_then(Value::as_array).into_iter().flatten()).collect();
+    let failed: Vec<&&Value> = steps.iter().filter(|s| s.get("conclusion").and_then(Value::as_str) == Some("failure")).collect();
+    let no_job_failed = jobs.iter().all(|j| j.get("conclusion").and_then(Value::as_str) != Some("failure") || j.get("steps").and_then(Value::as_array).is_some_and(|st| st.iter().any(|s| s.get("conclusion").and_then(Value::as_str) == Some("failure"))));
+    no_job_failed && !failed.is_empty() && failed.iter().all(|s| s.get("name").and_then(Value::as_str).is_some_and(|n| n.starts_with("No draft")))
+}
+
+fn tag_gate(probe: &dyn Probe, folder: &Path, recipe: &Recipe, head: &str, version: &str) -> TagGate {
+    let args = ["run", "list", "--repo", &recipe.repo, "--workflow", &recipe.workflow, "--commit", head, "--limit", "20", "--json", "databaseId,headSha,status,conclusion,url,event,headBranch"];
+    let text = match probe.run(folder, "gh", &args, READ) {
+        Ok(t) => t,
+        Err(e) => return TagGate::Unknown(clean_text(&e, 120)),
+    };
+    let Some(runs) = serde_json::from_str::<Value>(&text).ok().and_then(|v| v.as_array().cloned()) else { return TagGate::Unknown("the list wasn't readable".into()) };
+    let field = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
+    let tag = format!("v{version}");
+    let mine: Vec<&Value> = runs.iter().filter(|r| field(r, "headSha").as_deref() == Some(head) && field(r, "event").as_deref() == Some("push") && field(r, "headBranch").as_deref() == Some(tag.as_str())).collect();
+    let url = |r: &Value| field(r, "url").and_then(|u| github_link(&u));
+    if let Some(r) = mine.iter().find(|r| field(r, "status").as_deref() != Some("completed")) {
+        return TagGate::Running(url(r));
+    }
+    for r in mine {
+        let conclusion = field(r, "conclusion").unwrap_or_default();
+        if conclusion == "success" || r.get("databaseId").and_then(Value::as_u64).is_some_and(|id| refused_before_building(probe, folder, recipe, id)) {
+            continue;
+        }
+        return TagGate::Blocked(url(r), if conclusion.is_empty() { "did not finish".into() } else { clean_text(&conclusion, 30) });
+    }
+    TagGate::Clear
+}
+
 /// The state of the Mac's draft for `head`: from the CI runs of the release workflow for that commit and the draft they make.
-fn draft_state(releases: &[Value], runs: &[Value], head: &str, next: &Option<String>, needs_mac: bool) -> Draft {
+fn draft_state(releases: &[Value], runs: &[Value], head: &str, next: &Option<String>, needs_mac: bool, gate: &TagGate) -> Draft {
     let none = |note: &str| Draft { state: DraftState::None, version: next.clone(), url: None, note: note.into() };
     if !needs_mac {
         return none("The Mac needs no new release.");
@@ -104,6 +154,13 @@ fn draft_state(releases: &[Value], runs: &[Value], head: &str, next: &Option<Str
     let finished = |r: &Value| r.get("status").and_then(Value::as_str) == Some("completed");
     let ok = |r: &Value| r.get("conclusion").and_then(Value::as_str) == Some("success");
     match (draft, run) {
+        // Ready for main's build, but a build the tag started for this commit says otherwise: publishing would refuse, so it isn't offered.
+        (Some(_), Some(r)) if finished(r) && ok(r) && *gate != TagGate::Clear => match gate {
+            TagGate::Running(u) => Draft { state: DraftState::Building, version: Some(version.clone()), url: u.clone().or(run_url), note: format!("A build the tag v{version} started is still running, and it is making this draft.") },
+            TagGate::Blocked(u, how) => Draft { state: DraftState::Failed, version: Some(version.clone()), url: u.clone().or(run_url), note: format!("A build the tag v{version} started ended with \"{how}\", so the draft may be half made. Look at it, and publish by hand if it is right.") },
+            TagGate::Unknown(why) => Draft { state: DraftState::Building, version: Some(version.clone()), url: run_url, note: format!("Couldn't check the builds the tag v{version} started: {why}") },
+            TagGate::Clear => unreachable!(),
+        },
         (Some(d), Some(r)) if finished(r) && ok(r) && assets_complete(d) => Draft { state: DraftState::Ready, version: Some(version.clone()), url: d.get("html_url").and_then(Value::as_str).and_then(github_link).or(run_url), note: format!("Mac {version} is built, signed and ready.") },
         (_, Some(r)) if finished(r) && !ok(r) => Draft { state: DraftState::Failed, version: Some(version), url: run_url, note: "CI could not build the Mac release.".into() },
         (_, Some(r)) if !finished(r) => Draft { state: DraftState::Building, version: Some(version.clone()), url: run_url, note: format!("CI is building {version}.") },
@@ -245,7 +302,7 @@ pub fn gather_checked(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted
     }
     let next_build = recipe.phone.as_ref().map(|_| build_base.map_or(1, |b| b + 1));
     let runs: Vec<Value> = if needs.mac && head.is_some() {
-        match probe.run(folder, "gh", &["run", "list", "--repo", &recipe.repo, "--workflow", &recipe.workflow, "--branch", "main", "--limit", "10", "--json", "databaseId,headSha,status,conclusion,url"], READ) {
+        match probe.run(folder, "gh", &["run", "list", "--repo", &recipe.repo, "--workflow", &recipe.workflow, "--branch", "main", "--event", "push", "--limit", "10", "--json", "databaseId,headSha,status,conclusion,url"], READ) {
             Ok(text) => serde_json::from_str::<Value>(&text).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(),
             Err(e) => {
                 note(format!("Couldn't read the CI runs: {}", clean_text(&e, 120)));
@@ -255,7 +312,11 @@ pub fn gather_checked(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted
     } else {
         Vec::new()
     };
-    let draft = draft_state(&releases_raw, &runs, head.as_deref().unwrap_or(""), &next_version, needs.mac);
+    let gate = match (&head, &next_version) {
+        (Some(head), Some(version)) if needs.mac => tag_gate(probe, folder, recipe, head, version),
+        _ => TagGate::Clear,
+    };
+    let draft = draft_state(&releases_raw, &runs, head.as_deref().unwrap_or(""), &next_version, needs.mac, &gate);
     let status = Status {
         title: recipe.title.clone(),
         head,
@@ -868,6 +929,47 @@ mod tests {
             assert!(err.contains("PATH"), "{bad:?}: {err}");
         }
         assert!(with("/usr/bin:/bin").run(dir.path(), "true", &[], READ).is_ok());
+    }
+
+    /// The same cases as draft.test.mjs, for the card: it says Ready only when `draft.mjs publish` would not refuse.
+    #[test]
+    fn a_draft_a_hand_pushed_tags_build_is_still_making_or_spoiled_is_not_ready_but_one_that_tag_refused_before_building_is() {
+        let main_run = format!(r#"[{{"databaseId":1,"headSha":"{SHA}","status":"completed","conclusion":"success","url":"https://github.com/alyakan/lantern/actions/runs/1"}}]"#);
+        let releases = format!("[{},{}]", full_draft(SHA), r#"{"tag_name":"v0.1.190","draft":false,"prerelease":false}"#);
+        let tag_run = |branch: &str, status: &str, conclusion: &str| format!(r#"[{{"databaseId":9,"headSha":"{SHA}","status":"{status}","conclusion":"{conclusion}","url":"https://github.com/alyakan/lantern/actions/runs/9","event":"push","headBranch":"{branch}"}}]"#);
+        let state = |tags: String, view: Result<String, String>| {
+            let f = fake(&[
+                ("gh run list --repo alyakan/lantern --workflow release.yml --commit", Ok(tags)),
+                ("gh run view 9", view),
+                ("gh run list", Ok(main_run.clone())),
+                ("gh api repos/alyakan/lantern/releases", Ok(releases.clone())),
+            ]);
+            status(&f, false).draft
+        };
+        let nothing = || Err("not asked".to_string());
+        assert_eq!(state("[]".into(), nothing()).state, DraftState::Ready);
+        assert_eq!(state(tag_run("v0.1.191", "completed", "success"), nothing()).state, DraftState::Ready, "a tag run that finished well, or skipped everything, changes nothing");
+        assert_eq!(state(tag_run("v0.1.192", "completed", "failure"), nothing()).state, DraftState::Ready, "another version's tag is not this one's");
+        assert_eq!(state(tag_run("main", "completed", "failure"), nothing()).state, DraftState::Ready, "and a run of main is not a tag's");
+        let running = state(tag_run("v0.1.191", "in_progress", ""), nothing());
+        assert_eq!(running.state, DraftState::Building);
+        assert!(running.note.contains("still running") && running.url.as_deref() == Some("https://github.com/alyakan/lantern/actions/runs/9"), "{running:?}");
+        let jobs = |steps: &[(&str, &str)]| Ok(format!(r#"{{"jobs":[{{"name":"release","conclusion":"failure","steps":[{}]}}]}}"#, steps.iter().map(|(n, c)| format!(r#"{{"name":"{n}","conclusion":"{c}"}}"#)).collect::<Vec<_>>().join(",")));
+        let spoiled = state(tag_run("v0.1.191", "completed", "failure"), jobs(&[("Build", "failure")]));
+        assert_eq!(spoiled.state, DraftState::Failed);
+        assert!(spoiled.note.contains("by hand") && spoiled.note.contains("failure"), "{spoiled:?}");
+        assert_eq!(state(tag_run("v0.1.191", "completed", "cancelled"), nothing()).state, DraftState::Failed, "what can't be looked into blocks");
+        // The tag's build that was refused at the draft check built nothing: it doesn't block.
+        let refused = jobs(&[("Checkout", "success"), ("No draft or published release of this tag is in the way", "failure"), ("Build", "skipped")]);
+        assert_eq!(state(tag_run("v0.1.191", "completed", "failure"), refused).state, DraftState::Ready);
+        // ... unless something else failed too.
+        let both = jobs(&[("No draft or published release of this tag is in the way", "failure"), ("Notarize", "failure")]);
+        assert_eq!(state(tag_run("v0.1.191", "completed", "failure"), both).state, DraftState::Failed);
+        // When the tag's builds can't be read, it isn't called ready.
+        let f = fake(&[("gh run list --repo alyakan/lantern --workflow release.yml --commit", Err("HTTP 502".into())), ("gh run list", Ok(main_run.clone())), ("gh api repos/alyakan/lantern/releases", Ok(releases.clone()))]);
+        let unknown = status(&f, false).draft;
+        assert_eq!(unknown.state, DraftState::Building);
+        assert!(unknown.note.contains("Couldn't check"), "{unknown:?}");
     }
 
     #[test]

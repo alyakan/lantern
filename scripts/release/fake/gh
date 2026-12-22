@@ -2,7 +2,7 @@
 // A stand-in for the GitHub CLI, for the release scripts' tests and the Ship card's dry run. It never talks to GitHub: it reads
 // and writes one JSON file, $FAKE_GH_STATE, that holds what GitHub would say:
 //   { repo, releases: [{id, tag_name, name, draft, prerelease, target_commitish, created_at, assets: [{name}], html_url}],
-//     tags: ["v0.1.1"], runs: [{databaseId, headSha, status, conclusion, url, workflowName, event, headBranch}], manifest: {...}, calls: [],
+//     tags: ["v0.1.1"], runs: [{databaseId, headSha, status, conclusion, url, workflowName, event, headBranch}], runJobs: {"<run id>": {jobs: [...]}}, manifest: {...}, calls: [],
 //     afterList: {id, set?, remove?, on?} }
 // `afterList` is a race for a test: right after the first listing of releases (or the first download, with on: "download"), that
 // release is changed (or removed), as another machine's publish or a newer build would.
@@ -132,6 +132,12 @@ if (group === "api") {
   }
   race("download");
   save();
+} else if (group === "run" && sub === "view") {
+  // `run view <id> --json jobs`: state.runJobs[id] is what the run's jobs say, {jobs: [{name, conclusion, steps: [{name, conclusion}]}]}.
+  const jobs = (state.runJobs ?? {})[argv[2]];
+  save();
+  if (!jobs) fail(`no run ${argv[2]}`, 1);
+  out(jobs);
 } else if (group === "run" && sub === "list") {
   const sha = flag("--commit");
   save();

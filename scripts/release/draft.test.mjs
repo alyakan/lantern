@@ -39,7 +39,7 @@ const goodRun = { databaseId: 7, headSha: SHA, status: "completed", conclusion: 
  * A git repo with `tags` (pushed to its `origin`, a bare repository beside it) and `localTags` (only in the folder), a `gh` that
  * answers from `state`, and a way to run draft.mjs against them.
  */
-function world({ tags = [], localTags = [], releases = [], runs = [], manifest, afterList } = {}) {
+function world({ tags = [], localTags = [], releases = [], runs = [], manifest, afterList, runJobs } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ship-test-"));
   dirs.push(dir);
   const repo = path.join(dir, "repo");
@@ -55,7 +55,7 @@ function world({ tags = [], localTags = [], releases = [], runs = [], manifest, 
   fs.mkdirSync(bin);
   fs.symlinkSync(FAKE_GH, path.join(bin, "gh"));
   const stateFile = path.join(dir, "gh.json");
-  fs.writeFileSync(stateFile, JSON.stringify({ releases, runs, manifest, tags: [...tags, ...localTags], afterList }));
+  fs.writeFileSync(stateFile, JSON.stringify({ releases, runs, manifest, tags: [...tags, ...localTags], afterList, runJobs }));
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_GH_STATE: stateFile, GITHUB_REPOSITORY: "alyakan/lantern", DRAFT_POLL_SECONDS: "0.01", DRAFT_WAIT_MINUTES: "0.001", DRAFT_LATEST_TRIES: "2" };
   const state = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
   const run = (...args) => {
@@ -344,6 +344,17 @@ describe("publishing a draft", () => {
       expect(x.err, conclusion).toMatch(/by hand/);
       expect(w.asked("-X PATCH")).toHaveLength(0);
     }
+    // A tag run that failed only because its draft check refused (a draft of its tag was already there) built nothing: it doesn't block.
+    // (The card says the same: status.rs `tag_gate`.)
+    const refusedJobs = (steps) => ({ 9: { jobs: [{ name: "release", conclusion: "failure", steps: steps.map(([name, conclusion]) => ({ name, conclusion })) }] } });
+    const refusedOnly = refusedJobs([["Checkout", "success"], ["No draft or published release of this tag is in the way", "failure"], ["Build", "skipped"]]);
+    const refused = world({ releases: [ready()], runs: [goodRun, tagRun({ conclusion: "failure" })], runJobs: refusedOnly });
+    expect(refused.run("publish", "0.1.191", SHA), "refused before building").toMatchObject({ code: 0 });
+    const alsoBroke = refusedJobs([["No draft or published release of this tag is in the way", "failure"], ["Notarize", "failure"]]);
+    const worse = world({ releases: [ready()], runs: [goodRun, tagRun({ conclusion: "failure" })], runJobs: alsoBroke });
+    expect(worse.run("publish", "0.1.191", SHA).code).not.toBe(0);
+    const otherStep = world({ releases: [ready()], runs: [goodRun, tagRun({ conclusion: "failure" })], runJobs: refusedJobs([["Build", "failure"]]) });
+    expect(otherStep.run("publish", "0.1.191", SHA).code).not.toBe(0);
     // A tag run that finished well (or skipped everything because the release was published) changes nothing: main's build is still the one.
     expect(world({ releases: [ready()], runs: [goodRun, tagRun({})] }).run("publish", "0.1.191", SHA)).toMatchObject({ code: 0 });
     // A run of another tag for the same commit is not this version's.

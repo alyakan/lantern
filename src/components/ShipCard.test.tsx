@@ -108,6 +108,18 @@ describe("ShipCard", () => {
     await waitFor(() => expect(api.shipTrust).toHaveBeenCalledWith("/p", "h".repeat(64)));
   });
 
+  it("says why the draft isn't ready when a build the tag started is still making it, and why it is blocked when that build went wrong", async () => {
+    const base = card();
+    const draft = (state: "building" | "failed", note: string) => card({ status: { ...base.status!, draft: { state, version: "0.1.191", url: "https://github.com/alyakan/lantern/actions/runs/9", note } } });
+    vi.mocked(api.shipCard).mockResolvedValue(draft("building", "A build the tag v0.1.191 started is still running, and it is making this draft."));
+    const { unmount } = render(<ShipCard folder="/p" />);
+    expect(await screen.findByText(/A build the tag v0\.1\.191 started is still running/)).toBeInTheDocument();
+    unmount();
+    vi.mocked(api.shipCard).mockResolvedValue(draft("failed", "A build the tag v0.1.191 started ended with \"failure\", so the draft may be half made. Look at it, and publish by hand if it is right."));
+    render(<ShipCard folder="/p" />);
+    expect(await screen.findByText(/publish by hand if it is right/)).toBeInTheDocument();
+  });
+
   it("lists what changed with the part each needs, and says why both are needed", async () => {
     vi.mocked(api.shipCard).mockResolvedValue(card());
     render(<ShipCard folder="/p" />);
