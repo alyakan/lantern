@@ -465,6 +465,27 @@ try {
     expect(left()).toEqual([]);
   });
 
+  it("does not take a lock a hand-off rewrote (the same token, another process) for the stale one that was read (bash and node)", async () => {
+    const p = project();
+    const gone = spawnSync("bash", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();
+    const sh = (call) => spawnSync("bash", ["-c", `source "${path.join(p.repo, "scripts/release/lock.sh")}"; _LOCK_PATH="${p.lock}"; ${call}`], { encoding: "utf8", env: p.env() });
+    const { takeOver, identity } = await import(path.join(p.repo, "scripts/release/lock.mjs"));
+    const now = Math.floor(Date.now() / 1000);
+    const body = (pid, since) => `token=same\npid=${pid}\nwhat=shipping\nsince=${since}\n`;
+    for (const take of [(seen) => sh(`_lock_takeover "${seen}"`).status === 0, (seen) => takeOver(p.lock, seen)]) {
+      fs.writeFileSync(p.lock, body(gone, now));
+      const seenSh = sh("_lock_identity \"$_LOCK_PATH\"").stdout.trim();
+      const seenJs = identity(p.lock);
+      expect(seenSh).toBe(seenJs);
+      // The script the lock was handed to rewrote it: the same token, itself as the holder.
+      fs.writeFileSync(p.lock, body(process.pid, now));
+      expect(identity(p.lock)).not.toBe(seenJs);
+      expect(sh("_lock_identity \"$_LOCK_PATH\"").stdout.trim()).not.toBe(seenSh);
+      take(seenSh);
+      expect(fs.readFileSync(p.lock, "utf8"), "the handed-off lock is left alone").toBe(body(process.pid, now));
+    }
+  });
+
   it("clears a takeover lock that a taker left behind (its process gone, or old), waits for a live one, and judges it by when it was made", () => {
     const p = project();
     const gone = spawnSync("bash", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();

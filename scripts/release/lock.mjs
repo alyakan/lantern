@@ -52,8 +52,9 @@ const TAKEOVER_STALE_SECONDS = 60;
 const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /**
- * Who a file is, for "is it still the one I looked at": the token of a lock; `?` and a digest of what it says for a file that isn't
- * one; null when there is no file. Two reads that give the same answer are the same file.
+ * Who a file is, for "is it still the one I looked at": the token, process and time of a lock (`token:pid:since`: a hand-off rewrites a
+ * lock with the same token and another process, which is not the file that was read as stale); `?` and a digest of what it says for a file
+ * that isn't one; null when there is no file. Two reads that give the same answer are the same file.
  */
 export function identity(file) {
   let bytes;
@@ -63,7 +64,7 @@ export function identity(file) {
     return e.code === "ENOENT" ? null : "?unreadable";
   }
   const lock = parseLock(bytes.toString("utf8"));
-  return lock ? lock.token : `?${crypto.createHash("sha1").update(bytes).digest("hex").slice(0, 16)}`;
+  return lock ? `${lock.token}:${lock.pid}:${lock.since}` : `?${crypto.createHash("sha1").update(bytes).digest("hex").slice(0, 16)}`;
 }
 
 /** Moves `file` away and deletes it, only if it is the file that was looked at (`seen`); anything else is linked back as it was. */

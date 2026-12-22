@@ -38,15 +38,17 @@ _lock_write() { # file token pid what since
   printf 'token=%s\npid=%s\nwhat=%s\nsince=%s\n' "$2" "$3" "$4" "$5" > "$1"
 }
 
-# Who a file is, for "is it still the one I looked at": prints the token of a lock; `?` and a checksum of what it says for a file that
-# isn't one. Returns 1 when there is no file.
+# Who a file is, for "is it still the one I looked at": prints token:pid:since of a lock (a hand-off rewrites a lock with the same token
+# and another pid, which is not the file that was read as stale); `?` and a checksum of what it says for a file that isn't one. Returns 1
+# when there is no file.
 _lock_identity() { # file
-  local f="$1" tok pid sum
+  local f="$1" tok pid since sum
   [ -e "$f" ] || return 1
   tok=$(sed -n 's/^token=//p' "$f" 2>/dev/null | head -1)
   pid=$(sed -n 's/^pid=//p' "$f" 2>/dev/null | head -1)
+  since=$(sed -n 's/^since=//p' "$f" 2>/dev/null | head -1)
   if [ -n "$tok" ] && [ -n "$pid" ]; then
-    echo "$tok"
+    echo "$tok:$pid:${since:-0}"
   else
     sum=$(cksum < "$f" 2>/dev/null | tr -d ' ') || return 1
     [ -n "$sum" ] || return 1

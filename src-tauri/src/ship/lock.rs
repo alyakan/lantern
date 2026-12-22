@@ -155,13 +155,14 @@ const TAKEOVER_STALE_SECS: u64 = 60;
 /// How many times, 20 ms apart, `acquire` looks again while another taker is taking a stale lock over.
 const TAKE_TRIES: usize = 100;
 
-/// Who a file is, for "is it still the one I looked at": the token of a lock; `?` and a digest of what it says for a file that isn't a
-/// lock; None when there is no file. Two reads that give the same answer are the same file.
+/// Who a file is, for "is it still the one I looked at": the token, the process and the time of a lock (`token:pid:since`: a hand-off
+/// rewrites a lock with the same token and another process, and that is not the file that was read as stale); `?` and a digest of what
+/// it says for a file that isn't a lock; None when there is no file. Two reads that give the same answer are the same file.
 fn identity(path: &Path) -> Option<String> {
     use std::hash::{Hash, Hasher};
     match std::fs::read(path) {
         Ok(bytes) => Some(match parse(&String::from_utf8_lossy(&bytes)) {
-            Some(h) => h.token,
+            Some(h) => format!("{}:{}:{}", h.token, h.pid, h.since),
             None => {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
                 bytes.hash(&mut hasher);
@@ -417,7 +418,8 @@ mod tests {
         assert_eq!(read(&path).unwrap().what, "somebody");
         // The one it did read is removed, and the way is clear.
         write_stale(&path, "old");
-        assert!(take_over(&path, "old"));
+        let seen = identity(&path).unwrap();
+        assert!(take_over(&path, &seen));
         assert!(!path.exists());
         // A file that isn't a lock is known by what it says, and is cleared by a taker that saw that.
         std::fs::write(&path, "garbage").unwrap();
@@ -430,6 +432,26 @@ mod tests {
         assert!(take_over(&path, &seen));
         assert!(!path.exists());
         assert!(names_in(dir.path()).is_empty(), "no takeover file or moved lock is left behind: {:?}", names_in(dir.path()));
+    }
+
+    #[test]
+    fn a_lock_a_hand_off_rewrote_with_the_same_token_and_another_process_is_not_the_stale_one_that_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = lock_in(dir.path());
+        // The dead holder's lock is read as stale. Before the taker's turn, the script it handed the lock to made it its own: the same token,
+        // this live process, a new time.
+        write_stale(&path, "same");
+        let seen = identity(&path).unwrap();
+        std::fs::write(&path, format!("token=same\npid={}\nwhat=a crashed release\nsince={}\n", me(), now_secs() + 1)).unwrap();
+        assert_ne!(identity(&path).unwrap(), seen, "the token alone is not who a lock is");
+        assert!(take_over(&path, &seen));
+        assert_eq!(read(&path).unwrap().pid, me(), "the handed-off lock is left as it is");
+        // The same token and process written again later is another file too.
+        let seen = identity(&path).unwrap();
+        std::fs::write(&path, format!("token=same\npid={}\nwhat=x\nsince={}\n", me(), now_secs() + 2)).unwrap();
+        assert!(take_over(&path, &seen));
+        assert!(path.exists());
+        assert!(names_in(dir.path()).len() == 1, "{:?}", names_in(dir.path()));
     }
 
     #[test]
