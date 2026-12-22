@@ -15,7 +15,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// since a Mac that doesn't know a request ends the connection.
 /// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
 pub const FILES: &str = "files";
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE, PHONE_SHIP];
 
 /// A phone's messages go in a line of their own on the Mac (gateway::send_line): one sent while the link drops still goes, and
 /// sent again it waits for the first and is told how that went. A phone may send again what was lost with the link.
@@ -45,6 +45,12 @@ pub const PHONE_PULLS: &str = "pulls";
 
 /// A chat's project's dashboards, to read what they run and trust them (Request::Dashboards, Request::DashboardTrust).
 pub const PHONE_DASHBOARDS: &str = "dashboards";
+
+/// A project's release as one card (Request::Ship, ShipStart, ShipStop, ShipLive): the Mac lists it when it has the Ship card, and
+/// a phone says it in its Hello when it can show one. A request for it from a phone that didn't say so is refused, and so is
+/// what a phone can't do: it can start a ship or a publish (each with the token of the offer it was shown), never an install or a
+/// rollback, and it can't trust a recipe. Every command a run executes is the project's checked-in recipe's, never a phone's.
+pub const PHONE_SHIP: &str = "ship";
 
 /// A team's Lead or agent may be closed from a phone, as the Mac's sidebar closes one (Request::CloseCheck, and Close's `agreed`):
 /// an agent's worktree and branch are removed and its Lead is told; a Lead closes with all its agents. To an older Mac a phone
@@ -1094,6 +1100,110 @@ pub struct RemoteDashboardCommand {
     pub error: Option<String>,
 }
 
+/// A project's release, as the phone's Ship card shows it (the Mac's own card is ship/service.rs `Card`; a phone gets less of it: no
+/// commit ids, no commands' output, no install or roll back). Every text in it comes from the repository or a script, so the phone
+/// shows it as plain words.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteShip {
+    /// The project, as Request::Projects names it.
+    pub folder: String,
+    /// "none" (no recipe here), "untrusted" (the recipe has not been trusted: only the Mac does that), "ready", "running" or
+    /// "finished" (a run is over and its card is not dismissed).
+    pub state: String,
+    pub title: String,
+    pub next_version: Option<String>,
+    pub next_build: Option<u32>,
+    /// The version people get from the updater now.
+    pub published: Option<String>,
+    /// The version this Mac is running, and whether it is a build made from source (which says nothing about what is shipped).
+    pub installed: String,
+    pub installed_dev: bool,
+    /// What the changes need: "none", "mac", "phone" or "both".
+    pub needs: String,
+    /// The Mac draft's state: "none", "building", "ready" or "failed", and a line for it.
+    pub draft: String,
+    pub draft_note: String,
+    pub changes: Vec<RemoteShipChange>,
+    pub more_changes: bool,
+    pub problems: Vec<String>,
+    /// Another release holds the lock, in words: why nothing can be started now.
+    pub busy: Option<String>,
+    /// A line for the person when there is nothing to start: the recipe's problem, or that it has to be trusted on the Mac.
+    pub note: Option<String>,
+    /// Which release the Mac would pick ("both", "mac" or "phone").
+    pub recommended: Option<String>,
+    /// What the phone may start now: the ships and the publish. Never an install or a roll back.
+    pub offers: Vec<RemoteShipOffer>,
+    pub run: Option<RemoteShipRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteShipChange {
+    /// "feat" or "fix".
+    pub kind: String,
+    pub title: String,
+    pub mac: bool,
+    pub phone: bool,
+}
+
+/// Something the phone may start, and the token a start must carry: the Mac starts it only if it is still exactly what it showed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteShipOffer {
+    /// "ship" or "publish".
+    pub action: String,
+    /// For a ship: "both", "mac" or "phone".
+    pub which: Option<String>,
+    pub token: String,
+    pub version: Option<String>,
+    pub build: Option<u32>,
+    /// What it will run, in order, to be read before it is confirmed.
+    pub steps: Vec<RemoteShipStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteShipStep {
+    pub label: String,
+    /// The exact command, with its values filled in.
+    pub command: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteShipRun {
+    pub action: String,
+    pub which: Option<String>,
+    pub version: Option<String>,
+    pub build: Option<u32>,
+    /// Seconds since 1970.
+    pub started: u64,
+    /// "running", "done", "failed" or "stopped".
+    pub state: String,
+    pub error: Option<String>,
+    pub steps: Vec<RemoteShipRunStep>,
+    /// What the step in progress printed last.
+    pub line: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteShipRunStep {
+    pub label: String,
+    /// "waiting", "running", "done", "failed" or "skipped".
+    pub state: String,
+    pub secs: u64,
+    pub error: Option<String>,
+}
+
 /// Which changes the phone's Changes pane shows, as the Mac's Changes tab names them: "This chat", "Uncommitted", "This branch".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -1910,6 +2020,29 @@ pub enum Request {
     /// Trusts the dashboard `file` as the phone showed it: `hash` must be what the file holds now. The phone asks Face ID first.
     /// Only sent to a Mac whose Welcome lists "dashboards".
     DashboardTrust { slot: String, file: String, hash: String },
+    /// A project's release card (a RemoteShip), for a project of Request::Projects. Only sent to a Mac whose Welcome lists "ship", by a
+    /// phone that said "ship" in its Hello.
+    Ship { folder: String },
+    /// Starts a ship or a publish of the project, as the offer the phone showed: `action` is "ship" or "publish" (anything else is
+    /// refused), `which` is for a ship, and `token` is the offer's. The phone asks Face ID first. Only sent to a Mac that lists "ship".
+    ShipStart {
+        folder: String,
+        action: String,
+        #[serde(default)]
+        #[ts(optional)]
+        which: Option<String>,
+        token: String,
+    },
+    /// Stops the project's release that is running. Only sent to a Mac that lists "ship".
+    ShipStop { folder: String },
+    /// Registers (or with no token, forgets) the push token of the phone's Ship Live Activity for the project: the Mac pushes the run's
+    /// progress to it, and its end says whether Publish is waiting. Only sent to a Mac that lists "ship".
+    ShipLive {
+        folder: String,
+        #[serde(default)]
+        #[ts(optional)]
+        token: Option<String>,
+    },
     /// Insights for a stretch of time (crate::insights::Insights): where the usage goes, what got done, how the user works, whether
     /// the savings work. Only sent to a Mac whose Welcome lists "insights".
     Insights { range: crate::insights::InsightsRange },

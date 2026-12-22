@@ -1484,6 +1484,32 @@ impl remote::gateway::Host for RemoteHost {
         Box::pin(async move { ask_window_pulls(&app, slot, false, Some(key)).await })
     }
 
+    fn ship_card(&self, folder: String) -> remote::gateway::BoxFut<Result<remote::protocol::RemoteShip, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let ship = app.state::<AppState>().ship.clone();
+            let installed = ship_installed(&app);
+            let asked = folder.clone();
+            let card = tauri::async_runtime::spawn_blocking(move || {
+                let root = ship::lock::project_root(std::path::Path::new(&asked));
+                ship.card(&root, &permission::rules::folder_key(&root), installed)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(remote::ship_phone::project(&folder, &card))
+        })
+    }
+
+    fn ship_start(&self, folder: String, action: String, which: Option<String>, token: String) -> remote::gateway::BoxFut<Result<(), String>> {
+        let app = self.app.clone();
+        Box::pin(async move { ship_start_for(&app, folder, action, which, token).await })
+    }
+
+    fn ship_stop(&self, folder: String) -> remote::gateway::BoxFut<Result<bool, String>> {
+        let app = self.app.clone();
+        Box::pin(async move { Ok(app.state::<AppState>().ship.stop(&permission::rules::folder_key(&ship::lock::project_root(std::path::Path::new(&folder))))) })
+    }
+
     fn dashboards(&self, slot: String) -> remote::gateway::BoxFut<Result<Vec<remote::protocol::RemoteDashboard>, String>> {
         let app = self.app.clone();
         Box::pin(async move {
@@ -1691,11 +1717,22 @@ async fn start_remote(app: &AppHandle) -> Result<(), String> {
     let pusher = notifier.clone();
     gateway.on_open(Arc::new(move |slot| opened.opened(slot)));
     // The lock-screen cards of phones that registered one, kept right with pushes straight to Apple (see remote/live_activity.rs).
-    let cards = remote::live_activity::LiveActivities::new(r.store.clone(), r.hub.clone(), apns);
+    let cards = remote::live_activity::LiveActivities::new(r.store.clone(), r.hub.clone(), apns.clone());
+    // The Ship cards phones started on their lock screens: pushed to as a release moves (see remote/ship_live.rs). The release
+    // service wakes it whenever a run moves; a listener named "phone" is replaced, not added to, when Remote control restarts.
+    let ship_book = r.store.ship_live.clone();
+    let wake = ship_book.clone();
+    state.ship.set_listener("phone", move || wake.changed.notify_one());
+    let run_app = app.clone();
+    let ship_cards = remote::ship_live::ShipLive::new(
+        ship_book,
+        apns,
+        Arc::new(move |folder| run_app.state::<AppState>().ship.run_card(&permission::rules::folder_key(&ship::lock::project_root(std::path::Path::new(folder))))),
+    );
     let (notifier_bus, cards_bus) = (r.bus.clone(), r.bus.clone());
-    // One task for both, so stopping Remote control stops both.
+    // One task for all of them, so stopping Remote control stops them all.
     let task = tokio::spawn(async move {
-        tokio::join!(notifier.run(notifier_bus), cards.run(cards_bus));
+        tokio::join!(notifier.run(notifier_bus), cards.run(cards_bus), ship_cards.run());
     });
     state.remote.set_running(remote::Running { gateway, listener, bonjour, notifier: Some(task), pusher: Some(pusher) });
     Ok(())
@@ -2373,10 +2410,16 @@ async fn ship_trust(state: State<'_, AppState>, folder: String, hash: String) ->
 /// Starts one of the four actions (ship, publish, install, roll back). The window sends the token of the proposal the user
 /// confirmed; the commands come from the trusted recipe, never from here.
 #[tauri::command]
-async fn ship_start(app: AppHandle, state: State<'_, AppState>, folder: String, action: String, which: Option<String>, token: String) -> Result<(), String> {
+async fn ship_start(app: AppHandle, folder: String, action: String, which: Option<String>, token: String) -> Result<(), String> {
+    ship_start_for(&app, folder, action, which, token).await
+}
+
+/// What the window's command and a phone's request both do (the gateway has already limited a phone to a ship or a publish).
+async fn ship_start_for(app: &AppHandle, folder: String, action: String, which: Option<String>, token: String) -> Result<(), String> {
     let action = ship::service::Action::parse(&action, which.as_deref()).ok_or("That isn't something Ship can do.")?;
+    let state = app.state::<AppState>();
     let ship = state.ship.clone();
-    let installed = ship_installed(&app);
+    let installed = ship_installed(app);
     let path_env = login_path(&state).await.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         let root = ship::lock::project_root(std::path::Path::new(&folder));
@@ -6514,7 +6557,7 @@ pub fn run() {
                 Arc::new(ship::status::SystemProbe { path: Box::new(move || probe_path.get_or_init(cli_locator::login_shell_path).clone()) }),
             ));
             let handle = app.handle().clone();
-            ship.set_on_change(move || {
+            ship.set_listener("window", move || {
                 let _ = handle.emit("ship-changed", ());
             });
             let todos = Arc::new(todos::Store::load(app.path().app_data_dir().ok().map(|d| d.join("todos.json"))));

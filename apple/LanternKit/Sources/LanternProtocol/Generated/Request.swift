@@ -222,6 +222,17 @@ public enum Request: Codable, Sendable, Hashable {
     /// Trusts the dashboard `file` as the phone showed it: `hash` must be what the file holds now. The phone asks Face ID first.
     /// Only sent to a Mac whose Welcome lists "dashboards".
     case dashboardTrust(DashboardTrust)
+    /// A project's release card (a RemoteShip), for a project of Request::Projects. Only sent to a Mac whose Welcome lists "ship", by a
+    /// phone that said "ship" in its Hello.
+    case ship(Ship)
+    /// Starts a ship or a publish of the project, as the offer the phone showed: `action` is "ship" or "publish" (anything else is
+    /// refused), `which` is for a ship, and `token` is the offer's. The phone asks Face ID first. Only sent to a Mac that lists "ship".
+    case shipStart(ShipStart)
+    /// Stops the project's release that is running. Only sent to a Mac that lists "ship".
+    case shipStop(ShipStop)
+    /// Registers (or with no token, forgets) the push token of the phone's Ship Live Activity for the project: the Mac pushes the run's
+    /// progress to it, and its end says whether Publish is waiting. Only sent to a Mac that lists "ship".
+    case shipLive(ShipLive)
     /// Insights for a stretch of time (crate::insights::Insights): where the usage goes, what got done, how the user works, whether
     /// the savings work. Only sent to a Mac whose Welcome lists "insights".
     case insights(InsightsPayload)
@@ -1887,6 +1898,114 @@ public enum Request: Codable, Sendable, Hashable {
         }
     }
 
+    public struct Ship: Codable, Sendable, Hashable {
+        public var folder: String
+
+        public init(folder: String) {
+            self.folder = folder
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case folder
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            folder = try c.decode(String.self, forKey: .folder)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(folder, forKey: .folder)
+        }
+    }
+
+    public struct ShipStart: Codable, Sendable, Hashable {
+        public var action: String
+        public var folder: String
+        public var token: String
+        public var which: String?
+
+        public init(action: String, folder: String, token: String, which: String? = nil) {
+            self.action = action
+            self.folder = folder
+            self.token = token
+            self.which = which
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case action
+            case folder
+            case token
+            case which
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            action = try c.decode(String.self, forKey: .action)
+            folder = try c.decode(String.self, forKey: .folder)
+            token = try c.decode(String.self, forKey: .token)
+            which = try c.decodeIfPresent(String.self, forKey: .which)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(action, forKey: .action)
+            try c.encode(folder, forKey: .folder)
+            try c.encode(token, forKey: .token)
+            try c.encodeIfPresent(which, forKey: .which)
+        }
+    }
+
+    public struct ShipStop: Codable, Sendable, Hashable {
+        public var folder: String
+
+        public init(folder: String) {
+            self.folder = folder
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case folder
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            folder = try c.decode(String.self, forKey: .folder)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(folder, forKey: .folder)
+        }
+    }
+
+    public struct ShipLive: Codable, Sendable, Hashable {
+        public var folder: String
+        public var token: String?
+
+        public init(folder: String, token: String? = nil) {
+            self.folder = folder
+            self.token = token
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case folder
+            case token
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            folder = try c.decode(String.self, forKey: .folder)
+            token = try c.decodeIfPresent(String.self, forKey: .token)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(folder, forKey: .folder)
+            try c.encodeIfPresent(token, forKey: .token)
+        }
+    }
+
     public struct InsightsPayload: Codable, Sendable, Hashable {
         public var range: InsightsRange
 
@@ -1985,6 +2104,10 @@ public enum Request: Codable, Sendable, Hashable {
         case "pull_step": self = .pullStep(try PullStep(from: decoder))
         case "dashboards": self = .dashboards(try Dashboards(from: decoder))
         case "dashboard_trust": self = .dashboardTrust(try DashboardTrust(from: decoder))
+        case "ship": self = .ship(try Ship(from: decoder))
+        case "ship_start": self = .shipStart(try ShipStart(from: decoder))
+        case "ship_stop": self = .shipStop(try ShipStop(from: decoder))
+        case "ship_live": self = .shipLive(try ShipLive(from: decoder))
         case "insights": self = .insights(try InsightsPayload(from: decoder))
         default: self = .unknown(tag)
         }
@@ -2188,6 +2311,18 @@ public enum Request: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .dashboardTrust(payload):
             try c.encode("dashboard_trust", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .ship(payload):
+            try c.encode("ship", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .shipStart(payload):
+            try c.encode("ship_start", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .shipStop(payload):
+            try c.encode("ship_stop", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .shipLive(payload):
+            try c.encode("ship_live", forKey: .tag)
             try payload.encode(to: encoder)
         case let .insights(payload):
             try c.encode("insights", forKey: .tag)

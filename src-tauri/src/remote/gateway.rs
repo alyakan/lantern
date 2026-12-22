@@ -9,6 +9,7 @@ use super::hub::{SessionHub, Since};
 use super::pairing::RemoteStore;
 use super::protocol::{self, ClientMessage, RemoteChat, RemoteEvent, Request, ServerMessage, Waiting, PROTOCOL_VERSION};
 use super::secure::{self, Channel, Handshake, Keypair};
+use super::ship_phone;
 use super::transport::Link;
 use crate::permission::bridge::Pending;
 use crate::ui_event::UiEvent;
@@ -105,6 +106,8 @@ const NO_FILES: &str = "This Mac can't send its files.";
 const FILE_ASK_MAX: usize = 1000;
 const NO_PULLS: &str = "This Mac can't show pull requests. Update Lantern on it.";
 const NO_DASHBOARDS: &str = "This Mac can't show dashboards. Update Lantern on it.";
+const NO_SHIP: &str = "This Mac can't show releases. Update Lantern on it.";
+const OLD_PHONE_SHIP: &str = "Update Lantern on your phone to ship from it.";
 const NO_SCOPES: &str = "This Mac can't show uncommitted or branch changes.";
 /// The longest an artifact's name may be, as the phone asks for it.
 const ARTIFACT_NAME_MAX: usize = 300;
@@ -329,6 +332,19 @@ pub trait Host: Send + Sync + 'static {
     /// Trusts the chat's project's dashboard `file`, only if it still holds the bytes `hash` names.
     fn dashboard_trust(&self, _slot: String, _file: String, _hash: String) -> BoxFut<Result<(), String>> {
         Box::pin(async { Err(NO_DASHBOARDS.to_string()) })
+    }
+    /// A project's release card for a phone (see remote/ship_phone.rs): `folder` is one of the Mac's projects.
+    fn ship_card(&self, _folder: String) -> BoxFut<Result<protocol::RemoteShip, String>> {
+        Box::pin(async { Err(NO_SHIP.to_string()) })
+    }
+    /// Starts a ship or a publish of the project as the offer with `token` showed it. The Mac works out again what it would run and
+    /// refuses a token that is not that: the commands are the project's recipe's, never the phone's.
+    fn ship_start(&self, _folder: String, _action: String, _which: Option<String>, _token: String) -> BoxFut<Result<(), String>> {
+        Box::pin(async { Err(NO_SHIP.to_string()) })
+    }
+    /// Stops the project's release that is running; false when none was.
+    fn ship_stop(&self, _folder: String) -> BoxFut<Result<bool, String>> {
+        Box::pin(async { Err(NO_SHIP.to_string()) })
     }
     /// The artifacts in the chat's folder, newest first (see artifacts.rs). A host with none says so.
     fn artifacts(&self, _slot: String) -> BoxFut<Result<Vec<protocol::RemoteArtifact>, String>> {
@@ -1008,6 +1024,55 @@ impl Gateway {
         self.host.dashboard_trust(slot, file, hash).await.map(|()| serde_json::Value::Null)
     }
 
+    /// Whether a phone that said `said` may ask about the project `folder`: only one of the Mac's own, and only a phone that can show
+    /// the card (an older one never asks, and one that does is refused rather than answered).
+    async fn ship_project(&self, said: bool, folder: &str) -> Result<(), String> {
+        if !said {
+            return Err(OLD_PHONE_SHIP.into());
+        }
+        if !super::single::folder_ok(folder) || !self.host.projects().await.iter().any(|(f, _)| f == folder) {
+            return Err("That project isn't on your Mac any more.".into());
+        }
+        Ok(())
+    }
+
+    /// A project's release card (Request::Ship).
+    async fn ship(&self, said: bool, folder: String) -> Result<serde_json::Value, String> {
+        self.ship_project(said, &folder).await?;
+        let card = self.host.ship_card(folder).await?;
+        serde_json::to_value(card).map_err(|e| e.to_string())
+    }
+
+    /// Starts a ship or a publish (Request::ShipStart). Only those two, only with a token shaped like the Mac's, and a `which` only a
+    /// ship has: whatever else a phone sends never reaches the app. The app checks the token against what it would run now.
+    async fn ship_start(&self, said: bool, folder: String, action: String, which: Option<String>, token: String) -> Result<serde_json::Value, String> {
+        self.ship_project(said, &folder).await?;
+        if !ship_phone::phone_may(&action) {
+            return Err("A phone can start a ship or a publish. Install and roll back are done on your Mac.".into());
+        }
+        let which_ok = matches!((action.as_str(), which.as_deref()), ("ship", Some("both" | "mac" | "phone")) | ("publish", None));
+        if !which_ok || !ship_phone::token_ok(&token) {
+            return Err("That isn't an offer your Mac showed.".into());
+        }
+        self.host.ship_start(folder, action, which, token).await.map(|()| serde_json::Value::Null)
+    }
+
+    /// Stops the project's release that is running (Request::ShipStop).
+    async fn ship_stop(&self, said: bool, folder: String) -> Result<serde_json::Value, String> {
+        self.ship_project(said, &folder).await?;
+        self.host.ship_stop(folder).await.map(|stopped| serde_json::json!(stopped))
+    }
+
+    /// Registers the push token of a phone's Ship Live Activity for a project, or forgets it (Request::ShipLive).
+    async fn ship_live(&self, said: bool, device: &str, folder: String, token: Option<String>) -> Result<serde_json::Value, String> {
+        self.ship_project(said, &folder).await?;
+        if !self.store.ship_live.register(device, &folder, token.as_deref(), (self.now)()) {
+            return Err("That isn't a card your Mac can update.".into());
+        }
+        self.store.ship_live.changed.notify_one();
+        Ok(serde_json::Value::Null)
+    }
+
     /// Runs or declines web Claude's card `id` (Request::WebRun). Only a card that waits now. The project the phone picked is checked
     /// by the Mac against its own.
     async fn web_run(&self, id: String, run: bool, project: Option<String>) -> Result<serde_json::Value, String> {
@@ -1245,6 +1310,7 @@ impl Gateway {
         let (extras, desk, single, work) = (said(protocol::PHONE_EXTRAS), said(protocol::PHONE_DESK), said(protocol::PHONE_SINGLE), said(protocol::PHONE_WORK));
         let web = said(protocol::PHONE_WEB);
         let shape = said(protocol::SHAPE_IT_LIVE);
+        let ship = said(protocol::PHONE_SHIP);
         drop(permit);
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (kill, mut killed) = watch::channel(false);
@@ -1256,7 +1322,7 @@ impl Gateway {
         }
         self.store.seen(&device, (self.now)());
         self.changed();
-        let mut session = Session { gw: &self, device: device.clone(), extras, shape, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
+        let mut session = Session { gw: &self, device: device.clone(), extras, shape, ship, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
         let _ = session.run(&mut link, &mut channel, &mut killed).await;
         self.conns.lock().unwrap().remove(&id);
         self.store.seen(&device, (self.now)());
@@ -1368,6 +1434,8 @@ struct Session<'a> {
     extras: bool,
     /// Whether it can read version and knob cards (protocol::SHAPE_IT_LIVE): without it they reach it as "needs the desktop".
     shape: bool,
+    /// Whether it can show a release's card (protocol::PHONE_SHIP): without it every Ship request is refused.
+    ship: bool,
     provider_usage: bool,
     last_provider_usage: Vec<crate::ui_event::ProviderUsage>,
     /// Whether it shows the Desk (protocol::PHONE_DESK), and the Desk's version it was last sent.
@@ -1465,7 +1533,7 @@ impl<'a> Session<'a> {
                     let msg: ClientMessage = serde_json::from_slice(&plain).map_err(|e| e.to_string())?;
                     let ClientMessage::Request { id, request } = msg else { continue };
                     match request {
-                        Request::Suggest { .. } | Request::Cruise { .. } | Request::Insights { .. } | Request::ReviewDiff { .. } | Request::DeskRoute { .. } | Request::DeskTalk { .. } | Request::DeskReply { .. } | Request::WorkStep { .. } | Request::Pulls { .. } | Request::PullStep { .. } | Request::Dashboards { .. } if slow.len() >= SLOW_AT_ONCE => {
+                        Request::Suggest { .. } | Request::Cruise { .. } | Request::Insights { .. } | Request::ReviewDiff { .. } | Request::DeskRoute { .. } | Request::DeskTalk { .. } | Request::DeskReply { .. } | Request::WorkStep { .. } | Request::Pulls { .. } | Request::PullStep { .. } | Request::Dashboards { .. } | Request::Ship { .. } if slow.len() >= SLOW_AT_ONCE => {
                             respond(link, channel, id, Err("That is one thing at a time: wait for the others to finish first.".into()))?;
                         }
                         Request::Suggest { refresh } => slow.push(Box::pin(async move { (id, gw.suggest(refresh).await) })),
@@ -1484,6 +1552,20 @@ impl<'a> Session<'a> {
                         Request::Pulls { slot, fresh } => slow.push(Box::pin(async move { (id, gw.pulls(slot, fresh).await) })),
                         Request::PullStep { slot, key } => slow.push(Box::pin(async move { (id, gw.pull_step(slot, key).await) })),
                         Request::Dashboards { slot } => slow.push(Box::pin(async move { (id, gw.dashboards(slot).await) })),
+                        // A release card reads git and GitHub, and a start takes a lock and reads them again: neither holds up the
+                        // connection. A start or a stop is the person's own tap, so it is never refused for the others in flight.
+                        Request::Ship { folder } => {
+                            let said = self.ship;
+                            slow.push(Box::pin(async move { (id, gw.ship(said, folder).await) }));
+                        }
+                        Request::ShipStart { folder, action, which, token } => {
+                            let said = self.ship;
+                            slow.push(Box::pin(async move { (id, gw.ship_start(said, folder, action, which, token).await) }));
+                        }
+                        Request::ShipStop { folder } => {
+                            let said = self.ship;
+                            slow.push(Box::pin(async move { (id, gw.ship_stop(said, folder).await) }));
+                        }
                         // Like starting a chat: never refused for the others in flight.
                         Request::WebRun { id: card, run, project } => slow.push(Box::pin(async move { (id, gw.web_run(card, run, project).await) })),
                         // In the chat's line from this phone (see send_line), and answered beside the loop: a chat's first message
@@ -2112,6 +2194,11 @@ impl<'a> Session<'a> {
             Request::PullStep { slot, key } => self.gw.pull_step(slot, key).await,
             Request::Dashboards { slot } => self.gw.dashboards(slot).await,
             Request::DashboardTrust { slot, file, hash } => self.gw.dashboard_trust(slot, file, hash).await,
+            // The first three are answered beside the loop (see run); here for the cases that reach this match.
+            Request::Ship { folder } => self.gw.ship(self.ship, folder).await,
+            Request::ShipStart { folder, action, which, token } => self.gw.ship_start(self.ship, folder, action, which, token).await,
+            Request::ShipStop { folder } => self.gw.ship_stop(self.ship, folder).await,
+            Request::ShipLive { folder, token } => self.gw.ship_live(self.ship, &self.device, folder, token).await,
             Request::WorkRefresh => host.work_refresh().map(|()| serde_json::Value::Null),
             Request::WebCards => Ok(json(&self.gw.hub.web.phone().0)),
             // Done beside the loop (see run); here only for completeness.
@@ -2318,6 +2405,8 @@ pub(crate) mod tests {
         /// What closing each team's chat would throw away (slot: its agents and theirs), and the team closes it was asked for.
         pub team_losses: Mutex<HashMap<String, Vec<(String, crate::orchestra::CloseCheck)>>>,
         pub team_closed: Mutex<Vec<(String, std::collections::BTreeMap<String, crate::orchestra::Agreed>)>>,
+        /// What it was asked about releases: "card", "start folder action which token" and "stop".
+        pub ship_asked: Mutex<Vec<String>>,
     }
 
     impl Host for FakeHost {
@@ -2577,6 +2666,18 @@ pub(crate) mod tests {
         }
         fn dashboard_trust(&self, _slot: String, file: String, _hash: String) -> BoxFut<Result<(), String>> {
             Box::pin(async move { if file == "ops.json" { Ok(()) } else { Err("That dashboard is gone.".into()) } })
+        }
+        fn ship_card(&self, folder: String) -> BoxFut<Result<protocol::RemoteShip, String>> {
+            self.ship_asked.lock().unwrap().push(format!("card {folder}"));
+            Box::pin(async move { Ok(ship_fixture(&folder)) })
+        }
+        fn ship_start(&self, folder: String, action: String, which: Option<String>, token: String) -> BoxFut<Result<(), String>> {
+            self.ship_asked.lock().unwrap().push(format!("start {folder} {action} {} {token}", which.unwrap_or_default()));
+            Box::pin(async { Ok(()) })
+        }
+        fn ship_stop(&self, folder: String) -> BoxFut<Result<bool, String>> {
+            self.ship_asked.lock().unwrap().push(format!("stop {folder}"));
+            Box::pin(async { Ok(true) })
         }
         fn artifacts(&self, slot: String) -> BoxFut<Result<Vec<protocol::RemoteArtifact>, String>> {
             Box::pin(async move { Ok(vec![protocol::RemoteArtifact { name: format!("{slot}/map.html"), kind: "html".into(), modified: 7, size: 12 }]) })
@@ -3367,6 +3468,129 @@ pub(crate) mod tests {
         }
         assert!(p.ask(Request::DashboardTrust { slot: "unknown".into(), file: "ops.json".into(), hash: hash.clone() }).await.1.is_some());
         assert!(protocol::FEATURES.contains(&protocol::PHONE_DASHBOARDS));
+    }
+
+    fn ship_fixture(folder: &str) -> protocol::RemoteShip {
+        protocol::RemoteShip {
+            folder: folder.into(),
+            state: "ready".into(),
+            title: "Lantern".into(),
+            next_version: Some("0.1.191".into()),
+            next_build: Some(143),
+            published: Some("0.1.190".into()),
+            installed: "0.1.189".into(),
+            installed_dev: false,
+            needs: "both".into(),
+            draft: "ready".into(),
+            draft_note: "Draft 0.1.191 is built".into(),
+            changes: vec![],
+            more_changes: false,
+            problems: vec![],
+            busy: None,
+            note: None,
+            recommended: Some("both".into()),
+            offers: vec![],
+            run: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_did_not_say_ship_is_refused_every_ship_request_and_the_app_is_not_reached() {
+        assert!(protocol::FEATURES.contains(&protocol::PHONE_SHIP));
+        let r = rig();
+        *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
+        let mut old = paired_saying(&r, &[]).await;
+        let token = "a".repeat(64);
+        for ask in [
+            Request::Ship { folder: "/Users/me/app".into() },
+            Request::ShipStart { folder: "/Users/me/app".into(), action: "ship".into(), which: Some("both".into()), token: token.clone() },
+            Request::ShipStart { folder: "/Users/me/app".into(), action: "publish".into(), which: None, token: token.clone() },
+            Request::ShipStop { folder: "/Users/me/app".into() },
+            Request::ShipLive { folder: "/Users/me/app".into(), token: Some("ab".repeat(32)) },
+        ] {
+            let err = old.ask(ask.clone()).await.1;
+            assert!(err.as_deref().is_some_and(|e| e.contains("Update Lantern")), "{ask:?}: {err:?}");
+        }
+        assert!(r.host.ship_asked.lock().unwrap().is_empty(), "an old phone reached the app");
+        assert!(r.store.ship_live.token_of(&r.store.saved().devices[0].id, "/Users/me/app").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_said_ship_reads_the_card_of_a_project_of_the_macs_and_no_other() {
+        let r = rig();
+        *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
+        let mut p = paired_saying(&r, &[protocol::PHONE_SHIP]).await;
+        let (ok, err, _) = p.ask(Request::Ship { folder: "/Users/me/app".into() }).await;
+        assert!(err.is_none(), "{err:?}");
+        let card: protocol::RemoteShip = serde_json::from_value(ok.unwrap()).unwrap();
+        assert_eq!((card.folder.as_str(), card.next_version.as_deref()), ("/Users/me/app", Some("0.1.191")));
+        for folder in ["/Users/me/other", "", "/Users/me/app/../secret", "relative", "/a\nb"] {
+            let err = p.ask(Request::Ship { folder: folder.into() }).await.1;
+            assert!(err.is_some(), "{folder:?}");
+        }
+        assert_eq!(*r.host.ship_asked.lock().unwrap(), vec!["card /Users/me/app".to_string()], "only the project of the Mac's reached the app");
+    }
+
+    #[tokio::test]
+    async fn a_phone_starts_only_a_ship_or_a_publish_with_a_whole_token_and_never_an_install_or_a_roll_back() {
+        let r = rig();
+        *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
+        let mut p = paired_saying(&r, &[protocol::PHONE_SHIP]).await;
+        let token = "ab".repeat(32);
+        let start = |action: &str, which: Option<&str>, token: &str| Request::ShipStart { folder: "/Users/me/app".into(), action: action.into(), which: which.map(Into::into), token: token.into() };
+        assert_eq!(p.ask(start("ship", Some("both"), &token)).await.1, None);
+        assert_eq!(p.ask(start("ship", Some("phone"), &token)).await.1, None);
+        assert_eq!(p.ask(start("publish", None, &token)).await.1, None);
+        for (action, which, tok) in [
+            ("install", None, token.as_str()),
+            ("rollback", None, token.as_str()),
+            ("trust", None, token.as_str()),
+            ("ship", None, token.as_str()),
+            ("ship", Some("everything"), token.as_str()),
+            ("publish", Some("mac"), token.as_str()),
+            ("ship", Some("both"), "abc"),
+            ("ship", Some("both"), ""),
+            ("publish", None, "zz"),
+        ] {
+            assert!(p.ask(start(action, which, tok)).await.1.is_some(), "{action} {which:?} {tok:?}");
+        }
+        // A project that isn't the Mac's.
+        let err = p.ask(Request::ShipStart { folder: "/Users/me/other".into(), action: "ship".into(), which: Some("both".into()), token: token.clone() }).await.1;
+        assert!(err.is_some());
+        assert_eq!(
+            *r.host.ship_asked.lock().unwrap(),
+            vec![format!("start /Users/me/app ship both {token}"), format!("start /Users/me/app ship phone {token}"), format!("start /Users/me/app publish  {token}")],
+            "only the three allowed starts reached the app, each with the phone's own token"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_phone_stops_a_release_of_a_project_of_the_macs_only() {
+        let r = rig();
+        *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
+        let mut p = paired_saying(&r, &[protocol::PHONE_SHIP]).await;
+        assert_eq!(p.ask(Request::ShipStop { folder: "/Users/me/app".into() }).await.0, Some(json!(true)));
+        assert!(p.ask(Request::ShipStop { folder: "/elsewhere".into() }).await.1.is_some());
+        assert_eq!(*r.host.ship_asked.lock().unwrap(), vec!["stop /Users/me/app".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_phone_registers_and_forgets_its_ship_live_activity_by_a_token_apple_could_have_made() {
+        let r = rig();
+        *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
+        let mut p = paired_saying(&r, &[protocol::PHONE_SHIP]).await;
+        let device = r.store.saved().devices[0].id.clone();
+        let token = "ab".repeat(32);
+        let live = |token: Option<&str>| Request::ShipLive { folder: "/Users/me/app".into(), token: token.map(Into::into) };
+        for bad in ["", "abc", "not a token not a token not a token!!", &"a".repeat(300)] {
+            assert!(p.ask(live(Some(bad))).await.1.is_some(), "{bad:?}");
+        }
+        assert!(r.store.ship_live.token_of(&device, "/Users/me/app").is_none());
+        assert_eq!(p.ask(live(Some(&token))).await.1, None);
+        assert_eq!(r.store.ship_live.token_of(&device, "/Users/me/app"), Some(token));
+        assert_eq!(p.ask(live(None)).await.1, None);
+        assert!(r.store.ship_live.token_of(&device, "/Users/me/app").is_none());
+        assert!(p.ask(Request::ShipLive { folder: "/elsewhere".into(), token: Some("ab".repeat(32)) }).await.1.is_some());
     }
 
     #[test]

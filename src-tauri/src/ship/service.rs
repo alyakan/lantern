@@ -291,7 +291,8 @@ struct Inner {
     runs: HashMap<String, Active>,
 }
 
-type OnChange = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+type Listener = Arc<dyn Fn() + Send + Sync>;
+type OnChange = Arc<Mutex<Vec<(String, Listener)>>>;
 
 pub struct Service {
     inner: Arc<Mutex<Inner>>,
@@ -303,16 +304,20 @@ pub struct Service {
 impl Service {
     pub fn load(trust_file: Option<PathBuf>, probe: Arc<dyn Probe>) -> Service {
         let trusted = trust_file.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Service { inner: Arc::new(Mutex::new(Inner { trusted, runs: HashMap::new() })), trust_file, probe, on_change: Arc::new(Mutex::new(None)) }
+        Service { inner: Arc::new(Mutex::new(Inner { trusted, runs: HashMap::new() })), trust_file, probe, on_change: Arc::new(Mutex::new(Vec::new())) }
     }
 
-    pub fn set_on_change(&self, f: impl Fn() + Send + Sync + 'static) {
-        *self.on_change.lock().unwrap() = Some(Arc::new(f));
+    /// Calls `f` whenever a card or a run moves. A listener is kept under its name: setting the same name again (Remote control
+    /// turned off and on) replaces it rather than adding another.
+    pub fn set_listener(&self, name: &str, f: impl Fn() + Send + Sync + 'static) {
+        let mut all = self.on_change.lock().unwrap();
+        all.retain(|(n, _)| n != name);
+        all.push((name.to_string(), Arc::new(f)));
     }
 
     fn changed(&self) {
-        let f = self.on_change.lock().unwrap().clone();
-        if let Some(f) = f {
+        let all: Vec<Listener> = self.on_change.lock().unwrap().iter().map(|(_, f)| f.clone()).collect();
+        for f in all {
             f();
         }
     }
@@ -637,7 +642,7 @@ mod tests {
         let events = Arc::new(StdMutex::new(Vec::<String>::new()));
         let (e2, s2) = (events.clone(), svc.clone());
         let last = Arc::new(StdMutex::new(String::new()));
-        svc.set_on_change(move || {
+        svc.set_listener("test", move || {
             if let Some(r) = s2.run_card("k") {
                 let line = r.view.steps.iter().map(|s| format!("{}={:?}", s.id, s.state)).collect::<Vec<_>>().join(" ");
                 let line = format!("[{:?}] {line}", r.view.state);
@@ -700,5 +705,20 @@ mod tests {
         assert_eq!(done.view.steps[0].tail, ["boom"]);
         assert!(done.view.error.unwrap().contains("exit 4"));
         assert!(lock::read(&lock::path_for(&root).unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_listener_kept_under_a_name_is_replaced_by_the_same_name_and_each_name_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let svc = service(probe(), dir.path());
+        let calls = Arc::new(StdMutex::new(Vec::<&'static str>::new()));
+        for (name, mark) in [("window", "window-old"), ("phone", "phone"), ("window", "window-new")] {
+            let calls = calls.clone();
+            svc.set_listener(name, move || calls.lock().unwrap().push(mark));
+        }
+        svc.dismiss("nothing");
+        let mut got = calls.lock().unwrap().clone();
+        got.sort();
+        assert_eq!(got, vec!["phone", "window-new"], "turning Remote control off and on does not tell a listener twice");
     }
 }

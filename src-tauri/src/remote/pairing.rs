@@ -115,12 +115,14 @@ pub struct RemoteStore {
     offer: Mutex<Option<Offer>>,
     /// What each phone says about its lock-screen card: in memory only (see live_activity.rs).
     pub live: super::live_activity::LiveBook,
+    /// The Ship Live Activities phones registered (see ship_live.rs).
+    pub ship_live: std::sync::Arc<super::ship_live::ShipBook>,
 }
 
 impl RemoteStore {
     pub fn load(path: Option<PathBuf>) -> Self {
         let saved = path.as_deref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { path, saved: Mutex::new(saved), offer: Mutex::new(None), live: Default::default() }
+        Self { path, saved: Mutex::new(saved), offer: Mutex::new(None), live: Default::default(), ship_live: Default::default() }
     }
 
     pub fn saved(&self) -> Saved {

@@ -18,6 +18,8 @@ pub mod rich;
 pub mod push_log;
 pub mod protocol;
 pub mod secure;
+pub mod ship_live;
+pub mod ship_phone;
 pub mod suggest;
 pub mod transport;
 pub mod gateway;

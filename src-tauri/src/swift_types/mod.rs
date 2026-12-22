@@ -62,6 +62,7 @@ pub(crate) fn protocol_schemas() -> Vec<(String, Schema)> {
         root::<RemotePullRung>(),
         root::<RemoteDashboard>(),
         root::<RemoteDashboardCommand>(),
+        root::<RemoteShip>(),
         root::<RemoteChangeScope>(),
         root::<RemoteChangedFile>(),
         root::<RemoteChanges>(),
