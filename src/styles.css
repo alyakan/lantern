@@ -102,6 +102,8 @@
   --dur-2: 0.22s;
   --dur-3: 0.3s;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* A little give at the end, never a wobble: the threads' and the checklist's panels and cards open and settle with it. */
+  --ease-spring: cubic-bezier(0.34, 1.18, 0.64, 1);
   --pane-edge: none;       /* a line round the review pane */
   /* What a message's markdown looks like, a token each. */
   --md-strong: currentColor;
@@ -657,8 +659,11 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .agent-plan-count { flex: none; font-variant-numeric: tabular-nums; }
 .agent-plan-chevron { flex: none; transition: transform 0.2s var(--ease-out); }
 .agent-plan.open .agent-plan-chevron { transform: rotate(180deg); }
-.agent-plan-details { display: grid; grid-template-rows: 0fr; overflow: hidden; opacity: 0; transition: grid-template-rows 0.22s var(--ease-out), opacity 0.16s, margin-bottom 0.22s var(--ease-out); }
-.agent-plan.open .agent-plan-details { grid-template-rows: 1fr; opacity: 1; margin-bottom: 6px; }
+.agent-plan-details { display: grid; grid-template-rows: 0fr; overflow: hidden; opacity: 0; transform-origin: 28px 100%; transform: translateY(6px) scale(0.97); transition: grid-template-rows 0.34s var(--ease-spring), opacity 0.16s, margin-bottom 0.34s var(--ease-spring), transform 0.34s var(--ease-spring); }
+.agent-plan.open .agent-plan-details { grid-template-rows: 1fr; opacity: 1; margin-bottom: 6px; transform: none; }
+/* The steps come in one after another, a beat behind the card opening. */
+.agent-plan-step { opacity: 0; transform: translateY(4px); transition: opacity 0.2s, transform 0.3s var(--ease-spring); }
+.agent-plan.open .agent-plan-step { opacity: 1; transform: none; transition-delay: calc(0.04s + var(--i, 0) * 0.025s); }
 .agent-plan-steps { min-height: 0; max-height: min(280px, 35vh); margin: 0; padding: 8px 12px; list-style: none; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--pane); }
 .agent-plan-step { display: flex; align-items: flex-start; gap: 10px; padding: 4px 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
 .agent-plan-mark { flex: none; width: 14px; height: 14px; margin-top: calc((1.5em - 14px) / 2); box-sizing: border-box; color: var(--faint); }
@@ -667,7 +672,7 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .agent-plan-step.in_progress { font-weight: 600; }
 .agent-plan-step.completed { color: var(--muted-text); }
 .agent-plan-step.completed .agent-plan-text { text-decoration: line-through; text-decoration-color: var(--faint); }
-@media (prefers-reduced-motion: reduce) { .agent-plan-details, .agent-plan-fill, .agent-plan-chevron { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .agent-plan-details, .agent-plan-fill, .agent-plan-chevron { transition: opacity 0.2s; transform: none; } .agent-plan-step { transform: none; transition: opacity 0.2s; transition-delay: 0s; } }
 .threads { display: flex; flex-direction: column; margin: 0 10px 6px; }
 .threads-merges { display: flex; flex-direction: column; gap: 8px; max-height: min(320px, 40vh); overflow-y: auto; overscroll-behavior: contain; margin-bottom: 6px; }
 .threads-tools { position: relative; display: flex; align-items: center; gap: 6px; }
@@ -686,8 +691,8 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .threads.open .threads-chevron { transform: rotate(180deg); }
 .threads-new, .threads-tools .canvas-fit { flex: none; height: var(--pill-s); padding: 0 9px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: none; color: var(--text-2); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .threads-new:hover, .threads-tools .canvas-fit:hover { color: var(--text); background: var(--bg-hover); }
-.threads-details { display: grid; grid-template-rows: 0fr; overflow: hidden; opacity: 0; transition: grid-template-rows 0.22s var(--ease-out), opacity 0.16s, margin-bottom 0.22s var(--ease-out); }
-.threads.open .threads-details { grid-template-rows: 1fr; opacity: 1; margin-bottom: 6px; }
+.threads-details { display: grid; grid-template-rows: 0fr; overflow: hidden; opacity: 0; transform-origin: 14px 100%; transform: translateY(6px) scale(0.97); transition: grid-template-rows 0.34s var(--ease-spring), opacity 0.16s, margin-bottom 0.34s var(--ease-spring), transform 0.34s var(--ease-spring); }
+.threads.open .threads-details { grid-template-rows: 1fr; opacity: 1; margin-bottom: 6px; transform: none; }
 .threads-card { min-height: 0; max-height: min(320px, 40vh); overflow-y: auto; overscroll-behavior: contain; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--pane); }
 .threads-group + .threads-group { margin-top: 4px; }
 .threads-group-title { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 6px 8px 2px; font-size: calc(11px * var(--font-scale)); font-weight: 600; letter-spacing: 0.02em; color: var(--muted-text); }
@@ -730,7 +735,7 @@ button.threads-fold { width: 100%; border: none; background: none; cursor: point
 .threads-suggestion-dismiss:hover { color: var(--text); background: var(--bg-hover); }
 .threads-suggestion-start:disabled, .threads-suggestion-dismiss:disabled { opacity: 0.5; cursor: default; }
 .threads-suggested-problem { margin: 4px 8px 2px; color: var(--del); font-size: calc(12px * var(--font-scale)); }
-@media (prefers-reduced-motion: reduce) { .threads-details, .threads-chevron { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .threads-details, .threads-chevron { transition: opacity 0.2s; transform: none; } }
 /* Slash commands: opens above the chat box as you type "/". */
 .slash-menu { bottom: calc(100% + 6px); left: 0; right: 0; max-height: 300px; margin: 0; cursor: default; }
 .slash-list, .slash-section-items { list-style: none; margin: 0; padding: 0; }
@@ -4075,6 +4080,14 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .asks { position: relative; margin: 0 0 8px; }
 .ask { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 12px; border: 1px solid var(--line-strong); border-left: 3px solid var(--attn); border-radius: var(--radius-chip); background: var(--field); color: var(--text); }
 .asks.failed .ask { border-left-color: var(--del); }
+/* A card arrives from below and settles; going through the stack, the next one slides in from the right, the previous from the left. */
+.ask { animation: ask-rise 0.38s var(--ease-spring) both; }
+.ask-text.next { animation: ask-next 0.34s var(--ease-spring) both; }
+.ask-text.prev { animation: ask-prev 0.34s var(--ease-spring) both; }
+@keyframes ask-rise { from { opacity: 0; transform: translateY(12px) scale(0.97); } }
+@keyframes ask-next { from { opacity: 0; transform: translateX(18px) scale(0.98); } }
+@keyframes ask-prev { from { opacity: 0; transform: translateX(-18px) scale(0.98); } }
+@media (prefers-reduced-motion: reduce) { .ask, .ask-text.next, .ask-text.prev { animation: ask-fade 0.2s ease-out both; } @keyframes ask-fade { from { opacity: 0; } } }
 .asks.stacked::before, .asks.stacked::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -5px; height: 12px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-chip) var(--radius-chip); background: var(--pane); }
 .asks.stacked::after { left: 16px; right: 16px; bottom: -9px; opacity: 0.6; }
 .asks.stacked { margin-bottom: 12px; }

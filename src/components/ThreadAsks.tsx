@@ -17,6 +17,12 @@ export function askKicker(card: AskCard): string {
   }
 }
 
+/** The way the card on show came in: from the next (+1) or the previous (−1) one in the stack; "rise" for any other change. */
+export function shownWay(before: number, at: number, count: number): "next" | "prev" | "rise" {
+  if (count < 2 || before === at) return "rise";
+  return at > before ? "next" : "prev";
+}
+
 /**
  * The cards over the box for what needs the user: one at a time, its words and the button that does the thing (Answer opens the
  * question, Merge… the Ready to merge sheet, Look the thread's chat). With several they stack, a hint of the next behind the
@@ -30,6 +36,12 @@ export function ThreadAsks({ cards, proposals = [], onAnswer, onOpen }: { cards:
   const last = useRef(0);
   const keys = cards.map((c) => c.key);
   const at = stackIndex(keys, key, last.current);
+  // Which way the user went through the stack: the words that come in slide from that side. Kept while the same card stays on
+  // show, or a redraw would play the slide again.
+  const came = useRef<{ key: string | null; way: "next" | "prev" | "rise" }>({ key: null, way: "rise" });
+  const shownKey = cards[at]?.key ?? null;
+  if (came.current.key !== shownKey) came.current = { key: shownKey, way: shownWay(last.current, at, cards.length) };
+  const way = came.current.way;
   last.current = at;
   const card = cards[at];
   // Whatever card is on show is the one the user is on, whether or not an arrow was pressed: a later removal keeps it.
@@ -49,7 +61,7 @@ export function ThreadAsks({ cards, proposals = [], onAnswer, onOpen }: { cards:
     <>
       <section className={`asks${many ? " stacked" : ""} ${card.kind}`} aria-label={many ? `${cards.length} threads need you` : "A thread needs you"}>
         <div className="ask">
-          <div className="ask-text" role="group" aria-live="polite">
+          <div className={`ask-text ${way}`} key={card.key} role="group" aria-live="polite">
             <span className="ask-kicker">{askKicker(card)}</span>
             <span className="ask-words">{card.text}</span>
           </div>

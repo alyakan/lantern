@@ -28,10 +28,12 @@ struct ThreadsButton: View {
     #endif
     /// The thread picked in the sheet: it slides in once the sheet is down, so the two moves don't overlap.
     @State private var picked: String?
+    /// The sheet grows out of this button and folds back into it.
+    @Namespace private var zoom
 
     var body: some View {
         if let state {
-            Button { open = true } label: { round(state) }
+            Button { open = true } label: { round(state).matchedTransitionSource(id: "threads", in: zoom) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Threads, \(state.line)")
                 .accessibilityHint(!hasOthers ? "Lists this chat's threads" : "Lists this chat's threads and the other chats in this project")
@@ -47,7 +49,18 @@ struct ThreadsButton: View {
                     .themed()
                     .environment(model)
                     .presentationDetents([.medium, .large])
+                    .modifier(ZoomOutOfButton(id: "threads", namespace: zoom, reduced: reduceMotion))
                 }
+                #if DEBUG
+                    // A fixture that taps it for us (a simulator can't): open after 2 s, shut after 5 s, so the move can be photographed.
+                    .task {
+                        guard Fixture.at == "threads-tap" else { return }
+                        try? await Task.sleep(for: .seconds(2))
+                        open = true
+                        try? await Task.sleep(for: .seconds(3))
+                        open = false
+                    }
+                #endif
                 // Level with the bar: its shapes are 46pt tall and sit 8pt up from the edge.
                 .padding(.trailing, 12)
                 .padding(.bottom, bottom)
@@ -98,6 +111,23 @@ struct ThreadsButton: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .transition(.opacity)
+        }
+    }
+}
+
+/// The sheet's way in and out: it zooms out of the button it came from and back into it. With Reduce Motion it is the system's
+/// plain cross-fade.
+private struct ZoomOutOfButton: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID
+    let reduced: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduced {
+            content
+        } else {
+            content.navigationTransition(.zoom(sourceID: id, in: namespace))
         }
     }
 }

@@ -1,11 +1,14 @@
 import LanternProtocol
+import LanternTweaks
 import LanternView
 import SwiftUI
 
 /// What needs you over the message box, as a card: who asks and the words, and the one button that does the thing (Answer opens the
-/// question where the box is, Merge… the Ready to merge sheet, Look the thread). With two or more they stack like iOS
-/// notifications: a hint of the next behind the first, "1 of 2", and a swipe sideways to go through them. Nothing but what needs
-/// you ever gets a card.
+/// question where the box is, Merge… the Ready to merge sheet, Look the thread). With two or more they are a deck: the cards behind
+/// peek out below the first, a little smaller; a swipe (or Next) sends the front one off to the side and the next comes forward,
+/// and answering one lifts it away and brings the next up. Every card is a real view that keeps its place in the deck, so each
+/// move is the card going where it goes, not one swapped for another. Nothing but what needs you ever gets a card.
+/// Reduce Motion: no card travels; they cross-fade.
 struct ThreadAskStack: View {
     let asks: [ThreadAsk]
     let act: (ThreadAsk) -> Void
@@ -13,30 +16,45 @@ struct ThreadAskStack: View {
     @State private var current: String?
     /// Where it was, for the neighbour to show when it goes.
     @State private var was = 0
+    /// How far the front card is dragged sideways (resisted at the ends).
     @State private var drag: CGFloat = 0
+    /// Each card's own height, so the deck is as tall as the card in front and the ones behind are cut to match.
+    @State private var heights: [String: CGFloat] = [:]
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// The distance of a drag that carries the front card right out of the deck.
+    private let reach: CGFloat = 240
+
     var body: some View {
         if !asks.isEmpty {
             let at = stackIndex(ids: asks.map(\.id), current: current, was: was)
-            let ask = asks[at]
             let behind = min(2, asks.count - 1 - at)
-            card(ask, at: at)
-                .background(alignment: .bottom) { hints(behind) }
-                .offset(x: drag)
-                .gesture(swipe(at: at))
-                .id(ask.id)
-                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
-                .padding(.horizontal, 12)
-                .padding(.bottom, 6 + CGFloat(behind) * 7)
-                .accessibilityElement(children: .contain)
-                // Whatever card is on show is the one the user is on, whether or not they swiped: a later removal keeps it.
-                .onChange(of: ask.id, initial: true) { _, id in current = id }
-                .onChange(of: at, initial: true) { _, now in was = now }
-                .sensoryFeedback(.selection, trigger: at)
-                .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: at)
+            let peek = ThreadsMotion.peek
+            // The deck as tall as its front card; the cards behind show below it by their peek.
+            let front = heights[asks[at].id]
+            // Only the cards that can be seen: one gone before the front, and two behind it.
+            let window = Array(asks.enumerated().filter { $0.offset >= at - 1 && $0.offset <= at + 2 })
+            ZStack(alignment: .top) {
+                ForEach(window, id: \.element.id) { i, ask in
+                    layer(ask, index: i, at: at, front: front)
+                }
+            }
+            .frame(height: front, alignment: .top)
+            .contentShape(Rectangle())
+            .gesture(swipe(at: at))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6 + CGFloat(behind) * peek)
+            // Whatever card is on show is the one the user is on, whether or not they swiped: a later removal keeps it.
+            .onChange(of: asks[at].id, initial: true) { _, id in current = id }
+            .onChange(of: at, initial: true) { _, now in was = now }
+            .sensoryFeedback(.selection, trigger: at)
+            // Replay (while tuning, Debug only): on to the next card, round to the first after the last.
+            .onTweakReplay { go(to: at + 1 < asks.count ? at + 1 : 0) }
+            // Going through the deck, and cards coming and going, each with its own spring.
+            .animation(ThreadsMotion.stack(reduced: reduceMotion), value: at)
+            .animation(ThreadsMotion.card(reduced: reduceMotion), value: asks.map(\.id))
         }
     }
 
@@ -45,43 +63,86 @@ struct ThreadAskStack: View {
         current = asks[next].id
     }
 
+    // MARK: The deck
+
+    /// The drag as a share of the way out of the deck: positive going forward (leftwards), negative coming back.
+    private var progress: CGFloat { max(-1, min(1, -drag / reach)) }
+
+    /// How far along the deck a card is: its place in the deck less how far the front card has been dragged. 0 is the front,
+    /// 1 the one behind it, below 0 one that has gone.
+    private func depth(index: Int, at: Int) -> Double {
+        Double(index - at) - Double(progress)
+    }
+
+    /// A card's place in the deck for its depth `e`: gone to the left once it has left, in front at 0, then each one behind
+    /// lower and a little smaller. Between two depths it is between the two places, which is what follows a finger.
+    private func pose(_ e: Double) -> (x: CGFloat, y: CGFloat, scale: CGFloat, turn: Double, fade: Double) {
+        let peek = ThreadsMotion.peek, shrink = ThreadsMotion.shrink
+        if reduceMotion { return (0, 0, 1, 0, abs(e) < 0.5 ? 1 : 0) }
+        if e <= -1 { return (-reach, 0, 1, -6, 0) }
+        if e < 0 {
+            let k = e + 1
+            return (-reach * (1 - k), 0, 1, -6 * (1 - k), k)
+        }
+        let d = min(e, 2.4)
+        let fade = d < 1 ? 1 : d < 2 ? 0.75 : 0.45 * max(0, 2.4 - d) / 0.4
+        return (0, peek * d, 1 - shrink * d, 0, fade)
+    }
+
+    @ViewBuilder
+    private func layer(_ ask: ThreadAsk, index i: Int, at: Int, front: CGFloat?) -> some View {
+        let e = depth(index: i, at: at)
+        let p = pose(e)
+        let isFront = i == at
+        card(ask, at: i, e: e)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[ask.id] = $0 }
+            // The ones behind are cut to the front card's height, so a taller one doesn't show its edge below.
+            .frame(height: isFront ? nil : front, alignment: .top)
+            .scaleEffect(p.scale, anchor: .bottom)
+            .rotationEffect(.degrees(p.turn), anchor: .bottomLeading)
+            .offset(x: p.x, y: p.y)
+            .opacity(p.fade)
+            .zIndex(-abs(e))
+            .allowsHitTesting(isFront)
+            .accessibilityHidden(!isFront)
+            .transition(reduceMotion ? .opacity : .asymmetric(
+                insertion: .offset(y: 14).combined(with: .scale(scale: 0.96, anchor: .bottom)).combined(with: .opacity),
+                removal: .offset(y: -10).combined(with: .scale(scale: 0.94, anchor: .bottom)).combined(with: .opacity)
+            ))
+    }
+
     private func swipe(at: Int) -> some Gesture {
         DragGesture(minimumDistance: 16)
             .onChanged { g in
                 guard abs(g.translation.width) > abs(g.translation.height) else { return }
                 // Resists at the ends, where there is nothing further.
                 let blocked = (g.translation.width < 0 && at >= asks.count - 1) || (g.translation.width > 0 && at == 0)
-                drag = g.translation.width * (blocked ? 0.15 : 0.6)
+                drag = g.translation.width * (blocked ? 0.15 : 1)
             }
             .onEnded { g in
-                if abs(g.translation.width) > abs(g.translation.height), abs(g.translation.width) > 50 {
-                    go(to: at + (g.translation.width < 0 ? 1 : -1))
+                let across = abs(g.translation.width) > abs(g.translation.height)
+                let far = abs(g.translation.width) > 50 || abs(g.predictedEndTranslation.width) > 120
+                withAnimation(ThreadsMotion.stack(reduced: reduceMotion)) {
+                    if across, far { go(to: at + (g.translation.width < 0 ? 1 : -1)) }
+                    drag = 0
                 }
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { drag = 0 }
             }
-    }
-
-    /// The cards behind, each a little narrower and lower than the one before.
-    private func hints(_ count: Int) -> some View {
-        ZStack(alignment: .bottom) {
-            ForEach((0 ..< count).reversed(), id: \.self) { k in
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(theme.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(theme.line, lineWidth: 0.5))
-                    .padding(.horizontal, CGFloat(k + 1) * 12)
-                    .offset(y: CGFloat(k + 1) * 7)
-                    .opacity(1 - Double(k) * 0.35)
-            }
-        }
-        .accessibilityHidden(true)
     }
 
     // MARK: The card
 
-    private func card(_ ask: ThreadAsk, at: Int) -> some View {
+    private func card(_ ask: ThreadAsk, at: Int, e: Double) -> some View {
         let failed = ask.kind == .failed
+        let words = max(0, 1 - abs(e) * 1.6)
         return layout(ask, at: at, ink: failed ? theme.del : theme.accentInk, tint: failed ? theme.del : theme.accent)
             .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 12)
+            // Its words show only as it comes to the front: behind, it is just the edge of a card.
+            .opacity(words)
+            .frame(maxWidth: .infinity)
+            .background {
+                if e > 0.01 { RoundedRectangle(cornerRadius: 26, style: .continuous).fill(theme.surface).overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(theme.line, lineWidth: 0.5)) }
+            }
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
@@ -98,6 +159,7 @@ struct ThreadAskStack: View {
                     .foregroundStyle(theme.muted)
                     .lineLimit(1)
                     .fixedSize()
+                    .contentTransition(.numericText())
             }
         }
     }

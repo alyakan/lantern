@@ -261,13 +261,14 @@ struct ChatScreen: View {
                     case .look: openThread(ask.slot)
                     }
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                // The deck as a whole comes up from the box and settles; goes back down into it. Reduce Motion: a cross-fade.
+                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.97, anchor: .bottom)), removal: .move(edge: .bottom).combined(with: .opacity)))
             }
             // The checklist: one quiet line across the full width, over the box and the threads button alike.
             if docked == nil, threadAsk == nil, chat?.status != .asleep {
                 PlanCard(todos: view?.todos ?? [])
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
+                    .animation(ThreadsMotion.plan(reduced: reduceMotion), value: planOf(view?.todos ?? []).shows)
             }
             // No shared GlassEffectContainer: inside one, iOS draws the glass as a layer over the shapes' own content, and the
             // threads' count (which hangs off its circle) went under it. Each shape is its own glass.
@@ -312,7 +313,7 @@ struct ChatScreen: View {
             .animation(.smooth(duration: 0.3), value: threadsButton != nil)
         }
         .frame(maxWidth: 760)
-        .animation(.smooth(duration: 0.3), value: asks.map(\.id))
+        .animation(ThreadsMotion.card(reduced: reduceMotion), value: asks.map(\.id))
         .onChange(of: model.sync.state.waiting.map(\.requestId)) {
             // Answered (here, or on the Mac): that very question is gone, so the box comes back and the card with it. A second
             // question of the same thread is a card of its own again, not docked on its own.

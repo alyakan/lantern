@@ -1,4 +1,5 @@
 import LanternProtocol
+import LanternTweaks
 import LanternView
 import SwiftUI
 
@@ -16,27 +17,35 @@ struct PlanCard: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The steps' own height, which the panel grows to (up to a cap, then they scroll).
+    @State private var stepsHeight: CGFloat = 0
+
     var body: some View {
         let p = planOf(todos)
         if p.shows {
+            // One card that the line is the foot of: closed it is only the line (the card is clear), open it has grown upward out
+            // of the line, the steps fading in one after another, and folding shuts takes them back into it.
             VStack(alignment: .leading, spacing: 0) {
-                if open {
-                    ScrollView {
-                        steps.padding(.horizontal, 14).padding(.vertical, 12)
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: 280)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(theme.line, lineWidth: 0.5))
-                    .padding(.bottom, 4)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                ScrollView {
+                    steps
+                        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stepsHeight = $0 }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: open ? min(stepsHeight, 280) : 0, alignment: .top)
+                .clipped()
+                .allowsHitTesting(open)
+                .accessibilityHidden(!open)
                 Button { toggle(!open) } label: { line(p) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Plan, \(p.done) of \(p.total) done\(p.current.map { ", now: \($0)" } ?? "")")
                     .accessibilityHint(open ? "Hides the steps" : "Shows every step")
                     .accessibilityAddTraits(.isButton)
+            }
+            .background {
+                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(theme.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(theme.line, lineWidth: 0.5))
+                    .opacity(open ? 1 : 0)
             }
             .gesture(DragGesture(minimumDistance: 12).onEnded { g in
                 guard abs(g.translation.height) > abs(g.translation.width) else { return }
@@ -45,11 +54,19 @@ struct PlanCard: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 4)
             .sensoryFeedback(.selection, trigger: open)
+            // Replay (while tuning, Debug only): fold shut, then open again.
+            .onTweakReplay {
+                toggle(false)
+                Task {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    toggle(true)
+                }
+            }
         }
     }
 
     private func toggle(_ to: Bool) {
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { open = to }
+        withAnimation(ThreadsMotion.plan(reduced: reduceMotion)) { open = to }
     }
 
     /// The quiet line: small bars for the steps, then what is under way and how far along.
@@ -108,6 +125,10 @@ struct PlanCard: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(s.label)
+                // Each step comes in a beat after the one above it, and goes out together.
+                .opacity(open ? 1 : 0)
+                .offset(y: open || reduceMotion ? 0 : 8)
+                .animation(ThreadsMotion.plan(reduced: reduceMotion).delay(open && !reduceMotion ? 0.04 + Double(i) * 0.03 : 0), value: open)
             }
         }
         .padding(.top, 2)

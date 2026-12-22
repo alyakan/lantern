@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeAskOf, type AskCard } from "../lib/threads";
 import type { MergeProposal } from "../store";
-import { ThreadAsks } from "./ThreadAsks";
+import { ThreadAsks, shownWay } from "./ThreadAsks";
 
 // The sheet itself has its own tests; here only whether it stays.
 vi.mock("./ThreadHeader", () => ({
@@ -95,5 +95,29 @@ describe("the stack of ask cards", () => {
     expect(screen.getByRole("dialog").textContent).toContain("status: open");
     rerender(stack([], [{ ...proposal("w1"), status: "merged" } as MergeProposal]));
     expect(screen.getByRole("dialog").textContent).toContain("status: merged");
+  });
+});
+
+describe("ThreadAsks motion", () => {
+  const card = (key: string): AskCard => ({ key, slot: key, name: key, kind: "question", text: `${key}?`, action: "Answer" });
+
+  it("says which way the stack went, and rises for anything else", () => {
+    expect(shownWay(0, 1, 3)).toBe("next");
+    expect(shownWay(2, 1, 3)).toBe("prev");
+    expect(shownWay(1, 1, 3)).toBe("rise");
+    expect(shownWay(0, 0, 1)).toBe("rise");
+  });
+
+  it("slides the words in from the side the user went, and keeps that while the card stays", () => {
+    const cards = [card("a"), card("b")];
+    const { rerender } = render(<ThreadAsks cards={cards} onAnswer={() => {}} onOpen={() => {}} />);
+    expect(document.querySelector(".ask-text")?.className).toContain("rise");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(document.querySelector(".ask-text")?.className).toContain("next");
+    // A redraw with the same card on show must not change the class (that would play the slide again).
+    rerender(<ThreadAsks cards={[...cards]} onAnswer={() => {}} onOpen={() => {}} />);
+    expect(document.querySelector(".ask-text")?.className).toContain("next");
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(document.querySelector(".ask-text")?.className).toContain("prev");
   });
 });

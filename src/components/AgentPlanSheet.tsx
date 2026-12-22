@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type CSSProperties } from "react";
 import type { AgentTodo } from "../types";
 
 /** The current chat's checklist: one slim line over the composer (a saffron progress bar, the step now and the count),
@@ -17,7 +17,7 @@ export function AgentPlanSheet({ todos }: { todos: AgentTodo[] }) {
       <div id={id} className="agent-plan-details" aria-hidden={!open} inert={!open}>
         <ol className="agent-plan-steps">
           {todos.map((t, i) => (
-            <li key={i} className={`agent-plan-step ${t.status}`} aria-label={`${t.status === "completed" ? "Done" : t.status === "in_progress" ? "Doing" : "To do"}: ${t.content}`}>
+            <li key={i} className={`agent-plan-step ${t.status}`} style={{ "--i": i } as CSSProperties} aria-label={`${t.status === "completed" ? "Done" : t.status === "in_progress" ? "Doing" : "To do"}: ${t.content}`}>
               <StepMark status={t.status} />
               <span className="agent-plan-text">{t.status === "in_progress" ? t.active_form || t.content : t.content}</span>
             </li>

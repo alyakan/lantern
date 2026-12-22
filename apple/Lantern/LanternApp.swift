@@ -1,5 +1,6 @@
 import LanternLink
 import LanternStore
+import LanternTweaks
 import SwiftUI
 import UIKit
 
@@ -10,6 +11,8 @@ struct LanternApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        // Debug builds only (a shim in any other): lets Lantern turn the motion's knobs while the app runs.
+        Tweaks.start()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         #if DEBUG
             // Screenshots and previews: a made-up Mac, with nothing dialled (see Fixtures.swift).
