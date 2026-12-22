@@ -281,6 +281,20 @@ describe("the release lock", () => {
     expect(fs.existsSync(p.lock)).toBe(false);
   });
 
+  it("is not handed on to the app the swap starts: the lock's variables (and the chat's CLAUDE ones) are taken out of its environment", () => {
+    const p = project();
+    const r = spawnSync("bash", ["-c", `source "${path.join(p.repo, "scripts/release/lock.sh")}"; release_env_clean; env | grep -E '^(CLAUDE|LANTERN_RELEASE|KEEP)'`], {
+      encoding: "utf8",
+      env: p.env({ LANTERN_RELEASE_LOCK: "runtoken", LANTERN_RELEASE_HANDOFF: "1", LANTERN_RELEASE_LOCK_MAX_AGE: "5", CLAUDE_CONFIG_DIR: "/x", CLAUDECODE: "1", KEEP_ME: "yes" }),
+    });
+    expect(r.stdout.trim()).toBe("KEEP_ME=yes");
+    // And swap-mac.sh does it before it opens the app, on both ways of opening it.
+    const swap = fs.readFileSync(path.join(p.repo, "scripts/release/swap-mac.sh"), "utf8");
+    const clean = swap.indexOf("release_env_clean\n");
+    expect(clean).toBeGreaterThan(0);
+    expect(clean).toBeLessThan(swap.indexOf("osascript -e 'tell application \"Finder\"")) ;
+  });
+
   it("is shared with node: draft.mjs publish and hold-back are refused while another release holds it", () => {
     const p = project();
     holder(p, { what: "shipping Lantern" });
@@ -312,6 +326,65 @@ describe("the release lock", () => {
     const results = await Promise.all([start(), start(), start()]);
     expect(results.filter((r) => r.code === 0).length).toBe(1);
     expect(results.filter((r) => r.code === 1).every((r) => r.out.includes("Another release is running"))).toBe(true);
+  });
+
+  /** `count` releases, some in bash and some in node, all released at the same moment by a file appearing. Each holds the lock for a moment. */
+  const race = async (p, count, kinds = ["bash", "node"]) => {
+    const go = path.join(p.base, "go");
+    fs.rmSync(go, { force: true });
+    const nodeScript = path.join(p.base, "race.mjs");
+    fs.writeFileSync(
+      nodeScript,
+      `import fs from "node:fs";
+import { withReleaseLock } from ${JSON.stringify(path.join(p.repo, "scripts/release/lock.mjs"))};
+while (!fs.existsSync(${JSON.stringify(go)})) {}
+try {
+  await withReleaseLock("race", async () => { console.log("took"); await new Promise((r) => setTimeout(r, 700)); }, ${JSON.stringify(p.repo)});
+} catch (e) { console.log(e.message); process.exit(1); }
+`,
+    );
+    const bashScript = `while [ ! -e "${go}" ]; do :; done; source "${path.join(p.repo, "scripts/release/lock.sh")}"; release_lock_take race "${p.repo}"; echo took; sleep 0.7`;
+    const starts = Array.from({ length: count }, (_, i) =>
+      new Promise((resolve) => {
+        const kind = kinds[i % kinds.length];
+        const c = kind === "node" ? spawn("node", [nodeScript], { env: p.env() }) : spawn("bash", ["-c", bashScript], { env: p.env() });
+        let out = "";
+        c.stdout.on("data", (d) => (out += d));
+        c.on("close", (code) => resolve({ code, out, kind }));
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 400));
+    fs.writeFileSync(go, "");
+    return Promise.all(starts);
+  };
+
+  for (const kinds of [["bash"], ["node"], ["bash", "node"]]) {
+    it(`is taken by only one of many releases racing for the same stale lock (${kinds.join(" and ")})`, async () => {
+      const p = project();
+      const gone = spawnSync("bash", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();
+      for (let round = 0; round < 5; round++) {
+        holder(p, { pid: gone, token: `stale${round}` });
+        const results = await race(p, 10, kinds);
+        const took = results.filter((r) => r.out.includes("took"));
+        expect(took.length, `round ${round}: ${JSON.stringify(results)}`).toBe(1);
+        expect(results.filter((r) => r.code === 0).length, `round ${round}`).toBe(1);
+        expect(results.filter((r) => r.code !== 0).every((r) => r.out.includes("Another release is running")), `round ${round}: ${JSON.stringify(results)}`).toBe(true);
+        expect(fs.readdirSync(path.dirname(p.lock)).filter((f) => f.startsWith("lantern-release")), `round ${round}: nothing left behind`).toEqual([]);
+      }
+    }, 60_000);
+  }
+
+  it("clears a takeover lock that a taker left behind when it died, and waits for one that is fresh", () => {
+    const p = project();
+    const gone = spawnSync("bash", ["-c", "echo $$"], { encoding: "utf8" }).stdout.trim();
+    holder(p, { pid: gone });
+    const mutex = `${p.lock}.takeover`;
+    fs.writeFileSync(mutex, "token=other\n");
+    const old = new Date(Date.now() - 5 * 60_000);
+    fs.utimesSync(mutex, old, old);
+    const r = take(p);
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(fs.existsSync(mutex)).toBe(false);
   });
 });
 

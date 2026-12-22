@@ -26,8 +26,9 @@ xattr -dr com.apple.quarantine /Applications/Lantern.app
 touch "$HOME/Library/Application Support/io.github.alyakan.lantern/restore-on-launch"
 # Opened by Finder, as if the user double-clicked it: the app gets Finder's environment, not the one this script inherited
 # from the Claude Code chat that ran it (`open` hands the app our environment: CLAUDE_*, nvm, npm). A chat's CLAUDE_CONFIG_DIR
-# would put every chat on the default login onto that chat's account. The unset is a second guard.
-for v in $(compgen -e | grep '^CLAUDE'); do unset "$v"; done
+# would put every chat on the default login onto that chat's account. The unset is a second guard. The release lock's variables go
+# too (lock.sh): the new app, started by `open -a` as the fallback, would otherwise carry the old run's lock token and pass for it.
+release_env_clean
 osascript -e 'tell application "Finder" to open POSIX file "/Applications/Lantern.app"' || open -a /Applications/Lantern.app
 sleep 5
 defaults read /Applications/Lantern.app/Contents/Info CFBundleShortVersionString

@@ -165,6 +165,64 @@ fn kill_group(pid: u32, signal: libc::c_int) {
     }
 }
 
+/// The process groups of the steps running now, so the app can end them when it quits (a step is not a child the runtime waits for).
+static LIVE: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// A running step's process group. If the run is dropped before the step ends (the app is quitting, the task is cancelled), the whole
+/// group is killed, not only the shell the step started: `kill_on_drop` reaches the direct child alone, and what it started would
+/// carry on holding the release (a test run, an upload) with no lock and no card.
+struct StepGroup {
+    pid: u32,
+}
+
+impl StepGroup {
+    fn new(pid: u32) -> StepGroup {
+        if pid > 1 {
+            LIVE.lock().unwrap().push(pid);
+        }
+        StepGroup { pid }
+    }
+    /// The step has ended and its group has been killed already: nothing more to do.
+    fn disarm(&mut self) {
+        LIVE.lock().unwrap().retain(|p| *p != self.pid);
+        self.pid = 0;
+    }
+}
+
+impl Drop for StepGroup {
+    fn drop(&mut self) {
+        if self.pid > 1 {
+            kill_group(self.pid, libc::SIGKILL);
+            LIVE.lock().unwrap().retain(|p| *p != self.pid);
+        }
+    }
+}
+
+/// The groups of the steps running now.
+pub fn live_steps() -> Vec<u32> {
+    LIVE.lock().unwrap().clone()
+}
+
+/// Ends the given step groups: asked to stop, then killed. Called as the app quits.
+pub fn end_groups(pids: &[u32]) {
+    if pids.is_empty() {
+        return;
+    }
+    for pid in pids {
+        kill_group(*pid, libc::SIGTERM);
+    }
+    std::thread::sleep(Duration::from_millis(800));
+    for pid in pids {
+        kill_group(*pid, libc::SIGKILL);
+    }
+}
+
+/// Ends every step that is running (the app is quitting). A detached swap is not one: it is meant to outlive the app.
+pub fn end_live_steps() {
+    let pids = std::mem::take(&mut *LIVE.lock().unwrap());
+    end_groups(&pids);
+}
+
 struct Ended {
     code: Option<i32>,
     timed_out: bool,
@@ -293,6 +351,7 @@ async fn run_step(job: &Job, step: &Planned, token: &str, stop: &mut watch::Rece
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).kill_on_drop(true);
     let mut child = cmd.spawn().map_err(|e| format!("couldn't start it: {e}"))?;
     let pid = child.id().unwrap_or(0);
+    let mut group = StepGroup::new(pid);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     for pipe in [child.stdout.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Send + Unpin>), child.stderr.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Send + Unpin>)].into_iter().flatten() {
         let tx = tx.clone();
@@ -370,6 +429,7 @@ async fn run_step(job: &Job, step: &Planned, token: &str, stop: &mut watch::Rece
     }
     // Anything the step left running goes with it.
     kill_group(pid, libc::SIGKILL);
+    group.disarm();
     let code = status.and_then(|s| s.code());
     Ok(Ended { code, timed_out, stopped })
 }
@@ -476,6 +536,60 @@ mod tests {
         let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the child the step started must not outlive it");
+    }
+
+    #[tokio::test]
+    async fn a_run_that_is_dropped_takes_everything_its_step_started_with_it_and_a_step_is_listed_while_it_runs() {
+        let rig = Rig::new();
+        let pidfile = rig.dir.path().join("child.pid");
+        let shellfile = rig.dir.path().join("shell.pid");
+        // The step starts a child of its own (the thing an upload or a test run would be), then waits for it.
+        let slow = script(rig.dir.path(), "slow.sh", &format!("echo $$ > {}; sleep 60 & echo $! > {}; wait", shellfile.display(), pidfile.display()));
+        let (_tx, rx) = watch::channel(false);
+        let task = tokio::spawn(execute(rig.job(vec![step("slow", vec![slow])]), rig.guard(), rx, |_| {}));
+        for _ in 0..100 {
+            if pidfile.exists() && std::fs::read_to_string(&pidfile).is_ok_and(|t| !t.trim().is_empty()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let child: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+        let shell: u32 = std::fs::read_to_string(&shellfile).unwrap().trim().parse().unwrap();
+        assert!(live_steps().contains(&shell), "a running step's group is known, so the app can end it as it quits");
+        assert_eq!(unsafe { libc::kill(child, 0) }, 0, "its child is running");
+        // The run is dropped (the task is cancelled, as when the runtime is torn down) with the step still going.
+        task.abort();
+        let _ = task.await;
+        for _ in 0..100 {
+            if unsafe { libc::kill(child, 0) } != 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_ne!(unsafe { libc::kill(child, 0) }, 0, "what the step started must not outlive the run");
+        assert!(!live_steps().contains(&shell), "and it is no longer listed");
+    }
+
+    #[test]
+    fn ending_the_groups_listed_kills_what_they_started_and_nothing_else() {
+        // A group of our own: a shell that starts a child, in its own process group like a step's.
+        let mut cmd = std::process::Command::new("bash");
+        cmd.args(["-c", "sleep 60 & echo $!; wait"]).stdout(Stdio::piped());
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        let mut shell = cmd.spawn().unwrap();
+        let mut out = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(shell.stdout.take().unwrap()), &mut out).unwrap();
+        let grandchild: i32 = out.trim().parse().unwrap();
+        let bystander = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        end_groups(&[shell.id()]);
+        let _ = shell.wait();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_ne!(unsafe { libc::kill(grandchild, 0) }, 0, "the child of the step is gone");
+        assert_eq!(unsafe { libc::kill(bystander.id() as i32, 0) }, 0, "a process in no listed group is left alone");
+        let mut bystander = bystander;
+        let _ = bystander.kill();
+        let _ = bystander.wait();
+        end_groups(&[]);
     }
 
     #[tokio::test]

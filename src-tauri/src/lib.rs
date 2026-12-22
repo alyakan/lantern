@@ -6897,6 +6897,9 @@ pub fn run() {
                 }
                 // A setup still running in a worktree ends with Lantern.
                 setup::stop_all();
+                // So does a release step still running (with everything it started: an upload left running would carry on with no
+                // card and no lock). A detached swap is not one: it is meant to outlive the app.
+                ship::run::end_live_steps();
                 if let Some(state) = app.try_state::<AppState>() {
                     state.remote.awake.stop();
                     tauri::async_runtime::block_on(state.asides.stop_all());

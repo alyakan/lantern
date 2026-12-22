@@ -769,6 +769,23 @@ mod tests {
         assert_eq!(fetches(), 4);
     }
 
+    #[tokio::test]
+    async fn a_swap_that_was_started_and_left_running_is_over_for_the_card_so_it_offers_no_stop() {
+        let (dir, root) = project(r#","install":[{"id":"stage","label":"Get {version}","command":["bash","fake/upload.sh","{version}"]},{"id":"swap","label":"Swap to {version}","command":["bash","fake/publish.sh","{version}","x"],"detached":true}]"#);
+        let svc = service(probe(), dir.path());
+        let hash = svc.card(&root, "k", installed("0.1.189")).recipe.unwrap().hash;
+        svc.trust("k", &root, &hash).unwrap();
+        let install = svc.card(&root, "k", installed("0.1.189")).install.unwrap();
+        svc.start(&root, "k", Action::Install, &install.token, &installed("0.1.189"), PATH.into()).unwrap();
+        let done = finished(&svc, "k").await;
+        // The run is Done the moment the swap is handed off: the card shows no Stop (it shows one only while a run is running), and a
+        // stop that is sent anyway finds nothing to stop, since the script is on its own and quits this app by itself.
+        assert_eq!(done.view.state, RunState::Done);
+        assert!(!svc.stop("k"));
+        // The lock is the script's now, not the run's: nothing else starts in between.
+        assert!(lock::read(&lock::path_for(&root).unwrap()).is_some());
+    }
+
     #[test]
     fn only_four_actions_can_be_named_and_a_ship_names_one_of_three_releases() {
         assert_eq!(Action::parse("ship", Some("both")), Some(Action::Ship(Which::Both)));

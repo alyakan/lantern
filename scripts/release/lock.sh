@@ -5,7 +5,7 @@
 #
 # The lock is one file in the repository's git directory (shared by every worktree of it): lantern-release.lock, lines of key=value
 # (token, pid, what, since). The Ship card (src-tauri/src/ship/lock.rs) and scripts/release/lock.mjs read and write the same file
-# in the same way. A lock whose process is gone, or that is over six hours old, is taken over.
+# in the same way. A lock whose process is gone, or that is over six hours old, is taken over (by one taker only: see _lock_takeover).
 #
 # A script the Ship card runs is given the lock's token in LANTERN_RELEASE_LOCK and passes. The one it starts detached (the swap,
 # which quits the app that held the lock) is also given LANTERN_RELEASE_HANDOFF=1: it makes the lock its own (its pid) and lets
@@ -38,6 +38,39 @@ _lock_write() { # file token pid what since
   printf 'token=%s\npid=%s\nwhat=%s\nsince=%s\n' "$2" "$3" "$4" "$5" > "$1"
 }
 
+# Takes a stale lock out of the way, for one taker at a time. Two takers that both read the same stale lock must not both remove it:
+# the first would link its own lock and the second would then delete that one, and both would hold the lock. So taking over is done
+# under a second lock of its own, `lantern-release.lock.takeover`, that is made by linking (made whole or not at all, one taker gets
+# it; one left by a taker that died is cleared after a minute). Whoever holds it moves the lock file to a name of its own (atomic) and
+# reads its token again: the token it read as stale means it is the stale one, so it is deleted; any other means a live lock was just
+# made, and it is put back. Returns 0 when it took its turn (the caller tries to link again), 1 when another taker is at it (wait).
+_lock_takeover() { # seen tmp
+  local seen="$1" tmp="$2" mutex="$_LOCK_PATH.takeover" moved="$_LOCK_PATH.stale.$$.$RANDOM" got
+  if ! ln "$tmp" "$mutex" 2>/dev/null; then
+    if [ -n "$(find "$mutex" -mmin +1 2>/dev/null)" ]; then rm -f "$mutex"; fi
+    return 1
+  fi
+  # Our turn: look again. Another taker may have finished its own turn first, and the file is its live lock now: leave it alone.
+  if [ "$(_lock_get token)" != "$seen" ]; then
+    rm -f "$mutex"
+    return 0
+  fi
+  if mv "$_LOCK_PATH" "$moved" 2>/dev/null; then
+    got=$(sed -n 's/^token=//p' "$moved" 2>/dev/null | head -1)
+    if [ "$got" != "$seen" ]; then ln "$moved" "$_LOCK_PATH" 2>/dev/null; fi
+    rm -f "$moved"
+  fi
+  rm -f "$mutex"
+  return 0
+}
+
+# Takes out of this script's environment what the app it starts must not inherit: the chat's CLAUDE_* variables, and the release lock's
+# (LANTERN_RELEASE_LOCK, LANTERN_RELEASE_HANDOFF), which would make the new app pass for the run that holds the lock.
+release_env_clean() {
+  local v
+  for v in $(compgen -e | grep -E '^(CLAUDE|LANTERN_RELEASE)'); do unset "$v"; done
+}
+
 release_lock_path() {
   local dir
   dir=$(git -C "${1:-.}" rev-parse --git-common-dir 2>/dev/null) || return 1
@@ -53,7 +86,7 @@ release_lock_drop() {
 
 # release_lock_take "what" [repo-dir]: takes the lock, or says who holds it and exits 1.
 release_lock_take() {
-  local what="${1:-a release script}" token tmp
+  local what="${1:-a release script}" token tmp seen
   _LOCK_PATH=$(release_lock_path "${2:-$(dirname "${BASH_SOURCE[1]:-$0}")}") || { echo "release lock: not in a git repository"; exit 1; }
   if [ -n "$LANTERN_RELEASE_LOCK" ]; then
     # Started by a run that holds the lock: it must be this very lock.
@@ -73,19 +106,20 @@ release_lock_take() {
   tmp="$_LOCK_PATH.tmp.$$"
   _lock_write "$tmp" "$token" "$$" "$what" "$(date +%s)"
   local tries=0
-  while [ "$tries" -lt 2 ]; do
+  while [ "$tries" -lt 100 ]; do
     if ln "$tmp" "$_LOCK_PATH" 2>/dev/null; then
       rm -f "$tmp"
       _LOCK_MINE="$token"
       trap release_lock_drop EXIT
       return 0
     fi
-    if ! _lock_stale && [ -n "$(_lock_get token)" ]; then
+    seen=$(_lock_get token)
+    if ! _lock_stale && [ -n "$seen" ]; then
       rm -f "$tmp"
       echo "Another release is running: $(_lock_get what). Wait for it to finish, or stop it from the Ship card."
       exit 1
     fi
-    rm -f "$_LOCK_PATH"
+    _lock_takeover "$seen" "$tmp" || sleep 0.02
     tries=$((tries + 1))
   done
   rm -f "$tmp"
