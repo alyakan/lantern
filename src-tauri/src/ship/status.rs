@@ -194,6 +194,13 @@ pub fn gather_checked(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted
         (Some(tag), Some(_)) => read_log(format!("{tag}..{}", recipe.base), tag),
         _ => None,
     };
+    // No Mac version is held at all (and the phone has a build): there is no Mac range to count from. The Mac is then judged by the phone's
+    // range, as the phone is by the Mac's when it has no build, and it is said, so a Mac change is never dropped without a word. (When
+    // a Mac range exists but couldn't be listed, that is already said above, and the Mac's side stays unknown.)
+    let mac_by_phone = mac_log.is_none() && last_version.is_none() && phone_log.is_some();
+    if mac_by_phone {
+        note(format!("No Mac version ({mac_prefix}…) was found here, so the Mac's changes are counted from the phone's last build."));
+    }
     let (changes, more_changes, needs) = {
         let shas = |log: &Option<Vec<Change>>| -> HashSet<String> { log.iter().flatten().map(|c| c.sha.clone()).collect() };
         let (mac_shas, phone_shas) = (shas(&mac_log), shas(&phone_log));
@@ -206,7 +213,7 @@ pub fn gather_checked(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted
         let mut all: Vec<Change> = order
             .into_iter()
             .filter_map(|mut c| {
-                let in_mac = mac_shas.contains(&c.sha);
+                let in_mac = mac_by_phone || mac_shas.contains(&c.sha);
                 // Without a phone range (no build tag yet) the phone is judged by the Mac's range, as it always was.
                 let in_phone = if phone_log.is_some() { phone_shas.contains(&c.sha) } else { in_mac };
                 let wanted = c.needs;
@@ -520,6 +527,19 @@ mod tests {
         let got: Vec<(String, Needs)> = s.changes.iter().map(|c| (c.title.clone(), c.needs)).collect();
         assert_eq!(got, vec![("an old phone thing".to_string(), Needs { mac: false, phone: true }), ("a new Mac thing".to_string(), Needs { mac: true, phone: false })]);
         assert_eq!(s.needs, Needs { mac: true, phone: true });
+    }
+
+    #[test]
+    fn with_a_phone_build_and_no_mac_version_a_mac_change_is_counted_and_it_is_said_how() {
+        let log = format!("{}{}", rec("a", "feat: a Mac thing", "src-tauri/src/lib.rs"), rec("b", "fix: a phone thing", "apple/Lantern/Foo.swift"));
+        let no_versions = ("git tag --list", Ok("mobile-build-0.1.0-141\nmobile-build-0.1.0-142\n".to_string()));
+        let remote = ("git ls-remote --tags origin", Ok(remote_list(&["mobile-build-0.1.0-141", "mobile-build-0.1.0-142"])));
+        let none = ("gh api repos/alyakan/lantern/releases", Ok("[]".to_string()));
+        let s = status(&fake(&[(PHONE_LOG, Ok(log)), no_versions, remote, none]), false);
+        let got: Vec<(String, Needs)> = s.changes.iter().map(|c| (c.title.clone(), c.needs)).collect();
+        assert_eq!(got, vec![("a Mac thing".to_string(), Needs { mac: true, phone: false }), ("a phone thing".to_string(), Needs { mac: false, phone: true })]);
+        assert_eq!(s.needs, Needs { mac: true, phone: true });
+        assert!(s.problems.iter().any(|p| p.contains("No Mac version")), "{:?}", s.problems);
     }
 
     #[test]

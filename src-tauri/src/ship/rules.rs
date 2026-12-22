@@ -139,6 +139,18 @@ pub fn clean_text(text: &str, max: usize) -> String {
 /// be used for this, since the Mac's paths include files (Cargo.toml, tauri.conf.json) that every version bump changes.
 const CODE_PATHS: [&str; 2] = ["src-tauri/src/", "apple/"];
 
+/// Whether a changed file is part of what ships in an app. A test, the App Store text and pictures (fastlane's metadata and
+/// screenshots), and the notes and docs under `apple/` change nothing a person using the app gets, so they never ask for a release
+/// by themselves. (A Rust test written inside a source file can't be told apart by its name: that stays counted.)
+pub fn ships(file: &str) -> bool {
+    let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
+    let in_dir = |f: &dyn Fn(&str) -> bool| dir.split('/').any(f);
+    let test_dir = in_dir(&|d| matches!(d, "tests" | "__tests__" | "Tests" | "UITests") || d.ends_with("Tests"));
+    let test_file = name.ends_with("Tests.swift") || name.ends_with("Test.swift") || name.ends_with("_tests.rs") || name == "tests.rs" || [".test.", ".spec."].iter().any(|m| name.contains(m));
+    let store_text = file.starts_with("apple/") && (in_dir(&|d| matches!(d, "metadata" | "screenshots" | "docs")) || name.ends_with(".md") || name.ends_with(".txt"));
+    !(test_dir || test_file || store_text)
+}
+
 /// "feat", "fix", "perf" or "revert", and what follows `feat:` / `fix(scope)!:`, for a commit subject that is one (a revert made by
 /// git has the title `Revert "…"`); None for anything else (a chore, a docs change, a version bump, a plain title).
 pub fn typed_change(subject: &str) -> Option<(&'static str, &str)> {
@@ -171,7 +183,7 @@ pub fn parse_log(text: &str, rules: &PathRules) -> Vec<Change> {
         if !is_sha(sha) {
             continue;
         }
-        let files: Vec<&str> = files.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let files: Vec<&str> = files.lines().map(str::trim).filter(|l| !l.is_empty() && ships(l)).collect();
         let subject = subject.trim();
         let (kind, title) = match typed_change(subject) {
             Some(found) => found,
@@ -244,6 +256,41 @@ mod tests {
             let want = case["next"].as_str().map(str::to_string);
             assert_eq!(next_version(&tags, &releases), want, "{}", case["name"]);
         }
+    }
+
+    #[test]
+    fn tests_store_text_and_docs_under_apple_are_not_a_change_worth_a_release() {
+        for f in [
+            "apple/LanternKit/Tests/LanternKitTests/PairingTests.swift",
+            "apple/LanternTests/ShipTests.swift",
+            "apple/LanternUITests/Flow.swift",
+            "apple/Lantern/Ship/ShipCardTest.swift",
+            "src-tauri/src/ship/tests/lock.rs",
+            "src-tauri/tests/api.rs",
+            "src-tauri/src/ship/lock_tests.rs",
+            "src-tauri/src/tests.rs",
+            "src/components/ShipCard.test.tsx",
+            "src/api.spec.ts",
+            "apple/fastlane/metadata/en-US/release_notes.txt",
+            "apple/fastlane/screenshots/en-US/a.png",
+            "apple/docs/design.md",
+            "apple/README.md",
+        ] {
+            assert!(!ships(f), "{f}");
+        }
+        for f in ["apple/Lantern/Ship/ShipCard.swift", "apple/LanternKit/Sources/LanternView/Home.swift", "src-tauri/src/ship/lock.rs", "src/App.tsx", "src-tauri/src/contests/a.rs", "apple/fastlane/Fastfile", "apple/project.yml"] {
+            assert!(ships(f), "{f}");
+        }
+        let sha = "a".repeat(40);
+        let log = |subject: &str, files: &str| format!("\u{1e}{sha}\u{1f}{subject}\n{files}\n");
+        // A plain title that only touched tests, store text or docs isn't listed; one that touched code too still is, needing what the code needs.
+        assert!(parse_log(&log("tidy the tests", "apple/LanternKit/Tests/LanternKitTests/PairingTests.swift\nsrc-tauri/src/ship/tests/lock.rs"), &rules()).is_empty());
+        assert!(parse_log(&log("new words", "apple/fastlane/metadata/en-US/release_notes.txt\napple/README.md"), &rules()).is_empty());
+        let mixed = parse_log(&log("tidy the card", "apple/LanternKit/Tests/LanternKitTests/PairingTests.swift\nsrc-tauri/src/ship/lock.rs"), &rules());
+        assert_eq!((mixed.len(), mixed[0].needs), (1, MAC), "{mixed:?}");
+        // A fix whose only files were tests is still a fix in the list, but it asks for no release.
+        let fix = parse_log(&log("fix: a flaky test", "apple/LanternKit/Tests/LanternKitTests/PairingTests.swift"), &rules());
+        assert_eq!((fix.len(), fix[0].kind.as_str(), fix[0].needs.none()), (1, "fix", true), "{fix:?}");
     }
 
     #[test]

@@ -2444,6 +2444,7 @@ async fn ship_start_for(app: &AppHandle, folder: String, action: String, which: 
     // Without the login shell's PATH the steps would run with an empty one (and an empty PATH means the current directory): a run
     // that can't find its tools is refused, not started.
     let path_env = login_path(&state).await.filter(|p| !p.trim().is_empty()).ok_or("Lantern couldn't read your shell's PATH, so it can't run a release. Try again in a moment.")?;
+    // `start` refuses a PATH with an empty or relative folder in it too (see `ship::service::path_is_safe`), whoever asks.
     tauri::async_runtime::spawn_blocking(move || {
         let root = ship::lock::project_root(std::path::Path::new(&folder));
         ship.start(&root, &permission::rules::folder_key(&root), action, &token, &installed, path_env)
