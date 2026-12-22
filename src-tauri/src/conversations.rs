@@ -432,6 +432,19 @@ mod tests {
         assert_eq!(restored.events.last().unwrap()["session_id"], "aaaa-bbbb");
     }
 
+    /// A thread's "parked" flag is a live state the orchestra works out again; stored, a restart would replay it as true.
+    #[test]
+    fn a_threads_parked_flag_is_not_kept_in_the_chats_history() {
+        let store = Store::load(None);
+        let c = Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
+        store.attach("s1", c);
+        store.observe("s1", &mut UiEvent::ThreadParked { parked: true });
+        store.observe("s1", &mut UiEvent::UserText { text: "hi".into(), at: None, sent_by: Some("desktop".into()), images: 0 });
+        let kept = store.get("aaaa").unwrap();
+        assert!(kept.events.iter().all(|e| e["kind"] != "thread_parked"), "{:?}", kept.events);
+        assert_eq!(kept.events.len(), 1);
+    }
+
     /// Saves go to disk off the event path, the latest of each conversation winning, and all of them by a flush (at quit).
     #[test]
     fn a_paused_run_and_the_notes_waiting_for_it_come_back_after_a_restart_and_a_new_conversation_starts_at_none() {

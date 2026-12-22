@@ -376,6 +376,10 @@ async fn tests_that_start_after_the_question_was_put_still_stop_an_unconfirmed_m
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+    // The check at the start of the merge itself (not only the phone's earlier question) refuses, and changes nothing.
+    let refused = o.begin_merge("w1", Some(&token), false).unwrap_err();
+    assert!(refused.contains("still running"), "{refused}");
+    assert_eq!(o.thread_story("w1").await.unwrap().merge.unwrap().token, token, "still proposed, same proposal");
     let refused = o.approve_merge_of("w1", Some(&token), false).await.unwrap_err();
     assert!(refused.contains("still running"), "{refused}");
     o.cancel_merge_tests("w1");
