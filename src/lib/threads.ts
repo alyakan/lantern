@@ -13,10 +13,26 @@ import { nodeStatus, statusLabel, summaryLine, type NodeStatus } from "./orchest
  */
 export type ThreadGroupKey = "waiting" | "ready" | "working" | "idle" | "resolved";
 
+/** The dot on a thread's pill: working, parked (waiting on a background job), needs you, or ready/done. */
+export type ThreadDot = "working" | "parked" | "needs" | "done";
+
+/** How far a thread's own checklist has got, and the step it is on (null when none is). */
+export interface ThreadProgress {
+  done: number;
+  total: number;
+  current: string | null;
+}
+
 export interface ThreadRow {
   slot: string;
   name: string;
   status: NodeStatus;
+  /** The pill's dot. */
+  dot: ThreadDot;
+  /** The pill's step text: "2 of 5 · Build the card…", "Needs you · Asks to use Bash", "Ready to merge", "Done". */
+  pill: string;
+  /** Its checklist's progress, for the pill's thin bar; null with no checklist (the bar is left out). */
+  progress: ThreadProgress | null;
   /** What it is doing, in a word or two: "Working", "Needs you", "Ready to merge", "Done", "Asleep"… */
   label: string;
   /** Its latest words, else its step, else its task. */
@@ -90,16 +106,23 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
     // A merge to approve is the user's to answer before anything else the thread says.
     const label = ready && status !== "waiting" ? "Ready to merge" : statusLabel(status, "worker", ready, s.agentAsleep);
     const resolved = !!meta.resolved;
+    const asks = status === "waiting" ? asksOf(s.items) : null;
+    const progress = progressOf(s.todos);
+    const parked = status === "idle" && s.backgroundTasks.length > 0 && !ready;
+    const dot: ThreadDot = status === "waiting" ? "needs" : parked ? "parked" : status === "working" || status === "starting" ? "working" : "done";
     rows.get(groupOf(status, ready, resolved))!.push({
       slot,
       name: meta.name,
       status,
+      dot,
+      progress,
+      pill: pillText({ status, ready, parked, label, asks, progress, jobs: s.backgroundTasks.map((t) => t.description).filter(Boolean) }),
       label,
       line: summaryLine(s),
       branch: meta.branch,
       resolved,
       since: lastAsked(s.items),
-      asks: status === "waiting" ? asksOf(s.items) : null,
+      asks,
       step: status === "working" || status === "starting" ? stepOf(s.items, s.folder) : null,
       proposal,
       ...(accounts[slot] ? { account: accounts[slot] } : {}),
@@ -110,6 +133,23 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
   const count = (key: ThreadGroupKey) => rows.get(key)!.length;
   const counts = { waiting: count("waiting"), ready: count("ready"), working: count("working"), resolved: count("resolved") };
   return { lead, groups, counts: { total: counts.waiting + counts.ready + counts.working + count("idle"), ...counts } };
+}
+
+/** A checklist's progress: steps done, in all, and the one in progress. Null when it has no steps. */
+export function progressOf(todos: { content: string; status: string; active_form: string }[]): ThreadProgress | null {
+  if (!todos.length) return null;
+  const now = todos.find((t) => t.status === "in_progress");
+  return { done: todos.filter((t) => t.status === "completed").length, total: todos.length, current: now ? now.active_form || now.content : null };
+}
+
+/** What a pill says under its name. A thread with no checklist says its status alone. */
+function pillText({ status, ready, parked, label, asks, progress, jobs }: { status: NodeStatus; ready: boolean; parked: boolean; label: string; asks: string | null; progress: ThreadProgress | null; jobs: string[] }): string {
+  if (status === "waiting") return asks ? `Needs you · ${asks}` : "Needs you";
+  if (ready) return "Ready to merge";
+  const place = progress && progress.done < progress.total ? `${progress.done + 1} of ${progress.total} · ` : "";
+  if (parked) return `${place}waiting on ${jobs[0] ?? "a background job"}`;
+  if (status === "working" || status === "starting") return progress?.current ? `${place}${progress.current}` : label;
+  return label;
 }
 
 /** When the chat was last asked something: its newest message's time, which a chat reopened from disk may not know. */

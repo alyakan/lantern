@@ -187,3 +187,40 @@ describe("threadQuestion", () => {
     expect(threadQuestion(c, "nope")).toBeNull();
   });
 });
+
+describe("a thread's pill: dot, step and progress", () => {
+  const todo = (status: string, content: string) => ({ content, status, active_form: `${content}…` });
+  const plan = [todo("completed", "Failing tests"), todo("in_progress", "Build the card"), todo("pending", "Phone"), todo("pending", "Knobs"), todo("pending", "Point")];
+  const row = (c: Chats, slot: string) => threadsOf(c, "s1")!.groups.flatMap((g) => g.rows).find((r) => r.slot === slot)!;
+
+  it("reads progress from the thread's own checklist and says the step it is on", () => {
+    const r = row(set(three(), "w3", { status: "running", todos: plan }), "w3");
+    expect(r.dot).toBe("working");
+    expect(r.progress).toEqual({ done: 1, total: 5, current: "Build the card…" });
+    expect(r.pill).toBe("2 of 5 · Build the card…");
+  });
+
+  it("has no bar for a thread with no checklist, and says only its status", () => {
+    const r = row(three(), "w3");
+    expect(r.progress).toBeNull();
+    expect(r.pill).toBe("Working");
+    expect(row(three(), "w1").pill).toBe("Done");
+  });
+
+  it("shows needs you with its question, ready to merge, and parked on a job", () => {
+    let c = set(three(), "w2", { ...asking, todos: plan });
+    expect(row(c, "w2")).toMatchObject({ dot: "needs", pill: "Needs you · Asks to use Bash" });
+    c = set(c, "s1", { proposals: [proposal("w1")] });
+    expect(row(c, "w1")).toMatchObject({ dot: "done", pill: "Ready to merge" });
+    const job = { id: "b", taskType: "local_bash", description: "cargo build", since: 1 };
+    const parked = row(set(three(), "w1", { status: "idle", todos: plan, backgroundTasks: [job] }), "w1");
+    expect(parked).toMatchObject({ dot: "parked", pill: "2 of 5 · waiting on cargo build" });
+    // A job on a thread that is working is just working.
+    expect(row(set(three(), "w3", { status: "running", backgroundTasks: [job] }), "w3").dot).toBe("working");
+  });
+
+  it("counts a finished checklist as full, and fills the bar for a thread that is done", () => {
+    const all = [todo("completed", "a"), todo("completed", "b")];
+    expect(row(set(three(), "w1", { todos: all }), "w1").progress).toEqual({ done: 2, total: 2, current: null });
+  });
+});

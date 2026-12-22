@@ -240,7 +240,7 @@ fn orchestra_tools() -> Vec<Value> {
         json!({
             "name": "propose_merge",
             "description": "Ask the user to merge a thread's branch into the main checkout. Only the user can approve it; you get a note with their answer. The thread must have finished its turn, or be stopped. Proposing again after it changed replaces the earlier proposal.",
-            "inputSchema": {"type": "object", "properties": {"id": id_schema(), "summary": {"type": "string", "description": "What the branch does and what you checked, in plain language."}}, "required": ["id", "summary"], "additionalProperties": false}
+            "inputSchema": {"type": "object", "properties": {"id": id_schema(), "summary": {"type": "string", "description": "What the branch does and what you checked, in plain language."}, "verdict": {"type": "string", "maxLength": 300, "description": "Optional, one short line: what a review of the branch found and what came of it (\"Reviewed: nothing serious; one small fix made\"). Shown on the user's Ready to merge sheet. Only what a review really said."}}, "required": ["id", "summary"], "additionalProperties": false}
         }),
         json!({
             "name": "suggest_thread",

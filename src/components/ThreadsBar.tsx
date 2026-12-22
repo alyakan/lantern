@@ -8,6 +8,7 @@ import { NewAgent } from "./NewAgent";
 import { ApprovalsSwitch } from "./ApprovalsSwitch";
 import { ReviewMenu } from "./ReviewMenu";
 import { ThreadAccount } from "./ThreadsPane";
+import { ThreadPills } from "./ThreadPills";
 
 interface Props {
   /** The chat on screen. */
@@ -79,6 +80,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
     return (
       <section className="threads">
         {suggestions.length > 0 && <Suggested lead={slot} suggestions={suggestions} />}
+        <ThreadPills view={view} onOpen={onOpen} />
         <div className="threads-tools">
           <button type="button" className="threads-handle" aria-label={`Threads, ${words}. Show them in the side pane`} onClick={onShowPane}>
             <CoordinatorMark />
@@ -120,6 +122,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
           )}
         </div>
       </div>
+      {!open && <ThreadPills view={view} onOpen={onOpen} />}
       <div className="threads-tools">
         <button
           type="button"

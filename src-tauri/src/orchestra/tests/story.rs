@@ -1,0 +1,252 @@
+//! What a thread's story header and its Ready to merge sheet show (see `Orchestra::thread_story`).
+
+use super::*;
+
+fn todo(status: &str, content: &str) -> crate::ui_event::Todo {
+    crate::ui_event::Todo { content: content.into(), status: status.into(), active_form: format!("{content}…") }
+}
+
+fn said(text: &str) -> UiEvent {
+    UiEvent::AssistantText { parent: None, block_id: "b".into(), text: text.into() }
+}
+
+fn test_run(framework: &str, passed: u32, failed: u32) -> UiEvent {
+    UiEvent::TestRun {
+        parent: None,
+        tool_use_id: "t".into(),
+        command: "cargo test".into(),
+        run: crate::test_runs::TestRun { framework: framework.into(), outcome: if failed == 0 { crate::test_runs::Outcome::Passed } else { crate::test_runs::Outcome::Failed }, passed, failed, skipped: 0, duration_ms: None, cases: vec![], tail: String::new() },
+    }
+}
+
+const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+
+#[tokio::test]
+async fn a_story_has_the_goal_the_model_the_steps_the_test_counts_and_the_files_against_its_base() {
+    let (_host, o, _r, _w) = setup();
+    call(&o, "start_thread", json!({"name": "Shape it live", "brief": "Shape your app with your hands\nMore detail on a second line."})).await.unwrap();
+    o.observe("w1", &UiEvent::SessionStarted { session_id: "sess-1".into(), model: "claude-sonnet-5-5".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "2".into() });
+    o.observe("w1", &UiEvent::Todos { parent: None, items: vec![todo("completed", "Tests"), todo("in_progress", "Card")] });
+    // A subagent's plan is not the thread's.
+    o.observe("w1", &UiEvent::Todos { parent: Some("t".into()), items: vec![todo("pending", "other")] });
+    o.observe("w1", &test_run("cargo", 2104, 0));
+    o.observe("w1", &test_run("vitest", 40, 2));
+    o.observe("w1", &test_run("cargo", 2110, 0));
+    commit_in_worktree(&o, "w1", "b.txt", "one\ntwo\nthree\n");
+    let story = o.thread_story("w1").await.unwrap();
+    assert_eq!(story.goal, "Shape your app with your hands");
+    assert_eq!(story.name, "Shape it live");
+    assert_eq!(story.model.as_deref(), Some("claude-sonnet-5-5"));
+    assert!(story.started_ms.is_some_and(|t| t > 1_700_000_000_000));
+    assert!(story.branch.as_deref().is_some_and(|b| b.starts_with("lantern/")), "{:?}", story.branch);
+    assert_eq!(story.base.as_deref(), Some("main"));
+    assert_eq!(story.steps.iter().map(|s| s.status.as_str()).collect::<Vec<_>>(), ["completed", "in_progress"]);
+    // The latest run of each framework, in the order they were first seen.
+    assert_eq!(story.tests.iter().map(|t| (t.framework.as_str(), t.passed, t.failed)).collect::<Vec<_>>(), [("cargo", 2110, 0), ("vitest", 40, 2)]);
+    assert_eq!((story.files_changed, story.added, story.removed), (Some(1), Some(3), Some(0)));
+    assert!(story.merge.is_none() && story.tidy_bytes.is_none());
+    assert!(o.thread_story("w9").await.is_err());
+}
+
+#[tokio::test]
+async fn the_pictures_in_a_story_are_those_it_mentioned_inside_its_worktree_or_its_scratchpad_and_nothing_else() {
+    let (_host, o, _r, outside) = setup();
+    spawn_idle(&o, "login").await;
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    o.observe("w1", &UiEvent::SessionStarted { session_id: "sess-1".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "2".into() });
+    let inside = wt.folder.join("shots");
+    std::fs::create_dir_all(&inside).unwrap();
+    std::fs::write(inside.join("threads.png"), PNG).unwrap();
+    std::fs::write(inside.join("notes.txt"), "not a picture").unwrap();
+    // Its scratchpad: a folder named scratchpad under the session's own.
+    let pad = outside.path().join("claude-501").join("proj").join("sess-1").join("scratchpad");
+    std::fs::create_dir_all(&pad).unwrap();
+    std::fs::write(pad.join("sheet.png"), PNG).unwrap();
+    // Somebody else's pictures, and a link out of the worktree.
+    let other = outside.path().join("elsewhere");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("secret.png"), PNG).unwrap();
+    std::os::unix::fs::symlink(other.join("secret.png"), inside.join("link.png")).unwrap();
+    // Too big to send to a phone.
+    std::fs::write(inside.join("huge.png"), vec![0u8; (crate::remote::protocol::IMAGE_BYTES_MAX + 1) as usize]).unwrap();
+    for path in [inside.join("threads.png"), inside.join("notes.txt"), pad.join("sheet.png"), other.join("secret.png"), inside.join("link.png"), inside.join("huge.png"), inside.join("missing.png")] {
+        o.observe("w1", &said(&format!("Saved it to {} for you.", path.display())));
+    }
+    let story = o.thread_story("w1").await.unwrap();
+    let mut names: Vec<&str> = story.images.iter().map(|i| i.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["sheet.png", "threads.png"], "{:?}", story.images);
+    // Each is fetched by the id the story gave, and by nothing else.
+    for image in &story.images {
+        let got = o.thread_picture("w1", &image.id).await.unwrap();
+        assert_eq!((got.media_type.as_str(), got.data.is_empty()), ("image/png", false));
+    }
+    assert!(o.thread_picture("w1", "../../etc/passwd").await.is_err());
+    assert!(o.thread_picture("w1", "0000").await.is_err());
+}
+
+#[tokio::test]
+async fn the_newest_pictures_come_first_and_only_a_handful() {
+    let (_host, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    for n in 0..9 {
+        std::fs::write(wt.folder.join(format!("s{n}.png")), PNG).unwrap();
+        o.observe("w1", &said(&format!("Screenshot at {}/s{n}.png", wt.folder.display())));
+    }
+    let story = o.thread_story("w1").await.unwrap();
+    assert_eq!(story.images.len(), 6);
+    assert_eq!(story.images[0].name, "s8.png");
+}
+
+#[tokio::test]
+async fn a_verdict_rides_on_the_proposal_and_a_new_one_replaces_the_card_without_a_second_proposal() {
+    let (host, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b"})).await.unwrap();
+    let proposals = || host.events_for("s1").into_iter().filter_map(|e| if let UiEvent::MergeProposed { verdict, summary, .. } = e { Some((summary, verdict)) } else { None }).collect::<Vec<_>>();
+    assert_eq!(proposals(), [("Adds b".to_string(), None)]);
+    // Asked again with nothing new: still the one card.
+    assert!(call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b"})).await.unwrap().contains("Already waiting"));
+    assert_eq!(proposals().len(), 1);
+    // Only the verdict is new: the card is drawn again with it, not left without.
+    let reply = call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b", "verdict": "Reviewed: nothing serious. One small fix already made."})).await.unwrap();
+    assert!(!reply.contains("Already waiting"), "{reply}");
+    assert_eq!(proposals().last().unwrap().1.as_deref(), Some("Reviewed: nothing serious. One small fix already made."));
+    assert_eq!(proposals().len(), 2);
+    // Too long, or not a line of words: refused.
+    assert!(call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b", "verdict": "x".repeat(400)})).await.is_err());
+}
+
+#[tokio::test]
+async fn the_merge_sheet_has_what_changed_the_tests_the_verdict_and_then_what_tidying_up_frees() {
+    let (_host, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    o.observe("w1", &test_run("cargo", 12, 0));
+    commit_in_worktree(&o, "w1", "b.txt", "b\nc\n");
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    std::fs::create_dir_all(wt.folder.join("target")).unwrap();
+    std::fs::write(wt.folder.join("target/big.bin"), vec![1u8; 50_000]).unwrap();
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b and c", "verdict": "Reviewed: fine."})).await.unwrap();
+    let merge = o.thread_story("w1").await.unwrap().merge.unwrap();
+    assert_eq!((merge.state.as_str(), merge.into.as_str(), merge.summary.as_str(), merge.commits), ("open", "main", "Adds b and c", 1));
+    assert_eq!(merge.verdict.as_deref(), Some("Reviewed: fine."));
+    assert_eq!(merge.files.iter().map(|f| (f.path.as_str(), f.added, f.removed)).collect::<Vec<_>>(), [("b.txt", 2, 0)]);
+    // Nothing to tidy until it is merged.
+    assert!(o.thread_story("w1").await.unwrap().tidy_bytes.is_none());
+    o.approve_merge("w1").await.unwrap();
+    let story = o.thread_story("w1").await.unwrap();
+    assert_eq!(story.merge.as_ref().unwrap().state, "merged");
+    assert!(story.tidy_bytes.is_some_and(|b| b >= 50_000), "{:?}", story.tidy_bytes);
+}
+
+fn picture(path: &std::path::Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, PNG).unwrap();
+}
+
+fn names(shots: &[super::super::story::Shot]) -> Vec<String> {
+    shots.iter().map(|s| s.name.clone()).collect()
+}
+
+#[test]
+fn with_no_worktree_and_no_session_there_is_no_place_a_picture_may_be_in() {
+    use super::super::story::shots_of;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.png");
+    picture(&file);
+    let said = vec![file.display().to_string()];
+    let temp = [std::fs::canonicalize(dir.path()).unwrap()];
+    // A thread that shares the main folder has no worktree and may have no session yet.
+    assert!(shots_of(&said, None, None, &temp).is_empty());
+    // An empty or a whole-disk root must not count as "everything is inside it".
+    assert!(shots_of(&said, Some(std::path::Path::new("")), None, &temp).is_empty());
+    assert!(shots_of(&said, Some(std::path::Path::new("/")), None, &temp).is_empty());
+    // An empty session names no scratchpad.
+    assert!(shots_of(&said, None, Some(""), &temp).is_empty());
+    // And the real thing works.
+    assert_eq!(names(&shots_of(&said, Some(dir.path()), None, &temp)), ["a.png"]);
+}
+
+#[test]
+fn a_scratchpad_is_only_one_under_the_temp_folder_and_named_for_the_threads_own_session() {
+    use super::super::story::shots_of;
+    let temp = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let ok = temp.path().join("claude-501").join("proj").join("sess-1").join("scratchpad").join("ok.png");
+    let wrong_session = temp.path().join("claude-501").join("proj").join("sess-2").join("scratchpad").join("other.png");
+    // The right names, but not under the temp folder: someone's own folders can be named anything.
+    let not_temp = elsewhere.path().join("sess-1").join("scratchpad").join("home.png");
+    for p in [&ok, &wrong_session, &not_temp] {
+        picture(p);
+    }
+    let said: Vec<String> = [&ok, &wrong_session, &not_temp].iter().map(|p| p.display().to_string()).collect();
+    let roots = [std::fs::canonicalize(temp.path()).unwrap()];
+    assert_eq!(names(&shots_of(&said, None, Some("sess-1"), &roots)), ["ok.png"]);
+}
+
+#[test]
+fn a_path_with_spaces_is_found_in_what_a_thread_wrote_even_after_words_that_are_not_a_path() {
+    use super::super::story::{shots_of, Story};
+    let dir = tempfile::tempdir().unwrap();
+    // The real worktrees live under "Application Support".
+    let root = dir.path().join("Application Support").join("my work");
+    let file = root.join("shots").join("sheet one.png");
+    picture(&file);
+    let mut story = Story::new();
+    story.note(&said(&format!("Saved the sheet to {} for you, see /docs/notes and then {}.", file.display(), root.join("shots").join("two words.png").display())));
+    picture(&root.join("shots").join("two words.png"));
+    story.note(&said(&format!("Compare with the older /no/such/folder and also {} please", root.join("shots").join("sheet one.png").display())));
+    let temp = [std::fs::canonicalize(dir.path()).unwrap()];
+    let found = names(&shots_of(&story.shots, Some(&root), None, &temp));
+    assert!(found.contains(&"sheet one.png".to_string()), "{found:?}");
+    assert!(found.contains(&"two words.png".to_string()), "{found:?}");
+}
+
+#[test]
+fn a_picture_that_is_overwritten_gets_a_new_id_and_what_is_sent_is_checked_as_read() {
+    use super::super::story::shots_of;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("shot.png");
+    picture(&file);
+    let said = vec![file.display().to_string()];
+    let temp = [std::fs::canonicalize(dir.path()).unwrap()];
+    let before = shots_of(&said, Some(dir.path()), None, &temp);
+    let mut longer = PNG.to_vec();
+    longer.extend_from_slice(&[1, 2, 3]);
+    std::fs::write(&file, longer).unwrap();
+    let after = shots_of(&said, Some(dir.path()), None, &temp);
+    assert_ne!(before[0].id, after[0].id);
+    // A file that stops being a picture between the list and the read is not sent.
+    std::fs::write(&file, b"not a picture any more").unwrap();
+    assert!(shots_of(&said, Some(dir.path()), None, &temp).is_empty());
+}
+
+#[tokio::test]
+async fn a_picture_a_thread_swaps_for_a_link_after_the_story_listed_it_is_not_sent() {
+    let (_host, o, _r, outside) = setup();
+    spawn_idle(&o, "login").await;
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    let file = wt.folder.join("shot.png");
+    picture(&file);
+    o.observe("w1", &said(&format!("Saved {}", file.display())));
+    let story = o.thread_story("w1").await.unwrap();
+    let id = story.images[0].id.clone();
+    assert!(o.thread_picture("w1", &id).await.is_ok());
+    let secret = outside.path().join("secret.png");
+    picture(&secret);
+    std::fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(&secret, &file).unwrap();
+    assert!(o.thread_picture("w1", &id).await.is_err());
+}
+
+#[tokio::test]
+async fn a_verdict_with_text_that_reverses_or_hides_is_refused_like_one_with_a_newline() {
+    let (_host, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    for bad in ["Reviewed \u{202e}fine", "Re\u{200b}viewed", "two\nlines"] {
+        assert!(call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b", "verdict": bad})).await.is_err(), "{bad:?}");
+    }
+}

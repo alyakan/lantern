@@ -189,6 +189,18 @@ pub trait Host: Send + Sync + 'static {
     fn resolve_thread(&self, _slot: &str, _resolved: bool) -> Result<(), String> {
         Err("Resolve threads on your Mac.".into())
     }
+    /// A thread's story, for the phone's header and Ready to merge sheet (the gateway has checked the chat is a thread).
+    fn thread_story(&self, _slot: String) -> BoxFut<Result<protocol::RemoteThreadStory, String>> {
+        Box::pin(async { Err("Open this thread on your Mac.".to_string()) })
+    }
+    /// One picture of a thread's story, by the id the story gave it.
+    fn thread_picture(&self, _slot: String, _id: String) -> BoxFut<Result<protocol::RemoteImage, String>> {
+        Box::pin(async { Err("Open this thread on your Mac.".to_string()) })
+    }
+    /// Approves the merge a thread's coordinator proposed, as the Mac's own Merge button does (the gateway has checked the chat is a thread).
+    fn approve_thread_merge(&self, _slot: String) -> BoxFut<Result<(), String>> {
+        Box::pin(async { Err("Merge this on your Mac.".to_string()) })
+    }
     /// Asks the window to turn a coordinator's "Let it answer its threads' approvals" on or off (the gateway has checked the chat is a Lead).
     fn set_answer_approvals(&self, _slot: &str, _on: bool) -> Result<(), String> {
         Err("Change this on your Mac.".into())
@@ -1674,6 +1686,15 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// A chat that is open on the Mac and is a thread under a coordinator: the only kind with a story and a merge sheet.
+    fn thread_slot(&self, slot: &str) -> Result<(), String> {
+        let chat = self.gw.hub.chat(slot).ok_or("That chat isn't open on your Mac.")?;
+        if chat.team.is_none() {
+            return Err("Only a thread has a story.".into());
+        }
+        Ok(())
+    }
+
     /// A project whose to-dos a phone may read and change: one it may start a chat in, or one that has a list, named by its folder
     /// or by the token a reminder's push carried (todos::push_token). The folder it stands for.
     async fn todo_project(&self, project: &str) -> Result<String, String> {
@@ -1809,6 +1830,21 @@ impl<'a> Session<'a> {
                     return Err("Only a thread can be resolved.".into());
                 }
                 host.resolve_thread(&slot, resolved).map(|()| serde_json::Value::Null)
+            }
+            Request::ThreadStory { slot } => {
+                self.thread_slot(&slot)?;
+                Ok(json(&host.thread_story(slot).await?))
+            }
+            Request::ThreadPicture { slot, id } => {
+                self.thread_slot(&slot)?;
+                if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err("That picture isn't there any more.".into());
+                }
+                Ok(json(&host.thread_picture(slot, id).await?))
+            }
+            Request::ApproveThreadMerge { slot } => {
+                self.thread_slot(&slot)?;
+                host.approve_thread_merge(slot).await.map(|()| serde_json::Value::Null)
             }
             Request::SetAnswerApprovals { slot, on } => {
                 let chat = self.gw.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
@@ -2300,6 +2336,18 @@ pub(crate) mod tests {
         fn set_answer_approvals(&self, slot: &str, on: bool) -> Result<(), String> {
             self.switched.lock().unwrap().push(format!("{slot}:answers:{on}"));
             Ok(())
+        }
+        fn thread_story(&self, slot: String) -> BoxFut<Result<protocol::RemoteThreadStory, String>> {
+            self.switched.lock().unwrap().push(format!("{slot}:story"));
+            Box::pin(async { Err("no story in this test".to_string()) })
+        }
+        fn thread_picture(&self, slot: String, id: String) -> BoxFut<Result<protocol::RemoteImage, String>> {
+            self.switched.lock().unwrap().push(format!("{slot}:picture:{id}"));
+            Box::pin(async { Err("no picture in this test".to_string()) })
+        }
+        fn approve_thread_merge(&self, slot: String) -> BoxFut<Result<(), String>> {
+            self.switched.lock().unwrap().push(format!("{slot}:merge"));
+            Box::pin(async { Ok(()) })
         }
         fn storage(&self) -> Result<protocol::RemoteStorage, String> {
             if !*self.storage_on.lock().unwrap() {
@@ -4865,6 +4913,31 @@ pub(crate) mod tests {
             assert!(p.ask(set(slot, true)).await.1.is_some(), "{slot}");
         }
         assert_eq!(r.host.switched.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_phone_asks_for_a_threads_story_pictures_and_merge_and_only_a_threads_and_only_by_a_plain_picture_id() {
+        let r = rig();
+        r.hub.opened("lead", "/p");
+        r.hub.opened("w1", "/p-wt/w1");
+        r.hub.teamed("w1", Some("lead"), Some("Builder"), Some("/p"));
+        let (_, mut p) = paired(&r).await;
+        // The Mac's answer to the story is its own (this host has none), but the request got through to it.
+        assert!(p.ask(Request::ThreadStory { slot: "w1".into() }).await.1.is_some());
+        assert!(p.ask(Request::ThreadPicture { slot: "w1".into(), id: "00ff00ff00ff00ff".into() }).await.1.is_some());
+        assert!(p.ask(Request::ApproveThreadMerge { slot: "w1".into() }).await.1.is_none());
+        assert_eq!(*r.host.switched.lock().unwrap(), vec!["w1:story".to_string(), "w1:picture:00ff00ff00ff00ff".to_string(), "w1:merge".to_string()]);
+        // Not a thread (a coordinator, a chat that isn't open): none of the three reaches the Mac.
+        for slot in ["lead", "nope"] {
+            assert!(p.ask(Request::ThreadStory { slot: slot.into() }).await.1.is_some(), "{slot}");
+            assert!(p.ask(Request::ThreadPicture { slot: slot.into(), id: "00ff".into() }).await.1.is_some(), "{slot}");
+            assert!(p.ask(Request::ApproveThreadMerge { slot: slot.into() }).await.1.is_some(), "{slot}");
+        }
+        // A picture id is a short run of hex digits: a path, a link or something long is turned away before the Mac sees it.
+        for id in ["../../etc/passwd", "a/b", "", "zz", &"a".repeat(65)] {
+            assert!(p.ask(Request::ThreadPicture { slot: "w1".into(), id: id.into() }).await.1.is_some(), "{id:?}");
+        }
+        assert_eq!(r.host.switched.lock().unwrap().len(), 3);
     }
 
     #[tokio::test]

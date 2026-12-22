@@ -28,6 +28,8 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// One short line for the chat's row: the tool it is in while it works, else the last thing it said (None until it has done
     /// either, and from a Mac that doesn't say).
     public var preview: String?
+    /// For a thread, from a Mac whose Welcome lists "threadprogress": how far its own checklist has got and what it waits on.
+    public var progress: RemoteThreadProgress?
     /// The project's folder name (not its whole path).
     public var project: String?
     /// The colour the Mac's window gives the chat's project, "#rrggbb": the phone shows the same (None from a Mac that doesn't say).
@@ -53,7 +55,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// Chat, Step by step or Team, as the Mac's window says (None until it has, or from a Mac that doesn't).
     public var workflow: RemoteWorkflow?
 
-    public init(account: String? = nil, activeAt: Int, answersApprovals: Bool? = nil, autoPaused: Bool? = nil, coordinator: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, readyToMerge: Bool? = nil, resolved: Bool? = nil, role: String? = nil, session: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
+    public init(account: String? = nil, activeAt: Int, answersApprovals: Bool? = nil, autoPaused: Bool? = nil, coordinator: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, progress: RemoteThreadProgress? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, readyToMerge: Bool? = nil, resolved: Bool? = nil, role: String? = nil, session: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
         self.account = account
         self.activeAt = activeAt
         self.answersApprovals = answersApprovals
@@ -65,6 +67,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         self.permissions = permissions
         self.preset = preset
         self.preview = preview
+        self.progress = progress
         self.project = project
         self.projectColor = projectColor
         self.provider = provider
@@ -91,6 +94,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         case permissions
         case preset
         case preview
+        case progress
         case project
         case projectColor = "project_color"
         case provider
@@ -118,6 +122,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         permissions = try c.decodeIfPresent(RemotePermissions.self, forKey: .permissions)
         preset = try c.decodeIfPresent(String.self, forKey: .preset)
         preview = try c.decodeIfPresent(String.self, forKey: .preview)
+        progress = try c.decodeIfPresent(RemoteThreadProgress.self, forKey: .progress)
         project = try c.decodeIfPresent(String.self, forKey: .project)
         projectColor = try c.decodeIfPresent(String.self, forKey: .projectColor)
         provider = try c.decodeIfPresent(String.self, forKey: .provider)
@@ -145,6 +150,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         try c.encodeIfPresent(permissions, forKey: .permissions)
         try c.encodeIfPresent(preset, forKey: .preset)
         try c.encodeIfPresent(preview, forKey: .preview)
+        try c.encodeIfPresent(progress, forKey: .progress)
         try c.encodeIfPresent(project, forKey: .project)
         try c.encodeIfPresent(projectColor, forKey: .projectColor)
         try c.encodeIfPresent(provider, forKey: .provider)

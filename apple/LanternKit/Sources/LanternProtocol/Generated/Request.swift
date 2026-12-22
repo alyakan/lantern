@@ -48,6 +48,16 @@ public enum Request: Codable, Sendable, Hashable {
     /// Marks the thread `slot` (a chat that has a Lead) done, or open again: a resolved thread folds away. The Mac's window keeps it.
     /// Only sent to a Mac whose Welcome lists "coordinator".
     case resolveThread(ResolveThread)
+    /// The story of the thread `slot` (a RemoteThreadStory): its goal, steps, facts, pictures and merge proposal. Answered with it. Only
+    /// sent to a Mac whose Welcome lists "threadexperience".
+    case threadStory(ThreadStory)
+    /// One of the pictures of that story, by the id the story gave it: answered with a RemoteImage (at most `IMAGE_BYTES_MAX`). Only
+    /// sent to a Mac whose Welcome lists "threadexperience".
+    case threadPicture(ThreadPicture)
+    /// The user approves the merge their coordinator proposed for the thread `slot`, as Merge on the Mac's card does (the Mac
+    /// merges exactly what the proposal showed, and says no if the branch changed). Only sent to a Mac whose Welcome lists
+    /// "threadexperience".
+    case approveThreadMerge(ApproveThreadMerge)
     /// Turns the coordinator `slot`'s "Let it answer its threads' approvals" on or off (RemoteChat's `answers_approvals`). It works only while
     /// the chat's Permissions are Auto, and the Mac says nothing different when they aren't. Only sent to a Mac whose Welcome lists
     /// "answerapprovals".
@@ -588,6 +598,77 @@ public enum Request: Codable, Sendable, Hashable {
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(resolved, forKey: .resolved)
+            try c.encode(slot, forKey: .slot)
+        }
+    }
+
+    public struct ThreadStory: Codable, Sendable, Hashable {
+        public var slot: String
+
+        public init(slot: String) {
+            self.slot = slot
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case slot
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            slot = try c.decode(String.self, forKey: .slot)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(slot, forKey: .slot)
+        }
+    }
+
+    public struct ThreadPicture: Codable, Sendable, Hashable {
+        public var id: String
+        public var slot: String
+
+        public init(id: String, slot: String) {
+            self.id = id
+            self.slot = slot
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case slot
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            slot = try c.decode(String.self, forKey: .slot)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(slot, forKey: .slot)
+        }
+    }
+
+    public struct ApproveThreadMerge: Codable, Sendable, Hashable {
+        public var slot: String
+
+        public init(slot: String) {
+            self.slot = slot
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case slot
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            slot = try c.decode(String.self, forKey: .slot)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(slot, forKey: .slot)
         }
     }
@@ -1736,6 +1817,9 @@ public enum Request: Codable, Sendable, Hashable {
         case "start_suggested_thread": self = .startSuggestedThread(try StartSuggestedThread(from: decoder))
         case "dismiss_suggested_thread": self = .dismissSuggestedThread(try DismissSuggestedThread(from: decoder))
         case "resolve_thread": self = .resolveThread(try ResolveThread(from: decoder))
+        case "thread_story": self = .threadStory(try ThreadStory(from: decoder))
+        case "thread_picture": self = .threadPicture(try ThreadPicture(from: decoder))
+        case "approve_thread_merge": self = .approveThreadMerge(try ApproveThreadMerge(from: decoder))
         case "set_answer_approvals": self = .setAnswerApprovals(try SetAnswerApprovals(from: decoder))
         case "projects": self = .projects
         case "new_chat": self = .newChat(try NewChat(from: decoder))
@@ -1836,6 +1920,15 @@ public enum Request: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .resolveThread(payload):
             try c.encode("resolve_thread", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .threadStory(payload):
+            try c.encode("thread_story", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .threadPicture(payload):
+            try c.encode("thread_picture", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .approveThreadMerge(payload):
+            try c.encode("approve_thread_merge", forKey: .tag)
             try payload.encode(to: encoder)
         case let .setAnswerApprovals(payload):
             try c.encode("set_answer_approvals", forKey: .tag)

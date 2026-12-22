@@ -1484,6 +1484,29 @@ public final class Sync {
         _ = try await ask(.setAnswerApprovals(.init(on: on, slot: slot)))
     }
 
+    // MARK: Thread story and the Ready to merge sheet
+
+    /// Whether the Mac sends a thread's progress, story and merge sheet.
+    public var hasThreadExperience: Bool { has("threadexperience") }
+
+    /// A thread's story: its goal, steps, test counts, pictures and (when its merge is proposed) what the merge sheet shows.
+    public func threadStory(_ slot: String) async throws -> RemoteThreadStory {
+        try need("threadexperience", "Update Lantern on your Mac to see a thread's story.")
+        return try await ask(.threadStory(.init(slot: slot)), as: RemoteThreadStory.self)
+    }
+
+    /// One picture of a thread's story, by the id the story gave it.
+    public func threadPicture(_ slot: String, id: String) async throws -> RemoteImage {
+        try need("threadexperience", "Update Lantern on your Mac to see a thread's pictures.")
+        return try await ask(.threadPicture(.init(id: id, slot: slot)), as: RemoteImage.self)
+    }
+
+    /// Approves the merge the thread's coordinator proposed: the Mac merges it exactly as its own Merge button does.
+    public func approveThreadMerge(_ slot: String) async throws {
+        try need("threadexperience", "Update Lantern on your Mac to merge from here.")
+        _ = try await ask(.approveThreadMerge(.init(slot: slot)))
+    }
+
     // MARK: Terminal
 
     /// Runs a command typed after "!" on the Mac, in the chat's folder; the id it was given. Its card fills in as events come.

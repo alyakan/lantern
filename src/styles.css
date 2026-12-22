@@ -4069,3 +4069,21 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .threads-suggestion-start { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: none; background: var(--fill-tertiary); color: var(--text); font-weight: 500; font-size: calc(13px * var(--font-scale)); }
 .threads-suggestion-start:hover:not(:disabled) { background: var(--fill-hover); }
 .threads-suggestion-dismiss { height: 30px; border: none; background: none; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); }
+/* The threads line's pills: a dot, what the thread is doing, and a thin bar for its checklist. */
+.tpills { display: flex; gap: 8px; margin: 0 0 6px; padding: 0 0 2px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.tpills li { flex: none; }
+.tpill { display: flex; flex-direction: column; gap: 4px; width: 180px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--pane); color: var(--text); text-align: left; cursor: pointer; font-size: calc(12px * var(--font-scale)); transition: background-color 0.15s, border-color 0.15s; }
+.tpill:hover { background: var(--bg-hover); border-color: var(--line-strong); }
+.tpill:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.tpill-top { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
+.tpill-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tpill-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--faint); }
+.tpill-dot.working { background: var(--working); animation: agents-pulse 1.2s ease-in-out infinite; }
+.tpill-dot.parked { background: var(--faint); }
+.tpill-dot.needs { background: var(--attn); }
+.tpill-dot.done { background: var(--add); }
+.tpill-step { color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tpill-bar { display: block; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.tpill-bar b { display: block; height: 100%; background: var(--accent); }
+.tpill.done .tpill-bar b { background: var(--add); }
+@media (prefers-reduced-motion: reduce) { .tpill-dot.working { animation: none; } }

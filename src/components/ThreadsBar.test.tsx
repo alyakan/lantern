@@ -152,3 +152,21 @@ describe("a coordinator's threads", () => {
     expect(within(card).getByRole("button", { name: "Dismiss Tests for login" })).toBeTruthy();
   });
 });
+
+describe("the pills over a chat's box", () => {
+  it("has a pill for each open thread with its dot, its step and a bar from its own checklist, and a pill opens its thread", () => {
+    const todos = [{ content: "Tests", status: "completed", active_form: "Writing tests" }, { content: "Card", status: "in_progress", active_form: "Building the card" }, { content: "Phone", status: "pending", active_form: "Phone" }];
+    const { onOpen } = mount(set(three(), "w3", { todos }), "s1");
+    const pills = within(screen.getByRole("list", { name: "Threads" })).getAllByRole("button");
+    expect(pills).toHaveLength(3);
+    const insights = screen.getByRole("button", { name: "Insights tab: 2 of 3 · Building the card" });
+    expect(within(insights).getByRole("progressbar", { name: "1 of 3 steps done" })).toBeTruthy();
+    expect(insights.className).toContain("working");
+    // One with no checklist says its status and has no bar.
+    const login = screen.getByRole("button", { name: "Login form: Done" });
+    expect(within(login).queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Sync layer: Needs you/ }).className).toContain("needs");
+    fireEvent.click(insights);
+    expect(onOpen).toHaveBeenCalledWith("w3");
+  });
+});

@@ -2,6 +2,7 @@
 import type { ChatStatus } from "./ChatStatus";
 import type { RemotePending } from "./RemotePending";
 import type { RemotePermissions } from "./RemotePermissions";
+import type { RemoteThreadProgress } from "./RemoteThreadProgress";
 import type { RemoteThreadSuggestion } from "./RemoteThreadSuggestion";
 import type { RemoteWorkflow } from "./RemoteWorkflow";
 
@@ -88,4 +89,8 @@ auto_paused?: boolean,
  * its slot is named afresh: a message a phone held for the chat finds it again by this. Left out when it isn't known yet
  * (a chat that hasn't answered anything), and from a Mac that doesn't say.
  */
-session?: string, };
+session?: string, 
+/**
+ * For a thread, from a Mac whose Welcome lists "threadprogress": how far its own checklist has got and what it waits on.
+ */
+progress?: RemoteThreadProgress, };

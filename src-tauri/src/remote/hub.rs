@@ -67,6 +67,8 @@ pub struct ChatInfo {
     pub ready_to_merge: bool,
     /// It has had its cap of automatic turns in a row (said by its AutoPaused).
     pub auto_paused: bool,
+    /// For a thread: how far its own checklist has got, the step it is on, and whether it is parked on a background job.
+    pub progress: Option<super::protocol::RemoteThreadProgress>,
 }
 
 /// Whose team an agent is in, as the window says.
@@ -293,7 +295,22 @@ impl Log {
             suggestions: self.suggestions.clone(),
             ready_to_merge: self.merge_open,
             auto_paused: self.auto_paused,
+            progress: self.team.as_ref().and_then(|_| self.thread_progress()),
         }
+    }
+
+    /// A thread's checklist progress for its pill: steps done and in all, the step it is on, and whether it ended its turn with a
+    /// background job still running (it waits on that, and isn't done). None when it has neither a checklist nor a job.
+    fn thread_progress(&self) -> Option<super::protocol::RemoteThreadProgress> {
+        let todos = self.todos.as_deref().unwrap_or_default();
+        let parked = self.status() == ChatStatus::Idle && !self.background.is_empty();
+        if todos.is_empty() && !parked {
+            return None;
+        }
+        let clip = |s: String| -> String { s.chars().take(120).collect() };
+        let step = todos.iter().find(|t| t.status == "in_progress").map(|t| if t.active_form.is_empty() { t.content.clone() } else { t.active_form.clone() });
+        let wait = if parked { self.background.iter().map(|b| b.description.clone()).find(|d| !d.is_empty()) } else { None };
+        Some(super::protocol::RemoteThreadProgress { done: todos.iter().filter(|t| t.status == "completed").count() as u32, total: todos.len() as u32, step: step.map(clip), parked, waiting_on: wait.map(clip) })
     }
 
     /// What a list row says of the chat. Only what the chat itself does counts: a helper's steps would flicker the line, and what
@@ -1001,7 +1018,7 @@ mod tests {
         let hub = hub();
         hub.opened("lead", "/p");
         hub.opened("w1", "/p-wt/w1");
-        let proposed = |worker: &str| UiEvent::MergeProposed { worker: worker.into(), name: "Login".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![] };
+        let proposed = |worker: &str| UiEvent::MergeProposed { worker: worker.into(), name: "Login".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None };
         feed(&hub, "lead", vec![proposed("w1")]);
         assert!(hub.chat("w1").unwrap().ready_to_merge);
         assert!(!hub.chat("lead").unwrap().ready_to_merge, "the Lead itself waits on nothing");
@@ -1130,6 +1147,28 @@ mod tests {
         hub.titled("a", "Release 0.1.63");
         assert_eq!(hub.real_title("a").as_deref(), Some("Release 0.1.63"));
         assert_eq!((hub.steps("nope"), hub.real_title("nope")), (None, None));
+    }
+
+    #[test]
+    fn a_threads_progress_comes_from_its_own_checklist_and_says_when_it_is_parked_on_a_job() {
+        let hub = hub();
+        hub.opened("lead", "/p");
+        hub.opened("w1", "/p-wt/w1");
+        hub.teamed("w1", Some("lead"), None, Some("/p"));
+        let todo = |s: &str, c: &str| crate::ui_event::Todo { content: c.into(), status: s.into(), active_form: format!("{c}…") };
+        assert_eq!(hub.chat("w1").unwrap().progress, None, "no checklist, nothing running: no bar");
+        feed(&hub, "w1", vec![UiEvent::Todos { parent: None, items: vec![todo("completed", "Tests"), todo("in_progress", "Card"), todo("pending", "Phone")] }]);
+        let p = hub.chat("w1").unwrap().progress.unwrap();
+        assert_eq!((p.done, p.total, p.step.as_deref(), p.parked), (1, 3, Some("Card…"), false));
+        // Its turn ended with a command running in the background: parked, and it says on what.
+        let job = crate::ui_event::BackgroundTask { id: "b".into(), task_type: "local_bash".into(), description: "cargo build".into() };
+        feed(&hub, "w1", vec![UiEvent::BackgroundTasks { tasks: vec![job] }]);
+        let p = hub.chat("w1").unwrap().progress.unwrap();
+        assert!(p.parked && p.waiting_on.as_deref() == Some("cargo build"), "{p:?}");
+        // Not a thread: never has it, so a plain chat's row stays as it was.
+        hub.opened("plain", "/p");
+        feed(&hub, "plain", vec![UiEvent::Todos { parent: None, items: vec![todo("pending", "x")] }]);
+        assert_eq!(hub.chat("plain").unwrap().progress, None);
     }
 
     #[test]

@@ -15,7 +15,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// since a Mac that doesn't know a request ends the connection.
 /// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
 pub const FILES: &str = "files";
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE];
 
 /// A phone's messages go in a line of their own on the Mac (gateway::send_line): one sent while the link drops still goes, and
 /// sent again it waits for the first and is told how that went. A phone may send again what was lost with the link.
@@ -26,6 +26,11 @@ pub const COORDINATOR: &str = "coordinator";
 /// A coordinator may answer its threads' harmless permission requests itself, when the user lets it: RemoteChat's `answers_approvals`
 /// and the request SetAnswerApprovals. (It does so only while the chat's Permissions are Auto; the Mac keeps the switch either way.)
 pub const ANSWER_APPROVALS: &str = "answerapprovals";
+
+/// Calmer threads: RemoteChat's `progress` (a thread's checklist progress for its pill), and the requests ThreadStory (its goal, steps,
+/// facts, pictures and merge proposal, which the story header and the Ready to merge sheet both show), ThreadPicture (one of those
+/// pictures) and ApproveThreadMerge. Sending a thread a note back and tidying up after a merge use Send, CloseCheck and Close.
+pub const THREAD_EXPERIENCE: &str = "threadexperience";
 
 /// A chat's project's pull requests, as the Mac's Pull requests tab shows them (Request::Pulls, Request::PullStep).
 pub const PHONE_PULLS: &str = "pulls";
@@ -558,6 +563,107 @@ pub struct RemoteChat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session: Option<String>,
+    /// For a thread, from a Mac whose Welcome lists "threadprogress": how far its own checklist has got and what it waits on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress: Option<RemoteThreadProgress>,
+}
+
+/// How far a thread's own checklist (its checklist_set plan) has got, for the pill on the threads line: counts and the step it is
+/// on, never anything else the thread wrote. `parked`: its turn ended with a background job still running, so it waits on that
+/// (`waiting_on` names the job).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteThreadProgress {
+    pub done: u32,
+    pub total: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub step: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub parked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_on: Option<String>,
+}
+
+/// A thread's story, for the header over its conversation and for its Ready to merge sheet (Request::ThreadStory): what it is for,
+/// when it started and on what, how far its checklist has got, what it reported of its tests, what its branch changes against its
+/// base, the newest pictures it made, and, once its branch is proposed for merging, the proposal. Everything a thread wrote
+/// (the goal, the steps, a verdict) is cut to a line or two and has no control characters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteThreadStory {
+    pub slot: String,
+    pub name: String,
+    /// The first line of its brief.
+    pub goal: String,
+    /// When it started (ms since the epoch), when that is known.
+    #[ts(type = "number | null")]
+    pub started_ms: Option<u64>,
+    pub model: Option<String>,
+    pub branch: Option<String>,
+    /// What its branch is compared with.
+    pub base: Option<String>,
+    pub steps: Vec<RemoteTodo>,
+    /// The latest run of each test framework it reported, oldest framework first.
+    pub tests: Vec<RemoteThreadTests>,
+    /// Its branch against its base, and its loose work: None when git couldn't say.
+    pub files_changed: Option<u32>,
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    /// The newest pictures it made and mentioned, inside its worktree or its scratchpad: newest first, at most six.
+    pub images: Vec<RemoteThreadImage>,
+    pub merge: Option<RemoteThreadMerge>,
+    /// Once its branch is merged: how many bytes removing its worktree (with its build folders) and branch frees.
+    #[ts(type = "number | null")]
+    pub tidy_bytes: Option<u64>,
+}
+
+/// The counts of a test run a thread reported.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteThreadTests {
+    pub framework: String,
+    pub passed: u32,
+    pub failed: u32,
+}
+
+/// A picture a thread made: `id` is what Request::ThreadPicture asks for it by.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteThreadImage {
+    pub id: String,
+    pub name: String,
+}
+
+/// A thread's branch as the coordinator proposed it for merging. `state`: "open" (waiting on the user), "merged" or "declined".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteThreadMerge {
+    pub state: String,
+    pub into: String,
+    pub summary: String,
+    pub commits: u32,
+    pub files: Vec<RemoteThreadFile>,
+    pub uncommitted: u32,
+    /// What the coordinator's reviewer found, when it said (a line or two).
+    pub verdict: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteThreadFile {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
 }
 
 /// A thread a coordinator suggested, for the phone to start or dismiss (the brief it would start with stays on the Mac).
@@ -1055,7 +1161,7 @@ impl From<super::hub::ChatInfo> for RemoteChat {
         let folder = c.team.as_ref().and_then(|t| t.project.as_deref()).or(c.folder.as_deref());
         let project = folder.and_then(|f| std::path::Path::new(f).file_name()).map(|n| n.to_string_lossy().into_owned());
         let (lead, role) = c.team.map_or((None, None), |t| (Some(t.lead), t.role));
-        Self { slot: c.slot, title: c.title, project, status: c.status.into(), last_seq: c.last_seq, active_at: c.active_at, permissions: c.permissions.as_deref().and_then(RemotePermissions::parse), preset: c.preset, project_color: c.color, workflow: c.workflow.as_deref().and_then(RemoteWorkflow::parse), provider: c.provider, account: c.account, preview: c.preview, pending: c.pending, lead, role, coordinator: c.coordinator, answers_approvals: c.answers_approvals, resolved: c.resolved, suggestions: c.suggestions, ready_to_merge: c.ready_to_merge, auto_paused: c.auto_paused, session: c.session_id }
+        Self { slot: c.slot, title: c.title, project, status: c.status.into(), last_seq: c.last_seq, active_at: c.active_at, permissions: c.permissions.as_deref().and_then(RemotePermissions::parse), preset: c.preset, project_color: c.color, workflow: c.workflow.as_deref().and_then(RemoteWorkflow::parse), provider: c.provider, account: c.account, preview: c.preview, pending: c.pending, lead, role, coordinator: c.coordinator, answers_approvals: c.answers_approvals, resolved: c.resolved, suggestions: c.suggestions, ready_to_merge: c.ready_to_merge, auto_paused: c.auto_paused, session: c.session_id, progress: c.progress }
     }
 }
 
@@ -1482,6 +1588,16 @@ pub enum Request {
     /// Marks the thread `slot` (a chat that has a Lead) done, or open again: a resolved thread folds away. The Mac's window keeps it.
     /// Only sent to a Mac whose Welcome lists "coordinator".
     ResolveThread { slot: String, resolved: bool },
+    /// The story of the thread `slot` (a RemoteThreadStory): its goal, steps, facts, pictures and merge proposal. Answered with it. Only
+    /// sent to a Mac whose Welcome lists "threadexperience".
+    ThreadStory { slot: String },
+    /// One of the pictures of that story, by the id the story gave it: answered with a RemoteImage (at most `IMAGE_BYTES_MAX`). Only
+    /// sent to a Mac whose Welcome lists "threadexperience".
+    ThreadPicture { slot: String, id: String },
+    /// The user approves the merge their coordinator proposed for the thread `slot`, as Merge on the Mac's card does (the Mac
+    /// merges exactly what the proposal showed, and says no if the branch changed). Only sent to a Mac whose Welcome lists
+    /// "threadexperience".
+    ApproveThreadMerge { slot: String },
     /// Turns the coordinator `slot`'s "Let it answer its threads' approvals" on or off (RemoteChat's `answers_approvals`). It works only while
     /// the chat's Permissions are Auto, and the Mac says nothing different when they aren't. Only sent to a Mac whose Welcome lists
     /// "answerapprovals".
@@ -2020,7 +2136,7 @@ mod tests {
 
     #[test]
     fn a_chat_says_its_mode_and_preset_and_only_the_two_modes_are_taken() {
-        let info = |p: Option<&str>| crate::remote::hub::ChatInfo { slot: "a".into(), title: None, folder: None, session_id: None, status: crate::remote::hub::ChatStatus::Idle, last_seq: 0, active_at: 0, permissions: p.map(String::from), preset: Some("max".into()), color: None, workflow: None, provider: None, account: None, preview: None, pending: None, team: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![], ready_to_merge: false, auto_paused: false };
+        let info = |p: Option<&str>| crate::remote::hub::ChatInfo { slot: "a".into(), title: None, folder: None, session_id: None, status: crate::remote::hub::ChatStatus::Idle, last_seq: 0, active_at: 0, permissions: p.map(String::from), preset: Some("max".into()), color: None, workflow: None, provider: None, account: None, preview: None, pending: None, team: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![], ready_to_merge: false, auto_paused: false, progress: None };
         let auto = RemoteChat::from(info(Some("auto")));
         assert_eq!((auto.permissions, auto.preset.as_deref()), (Some(RemotePermissions::Auto), Some("max")));
         assert_eq!(RemoteChat::from(info(Some("ask"))).permissions, Some(RemotePermissions::Ask));
@@ -2138,7 +2254,7 @@ mod tests {
 
     #[test]
     fn what_only_the_desktop_can_answer_is_said_so_and_lanterns_bookkeeping_stays_home() {
-        let merge = UiEvent::MergeProposed { worker: "w".into(), name: "Builder".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![] };
+        let merge = UiEvent::MergeProposed { worker: "w".into(), name: "Builder".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None };
         assert_eq!(to_remote(&merge), Some(RemoteEvent::NeedsDesktop { what: "Builder wants to merge its branch.".into() }));
         assert_eq!(to_remote_for(&UiEvent::ContextUsed { tokens: 5 }, false), None, "to a phone that can't read it");
         assert_eq!(to_remote(&UiEvent::ShellOutput { id: "s".into(), text: "secret".into() }), None);
@@ -2181,7 +2297,7 @@ mod tests {
 
     #[test]
     fn a_chat_is_listed_by_its_projects_name_not_its_path() {
-        let info = crate::remote::hub::ChatInfo { slot: "a".into(), title: Some("t".into()), folder: Some("/Users/me/dev/lantern".into()), session_id: Some("s".into()), status: crate::remote::hub::ChatStatus::NeedsYou, last_seq: 4, active_at: 9, permissions: Some("auto".into()), preset: Some("balanced".into()), color: Some("#5b5bd6".into()), workflow: Some("steps".into()), provider: None, account: None, preview: Some("Bash npm test".into()), pending: None, team: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![], ready_to_merge: false, auto_paused: false };
+        let info = crate::remote::hub::ChatInfo { slot: "a".into(), title: Some("t".into()), folder: Some("/Users/me/dev/lantern".into()), session_id: Some("s".into()), status: crate::remote::hub::ChatStatus::NeedsYou, last_seq: 4, active_at: 9, permissions: Some("auto".into()), preset: Some("balanced".into()), color: Some("#5b5bd6".into()), workflow: Some("steps".into()), provider: None, account: None, preview: Some("Bash npm test".into()), pending: None, team: None, coordinator: false, answers_approvals: false, resolved: false, suggestions: vec![], ready_to_merge: false, auto_paused: false, progress: None };
         let chat = RemoteChat::from(info.clone());
         assert_eq!((chat.project.as_deref(), chat.status), (Some("lantern"), ChatStatus::NeedsYou));
         // Its conversation goes with it, which a phone finds it by once Lantern restarted and named its slot afresh; left out

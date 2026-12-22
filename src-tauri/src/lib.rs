@@ -1092,6 +1092,21 @@ impl remote::gateway::Host for RemoteHost {
         self.app.emit("remote-resolve-thread", remote::ResolveRequest { slot: slot.to_string(), resolved }).map_err(|e| e.to_string())
     }
 
+    fn thread_story(&self, slot: String) -> remote::gateway::BoxFut<Result<remote::protocol::RemoteThreadStory, String>> {
+        let app = self.app.clone();
+        Box::pin(async move { app.state::<AppState>().orchestra.clone().thread_story(&slot).await })
+    }
+
+    fn thread_picture(&self, slot: String, id: String) -> remote::gateway::BoxFut<Result<remote::protocol::RemoteImage, String>> {
+        let app = self.app.clone();
+        Box::pin(async move { app.state::<AppState>().orchestra.clone().thread_picture(&slot, &id).await })
+    }
+
+    fn approve_thread_merge(&self, slot: String) -> remote::gateway::BoxFut<Result<(), String>> {
+        let app = self.app.clone();
+        Box::pin(async move { app.state::<AppState>().orchestra.clone().approve_merge(&slot).await })
+    }
+
     fn set_answer_approvals(&self, slot: &str, on: bool) -> Result<(), String> {
         self.app.emit("remote-set-answer-approvals", remote::AnswerApprovalsRequest { slot: slot.to_string(), on }).map_err(|e| e.to_string())
     }
@@ -4370,6 +4385,16 @@ async fn orchestra_discard(state: State<'_, AppState>, worker: String, force: bo
 
 /// What closing a worker from its card would throw away: asked before anything is stopped or removed.
 #[tauri::command]
+async fn orchestra_thread_story(state: State<'_, AppState>, worker: String) -> Result<remote::protocol::RemoteThreadStory, String> {
+    state.orchestra.clone().thread_story(&worker).await
+}
+
+#[tauri::command]
+async fn orchestra_thread_picture(state: State<'_, AppState>, worker: String, id: String) -> Result<remote::protocol::RemoteImage, String> {
+    state.orchestra.clone().thread_picture(&worker, &id).await
+}
+
+#[tauri::command]
 async fn orchestra_close_check(state: State<'_, AppState>, worker: String) -> Result<orchestra::CloseCheck, String> {
     state.orchestra.close_check(&worker).await
 }
@@ -6642,6 +6667,8 @@ pub fn run() {
             restart_to_update,
             copy_diagnostics,
             orchestra_close_check,
+            orchestra_thread_story,
+            orchestra_thread_picture,
             orchestra_close_worker,
             orchestra_spawn,
             orchestra_adopt_chat,

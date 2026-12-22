@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 mod merge_runs;
 mod scope;
+mod story;
 mod text;
 pub use text::condense;
 use text::*;
@@ -379,6 +380,8 @@ struct Worker {
     area: String,
     /// What decides whether the end of its turn wakes the main agent (see `observe`).
     notice: Notice,
+    /// What its own events told for its story header (see `story.rs`).
+    story: story::Story,
 }
 
 impl Worker {
@@ -536,6 +539,11 @@ struct Pending {
 struct Proposed {
     into: String,
     seen: git::Snapshot,
+    /// What the coordinator said of it, and what git said then: shown on the Ready to merge sheet, so a new one replaces the card.
+    summary: String,
+    commits: u32,
+    files: Vec<git::FileStat>,
+    verdict: Option<String>,
 }
 
 #[derive(Default)]
@@ -674,6 +682,7 @@ impl Orchestra {
                 dormant: false,
                 area: String::new(),
                 notice: Notice::default(),
+                story: story::Story::new(),
             },
         );
         Ok(())
@@ -1156,6 +1165,7 @@ impl Orchestra {
                     dormant: false,
                     area: untrusted(brief.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), 160),
                     notice: Notice::default(),
+                    story: story::Story::new(),
                 },
             );
             id
@@ -1882,6 +1892,13 @@ impl Orchestra {
     async fn propose_merge(self: &Arc<Self>, main: &str, args: &Value) -> Result<String, String> {
         let id = self.owned(main, args)?;
         let summary = Self::text_arg(args, "summary")?.to_string();
+        let verdict = match args["verdict"].as_str().map(str::trim).filter(|v| !v.is_empty()) {
+            None => None,
+            Some(v) if v.chars().count() > story::VERDICT_MAX || v.chars().any(invisible) => {
+                return Err(format!("`verdict` is one short line of plain words, at most {} characters: what the review found, and what came of it.", story::VERDICT_MAX));
+            }
+            Some(v) => Some(v.to_string()),
+        };
         let (wt, name, status) = {
             let inner = self.inner.lock().unwrap();
             let w = inner.workers.get(&id).ok_or(GONE)?;
@@ -1913,7 +1930,7 @@ impl Orchestra {
         if stats.commits == 0 && seen.loose.is_empty() {
             return Err(format!("{id} has nothing to merge yet: no commits on {} and nothing uncommitted.", wt.branch));
         }
-        let proposal = Proposed { into: into.clone(), seen };
+        let proposal = Proposed { into: into.clone(), seen, summary: summary.clone(), commits: stats.commits, files: stats.files.clone(), verdict: verdict.clone() };
         {
             let mut inner = self.inner.lock().unwrap();
             let w = inner.workers.get_mut(&id).ok_or(GONE)?;
@@ -1921,19 +1938,23 @@ impl Orchestra {
                 return Err("That agent's branch is being merged right now.".into());
             }
             // Asked again with nothing changed: the card the user has is still the right one.
-            if w.merge == Merge::Proposed && w.proposed.as_ref() == Some(&proposal) {
-                return Ok(format!("Already waiting on the user for {id}'s merge."));
+            // (A new summary alone doesn't draw it again, as before; a new verdict does, for the sheet shows it. A call with no
+            // verdict leaves the one it has.)
+            if let (Merge::Proposed, Some(old)) = (w.merge, w.proposed.as_ref()) {
+                if old.into == proposal.into && old.seen == proposal.seen && (verdict.is_none() || verdict == old.verdict) {
+                    return Ok(format!("Already waiting on the user for {id}'s merge."));
+                }
             }
             w.merge = Merge::Proposed;
             w.proposed = Some(proposal.clone());
         }
-        let loose = proposal.seen.loose;
+        let loose = proposal.seen.loose.clone();
         // With "Run tests when a merge is proposed" on, they are going before the card is drawn. A project whose tests
         // Lantern can't tell, or tests already going, just leave the card to the user.
         let auto = if self.auto_tests.load(Ordering::SeqCst) { self.begin_tests(&id, None).ok() } else { None };
         self.host.emit(
             main,
-            UiEvent::MergeProposed { worker: id.clone(), name, branch: wt.branch.clone(), into: into.clone(), summary, commits: stats.commits, files: stats.files, uncommitted: loose.len(), loose },
+            UiEvent::MergeProposed { worker: id.clone(), name, branch: wt.branch.clone(), into: into.clone(), summary, commits: stats.commits, files: stats.files, uncommitted: loose.len(), loose, verdict },
         );
         if let Some(begun) = auto {
             let (this, id) = (self.clone(), id.clone());
@@ -2454,6 +2475,7 @@ impl Orchestra {
         }
         let Some(w) = inner.workers.get_mut(slot) else { return };
         let (id, name, main) = (slot.to_string(), w.name.clone(), w.parent.clone());
+        w.story.note(ev);
         // What this event has for the main agent: a note that wakes it, or one for its next wake-up.
         let mut wake: Option<String> = None;
         let mut news: Option<String> = None;
