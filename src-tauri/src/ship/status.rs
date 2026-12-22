@@ -121,9 +121,16 @@ fn builds_from(text: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Reads the project's state against its recipe. `trusted` says whether the user trusted this exact recipe: only then is a recipe
-/// command (the phone's `latest`) run.
+/// Reads the project's state against its recipe (see `gather_checked`, which also says whether the scripts here are main's).
 pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) -> Status {
+    gather_checked(probe, folder, recipe, trusted).0
+}
+
+/// Reads the project's state against its recipe, and checks the scripts here against the commit it just read (`scripts_problem`).
+/// `trusted` says whether the user trusted this exact recipe: only then is a recipe command (the phone's `latest`) run, and only
+/// when the scripts are main's and clean: it is one of the scripts the person trusted, so an edited or added one is never run, not
+/// even to read a build number. The second part is that problem, in words, for the caller to show and to refuse a start for.
+pub fn gather_checked(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) -> (Status, Option<String>) {
     let mut problems = Vec::new();
     let mut note = |what: String| problems.push(what);
     if let Err(e) = probe.run(folder, "git", &["fetch", "origin", "--tags", "--quiet"], FETCH) {
@@ -133,6 +140,7 @@ pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) 
     if head.is_none() {
         note(format!("{} isn't known here.", recipe.base));
     }
+    let scripts = scripts_problem(probe, folder, recipe, head.as_deref().unwrap_or(&recipe.base));
     let local_tags: Vec<String> = probe.run(folder, "git", &["tag", "--list"], READ).map(|s| s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
     // The Mac's version counts the tags the remote has (as CI does): a tag only in this folder holds no number for anyone else. When
     // the remote can't be asked, the number is not guessed from this folder's tags.
@@ -214,7 +222,11 @@ pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) 
     };
     let mut build_from_tags = true;
     let mut build_base = recipe.phone.as_ref().and_then(|p| rules::newest_build(&phone_tags, &p.tag_prefix));
-    if let (true, Some(TrackInfo { latest: Some(cmd), .. })) = (trusted, &recipe.phone) {
+    if let (true, Some(TrackInfo { latest: Some(_), .. }), Some(_)) = (trusted, &recipe.phone, &scripts) {
+        // Nothing of the recipe is run while its scripts aren't main's: the build number is counted from the tags alone.
+        note("TestFlight wasn't asked for its newest build, because the release scripts here aren't main's.".into());
+    }
+    if let (true, Some(TrackInfo { latest: Some(cmd), .. }), None) = (trusted, &recipe.phone, &scripts) {
         let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
         match probe.run(folder, &cmd[0], &args, Duration::from_secs(60)) {
             Ok(text) => {
@@ -237,7 +249,7 @@ pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) 
         Vec::new()
     };
     let draft = draft_state(&releases_raw, &runs, head.as_deref().unwrap_or(""), &next_version, needs.mac);
-    Status {
+    let status = Status {
         title: recipe.title.clone(),
         head,
         last_version,
@@ -251,7 +263,8 @@ pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) 
         needs,
         draft,
         problems,
-    }
+    };
+    (status, scripts)
 }
 
 /// Why a run must not start from this folder, or None when it may. A run executes the scripts in this checkout, and the user trusted
@@ -362,6 +375,8 @@ mod tests {
         let base: Vec<(String, Result<String, String>)> = vec![
             ("git fetch".into(), Ok(String::new())),
             ("git merge-base".into(), Ok(String::new())),
+            ("git diff --name-only".into(), Ok(String::new())),
+            ("git status --porcelain".into(), Ok(String::new())),
             ("git rev-parse origin/main".into(), Ok(format!("{SHA}\n"))),
             ("git tag --list".into(), Ok("v0.1.189\nv0.1.190\nmobile-build-0.1.0-141\nmobile-build-0.1.0-142\nnot-a-release\n".into())),
             ("git ls-remote --tags origin".into(), Ok(remote_list(&["v0.1.189", "v0.1.190", "mobile-build-0.1.0-141", "mobile-build-0.1.0-142", "not-a-release"]))),
@@ -532,6 +547,27 @@ mod tests {
         assert!(!f.asked.lock().unwrap().iter().any(|a| a.contains("testflight-latest")), "an untrusted recipe's command is never run");
         let trusted = status(&f, true);
         assert_eq!((trusted.next_build, trusted.build_from_tags), (Some(145), false));
+    }
+
+    #[test]
+    fn the_phones_latest_command_is_only_run_once_the_scripts_are_checked_and_clean() {
+        let latest = "\"version\" : \"150\"\n";
+        let f = fake(&[("bash scripts/release/testflight-latest.sh", Ok(latest.into())), ("git diff --name-only", Ok("scripts/release/testflight-latest.sh\n".into()))]);
+        let (s, problem) = gather_checked(&f, Path::new("."), &lantern(), true);
+        assert!(problem.unwrap().contains("testflight-latest.sh"));
+        let asked = f.asked.lock().unwrap().clone();
+        assert!(!asked.iter().any(|a| a.contains("testflight-latest")), "an edited latest script is never run: {asked:?}");
+        assert_eq!((s.next_build, s.build_from_tags), (Some(143), true), "the number comes from the tags");
+        assert!(s.problems.iter().any(|p| p.contains("TestFlight wasn't asked")), "{:?}", s.problems);
+        // The scripts are asked about before the command is, in the order they were read.
+        let check = asked.iter().position(|a| a.starts_with("git diff --name-only")).unwrap();
+        let clean = fake(&[("bash scripts/release/testflight-latest.sh", Ok(latest.into()))]);
+        let (s, problem) = gather_checked(&clean, Path::new("."), &lantern(), true);
+        assert!(problem.is_none());
+        assert_eq!(s.next_build, Some(151));
+        let order = clean.asked.lock().unwrap().clone();
+        assert!(order.iter().position(|a| a.starts_with("git diff --name-only")).unwrap() < order.iter().position(|a| a.contains("testflight-latest")).unwrap(), "{order:?}");
+        assert!(check > 0);
     }
 
     fn with_runs(runs: &str, releases: &str) -> Status {

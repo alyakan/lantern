@@ -412,8 +412,7 @@ impl Service {
                 }
             }
         }
-        let status = status::gather(self.probe.as_ref(), folder, recipe, trusted);
-        let scripts = status::scripts_problem(self.probe.as_ref(), folder, recipe, status.head.as_deref().unwrap_or(&recipe.base));
+        let (status, scripts) = status::gather_checked(self.probe.as_ref(), folder, recipe, trusted);
         self.cache.lock().unwrap().insert(cache_key, (Instant::now(), (status.clone(), scripts.clone())));
         (status, scripts)
     }
@@ -469,13 +468,14 @@ impl Service {
         let lock_path = self.lock_path(folder).ok_or("This project isn't a git repository.")?;
         // Refused up front, before anything is read: another release (a script run by hand, another window) holds the lock.
         let guard = lock::acquire(&lock_path, &format!("{} {}", action.doing(), recipe.title), std::process::id()).map_err(|h| lock::words(&h))?;
-        let status = status::gather(self.probe.as_ref(), folder, &recipe, true);
-        // The scripts this run executes are the ones the person trusted: main's, with nothing changed in them. Checked again before
-        // each step, against the commit confirmed (a script that fetches moves origin/main).
-        let confirmed = status.head.clone().unwrap_or_else(|| recipe.base.clone());
-        if let Some(why) = status::scripts_problem(self.probe.as_ref(), folder, &recipe, &confirmed) {
+        // The scripts this run executes are the ones the person trusted: main's, with nothing changed in them. Checked before anything
+        // of the recipe is run (the phone's `latest` too: gather skips it when they aren't), and again before each step, against the
+        // commit confirmed (a script that fetches moves origin/main).
+        let (status, scripts) = status::gather_checked(self.probe.as_ref(), folder, &recipe, true);
+        if let Some(why) = scripts {
             return Err(why);
         }
+        let confirmed = status.head.clone().unwrap_or_else(|| recipe.base.clone());
         let proposed = proposal(key, &recipe, &status, installed, action).ok_or("That isn't possible right now. Look at the card again.")?;
         if proposed.token != token {
             return Err("What you confirmed isn't what the Mac would run now (a new commit, version or build number). Look at the card again.".into());
@@ -711,6 +711,35 @@ mod tests {
         let asked = p.asked.lock().unwrap().clone();
         assert!(asked.iter().any(|a| a == &format!("git diff --name-only {SHA} -- .lantern fake")), "{asked:?}");
         finished(&svc, "k").await;
+    }
+
+    #[tokio::test]
+    async fn the_phones_latest_command_is_not_run_while_the_scripts_are_not_mains_not_on_a_read_and_not_on_a_start() {
+        let (dir, root) = project("");
+        let path = root.join(".lantern/ship.json");
+        let with_latest = std::fs::read_to_string(&path).unwrap().replace(r#""paths":["apple/"]}"#, r#""paths":["apple/"],"latest":["bash","fake/latest.sh"]}"#);
+        assert!(with_latest.contains("fake/latest.sh"));
+        std::fs::write(&path, with_latest).unwrap();
+        let p = probe();
+        p.set("bash fake/latest.sh", Ok(String::new()));
+        let svc = service(p.clone(), dir.path());
+        let hash = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        svc.trust("k", &root, &hash).unwrap();
+        let ran_latest = |p: &Script| p.asked.lock().unwrap().iter().any(|a| a == "bash fake/latest.sh");
+        // Clean scripts: it is asked, as a trusted recipe's command.
+        svc.card(&root, "k", installed("0.1.190"));
+        assert!(ran_latest(&p), "a clean folder reads TestFlight");
+        p.asked.lock().unwrap().clear();
+        // An edited script, and one added and not committed: neither is run, on a read or on a start.
+        for (what, answer) in [("git diff --name-only", "fake/latest.sh\n"), ("git status --porcelain", "?? fake/latest.sh\n")] {
+            p.set(what, Ok(answer.into()));
+            let card = svc.card_with(&root, "k", installed("0.1.190"), true);
+            assert!(card.status.unwrap().problems.iter().any(|m| m.contains("release scripts")), "{what}");
+            let err = svc.start(&root, "k", Action::Ship(Which::Phone), "whatever", &installed("0.1.190"), PATH.into()).unwrap_err();
+            assert!(err.contains("release scripts"), "{what}: {err}");
+            assert!(!ran_latest(&p), "{what}: latest was run from a folder whose scripts aren't main's");
+            p.set(what, Ok(String::new()));
+        }
     }
 
     #[test]
