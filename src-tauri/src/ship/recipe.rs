@@ -750,5 +750,7 @@ mod tests {
             }
         }
         assert!(plan(&r, Which::Both, &values()).is_ok());
+        // A push never runs the repository's pre-push hook.
+        assert!(all_commands(&r).filter(|c| c[0] == "git" && c.get(1).map(String::as_str) == Some("push")).all(|c| c.iter().any(|a| a == "--no-verify")));
     }
 }

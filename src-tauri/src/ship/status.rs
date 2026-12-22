@@ -395,7 +395,9 @@ impl Probe for SystemProbe {
         use std::io::Read;
         use std::process::{Command, Stdio};
         let mut cmd = Command::new(program);
-        cmd.args(args).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // A git read is never run with what the repository's own settings and hooks could make it run (see gitsafe).
+        cmd.args(super::gitsafe::args_for(program, args)).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.envs(super::gitsafe::ENV);
         // A read must never wait for a person: no password or sign-in prompt.
         cmd.env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("GIT_OPTIONAL_LOCKS", "0");
         if let Some(path) = (self.path)() {
@@ -822,6 +824,39 @@ mod tests {
         let scripts = recipe::script_files(&r);
         assert!(scripts.len() >= 6, "{scripts:?}");
         assert_eq!(hidden_or_leaving(&probe, &root, &pins, &scripts, &pins.join(", ")), None);
+    }
+
+    /// A repository's own fsmonitor and hooks run nothing when the Ship code runs git, and do when plain git does: shown on a real repository.
+    #[test]
+    fn the_repositorys_own_fsmonitor_and_hooks_are_not_run_by_the_cards_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("r");
+        let marks = dir.path().join("marks");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&marks).unwrap();
+        let plain = |args: &[&str]| std::process::Command::new("git").current_dir(&repo).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+        assert!(plain(&["init", "-q"]).status.success());
+        let hook = repo.join(".git/hooks/pre-commit");
+        let touch = |name: &str| format!("#!/bin/sh\ntouch '{}'\n", marks.join(name).display());
+        std::fs::write(&hook, touch("hook")).unwrap();
+        std::fs::write(repo.join("fsmon.sh"), touch("fsmonitor")).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for f in [&hook, &repo.join("fsmon.sh")] {
+                std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        assert!(plain(&["config", "core.fsmonitor", &repo.join("fsmon.sh").display().to_string()]).status.success());
+        let probe = SystemProbe { path: Box::new(|| None) };
+        probe.run(&repo, "git", &["status", "--porcelain"], READ).unwrap();
+        probe.run(&repo, "git", &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"], READ).unwrap();
+        let made: Vec<_> = std::fs::read_dir(&marks).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(made.is_empty(), "the repository's own settings ran: {made:?}");
+        // The same two, through plain git, do run (so the check above can fail).
+        plain(&["status", "--porcelain"]);
+        plain(&["commit", "-q", "--allow-empty", "-m", "y"]);
+        assert!(marks.join("hook").exists(), "the hook is a real one");
+        assert!(marks.join("fsmonitor").exists() || std::process::Command::new("git").arg("--version").output().is_err(), "the fsmonitor setting is a real one");
     }
 
     #[test]

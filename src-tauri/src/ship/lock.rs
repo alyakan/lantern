@@ -32,7 +32,7 @@ fn now_secs() -> u64 {
 
 /// The git directory every worktree of a project shares. None when the folder isn't in a repository.
 fn common_dir(folder: &Path) -> Option<PathBuf> {
-    let out = std::process::Command::new("git").arg("-C").arg(folder).args(["rev-parse", "--git-common-dir"]).output().ok()?;
+    let out = std::process::Command::new("git").args(super::gitsafe::ARGS).envs(super::gitsafe::ENV).arg("-C").arg(folder).args(["rev-parse", "--git-common-dir"]).output().ok()?;
     if !out.status.success() {
         return None;
     }

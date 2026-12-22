@@ -331,7 +331,9 @@ pub async fn execute(job: Job, guard: Guard, mut stop: watch::Receiver<bool>, up
 
 fn command_for(job: &Job, step: &Planned, token: &str) -> Command {
     let mut cmd = Command::new(&step.argv[0]);
-    cmd.args(&step.argv[1..]).current_dir(&job.folder).env("PATH", &job.path_env).env(lock::ENV_TOKEN, token).stdin(Stdio::null());
+    // A git step (the tag push) and any git a script starts run without the repository's own hooks and fsmonitor (see gitsafe).
+    let rest: Vec<&str> = step.argv[1..].iter().map(String::as_str).collect();
+    cmd.args(super::gitsafe::args_for(&step.argv[0], &rest)).envs(super::gitsafe::ENV).current_dir(&job.folder).env("PATH", &job.path_env).env(lock::ENV_TOKEN, token).stdin(Stdio::null());
     cmd
 }
 
@@ -467,6 +469,23 @@ mod tests {
         }
         fn guard(&self) -> Guard {
             lock::acquire(&self.lock, "shipping 0.1.191", std::process::id()).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_git_step_is_started_without_the_repositorys_hooks_and_fsmonitor_and_other_steps_are_left_as_they_are() {
+        let rig = Rig::new();
+        let job = rig.job(vec![]);
+        let git = command_for(&job, &step("push", vec!["git".into(), "push".into(), "--no-verify".into(), "origin".into(), "t".into()]), "tok");
+        let args: Vec<_> = git.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[..4], ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]);
+        assert_eq!(args[4..], ["push", "--no-verify", "origin", "t"]);
+        let bash = command_for(&job, &step("s", vec!["bash".into(), "x.sh".into()]), "tok");
+        assert_eq!(bash.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["x.sh"]);
+        // Whatever a step starts (a script that runs git) gets the same settings in its environment.
+        for c in [&git, &bash] {
+            let env: Vec<_> = c.as_std().get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
+            assert!(env.contains(&("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()))) && env.contains(&("GIT_CONFIG_VALUE_1".into(), Some("/dev/null".into()))), "{env:?}");
         }
     }
 

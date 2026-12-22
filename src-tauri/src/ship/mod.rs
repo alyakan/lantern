@@ -5,6 +5,7 @@
 //! Everything a run executes is fixed in the recipe the user trusted on this Mac: a model, a phone or a window can name which
 //! release to ship (both, the Mac, the phone), never a command.
 
+pub mod gitsafe;
 pub mod lock;
 pub mod recipe;
 pub mod rules;
