@@ -28,6 +28,47 @@ pub fn token_ok(token: &str) -> bool {
     token.len() == 64 && token.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// How long a confirm's code is good for.
+pub const NONCE_TTL_MS: u64 = 2 * 60 * 1000;
+
+struct Entry {
+    nonce: String,
+    folder: String,
+    token: String,
+    at: u64,
+}
+
+/// The one-time codes behind a phone's start. The phone asks for one right after its Face ID (Request::ShipPrepare), for one offer of
+/// one project; the start must carry it. A code is for one phone, one project and one offer token, lasts two minutes, and is used up
+/// by the first start that names it (right or wrong), so a start can't be replayed and a token read from the card (which anyone who
+/// can read the card sees) is not enough to start anything.
+///
+/// What it is not: proof of Face ID. The Mac can't see the phone's Face ID, so a paired phone that asks for the code itself gets one.
+/// It stops replay, a stale start and a start with no confirm in front of it; it does not stop a paired phone that has been taken over.
+#[derive(Default)]
+pub struct Nonces {
+    by_device: std::sync::Mutex<std::collections::HashMap<String, Entry>>,
+}
+
+impl Nonces {
+    /// A new code for `device`'s next start of the offer `token` of `folder`, replacing any it had.
+    pub fn issue(&self, device: &str, folder: &str, token: &str, now_ms: u64) -> Result<String, String> {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|e| format!("The Mac couldn't make a confirm code: {e}"))?;
+        let nonce: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let mut all = self.by_device.lock().unwrap();
+        all.retain(|_, e| now_ms.saturating_sub(e.at) <= NONCE_TTL_MS);
+        all.insert(device.to_string(), Entry { nonce: nonce.clone(), folder: folder.to_string(), token: token.to_string(), at: now_ms });
+        Ok(nonce)
+    }
+
+    /// Uses `device`'s code up. True only when it is the one issued, for this folder and this token, and not older than two minutes.
+    pub fn take(&self, device: &str, folder: &str, token: &str, nonce: &str, now_ms: u64) -> bool {
+        let Some(e) = self.by_device.lock().unwrap().remove(device) else { return false };
+        now_ms >= e.at && now_ms - e.at <= NONCE_TTL_MS && e.nonce.len() == nonce.len() && e.nonce == nonce && e.folder == folder && e.token == token
+    }
+}
+
 fn offer(p: &Proposal) -> RemoteShipOffer {
     RemoteShipOffer {
         action: p.action.to_string(),
@@ -149,6 +190,39 @@ pub fn project(folder: &str, card: &Card) -> RemoteShip {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_code_is_for_one_phone_one_offer_and_two_minutes_and_is_used_up_by_the_first_try() {
+        let n = Nonces::default();
+        let t0 = 5_000_000u64;
+        let fresh = || n.issue("a", "/app", "tok", t0).unwrap();
+        // Another phone, folder or token can't use it.
+        for (device, folder, token) in [("b", "/app", "tok"), ("a", "/other", "tok"), ("a", "/app", "other")] {
+            let c = fresh();
+            assert!(!n.take(device, folder, token, &c, t0 + 1), "{device} {folder} {token}");
+            if device != "b" {
+                assert!(!n.take("a", "/app", "tok", &c, t0 + 2), "a wrong try uses the code up");
+            } else {
+                assert!(n.take("a", "/app", "tok", &c, t0 + 2), "another phone's try doesn't touch it");
+            }
+        }
+        // Once.
+        let c = fresh();
+        assert!(n.take("a", "/app", "tok", &c, t0 + 1_000));
+        assert!(!n.take("a", "/app", "tok", &c, t0 + 1_001));
+        // Two minutes, and not from the future.
+        let c = fresh();
+        assert!(!n.take("a", "/app", "tok", &c, t0 + NONCE_TTL_MS + 1), "late");
+        let c = fresh();
+        assert!(n.take("a", "/app", "tok", &c, t0 + NONCE_TTL_MS), "just in time");
+        let c = fresh();
+        assert!(!n.take("a", "/app", "tok", &c, t0 - 1), "a clock that went back is not trusted");
+        // Never twice the same, and an old one of another phone is swept away when a new one is made.
+        assert_ne!(fresh(), fresh());
+        n.issue("old", "/app", "tok", t0).unwrap();
+        n.issue("new", "/app", "tok", t0 + NONCE_TTL_MS + 10).unwrap();
+        assert_eq!(n.by_device.lock().unwrap().len(), 1);
+    }
+
     use super::*;
     use crate::ship::rules::{Change, Needs};
     use crate::ship::run::{RunView, StepView};

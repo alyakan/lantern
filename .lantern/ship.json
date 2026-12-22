@@ -30,7 +30,7 @@
       "id": "upload",
       "track": "phone",
       "label": "Build {build} uploaded to TestFlight",
-      "command": ["bash", "scripts/release/testflight.sh", "{build}"],
+      "command": ["bash", "scripts/release/testflight.sh", "{build}", "{sha}"],
       "timeout": 3600
     },
     {

@@ -1100,6 +1100,14 @@ pub struct RemoteDashboardCommand {
     pub error: Option<String>,
 }
 
+/// The answer to Request::ShipPrepare: the code the phone's next ShipStart for that offer must carry (good once, for two minutes).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteShipConfirm {
+    pub nonce: String,
+}
+
 /// A project's release, as the phone's Ship card shows it (the Mac's own card is ship/service.rs `Card`; a phone gets less of it: no
 /// commit ids, no commands' output, no install or roll back). Every text in it comes from the repository or a script, so the phone
 /// shows it as plain words.
@@ -2032,7 +2040,13 @@ pub enum Request {
         #[ts(optional)]
         which: Option<String>,
         token: String,
+        /// The one-time code Request::ShipPrepare gave for exactly this folder and token, for this phone, in the last two minutes.
+        /// Used once: a start without a fresh one is refused, so an offer's token alone (which only describes the offer) starts nothing.
+        nonce: String,
     },
+    /// Asks the Mac for the one-time code a ShipStart must carry: the phone asks it right after its Face ID, for the offer `token` of
+    /// `folder`. The answer is a RemoteShipConfirm. A new ask replaces the phone's earlier code. Only sent to a Mac that lists "ship".
+    ShipPrepare { folder: String, token: String },
     /// Stops the project's release that is running. Only sent to a Mac that lists "ship".
     ShipStop { folder: String },
     /// Registers (or with no token, forgets) the push token of the phone's Ship Live Activity for the project: the Mac pushes the run's

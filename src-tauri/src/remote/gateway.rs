@@ -416,6 +416,8 @@ pub struct Gateway {
     handshakes: Arc<Semaphore>,
     next: AtomicU64,
     now: fn() -> u64,
+    /// The one-time codes behind each phone's Ship start (see ship_phone::Nonces).
+    ship_nonces: ship_phone::Nonces,
     on_change: Mutex<Option<OnChange>>,
     /// This run of Lantern's (see Request::Subscribe): event numbers from another one mean nothing here.
     epoch: u64,
@@ -658,6 +660,7 @@ impl Gateway {
             handshakes: Arc::new(Semaphore::new(HANDSHAKES_AT_ONCE)),
             next: AtomicU64::new(1),
             now: super::now_ms,
+            ship_nonces: Default::default(),
             on_change: Mutex::new(None),
             epoch,
             shut: Default::default(),
@@ -1043,9 +1046,22 @@ impl Gateway {
         serde_json::to_value(card).map_err(|e| e.to_string())
     }
 
-    /// Starts a ship or a publish (Request::ShipStart). Only those two, only with a token shaped like the Mac's, and a `which` only a
-    /// ship has: whatever else a phone sends never reaches the app. The app checks the token against what it would run now.
-    async fn ship_start(&self, said: bool, folder: String, action: String, which: Option<String>, token: String) -> Result<serde_json::Value, String> {
+    /// The one-time code a start needs (Request::ShipPrepare): asked right after the phone's Face ID, for one offer's token. Only for
+    /// a token shaped like the Mac's; whether the offer still stands is the start's to check.
+    async fn ship_prepare(&self, said: bool, device: &str, folder: String, token: String) -> Result<serde_json::Value, String> {
+        self.ship_project(said, &folder).await?;
+        if !ship_phone::token_ok(&token) {
+            return Err("That isn't an offer your Mac showed.".into());
+        }
+        let nonce = self.ship_nonces.issue(device, &folder, &token, (self.now)())?;
+        serde_json::to_value(protocol::RemoteShipConfirm { nonce }).map_err(|e| e.to_string())
+    }
+
+    /// Starts a ship or a publish (Request::ShipStart). Only those two, only with a token shaped like the Mac's, only with the one-time
+    /// code this phone was just given for exactly this offer, and a `which` only a ship has: whatever else a phone sends never reaches
+    /// the app. The app checks the token against what it would run now.
+    #[allow(clippy::too_many_arguments)]
+    async fn ship_start(&self, said: bool, device: &str, folder: String, action: String, which: Option<String>, token: String, nonce: String) -> Result<serde_json::Value, String> {
         self.ship_project(said, &folder).await?;
         if !ship_phone::phone_may(&action) {
             return Err("A phone can start a ship or a publish. Install and roll back are done on your Mac.".into());
@@ -1053,6 +1069,10 @@ impl Gateway {
         let which_ok = matches!((action.as_str(), which.as_deref()), ("ship", Some("both" | "mac" | "phone")) | ("publish", None));
         if !which_ok || !ship_phone::token_ok(&token) {
             return Err("That isn't an offer your Mac showed.".into());
+        }
+        // Used up here, before anything runs: a second start with the same code, or one with no confirm before it, is refused.
+        if !self.ship_nonces.take(device, &folder, &token, &nonce, (self.now)()) {
+            return Err("Confirm on your phone again: this start wasn't confirmed just now.".into());
         }
         self.host.ship_start(folder, action, which, token).await.map(|()| serde_json::Value::Null)
     }
@@ -1558,9 +1578,15 @@ impl<'a> Session<'a> {
                             let said = self.ship;
                             slow.push(Box::pin(async move { (id, gw.ship(said, folder).await) }));
                         }
-                        Request::ShipStart { folder, action, which, token } => {
+                        Request::ShipPrepare { folder, token } => {
                             let said = self.ship;
-                            slow.push(Box::pin(async move { (id, gw.ship_start(said, folder, action, which, token).await) }));
+                            let device = self.device.clone();
+                            slow.push(Box::pin(async move { (id, gw.ship_prepare(said, &device, folder, token).await) }));
+                        }
+                        Request::ShipStart { folder, action, which, token, nonce } => {
+                            let said = self.ship;
+                            let device = self.device.clone();
+                            slow.push(Box::pin(async move { (id, gw.ship_start(said, &device, folder, action, which, token, nonce).await) }));
                         }
                         Request::ShipStop { folder } => {
                             let said = self.ship;
@@ -2196,7 +2222,8 @@ impl<'a> Session<'a> {
             Request::DashboardTrust { slot, file, hash } => self.gw.dashboard_trust(slot, file, hash).await,
             // The first three are answered beside the loop (see run); here for the cases that reach this match.
             Request::Ship { folder } => self.gw.ship(self.ship, folder).await,
-            Request::ShipStart { folder, action, which, token } => self.gw.ship_start(self.ship, folder, action, which, token).await,
+            Request::ShipPrepare { folder, token } => self.gw.ship_prepare(self.ship, &self.device, folder, token).await,
+            Request::ShipStart { folder, action, which, token, nonce } => self.gw.ship_start(self.ship, &self.device, folder, action, which, token, nonce).await,
             Request::ShipStop { folder } => self.gw.ship_stop(self.ship, folder).await,
             Request::ShipLive { folder, token } => self.gw.ship_live(self.ship, &self.device, folder, token).await,
             Request::WorkRefresh => host.work_refresh().map(|()| serde_json::Value::Null),
@@ -3503,8 +3530,9 @@ pub(crate) mod tests {
         let token = "a".repeat(64);
         for ask in [
             Request::Ship { folder: "/Users/me/app".into() },
-            Request::ShipStart { folder: "/Users/me/app".into(), action: "ship".into(), which: Some("both".into()), token: token.clone() },
-            Request::ShipStart { folder: "/Users/me/app".into(), action: "publish".into(), which: None, token: token.clone() },
+            Request::ShipPrepare { folder: "/Users/me/app".into(), token: token.clone() },
+            Request::ShipStart { folder: "/Users/me/app".into(), action: "ship".into(), which: Some("both".into()), token: token.clone(), nonce: "n".into() },
+            Request::ShipStart { folder: "/Users/me/app".into(), action: "publish".into(), which: None, token: token.clone(), nonce: "n".into() },
             Request::ShipStop { folder: "/Users/me/app".into() },
             Request::ShipLive { folder: "/Users/me/app".into(), token: Some("ab".repeat(32)) },
         ] {
@@ -3531,16 +3559,26 @@ pub(crate) mod tests {
         assert_eq!(*r.host.ship_asked.lock().unwrap(), vec!["card /Users/me/app".to_string()], "only the project of the Mac's reached the app");
     }
 
+    /// What a phone does on a confirm: asks for the one-time code (after its Face ID), then starts with it.
+    async fn confirmed_start(p: &mut Phone, folder: &str, action: &str, which: Option<&str>, token: &str) -> Option<String> {
+        let (ok, err, _) = p.ask(Request::ShipPrepare { folder: folder.into(), token: token.into() }).await;
+        let nonce = match ok {
+            Some(v) => serde_json::from_value::<protocol::RemoteShipConfirm>(v).unwrap().nonce,
+            None => return err,
+        };
+        p.ask(Request::ShipStart { folder: folder.into(), action: action.into(), which: which.map(Into::into), token: token.into(), nonce }).await.1
+    }
+
     #[tokio::test]
     async fn a_phone_starts_only_a_ship_or_a_publish_with_a_whole_token_and_never_an_install_or_a_roll_back() {
         let r = rig();
         *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
         let mut p = paired_saying(&r, &[protocol::PHONE_SHIP]).await;
         let token = "ab".repeat(32);
-        let start = |action: &str, which: Option<&str>, token: &str| Request::ShipStart { folder: "/Users/me/app".into(), action: action.into(), which: which.map(Into::into), token: token.into() };
-        assert_eq!(p.ask(start("ship", Some("both"), &token)).await.1, None);
-        assert_eq!(p.ask(start("ship", Some("phone"), &token)).await.1, None);
-        assert_eq!(p.ask(start("publish", None, &token)).await.1, None);
+        let app = "/Users/me/app";
+        assert_eq!(confirmed_start(&mut p, app, "ship", Some("both"), &token).await, None);
+        assert_eq!(confirmed_start(&mut p, app, "ship", Some("phone"), &token).await, None);
+        assert_eq!(confirmed_start(&mut p, app, "publish", None, &token).await, None);
         for (action, which, tok) in [
             ("install", None, token.as_str()),
             ("rollback", None, token.as_str()),
@@ -3552,16 +3590,57 @@ pub(crate) mod tests {
             ("ship", Some("both"), ""),
             ("publish", None, "zz"),
         ] {
-            assert!(p.ask(start(action, which, tok)).await.1.is_some(), "{action} {which:?} {tok:?}");
+            assert!(confirmed_start(&mut p, app, action, which, tok).await.is_some(), "{action} {which:?} {tok:?}");
         }
         // A project that isn't the Mac's.
-        let err = p.ask(Request::ShipStart { folder: "/Users/me/other".into(), action: "ship".into(), which: Some("both".into()), token: token.clone() }).await.1;
-        assert!(err.is_some());
+        assert!(confirmed_start(&mut p, "/Users/me/other", "ship", Some("both"), &token).await.is_some());
         assert_eq!(
             *r.host.ship_asked.lock().unwrap(),
             vec![format!("start /Users/me/app ship both {token}"), format!("start /Users/me/app ship phone {token}"), format!("start /Users/me/app publish  {token}")],
             "only the three allowed starts reached the app, each with the phone's own token"
         );
+    }
+
+    #[tokio::test]
+    async fn a_start_needs_the_one_time_code_of_a_confirm_just_made_for_exactly_that_offer_and_uses_it_up() {
+        let r = rig();
+        *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into()), ("/Users/me/app2".into(), "app2".into())];
+        let mut p = paired_saying(&r, &[protocol::PHONE_SHIP]).await;
+        let (app, token, other) = ("/Users/me/app", "ab".repeat(32), "cd".repeat(32));
+        let prepare = |folder: &str, token: &str| Request::ShipPrepare { folder: folder.into(), token: token.into() };
+        let start = |folder: &str, token: &str, nonce: &str| Request::ShipStart { folder: folder.into(), action: "ship".into(), which: Some("both".into()), token: token.into(), nonce: nonce.into() };
+        let code = |v: Option<serde_json::Value>| serde_json::from_value::<protocol::RemoteShipConfirm>(v.unwrap()).unwrap().nonce;
+        let started = || r.host.ship_asked.lock().unwrap().len();
+        // The token alone (what any read of the card gives) starts nothing: no code, a made-up code, an empty one.
+        for nonce in ["", "x", &"0".repeat(32)] {
+            let err = p.ask(start(app, &token, nonce)).await.1;
+            assert!(err.as_deref().is_some_and(|e| e.contains("Confirm")), "{nonce:?}: {err:?}");
+        }
+        assert_eq!(started(), 0);
+        // A code is used once: the second start with it is refused, and so is a replay of the whole confirm's start.
+        let nonce = code(p.ask(prepare(app, &token)).await.0);
+        assert_eq!(nonce.len(), 32);
+        assert_eq!(p.ask(start(app, &token, &nonce)).await.1, None);
+        assert_eq!(started(), 1);
+        assert!(p.ask(start(app, &token, &nonce)).await.1.is_some(), "a replayed start is refused");
+        assert_eq!(started(), 1);
+        // A code is for one folder and one offer: a start for another folder or token is refused, and spends the code.
+        for (folder, tok) in [("/Users/me/app2", token.as_str()), (app, other.as_str())] {
+            let nonce = code(p.ask(prepare(app, &token)).await.0);
+            assert!(p.ask(start(folder, tok, &nonce)).await.1.is_some(), "{folder} {tok}");
+            assert!(p.ask(start(app, &token, &nonce)).await.1.is_some(), "the code was spent by the wrong start");
+        }
+        // A newer code replaces the older one.
+        let first = code(p.ask(prepare(app, &token)).await.0);
+        let second = code(p.ask(prepare(app, &token)).await.0);
+        assert_ne!(first, second);
+        assert!(p.ask(start(app, &token, &first)).await.1.is_some());
+        let second = code(p.ask(prepare(app, &token)).await.0);
+        assert_eq!(p.ask(start(app, &token, &second)).await.1, None);
+        assert_eq!(started(), 2);
+        // Only for a project of the Mac's, and for a whole token.
+        assert!(p.ask(prepare("/elsewhere", &token)).await.1.is_some());
+        assert!(p.ask(prepare(app, "abc")).await.1.is_some());
     }
 
     #[tokio::test]

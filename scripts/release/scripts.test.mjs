@@ -133,6 +133,74 @@ describe("testflight.sh", () => {
     expect(r.stdout).toContain("usage");
   });
 
+  /** A lane that records the commit it was started on, and makes build 143. */
+  const recordingFastlane = (p) => p.write("fastlane", `git -C .. rev-parse HEAD > "${path.join(p.base, "built-sha")}"\ngit -C .. tag mobile-build-0.1.0-143\nexit 0`);
+  const head = (p) => git(p.repo, "rev-parse", "HEAD").stdout.trim();
+  const advance = (p) => {
+    fs.writeFileSync(path.join(p.repo, "apple", "later"), "y");
+    git(p.repo, "add", ".");
+    git(p.repo, "commit", "-q", "-m", "later");
+    git(p.repo, "push", "-q", "origin", "main");
+    return head(p);
+  };
+  const built = (p) => fs.readFileSync(path.join(p.base, "built-sha"), "utf8").trim();
+
+  it("builds exactly the commit it is given, not whatever origin/main has become since", () => {
+    const p = project();
+    recordingFastlane(p);
+    const confirmed = head(p);
+    const newer = advance(p);
+    expect(newer).not.toBe(confirmed);
+    const r = p.run("testflight.sh", ["143", confirmed], { ASC_TOOL: "true" });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(built(p)).toBe(confirmed);
+  });
+
+  it("with no commit it builds the newest origin/main, as it always did", () => {
+    const p = project();
+    recordingFastlane(p);
+    const newer = advance(p);
+    const r = p.run("testflight.sh", ["143"], { ASC_TOOL: "true" });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(built(p)).toBe(newer);
+  });
+
+  it("builds the confirmed commit again when its worktree is already there at another one", () => {
+    const p = project();
+    recordingFastlane(p);
+    const first = head(p);
+    advance(p);
+    expect(p.run("testflight.sh", [], { ASC_TOOL: "true" }).status).toBe(0);
+    git(p.repo, "tag", "-d", "mobile-build-0.1.0-143");
+    const r = p.run("testflight.sh", ["143", first], { ASC_TOOL: "true" });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(built(p)).toBe(first);
+  });
+
+  it("refuses a commit that is not 40 hex digits, one without a build number, one that isn't here and one main no longer has", () => {
+    const p = project();
+    recordingFastlane(p);
+    for (const bad of ["main", "origin/main", "HEAD", "abc123", "A".repeat(40), "z".repeat(40), `${head(p)}; rm -rf ~`, `${head(p)} --force`]) {
+      const r = p.run("testflight.sh", ["143", bad], { ASC_TOOL: "true" });
+      expect(r.status, bad).toBe(1);
+      expect(r.stdout).toContain("usage");
+    }
+    expect(p.run("testflight.sh", ["", head(p)], { ASC_TOOL: "true" }).status).toBe(1);
+    const gone = p.run("testflight.sh", ["143", "b".repeat(40)], { ASC_TOOL: "true" });
+    expect(gone.status).toBe(1);
+    expect(gone.stdout).toContain("isn't here");
+    // A commit that was never on main (a local branch).
+    git(p.repo, "checkout", "-q", "-b", "side");
+    fs.writeFileSync(path.join(p.repo, "apple", "side"), "z");
+    git(p.repo, "add", ".");
+    git(p.repo, "commit", "-q", "-m", "side");
+    const off = p.run("testflight.sh", ["143", head(p)], { ASC_TOOL: "true" });
+    expect(off.status).toBe(1);
+    expect(off.stdout).toContain("no longer on origin/main");
+    expect(fs.existsSync(path.join(p.base, "built-sha")), "nothing was built").toBe(false);
+    expect(fs.existsSync(p.lock), "and the lock is let go").toBe(false);
+  });
+
   it("is refused, before it does anything, while another release holds the lock", () => {
     const p = project();
     fakeFastlane(p);

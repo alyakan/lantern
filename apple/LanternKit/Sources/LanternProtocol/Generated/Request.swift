@@ -228,6 +228,9 @@ public enum Request: Codable, Sendable, Hashable {
     /// Starts a ship or a publish of the project, as the offer the phone showed: `action` is "ship" or "publish" (anything else is
     /// refused), `which` is for a ship, and `token` is the offer's. The phone asks Face ID first. Only sent to a Mac that lists "ship".
     case shipStart(ShipStart)
+    /// Asks the Mac for the one-time code a ShipStart must carry: the phone asks it right after its Face ID, for the offer `token` of
+    /// `folder`. The answer is a RemoteShipConfirm. A new ask replaces the phone's earlier code. Only sent to a Mac that lists "ship".
+    case shipPrepare(ShipPrepare)
     /// Stops the project's release that is running. Only sent to a Mac that lists "ship".
     case shipStop(ShipStop)
     /// Registers (or with no token, forgets) the push token of the phone's Ship Live Activity for the project: the Mac pushes the run's
@@ -1923,12 +1926,16 @@ public enum Request: Codable, Sendable, Hashable {
     public struct ShipStart: Codable, Sendable, Hashable {
         public var action: String
         public var folder: String
+        /// The one-time code Request::ShipPrepare gave for exactly this folder and token, for this phone, in the last two minutes.
+        /// Used once: a start without a fresh one is refused, so an offer's token alone (which only describes the offer) starts nothing.
+        public var nonce: String
         public var token: String
         public var which: String?
 
-        public init(action: String, folder: String, token: String, which: String? = nil) {
+        public init(action: String, folder: String, nonce: String, token: String, which: String? = nil) {
             self.action = action
             self.folder = folder
+            self.nonce = nonce
             self.token = token
             self.which = which
         }
@@ -1936,6 +1943,7 @@ public enum Request: Codable, Sendable, Hashable {
         enum CodingKeys: String, CodingKey {
             case action
             case folder
+            case nonce
             case token
             case which
         }
@@ -1944,6 +1952,7 @@ public enum Request: Codable, Sendable, Hashable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             action = try c.decode(String.self, forKey: .action)
             folder = try c.decode(String.self, forKey: .folder)
+            nonce = try c.decode(String.self, forKey: .nonce)
             token = try c.decode(String.self, forKey: .token)
             which = try c.decodeIfPresent(String.self, forKey: .which)
         }
@@ -1952,8 +1961,36 @@ public enum Request: Codable, Sendable, Hashable {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(action, forKey: .action)
             try c.encode(folder, forKey: .folder)
+            try c.encode(nonce, forKey: .nonce)
             try c.encode(token, forKey: .token)
             try c.encodeIfPresent(which, forKey: .which)
+        }
+    }
+
+    public struct ShipPrepare: Codable, Sendable, Hashable {
+        public var folder: String
+        public var token: String
+
+        public init(folder: String, token: String) {
+            self.folder = folder
+            self.token = token
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case folder
+            case token
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            folder = try c.decode(String.self, forKey: .folder)
+            token = try c.decode(String.self, forKey: .token)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(folder, forKey: .folder)
+            try c.encode(token, forKey: .token)
         }
     }
 
@@ -2106,6 +2143,7 @@ public enum Request: Codable, Sendable, Hashable {
         case "dashboard_trust": self = .dashboardTrust(try DashboardTrust(from: decoder))
         case "ship": self = .ship(try Ship(from: decoder))
         case "ship_start": self = .shipStart(try ShipStart(from: decoder))
+        case "ship_prepare": self = .shipPrepare(try ShipPrepare(from: decoder))
         case "ship_stop": self = .shipStop(try ShipStop(from: decoder))
         case "ship_live": self = .shipLive(try ShipLive(from: decoder))
         case "insights": self = .insights(try InsightsPayload(from: decoder))
@@ -2317,6 +2355,9 @@ public enum Request: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .shipStart(payload):
             try c.encode("ship_start", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .shipPrepare(payload):
+            try c.encode("ship_prepare", forKey: .tag)
             try payload.encode(to: encoder)
         case let .shipStop(payload):
             try c.encode("ship_stop", forKey: .tag)

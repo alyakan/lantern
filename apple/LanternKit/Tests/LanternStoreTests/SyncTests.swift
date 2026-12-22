@@ -1373,7 +1373,7 @@ struct ShipRequestTests {
     @Test func readsTheCardStartsAndStopsOnlyWithTheShipsTokenAndSaysShipInItsHello() async throws {
         #expect(Session.phoneFeatures.contains("ship"))
         let r = Rig()
-        let s = FakeSession(epoch: 7, answers: ["ship": Self.card], features: ["ship"])
+        let s = FakeSession(epoch: 7, answers: ["ship": Self.card, "ship_prepare": .object(["nonce": .string("c0de")])], features: ["ship"])
         r.sync.onSession(s)
         await settle()
         #expect(r.sync.has("ship"))
@@ -1386,7 +1386,10 @@ struct ShipRequestTests {
         try await r.sync.shipLive("/p", token: nil)
         let token = String(repeating: "a", count: 64)
         #expect(s.ops("ship") == [.ship(.init(folder: "/p"))])
-        #expect(s.ops("ship_start") == [.shipStart(.init(action: "ship", folder: "/p", token: token, which: "both")), .shipStart(.init(action: "publish", folder: "/p", token: token))])
+        #expect(s.ops("ship_start") == [.shipStart(.init(action: "ship", folder: "/p", nonce: "c0de", token: token, which: "both")), .shipStart(.init(action: "publish", folder: "/p", nonce: "c0de", token: token))])
+        // Each start asks for its own code first, for exactly that offer.
+        #expect(s.ops("ship_prepare") == [.shipPrepare(.init(folder: "/p", token: token)), .shipPrepare(.init(folder: "/p", token: token))])
+        #expect(s.asked.map(\.op).filter { $0.hasPrefix("ship_") && $0 != "ship_stop" && $0 != "ship_live" } == ["ship_prepare", "ship_start", "ship_prepare", "ship_start"], "the code is asked for right before each start")
         #expect(s.ops("ship_stop") == [.shipStop(.init(folder: "/p"))])
         #expect(s.ops("ship_live") == [.shipLive(.init(folder: "/p", token: "ab12")), .shipLive(.init(folder: "/p"))])
     }
@@ -1400,7 +1403,17 @@ struct ShipRequestTests {
             await #expect(throws: SyncError("A phone can start a ship or a publish. Do the rest on your Mac.")) { try await r.sync.shipStart("/p", bad) }
         }
         await #expect(throws: SyncError("That offer isn't one your Mac made.")) { try await r.sync.shipStart("/p", RemoteShipOffer(action: "ship", steps: [], token: "abc", which: "both")) }
-        #expect(s.ops("ship_start").isEmpty, "nothing reached the Mac")
+        #expect(s.ops("ship_start").isEmpty && s.ops("ship_prepare").isEmpty, "nothing reached the Mac")
+    }
+
+    @Test func doesNotStartWhenTheMacRefusesTheConfirmCode() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, fail: ["ship_prepare": "That isn't an offer your Mac showed."], features: ["ship"])
+        r.sync.onSession(s)
+        await settle()
+        // The Mac answered the prepare with an error (or the card is gone): the start is never sent.
+        await #expect(throws: (any Error).self) { try await r.sync.shipStart("/p", offer("ship", "both")) }
+        #expect(s.ops("ship_start").isEmpty, "no start without a code from the Mac")
     }
 
     @Test func asksNothingOfAMacThatHasNoShipCard() async {

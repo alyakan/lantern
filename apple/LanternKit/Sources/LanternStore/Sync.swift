@@ -1677,12 +1677,15 @@ public final class Sync {
     }
 
     /// Starts a ship or a publish, as the offer the Mac showed (its token says which). Never an install or a roll back, and nothing the
-    /// Mac didn't offer: the Mac checks the token against what it would run now, and refuses any other.
+    /// Mac didn't offer: the Mac checks the token against what it would run now, and refuses any other. Call it right after the person
+    /// confirmed (Face ID): it first asks the Mac for the one-time code a start needs (good once, for two minutes, for this offer only),
+    /// then starts with it, so a start that wasn't just confirmed here is refused by the Mac.
     public func shipStart(_ folder: String, _ offer: RemoteShipOffer) async throws {
         try needShip()
         guard shipPhoneMay(offer) else { throw SyncError("A phone can start a ship or a publish. Do the rest on your Mac.") }
         guard offer.token.count == 64, offer.token.allSatisfy(\.isHexDigit) else { throw SyncError("That offer isn't one your Mac made.") }
-        _ = try await ask(.shipStart(.init(action: offer.action, folder: folder, token: offer.token, which: offer.which)), within: Self.slowWait)
+        let confirm = try await ask(.shipPrepare(.init(folder: folder, token: offer.token)), as: RemoteShipConfirm.self, within: Self.slowWait)
+        _ = try await ask(.shipStart(.init(action: offer.action, folder: folder, nonce: confirm.nonce, token: offer.token, which: offer.which)), within: Self.slowWait)
     }
 
     /// Stops the project's release that is running.
