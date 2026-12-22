@@ -208,6 +208,7 @@ const SYSTEM_DIRS: [&str; 4] = ["/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/h
 /// - a script file that can be pinned, run by itself (`scripts/release/x.sh`),
 /// - a known interpreter (bash, sh, zsh, node, python3) given such a script file first (an option like `-c` or `-e` can't be checked),
 /// - or git or gh.
+///
 /// Other programs run files, or other programs, that no check here can see (`npm run`, `make`, `fastlane`, `env`, `xcrun`, `osascript`,
 /// `find -exec`, a file in /tmp), so they never get as far as being left out of the pins without a word.
 fn check_runs_pinned_files(at: &str, command: &[String]) -> Result<(), String> {

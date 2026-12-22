@@ -792,7 +792,7 @@ mod tests {
         }
         // Every script the recipe runs has to be a plain tracked file: one that git doesn't list (ignored, new, or behind a link) or lists as a link
         // passes every check above on empty answers, so its absence is the problem.
-        for listing in [String::new(), tracked_scripts(&lantern()).replace("scripts/release/draft.mjs", "scripts/release/other.mjs"), tracked_scripts(&lantern()).replace("100755", "120000").replace("120000 ", "120000 ")] {
+        for listing in [String::new(), tracked_scripts(&lantern()).replace("scripts/release/draft.mjs", "scripts/release/other.mjs"), tracked_scripts(&lantern()).replace("100755", "120000")] {
             let f = fake(&[("git ls-files -s", Ok(listing.clone())), ("git cat-file blob", Ok("x.sh".to_string()))]);
             let why = scripts_problem(&f, Path::new("."), &lantern(), "origin/main");
             assert!(why.as_deref().is_some_and(|w| w.contains("tracks") || w.contains("points out")), "{why:?}");
