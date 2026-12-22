@@ -197,27 +197,39 @@ fn placeholders(text: &str) -> Result<Vec<String>, String> {
 }
 
 /// Programs that run the file named by their first argument: that argument has to be a script that can be pinned.
-const INTERPRETERS: [&str; 15] = ["bash", "sh", "zsh", "dash", "ksh", "node", "deno", "bun", "python", "python3", "ruby", "perl", "php", "tsx", "ts-node"];
-/// Programs that run files of the project that no script check can see (a package.json script, a Makefile, a Fastfile, a build
-/// script): a recipe may not use them, only a script file run by an interpreter.
-/// Programs that start another program from their arguments (`env bash -c ...`) are refused for the same reason.
-const RUNNERS: [&str; 25] = ["npm", "npx", "pnpm", "yarn", "bun", "bunx", "make", "gmake", "just", "task", "rake", "fastlane", "cargo", "swift", "xcodebuild", "gradle", "mvn", "env", "xargs", "nohup", "exec", "eval", "command", "time", "sudo"];
+const INTERPRETERS: [&str; 5] = ["bash", "sh", "zsh", "node", "python3"];
+/// Plain tools that run no project file by themselves.
+const TOOLS: [&str; 2] = ["git", "gh"];
+/// Where an absolute program may be: the system's own places, not a folder anyone could put a file in.
+const SYSTEM_DIRS: [&str; 4] = ["/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/"];
 
-/// A command may only run files that a run pins (see `pinned_paths`): a script run by an interpreter, or a plain tool (git, gh). What
-/// runs project files the pins don't cover is refused here, in words, instead of being left out of the pins without a word.
+/// What a command may run is a short list, and everything else is refused, in words: a run pins the folders of the scripts its commands
+/// name (see `pinned_paths`), so a command has to be one of
+/// - a script file that can be pinned, run by itself (`scripts/release/x.sh`),
+/// - a known interpreter (bash, sh, zsh, node, python3) given such a script file first (an option like `-c` or `-e` can't be checked),
+/// - or git or gh.
+/// Other programs run files, or other programs, that no check here can see (`npm run`, `make`, `fastlane`, `env`, `xcrun`, `osascript`,
+/// `find -exec`, a file in /tmp), so they never get as far as being left out of the pins without a word.
 fn check_runs_pinned_files(at: &str, command: &[String]) -> Result<(), String> {
     let program = command[0].as_str();
-    let name = program.rsplit('/').next().unwrap_or(program);
-    if RUNNERS.contains(&name) {
-        return Err(format!("{at}: {name} runs files, or other programs, that Lantern can't check are the ones on main (a package script, a makefile, a lane): put the work in a script file and run it with bash or node"));
+    // The program is a bare name, or a file in one of the system's own folders (`/bin/bash`), or a script of the project.
+    let named = if let Some(dir_end) = program.rfind('/').filter(|_| program.starts_with('/')) {
+        SYSTEM_DIRS.contains(&&program[..=dir_end]).then(|| &program[dir_end + 1..])
+    } else {
+        (!program.contains('/')).then_some(program)
+    };
+    match named {
+        Some(name) if INTERPRETERS.contains(&name) => {
+            if command.get(1).is_some_and(|a| script_path(a).is_some()) {
+                return Ok(());
+            }
+            Err(format!("{at}: {name} has to be given a script file to run, as a path with an extension like scripts/release/x.sh (an option such as -c, or a file that isn't a plain relative path, can't be checked)"))
+        }
+        Some(name) if TOOLS.contains(&name) => Ok(()),
+        // Run by itself it is found by its path from the project's folder; a bare name would be looked for on the PATH instead.
+        _ if program.contains('/') && script_path(program).is_some() => Ok(()),
+        _ => Err(format!("{at}: {program:?} can't be run from a recipe: a step is a script file of the project (like scripts/release/x.sh, alone or after bash, sh, zsh, node or python3), or git or gh. Anything else runs files that Lantern can't check are the ones on main")),
     }
-    if INTERPRETERS.contains(&name) && !command.get(1).is_some_and(|a| script_path(a).is_some()) {
-        return Err(format!("{at}: {name} has to be given a script file to run, as a path with an extension like scripts/release/x.sh (an option such as -c, or a file that isn't a plain relative path, can't be checked)"));
-    }
-    if program.contains('/') && !program.starts_with('/') && script_path(program).is_none() {
-        return Err(format!("{at}: the program {program:?} is a file in the project that isn't a plain relative path with an extension, so it can't be checked"));
-    }
-    Ok(())
 }
 
 /// The plain relative path of a script an argument names (`./` taken off): letters, digits and `_-./`, no `..` and no empty part, not
@@ -402,6 +414,28 @@ fn all_commands(recipe: &Recipe) -> impl Iterator<Item = &Vec<String>> {
     let latest = recipe.phone.iter().filter_map(|p| p.latest.as_ref());
     let steps = recipe.steps.iter().chain(recipe.publish.iter()).chain(recipe.install.iter()).chain(recipe.rollback.iter().flat_map(|b| std::iter::once(&b.mark).chain(b.restore.iter())));
     steps.map(|s| &s.command).chain(latest)
+}
+
+/// The script file each command runs (what `check_runs_pinned_files` let through): the program itself when it is a script, or an
+/// interpreter's first argument, as a plain relative path (`./` taken off). A run checks that each one is a file git tracks.
+pub fn script_files(recipe: &Recipe) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for command in all_commands(recipe) {
+        let name = command[0].rsplit('/').next().unwrap_or("");
+        let file = if command[0].contains('/') && script_path(&command[0]).is_some() {
+            script_path(&command[0])
+        } else if INTERPRETERS.contains(&name) {
+            command.get(1).and_then(|a| script_path(a))
+        } else {
+            None
+        };
+        if let Some(file) = file {
+            if !out.iter().any(|f| f == file) {
+                out.push(file.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// The places whose files a run executes, relative to the project: `.lantern` (the recipe), and the folder of every script a command
@@ -620,12 +654,27 @@ mod tests {
             "[\"./release\"]",
             "[\"scripts/release\"]",
             "[\"python3\", \"-m\", \"http.server\"]",
+            "[\"caffeinate\", \"-i\", \"scripts/release/testflight.sh\"]",
+            "[\"nice\", \"bash\", \"scripts/release/testflight.sh\"]",
+            "[\"timeout\", \"60\", \"scripts/release/testflight.sh\"]",
+            "[\"arch\", \"-arm64\", \"bash\", \"scripts/release/testflight.sh\"]",
+            "[\"xcrun\", \"altool\"]",
+            "[\"python3.12\", \"-c\", \"1\"]",
+            "[\"osascript\", \"-e\", \"1\"]",
+            "[\"awk\", \"1\"]",
+            "[\"find\", \".\", \"-exec\", \"x\", \"{}\"]",
+            "[\"/tmp/x.sh\"]",
+            "[\"/tmp/bash\", \"scripts/release/testflight.sh\"]",
+            "[\"/Users/someone/bin/git\", \"push\"]",
+            "[\"testflight.sh\"]",
+            "[\"git-evil\"]",
+            "[\"bash\", \"--rcfile\", \"x.sh\", \"scripts/release/testflight.sh\"]",
         ] {
             let err = parse(&edit(publish, bad)).unwrap_err();
             assert!(err.contains("steps[1]"), "{bad}: {err}");
         }
         // A script run by an interpreter (with ./ in front, too), a script run by itself, git and an absolute interpreter are all fine.
-        for good in ["[\"bash\", \"./scripts/release/testflight.sh\"]", "[\"./scripts/release/testflight.sh\"]", "[\"/bin/bash\", \"scripts/release/testflight.sh\"]", "[\"git\", \"push\", \"origin\", \"main\"]"] {
+        for good in ["[\"bash\", \"./scripts/release/testflight.sh\"]", "[\"./scripts/release/testflight.sh\"]", "[\"/bin/bash\", \"scripts/release/testflight.sh\"]", "[\"git\", \"push\", \"origin\", \"main\"]", "[\"gh\", \"run\", \"list\"]", "[\"node\", \"scripts/release/draft.mjs\", \"wait\"]", "[\"/usr/bin/git\", \"push\"]", "[\"./x.sh\"]"] {
             assert!(parse(&edit(publish, good)).is_ok(), "{good}");
         }
         // The phone's newest-build command and the install and rollback steps are held to the same rule.

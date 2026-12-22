@@ -458,7 +458,7 @@ impl Service {
         if path_env.trim().is_empty() {
             return Err("Lantern couldn't read your shell's PATH, so it can't run a release. Try again in a moment.".into());
         }
-        if !path_is_safe(&path_env) {
+        if !super::status::path_is_safe(&path_env) {
             return Err("Your shell's PATH has an empty or relative folder in it (which means the current folder, where a project's own file could stand in for a tool), so Lantern won't run a release with it.".into());
         }
         let recipe = recipe::load(folder)?.ok_or("There is no recipe in this project.")?;
@@ -519,12 +519,6 @@ impl Service {
     }
 }
 
-/// Whether a PATH can be run a release with: every folder in it is a full path. An empty entry, ".", or a relative one stands for the
-/// current folder (the project's own), where a file of that project could take the place of `git` or `node`.
-pub fn path_is_safe(path: &str) -> bool {
-    !path.trim().is_empty() && path.split(':').all(|e| e.starts_with('/') && !e.split('/').any(|p| p == "." || p == ".."))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,6 +557,7 @@ mod tests {
         s.set("git diff --name-only", Ok(String::new()));
         s.set("git status --porcelain", Ok(String::new()));
         s.set("git ls-files", Ok(String::new()));
+        s.set("git ls-files -s", Ok(["draft", "upload", "process", "publish", "latest"].iter().map(|n| format!("100755 {} 0\tfake/{n}.sh\n", "c".repeat(40))).collect()));
         Arc::new(s)
     }
 
@@ -693,10 +688,10 @@ mod tests {
         }
         // So would an empty entry (`::`, or one at either end), a ".", or any folder that isn't a full path: all mean the project's own folder.
         for bad in ["/usr/bin::/bin", ":/usr/bin", "/usr/bin:", ".:/usr/bin", "/usr/bin:.", "bin:/usr/bin", "/usr/bin:./bin", "/usr/bin:/bin/../x", "/usr/bin: :/bin"] {
-            assert!(!path_is_safe(bad), "{bad:?}");
+            assert!(!status::path_is_safe(bad), "{bad:?}");
             assert!(svc.start(&root, "k", Action::Ship(Which::Mac), &shown.token, &installed("0.1.190"), bad.into()).unwrap_err().contains("PATH"), "{bad:?}");
         }
-        assert!(path_is_safe(PATH) && path_is_safe("/opt/homebrew/bin:/Users/a b/.nvm/versions/node/v24.0.0/bin"));
+        assert!(status::path_is_safe(PATH) && status::path_is_safe("/opt/homebrew/bin:/Users/a b/.nvm/versions/node/v24.0.0/bin"));
         assert!(!root.join("ran.log").exists(), "nothing ran");
         assert!(svc.run_card("k").is_none());
         assert!(lock::read(&lock::path_for(&root).unwrap()).is_none(), "a refused start leaves no lock behind");

@@ -197,7 +197,7 @@ pub fn gather_checked(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted
     // No Mac version is held at all (and the phone has a build): there is no Mac range to count from. The Mac is then judged by the phone's
     // range, as the phone is by the Mac's when it has no build, and it is said, so a Mac change is never dropped without a word. (When
     // a Mac range exists but couldn't be listed, that is already said above, and the Mac's side stays unknown.)
-    let mac_by_phone = mac_log.is_none() && last_version.is_none() && phone_log.is_some();
+    let mac_by_phone = recipe.mac.is_some() && mac_log.is_none() && last_version.is_none() && phone_log.is_some();
     if mac_by_phone {
         note(format!("No Mac version ({mac_prefix}…) was found here, so the Mac's changes are counted from the phone's last build."));
     }
@@ -296,7 +296,7 @@ pub fn scripts_problem(probe: &dyn Probe, folder: &Path, recipe: &Recipe, agains
         Ok(out) => return Some(format!("The release scripts here ({shown}) have changes that aren't committed: {}. Commit or discard them before a release.", names(&out))),
         Err(e) => return Some(format!("Couldn't check the release scripts ({shown}) for changes: {}", clean_text(&e, 120))),
     }
-    hidden_or_leaving(probe, folder, &pins, &shown)
+    hidden_or_leaving(probe, folder, &pins, &recipe::script_files(recipe), &shown)
 }
 
 /// How many links in the pinned places are followed before the check gives up (a release's scripts have none or a handful).
@@ -305,7 +305,7 @@ const MAX_LINKS: usize = 50;
 /// What `git diff` and `git status` can't see. A file marked assume-unchanged or skip-worktree (`git update-index`) is left out of both,
 /// so a changed script in the pinned places would pass; and a link committed in them (the same on main) can point outside them, to a
 /// file nothing here checks. Either one is a problem, said in words.
-fn hidden_or_leaving(probe: &dyn Probe, folder: &Path, pins: &[String], shown: &str) -> Option<String> {
+fn hidden_or_leaving(probe: &dyn Probe, folder: &Path, pins: &[String], scripts: &[String], shown: &str) -> Option<String> {
     let mut hidden = vec!["ls-files", "-v", "--"];
     hidden.extend(pins.iter().map(String::as_str));
     match probe.run(folder, "git", &hidden, READ) {
@@ -325,6 +325,12 @@ fn hidden_or_leaving(probe: &dyn Probe, folder: &Path, pins: &[String], shown: &
         Ok(out) => out,
         Err(e) => return Some(format!("Couldn't check the release scripts ({shown}) for links: {}", clean_text(&e, 120))),
     };
+    // Every script the recipe runs is a file git tracks (a plain one, not a link): a script that is ignored by .gitignore, or that sits
+    // behind a folder that is a link, shows up in none of the checks above, and would run unchecked.
+    let tracked: HashSet<&str> = listing.lines().filter_map(|l| l.split_once('\t')).filter(|(head, _)| head.starts_with("100644 ") || head.starts_with("100755 ")).map(|(_, path)| path).collect();
+    if let Some(missing) = scripts.iter().find(|f| !tracked.contains(f.as_str())) {
+        return Some(format!("The release scripts here ({shown}) don't include {} as a file git tracks (it may be ignored, new, or behind a link), so it can't be checked.", clean_text(missing, 80)));
+    }
     let links: Vec<(&str, &str)> = listing.lines().filter_map(|l| l.strip_prefix("120000 ")).filter_map(|l| l.split_once('\t').map(|(head, path)| (head.split(' ').next().unwrap_or(""), path))).collect();
     if links.len() > MAX_LINKS {
         return Some(format!("The release scripts here ({shown}) have more than {MAX_LINKS} links, which is too many to check."));
@@ -368,6 +374,12 @@ fn link_stays_inside(pins: &[String], path: &str, target: &str) -> bool {
     at.len() >= inside.len() && at[..inside.len()] == inside[..]
 }
 
+/// Whether a PATH can be run a release, or read one's state, with: every folder in it is a full path. An empty entry, ".", or a relative one stands for the
+/// current folder (the project's own), where a file of that project could take the place of `git` or `node`.
+pub fn path_is_safe(path: &str) -> bool {
+    !path.trim().is_empty() && path.split(':').all(|e| e.starts_with('/') && !e.split('/').any(|p| p == "." || p == ".."))
+}
+
 /// The real thing: runs the command in the folder with the login shell's PATH (the app opened from Finder has a bare one), no stdin,
 /// and kills it when it takes longer than allowed.
 pub struct SystemProbe {
@@ -385,6 +397,11 @@ impl Probe for SystemProbe {
         // A read must never wait for a person: no password or sign-in prompt.
         cmd.env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("GIT_OPTIONAL_LOCKS", "0");
         if let Some(path) = (self.path)() {
+            // The reads run in the project's folder too (git, gh, the recipe's newest-build command): a PATH that stands for that folder
+            // is refused here as it is when a release starts, not used.
+            if !path_is_safe(&path) {
+                return Err("your shell's PATH has an empty or relative folder in it, so nothing is run with it".into());
+            }
             cmd.env("PATH", path);
         }
         let mut child = cmd.spawn().map_err(|e| format!("couldn't start {program}: {e}"))?;
@@ -454,6 +471,7 @@ mod tests {
             ("git merge-base".into(), Ok(String::new())),
             ("git diff --name-only".into(), Ok(String::new())),
             ("git status --porcelain".into(), Ok(String::new())),
+            ("git ls-files -s".into(), Ok(tracked_scripts(&lantern()))),
             ("git ls-files".into(), Ok(String::new())),
             ("git rev-parse origin/main".into(), Ok(format!("{SHA}\n"))),
             ("git tag --list".into(), Ok("v0.1.189\nv0.1.190\nmobile-build-0.1.0-141\nmobile-build-0.1.0-142\nnot-a-release\n".into())),
@@ -477,6 +495,10 @@ mod tests {
     }
     fn lantern() -> Recipe {
         recipe::parse(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.lantern/ship.json")).unwrap()).unwrap()
+    }
+    /// What `git ls-files -s` prints for every script a recipe runs, as plain tracked files.
+    fn tracked_scripts(r: &Recipe) -> String {
+        recipe::script_files(r).iter().map(|f| format!("100755 {} 0\t{f}\n", "c".repeat(40))).collect()
     }
     fn status(f: &Fake, trusted: bool) -> Status {
         gather(f, Path::new("."), &lantern(), trusted)
@@ -540,6 +562,14 @@ mod tests {
         assert_eq!(got, vec![("a Mac thing".to_string(), Needs { mac: true, phone: false }), ("a phone thing".to_string(), Needs { mac: false, phone: true })]);
         assert_eq!(s.needs, Needs { mac: true, phone: true });
         assert!(s.problems.iter().any(|p| p.contains("No Mac version")), "{:?}", s.problems);
+        // A recipe with no Mac part has nothing to count for the Mac and nothing to say about it.
+        let log = rec("a", "fix: a phone thing", "apple/Lantern/Foo.swift");
+        let f = fake(&[(PHONE_LOG, Ok(log)), ("git tag --list", Ok("mobile-build-0.1.0-142\n".to_string())), ("git ls-remote --tags origin", Ok(remote_list(&["mobile-build-0.1.0-142"]))), ("gh api repos/alyakan/lantern/releases", Ok("[]".to_string()))]);
+        let mut phone_only = lantern();
+        phone_only.mac = None;
+        let s = gather(&f, Path::new("."), &phone_only, false);
+        assert!(!s.problems.iter().any(|p| p.contains("No Mac version")), "{:?}", s.problems);
+        assert_eq!(s.needs, Needs { mac: false, phone: true });
     }
 
     #[test]
@@ -741,7 +771,7 @@ mod tests {
         assert_eq!(scripts_problem(&fake(&[("git ls-files -v", Ok("H scripts/release/draft.mjs\n".into()))]), Path::new("."), &lantern(), "origin/main"), None);
         assert!(scripts_problem(&fake(&[("git ls-files -v", Err("boom".into()))]), Path::new("."), &lantern(), "origin/main").unwrap().contains("Couldn't check"));
         // A link: fine while it stays in its folder, refused when it leaves it, is absolute, or is the pinned place itself.
-        let link = |path: &str, target: &str| fake(&[("git ls-files -s", Ok(format!("120000 {blob} 0\t{path}\n100644 {blob} 0\tscripts/release/other.sh\n"))), ("git cat-file blob", Ok(target.to_string()))]);
+        let link = |path: &str, target: &str| fake(&[("git ls-files -s", Ok(format!("120000 {blob} 0\t{path}\n100644 {blob} 0\tscripts/release/other.sh\n{}", tracked_scripts(&lantern())))), ("git cat-file blob", Ok(target.to_string()))]);
         for (path, target, ok) in [
             ("scripts/release/a.sh", "draft.mjs", true),
             ("scripts/release/a.sh", "./sub/../draft.mjs\n", true),
@@ -760,14 +790,47 @@ mod tests {
                 assert!(why.unwrap().contains("points out"), "{path} -> {target:?}");
             }
         }
+        // Every script the recipe runs has to be a plain tracked file: one that git doesn't list (ignored, new, or behind a link) or lists as a link
+        // passes every check above on empty answers, so its absence is the problem.
+        for listing in [String::new(), tracked_scripts(&lantern()).replace("scripts/release/draft.mjs", "scripts/release/other.mjs"), tracked_scripts(&lantern()).replace("100755", "120000").replace("120000 ", "120000 ")] {
+            let f = fake(&[("git ls-files -s", Ok(listing.clone())), ("git cat-file blob", Ok("x.sh".to_string()))]);
+            let why = scripts_problem(&f, Path::new("."), &lantern(), "origin/main");
+            assert!(why.as_deref().is_some_and(|w| w.contains("tracks") || w.contains("points out")), "{why:?}");
+        }
         // A link that can't be read, or a listing that can't be made, is not taken as fine.
-        let unreadable = fake(&[("git ls-files -s", Ok(format!("120000 {blob} 0\tscripts/release/a.sh\n"))), ("git cat-file blob", Err("missing".into()))]);
+        let unreadable = fake(&[("git ls-files -s", Ok(format!("120000 {blob} 0\tscripts/release/a.sh\n{}", tracked_scripts(&lantern())))), ("git cat-file blob", Err("missing".into()))]);
         assert!(scripts_problem(&unreadable, Path::new("."), &lantern(), "origin/main").unwrap().contains("Couldn't read the link"));
         assert!(scripts_problem(&fake(&[("git ls-files -s", Err("boom".into()))]), Path::new("."), &lantern(), "origin/main").unwrap().contains("Couldn't check"));
         // A listing with a made-up blob name never reaches git as an argument.
-        let odd = fake(&[("git ls-files -s", Ok("120000 --upload-pack=x 0\tscripts/release/a.sh\n".into()))]);
+        let odd = fake(&[("git ls-files -s", Ok(format!("120000 --upload-pack=x 0\tscripts/release/a.sh\n{}", tracked_scripts(&lantern()))))]);
         assert!(scripts_problem(&odd, Path::new("."), &lantern(), "origin/main").is_some());
         assert!(!odd.asked.lock().unwrap().iter().any(|a| a.contains("--upload-pack")));
+    }
+
+    /// The checks above have only seen made-up answers; this one asks the real git, in this repository, about Lantern's own recipe.
+    #[test]
+    fn lanterns_own_scripts_pass_the_hidden_change_and_link_checks_with_the_real_git() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let probe = SystemProbe { path: Box::new(|| None) };
+        if probe.run(&root, "git", &["rev-parse", "--git-dir"], READ).is_err() {
+            return; // not a git checkout (a source archive): nothing to ask
+        }
+        let r = lantern();
+        let pins = recipe::pinned_paths(&r);
+        let scripts = recipe::script_files(&r);
+        assert!(scripts.len() >= 6, "{scripts:?}");
+        assert_eq!(hidden_or_leaving(&probe, &root, &pins, &scripts, &pins.join(", ")), None);
+    }
+
+    #[test]
+    fn a_read_is_not_run_with_a_path_that_stands_for_the_projects_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let with = |path: &'static str| SystemProbe { path: Box::new(move || Some(path.to_string())) };
+        for bad in ["/usr/bin::/bin", ":/usr/bin", "/usr/bin:", ".:/usr/bin", "bin:/usr/bin"] {
+            let err = with(bad).run(dir.path(), "true", &[], READ).unwrap_err();
+            assert!(err.contains("PATH"), "{bad:?}: {err}");
+        }
+        assert!(with("/usr/bin:/bin").run(dir.path(), "true", &[], READ).is_ok());
     }
 
     #[test]
