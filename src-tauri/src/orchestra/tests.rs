@@ -1156,10 +1156,14 @@ async fn a_turn_that_ends_while_its_subagents_work_does_not_wake_the_main_agent(
     o.observe("w1", &UiEvent::BackgroundTasks { tasks: vec![task("local_agent"), task("local_bash")] });
     o.observe("w1", &done("Waiting on the explorers."));
     assert!(host.wakes().is_empty(), "{:?}", host.wakes());
-    // They report, and the turn that brings is the end of the work. A dev server left running doesn't hold it.
+    // They report, and the turn that brings is the end of the work, unless a command is still running in the background: that
+    // parks it too (see pings.rs), until the command ends.
     o.observe("w1", &UiEvent::BackgroundTasks { tasks: vec![task("local_bash")] });
     o.observe("w1", &UiEvent::TextDelta { parent: None, block_id: "b".into(), text: "They found".into() });
     o.observe("w1", &done("All done."));
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(host.wakes().is_empty(), "{:?}", host.wakes());
+    o.observe("w1", &UiEvent::BackgroundTasks { tasks: vec![] });
     tokio::time::sleep(Duration::from_millis(120)).await;
     let wakes = host.wakes();
 
@@ -4342,3 +4346,5 @@ async fn the_coordinator_is_told_why_when_what_a_thread_asks_leaves_its_folder_o
     assert!(host.allowed.lock().unwrap().is_empty());
     assert!(told_in_chat(&host, "w1").is_empty());
 }
+
+mod pings;
