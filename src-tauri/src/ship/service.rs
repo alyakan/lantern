@@ -720,7 +720,7 @@ mod tests {
         // Compared with the commit the person confirmed, not with whatever origin/main has become.
         svc.start(&root, "k", Action::Ship(Which::Mac), &shown.token, &installed("0.1.190"), PATH.into()).unwrap();
         let asked = p.asked.lock().unwrap().clone();
-        assert!(asked.iter().any(|a| a == &format!("git diff --name-only {SHA} -- .lantern fake")), "{asked:?}");
+        assert!(asked.iter().any(|a| a == &format!("git diff --name-only {SHA} -- .lantern/ship.json fake")), "{asked:?}");
         finished(&svc, "k").await;
     }
 

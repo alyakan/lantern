@@ -464,12 +464,13 @@ pub fn script_files(recipe: &Recipe) -> Vec<String> {
     out
 }
 
-/// The places whose files a run executes, relative to the project: `.lantern` (the recipe), and the folder of every script a command
+/// The places whose files a run executes, relative to the project: `.lantern/ship.json` (the recipe: the one file of `.lantern` that is
+/// run. Lantern writes its own artifacts and dashboards in the rest of that folder, and they are ignored files), and the folder of every script a command
 /// names (an argument with a file name that has an extension, like `scripts/release/draft.mjs`), or that file when it has no folder.
 /// A run is refused unless these are the same as on the base branch and have nothing uncommitted in them: the user trusted the
 /// recipe's commands, and the scripts they name are part of what they trusted.
 pub fn pinned_paths(recipe: &Recipe) -> Vec<String> {
-    let mut out = vec![".lantern".to_string()];
+    let mut out = vec![".lantern/ship.json".to_string()];
     for arg in all_commands(recipe).flatten() {
         let Some(arg) = script_path(arg) else { continue };
         let (dir, file) = arg.rsplit_once('/').unwrap_or(("", arg));
@@ -654,12 +655,12 @@ mod tests {
     #[test]
     fn a_run_pins_the_recipe_and_the_folder_of_every_script_it_names() {
         let r = parse(GOOD).unwrap();
-        assert_eq!(pinned_paths(&r), [".lantern", "scripts/release"], "the phone's latest command and every step count, each folder once");
+        assert_eq!(pinned_paths(&r), [".lantern/ship.json", "scripts/release"], "the phone's latest command and every step count, each folder once");
         let other = parse(&edit("\"scripts/release/stage-mac.sh\", \"{version}\"]", "\"tools/stage.sh\", \"{version}\"]")).unwrap();
         assert!(pinned_paths(&other).contains(&"tools".to_string()));
         // A value, a flag, an absolute path, a ref and a version are not scripts.
         let odd = parse(&edit("[\"bash\", \"scripts/release/testflight.sh\"]", "[\"bash\", \"scripts/release/testflight.sh\", \"-x\", \"origin/main\", \"/usr/bin/x.sh\", \"../a.sh\", \":(glob)*.sh\", \"0.1\"]")).unwrap();
-        assert_eq!(pinned_paths(&odd), [".lantern", "scripts/release"]);
+        assert_eq!(pinned_paths(&odd), [".lantern/ship.json", "scripts/release"]);
     }
 
     #[test]

@@ -804,14 +804,14 @@ mod tests {
         let f = fake(&clean);
         assert_eq!(scripts_problem(&f, Path::new("."), &lantern(), "origin/main"), None);
         let asked = f.asked.lock().unwrap().clone();
-        assert!(asked.iter().any(|a| a == "git diff --name-only origin/main -- .lantern scripts/release"), "{asked:?}");
-        assert!(asked.iter().any(|a| a == "git status --porcelain --untracked-files=all --ignored -- .lantern scripts/release"), "{asked:?}");
+        assert!(asked.iter().any(|a| a == "git diff --name-only origin/main -- .lantern/ship.json scripts/release"), "{asked:?}");
+        assert!(asked.iter().any(|a| a == "git status --porcelain --untracked-files=all --ignored -- .lantern/ship.json scripts/release"), "{asked:?}");
         // A script that differs from main (a checkout behind main, or edited and committed on a branch).
         let changed = fake(&[("git diff --name-only", Ok("scripts/release/testflight.sh\n".into())), clean[1].clone()]);
         let why = scripts_problem(&changed, Path::new("."), &lantern(), "origin/main").unwrap();
         assert!(why.contains("testflight.sh") && why.contains("origin/main"), "{why}");
         // An edited, a staged and a brand new file in those folders.
-        for line in [" M scripts/release/draft.mjs", "M  scripts/release/lock.sh", "?? scripts/release/evil.sh", "?? .lantern/other.json", "!! scripts/release/node_modules/x/index.js", "!! scripts/release/.env"] {
+        for line in [" M scripts/release/draft.mjs", "M  scripts/release/lock.sh", "?? scripts/release/evil.sh", " M .lantern/ship.json", "!! scripts/release/node_modules/x/index.js", "!! scripts/release/.env"] {
             let dirty = fake(&[clean[0].clone(), ("git status --porcelain", Ok(format!("{line}\n")))]);
             let why = scripts_problem(&dirty, Path::new("."), &lantern(), "origin/main").unwrap();
             assert!(why.contains("aren't committed") && why.contains(line.get(3..).unwrap()), "{why}");
@@ -831,7 +831,7 @@ mod tests {
         for letter in ["h", "S", "s"] {
             let f = fake(&[("git ls-files -v", Ok(format!("H .lantern/ship.json\n{letter} scripts/release/draft.mjs\n")))]);
             let why = scripts_problem(&f, Path::new("."), &lantern(), "origin/main").unwrap();
-            assert!(why.contains("ignore changes") && why.contains("scripts/release/draft.mjs") && !why.contains(".lantern/ship.json,"), "{letter}: {why}");
+            assert!(why.contains("ignore changes") && why.contains("scripts/release/draft.mjs") && why.contains("skip-worktree): scripts/release/draft.mjs."), "{letter}: {why}");
         }
         assert_eq!(scripts_problem(&fake(&[("git ls-files -v", Ok("H scripts/release/draft.mjs\n".into()))]), Path::new("."), &lantern(), "origin/main"), None);
         assert!(scripts_problem(&fake(&[("git ls-files -v", Err("boom".into()))]), Path::new("."), &lantern(), "origin/main").unwrap().contains("Couldn't check"));
@@ -848,6 +848,7 @@ mod tests {
             ("scripts/release/a.sh", "", false),
             (".lantern/ship.json", "../scripts/x.json", false),
             (".lantern", "scripts/release", false),
+            (".lantern/other.json", "ship.json", false),
         ] {
             let why = scripts_problem(&link(path, target), Path::new("."), &lantern(), "origin/main");
             assert_eq!(why.is_none(), ok, "{path} -> {target:?}: {why:?}");
@@ -918,6 +919,43 @@ mod tests {
         plain(&["commit", "-q", "--allow-empty", "-m", "y"]);
         assert!(marks.join("hook").exists(), "the hook is a real one");
         assert!(marks.join("fsmonitor").exists() || std::process::Command::new("git").arg("--version").output().is_err(), "the fsmonitor setting is a real one");
+    }
+
+    /// What Lantern itself writes into .lantern (artifacts, dashboards) is ignored by git and is not a script: only the recipe is pinned, and an
+    /// ignored file next to a script is still refused. Shown with the real git, on the recipe's own pins.
+    #[test]
+    fn ignored_files_next_to_a_script_are_refused_and_lanterns_own_ignored_artifacts_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let r = lantern();
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(root).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap().status.success(), "{args:?}");
+        git(&["init", "-q"]);
+        let mut files = recipe::script_files(&r);
+        files.push(".lantern/ship.json".into());
+        for f in &files {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        std::fs::write(root.join(".gitignore"), ".lantern/artifacts/\n.lantern/dashboards/\n.env\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "x"]);
+        let probe = SystemProbe { path: Box::new(|| None) };
+        assert_eq!(scripts_problem(&probe, root, &r, "HEAD"), None);
+        std::fs::create_dir_all(root.join(".lantern/artifacts/ship-proof")).unwrap();
+        std::fs::write(root.join(".lantern/artifacts/ship-proof/a.png"), "x").unwrap();
+        std::fs::create_dir_all(root.join(".lantern/dashboards")).unwrap();
+        std::fs::write(root.join(".lantern/dashboards/d.json"), "x").unwrap();
+        assert_eq!(scripts_problem(&probe, root, &r, "HEAD"), None, "Lantern's own files in .lantern are not the recipe");
+        std::fs::write(root.join("scripts/release/.env"), "SECRET=1").unwrap();
+        let why = scripts_problem(&probe, root, &r, "HEAD").unwrap();
+        assert!(why.contains("scripts/release/.env") && why.contains("ignore"), "{why}");
+        std::fs::remove_file(root.join("scripts/release/.env")).unwrap();
+        std::fs::create_dir_all(root.join("scripts/release/node_modules/x")).unwrap();
+        std::fs::write(root.join("scripts/release/node_modules/x/i.js"), "x").unwrap();
+        std::fs::write(root.join(".gitignore"), "node_modules/\n.lantern/artifacts/\n").unwrap();
+        git(&["add", ".gitignore"]);
+        git(&["commit", "-q", "-m", "y"]);
+        assert!(scripts_problem(&probe, root, &r, "HEAD").unwrap().contains("node_modules"));
     }
 
     #[test]
