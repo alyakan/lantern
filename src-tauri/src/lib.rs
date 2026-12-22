@@ -1665,6 +1665,53 @@ impl remote::gateway::Host for RemoteHost {
     }
 }
 
+/// Stops chat `s`'s claude for good (a sleep, a lead's stop, a close): its session is taken out and shut down. A write to a claude
+/// that isn't reading can hold the session's lock, so after `wait` claude is signalled directly rather than waited for.
+async fn stop_session(s: &Slot, wait: std::time::Duration) {
+    // Taken out before stopping: the lock would otherwise be held while claude stops.
+    let (session, killed) = match tokio::time::timeout(wait, s.session.lock()).await {
+        Ok(mut guard) => (guard.take(), false),
+        Err(_) => {
+            let pid = s.claude_pid.swap(0, std::sync::atomic::Ordering::SeqCst);
+            // Only if that pid is still a process this app started: one that has exited may have had its number
+            // given to something else, and a group signal would reach that.
+            if pid > 1 && process::is_child_of(pid, std::process::id()) {
+                // The end that follows is this, not a crash: said so before the signal, so it can't be heard first.
+                s.killed_on_purpose.store(true, std::sync::atomic::Ordering::SeqCst);
+                // Its own session and group (the pid is the group id), as Session::stop signals it.
+                unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+            }
+            // The write that held the lock dies with the process: the session is taken now, so what follows is the
+            // normal stop (it is remembered for the chat's resume, and a later message starts a fresh claude).
+            match tokio::time::timeout(wait, s.session.lock()).await {
+                Ok(mut guard) => (guard.take(), true),
+                // Still held: nothing took the session, so its end is told after all, as a crash is.
+                Err(_) => {
+                    s.killed_on_purpose.store(false, std::sync::atomic::Ordering::SeqCst);
+                    return;
+                }
+            }
+        }
+    };
+    finish_stop(s, session, killed).await;
+}
+
+/// The rest of `stop_session` once the session is out of its slot. `killed`: its claude was signalled because the lock was held.
+async fn finish_stop(s: &Slot, session: Option<Session>, killed: bool) {
+    s.claude_pid.store(0, std::sync::atomic::Ordering::SeqCst);
+    let Some(session) = session else { return };
+    // Remembered, so restarting the chat carries on the same conversation rather than starting another.
+    if let (Some(id), Some(cfg)) = (session.session_id(), s.config.lock().unwrap().as_mut()) {
+        cfg.resume = Some(id);
+    }
+    session.stop().await;
+    // The stop says nothing of its claude's end, so the end of one that was killed may never come to take the mark (it is
+    // dropped by the stop's own flag): not left behind to hide the next claude's crash.
+    if killed {
+        s.killed_on_purpose.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Stops what chat `slot`'s claude is doing (Stop in the window, or a phone's): the prompts it was waiting on can't be
 /// answered any more, and every client is told so. The stop itself is told first, so what the interrupt leaves behind (the
 /// step it was in the middle of, and the turn's end) reads as stopped rather than as the work failing.
@@ -1915,40 +1962,7 @@ impl orchestra::Host for AppHost {
             let Ok(s) = self.app.state::<AppState>().slots.get(slot) else { return };
             s.bridge.cancel_all();
             s.shells.stop_all();
-            // Taken out before stopping: the lock would otherwise be held while claude stops. A write to a claude that isn't
-            // reading can hold it, so after a moment claude is signalled directly rather than waited for.
-            let session = match tokio::time::timeout(std::time::Duration::from_secs(2), s.session.lock()).await {
-                Ok(mut guard) => guard.take(),
-                Err(_) => {
-                    let pid = s.claude_pid.swap(0, std::sync::atomic::Ordering::SeqCst);
-                    // Only if that pid is still a process this app started: one that has exited may have had its number
-                    // given to something else, and a group signal would reach that.
-                    if pid > 1 && process::is_child_of(pid, std::process::id()) {
-                        // The end that follows is this, not a crash: said so before the signal, so it can't be heard first.
-                        s.killed_on_purpose.store(true, std::sync::atomic::Ordering::SeqCst);
-                        // Its own session and group (the pid is the group id), as Session::stop signals it.
-                        unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
-                    }
-                    // The write that held the lock dies with the process: the session is taken now, so what follows is the
-                    // normal stop (it is remembered for the chat's resume, and a later message starts a fresh claude).
-                    match tokio::time::timeout(std::time::Duration::from_secs(2), s.session.lock()).await {
-                        Ok(mut guard) => guard.take(),
-                        // Still held: nothing took the session, so its end is told after all, as a crash is.
-                        Err(_) => {
-                            s.killed_on_purpose.store(false, std::sync::atomic::Ordering::SeqCst);
-                            return;
-                        }
-                    }
-                }
-            };
-            s.claude_pid.store(0, std::sync::atomic::Ordering::SeqCst);
-            if let Some(session) = session {
-                // Remembered, so restarting the chat carries on the same conversation rather than starting another.
-                if let (Some(id), Some(cfg)) = (session.session_id(), s.config.lock().unwrap().as_mut()) {
-                    cfg.resume = Some(id);
-                }
-                session.stop().await;
-            }
+            stop_session(&s, std::time::Duration::from_secs(2)).await;
         })
     }
 
@@ -7027,6 +7041,50 @@ mod hooks_flow_tests {
         })
         .await
         .expect("a claude that was killed still counts as running");
+    }
+
+    /// A claude stopped after being killed says nothing of its end (the stop's own flag drops it), so the mark that was to hide that
+    /// end must not be left behind: the next claude's crash is told.
+    #[tokio::test]
+    async fn the_mark_of_a_killed_claude_is_cleared_once_its_session_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let (slot, mut rx) = chat_with_fake_claude(dir.path()).await;
+        let session = slot.session.lock().await.take();
+        slot.killed_on_purpose.store(true, std::sync::atomic::Ordering::SeqCst);
+        finish_stop(&slot, session, true).await;
+        assert!(!slot.killed_on_purpose.load(std::sync::atomic::Ordering::SeqCst), "left behind, it would hide the next claude's crash");
+        assert!(!slot.quiet_end(&UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }), "a later crash is told");
+        let ended = tokio::time::timeout(std::time::Duration::from_millis(300), async {
+            while let Some(ev) = rx.recv().await {
+                if matches!(ev, UiEvent::SessionEnded { .. }) {
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+        assert!(!matches!(ended, Ok(true)), "a stopped session says nothing of its end");
+    }
+
+    /// The lock held by a write to a claude that isn't reading: after the wait the claude is killed, then the session is taken like
+    /// a normal stop's and nothing is left marked.
+    #[tokio::test]
+    async fn a_session_whose_lock_is_held_is_killed_taken_and_leaves_no_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let (slot, _rx) = chat_with_fake_claude(dir.path()).await;
+        let pid = slot.session.lock().await.as_ref().unwrap().pid();
+        slot.claude_pid.store(pid, std::sync::atomic::Ordering::SeqCst);
+        let holder = slot.clone();
+        let held = tokio::spawn(async move {
+            let _guard = holder.session.lock().await;
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        stop_session(&slot, std::time::Duration::from_millis(250)).await;
+        held.await.unwrap();
+        assert!(slot.session.lock().await.is_none(), "the session is taken out");
+        assert!(!slot.killed_on_purpose.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(slot.claude_pid.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     async fn until_turn_done(rx: &mut mpsc::UnboundedReceiver<UiEvent>) -> Vec<UiEvent> {
