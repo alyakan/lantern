@@ -35,20 +35,27 @@ const manifestFor = (v, over = {}) => ({
 const READY_ASSETS = [{ name: "Lantern_0.1.191_aarch64.dmg" }, { name: "Lantern_aarch64.app.tar.gz" }, { name: "Lantern_aarch64.app.tar.gz.sig" }, { name: "latest.json" }];
 const goodRun = { databaseId: 7, headSha: SHA, status: "completed", conclusion: "success", url: "https://github.com/alyakan/lantern/actions/runs/7", workflowName: "Release" };
 
-/** A git repo with `tags`, a `gh` that answers from `state`, and a way to run draft.mjs against them. */
-function world({ tags = [], releases = [], runs = [], manifest } = {}) {
+/**
+ * A git repo with `tags` (pushed to its `origin`, a bare repository beside it) and `localTags` (only in the folder), a `gh` that
+ * answers from `state`, and a way to run draft.mjs against them.
+ */
+function world({ tags = [], localTags = [], releases = [], runs = [], manifest, afterList } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ship-test-"));
   dirs.push(dir);
   const repo = path.join(dir, "repo");
   fs.mkdirSync(repo);
   git(repo, "init", "-q", "-b", "main");
   git(repo, "commit", "-q", "--allow-empty", "-m", "start");
-  for (const t of tags) git(repo, "tag", t);
+  const origin = path.join(dir, "origin.git");
+  git(dir, "init", "-q", "--bare", origin);
+  git(repo, "remote", "add", "origin", origin);
+  for (const t of [...tags, ...localTags]) git(repo, "tag", t);
+  for (const t of tags) git(repo, "push", "-q", "origin", `refs/tags/${t}`);
   const bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
   fs.symlinkSync(FAKE_GH, path.join(bin, "gh"));
   const stateFile = path.join(dir, "gh.json");
-  fs.writeFileSync(stateFile, JSON.stringify({ releases, runs, manifest, tags }));
+  fs.writeFileSync(stateFile, JSON.stringify({ releases, runs, manifest, tags: [...tags, ...localTags], afterList }));
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_GH_STATE: stateFile, GITHUB_REPOSITORY: "alyakan/lantern", DRAFT_POLL_SECONDS: "0.01", DRAFT_WAIT_MINUTES: "0.001", DRAFT_LATEST_TRIES: "2" };
   const state = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
   const run = (...args) => {
@@ -69,6 +76,24 @@ describe("the next version", () => {
   it("is printed by `next-version` from the repository's tags and GitHub's releases", () => {
     const w = world({ tags: ["v0.1.189", "v0.1.190"], releases: [release("v0.1.190"), release("v0.1.191", { prerelease: true }), release("v0.1.192", { draft: true })] });
     expect(w.run("next-version")).toMatchObject({ code: 0, out: "0.1.192" });
+  });
+
+  it("counts the tags the remote has, not the ones only in this folder (as CI, which reads what the remote has)", () => {
+    const w = world({ tags: ["v0.1.190"], localTags: ["v0.1.250"], releases: [] });
+    expect(w.run("next-version")).toMatchObject({ code: 0, out: "0.1.191" });
+  });
+  it("counts a tag the remote has that this folder never fetched", () => {
+    const w = world({ tags: ["v0.1.190"] });
+    git(w.repo, "tag", "-d", "v0.1.190");
+    expect(w.run("next-version")).toMatchObject({ code: 0, out: "0.1.191" });
+  });
+  it("refuses, rather than guess, when the remote can't be asked", () => {
+    const w = world({ tags: ["v0.1.190"] });
+    git(w.repo, "remote", "set-url", "origin", path.join(w.dir, "nowhere.git"));
+    const r = w.run("next-version");
+    expect(r.code).not.toBe(0);
+    expect(r.out).toBe("");
+    expect(r.err).toMatch(/remote/);
   });
 
   it("says so, and prints nothing, when there is nothing to count from", () => {
@@ -92,6 +117,36 @@ describe("the version a tag build has", () => {
   });
 });
 
+describe("a build a pushed tag started", () => {
+  it("is skipped when that tag's release is already published: publishing made the tag, nothing is left to build", () => {
+    const w = world({ tags: ["v0.1.191"], releases: [release("v0.1.191", { id: 11 })] });
+    expect(w.run("tag-state", "v0.1.191", SHA)).toMatchObject({ code: 0, out: "skip" });
+  });
+  it("is skipped for a prerelease too (a release held back still is published)", () => {
+    const w = world({ tags: ["v0.1.191"], releases: [release("v0.1.191", { id: 11, prerelease: true })] });
+    expect(w.run("tag-state", "v0.1.191", SHA)).toMatchObject({ code: 0, out: "skip" });
+  });
+  it("builds when there is no release of that version, as a tag always did (the hand-made release)", () => {
+    const w = world({ tags: ["v0.1.190"], releases: [release("v0.1.190", { id: 10 })] });
+    expect(w.run("tag-state", "v0.1.191", SHA)).toMatchObject({ code: 0, out: "build" });
+  });
+  it("is skipped when the draft of it is this very commit's (publish that draft instead)", () => {
+    const w = world({ releases: [release("v0.1.191", { id: 11, draft: true, target_commitish: SHA })] });
+    expect(w.run("tag-state", "v0.1.191", SHA)).toMatchObject({ code: 0, out: "skip" });
+  });
+  it("fails, saying why, when a hand-pushed tag is at another commit than the draft of that version was built from", () => {
+    const w = world({ releases: [release("v0.1.191", { id: 11, draft: true, target_commitish: OTHER })] });
+    const r = w.run("tag-state", "v0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toBe("");
+    expect(r.err).toMatch(/draft/);
+  });
+  it("refuses anything that is not a plain tag or a commit id", () => {
+    expect(world().run("tag-state", "v0.1.191; id", SHA).code).not.toBe(0);
+    expect(world().run("tag-state", "v0.1.191", "main").code).not.toBe(0);
+  });
+});
+
 describe("replacing an older draft", () => {
   it("deletes the draft of that version, and only it", () => {
     const old = release("v0.1.191", { id: 11, draft: true });
@@ -112,6 +167,28 @@ describe("replacing an older draft", () => {
     expect(r.code).not.toBe(0);
     expect(r.err).toMatch(/published/);
     expect(w.state().releases).toHaveLength(1);
+  });
+  it("refuses to delete a draft that was published between the listing and the delete", () => {
+    const w = world({ tags: ["v0.1.190"], releases: [release("v0.1.190", { id: 10 }), release("v0.1.191", { id: 11, draft: true })], afterList: { id: 11, set: { draft: false } } });
+    const r = w.run("replace", "0.1.191");
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/published/);
+    expect(w.asked("-X DELETE")).toHaveLength(0);
+    expect(w.state().releases.map((x) => x.id)).toEqual([10, 11]);
+  });
+  it("is fine when the draft is already gone by then (another build deleted it)", () => {
+    const w = world({ tags: ["v0.1.190"], releases: [release("v0.1.190", { id: 10 }), release("v0.1.191", { id: 11, draft: true })], afterList: { id: 11, remove: true } });
+    expect(w.run("replace", "0.1.191").code).toBe(0);
+    expect(w.asked("-X DELETE")).toHaveLength(0);
+  });
+  it("takes the release lock, so it waits for (and refuses beside) a release that is running", () => {
+    const w = world({ tags: ["v0.1.190"], releases: [release("v0.1.190", { id: 10 }), release("v0.1.191", { id: 11, draft: true })] });
+    const lock = path.join(w.repo, ".git", "lantern-release.lock");
+    fs.writeFileSync(lock, `token=other\npid=${process.pid}\nwhat=a release\nsince=${Math.floor(Date.now() / 1000)}\n`);
+    const r = w.run("replace", "0.1.191");
+    expect(r.code).not.toBe(0);
+    expect(w.asked("-X DELETE")).toHaveLength(0);
+    expect(w.state().releases).toHaveLength(2);
   });
   it("refuses when the tag is already in the repository (a tag build got there first)", () => {
     const w = world({ tags: ["v0.1.191"], releases: [release("v0.1.191", { id: 11, draft: true })] });
@@ -153,8 +230,9 @@ describe("publishing a draft", () => {
     const w = world({ tags: ["v0.1.190"], releases: [release("v0.1.190", { id: 20 }), ready()], runs: [goodRun] });
     const r = w.run("publish", "0.1.191", SHA);
     expect(r, r.err).toMatchObject({ code: 0 });
-    const edit = w.asked("release edit")[0];
-    expect(edit).toEqual(["release", "edit", "v0.1.191", "--repo", "alyakan/lantern", "--draft=false", "--tag", "v0.1.191", "--target", SHA, "--latest"]);
+    const edit = w.asked("-X PATCH")[0];
+    expect(edit).toEqual(["api", "-X", "PATCH", "repos/alyakan/lantern/releases/21", "-F", "draft=false", "-f", "tag_name=v0.1.191", "-f", `target_commitish=${SHA}`, "-f", "make_latest=true"]);
+    expect(w.asked("release edit")).toHaveLength(0);
     expect(w.state().tags).toContain("v0.1.191");
     expect(w.state().releases.find((x) => x.id === 21).draft).toBe(false);
     expect(w.asked("release create")).toHaveLength(0);
@@ -163,7 +241,7 @@ describe("publishing a draft", () => {
   it("publishes the commit the draft says, not whatever the caller thinks main is", () => {
     const w = world({ releases: [ready({ target_commitish: OTHER })], runs: [{ ...goodRun, headSha: OTHER }] });
     expect(w.run("publish", "0.1.191").code).toBe(0);
-    expect(w.asked("release edit")[0]).toContain(OTHER);
+    expect(w.asked("-X PATCH")[0]).toContain(`target_commitish=${OTHER}`);
   });
 
   const refusals = [
@@ -182,9 +260,38 @@ describe("publishing a draft", () => {
       const r = w.run("publish", "0.1.191", ...args);
       expect(r.code).not.toBe(0);
       expect(r.err).toMatch(why);
-      expect(w.asked("release edit")).toHaveLength(0);
+      expect(w.asked("-X PATCH")).toHaveLength(0);
     });
   }
+
+  it("edits the draft it checked, by its id, and refuses when it was published in the meantime (another machine got there first)", () => {
+    const w = world({ releases: [ready()], runs: [goodRun], afterList: { id: 21, set: { draft: false }, on: "download" } });
+    const r = w.run("publish", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/published/);
+    expect(w.asked("-X PATCH")).toHaveLength(0);
+  });
+  it("refuses when a newer build replaced the draft after it was checked (it is gone)", () => {
+    const w = world({ releases: [ready()], runs: [goodRun], afterList: { id: 21, remove: true, on: "download" } });
+    const r = w.run("publish", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/gone|replaced/);
+    expect(w.asked("-X PATCH")).toHaveLength(0);
+  });
+  it("refuses when the draft was rebuilt for another commit after it was checked", () => {
+    const w = world({ releases: [ready()], runs: [goodRun], afterList: { id: 21, set: { target_commitish: OTHER }, on: "download" } });
+    const r = w.run("publish", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/changed|another commit|for bbbbbbbb/);
+    expect(w.asked("-X PATCH")).toHaveLength(0);
+  });
+  it("never publishes by tag name: with two releases of the same name it refuses instead of picking one", () => {
+    const w = world({ releases: [ready(), ready({ id: 22 })], runs: [goodRun] });
+    const r = w.run("publish", "0.1.191", SHA);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/more than one/);
+    expect(w.asked("-X PATCH")).toHaveLength(0);
+  });
 
   it("says so when, once published, the updater would still not serve it (a newer release is the latest)", () => {
     const newer = release("v0.1.192", { id: 30, created_at: "2026-12-21T10:00:00Z" });
@@ -323,6 +430,11 @@ describe("release.yml", () => {
     expect(r).toMatch(/commitish: \$\{\{ github\.sha \}\}/);
     expect(r).toContain("draft.mjs replace");
     expect(r).toContain("draft.mjs check-manifest");
+  });
+  it("builds nothing for a tag whose release is already published (publishing makes the tag, and would rebuild it)", () => {
+    expect(job("version")).toContain("draft.mjs tag-state");
+    expect(job("version")).toMatch(/skip: \$\{\{ steps\.v\.outputs\.skip \}\}/);
+    for (const name of ["pick", "build", "release"]) expect(job(name), name).toMatch(/if: needs\.version\.outputs\.skip != 'true'/);
   });
   it("takes its version from the version job, not from the ref name", () => {
     expect(job("release")).not.toContain("github.ref_name");

@@ -2,7 +2,10 @@
 // A stand-in for the GitHub CLI, for the release scripts' tests and the Ship card's dry run. It never talks to GitHub: it reads
 // and writes one JSON file, $FAKE_GH_STATE, that holds what GitHub would say:
 //   { repo, releases: [{id, tag_name, name, draft, prerelease, target_commitish, created_at, assets: [{name}], html_url}],
-//     tags: ["v0.1.1"], runs: [{databaseId, headSha, status, conclusion, url, workflowName}], manifest: {...}, calls: [] }
+//     tags: ["v0.1.1"], runs: [{databaseId, headSha, status, conclusion, url, workflowName}], manifest: {...}, calls: [],
+//     afterList: {id, set?, remove?, on?} }
+// `afterList` is a race for a test: right after the first listing of releases (or the first download, with on: "download"), that
+// release is changed (or removed), as another machine's publish or a newer build would.
 // Every call is appended to `calls`, so a test can say what was (and was not) asked. Only what the scripts use is here; anything
 // else exits 2, so a script can't quietly ask for something the fake doesn't know.
 import fs from "node:fs";
@@ -31,6 +34,15 @@ const fail = (message, code = 1) => {
 const [group, sub] = argv;
 const releases = (state.releases ??= []);
 const byTag = (tag) => releases.find((r) => r.tag_name === tag);
+// A race for a test: after the first listing of releases (or, with `on: "download"`, the first download), that release is changed.
+const race = (kind) => {
+  const r = state.afterList;
+  if (!r || (r.on ?? "list") !== kind) return;
+  delete state.afterList;
+  const i = releases.findIndex((x) => x.id === r.id);
+  if (i >= 0 && r.remove) releases.splice(i, 1);
+  else if (i >= 0) Object.assign(releases[i], r.set ?? {});
+};
 
 if (state.failOn?.some((f) => argv.join(" ").includes(f))) fail("told to fail on this call");
 
@@ -39,8 +51,34 @@ if (group === "api") {
   const path = argv.find((a, i) => i > 0 && /^repos\//.test(a)) ?? "";
   const m = path.match(/^repos\/[^/]+\/[^/]+\/(releases(?:\/latest|\/\d+)?)(?:\?.*)?$/);
   if (m && method === "GET" && m[1] === "releases") {
+    const listing = JSON.parse(JSON.stringify(releases));
+    race("list");
     save();
-    out(releases);
+    out(listing);
+  } else if (m && method === "GET" && /^releases\/\d+$/.test(m[1])) {
+    const r = releases.find((x) => x.id === Number(m[1].split("/")[1]));
+    if (!r) fail("Not Found");
+    save();
+    out(r);
+  } else if (m && method === "PATCH" && /^releases\/\d+$/.test(m[1])) {
+    // The fields are given as -f key=value / -F key=value; -F turns true and false into booleans, as GitHub's CLI does.
+    const r = releases.find((x) => x.id === Number(m[1].split("/")[1]));
+    if (!r) fail("Not Found");
+    for (let i = 0; i < argv.length; i++) {
+      if (argv[i] !== "-f" && argv[i] !== "-F") continue;
+      const [k, ...rest] = argv[i + 1].split("=");
+      let v = rest.join("=");
+      if (argv[i] === "-F" && (v === "true" || v === "false")) v = v === "true";
+      if (k === "draft") r.draft = v;
+      else if (k === "tag_name") r.tag_name = v;
+      else if (k === "target_commitish") r.target_commitish = v;
+      else if (k === "prerelease") r.prerelease = v;
+      else if (k !== "make_latest") fail(`PATCH field ${k} is not known`, 2);
+    }
+    // Publishing makes the tag, at the release's target.
+    if (!r.draft) state.tags = [...new Set([...(state.tags ?? []), r.tag_name])];
+    save();
+    out(r);
   } else if (m && method === "GET" && m[1] === "releases/latest") {
     const live = releases.filter((r) => !r.draft && !r.prerelease).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     if (!live[0]) fail("Not Found", 1);
@@ -92,6 +130,7 @@ if (group === "api") {
   } else {
     fail(`download of ${pattern} is not known`, 2);
   }
+  race("download");
   save();
 } else if (group === "run" && sub === "list") {
   const sha = flag("--commit");

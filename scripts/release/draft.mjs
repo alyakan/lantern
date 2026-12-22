@@ -2,8 +2,11 @@
 // What CI and the Ship card both need to know about a Mac release's draft. Every command here is something a person (or
 // Lantern's Ship card, from its checked-in recipe) can run by hand:
 //
-//   draft.mjs next-version              the version the next build is for: the newest one anyone holds, plus one patch
+//   draft.mjs next-version              the version the next build is for: the newest one anyone holds (tags the remote has), plus one patch
 //   draft.mjs version-for-tag v0.1.191  a tag build's version (refuses anything that isn't a plain vX.Y.Z)
+//   draft.mjs tag-state v0.1.191 <sha>  for a build a pushed tag started: `skip` when the release is already published (publishing
+//                                       made that tag) or its draft is this commit's, `build` when there is none, a refusal when the
+//                                       draft was built from another commit
 //   draft.mjs replace 0.1.191           deletes the older DRAFT of that version (never a published release)
 //   draft.mjs check-manifest 0.1.191    the draft's latest.json says that version and points at that release's files
 //   draft.mjs wait 0.1.191 <sha>        waits until the build of that commit has finished well and its draft is there
@@ -11,7 +14,8 @@
 //   draft.mjs hold-back 0.1.191         rollback: marks the published release a prerelease, so GitHub's "latest" (what the
 //                                       updater reads) goes back to the one before. It deletes nothing and never un-publishes.
 //
-// publish and hold-back take the release lock (lock.mjs) like the shell scripts do: one release at a time.
+// replace, publish and hold-back take the release lock (lock.mjs) like the shell scripts do: one release at a time. publish and
+// replace also read the release again, by its id, right before they change it, and refuse if it is not what they checked.
 
 // Nothing here builds anything. It reads git's tags and GitHub's releases through `gh` and prints what it found.
 import { spawnSync } from "node:child_process";
@@ -70,6 +74,31 @@ function localTags() {
   return run("git", ["tag", "-l", "v*"]).out.split("\n").filter(Boolean);
 }
 
+/**
+ * The v* tags the remote has, which is what counts: a tag only in this folder (a test, a tag never pushed) holds no number for
+ * anyone else, and a tag pushed since the last fetch does. Refuses when the remote can't be asked, since guessing the number then
+ * could reuse one.
+ */
+export function parseRemoteTags(text) {
+  return [...new Set(String(text).split("\n").map((l) => l.split("\t")[1] ?? "").filter((r) => r.startsWith("refs/tags/")).map((r) => r.slice("refs/tags/".length).replace(/\^\{\}$/, "")))];
+}
+function remoteTags() {
+  const r = run("git", ["ls-remote", "--tags", "origin", "v*"], { allowFail: true });
+  if (!r.ok) refuse(`could not ask the remote for its tags, so the next version can't be worked out: ${(r.err || "").trim().split("\n").slice(-1)[0]}`);
+  return parseRemoteTags(r.out);
+}
+
+/** One release by its id: the live state, not a listing's older copy. Null when it is gone. */
+function getRelease(id) {
+  const r = gh(["api", `repos/${REPO}/releases/${id}`], { allowFail: true });
+  if (!r.ok) return null;
+  try {
+    return JSON.parse(r.out || "null");
+  } catch {
+    return null;
+  }
+}
+
 const sleep = (seconds) => new Promise((r) => setTimeout(r, seconds * 1000));
 const pollSeconds = () => Number(process.env.DRAFT_POLL_SECONDS ?? 20);
 
@@ -126,7 +155,7 @@ async function main(argv) {
   switch (cmd) {
     case "next-version": {
       const releases = listReleases().map((r) => ({ tag: r.tag_name, draft: !!r.draft, prerelease: !!r.prerelease }));
-      const next = nextVersion({ tags: localTags(), releases });
+      const next = nextVersion({ tags: remoteTags(), releases });
       if (!next) refuse("there is no release or tag to count from");
       console.log(next);
       return;
@@ -136,17 +165,28 @@ async function main(argv) {
       console.log(a.slice(1));
       return;
     }
+    case "tag-state": {
+      // For a build started by a pushed tag: is there anything to build? Prints `build` or `skip` (the reason goes to stderr).
+      if (!TAG.test(a ?? "")) refuse(`"${a ?? ""}" is not a release tag like v0.1.191`);
+      const sha = shaArg(b);
+      const mine = listReleases().filter((r) => r.tag_name === a);
+      if (mine.some((r) => !r.draft)) {
+        console.error(`${a} is already published (publishing makes this tag): nothing to build`);
+        console.log("skip");
+      } else if (mine.length > 0) {
+        const other = mine.find((r) => r.target_commitish !== sha);
+        if (other) refuse(`${a} was pushed at ${sha.slice(0, 8)}, but there is already a draft of it built from ${String(other.target_commitish).slice(0, 8)}: publishing that draft would not be this commit. Delete the draft or the tag.`);
+        console.error(`there is already a draft of ${a}, built from this commit: nothing to build, publish the draft`);
+        console.log("skip");
+      } else {
+        console.log("build");
+      }
+      return;
+    }
     case "replace": {
       const version = versionArg(a);
       const tag = `v${version}`;
-      const mine = listReleases().filter((r) => r.tag_name === tag);
-      if (mine.some((r) => !r.draft)) refuse(`${tag} is already published: a published release is never deleted here`);
-      const remote = run("git", ["ls-remote", "--tags", "origin", tag], { allowFail: true });
-      if (localTags().includes(tag) || (remote.ok && remote.out.trim())) refuse(`the tag ${tag} already exists, so ${version} is taken`);
-      const drafts = mine.filter((r) => r.draft === true);
-      for (const d of drafts) gh(["api", "-X", "DELETE", `repos/${REPO}/releases/${d.id}`]);
-      console.log(drafts.length ? `deleted the older draft of ${tag}` : `no older draft of ${tag}`);
-      return;
+      return withReleaseLock(`replacing the draft of ${tag}`, () => replaceDraft(version, tag));
     }
     case "check-manifest": {
       const version = versionArg(a);
@@ -181,15 +221,38 @@ async function main(argv) {
       return withReleaseLock(`holding back ${a}`, () => holdBack(a));
     }
     default:
-      refuse("usage: draft.mjs next-version | version-for-tag <tag> | replace <version> | check-manifest <version> | wait <version> <sha> | publish <version> [sha] | hold-back <version>");
+      refuse("usage: draft.mjs next-version | version-for-tag <tag> | tag-state <tag> <sha> | replace <version> | check-manifest <version> | wait <version> <sha> | publish <version> [sha] | hold-back <version>");
   }
+}
+
+/**
+ * Deletes the older DRAFT of a version, by id. A publish (from the Ship card, on another machine) can promote a draft between the
+ * listing and the delete, so each one is read again by id right before it goes, and only a release that still is a draft is deleted.
+ * The delete itself can't be made conditional on GitHub's side: what is left is the few milliseconds between that read and the delete.
+ */
+function replaceDraft(version, tag) {
+  const mine = listReleases().filter((r) => r.tag_name === tag);
+  if (mine.some((r) => !r.draft)) refuse(`${tag} is already published: a published release is never deleted here`);
+  const remote = run("git", ["ls-remote", "--tags", "origin", tag], { allowFail: true });
+  if (localTags().includes(tag) || (remote.ok && remote.out.trim())) refuse(`the tag ${tag} already exists, so ${version} is taken`);
+  let deleted = 0;
+  for (const listed of mine.filter((r) => r.draft === true)) {
+    const now = getRelease(listed.id);
+    if (!now) continue; // already gone
+    if (now.draft !== true || now.tag_name !== tag) refuse(`the release ${tag} was published while this build was starting: it is not deleted`);
+    gh(["api", "-X", "DELETE", `repos/${REPO}/releases/${listed.id}`]);
+    deleted++;
+  }
+  console.log(deleted ? `deleted the older draft of ${tag}` : `no older draft of ${tag}`);
 }
 
 async function publish(a, b) {
   const version = versionArg(a);
   const tag = `v${version}`;
   if (b !== undefined) shaArg(b);
-  const draft = findRelease(version);
+  const drafts = listReleases().filter((r) => r.tag_name === tag);
+  if (drafts.length > 1) refuse(`there is more than one release called ${tag}: delete the extra ones on GitHub first`);
+  const draft = drafts[0];
   if (!draft) refuse(`there is no draft of ${tag} to publish`);
   if (!draft.draft) refuse(`${tag} is not a draft: it is already published`);
   const target = draft.target_commitish;
@@ -205,7 +268,13 @@ async function publish(a, b) {
   if (newest.status !== "completed") refuse(`the build of commit ${target.slice(0, 8)} is still running (${newest.status}): publish when it has finished`);
   if (newest.conclusion !== "success") refuse(`the build of commit ${target.slice(0, 8)} failed (${newest.conclusion || "no result"}): ${newest.url}`);
   checkManifest(version);
-  gh(["release", "edit", tag, "--repo", REPO, "--draft=false", "--tag", tag, "--target", target, "--latest"]);
+  // Everything above took a while, and a newer push's build may have replaced this draft since. The edit goes to this draft by its
+  // id (not by tag name, which would also reach a draft made after it), and only if it is still the draft that was checked.
+  const now = getRelease(draft.id);
+  if (!now) refuse(`the draft of ${tag} is gone: a newer build replaced it while this was checking it`);
+  if (now.draft !== true) refuse(`${tag} was published while this was checking it`);
+  if (now.target_commitish !== target) refuse(`the draft of ${tag} changed while this was checking it: it is for ${String(now.target_commitish).slice(0, 8)} now, not ${target.slice(0, 8)}`);
+  gh(["api", "-X", "PATCH", `repos/${REPO}/releases/${draft.id}`, "-F", "draft=false", "-f", `tag_name=${tag}`, "-f", `target_commitish=${target}`, "-f", "make_latest=true"]);
   console.log(`published ${tag} at ${target.slice(0, 8)}`);
   // What installed apps read is whichever release GitHub calls the latest: check that it is this one, now.
   const tries = Number(process.env.DRAFT_LATEST_TRIES ?? 6);

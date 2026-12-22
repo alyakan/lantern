@@ -44,6 +44,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.v.outputs.version }}
+      skip: ${{ steps.v.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,15 +61,24 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
+          skip=false
           if [ "$REF_TYPE" = tag ]; then
             version=$(node scripts/release/draft.mjs version-for-tag "$REF_NAME")
+            # Publishing a draft (the Ship card, draft.mjs publish) makes this very tag, which starts this workflow again. That
+            # release is built and finished, so nothing is built a second time over it. A tag pushed by hand for a version that has
+            # no release builds as before; one at another commit than that version's draft fails here, saying so.
+            state=$(node scripts/release/draft.mjs tag-state "$REF_NAME" "$GITHUB_SHA")
+            if [ "$state" = skip ]; then skip=true; fi
           else
             version=$(node scripts/release/draft.mjs next-version)
           fi
-          echo "This build is for $version"
+          echo "This build is for $version (skip: $skip)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
   pick:
+    needs: [version]
+    if: needs.version.outputs.skip != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -94,6 +104,7 @@ jobs:
 
   build:
     needs: [version, pick]
+    if: needs.version.outputs.skip != 'true'
     runs-on: ${{ needs.pick.outputs.mac == 'true' && fromJSON(vars.CI_RUNNER || '"macos-latest"') || 'macos-latest' }}
     env:
       # A self-hosted runner's background service sets no locale.
@@ -187,6 +198,7 @@ jobs:
 
   release:
     needs: [version, build]
+    if: needs.version.outputs.skip != 'true'
     runs-on: macos-latest
     # The Apple signing secrets live in this environment. Its deployment rules must allow `main` and v* tags.
     environment: release
