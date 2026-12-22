@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerWords, tapPoint, variationsAnswer, variationsOf } from "./shape";
+import { answerWords, KEEP_ANSWER, knobShown, knobsOf, knobStep, tapPoint, variationsAnswer, variationsOf } from "./shape";
 
 const two = { title: "Corners", variations: [{ label: "A", width: 10, height: 20 }, { label: "B", note: "rounder", width: 10, height: 20 }] };
 
@@ -46,5 +46,44 @@ describe("answerWords", () => {
     expect(answerWords(undefined, ["A"])).toBe("Answered");
     expect(answerWords("not json", ["A"])).toBe("Answered");
     expect(answerWords(variationsAnswer("use", 7, "", null), ["A"])).toBe("Answered");
+  });
+});
+
+describe("knobsOf", () => {
+  const card = { title: "Card", app: "Tweaks Example", tweaks: [{ id: "Card radius", kind: "number", min: 4, max: 32, default: 18, value: 20 }, { id: "Haptic strength", kind: "haptic", min: 0.1, max: 1, default: 0.6, value: 0.6 }] };
+  it("reads the app's name and each knob with its range and where it is", () => {
+    expect(knobsOf(card)).toEqual({ title: "Card", app: "Tweaks Example", tweaks: card.tweaks });
+  });
+  it("leaves out a knob that isn't a number or has no range, and is null when none is left", () => {
+    const bad = [{ id: "x", kind: "number", min: 0, max: "big", default: 0, value: 0 }, { id: "y", min: 5, max: 5, default: 5, value: 5 }, { id: "z", min: 0, max: 1, default: 0, value: NaN }];
+    expect(knobsOf({ ...card, tweaks: [...bad, card.tweaks[0]] })?.tweaks.map((k) => k.id)).toEqual(["Card radius"]);
+    for (const input of [null, "x", {}, { title: "t" }, { title: "t", app: "a", tweaks: [] }, { ...card, tweaks: bad }]) {
+      expect(knobsOf(input)).toBeNull();
+    }
+  });
+  it("keeps a value inside the range it was shown with", () => {
+    expect(knobsOf({ ...card, tweaks: [{ ...card.tweaks[0], value: 99 }] })?.tweaks[0].value).toBe(32);
+  });
+});
+
+describe("knob display", () => {
+  it("steps a whole number for wide ranges and hundredths for narrow ones", () => {
+    expect(knobStep({ min: 4, max: 32 })).toBe(1);
+    expect(knobStep({ min: 0, max: 0.6 })).toBe(0.01);
+    expect(knobStep({ min: 0.1, max: 1 })).toBe(0.01);
+  });
+  it("shows a value with as many decimals as its step", () => {
+    expect(knobShown({ min: 4, max: 32 }, 18)).toBe("18");
+    expect(knobShown({ min: 0, max: 0.6 }, 0.25)).toBe("0.25");
+    expect(knobShown({ min: 0, max: 0.6 }, 0.3)).toBe("0.30");
+  });
+});
+
+describe("keeping knobs", () => {
+  it("says only that it keeps: the values come from the app, never from the card", () => {
+    expect(JSON.parse(KEEP_ANSWER)).toEqual({ choice: "keep" });
+  });
+  it("words the saved answer", () => {
+    expect(answerWords(KEEP_ANSWER, [])).toBe("You kept the knobs");
   });
 });

@@ -41,6 +41,7 @@ pub mod session;
 pub mod setup;
 pub mod shape;
 pub mod shape_images;
+pub mod tweaks;
 pub mod shell;
 pub mod skills;
 pub mod slots;
@@ -1073,6 +1074,18 @@ impl remote::gateway::Host for RemoteHost {
         let app = self.app.clone();
         let (slot, request_id) = (slot.to_string(), request_id.to_string());
         Box::pin(async move { app.state::<AppState>().slots.get(&slot).ok()?.bridge.pending_image(&request_id, index) })
+    }
+
+    fn tweak_set(&self, slot: &str, request_id: &str, id: &str, value: f64) -> remote::gateway::BoxFut<Result<f64, String>> {
+        let app = self.app.clone();
+        let (slot, request_id, id) = (slot.to_string(), request_id.to_string(), id.to_string());
+        Box::pin(async move { knob_link(&app.state::<AppState>(), &slot, &request_id)?.set(&id, value).await })
+    }
+
+    fn tweak_replay(&self, slot: &str, request_id: &str) -> remote::gateway::BoxFut<Result<(), String>> {
+        let app = self.app.clone();
+        let (slot, request_id) = (slot.to_string(), request_id.to_string());
+        Box::pin(async move { knob_link(&app.state::<AppState>(), &slot, &request_id)?.replay().await })
     }
 
     fn wake(&self, slot: &str) -> Result<(), String> {
@@ -5053,6 +5066,24 @@ fn permission_image(state: State<'_, AppState>, slot: String, request_id: String
     Ok(remote::protocol::RemoteImage { media_type: "image/jpeg".into(), data: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &picture.jpeg) })
 }
 
+/// The running app a waiting Knobs card holds, or why there is none (the card was answered, withdrawn or never a Knobs card).
+fn knob_link(state: &AppState, slot: &str, request_id: &str) -> Result<std::sync::Arc<tweaks::KnobLink>, String> {
+    state.slots.get(slot)?.bridge.knobs(request_id).ok_or_else(|| "That card is closed.".to_string())
+}
+
+/// Turns one knob of a waiting Knobs card in the running app, and says what the app has now (it clamps to its own range).
+#[tauri::command]
+async fn tweak_set(state: State<'_, AppState>, slot: String, request_id: String, id: String, value: f64) -> Result<remote::protocol::RemoteKnobValue, String> {
+    let link = knob_link(&state, &slot, &request_id)?;
+    Ok(remote::protocol::RemoteKnobValue { value: link.set(&id, value).await? })
+}
+
+/// Plays the waiting Knobs card's animation again in the running app.
+#[tauri::command]
+async fn tweak_replay(state: State<'_, AppState>, slot: String, request_id: String) -> Result<(), String> {
+    knob_link(&state, &slot, &request_id)?.replay().await
+}
+
 #[tauri::command]
 async fn respond_permission(state: State<'_, AppState>, slot: String, request_id: String, allow: bool, message: Option<String>, updated_input: Option<serde_json::Value>) -> Result<(), String> {
     answer_prompt(&state, &slot, &request_id, allow, message, updated_input, remote::SENT_BY_DESKTOP).await
@@ -5389,8 +5420,12 @@ async fn answer_prompt(state: &AppState, slot: &str, request_id: &str, allow: bo
     let s = state.slots.get(slot)?;
     // A card of versions or knobs takes only its own choices (an Allow with anything else is no pick, from the window or a phone).
     let card = s.bridge.pending().into_iter().find(|p| p.request_id == request_id).filter(|p| shape::is_card(&p.tool_name));
+    let mut message = message;
     if let Some(card) = &card {
-        shape::check_answer(&card.tool_name, &card.input, allow, message.as_deref())?;
+        // A Knobs Keep is answered with the values the app has, which the app is asked for here.
+        if let Some(said) = shape::card_answer(&s.bridge, card, allow, message.as_deref()).await? {
+            message = Some(said);
+        }
     }
     // A card the agent raised in its own protocol takes the answers too (an ACP agent's question).
     let mut answered = s.bridge.respond(request_id, allow, message, updated_input.clone());
@@ -6651,6 +6686,8 @@ pub fn run() {
             change_summary,
             respond_permission,
             permission_image,
+            tweak_set,
+            tweak_replay,
             steps_guide,
             list_open_prs,
             pr_watch,

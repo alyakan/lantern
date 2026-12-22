@@ -168,3 +168,147 @@ struct VariationsAnswerTests {
         #expect(answerWords(nil, labels: labels) == "Answered")
     }
 }
+
+private func knobsCard(_ tweaks: [JSONValue]? = nil) -> JSONValue {
+    let knob = { (id: String, min: Double, max: Double, dflt: Double, value: Double) -> JSONValue in
+        .object(["id": .string(id), "kind": .string("number"), "min": .number(min), "max": .number(max), "default": .number(dflt), "value": .number(value)])
+    }
+    return .object(["title": .string("Readiness card"), "app": .string("Tweaks Example"), "tweaks": .array(tweaks ?? [knob("Card radius", 4, 32, 18, 20), knob("Spring bounce", 0, 0.6, 0.25, 0.25)])])
+}
+
+@Suite("Reading a Knobs card")
+struct KnobsInputTests {
+    @Test func readsTheAppsNameAndEachKnobWithItsRangeAndWhereItIs() throws {
+        let view = try #require(knobsOf(knobsCard()))
+        #expect(view.title == "Readiness card" && view.app == "Tweaks Example")
+        #expect(view.knobs.map(\.id) == ["Card radius", "Spring bounce"])
+        #expect(view.knobs[0].min == 4 && view.knobs[0].max == 32 && view.knobs[0].defaultValue == 18 && view.knobs[0].value == 20)
+    }
+
+    @Test func aKnobWithNoRealRangeIsLeftOutAndACardWithNoneIsNotACard() throws {
+        let broken: JSONValue = .object(["id": .string("x"), "min": .number(5), "max": .number(5), "default": .number(5), "value": .number(5)])
+        let words: JSONValue = .object(["id": .string("y"), "min": .string("a"), "max": .number(5), "default": .number(5), "value": .number(5)])
+        let good = try #require(knobsOf(knobsCard()))
+        #expect(try #require(knobsOf(knobsCard([broken, words] + [.object(["id": .string("ok"), "min": .number(0), "max": .number(1), "default": .number(0), "value": .number(1)])]))).knobs.map(\.id) == ["ok"])
+        #expect(knobsOf(knobsCard([broken, words])) == nil)
+        #expect(knobsOf(knobsCard([])) == nil)
+        #expect(knobsOf(nil) == nil)
+        #expect(knobsOf(.object(["title": .string("t")])) == nil)
+        #expect(good.knobs.count == 2)
+    }
+
+    @Test func aValueOutsideItsRangeIsHeldInsideIt() throws {
+        let out: JSONValue = .object(["id": .string("r"), "min": .number(4), "max": .number(32), "default": .number(18), "value": .number(99)])
+        #expect(try #require(knobsOf(knobsCard([out]))).knobs[0].value == 32)
+    }
+}
+
+@Suite("Turning knobs")
+struct KnobsDraftTests {
+    private func draft() throws -> KnobsDraft { try KnobsDraft(view: #require(knobsOf(knobsCard()))) }
+
+    @Test func startsWhereTheAppIs() throws {
+        let d = try draft()
+        #expect(d.value("Card radius") == 20 && d.value("Spring bounce") == 0.25)
+    }
+
+    @Test func aTurnIsHeldInsideTheRangeAndOnlyForAKnobTheCardHas() throws {
+        var d = try draft()
+        #expect(d.turn("Card radius", to: 99) == 32)
+        #expect(d.value("Card radius") == 32)
+        #expect(d.turn("Card radius", to: -5) == 4)
+        #expect(d.turn("Nope", to: 1) == nil)
+        #expect(d.value("Nope") == nil)
+        #expect(d.turn("Card radius", to: .nan) == nil)
+        #expect(d.value("Card radius") == 4)
+    }
+
+    @Test func whatTheAppSaysItHasReplacesWhatWasAskedFor() throws {
+        var d = try draft()
+        _ = d.turn("Card radius", to: 30)
+        d.applied("Card radius", 28)
+        #expect(d.value("Card radius") == 28)
+    }
+
+    @Test func keepSaysOnlyThatItKeepsSoTheValuesCanOnlyComeFromTheApp() throws {
+        #expect(json(keepAnswer)["choice"] as? String == "keep" && json(keepAnswer).count == 1)
+        #expect(answerWords(keepAnswer, labels: []) == "You kept the knobs")
+    }
+
+    @Test func aStepIsWholeForAWideRangeAndAHundredthForANarrowOne() {
+        #expect(knobStep(min: 4, max: 32) == 1)
+        #expect(knobStep(min: 0, max: 0.6) == 0.01)
+        #expect(knobShown(min: 4, max: 32, 18) == "18")
+        #expect(knobShown(min: 0, max: 0.6, 0.3) == "0.30")
+    }
+}
+
+@MainActor
+@Suite("Sending a dragged knob")
+struct KnobPumpTests {
+    struct Gone: Error, LocalizedError {
+        var errorDescription: String? { "The app is gone." }
+    }
+
+    final class Log {
+        var sent: [Double] = []
+        var shown: [Double] = []
+        var errors: [String?] = []
+        var fail = false
+    }
+
+    private func pump(_ log: Log, gate: AsyncStream<Void>? = nil) -> KnobPump {
+        KnobPump(gap: .milliseconds(1), deliver: { _, value in
+            log.sent.append(value)
+            if let gate { for await _ in gate { break } }
+            if log.fail { throw Gone() }
+            return value
+        }, applied: { _, now in log.shown.append(now) }, failed: { log.errors.append($0) })
+    }
+
+    @Test func aFastDragSendsTheFirstAndTheLatestNotEveryStep() async {
+        let log = Log()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let p = pump(log, gate: gate)
+        p.turn("r", to: 1)
+        // The first value is on its way (held at the gate) while the rest of the drag comes in.
+        for _ in 0 ..< 5 { await Task.yield() }
+        for v in [2.0, 3, 4, 5] { p.turn("r", to: v) }
+        open.yield()
+        open.yield()
+        await p.landed()
+        #expect(log.sent == [1, 5])
+        // Only the latest is shown once it lands: the older answer would make the slider jump back.
+        #expect(log.shown == [5])
+    }
+
+    @Test func differentKnobsAreEachSent() async {
+        let log = Log()
+        let p = pump(log)
+        p.turn("a", to: 1)
+        p.turn("b", to: 2)
+        await p.landed()
+        #expect(log.sent == [1, 2])
+    }
+
+    @Test func aFailureIsReportedAndRemembered() async {
+        let log = Log()
+        log.fail = true
+        let p = pump(log)
+        p.turn("a", to: 1)
+        await p.landed()
+        #expect(p.failed)
+        #expect(log.errors == ["The app is gone."])
+        log.fail = false
+        p.turn("a", to: 2)
+        await p.landed()
+        #expect(!p.failed)
+        #expect(log.errors == ["The app is gone.", nil])
+    }
+
+    @Test func landedIsImmediateWhenNothingWasTurned() async {
+        let p = pump(Log())
+        await p.landed()
+        #expect(!p.failed)
+    }
+}

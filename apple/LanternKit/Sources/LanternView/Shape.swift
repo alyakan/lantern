@@ -136,7 +136,95 @@ public func answerWords(_ saved: String?, labels: [String]) -> String {
         if let i = object["index"] as? Int, labels.indices.contains(i) { return "You picked \(labels[i])" }
     case "mix": return "You asked for a mix"
     case "none": return "You picked none of these"
+    case "keep": return "You kept the knobs"
     default: break
     }
     return "Answered"
+}
+
+// MARK: Knobs
+
+/// One knob of a Knobs card (show_knobs): its name, its range, where it started and where it is.
+public struct Knob: Equatable, Hashable, Sendable {
+    public var id: String
+    public var kind: String
+    public var min: Double
+    public var max: Double
+    public var defaultValue: Double
+    public var value: Double
+
+    public init(id: String, kind: String = "number", min: Double, max: Double, defaultValue: Double, value: Double) {
+        self.id = id
+        self.kind = kind
+        self.min = min
+        self.max = max
+        self.defaultValue = defaultValue
+        self.value = value
+    }
+}
+
+public struct KnobsView: Equatable, Sendable {
+    public var title: String
+    public var app: String
+    public var knobs: [Knob]
+
+    public init(title: String, app: String, knobs: [Knob]) {
+        self.title = title
+        self.app = app
+        self.knobs = knobs
+    }
+}
+
+/// What a Knobs card shows; nil when its input isn't one. A knob with no real range is left out and a value is held in its range.
+public func knobsOf(_ input: JSONValue?) -> KnobsView? {
+    guard let title = input["title"].string, let app = input["app"].string else { return nil }
+    var knobs: [Knob] = []
+    for item in input["tweaks"].list {
+        guard let id = item["id"].string, let lo = item["min"].number, let hi = item["max"].number, let now = item["value"].number, let start = item["default"].number,
+              [lo, hi, now, start].allSatisfy(\.isFinite), hi > lo else { continue }
+        knobs.append(Knob(id: id, kind: item["kind"].string ?? "number", min: lo, max: hi, defaultValue: start, value: Swift.min(hi, Swift.max(lo, now))))
+    }
+    return knobs.isEmpty ? nil : KnobsView(title: title, app: app, knobs: knobs)
+}
+
+/// How fine a knob's slider moves: whole numbers over a wide range, hundredths over a narrow one.
+public func knobStep(min: Double, max: Double) -> Double {
+    max - min > 2 ? 1 : 0.01
+}
+
+/// A knob's value as the card writes it, with as many decimals as its step.
+public func knobShown(min: Double, max: Double, _ value: Double) -> String {
+    String(format: knobStep(min: min, max: max) == 1 ? "%.0f" : "%.2f", value)
+}
+
+/// Keep, as Lantern's helper reads it. It carries no values: Lantern asks the app where each knob is.
+public let keepAnswer = #"{"choice":"keep"}"#
+
+/// A Knobs card as it is being turned: where each knob is on the card (what the app said last, or what was just asked for).
+public struct KnobsDraft: Equatable, Sendable {
+    public let view: KnobsView
+    private var values: [String: Double]
+
+    public init(view: KnobsView) {
+        self.view = view
+        values = Dictionary(uniqueKeysWithValues: view.knobs.map { ($0.id, $0.value) })
+    }
+
+    public func value(_ id: String) -> Double? {
+        values[id]
+    }
+
+    /// Turns a knob on the card, held in its range; the value to send, or nil for a knob the card doesn't have or a number that isn't one.
+    public mutating func turn(_ id: String, to value: Double) -> Double? {
+        guard let knob = view.knobs.first(where: { $0.id == id }), value.isFinite else { return nil }
+        let held = Swift.min(knob.max, Swift.max(knob.min, value))
+        values[id] = held
+        return held
+    }
+
+    /// What the app says the knob has now (it clamps to its own range): that is what the card shows.
+    public mutating func applied(_ id: String, _ value: Double) {
+        guard values[id] != nil, value.isFinite else { return }
+        values[id] = value
+    }
 }

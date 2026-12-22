@@ -1,6 +1,7 @@
 use super::catalogue::{self, Offer};
 use super::protocol::{decision_json, BridgeRequest, BridgeResponse};
 use crate::shape::{self, VariationsAnswer, VariationsArgs};
+use crate::tweaks::{KnobsAnswer, KnobsArgs};
 use serde_json::{json, Value};
 
 /// The name the app shows for a reproduce request (not a real tool, so it can't clash with one).
@@ -189,6 +190,26 @@ impl Server {
                     }
                 }
                 Err(text) => result_json(format!("{text} Nothing was picked."), true),
+            },
+            // A running Debug app's knobs for the user to turn by hand (LanternTweaks). The app opens the connection when the card is
+            // asked for and refuses, saying why, if the app isn't running; the answer's values are the app's own, read when the user
+            // kept them. Anything but that is nothing kept.
+            shape::KNOBS_TOOL => match KnobsArgs::parse(args) {
+                Ok(a) => {
+                    let resp = ask(BridgeRequest::permission(shape::KNOBS.into(), a.input(), None));
+                    if resp.failed {
+                        let why = resp.message.filter(|_| !resp.allow).unwrap_or_else(|| "Lantern couldn't show the card.".into());
+                        return result_json(format!("{why} Nothing was kept."), true);
+                    }
+                    if !resp.allow {
+                        return json!({"content": [{"type": "text", "text": "The user closed the card without keeping the changes. The app is back as it was."}]});
+                    }
+                    match KnobsAnswer::parse(resp.message.as_deref().unwrap_or("")) {
+                        Ok(answer) => json!({"content": [{"type": "text", "text": answer.says(&a.title, &a.app)}]}),
+                        Err(why) => result_json(format!("The card's answer wasn't a keep ({why}) Ask the user in your message. Nothing was kept."), true),
+                    }
+                }
+                Err(text) => result_json(format!("{text} Nothing was kept."), true),
             },
             "reproduce" if self.offer.steps => {
                 let resp = ask(BridgeRequest::permission(REPRODUCE.into(), args.clone(), None));
@@ -1081,6 +1102,95 @@ mod tests {
         assert_eq!(called["result"]["isError"], true);
     }
 
+    fn knobs_call(args: Value) -> Value {
+        json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "show_knobs", "arguments": args}})
+    }
+
+    fn kept(values: &str) -> impl Fn(BridgeRequest) -> BridgeResponse + '_ {
+        move |_| BridgeResponse { allow: true, message: Some(format!(r#"{{"choice":"keep","values":{values}}}"#)), updated_input: None, failed: false }
+    }
+
+    #[test]
+    fn show_knobs_asks_by_app_and_returns_the_kept_values_with_every_name_quoted() {
+        for offer in [Offer::default(), LEAD, STEPS, READER] {
+            let seen = std::cell::RefCell::new(None);
+            let r = handle_message_as(&knobs_call(json!({"app": "com.example.App", "title": "Card", "tweaks": ["Card radius"]})), &|req| {
+                *seen.borrow_mut() = Some(req);
+                BridgeResponse { allow: true, message: Some(r#"{"choice":"keep","values":{"Card radius":22,"Spring \"bounce\"":0.25}}"#.into()), updated_input: None, failed: false }
+            }, offer)
+            .unwrap();
+            let text = r["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.starts_with("The user kept these knob values for \"Card\" in \"com.example.App\": "), "{text}");
+            assert!(text.contains("\"Card radius\" = 22") && text.contains(r#""Spring \"bounce\"" = 0.25"#), "{text}");
+            assert_eq!(text.lines().count(), 1);
+            assert!(r["result"].get("isError").is_none());
+            let req = seen.borrow().clone().unwrap();
+            assert_eq!((req.tool_name.as_str(), req.tool_use_id, req.orchestra, req.network, req.review, req.git), ("Knobs", None, false, false, false, false), "{offer:?}");
+            assert_eq!(req.input["app"], "com.example.App");
+            assert_eq!(req.input["tweaks"][0], "Card radius");
+        }
+    }
+
+    #[test]
+    fn show_knobs_closed_or_with_no_app_to_show_says_nothing_was_kept_and_why() {
+        let call = knobs_call(json!({"app": "com.example.App"}));
+        let r = handle_message(&call, &answer(false, None)).unwrap();
+        assert_eq!(r["result"]["content"][0]["text"], "The user closed the card without keeping the changes. The app is back as it was.");
+        // The app isn't running: the refusal's own words, and no card.
+        let r = handle_message(&call, &|_| BridgeResponse { allow: false, message: Some("com.example.App isn't running on the Simulator with LanternTweaks.".into()), updated_input: None, failed: true }).unwrap();
+        assert_eq!(r["result"]["isError"], true);
+        assert_eq!(r["result"]["content"][0]["text"], "com.example.App isn't running on the Simulator with LanternTweaks. Nothing was kept.");
+        let r = handle_message(&call, &|req| ask_bridge(Some("/nonexistent/lantern.sock"), &req)).unwrap();
+        assert_eq!(r["result"]["isError"], true);
+        assert!(!r["result"]["content"][0]["text"].as_str().unwrap().contains("kept these"));
+    }
+
+    #[test]
+    fn show_knobs_with_an_allow_that_is_not_keep_is_nothing_kept() {
+        for message in [None, Some("fine"), Some(r#"{"choice":"use","index":0}"#), Some(r#"{"choice":"keep"}"#), Some(r#"{"choice":"keep","values":{"a":"big"}}"#)] {
+            let r = handle_message(&knobs_call(json!({"app": "com.example.App"})), &|_| BridgeResponse { allow: true, message: message.map(String::from), updated_input: None, failed: false }).unwrap();
+            assert_eq!(r["result"]["isError"], true, "{message:?}");
+            assert!(r["result"]["content"][0]["text"].as_str().unwrap().ends_with("Nothing was kept."), "{message:?}");
+        }
+        let r = handle_message(&knobs_call(json!({"app": "com.example.App"})), &kept(r#"{"Card radius":22}"#)).unwrap();
+        assert!(r["result"].get("isError").is_none());
+    }
+
+    #[test]
+    fn show_knobs_with_input_that_does_not_fit_is_refused_without_asking() {
+        let called = std::cell::Cell::new(false);
+        let ask = |_: BridgeRequest| {
+            called.set(true);
+            BridgeResponse { allow: true, message: None, updated_input: None, failed: false }
+        };
+        for args in [
+            json!({}),
+            json!({"app": ""}),
+            json!({"app": "../../etc"}),
+            json!({"app": "a.b", "tweaks": "all"}),
+            json!({"app": "a.b", "host": "192.168.1.5"}),
+            json!({"app": "a.b", "title": "two\nlines"}),
+        ] {
+            let r = handle_message(&knobs_call(args.clone()), &ask).unwrap();
+            assert_eq!(r["result"]["isError"], true, "{args}");
+            assert!(r["result"]["content"][0]["text"].as_str().unwrap().ends_with("Nothing was kept."), "{args}");
+        }
+        assert!(!called.get(), "a call that didn't fit reached the user");
+    }
+
+    #[test]
+    fn show_knobs_is_listed_and_named_in_the_instructions_of_every_chat_but_a_lean_one() {
+        for offer in [Offer::default(), LEAD, STEPS, READER] {
+            let tools = handle_message_as(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), &allow_all, offer).unwrap();
+            assert!(tool_names(&tools).contains(&"show_knobs".to_string()), "{offer:?}");
+            let init = handle_message_as(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}), &allow_all, offer).unwrap();
+            assert!(init["result"]["instructions"].as_str().unwrap().contains("show_knobs"), "{offer:?}");
+        }
+        let lean = Offer { lean: true, ..Offer::default() };
+        let tools = handle_message_as(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), &allow_all, lean).unwrap();
+        assert!(!tool_names(&tools).contains(&"show_knobs".to_string()));
+    }
+
     #[test]
     fn an_unknown_tool_is_an_error_naming_the_tools_there_are_and_only_approve_is_a_permission_prompt() {
         let called = std::cell::Cell::new(false);
@@ -1094,7 +1204,7 @@ mod tests {
         assert_eq!(r["result"]["isError"], true);
         let text = r["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.starts_with("Lantern has no tool \"frobnicate\". Its tools here are: steps_guide, review_target, request_approval, network_requests"), "{text}");
-        assert!(!text.contains("approve") && !text.contains("start_thread") && text.ends_with("todo_done, enter_worktree, web_ask, web_note, checklist_set, show_variations."), "{text}");
+        assert!(!text.contains("approve") && !text.contains("start_thread") && text.ends_with("todo_done, enter_worktree, web_ask, web_note, checklist_set, show_variations, show_knobs."), "{text}");
         let tools = handle_message(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), &allow_all).unwrap();
         let approve = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "approve").unwrap().clone();
         assert_eq!(approve["description"], "Internal: Claude Code's permission prompt. Lantern calls it for the CLI; never call it yourself.");
@@ -1153,7 +1263,7 @@ mod tests {
     #[test]
     fn only_the_main_agents_helper_lists_the_orchestra_tools() {
         let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
-        let every_chats: Vec<&str> = ["approve", "steps_guide", "review_target", "request_approval"].into_iter().chain(crate::network::TOOLS.iter().copied()).chain(crate::storage::TOOLS.iter().copied()).chain(crate::dashboard_tools::TOOLS.iter().copied()).chain(crate::todos::TOOLS.iter().copied()).chain([crate::workdir::TOOL]).chain(crate::webclaude::CHAT_TOOLS.iter().copied()).chain([CHECKLIST_TOOL, shape::VARIATIONS_TOOL]).collect();
+        let every_chats: Vec<&str> = ["approve", "steps_guide", "review_target", "request_approval"].into_iter().chain(crate::network::TOOLS.iter().copied()).chain(crate::storage::TOOLS.iter().copied()).chain(crate::dashboard_tools::TOOLS.iter().copied()).chain(crate::todos::TOOLS.iter().copied()).chain([crate::workdir::TOOL]).chain(crate::webclaude::CHAT_TOOLS.iter().copied()).chain([CHECKLIST_TOOL, shape::VARIATIONS_TOOL, shape::KNOBS_TOOL]).collect();
         assert_eq!(tool_names(&handle_message_as(&list, &allow_all, Offer::default()).unwrap()), every_chats);
         let names = tool_names(&handle_message_as(&list, &allow_all, LEAD).unwrap());
         assert_eq!(names[..every_chats.len()], every_chats);

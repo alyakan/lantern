@@ -1338,3 +1338,25 @@ struct CoordinatorRequestTests {
         #expect(s.ops("answer") == [.answer(.init(allow: true, answers: nil, message: #"{"choice":"use","index":1}"#, requestId: "v1", slot: "a"))])
     }
 }
+
+@Suite("Knobs")
+@MainActor
+struct KnobSyncTests {
+    @Test func turnsAKnobAndReplaysOnlyOnAMacThatListsShapeitlive() async throws {
+        let r = Rig()
+        let old = FakeSession(epoch: 7, features: [])
+        r.sync.onSession(old)
+        await settle()
+        await #expect(throws: SyncError("Update Lantern on your Mac to see this.")) { try await r.sync.tweakSet("a", requestId: "k1", id: "Card radius", value: 12) }
+        await #expect(throws: SyncError("Update Lantern on your Mac to see this.")) { try await r.sync.tweakReplay("a", requestId: "k1") }
+        #expect(old.asked.filter { $0.op == "tweak_set" || $0.op == "tweak_replay" }.isEmpty)
+        let s = FakeSession(epoch: 8, answers: ["tweak_set": .object(["value": .number(10)])], features: ["shapeitlive"])
+        r.sync.onSession(s)
+        await settle()
+        // What the app has now comes back (it clamps), not what was asked.
+        #expect(try await r.sync.tweakSet("a", requestId: "k1", id: "Card radius", value: 12) == 10)
+        try await r.sync.tweakReplay("a", requestId: "k1")
+        #expect(s.ops("tweak_set") == [.tweakSet(.init(id: "Card radius", requestId: "k1", slot: "a", value: 12))])
+        #expect(s.ops("tweak_replay") == [.tweakReplay(.init(requestId: "k1", slot: "a"))])
+    }
+}

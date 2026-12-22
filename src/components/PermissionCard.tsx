@@ -9,6 +9,7 @@ import { providerName } from "../lib/provider";
 import type { NewRule } from "../types";
 import { KNOBS_TOOL, VARIATIONS_TOOL } from "../lib/shape";
 import { VariationsCard } from "./VariationsCard";
+import { KnobsCard } from "./KnobsCard";
 
 type PermissionItem = Extract<ChatItem, { type: "permission" }>;
 
@@ -64,6 +65,7 @@ export function PermissionCard({ item, onDecide, docked = false, from }: { item:
   if (item.toolName === REPRODUCE_TOOL) return <ReproduceCard item={item} onDecide={onDecide} />;
   if (item.toolName === APPROVAL_TOOL) return <ApprovalCard item={item} onDecide={onDecide} />;
   if (item.toolName === VARIATIONS_TOOL) return <VariationsCard item={item} onDecide={onDecide} />;
+  if (item.toolName === KNOBS_TOOL) return <KnobsCard item={item} onDecide={onDecide} />;
   return <ToolCard item={item} onDecide={onDecide} docked={docked} />;
 }
 

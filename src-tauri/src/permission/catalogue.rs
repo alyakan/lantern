@@ -63,7 +63,8 @@ fn every_tool() -> String {
 - checklist_set: your plan for work of three or more steps, shown as this chat's checklist above the user's message box and on their phone. Send the whole list each time and keep it current; this Claude Code has no TodoWrite, so this is how you keep a plan.
 - todo_list, todo_add, todo_done: the user's own to-do list for this project, in the Todos tab (not your checklist). Read it when they mention their to-dos; add items when they ask (a due date makes Lantern remind them); tick one off only when its work is really done. You can't reword, reopen or delete items.
 - request_approval: ask the user to approve one named action that is hard to reverse or outward-facing (merging a pull request, pushing a tag or a branch, publishing a release, deleting something outside your own worktree). It waits for them and returns their answer, with their note. A yes covers exactly that action and nothing more; Lantern does not run it, you do.
-- show_variations: show the user 2 to 4 pictures of the same screen (real builds you photographed with `xcrun simctl io <udid> screenshot`) as a card to swipe through. They pick one, ask for a mix, or say none, and may tap a spot on a picture. It waits and returns what they chose, with their note and the spot.",
+- show_variations: show the user 2 to 4 pictures of the same screen (real builds you photographed with `xcrun simctl io <udid> screenshot`) as a card to swipe through. They pick one, ask for a mix, or say none, and may tap a spot on a picture. It waits and returns what they chose, with their note and the spot.
+- show_knobs: show the user sliders for a RUNNING Debug app's knobs (an app that uses the LanternTweaks package and calls Tweaks.start()), on the Simulator or a device on the local network. They change the app live, press Replay to play an animation again and Keep when it feels right. It waits and returns the kept values: then write them into the code. If the app isn't running it says so at once.",
     );
     text.push('\n');
     text.push_str(crate::webclaude::CHAT_INSTRUCTIONS);
@@ -147,6 +148,26 @@ fn variations_tool() -> Value {
                 }, "required": ["label", "image_path"], "additionalProperties": false}}
             },
             "required": ["title", "variations"],
+            "additionalProperties": false
+        }
+    })
+}
+
+/// The Knobs card's tool: sliders for a running Debug app's tweaks (the LanternTweaks package), live.
+fn knobs_tool() -> Value {
+    json!({
+        "name": crate::shape::KNOBS_TOOL,
+        "description": "Show the user sliders for the knobs (corner radius, padding, spring bounce, haptic strength...) of a RUNNING Debug app that uses the LanternTweaks package and has called Tweaks.start(), on the iOS Simulator or on a device on the local network, and wait. They drag the sliders (the running app changes at once, no rebuild), press Replay to play an animation again, and press Keep when it feels right. Returns the values they kept: then write them into the code. Closing the card puts the app back as it was. The app must be running with the screen on that reads the knobs (Tweaks.number(...)); if it isn't, the result is an error saying so. For a device give `host` (an address on the local network) and `port`; leave both out for the Simulator.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "app": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The app's bundle identifier: \"com.example.MyApp\"."},
+                "title": {"type": "string", "minLength": 1, "maxLength": 120, "description": "What is being tuned, on one line: \"Readiness card\". Defaults to the app."},
+                "tweaks": {"type": "array", "maxItems": 64, "items": {"type": "string", "maxLength": 60}, "description": "Only these knobs, by name. Leave out for all of the app's knobs."},
+                "host": {"type": "string", "maxLength": 253, "description": "A device's address on the local network (192.168.x.x or name.local). Leave out for the Simulator."},
+                "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "description": "The port the device's app listens on (printed in its console). Needed with host."}
+            },
+            "required": ["app"],
             "additionalProperties": false
         }
     })
@@ -313,6 +334,7 @@ const HINTS: &[(&str, &str, bool, bool, bool)] = &[
     ("web_note", "Leave web Claude a note", false, false, false),
     ("checklist_set", "Set the chat's checklist", false, false, true),
     ("show_variations", "Show versions of a screen to pick from", false, false, false),
+    ("show_knobs", "Show a running app's knobs to tune by hand", false, false, false),
     ("start_thread", "Start a thread", false, false, false),
     ("list_threads", "List threads", true, false, true),
     ("read_thread", "Read a thread's conversation", true, false, true),
@@ -352,6 +374,7 @@ pub fn tool_list(offer: Offer, version: &str) -> Vec<Value> {
     tools.extend(crate::webclaude::chat_tool_list());
     tools.push(checklist_tool());
     tools.push(variations_tool());
+    tools.push(knobs_tool());
     if offer.orchestrator {
         tools.extend(orchestra_tools());
     }

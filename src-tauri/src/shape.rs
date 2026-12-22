@@ -188,8 +188,21 @@ pub fn check_answer(tool_name: &str, input: &Value, allow: bool, message: Option
     let message = message.ok_or("That card needs a choice, not Allow.")?;
     match tool_name {
         VARIATIONS => VariationsAnswer::parse(message, input["variations"].as_array().map_or(0, Vec::len)).map(|_| ()),
+        KNOBS => crate::tweaks::check_keep(message),
         _ => Err("That card can't be answered this way.".into()),
     }
+}
+
+/// What a card's answer becomes before the chat reads it: checked, and for Knobs, a Keep takes the values the app has now (asked
+/// of the app through the card's connection, so what a client claims is never what comes back). None: nothing to change.
+pub async fn card_answer(bridge: &crate::permission::bridge::PermissionBridge, card: &crate::permission::bridge::Pending, allow: bool, message: Option<&str>) -> Result<Option<String>, String> {
+    check_answer(&card.tool_name, &card.input, allow, message)?;
+    if allow && card.tool_name == KNOBS {
+        let link = bridge.knobs(&card.request_id).ok_or("That card is closed already.")?;
+        let values = link.keep().await.map_err(|e| format!("{e} The app isn't answering, so its values couldn't be kept: close the card and ask Claude to show it again."))?;
+        return Ok(Some(crate::tweaks::keep_message(&values)));
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

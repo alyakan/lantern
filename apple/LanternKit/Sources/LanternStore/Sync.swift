@@ -1532,6 +1532,18 @@ public final class Sync {
         apply(.answeredWith(slot: slot, requestId: requestId, text: words))
     }
 
+    /// Turns one knob of the Knobs card `requestId` is waiting on, in the running app. What the app has now (it clamps to its own range).
+    public func tweakSet(_ slot: String, requestId: String, id: String, value: Double) async throws -> Double {
+        try need("shapeitlive", "Update Lantern on your Mac to see this.")
+        return try await ask(.tweakSet(.init(id: id, requestId: requestId, slot: slot, value: value)), as: RemoteKnobValue.self).value
+    }
+
+    /// Plays the Knobs card's animation again in the running app.
+    public func tweakReplay(_ slot: String, requestId: String) async throws {
+        try need("shapeitlive", "Update Lantern on your Mac to see this.")
+        _ = try await ask(.tweakReplay(.init(requestId: requestId, slot: slot)))
+    }
+
     // MARK: Terminal
 
     /// Runs a command typed after "!" on the Mac, in the chat's folder; the id it was given. Its card fills in as events come.

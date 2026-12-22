@@ -80,7 +80,7 @@ struct DecideSheet: View {
             }
         }
         // Versions of a screen need the whole height; everything else opens half way.
-        .presentationDetents(asked?.toolName == variationsTool ? [.large] : [.medium, .large])
+        .presentationDetents(asked?.toolName == variationsTool || asked?.toolName == knobsTool ? [.large] : [.medium, .large])
         .onAppear { kept = live }
         .onChange(of: live) { _, now in
             if let now { kept = now }
@@ -124,6 +124,8 @@ struct DecideSheet: View {
     private func content(_ asked: Waiting, others: Int) -> some View {
         if asked.toolName == variationsTool {
             variationsContent(asked, others: others)
+        } else if asked.toolName == knobsTool {
+            knobsContent(asked, others: others)
         } else {
             plainContent(asked, others: others)
         }
@@ -151,6 +153,47 @@ struct DecideSheet: View {
                 VariationsForm(slot: current.slot, requestId: current.requestId, view: view, sending: outcome == .sending) { message, words in
                     answerCard(message, words: words)
                 }
+            }
+        } else {
+            Label("This card couldn't be read. Answer it on your Mac.", systemImage: "exclamationmark.triangle.fill")
+                .font(.lantern(.callout))
+                .foregroundStyle(theme.del)
+        }
+        status
+        if !outcome.isOpen {
+            Button(others > 0 ? "Next" : "Done") { leave() }
+                .font(.lantern(.callout).weight(.semibold))
+                .foregroundStyle(theme.accentInk)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        if outcome.isOpen, let more = moreWaitingWords(others) {
+            Text(more).font(.lantern(.footnote)).foregroundStyle(theme.faint).frame(maxWidth: .infinity)
+        }
+    }
+
+    /// A running app's knobs: turned live, then kept (answered with a choice) or put back (the card closed, the app as it was).
+    @ViewBuilder
+    private func knobsContent(_ asked: Waiting, others: Int) -> some View {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("KNOBS")
+                .font(.lantern(.caption).weight(.bold))
+                .tracking(0.6)
+                .foregroundStyle(theme.accentInk)
+            Text(promptView(asked.toolName, asked.input).title)
+                .font(.lantern(.title))
+                .foregroundStyle(theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("Waiting \(ago(asked.at, now: now))").font(.lantern(.footnote)).foregroundStyle(theme.muted)
+        }
+        if let view = knobsOf(asked.input) {
+            if outcome.isOpen {
+                KnobsForm(slot: current.slot, requestId: current.requestId, view: view, sending: outcome == .sending, send: { message, words in
+                    answerCard(message, words: words)
+                }, putBack: {
+                    answer(false, answers: nil, swiped: false)
+                })
             }
         } else {
             Label("This card couldn't be read. Answer it on your Mac.", systemImage: "exclamationmark.triangle.fill")
@@ -278,7 +321,7 @@ struct DecideSheet: View {
                 .font(.lantern(.callout))
                 .foregroundStyle(theme.del)
         case let .done(allowed, swiped) where !swiped:
-            Label(allowed ? "Answer sent" : "Denied", systemImage: allowed ? "checkmark.circle.fill" : "xmark.circle.fill")
+            Label(allowed ? "Answer sent" : kept?.toolName == knobsTool ? "Put back" : "Denied", systemImage: allowed ? "checkmark.circle.fill" : "xmark.circle.fill")
                 .font(.lantern(.callout).weight(.semibold))
                 .foregroundStyle(allowed ? theme.done : theme.ink2)
         case let .elsewhere(ours):

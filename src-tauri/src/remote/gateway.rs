@@ -157,6 +157,10 @@ pub trait Host: Send + Sync + 'static {
     fn answer(&self, slot: &str, request_id: &str, allow: bool, message: Option<String>, updated_input: Option<serde_json::Value>, by: &str) -> BoxFut<Result<(), String>>;
     /// One picture (a JPEG) of a waiting Variations card, or none once the card is answered or withdrawn.
     fn permission_image(&self, slot: &str, request_id: &str, index: usize) -> BoxFut<Option<crate::shape_images::Prepared>>;
+    /// Turns a knob of the waiting Knobs card in the running app; what the app has now.
+    fn tweak_set(&self, slot: &str, request_id: &str, id: &str, value: f64) -> BoxFut<Result<f64, String>>;
+    /// Plays the waiting Knobs card's animation again.
+    fn tweak_replay(&self, slot: &str, request_id: &str) -> BoxFut<Result<(), String>>;
     fn wake(&self, slot: &str) -> Result<(), String>;
     /// Asks the window to close a chat for a phone (the gateway has checked it is listed and idle, asleep or stopped; the window
     /// checks again, and refuses a team's Lead or agent).
@@ -1782,6 +1786,21 @@ impl<'a> Session<'a> {
                 let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &picture.jpeg);
                 Ok(json(&protocol::RemoteImage { media_type: "image/jpeg".into(), data }))
             }
+            Request::TweakSet { slot, request_id, id, value } => {
+                self.chat_known(&slot)?;
+                if !self.shape {
+                    return Err("Update Lantern on your phone to see this.".into());
+                }
+                let now = host.tweak_set(&slot, &request_id, &id, value).await?;
+                Ok(json(&protocol::RemoteKnobValue { value: now }))
+            }
+            Request::TweakReplay { slot, request_id } => {
+                self.chat_known(&slot)?;
+                if !self.shape {
+                    return Err("Update Lantern on your phone to see this.".into());
+                }
+                host.tweak_replay(&slot, &request_id).await.map(|()| serde_json::Value::Null)
+            }
             Request::Wake { slot } => {
                 self.chat_known(&slot)?;
                 host.wake(&slot).map(|()| serde_json::Value::Null)
@@ -2234,6 +2253,8 @@ pub(crate) mod tests {
         pub pending: Mutex<Vec<Pending>>,
         /// The pictures of the waiting Variations card, by index.
         pub pictures: Mutex<Vec<crate::shape_images::Prepared>>,
+        /// The knob turns and replays asked of the running app: ("id", value), and "replay" as ("", 0).
+        pub knob_calls: Mutex<Vec<(String, f64)>>,
         /// The pictures that went with each message in `sent`.
         pub sent_images: Mutex<Vec<Vec<protocol::RemoteImage>>>,
         pub woken: Mutex<Vec<String>>,
@@ -2324,6 +2345,24 @@ pub(crate) mod tests {
         fn permission_image(&self, _: &str, _: &str, index: usize) -> BoxFut<Option<crate::shape_images::Prepared>> {
             let picture = self.pictures.lock().unwrap().get(index).cloned();
             Box::pin(async move { picture })
+        }
+        fn tweak_set(&self, _: &str, request_id: &str, id: &str, value: f64) -> BoxFut<Result<f64, String>> {
+            let answer = if request_id == "k1" {
+                self.knob_calls.lock().unwrap().push((id.into(), value));
+                Ok(value.clamp(0.0, 10.0))
+            } else {
+                Err("That card is closed.".to_string())
+            };
+            Box::pin(async move { answer })
+        }
+        fn tweak_replay(&self, _: &str, request_id: &str) -> BoxFut<Result<(), String>> {
+            let answer = if request_id == "k1" {
+                self.knob_calls.lock().unwrap().push((String::new(), 0.0));
+                Ok(())
+            } else {
+                Err("That card is closed.".to_string())
+            };
+            Box::pin(async move { answer })
         }
         fn wake(&self, slot: &str) -> Result<(), String> {
             self.woken.lock().unwrap().push(slot.into());
@@ -3191,6 +3230,29 @@ pub(crate) mod tests {
         // A picture that isn't there (the card was answered), and a chat that isn't open.
         assert!(new.ask(Request::PermissionImage { slot: "a".into(), request_id: "v1".into(), index: 1 }).await.1.unwrap().contains("closed"));
         assert!(new.ask(Request::PermissionImage { slot: "nope".into(), request_id: "v1".into(), index: 0 }).await.1.is_some());
+    }
+
+    #[tokio::test]
+    async fn knobs_turn_and_replay_for_a_phone_that_can_read_the_card_only_and_only_for_a_card_that_is_open() {
+        let r = rig();
+        r.hub.opened("a", "/p");
+        let set = Request::TweakSet { slot: "a".into(), request_id: "k1".into(), id: "radius".into(), value: 99.0 };
+        let replay = Request::TweakReplay { slot: "a".into(), request_id: "k1".into() };
+        let mut old = paired_saying(&r, &[]).await;
+        assert!(old.ask(set.clone()).await.1.unwrap().contains("Update Lantern"));
+        assert!(old.ask(replay.clone()).await.1.unwrap().contains("Update Lantern"));
+        assert!(r.host.knob_calls.lock().unwrap().is_empty(), "an old phone reached the app");
+        let mut new = paired_saying(&r, &[protocol::SHAPE_IT_LIVE]).await;
+        let (ok, err, _) = new.ask(set).await;
+        assert!(err.is_none(), "{err:?}");
+        // The app's own answer comes back (it clamps), not what the phone asked for.
+        let now: protocol::RemoteKnobValue = serde_json::from_value(ok.unwrap()).unwrap();
+        assert_eq!(now.value, 10.0);
+        assert!(new.ask(replay).await.1.is_none());
+        assert_eq!(*r.host.knob_calls.lock().unwrap(), vec![("radius".to_string(), 99.0), (String::new(), 0.0)]);
+        // A card that is closed, and a chat that isn't open.
+        assert!(new.ask(Request::TweakSet { slot: "a".into(), request_id: "gone".into(), id: "radius".into(), value: 1.0 }).await.1.unwrap().contains("closed"));
+        assert!(new.ask(Request::TweakReplay { slot: "nope".into(), request_id: "k1".into() }).await.1.is_some());
     }
 
     #[tokio::test]

@@ -69,6 +69,14 @@ pub struct RemoteImage {
     pub data: String,
 }
 
+/// What a knob has in the running app after a `TweakSet` (the app clamps to its own range, so it may differ from what was asked).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteKnobValue {
+    pub value: f64,
+}
+
 /// How many pictures one message may carry.
 pub const IMAGES_MAX: usize = 4;
 /// The largest one picture may be, and all of a message's together, in bytes once decoded. Claude takes 5 MB a picture; the
@@ -1599,6 +1607,11 @@ pub enum Request {
     Wake { slot: String },
     /// One picture of a waiting Variations card (`index`, from 0), as a RemoteImage (a JPEG at most 1568 px). Only with "shapeitlive".
     PermissionImage { slot: String, request_id: String, index: u32 },
+    /// Turns one knob of a waiting Knobs card in the running app, and answers with a `RemoteKnobValue` (what the app has now: it
+    /// clamps to its own range). Only with "shapeitlive".
+    TweakSet { slot: String, request_id: String, id: String, value: f64 },
+    /// Plays the waiting Knobs card's animation again in the running app. Only with "shapeitlive".
+    TweakReplay { slot: String, request_id: String },
     /// Closes a chat on the Mac, as closing it in the window's sidebar does (its conversation stays in History). Refused while
     /// the chat is working or waiting on someone (stop it first), and for a team's Lead or agent (the window decides that).
     /// Only sent to a Mac whose Welcome lists "close" in `features`: an older Mac ends the connection at a request it doesn't know.
@@ -2186,6 +2199,19 @@ mod tests {
         assert!(FEATURES.contains(&"shapeitlive") && FEATURES.contains(&SHAPE_IT_LIVE));
         // A picture's index is a number, never a negative or a word.
         assert!(serde_json::from_str::<Request>(r#"{"op":"permission_image","slot":"a","request_id":"v1","index":-1}"#).is_err());
+    }
+
+    #[test]
+    fn turning_a_knob_or_replaying_is_a_request_of_a_mac_that_lists_shapeitlive() {
+        let set: Request = serde_json::from_str(r#"{"op":"tweak_set","slot":"a","request_id":"k1","id":"radius","value":12.5}"#).unwrap();
+        assert_eq!(set, Request::TweakSet { slot: "a".into(), request_id: "k1".into(), id: "radius".into(), value: 12.5 });
+        assert_eq!(serde_json::to_value(&set).unwrap(), serde_json::json!({"op": "tweak_set", "slot": "a", "request_id": "k1", "id": "radius", "value": 12.5}));
+        let replay: Request = serde_json::from_str(r#"{"op":"tweak_replay","slot":"a","request_id":"k1"}"#).unwrap();
+        assert_eq!(replay, Request::TweakReplay { slot: "a".into(), request_id: "k1".into() });
+        // A knob takes a number, never a word.
+        assert!(serde_json::from_str::<Request>(r#"{"op":"tweak_set","slot":"a","request_id":"k1","id":"radius","value":"big"}"#).is_err());
+        let now = RemoteKnobValue { value: 4.0 };
+        assert_eq!(serde_json::to_value(now).unwrap(), serde_json::json!({"value": 4.0}));
     }
 
     #[test]

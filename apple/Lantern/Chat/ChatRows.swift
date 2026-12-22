@@ -405,6 +405,10 @@ private struct PromptCard: View {
                 // Versions of a screen are looked at on a page of their own: swiped through, pointed at, then chosen.
                 choice("Choose a version", primary: true) { open() }
                     .padding(.top, 4)
+            } else if item.toolName == knobsTool {
+                // A running app's knobs are turned on a page of their own, then kept or put back.
+                choice("Tune the app", primary: true) { open() }
+                    .padding(.top, 4)
             } else {
                 // A plan, a change too long to read here, or a question of several parts: read it whole before deciding.
                 choice("Review", primary: true) { open() }

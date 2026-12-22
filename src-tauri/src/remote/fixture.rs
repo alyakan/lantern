@@ -209,6 +209,14 @@ impl Host for FixtureHost {
         Box::pin(async { None })
     }
 
+    fn tweak_set(&self, _: &str, _: &str, _: &str, value: f64) -> BoxFut<Result<f64, String>> {
+        Box::pin(async move { Ok(value) })
+    }
+
+    fn tweak_replay(&self, _: &str, _: &str) -> BoxFut<Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn wake(&self, slot: &str) -> Result<(), String> {
         self.bus.publish(slot, UiEvent::SessionStarted { session_id: format!("session-{slot}"), model: "fixture".into(), cwd: "/Users/you/dev/lantern".into(), permission_mode: "auto".into(), claude_version: "fixture".into() });
         Ok(())

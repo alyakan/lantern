@@ -69,8 +69,55 @@ export function answerWords(saved: string | undefined, labels: string[]): string
     if (a.choice === "use" && typeof a.index === "number" && labels[a.index] !== undefined) return `You picked ${labels[a.index]}`;
     if (a.choice === "mix") return "You asked for a mix";
     if (a.choice === "none") return "You picked none of these";
+    if (a.choice === "keep") return "You kept the knobs";
   } catch {
     // Not one of ours: said plainly.
   }
   return "Answered";
 }
+
+/** One knob of a Knobs card: its name, its range, where it started and where it is. */
+export interface Knob {
+  id: string;
+  kind: string;
+  min: number;
+  max: number;
+  default: number;
+  value: number;
+}
+
+export interface KnobsInput {
+  title: string;
+  app: string;
+  tweaks: Knob[];
+}
+
+/** What a Knobs card shows, or null when its input isn't one. A knob with no real range is left out; a value is held in its range. */
+export function knobsOf(input: unknown): KnobsInput | null {
+  if (!input || typeof input !== "object") return null;
+  const o = input as { title?: unknown; app?: unknown; tweaks?: unknown };
+  if (typeof o.title !== "string" || typeof o.app !== "string" || !Array.isArray(o.tweaks)) return null;
+  const tweaks: Knob[] = [];
+  for (const t of o.tweaks) {
+    if (!t || typeof t !== "object") continue;
+    const k = t as Record<string, unknown>;
+    const { min, max, value } = k;
+    if (typeof k.id !== "string" || typeof min !== "number" || typeof max !== "number" || typeof value !== "number" || typeof k.default !== "number") continue;
+    if (![min, max, value, k.default].every(Number.isFinite) || !(max > min)) continue;
+    tweaks.push({ id: k.id, kind: typeof k.kind === "string" ? k.kind : "number", min, max, default: k.default, value: Math.min(max, Math.max(min, value)) });
+  }
+  return tweaks.length ? { title: o.title, app: o.app, tweaks } : null;
+}
+
+/** How fine a knob's slider moves: whole numbers over a wide range, hundredths over a narrow one. */
+export function knobStep(range: { min: number; max: number }): number {
+  return range.max - range.min > 2 ? 1 : 0.01;
+}
+
+/** A knob's value as the card writes it, with as many decimals as its step. */
+export function knobShown(range: { min: number; max: number }, value: number): string {
+  return value.toFixed(knobStep(range) === 1 ? 0 : 2);
+}
+
+/** Keep, as Lantern's helper reads it. It carries no values: Lantern asks the app where each knob is. */
+export const KEEP_ANSWER = JSON.stringify({ choice: "keep" });

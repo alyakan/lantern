@@ -1,0 +1,755 @@
+//! "Shape it live", the knobs half: the Mac's side of the LanternTweaks package (apple/LanternTweaks). A running Debug app that
+//! uses the package listens for the Mac; this connects (to a Simulator app on this machine, found by a file only the user can
+//! read, or to a device on the local network at a host and port the chat names), proves it holds the app's token without sending
+//! it (HMAC-SHA256 of a nonce), lists the app's knobs and sets them. Nothing here sends code: the app takes a name and a number.
+//! The token never goes to the model, the card or a phone.
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+
+/// The tool that shows an app's knobs as a card.
+pub const KNOBS_TOOL: &str = crate::shape::KNOBS_TOOL;
+/// How long to wait to reach an app before saying it isn't running.
+pub const CONNECT_SECONDS: u64 = 3;
+/// How long one question to the app may take.
+pub const CALL_SECONDS: u64 = 5;
+/// The longest line an app may answer with.
+pub const LINE_MAX: usize = 1 << 20;
+/// The most knobs a card shows.
+pub const KNOBS_MAX: usize = 64;
+const APP_MAX: usize = 128;
+
+/// HMAC-SHA256 (RFC 2104): what proves the Mac holds the token.
+pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    const BLOCK: usize = 64;
+    let mut k = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        k[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Sha256::new();
+    inner.update(k.map(|b| b ^ 0x36));
+    inner.update(message);
+    let inner = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(k.map(|b| b ^ 0x5c));
+    outer.update(inner);
+    outer.finalize().into()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if text.is_empty() || text.len() % 2 != 0 || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect()
+}
+
+// MARK: What a call asks
+
+/// What a show_knobs call asks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KnobsArgs {
+    pub title: String,
+    /// The app's bundle identifier.
+    pub app: String,
+    /// Only these knobs (by name), or (empty) all of the app's.
+    pub only: Vec<String>,
+    /// A device on the local network: where it listens. Without them the app is looked for on this Mac's Simulator.
+    pub host: Option<String>,
+    pub port: Option<u16>,
+}
+
+impl KnobsArgs {
+    pub fn parse(args: &Value) -> Result<Self, String> {
+        let app = args["app"].as_str().map(str::trim).filter(|a| !a.is_empty() && a.chars().count() <= APP_MAX && a.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))).ok_or("`app` is the app's bundle identifier: \"com.example.MyApp\".")?;
+        let title = match &args["title"] {
+            Value::Null => app.to_string(),
+            Value::String(t) if !t.trim().is_empty() && one_line(t.trim(), crate::shape::TITLE_MAX) => t.trim().to_string(),
+            _ => return Err(format!("`title` is one line of at most {} characters.", crate::shape::TITLE_MAX)),
+        };
+        let only = match &args["tweaks"] {
+            Value::Null => Vec::new(),
+            Value::Array(list) if list.len() <= KNOBS_MAX => list.iter().map(|t| t.as_str().map(str::trim).filter(|t| !t.is_empty() && one_line(t, 60)).map(str::to_string).ok_or("`tweaks` is a list of knob names, each on one line.")).collect::<Result<Vec<_>, _>>()?,
+            _ => return Err(format!("`tweaks` is a list of at most {KNOBS_MAX} knob names.")),
+        };
+        let host = match &args["host"] {
+            Value::Null => None,
+            Value::String(h) if !h.trim().is_empty() && h.len() <= 253 => Some(h.trim().to_string()),
+            _ => return Err("`host` is the device's address on your network.".into()),
+        };
+        let port = match &args["port"] {
+            Value::Null => None,
+            Value::Number(n) => Some(n.as_u64().filter(|p| (1024..=65535).contains(p)).ok_or("`port` is a number from 1024 to 65535.")? as u16),
+            _ => return Err("`port` is a number from 1024 to 65535.".into()),
+        };
+        if host.is_some() != port.is_some() {
+            return Err("`host` and `port` go together: leave both out for an app on the Simulator.".into());
+        }
+        Ok(Self { title, app: app.to_string(), only, host, port })
+    }
+
+    pub fn input(&self) -> Value {
+        let mut v = json!({"title": self.title, "app": self.app});
+        if !self.only.is_empty() {
+            v["tweaks"] = json!(self.only);
+        }
+        if let (Some(h), Some(p)) = (&self.host, self.port) {
+            v["host"] = json!(h);
+            v["port"] = json!(p);
+        }
+        v
+    }
+}
+
+fn one_line(text: &str, max: usize) -> bool {
+    text.chars().count() <= max && !text.chars().any(|c| c.is_control() || crate::permission::helper::hides_text(c))
+}
+
+// MARK: Finding the app
+
+/// Where the app finds it: how to reach it and the token it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Target {
+    pub host: String,
+    pub port: u16,
+    pub token: String,
+}
+
+/// Where a Simulator app leaves its port and token, and where the user keeps a device's: a folder only the user can open.
+pub fn data_folder() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/Lantern Tweaks"))
+}
+
+fn file_name(app: &str) -> String {
+    app.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-') { c } else { '_' }).collect()
+}
+
+/// A file read only if nobody but its owner can open it (it holds a token).
+fn read_private(path: &Path) -> Result<Option<String>, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(format!("{} can't be read.", path.display())),
+    };
+    if !meta.is_file() || meta.len() > 64 * 1024 {
+        return Err(format!("{} isn't a file Lantern will read.", path.display()));
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        return Err(format!("{} can be read by other users, and it holds a token: run `chmod 600` on it.", path.display()));
+    }
+    std::fs::read_to_string(path).map(Some).map_err(|_| format!("{} can't be read.", path.display()))
+}
+
+/// Whether an address is this Mac or on a local network (never the internet).
+fn ip_allowed(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
+    }
+}
+
+/// Whether Lantern may connect to `host` for a device: this Mac, or a private address on a local network (never the internet).
+pub fn host_allowed(host: &str) -> bool {
+    let h = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = h.parse::<IpAddr>() {
+        return ip_allowed(ip);
+    }
+    // A name on the local network (Bonjour): "my-iphone.local".
+    let lower = h.to_ascii_lowercase();
+    lower.ends_with(".local") && lower.len() > 6 && lower.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+}
+
+/// How to reach `app`: a device at `host:port` (its token is in `tokens.json` in the folder), or the app on this Mac's Simulator
+/// (its file in the folder, with the port, the token and the process that wrote them).
+pub fn find(folder: &Path, app: &str, host: Option<&str>, port: Option<u16>) -> Result<Target, String> {
+    if let (Some(host), Some(port)) = (host, port) {
+        if !host_allowed(host) {
+            return Err(format!("{host} isn't on this Mac or a local network, so Lantern won't connect to it."));
+        }
+        let tokens = read_private(&folder.join("tokens.json"))?.ok_or_else(|| format!("Lantern has no token for {app}. Put it in {} as {{\"{app}\": \"<the token the app printed>\"}}.", folder.join("tokens.json").display()))?;
+        let tokens: Value = serde_json::from_str(&tokens).map_err(|_| "tokens.json isn't a JSON object of app: token.".to_string())?;
+        let token = tokens[app].as_str().filter(|t| !t.is_empty()).ok_or_else(|| format!("tokens.json has no token for {app}."))?;
+        return Ok(Target { host: host.to_string(), port, token: token.to_string() });
+    }
+    let not_running = || format!("{app} isn't running on the Simulator with LanternTweaks. Launch its Debug build (the app must call Tweaks.start()) and try again.");
+    #[derive(Deserialize)]
+    struct Found {
+        port: u16,
+        token: String,
+        pid: i32,
+    }
+    let text = read_private(&folder.join(format!("{}.json", file_name(app))))?.ok_or_else(not_running)?;
+    let found: Found = serde_json::from_str(&text).map_err(|_| not_running())?;
+    // The file outlives an app that quit: only a live process is believed.
+    // SAFETY: signal 0 only asks whether the process exists.
+    let alive = found.pid > 0 && unsafe { libc::kill(found.pid, 0) } == 0;
+    if !alive || found.token.is_empty() {
+        return Err(not_running());
+    }
+    Ok(Target { host: "127.0.0.1".into(), port: found.port, token: found.token })
+}
+
+// MARK: The connection
+
+/// One knob as the app declared it.
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
+pub struct Knob {
+    pub id: String,
+    pub kind: String,
+    pub min: f64,
+    pub max: f64,
+    pub default: f64,
+    pub value: f64,
+}
+
+/// A signed-in connection to an app.
+pub struct Link {
+    reader: BufReader<TcpStream>,
+    /// What the app calls itself.
+    pub name: String,
+}
+
+async fn within<T>(seconds: u64, what: &str, work: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::time::timeout(Duration::from_secs(seconds), work).await.unwrap_or_else(|_| Err(format!("{what} took too long.")))
+}
+
+impl Link {
+    pub async fn connect(target: &Target, app: &str) -> Result<Link, String> {
+        let gone = || format!("{app} isn't answering on {}:{}. Is its Debug build running on the Simulator (or the device on this network)?", target.host, target.port);
+        // A name is looked up first and only an address the rule allows is dialled: a ".local" name that answers with a public
+        // address is refused, not followed.
+        let addr = match tokio::time::timeout(Duration::from_secs(CONNECT_SECONDS), tokio::net::lookup_host((target.host.as_str(), target.port))).await {
+            Ok(Ok(found)) => found.into_iter().find(|a| ip_allowed(a.ip())),
+            _ => None,
+        };
+        let Some(addr) = addr else { return Err(gone()) };
+        let stream = match tokio::time::timeout(Duration::from_secs(CONNECT_SECONDS), TcpStream::connect(addr)).await {
+            Ok(Ok(s)) => s,
+            _ => return Err(gone()),
+        };
+        let mut link = Link { reader: BufReader::new(stream), name: app.to_string() };
+        let hello = within(CALL_SECONDS, "The app's hello", link.read_line()).await.map_err(|_| gone())?;
+        if hello["hello"] != "lantern-tweaks" {
+            return Err(format!("That isn't a LanternTweaks app ({app} didn't say hello)."));
+        }
+        let nonce = hello["nonce"].as_str().and_then(unhex).filter(|n| n.len() >= 8).ok_or("The app's hello had no nonce.")?;
+        if let Some(name) = hello["name"].as_str().filter(|n| one_line(n, 80)) {
+            link.name = name.to_string();
+        }
+        let proof = hex(&hmac_sha256(target.token.as_bytes(), &nonce));
+        link.write_line(&json!({"auth": proof})).await.map_err(|_| gone())?;
+        let signed_in = within(CALL_SECONDS, "Signing in", link.read_line()).await;
+        match signed_in {
+            Ok(v) if v["ok"] == true => Ok(link),
+            _ => Err(format!("{app} didn't accept Lantern's token. It may have restarted with a new one (relaunch it), or have shut out new connections after wrong guesses.")),
+        }
+    }
+
+    async fn write_line(&mut self, value: &Value) -> Result<(), String> {
+        let mut text = value.to_string();
+        text.push('\n');
+        self.reader.get_mut().write_all(text.as_bytes()).await.map_err(|e| e.to_string())
+    }
+
+    async fn read_line(&mut self) -> Result<Value, String> {
+        let mut buf = Vec::new();
+        let n = (&mut self.reader).take(LINE_MAX as u64).read_until(b'\n', &mut buf).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("The app closed the connection.".into());
+        }
+        if buf.last() != Some(&b'\n') {
+            return Err("The app's answer was too long.".into());
+        }
+        serde_json::from_slice(&buf).map_err(|_| "The app's answer wasn't understood.".to_string())
+    }
+
+    async fn call(&mut self, request: Value) -> Result<Value, String> {
+        within(CALL_SECONDS, "The app", async {
+            self.write_line(&request).await?;
+            let reply = self.read_line().await?;
+            if reply["ok"] == true {
+                Ok(reply)
+            } else {
+                Err(reply["error"].as_str().map(str::to_string).unwrap_or_else(|| "The app refused.".into()))
+            }
+        })
+        .await
+    }
+
+    pub async fn list(&mut self) -> Result<Vec<Knob>, String> {
+        let reply = self.call(json!({"op": "list"})).await?;
+        let mut knobs: Vec<Knob> = serde_json::from_value(reply["tweaks"].clone()).map_err(|_| "The app's list of knobs wasn't understood.".to_string())?;
+        knobs.retain(|k| one_line(&k.id, 60) && k.min.is_finite() && k.max.is_finite() && k.value.is_finite() && k.default.is_finite());
+        knobs.truncate(KNOBS_MAX);
+        Ok(knobs)
+    }
+
+    /// Sets a knob and says what the app now has (it clamps to its own range).
+    pub async fn set(&mut self, id: &str, value: f64) -> Result<f64, String> {
+        let reply = self.call(json!({"op": "set", "id": id, "value": value})).await?;
+        reply["value"].as_f64().ok_or_else(|| "The app didn't say what the knob is now.".into())
+    }
+
+    pub async fn replay(&mut self) -> Result<(), String> {
+        self.call(json!({"op": "replay"})).await.map(|_| ())
+    }
+}
+
+// MARK: A card's connection
+
+/// The connection a waiting Knobs card holds: the knobs it may change, and what they were, so a card that is closed instead of kept
+/// puts the app back as it was.
+pub struct KnobLink {
+    link: tokio::sync::Mutex<Option<Link>>,
+    /// The knobs this card shows (a call may ask for fewer than the app has): the only ones it may set.
+    pub ids: Vec<String>,
+    initial: Vec<(String, f64)>,
+    kept: AtomicBool,
+    /// The runtime the card was opened on: a card dropped from any thread still puts the app back.
+    runtime: tokio::runtime::Handle,
+}
+
+impl KnobLink {
+    pub fn is_shown(&self, id: &str) -> bool {
+        self.ids.iter().any(|i| i == id)
+    }
+
+    pub async fn set(&self, id: &str, value: f64) -> Result<f64, String> {
+        if !self.is_shown(id) {
+            return Err(format!("This card has no knob called \"{id}\"."));
+        }
+        if !value.is_finite() {
+            return Err("A knob takes a number.".into());
+        }
+        let mut link = self.link.lock().await;
+        // Checked under the lock: a turn that was waiting behind Keep must not change the app after the values went to Claude.
+        if self.kept.load(Ordering::SeqCst) {
+            return Err("This card was kept already.".into());
+        }
+        link.as_mut().ok_or("The app is gone.")?.set(id, value).await
+    }
+
+    pub async fn replay(&self) -> Result<(), String> {
+        let mut link = self.link.lock().await;
+        if self.kept.load(Ordering::SeqCst) {
+            return Err("This card was kept already.".into());
+        }
+        link.as_mut().ok_or("The app is gone.")?.replay().await
+    }
+
+    /// Where the card's knobs are in the app right now: what Keep returns. Asked of the app, not taken from whoever answered.
+    pub async fn keep(&self) -> Result<Vec<(String, f64)>, String> {
+        let mut link = self.link.lock().await;
+        let now = link.as_mut().ok_or("The app is gone.")?.list().await?;
+        let values: Vec<(String, f64)> = self.ids.iter().filter_map(|id| now.iter().find(|k| &k.id == id).map(|k| (id.clone(), k.value))).collect();
+        // Still under the lock: nothing turns the app between reading its values and keeping them.
+        self.kept.store(true, Ordering::SeqCst);
+        Ok(values)
+    }
+}
+
+impl Drop for KnobLink {
+    fn drop(&mut self) {
+        if self.kept.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(mut link) = self.link.get_mut().take() else { return };
+        let initial = std::mem::take(&mut self.initial);
+        self.runtime.spawn(async move {
+            for (id, value) in initial {
+                let _ = link.set(&id, value).await;
+            }
+        });
+    }
+}
+
+/// Connects for a card: finds the app, signs in, lists its knobs and keeps the ones asked for. Returns the card's input (the
+/// knobs with their ranges and where they are, never the token or a path) and the connection.
+pub async fn open(args: &KnobsArgs, folder: &Path) -> Result<(Value, KnobLink), String> {
+    let target = find(folder, &args.app, args.host.as_deref(), args.port)?;
+    let mut link = Link::connect(&target, &args.app).await?;
+    let all = link.list().await?;
+    if all.is_empty() {
+        return Err(format!("{} is running but has declared no knobs yet. Open the screen that reads them (Tweaks.number(...)) and try again.", link.name));
+    }
+    let shown: Vec<Knob> = if args.only.is_empty() {
+        all
+    } else {
+        let mut picked = Vec::new();
+        for want in &args.only {
+            match all.iter().find(|k| &k.id == want) {
+                Some(k) => picked.push(k.clone()),
+                None => return Err(format!("{} has no knob called \"{want}\". It has: {}.", link.name, all.iter().map(|k| format!("\"{}\"", k.id)).collect::<Vec<_>>().join(", "))),
+            }
+        }
+        picked
+    };
+    let input = json!({"title": args.title, "app": link.name, "tweaks": shown});
+    let knobs = KnobLink { ids: shown.iter().map(|k| k.id.clone()).collect(), initial: shown.iter().map(|k| (k.id.clone(), k.value)).collect(), link: tokio::sync::Mutex::new(Some(link)), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
+    Ok((input, knobs))
+}
+
+// MARK: What the user answers
+
+/// The user's answer to a Knobs card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KnobsAnswer {
+    /// The knobs and their values in the app when the user kept them, in the order shown.
+    pub values: Vec<(String, f64)>,
+}
+
+/// What a client may send for Keep: the choice and nothing the app has to trust (the values are asked of the app).
+pub fn check_keep(message: &str) -> Result<(), String> {
+    let v: Value = serde_json::from_str(message).map_err(|_| "The answer isn't one of the card's choices.".to_string())?;
+    if v["choice"] == "keep" { Ok(()) } else { Err("The answer isn't one of the card's choices.".into()) }
+}
+
+/// The answer as the helper is given it: Keep with the values the app has.
+pub fn keep_message(values: &[(String, f64)]) -> String {
+    let map: serde_json::Map<String, Value> = values.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+    json!({"choice": "keep", "values": map}).to_string()
+}
+
+impl KnobsAnswer {
+    pub fn parse(message: &str) -> Result<Self, String> {
+        let v: Value = serde_json::from_str(message).map_err(|_| "The answer isn't one of the card's choices.".to_string())?;
+        if v["choice"] != "keep" {
+            return Err("The answer isn't one of the card's choices.".into());
+        }
+        let map = v["values"].as_object().ok_or("The answer has no values.")?;
+        let values = map.iter().map(|(k, v)| v.as_f64().filter(|n| n.is_finite()).map(|n| (k.clone(), n)).ok_or("A value wasn't a number.")).collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { values })
+    }
+
+    /// What the model reads: the user's kept values, each name quoted.
+    pub fn says(&self, title: &str, app: &str) -> String {
+        let list = self.values.iter().map(|(k, v)| format!("{} = {}", json!(k), v)).collect::<Vec<_>>().join(", ");
+        format!("The user kept these knob values for {} in {}: {list}. They are set in the running app only, so write them into the code. If you have changed the code since, show the card again.", json!(title), json!(app))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
+    use tokio::net::TcpListener;
+
+    /// By hand only (`cargo test -- --ignored live_example_app`): turns a knob of the example app running on the Simulator through
+    /// the same code a Knobs card uses, and keeps it. `LANTERN_LIVE_KNOB` is "name=value".
+    #[tokio::test]
+    #[ignore]
+    async fn live_example_app() {
+        let want = std::env::var("LANTERN_LIVE_KNOB").expect("LANTERN_LIVE_KNOB=name=value");
+        let (name, value) = want.rsplit_once('=').unwrap();
+        let args = KnobsArgs::parse(&json!({"app": "com.alyakan.lantern.tweaksexample"})).unwrap();
+        let (card, link) = open(&args, &data_folder().unwrap()).await.unwrap();
+        println!("knobs: {}", card["tweaks"].as_array().unwrap().iter().map(|k| format!("{}={}", k["id"], k["value"])).collect::<Vec<_>>().join(", "));
+        println!("now: {}", link.set(name, value.parse().unwrap()).await.unwrap());
+        link.replay().await.unwrap();
+        println!("kept: {:?}", link.keep().await.unwrap());
+    }
+
+    #[test]
+    fn hmac_sha256_matches_rfc_4231() {
+        // Test case 2, and test case 6 (a key longer than a block).
+        assert_eq!(hex(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        let long = vec![0xaa; 131];
+        assert_eq!(hex(&hmac_sha256(&long, b"Test Using Larger Than Block-Size Key - Hash Key First")), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+    }
+
+    #[test]
+    fn a_call_names_the_app_and_may_name_knobs_or_a_device() {
+        let a = KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap();
+        assert_eq!((a.title.as_str(), a.app.as_str(), a.only.len(), a.host), ("com.example.App", "com.example.App", 0, None));
+        let a = KnobsArgs::parse(&json!({"app": "com.example.App", "title": "Card", "tweaks": ["Card radius"], "host": "192.168.1.5", "port": 5000})).unwrap();
+        assert_eq!((a.title.as_str(), a.only, a.host.as_deref(), a.port), ("Card", vec!["Card radius".to_string()], Some("192.168.1.5"), Some(5000)));
+        for bad in [
+            json!({}),
+            json!({"app": ""}),
+            json!({"app": "has space"}),
+            json!({"app": "../etc"}),
+            json!({"app": "a.b", "title": "two\nlines"}),
+            json!({"app": "a.b", "tweaks": "Card radius"}),
+            json!({"app": "a.b", "tweaks": [""]}),
+            json!({"app": "a.b", "host": "192.168.1.5"}),
+            json!({"app": "a.b", "port": 5000}),
+            json!({"app": "a.b", "host": "192.168.1.5", "port": 80}),
+        ] {
+            assert!(KnobsArgs::parse(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_this_mac_and_private_networks_are_connected_to() {
+        for ok in ["127.0.0.1", "10.0.0.7", "172.16.4.1", "192.168.1.20", "169.254.3.3", "::1", "fd00::5", "fe80::1", "my-iphone.local"] {
+            assert!(host_allowed(ok), "{ok}");
+        }
+        for no in ["8.8.8.8", "93.184.216.34", "example.com", "evil.example.com", "192.168.1.20.evil.com", ".local", "a b.local", "2606:4700::1111", "172.32.0.1"] {
+            assert!(!host_allowed(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_simulator_app_is_found_by_its_file_and_only_while_its_process_lives() {
+        let dir = tempfile::tempdir().unwrap();
+        let me = std::process::id();
+        private_file(dir.path(), "com.example.App.json", &json!({"app": "com.example.App", "port": 4455, "token": "tok", "pid": me}).to_string());
+        assert_eq!(find(dir.path(), "com.example.App", None, None).unwrap(), Target { host: "127.0.0.1".into(), port: 4455, token: "tok".into() });
+        // A process that is gone (a pid no one has).
+        private_file(dir.path(), "com.example.Old.json", &json!({"port": 4455, "token": "tok", "pid": 2_000_000_000}).to_string());
+        assert!(find(dir.path(), "com.example.Old", None, None).unwrap_err().contains("isn't running"));
+        assert!(find(dir.path(), "com.example.Never", None, None).unwrap_err().contains("isn't running"));
+        // The app's name can't lead out of the folder.
+        assert!(find(dir.path(), "../../etc/passwd", None, None).unwrap_err().contains("isn't running"));
+    }
+
+    #[test]
+    fn a_file_others_can_read_is_not_believed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        private_file(dir.path(), "com.example.App.json", &json!({"port": 1, "token": "tok", "pid": std::process::id()}).to_string());
+        std::fs::set_permissions(dir.path().join("com.example.App.json"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        let why = find(dir.path(), "com.example.App", None, None).unwrap_err();
+        assert!(why.contains("chmod 600"), "{why}");
+    }
+
+    #[test]
+    fn a_device_needs_a_local_address_and_a_token_the_user_gave() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(find(dir.path(), "com.example.App", Some("8.8.8.8"), Some(5000)).unwrap_err().contains("won't connect"));
+        assert!(find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap_err().contains("no token"));
+        private_file(dir.path(), "tokens.json", &json!({"com.example.App": "devtoken"}).to_string());
+        assert_eq!(find(dir.path(), "com.example.App", Some("192.168.1.5"), Some(5000)).unwrap(), Target { host: "192.168.1.5".into(), port: 5000, token: "devtoken".into() });
+        assert!(find(dir.path(), "com.example.Other", Some("192.168.1.5"), Some(5000)).unwrap_err().contains("no token for"));
+    }
+
+    #[tokio::test]
+    async fn a_card_lists_the_apps_knobs_sets_one_and_keeps_where_the_app_is() {
+        let app = fake_app("secret", two_knobs()).await;
+        let dir = tempfile::tempdir().unwrap();
+        running(dir.path(), app.port, "secret");
+        let args = KnobsArgs::parse(&json!({"app": "com.example.App", "title": "Card"})).unwrap();
+        let (input, knobs) = open(&args, dir.path()).await.unwrap();
+        assert_eq!(input["app"], "Example");
+        assert_eq!(input["tweaks"].as_array().unwrap().len(), 2);
+        assert_eq!(input["tweaks"][0]["id"], "Card radius");
+        assert!(!input.to_string().contains("secret"), "the token is never in the card");
+        // The app says what it has: a value past the range comes back clamped.
+        assert_eq!(knobs.set("Card radius", 22.0).await, Ok(22.0));
+        assert_eq!(knobs.set("Card radius", 99.0).await, Ok(32.0));
+        assert!(knobs.set("Colour", 1.0).await.unwrap_err().contains("no knob called"));
+        assert!(knobs.set("Padding", f64::NAN).await.is_err());
+        knobs.replay().await.unwrap();
+        assert_eq!(knobs.keep().await.unwrap(), vec![("Card radius".to_string(), 32.0), ("Padding".to_string(), 16.0)]);
+        // A kept card leaves the app as the user set it.
+        drop(knobs);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(app.sets.lock().unwrap().len(), 2, "nothing was put back");
+    }
+
+    #[tokio::test]
+    async fn a_card_closed_without_keeping_puts_the_apps_knobs_back() {
+        let app = fake_app("secret", two_knobs()).await;
+        let dir = tempfile::tempdir().unwrap();
+        running(dir.path(), app.port, "secret");
+        let (_, knobs) = open(&KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap(), dir.path()).await.unwrap();
+        knobs.set("Card radius", 30.0).await.unwrap();
+        knobs.set("Padding", 9.0).await.unwrap();
+        drop(knobs);
+        for _ in 0..50 {
+            if app.sets.lock().unwrap().len() >= 4 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let sets = app.sets.lock().unwrap().clone();
+        assert_eq!(sets[2..], [("Card radius".to_string(), 18.0), ("Padding".to_string(), 16.0)]);
+    }
+
+    #[tokio::test]
+    async fn a_card_dropped_on_a_plain_thread_still_puts_the_apps_knobs_back() {
+        let app = fake_app("secret", two_knobs()).await;
+        let dir = tempfile::tempdir().unwrap();
+        running(dir.path(), app.port, "secret");
+        let (_, knobs) = open(&KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap(), dir.path()).await.unwrap();
+        knobs.set("Card radius", 30.0).await.unwrap();
+        // Not on the runtime: as a card dropped by a sync command or a thread of its own would be.
+        std::thread::spawn(move || drop(knobs)).join().unwrap();
+        for _ in 0..50 {
+            if app.sets.lock().unwrap().len() >= 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let sets = app.sets.lock().unwrap().clone();
+        assert_eq!(sets[1..], [("Card radius".to_string(), 18.0), ("Padding".to_string(), 16.0)]);
+    }
+
+    #[tokio::test]
+    async fn once_kept_a_card_turns_nothing_more_so_a_late_turn_cannot_change_what_claude_was_told() {
+        let app = fake_app("secret", two_knobs()).await;
+        let dir = tempfile::tempdir().unwrap();
+        running(dir.path(), app.port, "secret");
+        let (_, knobs) = open(&KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap(), dir.path()).await.unwrap();
+        knobs.set("Card radius", 30.0).await.unwrap();
+        knobs.keep().await.unwrap();
+        assert!(knobs.set("Card radius", 5.0).await.unwrap_err().contains("kept already"));
+        assert!(knobs.replay().await.unwrap_err().contains("kept already"));
+        assert_eq!(app.sets.lock().unwrap().len(), 1, "a turn after Keep reached the app");
+    }
+
+    #[test]
+    fn only_this_mac_and_local_networks_are_dialled_even_when_a_name_says_otherwise() {
+        for ok in ["127.0.0.1", "::1", "10.1.2.3", "192.168.0.9", "172.16.5.5", "169.254.1.1", "fd00::1", "fe80::1"] {
+            assert!(ip_allowed(ok.parse().unwrap()), "{ok}");
+        }
+        for no in ["8.8.8.8", "1.1.1.1", "172.32.0.1", "2001:4860:4860::8888"] {
+            assert!(!ip_allowed(no.parse().unwrap()), "{no}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_card_may_show_only_the_knobs_asked_for_and_can_set_only_those() {
+        let app = fake_app("secret", two_knobs()).await;
+        let dir = tempfile::tempdir().unwrap();
+        running(dir.path(), app.port, "secret");
+        let (input, knobs) = open(&KnobsArgs::parse(&json!({"app": "com.example.App", "tweaks": ["Padding"]})).unwrap(), dir.path()).await.unwrap();
+        assert_eq!(input["tweaks"].as_array().unwrap().len(), 1);
+        assert!(knobs.set("Card radius", 5.0).await.unwrap_err().contains("no knob called"));
+        assert!(app.sets.lock().unwrap().is_empty());
+        let missing = open(&KnobsArgs::parse(&json!({"app": "com.example.App", "tweaks": ["Colour"]})).unwrap(), dir.path()).await.err().unwrap();
+        assert!(missing.contains("no knob called \"Colour\"") && missing.contains("\"Padding\""), "{missing}");
+    }
+
+    #[tokio::test]
+    async fn an_app_that_is_not_running_or_has_another_token_is_said_so_and_never_hangs() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap();
+        // No file: never launched.
+        assert!(open(&args, dir.path()).await.err().unwrap().contains("isn't running"));
+        // A file, a live pid, but no one listening on the port.
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        running(dir.path(), closed, "secret");
+        let started = std::time::Instant::now();
+        assert!(open(&args, dir.path()).await.err().unwrap().contains("isn't answering"));
+        assert!(started.elapsed() < Duration::from_secs(CONNECT_SECONDS + 1));
+        // Listening, but it was given another token.
+        let app = fake_app("other", two_knobs()).await;
+        running(dir.path(), app.port, "secret");
+        assert!(open(&args, dir.path()).await.err().unwrap().contains("didn't accept Lantern's token"));
+        // Running, but no screen has declared a knob yet.
+        let empty = fake_app("secret", vec![]).await;
+        running(dir.path(), empty.port, "secret");
+        assert!(open(&args, dir.path()).await.err().unwrap().contains("declared no knobs"));
+    }
+
+    #[test]
+    fn keep_is_the_only_choice_a_client_may_send_and_the_model_reads_the_values_quoted() {
+        assert!(check_keep(r#"{"choice":"keep"}"#).is_ok());
+        for bad in ["yes", "", r#"{"choice":"use","index":0}"#, r#"{"choice":"keep"#, "[]"] {
+            assert!(check_keep(bad).is_err(), "{bad}");
+        }
+        let message = keep_message(&[("Card radius".into(), 22.0), ("Spring \"bounce\"".into(), 0.25)]);
+        let answer = KnobsAnswer::parse(&message).unwrap();
+        assert_eq!(answer.values.len(), 2);
+        let says = answer.says("Card", "Example");
+        assert!(says.contains("\"Card radius\" = 22") && says.contains("\"Spring \\\"bounce\\\"\" = 0.25"), "{says}");
+        assert!(KnobsAnswer::parse(r#"{"choice":"keep"}"#).is_err());
+        assert!(KnobsAnswer::parse(r#"{"choice":"keep","values":{"a":"big"}}"#).is_err());
+    }
+}
+
+/// A made-up app that speaks the LanternTweaks protocol, for the tests here and the bridge's.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
+
+    pub(crate) fn private_file(dir: &Path, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    /// A made-up app: speaks the package's protocol, keeps its knobs, and records what it was told.
+    pub(crate) struct FakeApp {
+        pub port: u16,
+        pub sets: Arc<Mutex<Vec<(String, f64)>>>,
+    }
+
+    pub(crate) async fn fake_app(token: &'static str, knobs: Vec<(&'static str, f64, f64, f64)>) -> FakeApp {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let sets = Arc::new(Mutex::new(Vec::new()));
+        let seen = sets.clone();
+        tokio::spawn(async move {
+            let values = Arc::new(Mutex::new(knobs.iter().map(|k| (k.0.to_string(), k.3)).collect::<Vec<_>>()));
+            while let Ok((stream, _)) = listener.accept().await {
+                let (seen, values, knobs) = (seen.clone(), values.clone(), knobs.clone());
+                tokio::spawn(async move {
+                    let (r, mut w) = stream.into_split();
+                    let mut lines = BufReader::new(r).lines();
+                    let nonce = [7u8; 16];
+                    let hello = json!({"hello": "lantern-tweaks", "v": 1, "app": "com.example.App", "name": "Example", "nonce": hex(&nonce)});
+                    w.write_all(format!("{hello}\n").as_bytes()).await.unwrap();
+                    let Ok(Some(auth)) = lines.next_line().await else { return };
+                    let auth: Value = serde_json::from_str(&auth).unwrap_or_default();
+                    if auth["auth"].as_str() != Some(hex(&hmac_sha256(token.as_bytes(), &nonce)).as_str()) {
+                        return;
+                    }
+                    w.write_all(b"{\"ok\":true}\n").await.unwrap();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let req: Value = serde_json::from_str(&line).unwrap_or_default();
+                        let reply = match req["op"].as_str() {
+                            Some("list") => {
+                                let now = values.lock().unwrap().clone();
+                                let tweaks: Vec<Value> = knobs.iter().map(|k| json!({"id": k.0, "kind": "number", "min": k.1, "max": k.2, "default": k.3, "value": now.iter().find(|n| n.0 == k.0).unwrap().1})).collect();
+                                json!({"ok": true, "tweaks": tweaks})
+                            }
+                            Some("set") => {
+                                let id = req["id"].as_str().unwrap_or("").to_string();
+                                let wanted = req["value"].as_f64().unwrap_or(0.0);
+                                match knobs.iter().find(|k| k.0 == id) {
+                                    Some(k) => {
+                                        let clamped = wanted.clamp(k.1, k.2);
+                                        values.lock().unwrap().iter_mut().find(|n| n.0 == id).unwrap().1 = clamped;
+                                        seen.lock().unwrap().push((id, clamped));
+                                        json!({"ok": true, "value": clamped})
+                                    }
+                                    None => json!({"ok": false, "error": "no such knob"}),
+                                }
+                            }
+                            Some("replay") => json!({"ok": true}),
+                            _ => json!({"ok": false, "error": "no"}),
+                        };
+                        w.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+                    }
+                });
+            }
+        });
+        FakeApp { port, sets }
+    }
+
+    pub(crate) fn running(dir: &Path, port: u16, token: &str) {
+        private_file(dir, "com.example.App.json", &json!({"app": "com.example.App", "port": port, "token": token, "pid": std::process::id()}).to_string());
+    }
+
+    pub(crate) fn two_knobs() -> Vec<(&'static str, f64, f64, f64)> {
+        vec![("Card radius", 4.0, 32.0, 18.0), ("Padding", 8.0, 28.0, 16.0)]
+    }
+}

@@ -4163,3 +4163,8 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .variations-help { margin: 2px 0 8px; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
 .variations-hint { margin: 4px 0 0; font-size: calc(12px * var(--font-scale)); color: var(--accent-text, var(--text-2)); }
 @media (prefers-reduced-motion: reduce) { .variations-card .variations-row { scroll-behavior: auto; } }
+.knobs-list { display: grid; gap: 10px; margin: 6px 0 12px; }
+.knob { display: grid; grid-template-columns: minmax(96px, 30%) 1fr 48px; align-items: center; gap: 12px; font-size: calc(13px * var(--font-scale)); color: var(--text-2); }
+.knob-name { color: var(--text); }
+.knob input[type="range"] { width: 100%; accent-color: var(--accent); }
+.knob-value { text-align: right; font-family: var(--mono); color: var(--text); }

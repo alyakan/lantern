@@ -91,6 +91,8 @@ export interface ClaudeLogin {
 
 /** One picture of a waiting Variations card: a JPEG, base64. */
 export type PermissionPicture = { media_type: string; data: string };
+/** What a knob has in the running app after it was turned (the app clamps to its own range). */
+export type KnobValue = { value: number };
 
 /** Every chat-specific call names its slot: the chat (and claude process) it's about. */
 export const api = {
@@ -287,6 +289,10 @@ export const api = {
     invoke<void>("respond_permission", { slot, requestId, allow, message, updatedInput }),
   /** One picture of a waiting Variations card, as Lantern shrank it (base64 of a JPEG). Fails once the card is answered. */
   permissionImage: (slot: string, requestId: string, index: number) => invoke<PermissionPicture>("permission_image", { slot, requestId, index }),
+  /** Turns one knob of a waiting Knobs card in the running app; what the app has now. Fails once the card is answered. */
+  tweakSet: (slot: string, requestId: string, id: string, value: number) => invoke<KnobValue>("tweak_set", { slot, requestId, id, value }),
+  /** Plays the waiting Knobs card's animation again in the running app. */
+  tweakReplay: (slot: string, requestId: string) => invoke<void>("tweak_replay", { slot, requestId }),
   /** Step by step's flavours as the prompt Claude runs with has them: each one's instructions and its pages' headings. */
   stepsGuide: () => invoke<FlavourGuide[]>("steps_guide"),
   /** Where the main agent's helpers run from now on in this chat (null: ask each time again). */

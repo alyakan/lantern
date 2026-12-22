@@ -1,0 +1,42 @@
+# A tiny app that proves the loop: a readiness card whose radius, padding and spring Lantern can change while it runs.
+# It is not part of the Lantern app (apple/project.yml) and nothing ships from it. XcodeGen writes TweaksExample.xcodeproj
+# from this (it isn't committed):
+#   xcodegen generate --spec apple/LanternTweaks/Example/project.yml --project apple/LanternTweaks/Example
+name: TweaksExample
+options:
+  bundleIdPrefix: com.alyakan.lantern
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: 2NT5QR24SX
+    CODE_SIGN_STYLE: Automatic
+packages:
+  LanternTweaks:
+    path: ..
+targets:
+  TweaksExample:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    dependencies:
+      - package: LanternTweaks
+        product: LanternTweaks
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alyakan.lantern.tweaksexample
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_CFBundleDisplayName: Tweaks Example
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        GENERATE_INFOPLIST_FILE: YES
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Tweaks Example
+        UILaunchScreen: {}
+        # A device finds the app by Bonjour on the local network; the Simulator needs neither.
+        NSLocalNetworkUsageDescription: Lantern changes this app's knobs while it runs, from a Mac on your network.
+        NSBonjourServices:
+          - _lantern-tweaks._tcp

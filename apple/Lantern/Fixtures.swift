@@ -198,7 +198,7 @@
         static var firstDecision: DecideRequest {
             let at = at ?? "p1"
             let id = at.hasPrefix("v1") ? "v1" : at
-            return DecideRequest(slot: ["p2": "c", "v1": "b"][id] ?? "a", requestId: id, queue: true)
+            return DecideRequest(slot: ["p2": "c", "v1": "b", "k1": "b"][id] ?? "a", requestId: id, queue: true)
         }
 
         /// The card Claude shows in `-fixture review -at v1` (waiting in the sheet) and `-fixture approval -at variations` (in the chat).
@@ -210,6 +210,20 @@
                 .object(["label": .string("Tiles"), "width": .number(390), "height": .number(520)]),
             ]),
         ])
+
+        /// The card Claude shows in `-fixture review -at k1`: a running app's four knobs.
+        static let knobsInput: JSONValue = {
+            let knob = { (id: String, kind: String, min: Double, max: Double, dflt: Double, value: Double) -> JSONValue in
+                .object(["id": .string(id), "kind": .string(kind), "min": .number(min), "max": .number(max), "default": .number(dflt), "value": .number(value)])
+            }
+            return .object([
+                "title": .string("Readiness card"), "app": .string("Tweaks Example"),
+                "tweaks": .array([
+                    knob("Card radius", "number", 4, 32, 18, 18), knob("Padding", "number", 8, 28, 16, 16),
+                    knob("Spring bounce", "number", 0, 0.6, 0.25, 0.25), knob("Haptic strength", "haptic", 0.1, 1, 0.6, 0.6),
+                ]),
+            ])
+        }()
 
         /// A version's picture: a real SwiftUI readiness card, drawn into an image the way a simulator screenshot would arrive.
         @MainActor
@@ -602,7 +616,9 @@
             ] : []
             // `-fixture review -at v1`: Claude shows three versions of a screen, waiting in chat "b".
             let versions = Fixture.at?.hasPrefix("v1") == true ? [Waiting(at: now - min, chatTitle: "Native iOS app", input: Fixture.variationsInput, requestId: "v1", slot: "b", toolName: variationsTool)] : []
-            m.sync.apply(.waiting(calm ? [] : versions + threadWaits + waiting, observed: [:]))
+            // `-fixture review -at k1`: Claude shows a running app's knobs, waiting in chat "b".
+            let knobs = Fixture.at == "k1" ? [Waiting(at: now - min, chatTitle: "Native iOS app", input: Fixture.knobsInput, requestId: "k1", slot: "b", toolName: knobsTool)] : []
+            m.sync.apply(.waiting(calm ? [] : versions + knobs + threadWaits + waiting, observed: [:]))
             m.pins.set("d", pinned: true)
             m.seen.markSeen("e", at: now)
         }

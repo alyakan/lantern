@@ -715,6 +715,36 @@ async function playVariationsTurn(slot: string) {
   await send({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.01, tokens: 12_000, session_cost_usd: 0.01, session_tokens: 12_000, duration_ms: 3000, auth_hint: false, denied: 0, context_window: 1_000_000 });
 }
 
+/** Claude shows a running app's knobs (sent with "knobs" in the message): the show_knobs card, then what it does with the kept values. */
+const knobValues: Record<string, number> = { "Card radius": 18, Padding: 16, "Spring bounce": 0.25, "Haptic strength": 0.6 };
+async function playKnobsTurn(slot: string) {
+  const send = sendTo(slot);
+  await send({ kind: "thinking", parent: null });
+  await sleep(400);
+  await streamText(send, "kn:0", "The example app is running on the simulator. Here are its knobs.");
+  await send({ kind: "tool_started", parent: null, tool_use_id: `kn1-${slot}`, name: "mcp__lantern__show_knobs", summary: "Readiness card" });
+  await send({
+    kind: "permission_requested",
+    request_id: `knobs-${slot}`,
+    tool_name: "Knobs",
+    input: {
+      title: "Readiness card",
+      app: "Tweaks Example",
+      tweaks: [
+        { id: "Card radius", kind: "number", min: 4, max: 32, default: 18, value: knobValues["Card radius"] },
+        { id: "Padding", kind: "number", min: 8, max: 28, default: 16, value: knobValues.Padding },
+        { id: "Spring bounce", kind: "number", min: 0, max: 0.6, default: 0.25, value: knobValues["Spring bounce"] },
+        { id: "Haptic strength", kind: "haptic", min: 0.1, max: 1, default: 0.6, value: knobValues["Haptic strength"] },
+      ],
+    },
+  });
+  const answered = await new Promise<boolean>((resolve) => (pendingPermission[slot] = resolve));
+  const kept = Object.entries(knobValues).map(([k, v]) => `${k} ${v}`).join(", ");
+  await send({ kind: "tool_finished", parent: null, tool_use_id: `kn1-${slot}`, is_error: false, output: answered ? `The user kept these values: ${kept}.` : "The user closed the card without keeping the changes. The app is back as it was." });
+  await streamText(send, "kn:1", answered ? "Kept. I'll put those values in the code." : "Understood, the app is back as it was.");
+  await send({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.01, tokens: 9_000, session_cost_usd: 0.01, session_tokens: 9_000, duration_ms: 3000, auth_hint: false, denied: 0, context_window: 1_000_000 });
+}
+
 /** The workers a mock orchestra starts: what each is asked, does and says, and whether it stops to ask the user. */
 const MOCK_WORKERS = [
   { id: "w1", name: "Login form", branch: "lantern/login-form", brief: "Build the login form with inline validation, and its tests. Commit as you go.", ask: false, file: "src/auth/LoginForm.tsx", final: "The login form is built, with inline validation and 6 passing tests. Committed on lantern/login-form." },
@@ -2293,13 +2323,18 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
             turnCount[slot] = (turnCount[slot] ?? -1) + 1;
             return turnCount[slot];
           }
-          void (String(a.text).startsWith("/") ? playCommand(slot, String(a.text)) : /\bteam\b/i.test(String(a.text)) ? playTeamTurn(slot) : /\bask me\b/i.test(String(a.text)) ? playQuestionTurn(slot) : /\bapproval\b/i.test(String(a.text)) ? playApprovalTurn(slot) : /\bvariations\b/i.test(String(a.text)) ? playVariationsTurn(slot) : /\bworkflow\b/i.test(String(a.text)) ? playWorkflowTurn(slot) : /\bkeep going\b/i.test(String(a.text)) ? playLongTurn(slot) : /\bquick\b|^\[Lantern: the user changed this chat's settings/i.test(String(a.text)) ? playQuickTurn(slot) : mode === "steps" ? playStepByStep(slot, String(a.text)) : playTurn(slot));
+          void (String(a.text).startsWith("/") ? playCommand(slot, String(a.text)) : /\bteam\b/i.test(String(a.text)) ? playTeamTurn(slot) : /\bask me\b/i.test(String(a.text)) ? playQuestionTurn(slot) : /\bapproval\b/i.test(String(a.text)) ? playApprovalTurn(slot) : /\bvariations\b/i.test(String(a.text)) ? playVariationsTurn(slot) : /\bknobs\b/i.test(String(a.text)) ? playKnobsTurn(slot) : /\bworkflow\b/i.test(String(a.text)) ? playWorkflowTurn(slot) : /\bkeep going\b/i.test(String(a.text)) ? playLongTurn(slot) : /\bquick\b|^\[Lantern: the user changed this chat's settings/i.test(String(a.text)) ? playQuickTurn(slot) : mode === "steps" ? playStepByStep(slot, String(a.text)) : playTurn(slot));
           // Like the backend: the turn's number.
           turnCount[slot] = (turnCount[slot] ?? -1) + 1;
           return turnCount[slot];
         }
         case "permission_image":
           return variationPicture(Number(a.index));
+        case "tweak_set":
+          // The app clamps to its own range; the mock has the ranges the demo card shows.
+          return { value: (knobValues[String(a.id)] = Number(a.value)) };
+        case "tweak_replay":
+          return null;
         case "respond_permission":
           lastNotes[String(a.slot)] = (a.message as string | null) ?? undefined;
           lastAnswers[String(a.slot)] = (a.updatedInput as { answers?: Record<string, string> } | null)?.answers;

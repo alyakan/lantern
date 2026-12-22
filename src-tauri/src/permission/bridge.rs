@@ -40,6 +40,9 @@ struct Waiting {
     asked: Pending,
     /// A Variations card's pictures as they were shrunk when it was asked: shown from here, and gone with the card.
     images: Vec<crate::shape_images::Prepared>,
+    /// A Knobs card's connection to the running app. Dropped with the card: a card that goes without being kept puts the app's
+    /// knobs back as they were (see tweaks::KnobLink).
+    knobs: Option<Arc<crate::tweaks::KnobLink>>,
 }
 
 fn now_ms() -> u64 {
@@ -69,6 +72,8 @@ pub struct PermissionBridge {
     chat_rules: Mutex<Vec<Rule>>,
     /// The chat's folder, by its rule key (see `rules::folder_key`), once its claude has started in it.
     folder: Mutex<Option<String>>,
+    /// Where a Knobs card looks for a Simulator app's port and token (None: the user's own folder, see tweaks::data_folder).
+    tweaks_folder: Mutex<Option<PathBuf>>,
     /// A thread's coordinator's folder, by its rule key: the project's saved command rules (Any, Exact, Prefix) apply to
     /// this chat's requests too; its Dir rules are not inherited (see `rule_for`). None for every chat that isn't a thread.
     project_folder: Mutex<Option<String>>,
@@ -136,6 +141,7 @@ impl PermissionBridge {
             accept: Mutex::new(None),
             chat_rules: Mutex::new(Vec::new()),
             folder: Mutex::new(None),
+            tweaks_folder: Mutex::new(None),
             project_folder: Mutex::new(None),
             folder_rules,
             orchestra: Mutex::new(None),
@@ -262,6 +268,32 @@ impl PermissionBridge {
                 }
             }
         }
+        // A Knobs card: the running app is reached now, once, and the card shows what it has declared. An app that isn't running, or
+        // won't take Lantern's token, refuses the card here and says so (never a card with nothing behind it).
+        let mut knobs = None;
+        if req.tool_name == crate::shape::KNOBS {
+            let folder = self.tweaks_folder.lock().unwrap().clone().or_else(crate::tweaks::data_folder);
+            let opened = match crate::tweaks::KnobsArgs::parse(&req.input) {
+                Ok(args) => match folder {
+                    Some(folder) => crate::tweaks::open(&args, &folder).await,
+                    None => Err("Lantern can't find your home folder.".to_string()),
+                },
+                Err(why) => Err(why),
+            };
+            match opened {
+                Ok((shown, link)) => {
+                    req.input = shown;
+                    knobs = Some(Arc::new(link));
+                }
+                Err(why) => {
+                    let resp = BridgeResponse { allow: false, message: Some(why), updated_input: None, failed: true };
+                    if let Ok(json) = serde_json::to_string(&resp) {
+                        let _ = write.write_all(format!("{json}\n").as_bytes()).await;
+                    }
+                    return;
+                }
+            }
+        }
         // The helper sends nothing after its request, so its read half only tells us when it has gone.
         let mut read = reader.into_inner().into_inner();
         let id = format!("perm-{}-{}", self.run, self.counter.fetch_add(1, Ordering::SeqCst) + 1);
@@ -314,7 +346,7 @@ impl PermissionBridge {
             None => req.input,
         };
         let asked = Pending { request_id: id.clone(), tool_name: req.tool_name.clone(), input: shown.clone(), at: now_ms() };
-        self.pending.lock().unwrap().insert(id.clone(), Waiting { tx, asked, images });
+        self.pending.lock().unwrap().insert(id.clone(), Waiting { tx, asked, images, knobs });
         sink(UiEvent::PermissionRequested { request_id: id.clone(), tool_name: req.tool_name, input: shown });
         tokio::select! {
             // A dropped sender (cancel_all) closes the connection; the helper then denies.
@@ -407,6 +439,16 @@ impl PermissionBridge {
     /// A picture of a waiting Variations card, as it was shrunk when the card was asked (None once it is answered or withdrawn).
     pub fn pending_image(&self, request_id: &str, index: usize) -> Option<crate::shape_images::Prepared> {
         self.pending.lock().unwrap().get(request_id).and_then(|w| w.images.get(index).cloned())
+    }
+
+    /// A waiting Knobs card's connection to its app (None once it is answered, cancelled or withdrawn).
+    pub fn knobs(&self, request_id: &str) -> Option<Arc<crate::tweaks::KnobLink>> {
+        self.pending.lock().unwrap().get(request_id).and_then(|w| w.knobs.clone())
+    }
+
+    /// Where Knobs cards look for a Simulator app (tests; the user's own folder otherwise).
+    pub fn set_tweaks_folder(&self, folder: &Path) {
+        *self.tweaks_folder.lock().unwrap() = Some(folder.to_path_buf());
     }
 
     /// The prompts waiting for an answer, the oldest first.
@@ -798,6 +840,138 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         assert!(bridge.pending_image(&id, 0).is_none());
+    }
+
+    use crate::tweaks::testing::{fake_app, running, two_knobs};
+
+    async fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+        for _ in 0..100 {
+            if ok() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("{what}");
+    }
+
+    #[tokio::test]
+    async fn a_knobs_card_lists_the_running_apps_knobs_turns_them_and_keep_leaves_the_app_as_set() {
+        let (bridge, mut rx, dir) = setup();
+        for scope in [Scope::Chat, Scope::Folder] {
+            assert!(bridge.add_rule(scope, Rule { tool: crate::shape::KNOBS.into(), matcher: rules::Matcher::Any }).is_err());
+        }
+        let app = fake_app("secret", two_knobs()).await;
+        let tweaks = tempfile::tempdir().unwrap();
+        running(tweaks.path(), app.port, "secret");
+        bridge.set_tweaks_folder(tweaks.path());
+        let asked = ask_tool_in_background(&bridge, crate::shape::KNOBS, json!({"app": "com.example.App", "title": "Card"}));
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, tool_name, input } => {
+                assert_eq!(tool_name, "Knobs");
+                assert_eq!((input["title"].as_str(), input["app"].as_str(), input["tweaks"].as_array().map(Vec::len)), (Some("Card"), Some("Example"), Some(2)));
+                assert!(!input.to_string().contains("secret") && !input.to_string().contains(&tweaks.path().display().to_string()), "no token or path in the card");
+                request_id
+            }
+            other => panic!("unexpected {other:?}"),
+        };
+        let link = bridge.knobs(&id).expect("the card holds its connection");
+        assert_eq!(link.set("Card radius", 24.0).await, Ok(24.0));
+        assert!(bridge.knobs("perm-nope").is_none());
+        let values = link.keep().await.unwrap();
+        assert_eq!(values[0], ("Card radius".to_string(), 24.0));
+        let answer = crate::tweaks::keep_message(&values);
+        assert!(bridge.respond(&id, true, Some(answer.clone()), None));
+        drop(link);
+        assert_eq!(asked.await.unwrap(), BridgeResponse { allow: true, message: Some(answer), updated_input: None, failed: false });
+        assert!(bridge.knobs(&id).is_none(), "once answered the connection is let go");
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert_eq!(app.sets.lock().unwrap().len(), 1, "a kept card puts nothing back");
+    }
+
+    #[tokio::test]
+    async fn keeping_a_knobs_card_takes_the_values_from_the_app_never_from_who_answered() {
+        let (bridge, mut rx, _dir) = setup();
+        let app = fake_app("secret", two_knobs()).await;
+        let tweaks = tempfile::tempdir().unwrap();
+        running(tweaks.path(), app.port, "secret");
+        bridge.set_tweaks_folder(tweaks.path());
+        let asked = ask_tool_in_background(&bridge, crate::shape::KNOBS, json!({"app": "com.example.App"}));
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, .. } => request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        bridge.knobs(&id).unwrap().set("Card radius", 21.0).await.unwrap();
+        let card = bridge.pending().into_iter().find(|p| p.request_id == id).unwrap();
+        // A plain Allow, a made-up message, or values a client claims are not a keep.
+        for bad in [None, Some("yes"), Some(r#"{"choice":"use","index":0}"#)] {
+            assert!(crate::shape::card_answer(&bridge, &card, true, bad).await.is_err(), "{bad:?}");
+        }
+        // Keep: whatever values a client sent, the card's answer is where the app is.
+        let said = crate::shape::card_answer(&bridge, &card, true, Some(r#"{"choice":"keep","values":{"Card radius":999}}"#)).await.unwrap().unwrap();
+        assert_eq!(crate::tweaks::KnobsAnswer::parse(&said).unwrap().values, vec![("Card radius".to_string(), 21.0), ("Padding".to_string(), 16.0)]);
+        // A close is always fine and says nothing.
+        assert_eq!(crate::shape::card_answer(&bridge, &card, false, None).await, Ok(None));
+        assert!(bridge.respond(&id, true, Some(said), None));
+        assert!(asked.await.unwrap().allow);
+    }
+
+    #[tokio::test]
+    async fn a_knobs_card_that_is_closed_cancelled_or_withdrawn_puts_the_app_back_as_it_was() {
+        let (bridge, mut rx, _dir) = setup();
+        let app = fake_app("secret", two_knobs()).await;
+        let tweaks = tempfile::tempdir().unwrap();
+        running(tweaks.path(), app.port, "secret");
+        bridge.set_tweaks_folder(tweaks.path());
+        let input = json!({"app": "com.example.App"});
+        // Closed by the user.
+        let asked = ask_tool_in_background(&bridge, crate::shape::KNOBS, input.clone());
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, .. } => request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        bridge.knobs(&id).unwrap().set("Card radius", 30.0).await.unwrap();
+        assert!(bridge.respond(&id, false, None, None));
+        assert!(!asked.await.unwrap().allow);
+        wait_for("the closed card puts the knobs back", || app.sets.lock().unwrap().iter().filter(|s| s.1 == 18.0).count() == 1).await;
+        // The chat stops.
+        let asked = ask_tool_in_background(&bridge, crate::shape::KNOBS, input.clone());
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, .. } => request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        bridge.knobs(&id).unwrap().set("Padding", 27.0).await.unwrap();
+        assert_eq!(bridge.cancel_all(), vec![id.clone()]);
+        assert!(!asked.await.unwrap().allow);
+        wait_for("the cancelled card puts the knobs back", || app.sets.lock().unwrap().iter().filter(|s| s.0 == "Padding" && s.1 == 16.0).count() == 1).await;
+        // The helper goes away.
+        let mut helper = UnixStream::connect(&bridge.socket_path).await.unwrap();
+        let req = BridgeRequest::permission(crate::shape::KNOBS.into(), input, None);
+        helper.write_all(format!("{}\n", serde_json::to_string(&req).unwrap()).as_bytes()).await.unwrap();
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, .. } => request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        bridge.knobs(&id).unwrap().set("Card radius", 5.0).await.unwrap();
+        drop(helper);
+        match next_event(&mut rx).await {
+            UiEvent::PermissionWithdrawn { request_id } => assert_eq!(request_id, id),
+            other => panic!("unexpected {other:?}"),
+        }
+        wait_for("the withdrawn card puts the knobs back", || app.sets.lock().unwrap().iter().filter(|s| s.0 == "Card radius" && s.1 == 18.0).count() == 2).await;
+    }
+
+    #[tokio::test]
+    async fn a_knobs_card_for_an_app_that_is_not_running_is_refused_at_once_with_no_card_and_says_so() {
+        let (bridge, mut rx, _dir) = setup();
+        let tweaks = tempfile::tempdir().unwrap();
+        bridge.set_tweaks_folder(tweaks.path());
+        let r = ask_tool_in_background(&bridge, crate::shape::KNOBS, json!({"app": "com.example.App"})).await.unwrap();
+        assert!(!r.allow && r.failed);
+        assert!(r.message.unwrap().contains("isn't running"));
+        let r = ask_tool_in_background(&bridge, crate::shape::KNOBS, json!({"app": "../../etc"})).await.unwrap();
+        assert!(!r.allow && r.failed);
+        assert!(bridge.pending().is_empty());
+        assert!(rx.try_recv().is_err(), "no card was shown");
     }
 
     fn orchestra_call() -> BridgeRequest {
