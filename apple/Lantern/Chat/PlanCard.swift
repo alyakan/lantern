@@ -95,7 +95,7 @@ struct PlanCard: View {
                     VStack(spacing: 0) {
                         StepDot(n: i + 1, state: s.state).padding(.top, 2)
                         if i < all.count - 1 {
-                            Rectangle().fill(s.state == .done ? theme.done.opacity(0.6) : theme.line).frame(width: 2).frame(maxHeight: .infinity)
+                            Rectangle().fill(s.state == .done ? theme.accent.opacity(0.6) : theme.line).frame(width: 2).frame(maxHeight: .infinity)
                         }
                     }
                     .frame(width: 18)
@@ -115,14 +115,15 @@ struct PlanCard: View {
 
     private func color(_ s: PlanStepState) -> Color {
         switch s {
-        case .done: theme.done
-        case .doing: theme.working
+        // As the Mac's bar: saffron for what is done, the same half-lit for the step under way, the track colour ahead.
+        case .done: theme.accent
+        case .doing: theme.accent.opacity(0.5)
         case .ahead: theme.line
         }
     }
 }
 
-/// A step's mark: a green tick when done, a cyan ring while under way, its number in a grey ring ahead.
+/// A step's mark: a saffron tick when done, a saffron ring while under way, its number in a grey ring ahead.
 private struct StepDot: View {
     let n: Int
     let state: PlanStepState
@@ -132,11 +133,11 @@ private struct StepDot: View {
         ZStack {
             switch state {
             case .done:
-                Circle().fill(theme.done)
-                Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(theme.ground)
+                Circle().fill(theme.accent)
+                Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(theme.onAccent)
             case .doing:
-                Circle().stroke(theme.working, lineWidth: 2)
-                Circle().fill(theme.working).frame(width: 6, height: 6)
+                Circle().stroke(theme.accent, lineWidth: 2)
+                Circle().fill(theme.accent).frame(width: 6, height: 6)
             case .ahead:
                 Circle().stroke(theme.line, lineWidth: 1.5)
                 Text("\(n)").font(.system(size: 9, weight: .semibold).monospacedDigit()).foregroundStyle(theme.faint)

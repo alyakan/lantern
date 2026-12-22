@@ -202,12 +202,13 @@ public func teamSummary(_ team: Team) -> String {
     threadsLine(total: team.agents.count, working: team.working, needsYou: team.needsYou)
 }
 
-func threadsLine(total n: Int, working: Int, needsYou: Int, ready: Int = 0) -> String {
+func threadsLine(total n: Int, working: Int, needsYou: Int, ready: Int = 0, failed: Int = 0) -> String {
     var parts = [n == 1 ? "1 thread" : "\(n) threads"]
     if needsYou > 0 { parts.append(needsYou == 1 ? "1 needs you" : "\(needsYou) need you") }
-    if ready > 0 { parts.append(n == 1 && needsYou == 0 && working == 0 ? "ready to merge" : "\(ready) ready to merge") }
-    if working > 0 { parts.append(n == 1 && needsYou == 0 && ready == 0 ? "working" : "\(working) working") }
-    if needsYou == 0, working == 0, ready == 0 { parts.append("all idle") }
+    if ready > 0 { parts.append(n == 1 && needsYou == 0 && working == 0 && failed == 0 ? "ready to merge" : "\(ready) ready to merge") }
+    if failed > 0 { parts.append("\(failed) stopped on an error") }
+    if working > 0 { parts.append(n == 1 && needsYou == 0 && ready == 0 && failed == 0 ? "working" : "\(working) working") }
+    if needsYou == 0, working == 0, ready == 0, failed == 0 { parts.append("all idle") }
     return parts.joined(separator: " · ")
 }
 

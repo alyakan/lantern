@@ -362,9 +362,11 @@ impl Log {
             UiEvent::Thinking { parent: None } | UiEvent::TextDelta { parent: None, .. } | UiEvent::ToolStarted { parent: None, .. } => self.working = true,
             // Both Claude's /compact and Codex's compaction end with a turn's end, which makes the chat free again.
             UiEvent::Compacting => self.working = true,
-            UiEvent::TurnStopping => self.stopping = self.working,
+            // Only ever set, as the window does: a Stop with no turn running is nothing, and one before it isn't undone by it.
+            UiEvent::TurnStopping => self.stopping |= self.working,
             UiEvent::TurnDone { context_window, .. } => {
-                (self.working, self.stopping) = (false, false);
+                // `stopping` stays: the Stop's session end comes after the turn's end, and the window only forgets it on the next message.
+                self.working = false;
                 self.window = context_window.or(self.window);
             }
             UiEvent::PermissionRequested { request_id, .. } => {
@@ -1351,6 +1353,14 @@ mod tests {
         }
         // Stop on a turn in flight, then the session ends: quiet.
         feed(&hub, "a", vec![user("go"), UiEvent::TurnStopping, UiEvent::SessionEnded { code: Some(137), stderr_tail: String::new() }]);
+        assert!(!hub.chat("a").unwrap().failed);
+        // The turn ends first, then the session (what the window sees on a real Stop): still the user's stop.
+        feed(&hub, "a", vec![UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }, user("go"), UiEvent::TurnStopping, done(), UiEvent::SessionEnded { code: Some(137), stderr_tail: String::new() }]);
+        let c = hub.chat("a").unwrap();
+        assert!(!c.failed, "a Stop that ends the turn before the session isn't a failure");
+        assert_ne!(c.status, ChatStatus::Working);
+        // A second Stop with nothing running doesn't undo the first.
+        feed(&hub, "a", vec![UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }, user("go"), UiEvent::TurnStopping, done(), UiEvent::TurnStopping, UiEvent::SessionEnded { code: Some(137), stderr_tail: String::new() }]);
         assert!(!hub.chat("a").unwrap().failed);
         // The stop is forgotten once the next message goes in.
         feed(&hub, "a", vec![UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }, user("again"), UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }]);

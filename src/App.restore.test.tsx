@@ -296,7 +296,7 @@ describe("restoring a chat with threads at launch", () => {
   const threadsLine = async () => {
     await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
     await new Promise((r) => setTimeout(r, 300));
-    return screen.findByRole("button", { name: /^Threads, 1 thread/ });
+    return screen.findByRole("button", { name: /^Threads, .*1 thread/ });
   };
 
   /** Opens the chat's thread from the Threads line: asleep until then, it wakes as a thread of the chat. */
@@ -309,7 +309,7 @@ describe("restoring a chat with threads at launch", () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     // The thread is the chat's again: its line says so.
-    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+    await screen.findByRole("button", { name: /^Threads, .*1 thread/ });
     // Saved as they are now, with the worker still naming its main agent by session.
     await waitFor(() => {
       const saved: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
@@ -459,7 +459,7 @@ describe("restoring a chat with threads at launch", () => {
     localStorage.setItem("session.openChats", JSON.stringify([hiddenWorker, team[1]]));
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+    await screen.findByRole("button", { name: /^Threads, .*1 thread/ });
     await waitFor(() => {
       const saved: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
       expect(saved.find((c) => c.sessionId === "aaaa11")?.orchestra).toMatchObject({ role: "worker", hidden: true });
@@ -469,7 +469,7 @@ describe("restoring a chat with threads at launch", () => {
   it("restores what an older version saved, which has no such field, with the worker shown", async () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+    await screen.findByRole("button", { name: /^Threads, .*1 thread/ });
     await waitFor(() => {
       const saved: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
       expect(saved.find((c) => c.sessionId === "aaaa11")?.orchestra).toMatchObject({ role: "worker", name: "Login form" });
@@ -512,7 +512,7 @@ describe("restoring a chat with threads at launch", () => {
       expect(saved.map((c) => c.sessionId).sort()).toEqual(["3f1c2a", "aaaa11", "bbbb22"]);
     });
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+    await screen.findByRole("button", { name: /^Threads, .*1 thread/ });
     // The chat's own thread is nested under it in the sidebar (folded under "1 thread" until opened): no project of its own, no row among the chats.
     const acme = await screen.findByRole("region", { name: "acme-api" });
     fireEvent.click(await within(acme).findByRole("button", { name: /^1 thread in / }));
@@ -584,7 +584,7 @@ describe("restoring several chats with threads at launch", () => {
     // Both agents are on their Leads' lists, asleep.
     await waitFor(() => expect(calls.filter(([c]) => c === "orchestra_adopt_asleep").map(([, a]) => a?.sessionId).sort()).toEqual(["agent1", "agent2"]));
     // Opening an agent wakes that one.
-    fireEvent.click(await screen.findByRole("button", { name: /^Threads, 1 thread/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads, .*1 thread/ }));
     fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Agent agent2/ }));
     await waitFor(() => expect(opened(calls)).toEqual(["lead1", "lead2", "agent2"]));
   });
@@ -598,7 +598,7 @@ describe("restoring several chats with threads at launch", () => {
       // The agent was on screen: it starts, with its Lead. Then the Lead is the chat on screen, and the agent rests.
       await waitFor(() => expect(opened(calls)).toHaveLength(2));
       fireEvent.click((await screen.findAllByRole("button", { name: /^Back to (?!the previous chat)/ }))[0]);
-      await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+      await screen.findByRole("button", { name: /^Threads, .*1 thread/ });
       const slept = () => calls.filter(([c]) => c === "orchestra_sleep_agent");
       expect(slept()).toEqual([]);
       vi.setSystemTime(Date.now() + 11 * 60_000);
@@ -607,7 +607,7 @@ describe("restoring several chats with threads at launch", () => {
       await waitFor(() => expect(slept()).toHaveLength(1));
       expect(closed(calls)).toBe(0);
       // The thread's row in the Threads list says so, and it is still saved with its chat.
-      fireEvent.click(screen.getByRole("button", { name: /^Threads, 1 thread/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^Threads, .*1 thread/ }));
       expect(within(screen.getByRole("region", { name: "Threads" })).getAllByText("Asleep").length).toBeGreaterThan(0);
       const now: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
       expect(now.map((c) => [c.sessionId, c.orchestra?.role ?? null]).sort()).toEqual([["agent1", "worker"], ["lead1", "main"]]);

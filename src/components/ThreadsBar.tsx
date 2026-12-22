@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { api } from "../api";
 import { useChatState } from "../lib/canvasContext";
-import { askCardsOf, mergeAskOf, threadsLine, threadsWords, visibleProposals, type ThreadGroup, type ThreadsView } from "../lib/threads";
+import { askCardsOf, mergeAskOf, threadsWords, visibleProposals, type ThreadGroup, type ThreadsView } from "../lib/threads";
 import type { AgentTodo, ThreadSuggestion } from "../types";
 import { MergeCard } from "./MergeCard";
 import { NewAgent } from "./NewAgent";
@@ -58,13 +58,13 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
   const answer = onAnswer ?? (() => {});
   // A merge still to answer is a card; one answered (merged, "not yet") stays a quiet line with its own button.
   const settled = proposals.filter((p) => p.status !== "open");
-  const cards = askCardsOf(view);
+  const cards = askCardsOf(view, proposals.filter((p) => p.status === "open"));
 
   if (parent) {
     const own = proposals.filter((p) => p.status === "open").map((p) => mergeAskOf(p));
     return (
       <div className="threads">
-        {own.length > 0 && <ThreadAsks cards={own} onAnswer={answer} onOpen={onOpen} />}
+        <ThreadAsks cards={own} proposals={proposals} onAnswer={answer} onOpen={onOpen} />
         {settled.length > 0 && <Merges proposals={settled} />}
         <button type="button" className="threads-back" aria-label={`Back to ${parent.title}`} onClick={() => onOpen(parent.slot)}>
           <svg className="threads-back-mark" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
@@ -88,16 +88,15 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
       </div>
     ) : null;
 
-  const words = threadsLine(view.counts);
   const control = threadsWords(view.counts, cards.length);
   if (onShowPane)
     return (
       <section className="threads">
-        {cards.length > 0 && <ThreadAsks cards={cards} onAnswer={answer} onOpen={onOpen} />}
+        <ThreadAsks cards={cards} proposals={proposals} onAnswer={answer} onOpen={onOpen} />
         {settled.length > 0 && <Merges proposals={settled} />}
         {suggestions.length > 0 && <Suggested lead={slot} suggestions={suggestions} />}
         <div className="threads-tools">
-          <button type="button" className="threads-handle" aria-label={`Threads, ${words}. Show them in the side pane`} onClick={onShowPane}>
+          <button type="button" className="threads-handle" aria-label={`Threads, ${control.said}. Show them in the side pane`} onClick={onShowPane}>
             <ThreadsWords control={control} />
             <svg className="threads-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
               <path d="M3.5 2 6.5 5 3.5 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -109,7 +108,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
     );
   return (
     <section className={`threads${open ? " open" : ""}`}>
-      {cards.length > 0 && <ThreadAsks cards={cards} onAnswer={answer} onOpen={onOpen} />}
+      <ThreadAsks cards={cards} proposals={proposals} onAnswer={answer} onOpen={onOpen} />
       {settled.length > 0 && <Merges proposals={settled} />}
       {suggestions.length > 0 && <Suggested lead={slot} suggestions={suggestions} />}
       <div id={id} className="threads-details" role="region" aria-label="Threads" aria-hidden={!open} inert={!open}>
@@ -142,7 +141,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
         <button
           type="button"
           className="threads-handle"
-          aria-label={`Threads, ${words}`}
+          aria-label={`Threads, ${control.said}`}
           aria-expanded={open}
           aria-controls={id}
           onClick={() => setOpen((v) => !v)}

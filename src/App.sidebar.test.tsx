@@ -458,7 +458,7 @@ describe("a chat with threads in the sidebar", () => {
     expect(screen.queryByRole("region", { name: /login-form/ })).toBeNull();
 
     fireEvent.click(row);
-    expect(await screen.findByRole("button", { name: /^Threads, 1 thread/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Threads, .*1 thread/ })).toBeInTheDocument();
     fireEvent.click(within(threads).getByRole("button", { name: /^Login form, Claude, acme-api/ }));
     await waitFor(() => expect(within(threads).getByRole("button", { name: /^Login form, Claude, acme-api/ })).toHaveAttribute("aria-current", "true"));
     const back = await screen.findByRole("button", { name: "Back to Retry transient fetch errors" });

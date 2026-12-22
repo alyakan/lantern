@@ -44,7 +44,7 @@ public struct ChatThreads: Equatable, Sendable {
     public let line: String
     /// How many threads wait on you.
     public let needsYou: Int
-    /// How many wait on a merge.
+    /// How many wait on a merge (a thread folded under Resolved still counts: its merge is the user's to answer).
     public let ready: Int
     /// How many stopped on an error.
     public let failed: Int
@@ -91,8 +91,12 @@ public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSinc
     let idle = others.filter { $0.status != .working }.map(entry)
     let groups = [("Waiting on you", waiting), ("Ready to merge", ready.map(entry)), ("Working", working), ("Idle", idle)].filter { !$0.1.isEmpty }.map { ThreadGroup(title: $0.0, rows: $0.1) }
     let resolved = mine.filter { $0.resolved == true && $0.status != .needsYou }.sorted { $0.activeAt > $1.activeAt }.map(entry)
-    return ChatThreads(groups: groups, resolved: resolved, line: open.isEmpty ? "\(resolved.count) resolved" : threadsLine(total: open.count, working: working.count, needsYou: waiting.count, ready: ready.count),
-                       needsYou: waiting.count, ready: ready.count, failed: others.filter { $0.status == .ended && $0.failed == true }.count)
+    // A thread marked done whose branch still waits on a merge folds away, but the merge is still the user's to answer: it is
+    // counted, in the line and the button's tint, and has its card.
+    let owed = ready.count + resolved.filter { $0.readyToMerge }.count
+    let stopped = others.filter { $0.status == .ended && $0.failed == true }.count
+    return ChatThreads(groups: groups, resolved: resolved, line: open.isEmpty ? "\(resolved.count) resolved" : threadsLine(total: open.count, working: working.count, needsYou: waiting.count, ready: owed, failed: stopped),
+                       needsYou: waiting.count, ready: owed, failed: stopped)
 }
 
 /// How the round Threads button beside the message box stands: the colour it takes and the count on its corner.

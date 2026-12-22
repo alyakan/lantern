@@ -69,4 +69,45 @@ struct ThreadAsksTests {
         #expect((working?.tint, working?.working) == (.working, true))
         #expect(button([chat("main"), chat("w1", lead: "main")])?.working == false)
     }
+    @Test func aThreadMarkedResolvedStillAsksForItsMerge() {
+        let list = [chat("main"), chat("w1", title: "Login form", lead: "main", ready: true, resolved: true), chat("w2", lead: "main")]
+        let asks = threadAsksOf(list, lead: "main", now: now)
+        #expect(asks.map(\.slot) == ["w1"])
+        #expect((asks[0].kind, asks[0].action) == (.merge, .merge))
+        let threads = threadsOf(list, lead: "main", now: now)
+        #expect(threads?.ready == 1)
+        #expect(threads?.line == "1 thread · ready to merge")
+        #expect(threadsButtonOf(threads: threads, others: [])?.tint == .needsYou)
+    }
+
+    @Test func aFailedThreadWithAMergeToAnswerHasTheMergeCardAlone() {
+        let list = [chat("main"), chat("w1", status: .ended, lead: "main", ready: true, failed: true)]
+        #expect(threadAsksOf(list, lead: "main", now: now).map(\.kind) == [.merge])
+    }
+
+    @Test func theSpokenLineNamesWhatTheButtonTintsFor() {
+        let list = [chat("main"), chat("w1", status: .ended, lead: "main", failed: true), chat("w2", status: .working, lead: "main"), chat("w3", lead: "main")]
+        #expect(threadsOf(list, lead: "main", now: now)?.line == "3 threads · 1 stopped on an error · 1 working")
+        #expect(threadsOf([chat("main"), chat("w1", status: .ended, lead: "main", failed: true)], lead: "main", now: now)?.line == "1 thread · 1 stopped on an error")
+    }
+
+    @Test func theStackStaysOnTheCardTheUserIsOn() {
+        // An earlier card goes: the same card, one place up.
+        #expect(stackIndex(ids: ["b", "c"], current: "b", was: 1) == 0)
+        // A new one arrives before it: the same card, one place down.
+        #expect(stackIndex(ids: ["a", "b", "c"], current: "b", was: 0) == 1)
+        // Nothing chosen yet: the first.
+        #expect(stackIndex(ids: ["a", "b"], current: nil, was: 0) == 0)
+        // The card on show goes: its neighbour at that place, or the last one.
+        #expect(stackIndex(ids: ["a", "c"], current: "b", was: 1) == 1)
+        #expect(stackIndex(ids: ["a"], current: "b", was: 1) == 0)
+        #expect(stackIndex(ids: [], current: "b", was: 3) == 0)
+        // The view follows what is on show after every change (not only after a swipe), so removals one after another keep it.
+        var (current, was) = (Optional("b"), 1)
+        for ids in [["a", "c", "d"], ["c", "d"]] {
+            let at = stackIndex(ids: ids, current: current, was: was)
+            (current, was) = (ids[at], at)
+        }
+        #expect(current == "c")
+    }
 }

@@ -25,6 +25,8 @@ struct ChatScreen: View {
     @State private var activity: StepsRow?
     /// The thread whose question the user pressed Answer on: it docks where the box is until it is answered.
     @State private var answering: String?
+    /// The request id of the question that was docked from a card: a later question of the same thread waits for its own Answer.
+    @State private var answeringId: String?
     /// The thread whose Ready to merge sheet its card opened.
     @State private var mergeFor: MergeTarget?
     /// The Cards deck open full screen, by its message's id.
@@ -234,7 +236,7 @@ struct ChatScreen: View {
         // sends no cards docks it at once, as it always did.
         let threadAsk: ThreadQuestion? = docked == nil
             ? allowed?.thread ?? (threadPillsShown
-                ? answering.flatMap { threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot, only: $0) }
+                ? answering.flatMap { threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot, only: $0) }.flatMap { $0.prompt.id == answeringId ? $0 : nil }
                 : threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot))
             : nil
         // The threads' button: worked out once, for the button and for the animation that brings it in and out.
@@ -251,7 +253,10 @@ struct ChatScreen: View {
             if !asks.isEmpty {
                 ThreadAskStack(asks: asks) { ask in
                     switch ask.action {
-                    case .answer: answering = ask.slot
+                    case .answer:
+                        // Nothing to dock when its question was just answered elsewhere.
+                        guard let id = threadQuestionOf(sync.chats, waiting: sync.waiting, lead: slot, only: ask.slot)?.prompt.id else { break }
+                        (answering, answeringId) = (ask.slot, id)
                     case .merge: mergeFor = MergeTarget(id: ask.slot)
                     case .look: openThread(ask.slot)
                     }
@@ -309,8 +314,12 @@ struct ChatScreen: View {
         .frame(maxWidth: 760)
         .animation(.smooth(duration: 0.3), value: asks.map(\.id))
         .onChange(of: model.sync.state.waiting.map(\.requestId)) {
-            // Answered (here, or on the Mac): the question is gone, so the box comes back and the card with it.
-            if let thread = answering, threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot, only: thread) == nil, allowed?.thread == nil { answering = nil }
+            // Answered (here, or on the Mac): that very question is gone, so the box comes back and the card with it. A second
+            // question of the same thread is a card of its own again, not docked on its own.
+            if let id = answeringId, !model.sync.state.waiting.contains(where: { $0.requestId == id }) {
+                answering = nil
+                answeringId = nil
+            }
         }
         .sheet(item: $mergeFor) { thread in
             ReadyToMergeSheet(slot: thread.id)

@@ -15,7 +15,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     public var autoPaused: Bool?
     /// This chat is its project's coordinator. Left out when it isn't, and from a Mac that doesn't say.
     public var coordinator: Bool?
-    /// Its session ended on its own with an error (not stopped by the user). Left out when it didn't.
+    /// Its session ended on its own, not because the user stopped it (the Mac shows an error banner). Left out when it didn't.
     public var failed: Bool?
     public var lastSeq: Int
     /// For a team's agent: the slot of the Lead it reports to, which the phone lists it under. None for any other chat, and from a

@@ -198,4 +198,22 @@ describe("the ask cards over a chat's box", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Look" }));
     expect(onOpen).toHaveBeenCalledWith("w3");
   });
+  it("still has the merge card for a thread marked resolved, and says it in the control and its label", () => {
+    let c = set(set(three(), "w2", { status: "idle", items: [] }), "w3", { status: "idle" });
+    c = chatsReducer(set(c, "s1", { proposals: [merge] }), { type: "set_resolved", slot: "w1", resolved: true });
+    mount(c, "s1");
+    const card = screen.getByRole("region", { name: "A thread needs you" });
+    expect(card.textContent).toContain("Login form · Ready to merge");
+    // What is said is what is shown, nothing more or less.
+    expect(line().getAttribute("aria-label")).toBe(`Threads, ${line().textContent}`);
+    expect(line().textContent).toContain("1 needs you");
+  });
+
+  it("gives a failed thread with a merge to answer one card, the merge", () => {
+    const c = set(set(set(three(), "w2", { status: "idle", items: [] }), "w3", { status: "ended", banner: { kind: "error", text: "It stopped." } as State["banner"] }), "s1", { proposals: [{ ...merge, worker: "w3" }] });
+    mount(c, "s1");
+    const card = screen.getByRole("region", { name: "A thread needs you" });
+    expect(card.textContent).toContain("Merge…");
+    expect(card.textContent).not.toContain("Stopped");
+  });
 });

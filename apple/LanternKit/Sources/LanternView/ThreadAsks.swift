@@ -67,11 +67,19 @@ public func threadAsksOf(_ chats: [RemoteChat], lead: String, now: Int, workingS
         let question = asking[e.slot]?.toolName == "AskUserQuestion"
         return ThreadAsk(slot: e.slot, title: e.title, kind: question ? .question : .approval, text: e.asks ?? "Needs you", action: question ? .answer : .look)
     }
-    let merges = rows.filter { $0.status != .needsYou && $0.readyToMerge }.map {
+    // A thread folded under Resolved still asks for its merge: the branch waits on you all the same.
+    let merges = (rows + threads.resolved).filter { $0.status != .needsYou && $0.readyToMerge }.map {
         ThreadAsk(slot: $0.slot, title: $0.title, kind: .merge, text: $0.line ?? "Its branch is ready to merge.", action: .merge)
     }
     let failed = rows.filter { $0.status != .needsYou && !$0.readyToMerge && $0.failed }.map {
         ThreadAsk(slot: $0.slot, title: $0.title, kind: .failed, text: "It stopped on an error.", action: .look)
     }
     return asks + merges + failed
+}
+
+/// Which card of a stack is on show: the one the user is on (`current`, a card's id) while it is still there, else the place it was
+/// at (`was`) kept inside the stack, so a card going away shows its neighbour and not a jump to the first.
+public func stackIndex(ids: [String], current: String?, was: Int) -> Int {
+    if let current, let at = ids.firstIndex(of: current) { return at }
+    return max(0, min(was, ids.count - 1))
 }

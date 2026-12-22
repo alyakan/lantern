@@ -193,7 +193,7 @@ describe("the Work menu in the command palette", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Start thread" }));
     await waitFor(() => expect(last(calls, "orchestra_spawn")).toMatchObject({ task: "Audit the API docs" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New thread" })).toBeNull());
-    const line = await screen.findByRole("button", { name: /^Threads, 1 thread/ });
+    const line = await screen.findByRole("button", { name: /^Threads, .*1 thread/ });
     fireEvent.click(line);
     fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Audit the API docs/ }));
     // The thread is a chat of its own, with the way back to the chat that started it.

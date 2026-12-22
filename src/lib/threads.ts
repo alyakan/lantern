@@ -227,16 +227,32 @@ export function mergeAskOf(proposal: MergeProposal, name: string = proposal.name
   return { key: `merge:${proposal.worker}`, kind: "merge", slot: proposal.worker, name, text: proposal.summary || "Its branch is ready to merge.", action: "Merge…", proposal };
 }
 
-/** The cards for a chat's threads, in the order they matter: what Claude asked, then merges, then failures. Empty when nothing needs the user. */
-export function askCardsOf(view: ThreadsView | null): AskCard[] {
+/**
+ * The cards for a chat's threads, in the order they matter: what Claude asked, then merges, then failures. Empty when nothing
+ * needs the user. `open`: the lead's open merge proposals (every one asks, a thread folded under Resolved too: the branch still
+ * waits on the user); left out, the rows' own. A thread with a merge to answer gets that card alone, not a failure card too.
+ */
+export function askCardsOf(view: ThreadsView | null, open?: MergeProposal[]): AskCard[] {
   if (!view) return [];
   const rows = view.groups.flatMap((g) => g.rows);
+  const proposals = open ?? rows.flatMap((r) => (r.proposal ? [r.proposal] : []));
+  const merging = new Set(proposals.map((p) => p.worker));
+  const nameOf = (slot: string, fallback: string) => rows.find((r) => r.slot === slot)?.name ?? fallback;
   const card = (r: ThreadRow, kind: AskKind, text: string, action: AskCard["action"]): AskCard => ({ key: `${kind}:${r.slot}`, kind, slot: r.slot, name: r.name, text, action, proposal: r.proposal });
   return [
     ...rows.filter((r) => r.status === "waiting" && r.askKind).map((r) => (r.askKind === "question" ? card(r, "question", r.asks ?? "", "Answer") : card(r, "approval", r.asks ?? "", "Look"))),
-    ...rows.filter((r) => r.status !== "waiting" && !r.resolved && r.proposal).map((r) => mergeAskOf(r.proposal!, r.name)),
-    ...rows.filter((r) => r.status === "failed" && !r.resolved).map((r) => card(r, "failed", "It stopped on an error.", "Look")),
+    ...proposals.filter((p) => !rows.some((r) => r.slot === p.worker && r.status === "waiting")).map((p) => mergeAskOf(p, nameOf(p.worker, p.name))),
+    ...rows.filter((r) => r.status === "failed" && !r.resolved && !merging.has(r.slot)).map((r) => card(r, "failed", "It stopped on an error.", "Look")),
   ];
+}
+
+/**
+ * Which card of a stack is on show: the one the user is on (`key`) while it is still there, else the place it was at (`was`)
+ * kept inside the stack, so a card going away shows its neighbour and not a jump to the first.
+ */
+export function stackIndex(keys: string[], key: string | null, was: number): number {
+  const at = key === null ? -1 : keys.indexOf(key);
+  return at >= 0 ? at : Math.max(0, Math.min(was, keys.length - 1));
 }
 
 /** A thread's question, waiting on the user: which thread, its name, and the card. */
@@ -293,11 +309,14 @@ export function parkedToSeed(parked: string[], slots: string[]): string[] {
   return parked.filter((slot) => have.has(slot));
 }
 
-/** The words of the quiet control over the box: "4 working · 2 need you · 7 threads". `busy`: something is at work (it spins). */
-export function threadsWords({ total, working }: Pick<ThreadCounts, "total" | "working">, asks: number): { parts: { text: string; needs?: boolean }[]; busy: boolean } {
+/**
+ * The words of the quiet control over the box: "4 working · 2 need you · 7 threads". `busy`: something is at work (it spins).
+ * `said`: the same words as one line, for the label a screen reader speaks, so it never says more or less than the screen.
+ */
+export function threadsWords({ total, working }: Pick<ThreadCounts, "total" | "working">, asks: number): { parts: { text: string; needs?: boolean }[]; busy: boolean; said: string } {
   const parts: { text: string; needs?: boolean }[] = [];
   if (working) parts.push({ text: total === 1 && !asks ? "Working" : `${working} working` });
   if (asks) parts.push({ text: `${asks} ${asks === 1 ? "needs" : "need"} you`, needs: true });
   parts.push({ text: total === 1 ? "1 thread" : `${total} threads` });
-  return { parts, busy: working > 0 };
+  return { parts, busy: working > 0, said: parts.map((p) => p.text).join(" · ") };
 }

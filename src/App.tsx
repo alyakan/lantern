@@ -2859,10 +2859,15 @@ export default function App() {
   const storyKey = `${state.status}|${state.todos.map((t) => t.status[0]).join("")}|${state.testRuns.length}|${state.changedFiles.length}|${threadProposal?.status ?? ""}:${threadProposal?.commits ?? 0}`;
   const canThread = !!state.orchestrator && !chats.agents[active] && !!state.folder;
   const [newThreadFor, setNewThreadFor] = useState<string | null>(null);
-  // The thread whose question the user pressed Answer on: it docks where the box is until answered.
-  const [answering, setAnswering] = useState<string | null>(null);
+  // The thread whose question the user pressed Answer on, and that very question: it docks where the box is until answered. A
+  // second question of the same thread is a card of its own again, not docked on its own.
+  const [answering, setAnswering] = useState<{ slot: string; id: string } | null>(null);
+  const answer = (slot: string) => {
+    const id = threadQuestion(chats, active, slot)?.item.id;
+    if (id) setAnswering({ slot, id });
+  };
   useEffect(() => {
-    if (answering && !threadQuestion(chats, active, answering)) setAnswering(null);
+    if (answering && threadQuestion(chats, active, answering.slot)?.item.id !== answering.id) setAnswering(null);
   }, [chats, active, answering]);
   useAction("new-thread", () => setNewThreadFor(active), canThread);
   // On a coordinator the threads live in the pane's Threads tab: the line over its box brings that tab up (and the pane).
@@ -3566,13 +3571,14 @@ export default function App() {
   // Only once the user pressed Answer on its card over the box: until then the card says who asks and what.
   // The checklist sits on the threads line's row, when the chat has that line (it has threads and isn't one).
   const planInBar = !!threads && !threadParent;
-  const threadAsk = docked || !answering ? null : threadQuestion(chats, active, answering);
+  const asked = docked || !answering ? null : threadQuestion(chats, active, answering.slot);
+  const threadAsk = asked && asked.item.id === answering?.id ? asked : null;
   const todoChatList: Record<string, TodoChat> = Object.fromEntries(Object.entries(chats.slots).map(([slot, s]) => [slot, { title: chats.agents[slot]?.name ?? chatTitle(s, titles), working: isBusy(s) }]));
   const composer = (
     <MessageInput
       key={`input-${active}-${composerEpoch}`}
       todos={planInBar ? [] : state.todos}
-      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={setAnswering} todos={planInBar ? state.todos : undefined} />}
+      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={answer} todos={planInBar ? state.todos : undefined} />}
       status={state.status}
       waiting={state.status === "running" && hasPendingPrompt(state.items)}
       provider={state.provider}

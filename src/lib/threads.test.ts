@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, type MergeProposal, type State } from "../store";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
-import { askCardsOf, parentOf, parkedToSeed, threadQuestion, threadsLine, threadsOf } from "./threads";
+import { askCardsOf, parentOf, parkedToSeed, threadQuestion, threadsLine, threadsOf, threadsWords } from "./threads";
 import { describeStep } from "./activity";
 import { POST_PREFIX } from "./chatHooks";
 
@@ -271,4 +271,27 @@ describe("askCardsOf: what over the box needs the user", () => {
     const resolved = chatsReducer(set(set(three(), "w2", { status: "idle", items: [] }), "w3", failed), { type: "set_resolved", slot: "w3", resolved: true });
     expect(cards(resolved)).toEqual([]);
   });
+  it("still asks for a merge when the thread was marked resolved: the branch waits on the user all the same", () => {
+    const idle = set(set(three(), "w2", { status: "idle", items: [] }), "w3", { status: "idle", items: [] });
+    const c = chatsReducer(set(idle, "s1", { proposals: [proposal("w1")] }), { type: "set_resolved", slot: "w1", resolved: true });
+    const view = threadsOf(c, "s1");
+    expect(view?.groups.some((g) => g.key === "resolved")).toBe(true);
+    // From the lead's open proposals, as the bar passes them, or from the rows' own.
+    expect(askCardsOf(view, [proposal("w1")]).map((a) => [a.kind, a.slot])).toEqual([["merge", "w1"]]);
+    expect(askCardsOf(view).map((a) => [a.kind, a.slot])).toEqual([["merge", "w1"]]);
+  });
+
+  it("gives a failed thread with a merge to answer the merge card alone, as the phone does", () => {
+    const c = set(set(set(three(), "w2", { status: "idle", items: [] }), "w3", failed), "s1", { proposals: [proposal("w3")] });
+    expect(cards(c).map((a) => [a.kind, a.slot])).toEqual([["merge", "w3"]]);
+  });
 });
+
+describe("threadsWords: the control's words, and the same words said aloud", () => {
+  it("says what the screen shows", () => {
+    expect(threadsWords({ total: 7, working: 4 }, 2).said).toBe("4 working · 2 need you · 7 threads");
+    expect(threadsWords({ total: 1, working: 1 }, 0).said).toBe("Working · 1 thread");
+    expect(threadsWords({ total: 3, working: 0 }, 1).said).toBe("1 needs you · 3 threads");
+  });
+});
+

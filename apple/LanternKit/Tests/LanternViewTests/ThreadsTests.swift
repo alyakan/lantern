@@ -80,8 +80,9 @@ struct ThreadsTests {
         #expect(t.groups.map(\.title) == ["Waiting on you", "Working"])
         #expect(t.resolved.map(\.slot) == ["w3"])
         #expect(t.resolved.allSatisfy { $0.resolved })
-        #expect(t.line == "2 threads · 1 needs you · 1 working")
-        #expect(t.needsYou == 1 && t.ready == 0, "a resolved thread's merge waits on nobody")
+        // Its merge still waits on the user, so it is said (and has a card), though the thread itself is folded away.
+        #expect(t.line == "2 threads · 1 needs you · 1 ready to merge · 1 working")
+        #expect(t.needsYou == 1 && t.ready == 1)
         let older = threadsOf(list.map { $0.slot == "w2" ? chat("w2", title: "Old", status: .idle, lead: "main", activeAt: 10, resolved: true) : $0 }, lead: "main", now: now)!
         #expect(older.resolved.map(\.slot) == ["w3", "w2"], "newest first")
         // Everything resolved: the line says so, and the sheet is still there to reopen them.

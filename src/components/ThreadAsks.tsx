@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import type { AskCard } from "../lib/threads";
+import { useRef, useState } from "react";
+import { stackIndex, type AskCard } from "../lib/threads";
+import type { MergeProposal } from "../store";
 import { ReadyToMergeHost } from "./ThreadHeader";
 
 /** Who asks, in a few words: "Ship card asks", "Ship card · Ready to merge", "Ship card · Stopped". */
@@ -21,44 +22,54 @@ export function askKicker(card: AskCard): string {
  * question, Merge… the Ready to merge sheet, Look the thread's chat). With several they stack, a hint of the next behind the
  * first, "1 of 2" and small arrows to go through them. Nothing else ever gets a card, so there is no "+N".
  */
-export function ThreadAsks({ cards, onAnswer, onOpen }: { cards: AskCard[]; onAnswer: (slot: string) => void; onOpen: (slot: string) => void }) {
-  const [at, setAt] = useState(0);
-  const [merging, setMerging] = useState<AskCard | null>(null);
-  // Cards come and go as threads are answered: stay on one that is still there.
-  useEffect(() => {
-    if (at >= cards.length) setAt(Math.max(0, cards.length - 1));
-  }, [at, cards.length]);
-  const card = cards[Math.min(at, cards.length - 1)];
-  if (!card) return null;
+export function ThreadAsks({ cards, proposals = [], onAnswer, onOpen }: { cards: AskCard[]; proposals?: MergeProposal[]; onAnswer: (slot: string) => void; onOpen: (slot: string) => void }) {
+  // The card on show is remembered by its key, not its place: when an earlier one is answered or a new one arrives, this one stays.
+  const [key, setKey] = useState<string | null>(null);
+  // The sheet a Merge… opened stays until the user closes it, even once its card is gone (a merged proposal is no longer open).
+  const [merging, setMerging] = useState<MergeProposal | null>(null);
+  const last = useRef(0);
+  const keys = cards.map((c) => c.key);
+  const at = stackIndex(keys, key, last.current);
+  last.current = at;
+  const card = cards[at];
+  // Whatever card is on show is the one the user is on, whether or not an arrow was pressed: a later removal keeps it.
+  const shown = card?.key ?? null;
+  if (shown !== key && shown !== null) setKey(shown);
+  // The sheet reads the proposal as it is now (merged, a problem), the one it was opened with only if the lead dropped it.
+  const live = merging && ([...proposals].reverse().find((p) => p.worker === merging.worker) ?? merging);
+  const sheet = live && <ReadyToMergeHost proposal={live} onClose={() => setMerging(null)} />;
+  if (!card) return <>{sheet}</>;
   const many = cards.length > 1;
   const act = () => {
     if (card.action === "Answer") onAnswer(card.slot);
-    else if (card.action === "Merge…" && card.proposal) setMerging(card);
+    else if (card.action === "Merge…" && card.proposal) setMerging(card.proposal);
     else onOpen(card.slot);
   };
   return (
-    <section className={`asks${many ? " stacked" : ""} ${card.kind}`} aria-label={many ? `${cards.length} threads need you` : "A thread needs you"}>
-      <div className="ask">
-        <div className="ask-text" role="group" aria-live="polite">
-          <span className="ask-kicker">{askKicker(card)}</span>
-          <span className="ask-words">{card.text}</span>
+    <>
+      <section className={`asks${many ? " stacked" : ""} ${card.kind}`} aria-label={many ? `${cards.length} threads need you` : "A thread needs you"}>
+        <div className="ask">
+          <div className="ask-text" role="group" aria-live="polite">
+            <span className="ask-kicker">{askKicker(card)}</span>
+            <span className="ask-words">{card.text}</span>
+          </div>
+          {many && (
+            <span className="ask-pager" role="group" aria-label="Threads that need you">
+              <button type="button" className="ask-arrow" aria-label="Previous" disabled={at === 0} onClick={() => setKey(cards[at - 1].key)}>
+                <span className="ask-chev back" aria-hidden />
+              </button>
+              <span className="ask-count">{at + 1} of {cards.length}</span>
+              <button type="button" className="ask-arrow" aria-label="Next" disabled={at >= cards.length - 1} onClick={() => setKey(cards[at + 1].key)}>
+                <span className="ask-chev" aria-hidden />
+              </button>
+            </span>
+          )}
+          <button type="button" className="ask-action" onClick={act}>
+            {card.action}
+          </button>
         </div>
-        {many && (
-          <span className="ask-pager" role="group" aria-label="Threads that need you">
-            <button type="button" className="ask-arrow" aria-label="Previous" disabled={at === 0} onClick={() => setAt(at - 1)}>
-              <span className="ask-chev back" aria-hidden />
-            </button>
-            <span className="ask-count">{at + 1} of {cards.length}</span>
-            <button type="button" className="ask-arrow" aria-label="Next" disabled={at >= cards.length - 1} onClick={() => setAt(at + 1)}>
-              <span className="ask-chev" aria-hidden />
-            </button>
-          </span>
-        )}
-        <button type="button" className="ask-action" onClick={act}>
-          {card.action}
-        </button>
-      </div>
-      {merging?.proposal && <ReadyToMergeHost proposal={merging.proposal} onClose={() => setMerging(null)} />}
-    </section>
+      </section>
+      {sheet}
+    </>
   );
 }

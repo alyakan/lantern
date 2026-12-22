@@ -9,7 +9,10 @@ import SwiftUI
 struct ThreadAskStack: View {
     let asks: [ThreadAsk]
     let act: (ThreadAsk) -> Void
-    @State private var index = 0
+    /// The card on show, by its id and not its place: when an earlier one is answered or a new one arrives, this one stays.
+    @State private var current: String?
+    /// Where it was, for the neighbour to show when it goes.
+    @State private var was = 0
     @State private var drag: CGFloat = 0
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,7 +20,7 @@ struct ThreadAskStack: View {
 
     var body: some View {
         if !asks.isEmpty {
-            let at = min(index, asks.count - 1)
+            let at = stackIndex(ids: asks.map(\.id), current: current, was: was)
             let ask = asks[at]
             let behind = min(2, asks.count - 1 - at)
             card(ask, at: at)
@@ -29,13 +32,9 @@ struct ThreadAskStack: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 6 + CGFloat(behind) * 7)
                 .accessibilityElement(children: .contain)
-                .accessibilityAdjustableAction { direction in
-                    switch direction {
-                    case .increment: go(to: at + 1)
-                    case .decrement: go(to: at - 1)
-                    @unknown default: break
-                    }
-                }
+                // Whatever card is on show is the one the user is on, whether or not they swiped: a later removal keeps it.
+                .onChange(of: ask.id, initial: true) { _, id in current = id }
+                .onChange(of: at, initial: true) { _, now in was = now }
                 .sensoryFeedback(.selection, trigger: at)
                 .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: at)
         }
@@ -43,7 +42,7 @@ struct ThreadAskStack: View {
 
     private func go(to next: Int) {
         guard next >= 0, next < asks.count else { return }
-        index = next
+        current = asks[next].id
     }
 
     private func swipe(at: Int) -> some Gesture {
@@ -142,5 +141,18 @@ struct ThreadAskStack: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+        // On the words themselves, which VoiceOver reads as one element (an action on the container around the card and its
+        // button may never be offered): swipe up or down to adjust, or pick the action from the rotor.
+        .accessibilityValue(asks.count > 1 ? "\(at + 1) of \(asks.count)" : "")
+        .accessibilityHint(asks.count > 1 ? "Swipe up or down for the next card" : "")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: go(to: at + 1)
+            case .decrement: go(to: at - 1)
+            @unknown default: break
+            }
+        }
+        .accessibilityAction(named: "Next card") { go(to: at + 1) }
+        .accessibilityAction(named: "Previous card") { go(to: at - 1) }
     }
 }
