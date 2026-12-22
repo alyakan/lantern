@@ -530,4 +530,18 @@ describe("the other scripts a run uses", () => {
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("did not succeed");
   });
+
+  it("wait-release.sh says a run that skipped every job skipped, and does not call it a success", () => {
+    const p = project();
+    const stub = (release) => p.write("gh", `case "$*" in *"run list"*) echo 77;; *"--json jobs"*) echo "${release}";; *"run view"*) echo "completed success";; *) echo "draft=true";; esac`);
+    stub("skipped");
+    const skipped = p.run("wait-release.sh", ["0.1.191"]);
+    expect(skipped.status).toBe(1);
+    expect(skipped.stdout).toMatch(/skipped the build.*skipped/);
+    expect(skipped.stdout).not.toContain("draft=true");
+    stub("success");
+    const built = p.run("wait-release.sh", ["0.1.191"]);
+    expect(built.status, built.stdout + built.stderr).toBe(0);
+    expect(built.stdout).toContain("draft=true");
+  });
 });
