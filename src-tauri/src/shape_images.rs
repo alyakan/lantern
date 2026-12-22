@@ -307,6 +307,24 @@ mod tests {
     }
 
     #[test]
+    fn a_card_made_from_a_call_keeps_which_app_shows_which_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (write(dir.path(), "a.png", &png()), write(dir.path(), "b.png", &png()));
+        let call = |running: Value| crate::shape::VariationsArgs::parse(&json!({"title": "t", "variations": [{"label": "A", "image_path": a}, {"label": "B", "image_path": b}], "running": running})).unwrap().input();
+        let (shown, _) = prepare_all(Some(dir.path()), &call(json!({"app": "com.example.App", "variation": "B"}))).unwrap();
+        assert_eq!(shown["running"], json!({"app": "com.example.App", "variation": 1}));
+        let (shown, _) = prepare_all(Some(dir.path()), &call(json!({"app": "com.example.App", "variation": "A", "host": "192.168.1.5", "port": 5000}))).unwrap();
+        assert_eq!(shown["running"], json!({"app": "com.example.App", "variation": 0, "host": "192.168.1.5", "port": 5000}));
+        // No running app: none on the card.
+        let (shown, _) = prepare_all(Some(dir.path()), &json!({"title": "t", "variations": [{"label": "A", "image_path": a}, {"label": "B", "image_path": b}]})).unwrap();
+        assert!(shown.get("running").is_none());
+        // A version past the list is refused, not carried.
+        let mut bad = call(json!({"app": "com.example.App", "variation": "B"}));
+        bad["running"]["variation"] = json!(7);
+        assert!(prepare_all(Some(dir.path()), &bad).is_err());
+    }
+
+    #[test]
     fn a_pictures_size_is_read_from_its_header_without_decoding_it() {
         assert_eq!(header_size(&claims(1170, 2532)), Some((1170, 2532)));
         assert_eq!(header_size(&png()), Some((1, 1)));

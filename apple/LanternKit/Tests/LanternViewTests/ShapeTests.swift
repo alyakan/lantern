@@ -27,6 +27,14 @@ struct VariationsInputTests {
         #expect(view.versions[0].width == 200 && view.versions[0].height == 100)
     }
 
+    @Test func aCardThatAlsoSaysWhichRunningAppShowsAVersionIsStillRead() throws {
+        guard case .object(var plain) = card(["A", "B"]) else { return }
+        plain["running"] = .object(["app": .string("com.example.App"), "variation": .number(1)])
+        #expect(try #require(variationsOf(.object(plain))).versions.map(\.label) == ["A", "B"])
+        plain["running"] = .object(["app": .string("com.example.App"), "variation": .number(1), "host": .string("192.168.1.5"), "port": .number(5000)])
+        #expect(try #require(variationsOf(.object(plain))).versions.count == 2)
+    }
+
     @Test func oneVersionOrFiveIsNotACard() {
         #expect(variationsOf(card(["A"])) == nil)
         #expect(variationsOf(card(["A", "B", "C", "D", "E"])) == nil)

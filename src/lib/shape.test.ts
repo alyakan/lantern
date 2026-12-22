@@ -7,6 +7,11 @@ describe("variationsOf", () => {
   it("reads 2 to 4 versions with their labels, notes and sizes", () => {
     expect(variationsOf(two)).toEqual({ title: "Corners", variations: [{ label: "A", note: "", width: 10, height: 20 }, { label: "B", note: "rounder", width: 10, height: 20 }] });
   });
+  it("reads a card that also says which running app shows a version (with or without a device's address)", () => {
+    const shown = { title: "Corners", variations: [{ label: "A", note: "", width: 10, height: 20 }, { label: "B", note: "rounder", width: 10, height: 20 }] };
+    expect(variationsOf({ ...two, running: { app: "com.example.App", variation: 1 } })).toEqual(shown);
+    expect(variationsOf({ ...two, running: { app: "com.example.App", variation: 1, host: "192.168.1.5", port: 5000 } })).toEqual(shown);
+  });
   it("is null for anything else", () => {
     for (const input of [null, "x", {}, { title: "t" }, { title: "t", variations: [{ label: "A" }] }, { title: "t", variations: [{ label: "A" }, { nope: 1 }] }, { title: "t", variations: Array.from({ length: 5 }, (_, i) => ({ label: `V${i}` })) }, { variations: two.variations }]) {
       expect(variationsOf(input)).toBeNull();

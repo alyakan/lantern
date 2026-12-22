@@ -974,7 +974,8 @@ mod tests {
         bridge.set_tweaks_folder(tweaks.path());
         let (a, b) = (dot(dir.path(), "a.png"), dot(dir.path(), "b.png"));
         // What the helper sends after it has read the call (the version is its place in the list).
-        let call = json!({"title": "Ring", "variations": [{"label": "A", "image_path": a}, {"label": "B", "image_path": b}], "running": {"app": "com.example.App", "variation": 1}});
+        // The call as the model makes it (the version is a label), read and sent on exactly as the helper does.
+        let call = crate::shape::VariationsArgs::parse(&json!({"title": "Ring", "variations": [{"label": "A", "image_path": a}, {"label": "B", "image_path": b}], "running": {"app": "com.example.App", "variation": "B"}})).unwrap().input();
         let asked = ask_tool_in_background(&bridge, crate::shape::VARIATIONS, call);
         let id = match next_event(&mut rx).await {
             UiEvent::PermissionRequested { request_id, input, .. } => {
@@ -1005,7 +1006,7 @@ mod tests {
         bridge.set_tweaks_folder(tweaks.path());
         let (port, connections) = watch_port().await;
         let (a, b) = (dot(dir.path(), "a.png"), dot(dir.path(), "b.png"));
-        let call = json!({"title": "Ring", "variations": [{"label": "A", "image_path": a}, {"label": "B", "image_path": b}], "running": {"app": "com.example.App", "variation": 0, "host": "127.0.0.1", "port": port}});
+        let call = crate::shape::VariationsArgs::parse(&json!({"title": "Ring", "variations": [{"label": "A", "image_path": a}, {"label": "B", "image_path": b}], "running": {"app": "com.example.App", "variation": "a", "host": "127.0.0.1", "port": port}})).unwrap().input();
         let asked = ask_tool_in_background(&bridge, crate::shape::VARIATIONS, call);
         let id = match next_event(&mut rx).await {
             UiEvent::PermissionRequested { request_id, input, .. } => {
