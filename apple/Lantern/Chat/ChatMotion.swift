@@ -40,18 +40,21 @@ struct Knobs {
         send = Tweaks.number("Send duration", default: 0.5, in: 0.2 ... 1.2)
         sendBounce = Tweaks.number("Send bounce", default: 0.1, in: 0 ... 0.4)
         rise = Tweaks.number("Rise distance", default: 64, in: 0 ... 160)
-        sendStyle = SendStyle(rawValue: Int(Tweaks.number("Send style: 0 rise, 1 grow, 2 fly", default: 2, in: 0 ... 2).rounded())) ?? .fly
-        replyStyle = ReplyStyle(rawValue: Int(Tweaks.number("Reply style: 0 settle, 1 unfold, 2 slide", default: 0, in: 0 ... 2).rounded())) ?? .settle
+        sendStyle = SendStyle(rawValue: Int(Tweaks.number("Send style: 0 rise, 1 grow, 2 fly", default: Self.launchValue("-motionSend", 2), in: 0 ... 2).rounded())) ?? .fly
+        replyStyle = ReplyStyle(rawValue: Int(Tweaks.number("Reply style: 0 settle, 1 unfold, 2 slide", default: Self.launchValue("-motionReply", 0), in: 0 ... 2).rounded())) ?? .settle
         follow = Tweaks.number("Follow duration", default: 0.45, in: 0.15 ... 1)
         squish = Tweaks.number("Box press", default: 0.985, in: 0.94 ... 1)
     }
 
-    private static var launchSlow: Double {
+    private static var launchSlow: Double { launchValue("-motionSlow", 1) }
+
+    /// A Debug launch can start a knob somewhere else (`-motionSlow 6`, `-motionSend 1`) to photograph a variant; shipping builds never read it.
+    private static func launchValue(_ name: String, _ fallback: Double) -> Double {
         #if DEBUG
             let args = ProcessInfo.processInfo.arguments
-            if let i = args.firstIndex(of: "-motionSlow"), i + 1 < args.count, let x = Double(args[i + 1]) { return x }
+            if let i = args.firstIndex(of: name), i + 1 < args.count, let x = Double(args[i + 1]) { return x }
         #endif
-        return 1
+        return fallback
     }
 
     /// Reduce Motion, or a Debug launch with `-motionReduce` to look at that path without the setting.

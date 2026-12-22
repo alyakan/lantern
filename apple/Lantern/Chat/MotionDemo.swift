@@ -60,7 +60,8 @@
             }
             func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
             status(.idle)
-            await pause(1.4)
+            // Slowed down for a look, the old card takes longer to leave; wait for it so the send is alone on the screen.
+            await pause(1.4 + 0.5 * (Knobs().slow - 1))
             if Fixture.at == "motion-up" {
                 scrollUp()
                 await pause(0.8)
