@@ -437,7 +437,7 @@
                 let labels = ["Check the Mac draft", "Upload to TestFlight", "Answer the export question", "Tag the build"]
                 return RemoteShipRun(action: "ship", error: error, line: state == "running" ? "Uploading Lantern.ipa… 62%" : nil, started: now - 190, state: state,
                                      steps: zip(labels, states).enumerated().map { i, p in
-                                         RemoteShipRunStep(error: p.1 == "failed" ? "App Store Connect said the build number is taken." : nil, label: p.0, secs: p.1 == "waiting" ? 0 : 20 + i * 31, state: p.1)
+                                         RemoteShipRunStep(error: p.1 == "failed" ? "App Store Connect said the build number is taken." : nil, label: p.0, secs: p.1 == "waiting" || p.1 == "skipped" ? 0 : 20 + i * 31, state: p.1)
                                      }, version: "0.1.191", which: "both")
             }
             let ship = [RemoteShipOffer(action: "ship", build: 143, steps: bothSteps, token: token, version: "0.1.191", which: "both"),
@@ -449,8 +449,10 @@
             case "done": return card(state: "finished", run: run(["done", "done", "done", "done"], state: "done"))
             case "untrusted": return card(state: "untrusted", draft: "none", note: "This project's release recipe changed. Look at it on your Mac and trust it there; a phone can't.")
             case "busy": return card(state: "ready", offers: ship, busy: "Another release holds the lock: lantern started it on your Mac four minutes ago.")
-            case "publish":
-                return card(state: "ready", offers: [RemoteShipOffer(action: "publish", steps: [RemoteShipStep(command: "node scripts/release/draft.mjs publish", label: "Publish the draft")], token: String(repeating: "9a8b", count: 16), version: "0.1.191")], title: "Publish Mac 0.1.191")
+            case "publish", "link":
+                // A finished ship, with the publish the Mac offers at the end of it (`link`: the same, for a lock-screen link to open).
+                return card(state: "finished", run: run(["done", "done", "done", "done"], state: "done"),
+                            offers: [RemoteShipOffer(action: "publish", steps: [RemoteShipStep(command: "node scripts/release/draft.mjs publish", label: "Publish the draft")], token: String(repeating: "9a8b", count: 16), version: "0.1.191")])
             default: return card(state: "ready", offers: ship)
             }
         }

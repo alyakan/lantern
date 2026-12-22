@@ -49,7 +49,14 @@ struct RootView: View {
         #if DEBUG
             // `-fixture ship -at ready` (and running, publish, failed, untrusted): the Ship screen open on a made-up card.
             .task {
-                guard Fixture.requested == .ship, let at = Fixture.at, at != "row" else { return }
+                // `-openurl <link>`: follows a lock-screen link as if it had been tapped (the simulator asks "Open in Lantern?" and
+                // can't be tapped from a script; that prompt is itself the proof the scheme is the app's).
+                let args = ProcessInfo.processInfo.arguments
+                if Fixture.requested == .ship, let i = args.firstIndex(of: "-openurl"), i + 1 < args.count, let url = URL(string: args[i + 1]) {
+                    ShipCenter.shared.open(url: url)
+                    return
+                }
+                guard Fixture.requested == .ship, let at = Fixture.at, at != "row", at != "link" else { return }
                 ShipCenter.shared.open(folder: "/Users/aly/dev/lantern", name: "lantern", publish: at == "publish")
             }
         #endif

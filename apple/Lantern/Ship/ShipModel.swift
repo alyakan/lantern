@@ -83,6 +83,8 @@ final class ShipModel {
         #if DEBUG
             if Fixture.requested != nil { return }
         #endif
+        // A link from the lock screen can open this before the session with the Mac is up: wait for it, rather than say the Mac is old.
+        guard case .connected = model.state else { return }
         do {
             let next = try await model.sync.ship(folder)
             card = next
@@ -98,7 +100,8 @@ final class ShipModel {
         while !Task.isCancelled {
             await refresh()
             let running = card?.state == "running"
-            try? await Task.sleep(for: .seconds(running ? 3 : 15))
+            // Until there is a card, look again soon (the session may not be up yet).
+            try? await Task.sleep(for: .seconds(card == nil ? 2 : running ? 3 : 15))
         }
     }
 

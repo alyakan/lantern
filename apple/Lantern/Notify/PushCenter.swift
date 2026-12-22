@@ -33,6 +33,7 @@ final class PushCenter: NSObject {
         model.onSessionReady = { [weak self] in
             self?.connected()
             LiveCenter.shared.connected()
+            if let model = self?.model { ShipActivityCenter.shared.connected(model) }
         }
     }
 

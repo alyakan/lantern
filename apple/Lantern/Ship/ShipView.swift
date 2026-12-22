@@ -81,7 +81,7 @@ struct ShipSheet: View {
         }
         .sheet(item: $confirming) { offer in
             if let ship {
-                ShipConfirm(offer: offer, starting: ship.starting) {
+                ShipConfirm(offer: offer, project: target.name, starting: ship.starting) {
                     if await ship.start(offer) { confirming = nil }
                 } cancel: {
                     confirming = nil
@@ -147,7 +147,7 @@ struct ShipSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             if let published = card.published {
-                Text("Published now: \(published) · This Mac runs \(card.installed)\(card.installedDev ? " (from source)" : "")")
+                Text(verbatim: "Published now: \(published) · This Mac runs \(card.installed)\(card.installedDev ? " (from source)" : "")")
                     .font(.lantern(.callout)).foregroundStyle(theme.ink2)
             }
         }
@@ -234,7 +234,7 @@ struct ShipSheet: View {
             if let line = run.line, run.state == "running" {
                 Text(verbatim: line).font(.system(size: 12, design: .monospaced)).foregroundStyle(theme.muted).lineLimit(2)
             }
-            if let error = run.error {
+            if let error = run.error, !run.steps.contains(where: { $0.error == error }) {
                 Text(verbatim: error).font(.lantern(.callout)).foregroundStyle(theme.del).fixedSize(horizontal: false, vertical: true)
             }
             if run.state == "running" {
@@ -285,6 +285,8 @@ struct ShipSheet: View {
 /// What a start asks before it goes: what it does, and the exact commands, in the order they run. Face ID follows the button.
 struct ShipConfirm: View {
     let offer: RemoteShipOffer
+    /// Which project, in words: a link from outside can open this screen, so the confirm says whose release it is.
+    let project: String
     let starting: Bool
     let confirm: () async -> Void
     let cancel: () -> Void
@@ -294,6 +296,7 @@ struct ShipConfirm: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    Text(verbatim: project).font(.lantern(.callout).weight(.semibold)).foregroundStyle(theme.muted)
                     Text(shipConfirmTitle(offer)).font(.lantern(.heading)).foregroundStyle(theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(shipConfirmNote(offer)).font(.lantern(.callout)).foregroundStyle(theme.ink2)
@@ -301,7 +304,7 @@ struct ShipConfirm: View {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(Array(offer.steps.enumerated()), id: \.offset) { i, step in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(i + 1). \(step.label)").font(.lantern(.callout).weight(.semibold)).foregroundStyle(theme.ink)
+                                Text(verbatim: "\(i + 1). \(step.label)").font(.lantern(.callout).weight(.semibold)).foregroundStyle(theme.ink)
                                 Text(verbatim: step.command)
                                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(theme.muted)
                                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
