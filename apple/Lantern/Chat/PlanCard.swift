@@ -1,5 +1,4 @@
 import LanternProtocol
-import LanternTweaks
 import LanternView
 import SwiftUI
 
@@ -54,14 +53,6 @@ struct PlanCard: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 4)
             .sensoryFeedback(.selection, trigger: open)
-            // Replay (while tuning, Debug only): fold shut, then open again.
-            .onTweakReplay {
-                toggle(false)
-                Task {
-                    try? await Task.sleep(for: .milliseconds(700))
-                    toggle(true)
-                }
-            }
         }
     }
 

@@ -8,6 +8,8 @@ import SwiftUI
 /// box back; an answer that didn't go brings the swipe back. It can be made small to read the chat behind it.
 struct DecisionDock: View {
     let item: PromptItem
+    /// The tallest the card may be (see ChatScreen.dockLimit): taller than it, the card scrolls inside itself.
+    var limit: CGFloat?
     /// Sends the answer; false when it didn't go.
     let answer: (_ allow: Bool, _ answers: [(String, String)]?, _ message: String?) async -> Bool
     let details: () -> Void
@@ -49,12 +51,18 @@ struct DecisionDock: View {
         .animation(.smooth(duration: 0.3), value: small)
         .animation(.smooth(duration: 0.3), value: replying)
         .animation(.smooth(duration: 0.3), value: sent)
+        // Whole when it fits; when it doesn't (a tall question, a big keyboard, a small or sideways phone, large type) it scrolls
+        // inside itself, so no part of it is ever under the bar or out of reach.
         if dynamicTypeSize.isAccessibilitySize {
-            // The card's ideal height exceeds the screen at these sizes: it scrolls instead of truncating.
             ScrollView { card }
                 .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: limit)
         } else {
-            card
+            ViewThatFits(in: .vertical) {
+                card
+                ScrollView { card }.scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(maxHeight: limit)
         }
     }
 
@@ -176,7 +184,7 @@ struct DecisionDock: View {
     /// repeat it; "CLAUDE WANTS TO RUN"; "NEEDS YOUR OK".
     private func kicker(_ view: PromptView) -> String {
         guard view.kind == .question else { return view.tag == "Run a command" ? "CLAUDE WANTS TO RUN" : "NEEDS YOUR OK" }
-        let who = from.map { "ASKED BY “\($0.title.uppercased())”" } ?? "CLAUDE ASKS"
+        let who = from.map { "\($0.title.uppercased()) ASKS" } ?? "CLAUDE ASKS"
         let header = single(view) ? view.questions[0].header.trimmingCharacters(in: .whitespaces) : ""
         return header.isEmpty ? who : "\(who) · \(header.uppercased())"
     }

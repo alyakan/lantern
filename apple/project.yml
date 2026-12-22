@@ -19,9 +19,6 @@ settings:
 packages:
   LanternKit:
     path: LanternKit
-  # Sliders for a running Debug build (the motion's springs): in any other build every knob is its default and nothing listens.
-  LanternTweaks:
-    path: LanternTweaks
 targets:
   Lantern:
     type: application
@@ -38,8 +35,6 @@ targets:
     dependencies:
       - package: LanternKit
         product: LanternKit
-      - package: LanternTweaks
-        product: LanternTweaks
       - target: NotificationService
         embed: true
       - target: LanternWidgets

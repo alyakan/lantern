@@ -78,6 +78,8 @@ struct ChatScreen: View {
     /// The timer that ends that hold: a second swipe (after a failed answer) cancels the first one's, so it can't cut this one short.
     @State private var allowedTimer: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How tall the chat's own area is (under the bar, over the keyboard), for a docked card not to outgrow it.
+    @State private var visibleHeight: CGFloat = 0
 
     /// The ask docked where this chat's box is: the last open one that docks, or the one just allowed while its check plays, as
     /// long as nothing else is open. A newer ask (a run of approvals asks again within the hold) takes the dock at once.
@@ -275,7 +277,7 @@ struct ChatScreen: View {
             HStack(alignment: .bottom, spacing: 0) {
                 Group {
                     if let docked {
-                        DecisionDock(item: docked, answer: { allow, answers, message in
+                        DecisionDock(item: docked, limit: dockLimit, answer: { allow, answers, message in
                             await answerKeeping(AllowedDock(prompt: docked, thread: nil, known: Set(view?.openPrompts.map(\.id) ?? [])), allow: allow, answers: answers, message: message)
                         }, details: {
                             decide = DecideRequest(slot: slot, requestId: docked.id)
@@ -283,7 +285,7 @@ struct ChatScreen: View {
                         .id(docked.id)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if let threadAsk {
-                        DecisionDock(item: threadAsk.prompt, answer: { allow, answers, message in
+                        DecisionDock(item: threadAsk.prompt, limit: dockLimit, answer: { allow, answers, message in
                             await answerKeeping(AllowedDock(prompt: threadAsk.prompt, thread: threadAsk), allow: allow, answers: answers, message: message)
                         }, details: {
                             decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
@@ -308,7 +310,9 @@ struct ChatScreen: View {
                 }
                 .animation(.smooth(duration: 0.35), value: docked?.id ?? threadAsk?.prompt.id)
                 .frame(maxWidth: .infinity)
-                ThreadsButton(slot: slot, openThread: openThread, state: threadsButton, hasOthers: !others.isEmpty, bottom: docked != nil || threadAsk != nil ? 6 : 8)
+                // A docked card has the whole width and the row to itself: the threads button waits until it is answered (the card has
+                // its own way to open the thread).
+                ThreadsButton(slot: slot, openThread: openThread, state: docked == nil && threadAsk == nil ? threadsButton : nil, hasOthers: !others.isEmpty, bottom: 8)
             }
             .animation(.smooth(duration: 0.3), value: threadsButton != nil)
         }
@@ -328,6 +332,12 @@ struct ChatScreen: View {
                 .environment(model)
                 .presentationDetents([.medium, .large])
         }
+    }
+
+    /// The tallest a docked card may be: the chat's own area less a strip of it, so the card never outgrows the screen (a tall
+    /// question, a big keyboard, a small phone, a landscape one): past that it scrolls inside itself.
+    private var dockLimit: CGFloat? {
+        visibleHeight > 0 ? max(220, visibleHeight - 96) : nil
     }
 
     /// Whether the Mac sends progress, stories and merge sheets (a fixture has no Mac, so it says yes).
@@ -418,6 +428,7 @@ struct ChatScreen: View {
         .scrollDismissesKeyboard(.interactively)
         // A tap anywhere in the chat puts the keyboard away (what the tap lands on still gets it).
         .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
         .safeAreaInset(edge: .bottom, spacing: 0) { overTheBox() }
         .onChange(of: rows.last?.id) { position.scrollTo(edge: .bottom) }
         .task(id: view?.items.count) {

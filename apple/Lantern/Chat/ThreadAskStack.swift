@@ -1,5 +1,4 @@
 import LanternProtocol
-import LanternTweaks
 import LanternView
 import SwiftUI
 
@@ -50,8 +49,6 @@ struct ThreadAskStack: View {
             .onChange(of: asks[at].id, initial: true) { _, id in current = id }
             .onChange(of: at, initial: true) { _, now in was = now }
             .sensoryFeedback(.selection, trigger: at)
-            // Replay (while tuning, Debug only): on to the next card, round to the first after the last.
-            .onTweakReplay { go(to: at + 1 < asks.count ? at + 1 : 0) }
             // Going through the deck, and cards coming and going, each with its own spring.
             .animation(ThreadsMotion.stack(reduced: reduceMotion), value: at)
             .animation(ThreadsMotion.card(reduced: reduceMotion), value: asks.map(\.id))
