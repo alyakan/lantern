@@ -45,7 +45,7 @@ enum TweakAuth {
     }
 }
 
-/// What the Mac may ask once it has proved itself: list the knobs, set one to a number, replay. Nothing else is understood, and
+/// What the Mac may ask once it has proved itself: list the knobs, set one to a number, replay, and name the tagged view at a spot. Nothing else is understood, and
 /// nothing here reads a path, runs code or touches anything but the store.
 @MainActor
 enum TweakWire {
@@ -53,9 +53,11 @@ enum TweakWire {
         let op: String
         let id: String?
         let value: Double?
+        let x: Double?
+        let y: Double?
     }
 
-    static func reply(to line: Data, store: TweakStore) -> Data {
+    static func reply(to line: Data, store: TweakStore, tags: TagRegistry = .shared) -> Data {
         guard let request = try? JSONDecoder().decode(Request.self, from: line) else { return failure("That isn't a request this app understands.") }
         switch request.op {
         case "list":
@@ -73,6 +75,12 @@ enum TweakWire {
         case "replay":
             store.replay()
             return encode(["ok": true])
+        case "hit":
+            guard let x = request.x, let y = request.y, (0...1).contains(x), (0...1).contains(y) else {
+                return failure("A hit needs x and y, each from 0 to 1.")
+            }
+            guard let hit = tags.hit(x: x, y: y) else { return encode(["ok": true, "hit": NSNull()]) }
+            return encode(["ok": true, "hit": ["name": hit.name, "file": hit.file, "line": hit.line]])
         default:
             return failure("That isn't a request this app understands.")
         }

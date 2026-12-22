@@ -1,5 +1,6 @@
 import Testing
 import LanternTweaks
+import SwiftUI
 
 /// What an app gets from the package in every configuration. In a Release build (`swift test -c release`) these are the whole
 /// story: knobs are their defaults, nothing listens, nothing is advertised.
@@ -9,6 +10,10 @@ struct PublicTests {
     @Test func aKnobReadsItsDefault() {
         #expect(Tweaks.number("Public radius", default: 18, in: 4...32) == 18)
         #expect(Tweaks.haptic("Public haptic", default: 0.5, in: 0.1...1) == 0.5)
+    }
+
+    @Test func aTaggedViewStillBuilds() {
+        _ = Text("Ring").lanternTag("Ring")
     }
 
     #if !DEBUG

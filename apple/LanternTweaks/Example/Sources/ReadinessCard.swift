@@ -30,6 +30,7 @@ struct ReadinessCard: View {
                 Text("\(Int((progress * 100).rounded()))").font(.system(size: 56, weight: .bold, design: .rounded))
             }
             .frame(width: 200, height: 200)
+            .lanternTag("Ring")
             .frame(maxWidth: .infinity)
             Text("Tap the card to feel it.").font(.footnote).foregroundStyle(.secondary)
         }
@@ -38,6 +39,7 @@ struct ReadinessCard: View {
         .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.white))
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color(red: 0.83, green: 0.53, blue: 0.1).opacity(0.5), lineWidth: 2))
         .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .lanternTag("ReadinessCard")
         .onTapGesture {
             Tweaks.playHaptic()
             replay()

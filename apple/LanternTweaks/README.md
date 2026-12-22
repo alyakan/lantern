@@ -14,8 +14,8 @@ In a Debug build, `Tweaks.start()` opens one TCP listener. Nothing else.
 - **On a device** it listens on the local network and advertises a Bonjour service `_lantern-tweaks._tcp` (its text holds only the app id, never the token). The token is printed to the console once at launch. You give Lantern the token yourself (see below). The Mac does not browse Bonjour yet: you give Claude the device's address and port.
 - **Who may talk to it.** A connection must prove it knows the token: the app sends a one-time random nonce and the client answers with HMAC-SHA256 of it. The token never crosses the network. Five wrong proofs lock the listener until the app restarts. At most four connections, and a line may not be longer than 16 KiB.
 - **Trusted networks only.** The connection is plain TCP and only the Mac proves itself. Someone sitting in the path on the same network could relay a proof they watched and turn knobs. Use a device on your own Wi-Fi, never a shared or public one. Lantern itself only dials this Mac or a private address, and checks the address a name resolves to.
-- **What it can do.** Only three things: list the knobs your code declared, set one of them to a number (held inside the range you declared), and replay. It never runs code from the network, never reads files, and never sends your app's data anywhere.
-- **What it says.** Your app's bundle id and name, and the knobs: their names, ranges and values.
+- **What it can do.** Only four things: list the knobs your code declared, set one of them to a number (held inside the range you declared), replay, and say which tagged view is at a spot on the screen. It never runs code from the network, never reads files, and never sends your app's data anywhere.
+- **What it says.** Your app's bundle id and name, the knobs (their names, ranges and values), and, for a tapped spot, the name you gave a view with `lanternTag` and the file and line where you wrote it. It says nothing about views you did not tag.
 
 On a device, iOS asks for local network access the first time. Add these to the Debug app's Info.plist:
 
@@ -53,6 +53,15 @@ struct ReadinessCard: View {
 Then ask Claude to "show the knobs of com.example.MyApp". Lantern lists the running app's knobs, you move them on the Mac or the phone, and Keep returns the values for Claude to put into the code. If you close the card instead, every knob goes back to where it was.
 
 For a device, give Lantern the token once: put `{"com.example.MyApp": "<token from the console>"}` in `~/Library/Application Support/Lantern Tweaks/tokens.json` (mode 0600), and give Claude the device's local address and port from the console line.
+
+## Name a view, so a tap on a screenshot says what it is
+
+```swift
+Ring(progress: progress)
+    .lanternTag("Ring")      // Lantern can then say "Ring (ReadinessRing.swift, line 12)"
+```
+
+When Claude shows versions of a screen with `show_variations` and says which one is running (`running: {app, variation}`), a tap you make on that picture is asked of the app: the smallest tagged view at that spot is named in the answer. The picture must be a whole-screen screenshot of the simulator, because the spot is taken as a share of the screen. In a Release build `lanternTag` does nothing at all.
 
 ## The example app
 

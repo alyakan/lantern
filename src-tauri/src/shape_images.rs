@@ -88,7 +88,7 @@ pub fn prepare(real: &Path) -> Result<Prepared, String> {
         return Err(format!("{name} isn't a picture: only PNG, JPEG, GIF and WebP files are shown."));
     }
     // sips writes into a folder only this process can open, and the folder goes on every way out.
-    let dir = std::env::temp_dir().join(format!("lantern-shape-{}-{}", std::process::id(), unique()));
+    let dir = temp_root().join(format!("lantern-shape-{}-{}", std::process::id(), unique()));
     {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|_| "Lantern couldn't make room to shrink the picture.".to_string())?;
@@ -180,6 +180,20 @@ pub fn prepare_all(folder: Option<&Path>, input: &Value) -> Result<(Value, Vec<P
         pictures.push(picture);
     }
     Ok((json!({"title": input["title"], "variations": shown}), pictures))
+}
+
+/// Where the shrunk copy is made: the temp folder (a test may point its own thread somewhere private).
+fn temp_root() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(root) = TEST_ROOT.with(|r| r.borrow().clone()) {
+        return root;
+    }
+    std::env::temp_dir()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ROOT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -303,10 +317,18 @@ mod tests {
     fn nothing_is_left_in_the_temp_folder_after_a_picture_is_prepared() {
         let dir = tempfile::tempdir().unwrap();
         let path = write(dir.path(), "dot.png", &png());
-        let mine = format!("lantern-shape-{}-", std::process::id());
-        let before = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(&mine)).count();
-        prepare_all(Some(dir.path()), &json!({"variations": [{"label": "A", "image_path": path}]})).unwrap();
-        let after = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(&mine)).count();
-        assert_eq!(before, after);
+        // Other tests prepare pictures at the same time, so this thread makes its copies in a folder of its own.
+        let scratch = tempfile::tempdir().unwrap();
+        TEST_ROOT.with(|r| *r.borrow_mut() = Some(scratch.path().to_path_buf()));
+        let done = prepare_all(Some(dir.path()), &json!({"variations": [{"label": "A", "image_path": path}]}));
+        TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        done.unwrap();
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
+        // The private folder really is the one used: with none there, the picture can't be prepared.
+        TEST_ROOT.with(|r| *r.borrow_mut() = Some(scratch.path().join("missing")));
+        let path = write(dir.path(), "dot2.png", &png());
+        let refused = prepare_all(Some(dir.path()), &json!({"variations": [{"label": "A", "image_path": path}]}));
+        TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        assert!(refused.unwrap_err().contains("couldn't make room"));
     }
 }

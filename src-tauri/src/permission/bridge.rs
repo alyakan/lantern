@@ -451,6 +451,11 @@ impl PermissionBridge {
         *self.tweaks_folder.lock().unwrap() = Some(folder.to_path_buf());
     }
 
+    /// Where an app's port and token are looked for: a test's folder, else the user's own.
+    pub fn tweaks_dir(&self) -> Option<PathBuf> {
+        self.tweaks_folder.lock().unwrap().clone().or_else(crate::tweaks::data_folder)
+    }
+
     /// The prompts waiting for an answer, the oldest first.
     pub fn pending(&self) -> Vec<Pending> {
         let mut all: Vec<Pending> = self.pending.lock().unwrap().values().map(|w| w.asked.clone()).collect();
