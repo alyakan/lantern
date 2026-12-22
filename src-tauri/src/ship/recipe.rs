@@ -417,20 +417,19 @@ fn all_commands(recipe: &Recipe) -> impl Iterator<Item = &Vec<String>> {
     steps.map(|s| &s.command).chain(latest)
 }
 
-/// The script file each command runs (what `check_runs_pinned_files` let through): the program itself when it is a script, or an
-/// interpreter's first argument, as a plain relative path (`./` taken off). A run checks that each one is a file git tracks.
+/// The files each command runs or reads as a script: the program itself when it is a script, and, for a script or an interpreter, every
+/// argument that is a plain relative path with an extension (a second script, a data file), `./` taken off. (git and gh are given names
+/// and refs, not files.) A run checks that each one is a file git tracks.
 pub fn script_files(recipe: &Recipe) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for command in all_commands(recipe) {
         let name = command[0].rsplit('/').next().unwrap_or("");
-        let file = if command[0].contains('/') && script_path(&command[0]).is_some() {
-            script_path(&command[0])
-        } else if INTERPRETERS.contains(&name) {
-            command.get(1).and_then(|a| script_path(a))
-        } else {
-            None
-        };
-        if let Some(file) = file {
+        if TOOLS.contains(&name) {
+            continue;
+        }
+        let program = if command[0].contains('/') { script_path(&command[0]) } else { None };
+        let files = program.into_iter().chain(command[1..].iter().filter_map(|a| script_path(a)));
+        for file in files {
             if !out.iter().any(|f| f == file) {
                 out.push(file.to_string());
             }
@@ -681,6 +680,19 @@ mod tests {
         // The phone's newest-build command and the install and rollback steps are held to the same rule.
         assert!(parse(&edit("[\"bash\", \"scripts/release/stage-mac.sh\", \"{version}\"]", "[\"npm\", \"run\", \"stage\"]")).is_err());
         assert!(parse(&edit("[\"bash\", \"scripts/release/stage-mac.sh\", \"{prev}\"]", "[\"bash\", \"-c\", \"x\"]")).is_err());
+    }
+
+    #[test]
+    fn every_file_a_step_names_is_one_that_must_be_tracked_not_only_the_first() {
+        let r = parse(&edit("[\"bash\", \"scripts/release/testflight.sh\"]", "[\"bash\", \"scripts/release/testflight.sh\", \"tools/extra.json\", \"./more.sh\", \"-x\", \"origin/main\"]")).unwrap();
+        let files = script_files(&r);
+        for f in ["scripts/release/testflight.sh", "tools/extra.json", "more.sh"] {
+            assert!(files.contains(&f.to_string()), "{f}: {files:?}");
+        }
+        assert!(!files.iter().any(|f| f.contains("origin") || f == "-x"), "{files:?}");
+        // git and gh are given names and refs, not files.
+        let g = parse(&edit("[\"bash\", \"scripts/release/testflight.sh\"]", "[\"git\", \"tag\", \"notes.txt\"]")).unwrap();
+        assert!(!script_files(&g).contains(&"notes.txt".to_string()));
     }
 
     #[test]

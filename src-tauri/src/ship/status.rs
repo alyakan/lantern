@@ -289,11 +289,13 @@ pub fn scripts_problem(probe: &dyn Probe, folder: &Path, recipe: &Recipe, agains
         Ok(out) => return Some(format!("The release scripts here ({shown}) are not the same as on {}: {}. Pull, or put them back, before a release.", recipe.base, names(&out))),
         Err(e) => return Some(format!("Couldn't check the release scripts ({shown}) against {}: {}", recipe.base, clean_text(&e, 120))),
     }
-    let mut status = vec!["status", "--porcelain", "--untracked-files=all", "--"];
+    // --ignored too: a file the project's .gitignore (or the user's) hides, like a node_modules or a .env in a script's folder, is still
+    // read by the script and is in neither the diff nor a plain status.
+    let mut status = vec!["status", "--porcelain", "--untracked-files=all", "--ignored", "--"];
     status.extend(pins.iter().map(String::as_str));
     match probe.run(folder, "git", &status, READ) {
         Ok(out) if out.trim().is_empty() => {}
-        Ok(out) => return Some(format!("The release scripts here ({shown}) have changes that aren't committed: {}. Commit or discard them before a release.", names(&out))),
+        Ok(out) => return Some(format!("The release scripts here ({shown}) have changes that aren't committed, or files git is told to ignore (a `!!` line is one of those: delete it): {}. Commit or discard them before a release.", names(&out))),
         Err(e) => return Some(format!("Couldn't check the release scripts ({shown}) for changes: {}", clean_text(&e, 120))),
     }
     hidden_or_leaving(probe, folder, &pins, &recipe::script_files(recipe), &shown)
@@ -740,13 +742,13 @@ mod tests {
         assert_eq!(scripts_problem(&f, Path::new("."), &lantern(), "origin/main"), None);
         let asked = f.asked.lock().unwrap().clone();
         assert!(asked.iter().any(|a| a == "git diff --name-only origin/main -- .lantern scripts/release"), "{asked:?}");
-        assert!(asked.iter().any(|a| a == "git status --porcelain --untracked-files=all -- .lantern scripts/release"), "{asked:?}");
+        assert!(asked.iter().any(|a| a == "git status --porcelain --untracked-files=all --ignored -- .lantern scripts/release"), "{asked:?}");
         // A script that differs from main (a checkout behind main, or edited and committed on a branch).
         let changed = fake(&[("git diff --name-only", Ok("scripts/release/testflight.sh\n".into())), clean[1].clone()]);
         let why = scripts_problem(&changed, Path::new("."), &lantern(), "origin/main").unwrap();
         assert!(why.contains("testflight.sh") && why.contains("origin/main"), "{why}");
         // An edited, a staged and a brand new file in those folders.
-        for line in [" M scripts/release/draft.mjs", "M  scripts/release/lock.sh", "?? scripts/release/evil.sh", "?? .lantern/other.json"] {
+        for line in [" M scripts/release/draft.mjs", "M  scripts/release/lock.sh", "?? scripts/release/evil.sh", "?? .lantern/other.json", "!! scripts/release/node_modules/x/index.js", "!! scripts/release/.env"] {
             let dirty = fake(&[clean[0].clone(), ("git status --porcelain", Ok(format!("{line}\n")))]);
             let why = scripts_problem(&dirty, Path::new("."), &lantern(), "origin/main").unwrap();
             assert!(why.contains("aren't committed") && why.contains(line.get(3..).unwrap()), "{why}");
