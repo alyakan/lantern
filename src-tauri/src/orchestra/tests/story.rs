@@ -359,3 +359,34 @@ async fn the_phones_merge_is_refused_for_a_thread_with_no_proposal_open_or_one_a
     let again = o.approve_merge_from_phone("w1", &token, true).await.unwrap_err();
     assert!(again.contains("no merge proposal"), "{again}");
 }
+
+#[tokio::test]
+async fn tests_that_start_after_the_question_was_put_still_stop_an_unconfirmed_merge() {
+    let (_host, o, _r, _w) = setup();
+    proposed_worker(&o).await;
+    let token = token_of(&o).await;
+    // The question was put while nothing ran (so no yes was asked for); a run begins before the merge does.
+    let slow = tokio::spawn({
+        let o = o.clone();
+        async move { o.run_merge_tests("w1", sh("sleep 30")).await }
+    });
+    for _ in 0..200 {
+        if o.merge_tests_info("w1").await.unwrap().running.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let refused = o.approve_merge_of("w1", Some(&token), false).await.unwrap_err();
+    assert!(refused.contains("still running"), "{refused}");
+    o.cancel_merge_tests("w1");
+    assert!(slow.await.unwrap().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_phone_merge_that_cannot_tell_the_tests_state_is_refused_and_not_waved_through() {
+    let (_host, o, _r, _w) = setup();
+    assert!(o.approve_merge_from_phone("w9", "00aa", false).await.is_err());
+    // A thread sharing the main folder has no branch to merge.
+    spawn_idle(&o, "login").await;
+    assert!(o.approve_merge_from_phone("w1", "00aa", false).await.is_err());
+}

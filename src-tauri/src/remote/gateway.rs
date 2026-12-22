@@ -1614,7 +1614,7 @@ impl<'a> Session<'a> {
     fn send_chats(&mut self, link: &Link, channel: &mut Channel, always: bool) -> Result<(), String> {
         let chats: Vec<RemoteChat> = self.gw.hub.chats().into_iter().map(RemoteChat::from).collect();
         // Only what a list shows counts as a change, not every new event's number (a chat's mode and preset are shown).
-        let shown = |c: &[RemoteChat]| c.iter().map(|c| (c.slot.clone(), c.title.clone(), c.status, c.permissions, c.preset.clone(), c.project_color.clone(), c.workflow, c.preview.clone(), c.account.clone())).collect::<Vec<_>>();
+        let shown = |c: &[RemoteChat]| c.iter().map(|c| (c.slot.clone(), c.title.clone(), c.status, c.permissions, c.preset.clone(), c.project_color.clone(), c.workflow, c.preview.clone(), c.account.clone(), c.progress.clone())).collect::<Vec<_>>();
         if always || shown(&chats) != shown(&self.last_chats) {
             send_message(link, channel, &ServerMessage::Chats { chats: chats.clone() })?;
         }
@@ -4396,6 +4396,27 @@ pub(crate) mod tests {
                 return chats;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn the_chat_list_is_sent_again_when_only_a_threads_progress_changes_such_as_its_park_ending() {
+        let r = rig();
+        r.hub.opened("lead", "/p");
+        r.hub.opened("w1", "/p-wt/w1");
+        r.hub.teamed("w1", Some("lead"), Some("Builder"), Some("/p"));
+        let todo = |s: &str, c: &str| crate::ui_event::Todo { content: c.into(), status: s.into(), active_form: c.into() };
+        let job = crate::ui_event::BackgroundTask { id: "b".into(), task_type: "local_bash".into(), description: "npm run dev".into() };
+        let ev = |seq: u64, event: UiEvent| BusEvent { slot: "w1".into(), seq, event };
+        r.hub.record(&ev(1, UiEvent::Todos { parent: None, items: vec![todo("in_progress", "Card")] }));
+        r.hub.record(&ev(2, UiEvent::BackgroundTasks { tasks: vec![job] }));
+        r.hub.record(&ev(3, UiEvent::ThreadParked { parked: true }));
+        let (_, mut p) = paired(&r).await;
+        let parked = |chats: &[RemoteChat]| chats.iter().find(|c| c.slot == "w1").and_then(|c| c.progress.as_ref()).map(|p| p.parked);
+        assert_eq!(parked(&next_chats(&mut p).await), Some(true));
+        // The cap runs out: nothing else about the row changed (no new preview, status or title), and the phone still hears of it.
+        r.hub.record(&ev(4, UiEvent::ThreadParked { parked: false }));
+        let next = tokio::time::timeout(Duration::from_secs(5), next_chats(&mut p)).await.expect("the phone is told the park ended");
+        assert_eq!(parked(&next), Some(false));
     }
 
     #[tokio::test]

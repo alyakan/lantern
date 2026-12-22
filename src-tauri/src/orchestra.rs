@@ -2009,7 +2009,7 @@ impl Orchestra {
     /// into the main checkout, exactly as the user was shown it. A branch with commits since, or other loose files, isn't
     /// merged: the proposal is gone, and the main agent is told why. The main agent is told how it went.
     pub async fn approve_merge(self: &Arc<Self>, worker: &str) -> Result<(), String> {
-        self.approve_merge_of(worker, None).await
+        self.approve_merge_of(worker, None, true).await
     }
 
     /// The phone's Merge: the same merge as the Mac's button, for exactly the proposal the phone showed (`token`), and over tests that
@@ -2023,24 +2023,21 @@ impl Orchestra {
                 });
             }
         }
-        self.approve_merge_of(worker, Some(token)).await
+        self.approve_merge_of(worker, Some(token), confirmed).await
     }
 
     /// Whether the Mac's Merge button would ask "merge anyway?" for this thread now: over tests still going ("running"), or a run that
     /// failed on this very branch ("failed"). Tests that passed, never ran or are out of date (the branch changed since) merge with no
     /// question.
     pub(super) async fn merge_confirm(self: &Arc<Self>, worker: &str) -> Result<Option<&'static str>, String> {
-        let info = match self.merge_tests_info(worker).await {
-            Ok(info) => info,
-            // No branch to test (it shares the folder), or no such thread: the merge itself says so.
-            Err(_) => return Ok(None),
-        };
-        Ok(confirm_of(&info))
+        // Not "no question" when it can't be told (no such thread, no branch to test): the merge itself says no too, and nothing
+        // is ever approved on a guess.
+        Ok(confirm_of(&self.merge_tests_info(worker).await?))
     }
 
-    async fn approve_merge_of(self: &Arc<Self>, worker: &str, expect: Option<&str>) -> Result<(), String> {
+    async fn approve_merge_of(self: &Arc<Self>, worker: &str, expect: Option<&str>, confirmed: bool) -> Result<(), String> {
         // Only a merge the main agent proposed can be approved, and only once at a time.
-        let (main, name, wt, proposed) = self.begin_merge(worker, expect)?;
+        let (main, name, wt, proposed) = self.begin_merge(worker, expect, confirmed)?;
         // Tests still going would be writing into the worktree being merged.
         self.cancel_merge_tests(worker);
         let repo = match self.host.main_folder(&main) {
@@ -2100,11 +2097,15 @@ impl Orchestra {
 
     /// The proposal waiting for the user's answer, taken for merging: a worker with none (never proposed, already
     /// merged, declined, or being merged right now) has nothing to approve.
-    fn begin_merge(&self, worker: &str, expect: Option<&str>) -> Result<(String, String, git::Worktree, Proposed), String> {
+    fn begin_merge(&self, worker: &str, expect: Option<&str>, confirmed: bool) -> Result<(String, String, git::Worktree, Proposed), String> {
         let mut inner = self.inner.lock().unwrap();
         let w = inner.workers.get_mut(worker).ok_or("That agent is no longer part of the team.")?;
         if w.merge != Merge::Proposed {
             return Err("There is no merge proposal waiting for that agent.".into());
+        }
+        // Tests that began since the question was put (or not put) are still running: not merged over without a yes.
+        if !confirmed && w.tests.running.is_some() {
+            return Err("The tests are still running on this branch. Wait for them, or merge anyway.".into());
         }
         // A proposal made again since the one that was looked at is another: what was approved isn't what would merge.
         if let Some(token) = expect {
