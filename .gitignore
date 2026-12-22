@@ -7,5 +7,6 @@ target/
 .superpowers/
 docs/superpowers/
 
-# Lantern's own scratch for this folder: artifacts it shows, dashboards it tries
-.lantern/
+# Lantern's own scratch for this folder: artifacts it shows, dashboards it tries. The release recipe is checked in.
+.lantern/*
+!.lantern/ship.json

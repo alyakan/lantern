@@ -1,0 +1,704 @@
+//! The Ship service: what a window or a phone talks to. It reads a project's card (the recipe, the state against it, what can be
+//! done now), keeps which recipes the user trusted, and starts, follows and stops a run.
+//!
+//! What can be asked is small on purpose. A request names a folder, one of four actions (ship, publish, install, roll back), which
+//! release a ship is for (both, the Mac, the phone), and a `token`: the Mac's own description of what it showed the person (the
+//! recipe's hash, the commit, the version, the build number). A request whose token is not what the Mac works out again at that
+//! moment is refused, so a confirm given for one proposal can never start another. A request never carries a command: the commands
+//! come from the recipe the user trusted, and the values in them from the Mac's own reading of git and GitHub.
+
+use super::lock::{self, Holder};
+use super::recipe::{self, Planned, Recipe, Step, Values, Which};
+use super::rules::Needs;
+use super::run::{self, Job, RunState, RunView};
+use super::status::{self, DraftState, Probe, Status};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
+
+const MAX_TRUSTED: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Ship(Which),
+    Publish,
+    Install,
+    Rollback,
+}
+
+impl Action {
+    /// What a window or a phone says; anything else is refused.
+    pub fn parse(action: &str, which: Option<&str>) -> Option<Action> {
+        match (action, which) {
+            ("ship", Some(w)) => Which::parse(w).map(Action::Ship),
+            ("publish", None) => Some(Action::Publish),
+            ("install", None) => Some(Action::Install),
+            ("rollback", None) => Some(Action::Rollback),
+            _ => None,
+        }
+    }
+    pub fn word(self) -> &'static str {
+        match self {
+            Action::Ship(_) => "ship",
+            Action::Publish => "publish",
+            Action::Install => "install",
+            Action::Rollback => "rollback",
+        }
+    }
+    /// What the lock says while this runs.
+    pub fn doing(self) -> &'static str {
+        match self {
+            Action::Ship(_) => "shipping",
+            Action::Publish => "publishing",
+            Action::Install => "installing",
+            Action::Rollback => "rolling back",
+        }
+    }
+    pub fn which(self) -> Option<Which> {
+        match self {
+            Action::Ship(w) => Some(w),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandInfo {
+    pub id: String,
+    pub label: String,
+    /// "release", "publish", "install" or "rollback".
+    pub group: &'static str,
+    pub track: Option<&'static str>,
+    /// The command as it is written in the recipe, `{values}` not yet filled.
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipeCard {
+    pub title: String,
+    pub hash: String,
+    pub trusted: bool,
+    pub commands: Vec<CommandInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposedStep {
+    pub label: String,
+    /// The exact command, with its values filled in.
+    pub command: String,
+}
+
+/// Something the Mac offers to do now, and the token a request must carry to be taken as the person agreeing to exactly this.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Proposal {
+    pub action: &'static str,
+    pub which: Option<&'static str>,
+    pub token: String,
+    pub version: Option<String>,
+    pub build: Option<u32>,
+    pub steps: Vec<ProposedStep>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunCard {
+    pub action: &'static str,
+    pub which: Option<&'static str>,
+    pub version: Option<String>,
+    pub build: Option<u32>,
+    /// Seconds since 1970.
+    pub started: u64,
+    pub view: RunView,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Installed {
+    pub version: String,
+    /// A build made from source, not one CI built: its version is the repository's at that time, so it says nothing about what is shipped.
+    pub dev: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Card {
+    pub recipe: Option<RecipeCard>,
+    pub recipe_error: Option<String>,
+    pub status: Option<Status>,
+    pub installed: Installed,
+    /// Another release holds the lock (a run of this app in another window, a chat running the scripts): why a new run is refused.
+    pub busy: Option<String>,
+    pub run: Option<RunCard>,
+    pub ship: Vec<Proposal>,
+    pub recommended: Option<&'static str>,
+    pub publish: Option<Proposal>,
+    pub install: Option<Proposal>,
+    pub rollback: Option<Proposal>,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn quote(arg: &str) -> String {
+    if !arg.is_empty() && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-./:=@+,{}".contains(&b)) {
+        arg.to_string()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
+}
+
+fn shown(command: &[String]) -> String {
+    command.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ")
+}
+
+fn track_word(t: Option<recipe::Track>) -> Option<&'static str> {
+    t.map(|t| match t {
+        recipe::Track::Mac => "mac",
+        recipe::Track::Phone => "phone",
+    })
+}
+
+pub fn commands_of(recipe: &Recipe) -> Vec<CommandInfo> {
+    let info = |s: &Step, group: &'static str| CommandInfo { id: s.id.clone(), label: s.label.clone(), group, track: track_word(s.track), command: shown(&s.command) };
+    let mut out: Vec<CommandInfo> = recipe.steps.iter().map(|s| info(s, "release")).collect();
+    out.extend(recipe.publish.iter().map(|s| info(s, "publish")));
+    out.extend(recipe.install.iter().map(|s| info(s, "install")));
+    if let Some(r) = &recipe.rollback {
+        out.push(info(&r.mark, "rollback"));
+        out.extend(r.restore.iter().map(|s| info(s, "rollback")));
+    }
+    out
+}
+
+fn token_of(key: &str, recipe: &Recipe, action: Action, v: &Values) -> String {
+    let text = format!(
+        "{key}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        recipe.hash,
+        action.word(),
+        action.which().map_or("", Which::word),
+        v.version.as_deref().unwrap_or(""),
+        v.sha.as_deref().unwrap_or(""),
+        v.build.map_or(String::new(), |b| b.to_string()),
+        v.prev.as_deref().unwrap_or("")
+    );
+    Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The steps an action runs, with their values filled in.
+fn steps_for(recipe: &Recipe, action: Action, v: &Values) -> Result<Vec<Planned>, String> {
+    match action {
+        Action::Ship(which) => recipe::plan(recipe, which, v),
+        Action::Publish => recipe.publish.as_ref().map(|s| recipe::plan_step(s, v).map(|p| vec![p])).unwrap_or_else(|| Err("This recipe has no publish step.".into())),
+        Action::Install => {
+            if recipe.install.is_empty() {
+                return Err("This recipe has no install steps.".into());
+            }
+            recipe.install.iter().map(|s| recipe::plan_step(s, v)).collect()
+        }
+        Action::Rollback => {
+            let r = recipe.rollback.as_ref().ok_or("This recipe has no rollback.")?;
+            std::iter::once(&r.mark).chain(r.restore.iter()).map(|s| recipe::plan_step(s, v)).collect()
+        }
+    }
+}
+
+/// The values an action's commands are filled with, worked out from the state just read. None when the action isn't possible now.
+fn values_for(action: Action, status: &Status) -> Values {
+    match action {
+        Action::Ship(which) => Values { version: which.has(recipe::Track::Mac).then(|| status.next_version.clone()).flatten(), sha: status.head.clone(), build: which.has(recipe::Track::Phone).then_some(status.next_build).flatten(), prev: None },
+        Action::Publish => Values { version: status.next_version.clone(), sha: status.head.clone(), build: None, prev: None },
+        Action::Install => Values { version: status.published.clone(), ..Values::default() },
+        Action::Rollback => Values { version: status.published.clone(), prev: status.previous.clone(), ..Values::default() },
+    }
+}
+
+fn proposal(key: &str, recipe: &Recipe, status: &Status, installed: &Installed, action: Action) -> Option<Proposal> {
+    let v = values_for(action, status);
+    match action {
+        Action::Ship(which) => {
+            if status.changes.is_empty() || status.head.is_none() {
+                return None;
+            }
+            if which.has(recipe::Track::Mac) && (recipe.mac.is_none() || v.version.is_none()) || which.has(recipe::Track::Phone) && (recipe.phone.is_none() || v.build.is_none()) {
+                return None;
+            }
+        }
+        Action::Publish => {
+            recipe.publish.as_ref()?;
+            if status.draft.state != DraftState::Ready || v.version.is_none() || v.sha.is_none() {
+                return None;
+            }
+        }
+        Action::Install => {
+            if installed.dev || recipe.install.is_empty() || v.version.is_none() || v.version.as_deref() == Some(installed.version.as_str()) {
+                return None;
+            }
+        }
+        Action::Rollback => {
+            if installed.dev || recipe.rollback.is_none() || v.version.is_none() || v.prev.is_none() {
+                return None;
+            }
+        }
+    }
+    let planned = steps_for(recipe, action, &v).ok()?;
+    if planned.is_empty() {
+        return None;
+    }
+    Some(Proposal {
+        action: action.word(),
+        which: action.which().map(|w| match w {
+            Which::Both => "both",
+            Which::Mac => "mac",
+            Which::Phone => "phone",
+        }),
+        token: token_of(key, recipe, action, &v),
+        version: v.version.clone(),
+        build: v.build,
+        steps: planned.iter().map(|p| ProposedStep { label: p.label.clone(), command: shown(&p.argv) }).collect(),
+    })
+}
+
+fn recommended(needs: Needs) -> Option<&'static str> {
+    match (needs.mac, needs.phone) {
+        (true, true) => Some("both"),
+        (true, false) => Some("mac"),
+        (false, true) => Some("phone"),
+        _ => None,
+    }
+}
+
+struct Active {
+    action: Action,
+    version: Option<String>,
+    build: Option<u32>,
+    started: u64,
+    view: RunView,
+    stop: Option<watch::Sender<bool>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    trusted: BTreeMap<String, Vec<String>>,
+    runs: HashMap<String, Active>,
+}
+
+type OnChange = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+
+pub struct Service {
+    inner: Arc<Mutex<Inner>>,
+    trust_file: Option<PathBuf>,
+    probe: Arc<dyn Probe>,
+    on_change: OnChange,
+}
+
+impl Service {
+    pub fn load(trust_file: Option<PathBuf>, probe: Arc<dyn Probe>) -> Service {
+        let trusted = trust_file.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Service { inner: Arc::new(Mutex::new(Inner { trusted, runs: HashMap::new() })), trust_file, probe, on_change: Arc::new(Mutex::new(None)) }
+    }
+
+    pub fn set_on_change(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self.on_change.lock().unwrap() = Some(Arc::new(f));
+    }
+
+    fn changed(&self) {
+        let f = self.on_change.lock().unwrap().clone();
+        if let Some(f) = f {
+            f();
+        }
+    }
+
+    fn save(&self, inner: &Inner) {
+        let Some(path) = &self.trust_file else { return };
+        if let Ok(text) = serde_json::to_string_pretty(&inner.trusted) {
+            let tmp = path.with_extension("tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, path);
+            }
+        }
+    }
+
+    pub fn is_trusted(&self, key: &str, hash: &str) -> bool {
+        !hash.is_empty() && self.inner.lock().unwrap().trusted.get(key).is_some_and(|h| h.iter().any(|x| x == hash))
+    }
+
+    /// Trusts the recipe as the user saw it (the hash they were shown): refused if the file has changed since.
+    pub fn trust(&self, key: &str, folder: &Path, hash: &str) -> Result<(), String> {
+        let recipe = recipe::load(folder)?.ok_or("There is no recipe in this project.")?;
+        if recipe.hash != hash {
+            return Err("The recipe changed since you read it. Look at it again.".into());
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let list = inner.trusted.entry(key.to_string()).or_default();
+        list.retain(|h| h != hash);
+        list.push(hash.to_string());
+        if list.len() > MAX_TRUSTED {
+            list.remove(0);
+        }
+        self.save(&inner);
+        drop(inner);
+        self.changed();
+        Ok(())
+    }
+
+    fn lock_path(&self, folder: &Path) -> Option<PathBuf> {
+        lock::path_for(folder)
+    }
+
+    /// The whole card for a project. Reads git and GitHub, so it is slow (seconds): call it off the main thread.
+    pub fn card(&self, folder: &Path, key: &str, installed: Installed) -> Card {
+        let mut card = Card { recipe: None, recipe_error: None, status: None, installed: installed.clone(), busy: None, run: self.run_card(key), ship: vec![], recommended: None, publish: None, install: None, rollback: None };
+        let recipe = match recipe::load(folder) {
+            Ok(Some(r)) => r,
+            Ok(None) => return card,
+            Err(e) => {
+                card.recipe_error = Some(e);
+                return card;
+            }
+        };
+        let trusted = self.is_trusted(key, &recipe.hash);
+        card.recipe = Some(RecipeCard { title: recipe.title.clone(), hash: recipe.hash.clone(), trusted, commands: commands_of(&recipe) });
+        card.busy = self.lock_path(folder).and_then(|p| lock::read(&p)).filter(|h: &Holder| !lock::stale(h)).filter(|h| !self.holds(key, h)).map(|h| lock::words(&h));
+        let status = status::gather(self.probe.as_ref(), folder, &recipe, trusted);
+        if trusted {
+            card.ship = [Which::Both, Which::Mac, Which::Phone].into_iter().filter_map(|w| proposal(key, &recipe, &status, &installed, Action::Ship(w))).collect();
+            card.recommended = recommended(status.needs).filter(|w| card.ship.iter().any(|p| p.which == Some(*w)));
+            card.publish = proposal(key, &recipe, &status, &installed, Action::Publish);
+            card.install = proposal(key, &recipe, &status, &installed, Action::Install);
+            card.rollback = proposal(key, &recipe, &status, &installed, Action::Rollback);
+        }
+        card.status = Some(status);
+        card
+    }
+
+    fn holds(&self, key: &str, holder: &Holder) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.runs.get(key).is_some_and(|a| a.view.state == RunState::Running) && holder.pid == std::process::id()
+    }
+
+    pub fn run_card(&self, key: &str) -> Option<RunCard> {
+        let inner = self.inner.lock().unwrap();
+        inner.runs.get(key).map(|a| RunCard { action: a.action.word(), which: a.action.which().map(|w| w.word()), version: a.version.clone(), build: a.build, started: a.started, view: a.view.clone() })
+    }
+
+    /// Forgets a finished run (its card is dismissed). A run that is still going stays.
+    pub fn dismiss(&self, key: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.runs.get(key).is_some_and(|a| a.view.state != RunState::Running) {
+            inner.runs.remove(key);
+        }
+        drop(inner);
+        self.changed();
+    }
+
+    pub fn stop(&self, key: &str) -> bool {
+        let inner = self.inner.lock().unwrap();
+        match inner.runs.get(key).filter(|a| a.view.state == RunState::Running).and_then(|a| a.stop.as_ref()) {
+            Some(tx) => tx.send(true).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Starts an action. Everything is worked out again here, from the recipe and a fresh reading of git and GitHub: the request
+    /// only says which action and carries the token of what the person was shown. Returns once the run is under way.
+    pub fn start(self: &Arc<Self>, folder: &Path, key: &str, action: Action, token: &str, installed: &Installed, path_env: String) -> Result<(), String> {
+        let recipe = recipe::load(folder)?.ok_or("There is no recipe in this project.")?;
+        if !self.is_trusted(key, &recipe.hash) {
+            return Err("You haven't trusted this recipe yet. Read its commands and trust it first.".into());
+        }
+        if self.inner.lock().unwrap().runs.get(key).is_some_and(|a| a.view.state == RunState::Running) {
+            return Err("A release is already running in this project.".into());
+        }
+        let lock_path = self.lock_path(folder).ok_or("This project isn't a git repository.")?;
+        // Refused up front, before anything is read: another release (a script run by hand, another window) holds the lock.
+        let guard = lock::acquire(&lock_path, &format!("{} {}", action.doing(), recipe.title), std::process::id()).map_err(|h| lock::words(&h))?;
+        let status = status::gather(self.probe.as_ref(), folder, &recipe, true);
+        let proposed = proposal(key, &recipe, &status, installed, action).ok_or("That isn't possible right now. Look at the card again.")?;
+        if proposed.token != token {
+            return Err("What you confirmed isn't what the Mac would run now (a new commit, version or build number). Look at the card again.".into());
+        }
+        let values = values_for(action, &status);
+        let steps = steps_for(&recipe, action, &values)?;
+        let (tx, rx) = watch::channel(false);
+        let view = run::initial_view(&steps);
+        self.inner.lock().unwrap().runs.insert(key.to_string(), Active { action, version: values.version.clone(), build: values.build, started: now(), view, stop: Some(tx) });
+        let job = Job { folder: folder.to_path_buf(), steps, path_env };
+        let me = self.clone();
+        let key = key.to_string();
+        tokio::spawn(async move {
+            let on = me.clone();
+            let k = key.clone();
+            let final_view = run::execute(job, guard, rx, move |v| {
+                if let Some(a) = on.inner.lock().unwrap().runs.get_mut(&k) {
+                    a.view = v.clone();
+                }
+                on.changed();
+            })
+            .await;
+            if let Some(a) = me.inner.lock().unwrap().runs.get_mut(&key) {
+                a.view = final_view;
+                a.stop = None;
+            }
+            me.changed();
+        });
+        self.changed();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+    use std::time::Duration;
+
+    const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    struct Script {
+        // (program-and-args prefix, answer); first match wins; later `set` calls go first.
+        answers: StdMutex<Vec<(String, Result<String, String>)>>,
+        asked: StdMutex<Vec<String>>,
+    }
+    impl Script {
+        fn set(&self, prefix: &str, answer: Result<String, String>) {
+            self.answers.lock().unwrap().insert(0, (prefix.into(), answer));
+        }
+    }
+    impl Probe for Script {
+        fn run(&self, _f: &Path, program: &str, args: &[&str], _t: Duration) -> Result<String, String> {
+            let line = format!("{program} {}", args.join(" "));
+            self.asked.lock().unwrap().push(line.clone());
+            self.answers.lock().unwrap().iter().find(|(k, _)| line.starts_with(k.as_str())).map(|(_, v)| v.clone()).unwrap_or_else(|| Err(format!("not scripted: {line}")))
+        }
+    }
+
+    fn probe() -> Arc<Script> {
+        let s = Script { answers: StdMutex::new(Vec::new()), asked: StdMutex::new(Vec::new()) };
+        s.set("gh run list", Ok("[]".into()));
+        s.set("git log --reverse", Ok(format!("\u{1e}{SHA}\u{1f}feat: the Ship card\n\nsrc/a.ts\n\u{1e}{SHA}\u{1f}fix: the phone\n\napple/a.swift\n")));
+        s.set("gh api repos/acme/app/releases", Ok(r#"[{"tag_name":"v0.1.190","draft":false,"prerelease":false},{"tag_name":"v0.1.189","draft":false,"prerelease":false}]"#.into()));
+        s.set("git tag --list", Ok("v0.1.189\nv0.1.190\nbuild-142\n".into()));
+        s.set("git rev-parse origin/main", Ok(format!("{SHA}\n")));
+        s.set("git fetch", Ok(String::new()));
+        s.set("git merge-base", Ok(String::new()));
+        Arc::new(s)
+    }
+
+    /// A project folder (a real git repository, so the lock has a place) whose recipe runs fake scripts that log what they were given.
+    fn project(recipe_extra: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        std::fs::create_dir_all(root.join(".lantern")).unwrap();
+        std::fs::create_dir_all(root.join("fake")).unwrap();
+        for (name, body) in [("draft.sh", "echo \"draft $1 $2\" >> ../ran.log"), ("upload.sh", "echo \"upload $1\" >> ../ran.log"), ("process.sh", "echo \"process $1\" >> ../ran.log"), ("publish.sh", "echo \"publish $1 $2\" >> ../ran.log"), ("fail.sh", "echo boom; exit 4")] {
+            std::fs::write(root.join("fake").join(name), format!("#!/bin/bash\ncd \"$(dirname \"$0\")\"\n{body}\n")).unwrap();
+        }
+        let recipe = format!(
+            r#"{{"title":"App","repo":"acme/app","workflow":"release.yml",
+              "mac":{{"tagPrefix":"v","paths":["src/"]}},"phone":{{"tagPrefix":"build-","paths":["apple/"]}},
+              "steps":[
+                {{"id":"draft","track":"mac","label":"Draft {{version}}","command":["bash","fake/draft.sh","{{version}}","{{sha}}"]}},
+                {{"id":"upload","track":"phone","label":"Upload {{build}}","command":["bash","fake/upload.sh","{{build}}"]}},
+                {{"id":"process","track":"phone","label":"Process {{build}}","command":["bash","fake/process.sh","{{build}}"]}}],
+              "publish":{{"id":"publish","label":"Publish {{version}}","command":["bash","fake/publish.sh","{{version}}","{{sha}}"]}}
+              {recipe_extra}}}"#
+        );
+        std::fs::write(root.join(".lantern/ship.json"), recipe).unwrap();
+        (dir, root)
+    }
+
+    fn service(p: Arc<Script>, dir: &Path) -> Arc<Service> {
+        Arc::new(Service::load(Some(dir.join("trust.json")), p))
+    }
+    fn installed(v: &str) -> Installed {
+        Installed { version: v.into(), dev: false }
+    }
+    const PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+    async fn finished(svc: &Service, key: &str) -> RunCard {
+        for _ in 0..200 {
+            if let Some(r) = svc.run_card(key).filter(|r| r.view.state != RunState::Running) {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the run did not finish");
+    }
+
+    #[test]
+    fn a_recipe_must_be_trusted_before_anything_is_offered_and_the_card_shows_its_commands() {
+        let (dir, root) = project("");
+        let svc = service(probe(), dir.path());
+        let card = svc.card(&root, "k", installed("0.1.190"));
+        let recipe = card.recipe.clone().unwrap();
+        assert!(!recipe.trusted && card.ship.is_empty() && card.publish.is_none());
+        assert_eq!(recipe.commands[0].command, "bash fake/draft.sh {version} {sha}", "the commands are shown as written");
+        svc.trust("k", &root, &recipe.hash).unwrap();
+        let card = svc.card(&root, "k", installed("0.1.190"));
+        assert!(card.recipe.unwrap().trusted);
+        assert_eq!(card.ship.len(), 3);
+        assert_eq!(card.recommended, Some("both"));
+        // Trusting survives a restart of the app.
+        assert!(Service::load(Some(dir.path().join("trust.json")), probe()).is_trusted("k", &svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash));
+    }
+
+    #[test]
+    fn trusting_a_recipe_that_has_changed_since_it_was_read_is_refused() {
+        let (dir, root) = project("");
+        let svc = service(probe(), dir.path());
+        let hash = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        let path = root.join(".lantern/ship.json");
+        std::fs::write(&path, std::fs::read_to_string(&path).unwrap().replace("Draft {version}", "Draft  {version}")).unwrap();
+        assert!(svc.trust("k", &root, &hash).unwrap_err().contains("changed"));
+        assert!(!svc.is_trusted("k", &hash));
+    }
+
+    #[test]
+    fn what_is_offered_follows_what_changed_and_the_proposal_shows_the_commands_with_their_values() {
+        let (dir, root) = project("");
+        let svc = service(probe(), dir.path());
+        let hash = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        svc.trust("k", &root, &hash).unwrap();
+        let card = svc.card(&root, "k", installed("0.1.190"));
+        let both = card.ship.iter().find(|p| p.which == Some("both")).unwrap();
+        assert_eq!((both.version.as_deref(), both.build), (Some("0.1.191"), Some(143)));
+        assert_eq!(both.steps.iter().map(|s| s.command.as_str()).collect::<Vec<_>>(), [format!("bash fake/draft.sh 0.1.191 {SHA}").as_str(), "bash fake/upload.sh 143", "bash fake/process.sh 143"]);
+        let phone = card.ship.iter().find(|p| p.which == Some("phone")).unwrap();
+        assert_eq!(phone.version, None, "a TestFlight-only run has no Mac version");
+        assert_ne!(both.token, phone.token);
+        // Nothing to publish, install or roll back yet: the draft isn't built.
+        assert!(card.publish.is_none() && card.install.is_none());
+    }
+
+    #[test]
+    fn a_dev_build_is_never_offered_an_install_or_a_rollback_and_the_newest_published_is_offered_to_a_real_one() {
+        let (dir, root) = project(r#","install":[{"id":"stage","label":"Get {version}","command":["bash","fake/draft.sh","{version}","x"]}]"#);
+        let svc = service(probe(), dir.path());
+        let hash = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        svc.trust("k", &root, &hash).unwrap();
+        assert!(svc.card(&root, "k", installed("0.1.190")).install.is_none(), "already running the published version");
+        let behind = svc.card(&root, "k", installed("0.1.189")).install.unwrap();
+        assert_eq!(behind.version.as_deref(), Some("0.1.190"));
+        assert!(svc.card(&root, "k", Installed { version: "0.1.189".into(), dev: true }).install.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_request_whose_token_is_not_what_the_mac_works_out_now_starts_nothing() {
+        let (dir, root) = project("");
+        let p = probe();
+        let svc = service(p.clone(), dir.path());
+        let hash = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        // Untrusted: refused whatever the token.
+        let token = "x".to_string();
+        assert!(svc.start(&root, "k", Action::Ship(Which::Mac), &token, &installed("0.1.190"), PATH.into()).unwrap_err().contains("trust"));
+        svc.trust("k", &root, &hash).unwrap();
+        let shown = svc.card(&root, "k", installed("0.1.190")).ship.into_iter().find(|p| p.which == Some("mac")).unwrap();
+        // Main moved on between the card and the confirm.
+        p.set("git rev-parse origin/main", Ok(format!("{}\n", "c".repeat(40))));
+        assert!(svc.start(&root, "k", Action::Ship(Which::Mac), &shown.token, &installed("0.1.190"), PATH.into()).unwrap_err().contains("isn't what the Mac would run"));
+        // A token for another release is no good for this one either.
+        p.set("git rev-parse origin/main", Ok(format!("{SHA}\n")));
+        let phone = svc.card(&root, "k", installed("0.1.190")).ship.into_iter().find(|p| p.which == Some("phone")).unwrap();
+        assert!(svc.start(&root, "k", Action::Ship(Which::Mac), &phone.token, &installed("0.1.190"), PATH.into()).is_err());
+        assert!(!root.join("ran.log").exists(), "nothing ran");
+        assert!(svc.run_card("k").is_none());
+        assert!(lock::read(&lock::path_for(&root).unwrap()).is_none(), "a refused start leaves no lock behind");
+    }
+
+    #[test]
+    fn only_four_actions_can_be_named_and_a_ship_names_one_of_three_releases() {
+        assert_eq!(Action::parse("ship", Some("both")), Some(Action::Ship(Which::Both)));
+        assert_eq!(Action::parse("publish", None), Some(Action::Publish));
+        assert_eq!(Action::parse("install", None), Some(Action::Install));
+        assert_eq!(Action::parse("rollback", None), Some(Action::Rollback));
+        for (a, w) in [("ship", None), ("ship", Some("everything")), ("publish", Some("mac")), ("run", None), ("bash", None), ("", None), ("ship; rm -rf ~", Some("mac"))] {
+            assert_eq!(Action::parse(a, w), None, "{a:?} {w:?}");
+        }
+    }
+
+    /// The dry run: a whole release with a fake GitHub and fake scripts, every step and the lock refusing a second run. Run with
+    /// `cargo test ship::service::tests::a_full_release_dry_run -- --nocapture` to see it.
+    #[tokio::test]
+    async fn a_full_release_dry_run_goes_step_by_step_and_the_lock_refuses_a_second_run() {
+        let (dir, root) = project("");
+        let p = probe();
+        let svc = service(p.clone(), dir.path());
+        let events = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let (e2, s2) = (events.clone(), svc.clone());
+        let last = Arc::new(StdMutex::new(String::new()));
+        svc.set_on_change(move || {
+            if let Some(r) = s2.run_card("k") {
+                let line = r.view.steps.iter().map(|s| format!("{}={:?}", s.id, s.state)).collect::<Vec<_>>().join(" ");
+                let line = format!("[{:?}] {line}", r.view.state);
+                let mut last = last.lock().unwrap();
+                if *last != line {
+                    println!("dry run: {line}");
+                    e2.lock().unwrap().push(line.clone());
+                    *last = line;
+                }
+            }
+        });
+        let hash = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        svc.trust("k", &root, &hash).unwrap();
+        println!("dry run: card shows {} proposals, recommends both", svc.card(&root, "k", installed("0.1.190")).ship.len());
+        let both = svc.card(&root, "k", installed("0.1.190")).ship.into_iter().find(|p| p.which == Some("both")).unwrap();
+        for s in &both.steps {
+            println!("dry run: will run   {}   ({})", s.command, s.label);
+        }
+        // The first run goes. A script is slow, so it is still holding the lock when the second is tried.
+        std::fs::write(root.join("fake/upload.sh"), "#!/bin/bash\ncd \"$(dirname \"$0\")\"\nsleep 1\necho \"upload $1\" >> ../ran.log\n").unwrap();
+        svc.start(&root, "k", Action::Ship(Which::Both), &both.token, &installed("0.1.190"), PATH.into()).unwrap();
+        let second = svc.start(&root, "k", Action::Ship(Which::Both), &both.token, &installed("0.1.190"), PATH.into()).unwrap_err();
+        println!("dry run: a second run is refused: {second}");
+        assert!(second.contains("already running") || second.contains("Another release"));
+        // A release started by a script, in another process, is refused by the lock too.
+        let held = lock::acquire(&lock::path_for(&root).unwrap(), "x", 1).map_err(|h| lock::words(&h));
+        println!("dry run: the lock file refuses a script too: {held:?}");
+        assert!(held.is_err());
+        let done = finished(&svc, "k").await;
+        assert_eq!(done.view.state, RunState::Done, "{:?}", done.view);
+        assert_eq!(std::fs::read_to_string(root.join("ran.log")).unwrap(), format!("draft 0.1.191 {SHA}\nupload 143\nprocess 143\n"));
+        assert!(lock::read(&lock::path_for(&root).unwrap()).is_none(), "the lock is let go at the end");
+        // CI's draft is built: now publishing is offered, and goes.
+        let draft = format!(
+            r#"{{"tag_name":"v0.1.191","draft":true,"prerelease":false,"target_commitish":"{SHA}","assets":[{{"name":"A_aarch64.dmg"}},{{"name":"B.app.tar.gz"}},{{"name":"B.app.tar.gz.sig"}},{{"name":"latest.json"}}]}}"#
+        );
+        p.set("gh api repos/acme/app/releases", Ok(format!(r#"[{draft},{{"tag_name":"v0.1.190","draft":false,"prerelease":false}},{{"tag_name":"v0.1.189","draft":false,"prerelease":false}}]"#)));
+        p.set("gh run list", Ok(format!(r#"[{{"databaseId":9,"headSha":"{SHA}","status":"completed","conclusion":"success","url":"https://github.com/acme/app/actions/runs/9"}}]"#)));
+        let publish = svc.card(&root, "k", installed("0.1.190")).publish.expect("publish is offered once the draft is ready");
+        println!("dry run: publish offered: {}", publish.steps[0].command);
+        svc.dismiss("k");
+        svc.start(&root, "k", Action::Publish, &publish.token, &installed("0.1.190"), PATH.into()).unwrap();
+        let done = finished(&svc, "k").await;
+        assert_eq!(done.view.state, RunState::Done);
+        assert!(std::fs::read_to_string(root.join("ran.log")).unwrap().ends_with(&format!("publish 0.1.191 {SHA}\n")));
+        println!("dry run: published, {} events recorded", events.lock().unwrap().len());
+    }
+
+    #[tokio::test]
+    async fn a_failed_step_shows_on_the_card_with_what_it_printed_and_the_lock_is_let_go() {
+        let (dir, root) = project("");
+        let svc = service(probe(), dir.path());
+        std::fs::write(root.join("fake/upload.sh"), "#!/bin/bash\necho boom\nexit 4\n").unwrap();
+        let hash = svc.card(&root, "k", installed("0.1.190")).recipe.unwrap().hash;
+        svc.trust("k", &root, &hash).unwrap();
+        let p = svc.card(&root, "k", installed("0.1.190")).ship.into_iter().find(|p| p.which == Some("phone")).unwrap();
+        svc.start(&root, "k", Action::Ship(Which::Phone), &p.token, &installed("0.1.190"), PATH.into()).unwrap();
+        let done = finished(&svc, "k").await;
+        assert_eq!(done.view.state, RunState::Failed);
+        assert_eq!(done.view.steps[0].tail, ["boom"]);
+        assert!(done.view.error.unwrap().contains("exit 4"));
+        assert!(lock::read(&lock::path_for(&root).unwrap()).is_none());
+    }
+}

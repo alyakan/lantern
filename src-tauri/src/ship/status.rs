@@ -1,0 +1,447 @@
+//! What the Ship card shows: the project's state against its recipe. What is on main since the last release (feat and fix commits
+//! only, with what each needs), the numbers the next release gets, the draft CI has built for it, what is published, and what is
+//! installed on this Mac.
+//!
+//! Everything is read, never changed: `git fetch` (no pruning, so no local branch or tag is lost) and reads of GitHub. The
+//! commands go through a `Probe`, so tests answer them from a script and nothing here calls the real `gh` unless the app does.
+
+use super::recipe::{Recipe, TrackInfo};
+use super::rules::{self, clean_text, Change, Needs, Rel};
+use serde::Serialize;
+use serde_json::Value;
+use std::path::Path;
+use std::time::Duration;
+
+/// How a read command is run: the program, its arguments, the folder, and how long it may take. The answer is what it printed.
+pub trait Probe: Send + Sync {
+    fn run(&self, folder: &Path, program: &str, args: &[&str], timeout: Duration) -> Result<String, String>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DraftState {
+    /// Nothing is needed from the Mac, or CI has not started on this commit yet.
+    None,
+    Building,
+    Ready,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Draft {
+    pub state: DraftState,
+    /// The version it is for, as CI names it.
+    pub version: Option<String>,
+    /// A link to the CI run (or the draft), for the person to open. Always a github.com link.
+    pub url: Option<String>,
+    /// A line for the person: "Building 0.1.191", "CI failed".
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub title: String,
+    /// The commit id of origin/main: what a release ships.
+    pub head: Option<String>,
+    /// The newest version anyone holds (a tag, or a published release, even one held back).
+    pub last_version: Option<String>,
+    /// The version people get from the updater now: the newest published release that is not held back.
+    pub published: Option<String>,
+    /// The version of the build before the newest, which a rollback goes back to.
+    pub previous: Option<String>,
+    pub next_version: Option<String>,
+    pub next_build: Option<u32>,
+    /// True when the build number came from tags alone (the recipe isn't trusted, so TestFlight wasn't asked).
+    pub build_from_tags: bool,
+    pub changes: Vec<Change>,
+    /// More commits than are listed (the list is cut at a hundred).
+    pub more_changes: bool,
+    pub needs: Needs,
+    pub draft: Draft,
+    /// Things that went wrong reading, in words (no network, no gh sign-in).
+    pub problems: Vec<String>,
+}
+
+const LOG_LIMIT: usize = 100;
+const READ: Duration = Duration::from_secs(30);
+const FETCH: Duration = Duration::from_secs(90);
+
+fn releases_of(json: &str) -> Result<Vec<Value>, String> {
+    let v: Value = serde_json::from_str(json).map_err(|_| "GitHub's list of releases wasn't readable".to_string())?;
+    v.as_array().cloned().ok_or_else(|| "GitHub's list of releases wasn't a list".to_string())
+}
+
+fn rel_of(v: &Value) -> Option<Rel> {
+    Some(Rel { tag: v.get("tag_name")?.as_str()?.to_string(), draft: v.get("draft")?.as_bool()?, prerelease: v.get("prerelease").and_then(Value::as_bool).unwrap_or(false) })
+}
+
+/// A github.com link and nothing else: what a release or a run points at is data from the network.
+fn github_link(url: &str) -> Option<String> {
+    (url.starts_with("https://github.com/") && !url.chars().any(|c| c.is_control() || c.is_whitespace()) && url.len() < 300).then(|| url.to_string())
+}
+
+const ASSETS: [&str; 4] = [".dmg", ".app.tar.gz", ".app.tar.gz.sig", "latest.json"];
+
+fn assets_complete(release: &Value) -> bool {
+    let names: Vec<&str> = release.get("assets").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.get("name")?.as_str()).collect()).unwrap_or_default();
+    ASSETS.iter().all(|suffix| names.iter().any(|n| n.ends_with(suffix)))
+}
+
+/// The state of the Mac's draft for `head`: from the CI runs of the release workflow for that commit and the draft they make.
+fn draft_state(releases: &[Value], runs: &[Value], head: &str, next: &Option<String>, needs_mac: bool) -> Draft {
+    let none = |note: &str| Draft { state: DraftState::None, version: next.clone(), url: None, note: note.into() };
+    if !needs_mac {
+        return none("The Mac needs no new release.");
+    }
+    let Some(version) = next.clone() else { return none("The next version isn't known.") };
+    let tag = format!("v{version}");
+    let draft = releases.iter().find(|r| r.get("draft").and_then(Value::as_bool) == Some(true) && r.get("tag_name").and_then(Value::as_str) == Some(tag.as_str()) && r.get("target_commitish").and_then(Value::as_str) == Some(head));
+    let run = runs.iter().find(|r| r.get("headSha").and_then(Value::as_str) == Some(head));
+    let run_url = run.and_then(|r| r.get("url")?.as_str()).and_then(github_link);
+    let finished = |r: &Value| r.get("status").and_then(Value::as_str) == Some("completed");
+    let ok = |r: &Value| r.get("conclusion").and_then(Value::as_str) == Some("success");
+    match (draft, run) {
+        (Some(d), Some(r)) if finished(r) && ok(r) && assets_complete(d) => Draft { state: DraftState::Ready, version: Some(version.clone()), url: d.get("html_url").and_then(Value::as_str).and_then(github_link).or(run_url), note: format!("Mac {version} is built, signed and ready.") },
+        (_, Some(r)) if finished(r) && !ok(r) => Draft { state: DraftState::Failed, version: Some(version), url: run_url, note: "CI could not build the Mac release.".into() },
+        (_, Some(r)) if !finished(r) => Draft { state: DraftState::Building, version: Some(version.clone()), url: run_url, note: format!("CI is building {version}.") },
+        // The run says success but the draft isn't there whole yet (the release step is still uploading), or no run found for this commit.
+        (_, Some(_)) => Draft { state: DraftState::Building, version: Some(version.clone()), url: run_url, note: format!("{version} is being finished.") },
+        (_, None) => none("CI hasn't started on the newest commit yet."),
+    }
+}
+
+/// The phone's newest build numbers from a command that prints TestFlight's builds (`"version" : "142"` lines).
+fn builds_from(text: &str) -> Vec<u32> {
+    text.lines()
+        .filter(|l| l.contains("\"version\""))
+        .filter_map(|l| l.split('"').find(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok()))
+        .collect()
+}
+
+/// Reads the project's state against its recipe. `trusted` says whether the user trusted this exact recipe: only then is a recipe
+/// command (the phone's `latest`) run.
+pub fn gather(probe: &dyn Probe, folder: &Path, recipe: &Recipe, trusted: bool) -> Status {
+    let mut problems = Vec::new();
+    let mut note = |what: String| problems.push(what);
+    if let Err(e) = probe.run(folder, "git", &["fetch", "origin", "--tags", "--quiet"], FETCH) {
+        note(format!("Couldn't fetch from origin: {}", clean_text(&e, 120)));
+    }
+    let head = probe.run(folder, "git", &["rev-parse", &recipe.base], READ).ok().map(|s| s.trim().to_string()).filter(|s| rules::is_sha(s));
+    if head.is_none() {
+        note(format!("{} isn't known here.", recipe.base));
+    }
+    // The scripts a run executes are this checkout's: if main has commits it hasn't, they may be old.
+    if head.is_some() && probe.run(folder, "git", &["merge-base", "--is-ancestor", &recipe.base, "HEAD"], READ).is_err() {
+        note(format!("This folder doesn't have everything on {} yet, so the release scripts it runs may be old. Pull first.", recipe.base));
+    }
+    let tags: Vec<String> = probe.run(folder, "git", &["tag", "--list"], READ).map(|s| s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default();
+    let releases_raw = match probe.run(folder, "gh", &["api", &format!("repos/{}/releases?per_page=100", recipe.repo)], READ) {
+        Ok(text) => releases_of(&text).unwrap_or_else(|e| {
+            note(e);
+            Vec::new()
+        }),
+        Err(e) => {
+            note(format!("Couldn't read the releases from GitHub: {}", clean_text(&e, 120)));
+            Vec::new()
+        }
+    };
+    let rels: Vec<Rel> = releases_raw.iter().filter_map(rel_of).collect();
+    let mac_prefix = recipe.mac.as_ref().map_or("v", |m| m.tag_prefix.as_str());
+    let newest = rules::newest_held(&tags, &rels, mac_prefix);
+    let last_version = newest.map(|(a, b, c)| format!("{a}.{b}.{c}"));
+    let next_version = rules::next_version(&tags, &rels);
+    // What the updater serves: GitHub's "latest" is the newest published release that is not a prerelease.
+    let mut served: Vec<(u64, u64, u64)> = rels.iter().filter(|r| !r.draft && !r.prerelease).filter_map(|r| rules::parse_version(&r.tag, "v")).collect();
+    served.sort();
+    let published = served.last().map(|(a, b, c)| format!("{a}.{b}.{c}"));
+    let previous = (served.len() >= 2).then(|| served[served.len() - 2]).map(|(a, b, c)| format!("{a}.{b}.{c}"));
+    let (changes, more_changes) = match (&last_version, &head) {
+        (Some(last), Some(_)) => {
+            let range = format!("v{last}..{}", recipe.base);
+            match probe.run(folder, "git", &["log", "--reverse", "--format=%x1e%H%x1f%s", "--name-only", &range], READ) {
+                Ok(text) => {
+                    let mut all = rules::parse_log(&text, &recipe.rules);
+                    let more = all.len() > LOG_LIMIT;
+                    all.truncate(LOG_LIMIT);
+                    (all, more)
+                }
+                Err(e) => {
+                    note(format!("Couldn't list the changes since v{last}: {}", clean_text(&e, 120)));
+                    (Vec::new(), false)
+                }
+            }
+        }
+        _ => (Vec::new(), false),
+    };
+    let needs = changes.iter().fold(Needs::default(), |n, c| n.or(c.needs));
+    let mut build_from_tags = true;
+    let mut build_base = recipe.phone.as_ref().and_then(|p| rules::newest_build(&tags, &p.tag_prefix));
+    if let (true, Some(TrackInfo { latest: Some(cmd), .. })) = (trusted, &recipe.phone) {
+        let args: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
+        match probe.run(folder, &cmd[0], &args, Duration::from_secs(60)) {
+            Ok(text) => {
+                build_from_tags = false;
+                build_base = build_base.into_iter().chain(builds_from(&text)).max();
+            }
+            Err(e) => note(format!("Couldn't ask TestFlight for its newest build: {}", clean_text(&e, 120))),
+        }
+    }
+    let next_build = recipe.phone.as_ref().map(|_| build_base.map_or(1, |b| b + 1));
+    let runs: Vec<Value> = if needs.mac && head.is_some() {
+        match probe.run(folder, "gh", &["run", "list", "--repo", &recipe.repo, "--workflow", &recipe.workflow, "--branch", "main", "--limit", "10", "--json", "databaseId,headSha,status,conclusion,url"], READ) {
+            Ok(text) => serde_json::from_str::<Value>(&text).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(),
+            Err(e) => {
+                note(format!("Couldn't read the CI runs: {}", clean_text(&e, 120)));
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    let draft = draft_state(&releases_raw, &runs, head.as_deref().unwrap_or(""), &next_version, needs.mac);
+    Status {
+        title: recipe.title.clone(),
+        head,
+        last_version,
+        published,
+        previous,
+        next_version,
+        next_build,
+        build_from_tags,
+        changes,
+        more_changes,
+        needs,
+        draft,
+        problems,
+    }
+}
+
+/// The real thing: runs the command in the folder with the login shell's PATH (the app opened from Finder has a bare one), no stdin,
+/// and kills it when it takes longer than allowed.
+pub struct SystemProbe {
+    pub path: Box<dyn Fn() -> Option<String> + Send + Sync>,
+}
+
+const MAX_OUTPUT: usize = 4 << 20;
+
+impl Probe for SystemProbe {
+    fn run(&self, folder: &Path, program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+        let mut cmd = Command::new(program);
+        cmd.args(args).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // A read must never wait for a person: no password or sign-in prompt.
+        cmd.env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("GIT_OPTIONAL_LOCKS", "0");
+        if let Some(path) = (self.path)() {
+            cmd.env("PATH", path);
+        }
+        let mut child = cmd.spawn().map_err(|e| format!("couldn't start {program}: {e}"))?;
+        let mut out = child.stdout.take().ok_or("no output")?;
+        let mut err = child.stderr.take().ok_or("no output")?;
+        let reader = std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = (&mut out).take(MAX_OUTPUT as u64).read_to_end(&mut text);
+            text
+        });
+        let err_reader = std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = (&mut err).take(64 << 10).read_to_end(&mut text);
+            text
+        });
+        let started = std::time::Instant::now();
+        let status = loop {
+            match child.try_wait().map_err(|e| e.to_string())? {
+                Some(s) => break s,
+                None if started.elapsed() > timeout => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{program} took longer than {} seconds", timeout.as_secs()));
+                }
+                None => std::thread::sleep(Duration::from_millis(25)),
+            }
+        };
+        let stdout = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
+        let stderr = String::from_utf8_lossy(&err_reader.join().unwrap_or_default()).into_owned();
+        if status.success() {
+            Ok(stdout)
+        } else {
+            Err(clean_text(stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("it failed"), 200))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ship::recipe;
+    use std::sync::Mutex;
+
+    const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    /// Answers each command from a table (keyed by its words) and keeps the list of what was asked.
+    struct Fake {
+        answers: Vec<(String, Result<String, String>)>,
+        asked: Mutex<Vec<String>>,
+    }
+    impl Probe for Fake {
+        fn run(&self, _folder: &Path, program: &str, args: &[&str], _t: Duration) -> Result<String, String> {
+            let line = format!("{program} {}", args.join(" "));
+            self.asked.lock().unwrap().push(line.clone());
+            self.answers.iter().find(|(k, _)| line.starts_with(k.as_str())).map(|(_, v)| v.clone()).unwrap_or_else(|| Err(format!("not faked: {line}")))
+        }
+    }
+    fn fake(extra: &[(&str, Result<String, String>)]) -> Fake {
+        let mut answers: Vec<(String, Result<String, String>)> = extra.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+        let base: Vec<(String, Result<String, String>)> = vec![
+            ("git fetch".into(), Ok(String::new())),
+            ("git merge-base".into(), Ok(String::new())),
+            ("git rev-parse origin/main".into(), Ok(format!("{SHA}\n"))),
+            ("git tag --list".into(), Ok("v0.1.189\nv0.1.190\nmobile-build-0.1.0-141\nmobile-build-0.1.0-142\nnot-a-release\n".into())),
+            (
+                "gh api repos/alyakan/lantern/releases".into(),
+                Ok(r#"[{"tag_name":"v0.1.190","draft":false,"prerelease":false,"html_url":"https://github.com/alyakan/lantern/releases/tag/v0.1.190"},
+                       {"tag_name":"v0.1.189","draft":false,"prerelease":false}]"#
+                    .into()),
+            ),
+            (
+                "git log --reverse".into(),
+                Ok(format!(
+                    "\u{1e}{SHA}\u{1f}feat: the Ship card\n\nsrc/components/ShipCard.tsx\nsrc-tauri/src/ship/mod.rs\n\u{1e}{OLD}\u{1f}chore: bump\n\nREADME.md\n\u{1e}{OLD}\u{1f}fix: phone thing\n\napple/Lantern/Foo.swift\n"
+                )),
+            ),
+            ("gh run list".into(), Ok("[]".into())),
+        ];
+        answers.extend(base);
+        Fake { answers, asked: Mutex::new(Vec::new()) }
+    }
+    fn lantern() -> Recipe {
+        recipe::parse(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.lantern/ship.json")).unwrap()).unwrap()
+    }
+    fn status(f: &Fake, trusted: bool) -> Status {
+        gather(f, Path::new("."), &lantern(), trusted)
+    }
+
+    #[test]
+    fn it_lists_the_feat_and_fix_commits_since_the_last_version_with_what_each_needs() {
+        let s = status(&fake(&[]), false);
+        assert_eq!(s.last_version.as_deref(), Some("0.1.190"));
+        assert_eq!(s.next_version.as_deref(), Some("0.1.191"));
+        assert_eq!(s.changes.len(), 2, "the chore is not listed");
+        assert_eq!(s.changes[0].title, "the Ship card");
+        assert!(s.changes[0].needs.mac && !s.changes[0].needs.phone);
+        assert!(s.changes[1].needs.phone && !s.changes[1].needs.mac);
+        assert_eq!(s.needs, Needs { mac: true, phone: true });
+        assert!(fake(&[]).asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_range_is_from_the_newest_version_held_to_origin_main() {
+        let f = fake(&[]);
+        status(&f, false);
+        assert!(f.asked.lock().unwrap().iter().any(|a| a.ends_with("v0.1.190..origin/main")), "{:?}", f.asked.lock().unwrap());
+    }
+
+    #[test]
+    fn a_release_held_back_still_holds_its_number_but_is_not_what_the_updater_serves() {
+        let f = fake(&[(
+            "gh api repos/alyakan/lantern/releases",
+            Ok(r#"[{"tag_name":"v0.1.191","draft":false,"prerelease":true},{"tag_name":"v0.1.190","draft":false,"prerelease":false},{"tag_name":"v0.1.189","draft":false,"prerelease":false}]"#.into()),
+        )]);
+        let s = status(&f, false);
+        assert_eq!(s.last_version.as_deref(), Some("0.1.191"));
+        assert_eq!(s.next_version.as_deref(), Some("0.1.192"));
+        assert_eq!(s.published.as_deref(), Some("0.1.190"));
+        assert_eq!(s.previous.as_deref(), Some("0.1.189"));
+    }
+
+    #[test]
+    fn the_next_build_follows_the_tags_and_testflight_only_when_the_recipe_is_trusted() {
+        let latest = r#"        "version" : "144",
+        "processingState" : "VALID"
+        "version" : "143",
+"#;
+        let f = fake(&[("bash scripts/release/testflight-latest.sh", Ok(latest.into()))]);
+        let untrusted = status(&f, false);
+        assert_eq!((untrusted.next_build, untrusted.build_from_tags), (Some(143), true));
+        assert!(!f.asked.lock().unwrap().iter().any(|a| a.contains("testflight-latest")), "an untrusted recipe's command is never run");
+        let trusted = status(&f, true);
+        assert_eq!((trusted.next_build, trusted.build_from_tags), (Some(145), false));
+    }
+
+    fn with_runs(runs: &str, releases: &str) -> Status {
+        status(&fake(&[("gh run list", Ok(runs.into())), ("gh api repos/alyakan/lantern/releases", Ok(releases.into()))]), false)
+    }
+    fn full_draft(sha: &str) -> String {
+        format!(
+            r#"{{"tag_name":"v0.1.191","draft":true,"prerelease":false,"target_commitish":"{sha}","html_url":"https://github.com/alyakan/lantern/releases/tag/untagged-1","assets":[{{"name":"Lantern_0.1.191_aarch64.dmg"}},{{"name":"Lantern_aarch64.app.tar.gz"}},{{"name":"Lantern_aarch64.app.tar.gz.sig"}},{{"name":"latest.json"}}]}}"#
+        )
+    }
+
+    #[test]
+    fn the_draft_is_ready_only_when_ci_succeeded_for_this_commit_and_every_asset_is_there() {
+        let published = r#"{"tag_name":"v0.1.190","draft":false,"prerelease":false}"#;
+        let run = |status: &str, conclusion: &str, sha: &str| format!(r#"[{{"databaseId":1,"headSha":"{sha}","status":"{status}","conclusion":"{conclusion}","url":"https://github.com/alyakan/lantern/actions/runs/1"}}]"#);
+        let ready = with_runs(&run("completed", "success", SHA), &format!("[{},{published}]", full_draft(SHA)));
+        assert_eq!(ready.draft.state, DraftState::Ready);
+        assert_eq!(ready.draft.version.as_deref(), Some("0.1.191"));
+        // Running: building, with the link to watch.
+        let building = with_runs(&run("in_progress", "", SHA), &format!("[{published}]"));
+        assert_eq!(building.draft.state, DraftState::Building);
+        assert_eq!(building.draft.url.as_deref(), Some("https://github.com/alyakan/lantern/actions/runs/1"));
+        // Failed.
+        let failed = with_runs(&run("completed", "failure", SHA), &format!("[{published}]"));
+        assert_eq!(failed.draft.state, DraftState::Failed);
+        // A draft built for an older commit is not this commit's.
+        let stale = with_runs(&run("completed", "success", SHA), &format!("[{},{published}]", full_draft(OLD)));
+        assert_ne!(stale.draft.state, DraftState::Ready);
+        // A draft missing an asset is not ready.
+        let partial = full_draft(SHA).replace("latest.json", "other.txt");
+        let half = with_runs(&run("completed", "success", SHA), &format!("[{partial},{published}]"));
+        assert_ne!(half.draft.state, DraftState::Ready);
+        // Nothing yet.
+        assert_eq!(with_runs("[]", &format!("[{published}]")).draft.state, DraftState::None);
+    }
+
+    #[test]
+    fn a_phone_only_change_needs_no_mac_draft() {
+        let log = format!("\u{1e}{SHA}\u{1f}fix: phone thing\n\napple/Lantern/Foo.swift\n");
+        let s = status(&fake(&[("git log --reverse", Ok(log))]), false);
+        assert_eq!(s.needs, Needs { mac: false, phone: true });
+        assert_eq!(s.draft.state, DraftState::None);
+    }
+
+    #[test]
+    fn a_checkout_behind_main_is_warned_about_because_its_scripts_may_be_old() {
+        let s = status(&fake(&[("git merge-base", Err("exit 1".into()))]), false);
+        assert!(s.problems.iter().any(|p| p.contains("Pull first")), "{:?}", s.problems);
+        assert!(status(&fake(&[]), false).problems.is_empty());
+    }
+
+    #[test]
+    fn a_link_that_is_not_github_is_never_shown() {
+        let runs = r#"[{"databaseId":1,"headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"in_progress","conclusion":"","url":"https://evil.example/x"}]"#;
+        let s = with_runs(runs, r#"[{"tag_name":"v0.1.190","draft":false,"prerelease":false}]"#);
+        assert_eq!(s.draft.url, None);
+        assert_eq!(github_link("javascript:alert(1)"), None);
+        assert_eq!(github_link("https://github.com/a b"), None);
+    }
+
+    #[test]
+    fn what_could_not_be_read_is_said_in_words_and_the_rest_still_shows() {
+        let s = status(&fake(&[("gh api repos/alyakan/lantern/releases", Err("HTTP 401: bad credentials".into())), ("git fetch", Err("could not resolve host".into()))]), false);
+        assert!(s.problems.iter().any(|p| p.contains("fetch")));
+        assert!(s.problems.iter().any(|p| p.contains("releases")));
+        // The tags still give a version to count from.
+        assert_eq!(s.next_version.as_deref(), Some("0.1.191"));
+    }
+
+    #[test]
+    fn a_commit_title_from_the_repository_is_shown_as_plain_words() {
+        let log = format!("\u{1e}{SHA}\u{1f}feat: \u{1b}[31mred\u{202e}evil\u{0}\n\nsrc/a.ts\n");
+        let s = status(&fake(&[("git log --reverse", Ok(log))]), false);
+        assert_eq!(s.changes[0].title, "[31mred evil");
+    }
+}

@@ -1,0 +1,93 @@
+{
+  "title": "Lantern",
+  "repo": "alyakan/lantern",
+  "base": "origin/main",
+  "workflow": "release.yml",
+  "mac": {
+    "tagPrefix": "v",
+    "paths": ["src-tauri/", "src/", "package.json", "package-lock.json", "index.html", "vite.config.ts"]
+  },
+  "phone": {
+    "tagPrefix": "mobile-build-0.1.0-",
+    "paths": ["apple/"],
+    "latest": ["bash", "scripts/release/testflight-latest.sh"]
+  },
+  "both": [
+    "src-tauri/src/remote/protocol.rs",
+    "src-tauri/src/remote/notifier.rs",
+    "src-tauri/src/remote/gateway.rs",
+    "shared/protocol/"
+  ],
+  "steps": [
+    {
+      "id": "draft",
+      "track": "mac",
+      "label": "Mac {version} drafted and checked",
+      "command": ["node", "scripts/release/draft.mjs", "wait", "{version}", "{sha}"],
+      "timeout": 3000
+    },
+    {
+      "id": "upload",
+      "track": "phone",
+      "label": "Build {build} uploaded to TestFlight",
+      "command": ["bash", "scripts/release/testflight.sh", "{build}"],
+      "timeout": 3600
+    },
+    {
+      "id": "process",
+      "track": "phone",
+      "label": "Apple has processed build {build}",
+      "command": ["bash", "scripts/release/testflight-compliance.sh", "{build}"],
+      "timeout": 1800
+    },
+    {
+      "id": "tag",
+      "track": "phone",
+      "label": "Build {build} tagged",
+      "command": ["git", "push", "origin", "mobile-build-0.1.0-{build}"],
+      "timeout": 120
+    }
+  ],
+  "publish": {
+    "id": "publish",
+    "label": "Publish {version}",
+    "command": ["node", "scripts/release/draft.mjs", "publish", "{version}", "{sha}"],
+    "timeout": 600
+  },
+  "install": [
+    {
+      "id": "stage",
+      "label": "Download and check {version}",
+      "command": ["bash", "scripts/release/stage-mac.sh", "{version}"],
+      "timeout": 900
+    },
+    {
+      "id": "swap",
+      "label": "Swap in {version} and restart",
+      "command": ["bash", "scripts/release/swap-mac.sh", "{version}"],
+      "detached": true
+    }
+  ],
+  "rollback": {
+    "mark": {
+      "id": "hold-back",
+      "label": "Hold back {version}",
+      "command": ["node", "scripts/release/draft.mjs", "hold-back", "{version}"],
+      "timeout": 300
+    },
+    "restore": [
+      {
+        "id": "stage-prev",
+        "label": "Download and check {prev}",
+        "command": ["bash", "scripts/release/stage-mac.sh", "{prev}"],
+        "timeout": 900
+      },
+      {
+        "id": "swap-prev",
+        "label": "Swap back to {prev} and restart",
+        "command": ["bash", "scripts/release/swap-mac.sh", "{prev}"],
+        "detached": true
+      }
+    ]
+  }
+}

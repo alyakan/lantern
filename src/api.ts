@@ -13,7 +13,7 @@ import type { PastedImage } from "./lib/images";
 import type { TodoCount, TodoEdit, TodoListing, TodoReminder } from "./lib/todos";
 import type { WindowDesk } from "./lib/desk";
 import type { WindowWork } from "./lib/phoneWork";
-import type { Account, AsideEvent, AuthState, CaptureStatus, ChatSearchResults, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, Endpoint, EndpointStatus, FileDiff, FolderSessions, FoundFile, GhAccess, HermesStatus, HistoryPage, HostedProvider, LinearWork, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, OldLocation, OpenedSession, OpenPr, ProjectPulls, ProviderInfo, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RepoStatus, RuleEntry, Served, SessionSummary, Settings, SetupSuggestion, ShipInfo, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, UiEvent, UpdateInfo, UpdateState } from "./types";
+import type { Account, AsideEvent, AuthState, CaptureStatus, ChatSearchResults, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, Endpoint, EndpointStatus, FileDiff, FolderSessions, FoundFile, GhAccess, HermesStatus, HistoryPage, HostedProvider, LinearWork, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, OldLocation, OpenedSession, OpenPr, ProjectPulls, ProviderInfo, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RepoStatus, RuleEntry, Served, SessionSummary, Settings, SetupSuggestion, ShipAction, ShipCard, ShipInfo, ShipRunCard, ShipWhich, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, UiEvent, UpdateInfo, UpdateState } from "./types";
 
 /** What the Changes pane compares against: the chat's start, the last message sent, or git's last commit. */
 export type ChangeScope = "session" | "turn" | "git" | "pr" | "branch" | "commit";
@@ -459,6 +459,18 @@ export const api = {
   dashboardClearRuns: (folder: string, file: string, form: string) => invoke<void>("dashboard_clear_runs", { folder, file, form }),
   /** A dashboard was trusted, started, stopped or finished a run, or a run was deleted. */
   onDashboardsChanged: (cb: () => void): Promise<UnlistenFn> => listen("dashboards-changed", () => cb()),
+  /** The project's Ship card: its recipe, what is on main since the last release, the draft, the numbers, and what can be done now. Reads git and GitHub, so it takes seconds. */
+  shipCard: (folder: string) => invoke<ShipCard>("ship_card", { folder }),
+  /** Trusts the project's release recipe as the user read it (the hash they were shown); rejects if the file changed since. */
+  shipTrust: (folder: string, hash: string) => invoke<void>("ship_trust", { folder, hash }),
+  /** Starts a release action. Carries only which action and the token of the proposal the user confirmed: the Mac runs the recipe's commands, never one from here. */
+  shipStart: (folder: string, action: ShipAction, which: ShipWhich | null, token: string) => invoke<void>("ship_start", { folder, action, which, token }),
+  shipStop: (folder: string) => invoke<boolean>("ship_stop", { folder }),
+  shipDismiss: (folder: string) => invoke<void>("ship_dismiss", { folder }),
+  /** The run going now (or the last that finished), without reading git and GitHub again. */
+  shipRun: (folder: string) => invoke<ShipRunCard | null>("ship_run", { folder }),
+  /** A release run started, moved a step, ended, or a recipe was trusted. */
+  onShipChanged: (cb: () => void): Promise<UnlistenFn> => listen("ship-changed", () => cb()),
   /** The folder's Network tab: its watches, the requests that matched them (and summaries), and the capture's state. */
   networkState: (folder: string) => invoke<NetworkView>("network_state", { folder }),
   /** Lantern's capture: whether it's on, and how a phone connects to it. */

@@ -4,7 +4,7 @@
 // &providers: a second, fake agent CLI ("Codex", without Auto mode, advisor, skills or dollar cost) beside Claude Code.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { DashboardRun, McpServer, NetworkDetail, NetworkItem, NetworkTx, NetworkView, SkillEntry, UiEvent } from "../types";
+import type { DashboardRun, McpServer, NetworkDetail, NetworkItem, NetworkTx, NetworkView, ShipAction, ShipCard, ShipChange, ShipProposal, ShipRunCard, ShipStatus, ShipWhich, SkillEntry, UiEvent } from "../types";
 import { version as APP_VERSION } from "../../package.json";
 import dashboardSpec from "../../src-tauri/tests/fixtures/dashboard.spec.json";
 import { TESTO_MAP } from "../lib/testoMap";
@@ -1567,6 +1567,114 @@ const mockCapture = () => ({
 });
 
 // The Dashboard tab: which mock dashboards are trusted, the runs kept, and whether the form is running.
+
+// MARK: - Ship card
+// `?ship=untrusted|ready|building|failed|running|done` opens the Ship card in that state; with no value it is `ready`, and a tap on
+// a button plays a whole release (a step every second and a half), the way the Mac would run it.
+const SHIP_START = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("ship");
+let shipTrusted = SHIP_START !== "untrusted";
+let shipDraft: "none" | "building" | "ready" | "failed" = SHIP_START === "building" ? "building" : SHIP_START === "failed" ? "failed" : "ready";
+let shipPublished = false;
+let shipRun: ShipRunCard | null = null;
+let shipTimer: ReturnType<typeof setInterval> | null = null;
+const SHIP_CHANGES: ShipChange[] = [
+  { sha: "a".repeat(40), kind: "feat", title: "Only a thread's real ending tells its coordinator", needs: { mac: true, phone: false } },
+  { sha: "b".repeat(40), kind: "feat", title: "Threads line progress, story header, Ready to merge sheet", needs: { mac: true, phone: true } },
+  { sha: "c".repeat(40), kind: "feat", title: "Shape it live: versions card, live knobs, tap names the view", needs: { mac: true, phone: true } },
+  { sha: "d".repeat(40), kind: "fix", title: "A delivered thread note doesn't come back on reopen", needs: { mac: true, phone: false } },
+];
+const shipStep = (id: string, label: string, state: ShipRunCard["view"]["steps"][number]["state"], secs = 0, tail: string[] = []) => ({ id, label, state, tail, secs, error: null });
+const shipProposal = (action: ShipAction, which: ShipWhich | null, version: string | null, build: number | null, steps: [string, string][]): ShipProposal => ({ action, which, token: `mock-${action}-${which ?? ""}`, version, build, steps: steps.map(([label, command]) => ({ label, command })) });
+const SHIP_SHA = "e".repeat(40);
+const shipSteps = (which: ShipWhich): [string, string][] => [
+  ...(which !== "phone" ? ([["Mac 0.1.191 drafted and checked", `node scripts/release/draft.mjs wait 0.1.191 ${SHIP_SHA}`]] as [string, string][]) : []),
+  ...(which !== "mac"
+    ? ([
+        ["Build 143 uploaded to TestFlight", "bash scripts/release/testflight.sh 143"],
+        ["Apple has processed build 143", "bash scripts/release/testflight-compliance.sh 143"],
+        ["Build 143 tagged", "git push origin mobile-build-0.1.0-143"],
+      ] as [string, string][])
+    : []),
+];
+function shipCard(): ShipCard {
+  const cmds: ShipCard["recipe"] = {
+    title: "Lantern",
+    hash: "mock-recipe-hash-0123456789abcdef",
+    trusted: shipTrusted,
+    commands: [
+      { id: "draft", label: "Mac {version} drafted and checked", group: "release", track: "mac", command: "node scripts/release/draft.mjs wait {version} {sha}" },
+      { id: "upload", label: "Build {build} uploaded to TestFlight", group: "release", track: "phone", command: "bash scripts/release/testflight.sh {build}" },
+      { id: "process", label: "Apple has processed build {build}", group: "release", track: "phone", command: "bash scripts/release/testflight-compliance.sh {build}" },
+      { id: "tag", label: "Build {build} tagged", group: "release", track: "phone", command: "git push origin mobile-build-0.1.0-{build}" },
+      { id: "publish", label: "Publish {version}", group: "publish", track: null, command: "node scripts/release/draft.mjs publish {version} {sha}" },
+      { id: "stage", label: "Download and check {version}", group: "install", track: null, command: "bash scripts/release/stage-mac.sh {version}" },
+      { id: "swap", label: "Swap in {version} and restart", group: "install", track: null, command: "bash scripts/release/swap-mac.sh {version}" },
+    ],
+  };
+  const version = shipPublished ? "0.1.191" : "0.1.190";
+  const status: ShipStatus = {
+    title: "Lantern",
+    head: SHIP_SHA,
+    lastVersion: version,
+    published: version,
+    previous: shipPublished ? "0.1.190" : "0.1.189",
+    nextVersion: shipPublished ? "0.1.192" : "0.1.191",
+    nextBuild: 143,
+    buildFromTags: false,
+    changes: shipPublished ? [] : SHIP_CHANGES,
+    moreChanges: false,
+    needs: shipPublished ? { mac: false, phone: false } : { mac: true, phone: true },
+    draft: { state: shipDraft, version: "0.1.191", url: "https://github.com/alyakan/lantern/actions/runs/1", note: shipDraft === "ready" ? "Mac 0.1.191 is built, signed and ready." : shipDraft === "failed" ? "CI could not build the Mac release." : "CI is building 0.1.191." },
+    problems: [],
+  };
+  const both = shipProposal("ship", "both", "0.1.191", 143, shipSteps("both"));
+  const ready = shipDraft === "ready" && !shipPublished;
+  return {
+    recipe: cmds,
+    recipeError: null,
+    status,
+    installed: { version: "0.1.189", dev: false },
+    busy: null,
+    run: shipRun,
+    ship: shipTrusted && !shipPublished ? [both, shipProposal("ship", "mac", "0.1.191", null, shipSteps("mac")), shipProposal("ship", "phone", null, 143, shipSteps("phone"))] : [],
+    recommended: "both",
+    publish: shipTrusted && ready ? shipProposal("publish", null, "0.1.191", null, [["Publish 0.1.191", `node scripts/release/draft.mjs publish 0.1.191 ${SHIP_SHA}`]]) : null,
+    install: shipTrusted && shipPublished ? shipProposal("install", null, "0.1.191", null, [["Download and check 0.1.191", "bash scripts/release/stage-mac.sh 0.1.191"], ["Swap in 0.1.191 and restart", "bash scripts/release/swap-mac.sh 0.1.191"]]) : null,
+    rollback: shipTrusted ? shipProposal("rollback", null, version, null, [["Hold back " + version, `node scripts/release/draft.mjs hold-back ${version}`]]) : null,
+  };
+}
+function shipPlay(action: ShipAction, which: ShipWhich | null, pace = 1500, advance = 0) {
+  const steps = action === "ship" ? shipSteps(which ?? "both") : action === "publish" ? ([["Publish 0.1.191", ""]] as [string, string][]) : ([["Download and check 0.1.191", ""], ["Swap in 0.1.191 and restart", ""]] as [string, string][]);
+  shipRun = { action, which, version: action === "ship" && which === "phone" ? null : "0.1.191", build: action === "ship" && which !== "mac" ? 143 : null, started: Math.floor(Date.now() / 1000), view: { state: "running", error: null, steps: steps.map(([l]) => shipStep(l, l, "waiting")) } };
+  let at = 0;
+  const step = () => {
+    if (!shipRun) return;
+    const v = shipRun.view;
+    if (at > 0) v.steps[at - 1] = { ...v.steps[at - 1], state: "done", secs: 4 + at * 7, tail: [] };
+    if (at < v.steps.length) {
+      v.steps[at] = { ...v.steps[at], state: "running", tail: ["Uploading…", `${at * 33 + 20}%`] };
+      at += 1;
+    } else {
+      v.state = "done";
+      if (action === "publish") shipPublished = true;
+      if (shipTimer) clearInterval(shipTimer);
+    }
+    void emit("ship-changed");
+  };
+  if (shipTimer) clearInterval(shipTimer);
+  shipTimer = setInterval(step, pace);
+  for (let i = 0; i <= advance; i++) step();
+}
+if (SHIP_START === "running" || SHIP_START === "done") {
+  // "running" stays on the TestFlight upload (two steps in), so it can be looked at.
+  shipPlay("ship", "both", SHIP_START === "running" ? 3_600_000 : 1500, SHIP_START === "running" ? 1 : 0);
+  const started = shipRun as ShipRunCard | null;
+  if (SHIP_START === "done" && started) {
+    if (shipTimer) clearInterval(shipTimer);
+    started.view = { state: "done", error: null, steps: shipSteps("both").map(([l], i) => shipStep(l, l, "done", 4 + i * 30)) };
+  }
+}
+
 let dashTrusted: string[] = [];
 let dashRuns: DashboardRun[] = [];
 let dashRunning: string | null = null;
@@ -2459,6 +2567,28 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           else if (e.op === "link") find().chat = e.chat;
           return { key: folder, items: mockTodos(folder) };
         }
+        case "ship_card":
+          return shipCard();
+        case "ship_trust":
+          shipTrusted = true;
+          void emit("ship-changed");
+          return undefined;
+        case "ship_start": {
+          if (shipRun?.view.state === "running") return Promise.reject("A release is already running in this project.");
+          shipPlay(a.action as ShipAction, (a.which as ShipWhich | null) ?? null);
+          return undefined;
+        }
+        case "ship_run":
+          return shipRun;
+        case "ship_stop":
+          if (shipRun) shipRun.view = { ...shipRun.view, state: "stopped" };
+          if (shipTimer) clearInterval(shipTimer);
+          void emit("ship-changed");
+          return true;
+        case "ship_dismiss":
+          if (shipRun && shipRun.view.state !== "running") shipRun = null;
+          void emit("ship-changed");
+          return undefined;
         case "dashboards_list":
           // The same spec the Rust tests check, plus one file that doesn't check out.
           return [

@@ -27,6 +27,7 @@ pub mod artifacts;
 pub mod dashboard;
 pub mod dashboard_run;
 pub mod dashboard_tools;
+pub mod ship;
 pub mod todos;
 pub mod capture;
 pub mod network;
@@ -109,6 +110,8 @@ pub struct AppState {
     capture: Arc<capture::Capture>,
     /// Which dashboards are trusted, the runs of their forms, and what is running now (see dashboard_run.rs).
     dashboards: Arc<dashboard_run::Runner>,
+    /// A project's release as one card: its recipe, the state against it, the run (see ship/).
+    ship: Arc<ship::service::Service>,
     /// The user's to-do lists, one per project (see todos.rs).
     todos: Arc<todos::Store>,
     /// The folders whose artifacts the `lantern-artifact:` scheme serves, by key, and the theme they get (see artifacts.rs).
@@ -2334,6 +2337,71 @@ fn dashboard_delete_run(state: State<'_, AppState>, folder: String, id: String) 
 #[tauri::command]
 fn dashboard_clear_runs(state: State<'_, AppState>, folder: String, file: String, form: String) {
     state.dashboards.clear_runs(&permission::rules::folder_key(std::path::Path::new(&folder)), &file, &form);
+}
+
+// MARK: - Ship
+
+fn ship_installed(app: &AppHandle) -> ship::service::Installed {
+    ship::service::Installed { version: app.package_info().version.to_string(), dev: cfg!(debug_assertions) }
+}
+
+/// The Ship card of a project: its recipe, what is on main since the last release, the draft, the numbers, and what can be done now.
+#[tauri::command]
+async fn ship_card(app: AppHandle, state: State<'_, AppState>, folder: String) -> Result<ship::service::Card, String> {
+    let ship = state.ship.clone();
+    let installed = ship_installed(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = ship::lock::project_root(std::path::Path::new(&folder));
+        ship.card(&root, &permission::rules::folder_key(&root), installed)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Trusts a project's recipe as the user read it (the hash they were shown); refused if the file has changed since.
+#[tauri::command]
+async fn ship_trust(state: State<'_, AppState>, folder: String, hash: String) -> Result<(), String> {
+    let ship = state.ship.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = ship::lock::project_root(std::path::Path::new(&folder));
+        ship.trust(&permission::rules::folder_key(&root), &root, &hash)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Starts one of the four actions (ship, publish, install, roll back). The window sends the token of the proposal the user
+/// confirmed; the commands come from the trusted recipe, never from here.
+#[tauri::command]
+async fn ship_start(app: AppHandle, state: State<'_, AppState>, folder: String, action: String, which: Option<String>, token: String) -> Result<(), String> {
+    let action = ship::service::Action::parse(&action, which.as_deref()).ok_or("That isn't something Ship can do.")?;
+    let ship = state.ship.clone();
+    let installed = ship_installed(&app);
+    let path_env = login_path(&state).await.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = ship::lock::project_root(std::path::Path::new(&folder));
+        ship.start(&root, &permission::rules::folder_key(&root), action, &token, &installed, path_env)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Stops the running release (the step in progress, with everything it started).
+#[tauri::command]
+fn ship_stop(state: State<'_, AppState>, folder: String) -> bool {
+    state.ship.stop(&permission::rules::folder_key(&ship::lock::project_root(std::path::Path::new(&folder))))
+}
+
+/// Dismisses a finished run's card.
+#[tauri::command]
+fn ship_dismiss(state: State<'_, AppState>, folder: String) {
+    state.ship.dismiss(&permission::rules::folder_key(&ship::lock::project_root(std::path::Path::new(&folder))));
+}
+
+/// The run now going (or the last one that finished), for the card to follow without re-reading git and GitHub.
+#[tauri::command]
+fn ship_run(state: State<'_, AppState>, folder: String) -> Option<ship::service::RunCard> {
+    state.ship.run_card(&permission::rules::folder_key(&ship::lock::project_root(std::path::Path::new(&folder))))
 }
 
 /// The Network tab's rows for a folder, with its watches and whether the capture is on.
@@ -6439,6 +6507,16 @@ pub fn run() {
             dashboards.set_on_change(move || {
                 let _ = handle.emit("dashboards-changed", ());
             });
+            let login_path_cell: Arc<OnceLock<Option<String>>> = Arc::new(OnceLock::new());
+            let probe_path = login_path_cell.clone();
+            let ship = Arc::new(ship::service::Service::load(
+                app.path().app_data_dir().ok().map(|d| d.join("ship.json")),
+                Arc::new(ship::status::SystemProbe { path: Box::new(move || probe_path.get_or_init(cli_locator::login_shell_path).clone()) }),
+            ));
+            let handle = app.handle().clone();
+            ship.set_on_change(move || {
+                let _ = handle.emit("ship-changed", ());
+            });
             let todos = Arc::new(todos::Store::load(app.path().app_data_dir().ok().map(|d| d.join("todos.json"))));
             let handle = app.handle().clone();
             todos.on_change(Arc::new(move |key| {
@@ -6477,7 +6555,7 @@ pub fn run() {
                     eprintln!("lantern: removed {gone} system prompt file(s) a Lantern that stopped left behind");
                 }
             });
-            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: Arc::new(OnceLock::new()), titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
+            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
             // A chat's log made after its thread parked learns that from the orchestra.
             {
                 let (orchestra, hub) = (app.state::<AppState>().orchestra.clone(), app.state::<AppState>().remote.hub.clone());
@@ -6619,6 +6697,12 @@ pub fn run() {
             artifacts_read,
             artifacts_theme,
             dashboards_list,
+            ship_card,
+            ship_trust,
+            ship_start,
+            ship_stop,
+            ship_dismiss,
+            ship_run,
             todos_list,
             todos_counts,
             todos_edit,

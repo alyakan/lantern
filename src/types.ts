@@ -1076,3 +1076,97 @@ export interface PullRequest {
 export type PrWatch = { kind: "no_gh" } | { kind: "logged_out" } | { kind: "no_pr" } | { kind: "found"; pr: PullRequest; checks: PrCheck[] };
 
 export type GhAccess = "ready" | "missing" | "logged_out";
+
+// MARK: - Ship (a project's release as one card; the Mac's ship/ module)
+
+export type ShipStepState = "waiting" | "running" | "done" | "failed" | "skipped";
+export type ShipRunState = "running" | "done" | "failed" | "stopped";
+
+export interface ShipStepView {
+  id: string;
+  label: string;
+  state: ShipStepState;
+  /** The last lines it printed (cleaned on the Mac: no control characters, nothing that looks like a secret). */
+  tail: string[];
+  secs: number;
+  error: string | null;
+}
+
+export interface ShipRunView {
+  state: ShipRunState;
+  steps: ShipStepView[];
+  error: string | null;
+}
+
+export type ShipAction = "ship" | "publish" | "install" | "rollback";
+export type ShipWhich = "both" | "mac" | "phone";
+
+export interface ShipRunCard {
+  action: ShipAction;
+  which: ShipWhich | null;
+  version: string | null;
+  build: number | null;
+  /** Seconds since 1970. */
+  started: number;
+  view: ShipRunView;
+}
+
+export interface ShipCommand {
+  id: string;
+  label: string;
+  group: "release" | "publish" | "install" | "rollback";
+  track: "mac" | "phone" | null;
+  /** As written in the recipe: `{version}` and the like are not filled in. */
+  command: string;
+}
+
+export interface ShipProposal {
+  action: ShipAction;
+  which: ShipWhich | null;
+  /** What a start must carry: the Mac checks it is still what it would run. */
+  token: string;
+  version: string | null;
+  build: number | null;
+  steps: { label: string; command: string }[];
+}
+
+export interface ShipChange {
+  sha: string;
+  kind: "feat" | "fix";
+  /** Commit titles come from the repository: shown as plain text only. */
+  title: string;
+  needs: { mac: boolean; phone: boolean };
+}
+
+export type ShipDraftState = "none" | "building" | "ready" | "failed";
+
+export interface ShipStatus {
+  title: string;
+  head: string | null;
+  lastVersion: string | null;
+  published: string | null;
+  previous: string | null;
+  nextVersion: string | null;
+  nextBuild: number | null;
+  buildFromTags: boolean;
+  changes: ShipChange[];
+  moreChanges: boolean;
+  needs: { mac: boolean; phone: boolean };
+  draft: { state: ShipDraftState; version: string | null; url: string | null; note: string };
+  problems: string[];
+}
+
+export interface ShipCard {
+  recipe: { title: string; hash: string; trusted: boolean; commands: ShipCommand[] } | null;
+  recipeError: string | null;
+  status: ShipStatus | null;
+  installed: { version: string; dev: boolean };
+  /** Another release holds the lock: why a new run is refused. */
+  busy: string | null;
+  run: ShipRunCard | null;
+  ship: ShipProposal[];
+  recommended: ShipWhich | null;
+  publish: ShipProposal | null;
+  install: ShipProposal | null;
+  rollback: ShipProposal | null;
+}

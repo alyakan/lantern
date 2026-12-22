@@ -32,6 +32,7 @@ import { FileMenu } from "./FileMenu";
 import { revertFor, type RevertControls, type RevertRequest } from "../lib/revert";
 import { useMenuInside } from "../lib/useMenuInside";
 import { DEFAULT_PINNED, TABS, adoptSession, chatTabOf, keepChatTab, migrateTab, validPinned, type ChatKey, type Tab } from "../lib/reviewTabs";
+import { ShipCard } from "./ShipCard";
 import { PullsTab } from "./PullsTab";
 import { useProjectPulls } from "../lib/useProjectPulls";
 import { board, chatBranch, type PullAct } from "../lib/pulls";
@@ -386,6 +387,7 @@ export function ReviewPanel(props: Props) {
       )}
       {shownTab === "pulls" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("pulls")}>
+          {props.folder && <ShipCard folder={props.folder} />}
           {props.folder ? <PullsTab view={pulls} onAct={props.pulls?.onAct} names={props.pulls?.names} branch={chatBranch(pulls.data, props.folder, props.worktree?.branch ?? null)} /> : <TabEmpty title="Pull requests">Open a folder to see its project's pull requests.</TabEmpty>}
         </div>
       )}

@@ -4168,3 +4168,61 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .knob-name { color: var(--text); }
 .knob input[type="range"] { width: 100%; accent-color: var(--accent); }
 .knob-value { text-align: right; font-family: var(--mono); color: var(--text); }
+
+/* MARK: - The Ship card (a project's release as one card), at the top of the Pull requests tab */
+.rel-card { flex: none; margin: 14px 16px 6px; padding: 14px 16px; border-radius: var(--radius-card); background: color-mix(in srgb, var(--text) 3%, var(--pane)); box-shadow: var(--card-shadow); font-size: calc(13px * var(--font-scale)); color: var(--text); overflow-y: auto; max-height: 70%; }
+.rel-card.rel-quiet { box-shadow: none; background: none; padding-top: 4px; padding-bottom: 4px; }
+.rel-row { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.rel-sp { flex: 1; }
+.rel-eyebrow { font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); margin-bottom: 2px; }
+.rel-title { font-size: calc(17px * var(--font-scale)); font-weight: 650; letter-spacing: -0.01em; line-height: 1.25; overflow-wrap: anywhere; }
+.rel-meta { margin-top: 10px; color: var(--text-2); font-size: calc(12.5px * var(--font-scale)); line-height: 1.45; }
+.rel-hash { font-family: var(--mono); margin-top: 0; }
+.rel-note { margin-top: 8px; color: var(--text-2); font-size: calc(12.5px * var(--font-scale)); }
+.rel-error { margin-top: 10px; color: var(--del); font-size: calc(12.5px * var(--font-scale)); line-height: 1.45; overflow-wrap: anywhere; }
+.rel-tag { display: inline-flex; align-items: center; flex: none; padding: 1px 9px; border-radius: var(--radius-pill); border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); color: var(--text-2); font: 500 calc(11.5px * var(--font-scale)) var(--mono); text-decoration: none; white-space: nowrap; }
+.rel-tag.ok { color: var(--add); border-color: color-mix(in srgb, var(--add) 40%, transparent); }
+.rel-tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.rel-tag.bad { color: var(--del); border-color: color-mix(in srgb, var(--del) 45%, transparent); }
+.rel-changes { list-style: none; margin: 10px 0 0; padding: 0; }
+.rel-changes li { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; border-top: 1px dashed color-mix(in srgb, var(--line) 70%, transparent); }
+.rel-changes li:first-child { border-top: 0; }
+.rel-kind { flex: none; min-width: 32px; font: calc(11px * var(--font-scale)) var(--mono); color: var(--muted-text); }
+.rel-change-title { min-width: 0; overflow-wrap: anywhere; }
+.rel-more { color: var(--muted-text); }
+.rel-actions { margin-top: 12px; }
+.rel-btn { flex: none; padding: 6px 14px; border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); border-radius: var(--radius-pill); background: transparent; color: var(--text); font: 500 calc(13px * var(--font-scale)) var(--ui); cursor: pointer; }
+.rel-btn:hover:not(:disabled) { border-color: var(--line-strong); background: var(--bg-hover); }
+.rel-btn.primary { background: var(--accent); border-color: var(--accent-edge); color: var(--accent-text); font-weight: 600; }
+.rel-btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.06); }
+.rel-btn.small { padding: 3px 11px; font-size: calc(12px * var(--font-scale)); }
+.rel-btn:disabled { opacity: 0.45; cursor: default; }
+.rel-btn:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.rel-releases { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); color: var(--text-2); font-size: calc(12.5px * var(--font-scale)); }
+/* A run: its steps, each with a dot that is empty, pulsing, a tick or a bang. */
+.rel-steps { list-style: none; margin: 12px 0 0; padding: 0; }
+.rel-step { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; }
+.rel-step-main { flex: 1; min-width: 0; }
+.rel-step-waiting, .rel-step-skipped { color: var(--muted-text); }
+.rel-step-running .rel-step-label { font-weight: 600; }
+.rel-step-error { color: var(--del); margin-top: 2px; font-size: calc(12.5px * var(--font-scale)); }
+.rel-dot { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; border: 2px solid var(--line-strong); display: grid; place-items: center; font-size: calc(10px * var(--font-scale)); color: var(--bg); box-sizing: border-box; }
+.rel-dot-done { background: var(--add); border-color: var(--add); }
+.rel-dot-failed { background: var(--del); border-color: var(--del); }
+.rel-dot-running { border-color: var(--accent); animation: rel-pulse 1.4s ease-in-out infinite; }
+@keyframes rel-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .rel-dot-running { animation: none; background: var(--accent); } }
+.rel-time { flex: none; font: calc(12px * var(--font-scale)) var(--mono); color: var(--muted-text); }
+.rel-tail { margin: 6px 0 0; padding: 6px 8px; max-height: 120px; overflow: auto; border-radius: var(--radius-inner); background: color-mix(in srgb, var(--text) 5%, var(--pane)); font: calc(11.5px * var(--font-scale)) / 1.4 var(--mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rel-lock { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); color: var(--text-2); font-size: calc(12.5px * var(--font-scale)); }
+.rel-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The confirm: what will run, as the commands themselves. */
+.rel-confirm { margin-top: 12px; padding: 12px 14px; border-radius: var(--radius-inner); background: color-mix(in srgb, var(--text) 4%, var(--pane)); border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.rel-confirm-line { line-height: 1.45; }
+.rel-cmds, .rel-recipe { margin: 10px 0 12px; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.rel-recipe { list-style: none; padding-left: 0; }
+.rel-cmds li, .rel-recipe li { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rel-cmd-label { color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
+.rel-cmd { font: calc(12px * var(--font-scale)) var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+.rel-toggle { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 0; border: none; background: none; color: var(--text-2); font: inherit; cursor: pointer; }
+.rel-toggle:hover:not(:disabled) { background: none; color: var(--text); }
