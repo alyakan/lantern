@@ -5,6 +5,7 @@
     import LanternStore
     import LanternSync
     import LanternView
+    import SwiftUI
     import UIKit
 
     /// A made-up Mac for screenshots and previews: launch with `-fixture home` (or empty, pair, offline). Nothing is dialled and
@@ -196,7 +197,26 @@
         /// `-at p2` opens on another one, for its screenshot.
         static var firstDecision: DecideRequest {
             let at = at ?? "p1"
-            return DecideRequest(slot: ["p2": "c"][at] ?? "a", requestId: at, queue: true)
+            let id = at.hasPrefix("v1") ? "v1" : at
+            return DecideRequest(slot: ["p2": "c", "v1": "b"][id] ?? "a", requestId: id, queue: true)
+        }
+
+        /// The card Claude shows in `-fixture review -at v1` (waiting in the sheet) and `-fixture approval -at variations` (in the chat).
+        static let variationsInput: JSONValue = .object([
+            "title": .string("Readiness card"),
+            "variations": .array([
+                .object(["label": .string("Round ring"), "note": .string("The ring from the mockup"), "width": .number(390), "height": .number(520)]),
+                .object(["label": .string("Flat bar"), "note": .string("Quieter, one line"), "width": .number(390), "height": .number(520)]),
+                .object(["label": .string("Tiles"), "width": .number(390), "height": .number(520)]),
+            ]),
+        ])
+
+        /// A version's picture: a real SwiftUI readiness card, drawn into an image the way a simulator screenshot would arrive.
+        @MainActor
+        static func variationPicture(_ index: Int) -> UIImage? {
+            let renderer = ImageRenderer(content: SampleReadiness(style: index).frame(width: 390, height: 520))
+            renderer.scale = 2
+            return renderer.uiImage
         }
 
         /// What the made-up Mac lets a phone choose.
@@ -580,7 +600,9 @@
             ] : Fixture.at?.hasPrefix("coordinator") == true ? [
                 Waiting(at: now - 2 * min, chatTitle: "Login form", input: .object(["command": .string("npm test -- login"), "description": .string("Run the login form's tests")]), requestId: "t3p", slot: "t3", toolName: "Bash"),
             ] : []
-            m.sync.apply(.waiting(calm ? [] : threadWaits + waiting, observed: [:]))
+            // `-fixture review -at v1`: Claude shows three versions of a screen, waiting in chat "b".
+            let versions = Fixture.at?.hasPrefix("v1") == true ? [Waiting(at: now - min, chatTitle: "Native iOS app", input: Fixture.variationsInput, requestId: "v1", slot: "b", toolName: variationsTool)] : []
+            m.sync.apply(.waiting(calm ? [] : versions + threadWaits + waiting, observed: [:]))
             m.pins.set("d", pinned: true)
             m.seen.markSeen("e", at: now)
         }
@@ -739,7 +761,9 @@
             // `-at failedstep`: a step of the run failed along the way, and the run went on.
             step("s6b", "Bash", "swift build", isError: Fixture.at == "failedstep"),
             step("s7", "Bash", "npm test -- mobile", done: Fixture.at == "failedstep"),
-            Fixture.requested == .approval
+            Fixture.requested == .approval && Fixture.at == "variations"
+                ? .prompt(PromptItem(id: "v1", toolName: variationsTool, input: Fixture.variationsInput, state: .open, by: nil))
+                : Fixture.requested == .approval
                 ? .prompt(PromptItem(id: "q1", toolName: approvalTool, input: .object(["action": .string("Push feat/native-ios and open a pull request"), "details": .string("12 commits: the native app's shell, chat and deciding.")]), state: .open, by: nil))
                 : .prompt(PromptItem(id: "q1", toolName: "Bash", input: .object(["command": .string("npm test -- mobile"), "description": .string("Run the phone's tests")]), state: .open, by: nil)),
         ]
@@ -764,7 +788,7 @@
 
     /// A transport that never reaches anything.
     private struct Nowhere: Transport {
-        func open(host _: String, port _: Int, within _: Duration) async throws -> any Link {
+        func open(host _: String, port _: Int, within _: Duration) async throws -> any LanternLink.Link {
             throw TransportError.unreachable("Nothing here.")
         }
     }
@@ -780,5 +804,55 @@
         func get(_ key: String) throws -> String? { values[key] }
         func set(_ value: String, for key: String) throws { values[key] = value }
         func delete(_ key: String) throws { values[key] = nil }
+    }
+
+    /// A small readiness screen in three styles, for the Variations fixture's pictures.
+    struct SampleReadiness: View {
+        let style: Int
+        private let tint = [Color(red: 0.83, green: 0.53, blue: 0.11), Color(red: 0.25, green: 0.44, blue: 0.35), Color(red: 0.42, green: 0.36, blue: 0.71)]
+
+        var body: some View {
+            let color = tint[style % tint.count]
+            VStack(alignment: .leading, spacing: 22) {
+                Text("Today").font(.system(size: 30, weight: .bold, design: .rounded))
+                Text("Readiness").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                switch style {
+                case 0:
+                    ZStack {
+                        Circle().stroke(color.opacity(0.18), lineWidth: 26)
+                        Circle().trim(from: 0, to: 0.72).stroke(color, style: StrokeStyle(lineWidth: 26, lineCap: .round)).rotationEffect(.degrees(-90))
+                        Text("72").font(.system(size: 58, weight: .bold, design: .rounded))
+                    }
+                    .frame(width: 220, height: 220)
+                    .frame(maxWidth: .infinity)
+                case 1:
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("72%").font(.system(size: 58, weight: .bold, design: .rounded))
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(color.opacity(0.18))
+                            Capsule().fill(color).frame(width: 334 * 0.72)
+                        }
+                        .frame(width: 334, height: 18)
+                    }
+                default:
+                    VStack(spacing: 12) {
+                        ForEach(0 ..< 2, id: \.self) { row in
+                            HStack(spacing: 12) {
+                                ForEach(0 ..< 2, id: \.self) { col in
+                                    let n = row * 2 + col
+                                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(n < 3 ? color : color.opacity(0.18)).frame(height: 120)
+                                        .overlay(Text(["Sleep", "Load", "Mood", "Rest"][n]).font(.system(size: 16, weight: .semibold)).foregroundStyle(n < 3 ? .white : color))
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(red: 0.98, green: 0.96, blue: 0.92))
+            .foregroundStyle(Color(red: 0.16, green: 0.13, blue: 0.09))
+        }
     }
 #endif

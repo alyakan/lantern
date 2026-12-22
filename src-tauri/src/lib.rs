@@ -39,6 +39,8 @@ pub mod provider_keys;
 pub mod read_git;
 pub mod session;
 pub mod setup;
+pub mod shape;
+pub mod shape_images;
 pub mod shell;
 pub mod skills;
 pub mod slots;
@@ -1065,6 +1067,12 @@ impl remote::gateway::Host for RemoteHost {
         Box::pin(async move {
             answer_prompt(&app.state::<AppState>(), &slot, &request_id, allow, message, updated_input, &by).await
         })
+    }
+
+    fn permission_image(&self, slot: &str, request_id: &str, index: usize) -> remote::gateway::BoxFut<Option<shape_images::Prepared>> {
+        let app = self.app.clone();
+        let (slot, request_id) = (slot.to_string(), request_id.to_string());
+        Box::pin(async move { app.state::<AppState>().slots.get(&slot).ok()?.bridge.pending_image(&request_id, index) })
     }
 
     fn wake(&self, slot: &str) -> Result<(), String> {
@@ -5037,6 +5045,14 @@ async fn summary_of(state: &AppState, slot: &str, scope: Option<changes::Scope>,
     .map_err(|e| e.to_string())
 }
 
+/// One picture of a waiting Variations card, as a data-ready JPEG (the window shows each version from it: the card's own input
+/// carries labels and sizes, never pictures or paths).
+#[tauri::command]
+fn permission_image(state: State<'_, AppState>, slot: String, request_id: String, index: usize) -> Result<remote::protocol::RemoteImage, String> {
+    let picture = state.slots.get(&slot)?.bridge.pending_image(&request_id, index).ok_or("That card is closed, or has no such picture.")?;
+    Ok(remote::protocol::RemoteImage { media_type: "image/jpeg".into(), data: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &picture.jpeg) })
+}
+
 #[tauri::command]
 async fn respond_permission(state: State<'_, AppState>, slot: String, request_id: String, allow: bool, message: Option<String>, updated_input: Option<serde_json::Value>) -> Result<(), String> {
     answer_prompt(&state, &slot, &request_id, allow, message, updated_input, remote::SENT_BY_DESKTOP).await
@@ -5371,6 +5387,11 @@ fn remote_new_chat_done(state: State<'_, AppState>, id: String, slot: Option<Str
 /// counts: every client is told it was answered, and a later answer is refused.
 async fn answer_prompt(state: &AppState, slot: &str, request_id: &str, allow: bool, message: Option<String>, updated_input: Option<serde_json::Value>, by: &str) -> Result<(), String> {
     let s = state.slots.get(slot)?;
+    // A card of versions or knobs takes only its own choices (an Allow with anything else is no pick, from the window or a phone).
+    let card = s.bridge.pending().into_iter().find(|p| p.request_id == request_id).filter(|p| shape::is_card(&p.tool_name));
+    if let Some(card) = &card {
+        shape::check_answer(&card.tool_name, &card.input, allow, message.as_deref())?;
+    }
     // A card the agent raised in its own protocol takes the answers too (an ACP agent's question).
     let mut answered = s.bridge.respond(request_id, allow, message, updated_input.clone());
     if !answered {
@@ -5381,7 +5402,7 @@ async fn answer_prompt(state: &AppState, slot: &str, request_id: &str, allow: bo
     if answered {
         // An approval (not a question's answers, which come as the tool's new input) is counted for Insights: on the Mac (the
         // window, web Claude's) or on a phone (its device id).
-        if updated_input.is_none() && by != orchestra::ANSWERED_BY {
+        if updated_input.is_none() && card.is_none() && by != orchestra::ANSWERED_BY {
             insights::note_approval(now_ms().unwrap_or(0), by != remote::SENT_BY_DESKTOP && by != webclaude::store::SENT_BY);
         }
         // A thread's question answered (from its chat, its lead's or a phone): its lead hears what was asked and answered.
@@ -6629,6 +6650,7 @@ pub fn run() {
             get_file_diff,
             change_summary,
             respond_permission,
+            permission_image,
             steps_guide,
             list_open_prs,
             pr_watch,

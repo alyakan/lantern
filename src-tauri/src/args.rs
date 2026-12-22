@@ -424,6 +424,8 @@ pub fn allowed_tools(role: &Role, steps: bool) -> Vec<&'static str> {
     allowed.extend(crate::webclaude::CHAT_TOOLS);
     // The approval card is the user's own say on one named action; Lantern runs nothing and remembers nothing.
     allowed.push(helper::APPROVAL_TOOL);
+    // Variations is the same: its card is the user's own pick, and the app reads only pictures inside the chat's folder or a temp folder.
+    allowed.push(crate::shape::VARIATIONS_TOOL);
     if *role == Role::Main {
         allowed.extend(helper::ORCHESTRA_TOOLS);
     }
@@ -1236,7 +1238,7 @@ mod tests {
     }
 
     /// Every chat's network tools, allowed without asking (see network.rs).
-    const NETWORK_TOOLS: &str = "mcp__lantern__network_requests,mcp__lantern__network_request,mcp__lantern__network_watch,mcp__lantern__network_unwatch,mcp__lantern__network_watches,mcp__lantern__network_summarize,mcp__lantern__storage_scan,mcp__lantern__storage_results,mcp__lantern__storage_suggest,mcp__lantern__dashboard_spec,mcp__lantern__dashboard_result,mcp__lantern__dashboard_run,mcp__lantern__todo_list,mcp__lantern__todo_add,mcp__lantern__todo_done,mcp__lantern__web_ask,mcp__lantern__web_note,mcp__lantern__request_approval";
+    const NETWORK_TOOLS: &str = "mcp__lantern__network_requests,mcp__lantern__network_request,mcp__lantern__network_watch,mcp__lantern__network_unwatch,mcp__lantern__network_watches,mcp__lantern__network_summarize,mcp__lantern__storage_scan,mcp__lantern__storage_results,mcp__lantern__storage_suggest,mcp__lantern__dashboard_spec,mcp__lantern__dashboard_result,mcp__lantern__dashboard_run,mcp__lantern__todo_list,mcp__lantern__todo_add,mcp__lantern__todo_done,mcp__lantern__web_ask,mcp__lantern__web_note,mcp__lantern__request_approval,mcp__lantern__show_variations";
 
     fn value_after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
         args.iter().position(|a| a == flag).map(|i| args[i + 1].as_str())
@@ -1273,7 +1275,7 @@ mod tests {
             lantern_prompt(Mode::Steps, true, &Role::Main, false)
         ));
         expected.push("--allowedTools".into());
-        expected.push("mcp__lantern__reproduce,mcp__lantern__steps_guide,mcp__lantern__review_target,mcp__lantern__checklist_set,mcp__lantern__network_requests,mcp__lantern__network_request,mcp__lantern__network_watch,mcp__lantern__network_unwatch,mcp__lantern__network_watches,mcp__lantern__network_summarize,mcp__lantern__storage_scan,mcp__lantern__storage_results,mcp__lantern__storage_suggest,mcp__lantern__dashboard_spec,mcp__lantern__dashboard_result,mcp__lantern__dashboard_run,mcp__lantern__todo_list,mcp__lantern__todo_add,mcp__lantern__todo_done,mcp__lantern__web_ask,mcp__lantern__web_note,mcp__lantern__request_approval,mcp__lantern__start_thread,mcp__lantern__list_threads,mcp__lantern__read_thread,mcp__lantern__message_thread,mcp__lantern__stop_thread,mcp__lantern__propose_merge,mcp__lantern__suggest_thread,mcp__lantern__allow_thread_request".into());
+        expected.push("mcp__lantern__reproduce,mcp__lantern__steps_guide,mcp__lantern__review_target,mcp__lantern__checklist_set,mcp__lantern__network_requests,mcp__lantern__network_request,mcp__lantern__network_watch,mcp__lantern__network_unwatch,mcp__lantern__network_watches,mcp__lantern__network_summarize,mcp__lantern__storage_scan,mcp__lantern__storage_results,mcp__lantern__storage_suggest,mcp__lantern__dashboard_spec,mcp__lantern__dashboard_result,mcp__lantern__dashboard_run,mcp__lantern__todo_list,mcp__lantern__todo_add,mcp__lantern__todo_done,mcp__lantern__web_ask,mcp__lantern__web_note,mcp__lantern__request_approval,mcp__lantern__show_variations,mcp__lantern__start_thread,mcp__lantern__list_threads,mcp__lantern__read_thread,mcp__lantern__message_thread,mcp__lantern__stop_thread,mcp__lantern__propose_merge,mcp__lantern__suggest_thread,mcp__lantern__allow_thread_request".into());
         expected.extend(strs(&["--resume", "sess-9", "--model", "opus", "--effort", "high", "--advisor", "fable"]));
         let mut got = build_args(Mode::Steps, true, Some("sess-9"), Some("opus"), Some("high"), &main);
         got.extend(preset_args(Some("fable")));

@@ -155,6 +155,8 @@ pub trait Host: Send + Sync + 'static {
     fn interrupt(&self, slot: String) -> BoxFut<Result<(), String>>;
     fn pending(&self, slot: &str) -> BoxFut<Vec<Pending>>;
     fn answer(&self, slot: &str, request_id: &str, allow: bool, message: Option<String>, updated_input: Option<serde_json::Value>, by: &str) -> BoxFut<Result<(), String>>;
+    /// One picture (a JPEG) of a waiting Variations card, or none once the card is answered or withdrawn.
+    fn permission_image(&self, slot: &str, request_id: &str, index: usize) -> BoxFut<Option<crate::shape_images::Prepared>>;
     fn wake(&self, slot: &str) -> Result<(), String>;
     /// Asks the window to close a chat for a phone (the gateway has checked it is listed and idle, asleep or stopped; the window
     /// checks again, and refuses a team's Lead or agent).
@@ -1238,6 +1240,7 @@ impl Gateway {
         let said = |name: &str| features.iter().any(|f| f == name);
         let (extras, desk, single, work) = (said(protocol::PHONE_EXTRAS), said(protocol::PHONE_DESK), said(protocol::PHONE_SINGLE), said(protocol::PHONE_WORK));
         let web = said(protocol::PHONE_WEB);
+        let shape = said(protocol::SHAPE_IT_LIVE);
         drop(permit);
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (kill, mut killed) = watch::channel(false);
@@ -1249,7 +1252,7 @@ impl Gateway {
         }
         self.store.seen(&device, (self.now)());
         self.changed();
-        let mut session = Session { gw: &self, device: device.clone(), extras, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
+        let mut session = Session { gw: &self, device: device.clone(), extras, shape, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
         let _ = session.run(&mut link, &mut channel, &mut killed).await;
         self.conns.lock().unwrap().remove(&id);
         self.store.seen(&device, (self.now)());
@@ -1359,6 +1362,8 @@ struct Session<'a> {
     device: String,
     /// Whether the phone said it can read the extras events (see protocol::PHONE_EXTRAS).
     extras: bool,
+    /// Whether it can read version and knob cards (protocol::SHAPE_IT_LIVE): without it they reach it as "needs the desktop".
+    shape: bool,
     provider_usage: bool,
     last_provider_usage: Vec<crate::ui_event::ProviderUsage>,
     /// Whether it shows the Desk (protocol::PHONE_DESK), and the Desk's version it was last sent.
@@ -1533,7 +1538,7 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         *last = ev.seq;
-        match protocol::to_remote_for(&ev.event, self.extras) {
+        match protocol::to_remote_caps(&ev.event, self.extras, self.shape) {
             Some(event) => send_message(link, channel, &ServerMessage::Event { slot: ev.slot.clone(), seq: ev.seq, event }),
             None => Ok(()),
         }
@@ -1633,21 +1638,25 @@ impl<'a> Session<'a> {
         }
         let page = self.gw.host.history(slot.to_string(), None).await.unwrap_or(crate::history::Page { events: vec![], hidden: 0 });
         let hidden = page.hidden as u32;
-        let extras = self.extras;
-        let mut events: Vec<RemoteEvent> = page.events.iter().filter_map(|e| protocol::to_remote_for(e, extras)).collect();
+        let (extras, shape) = (self.extras, self.shape);
+        let mut events: Vec<RemoteEvent> = page.events.iter().filter_map(|e| protocol::to_remote_caps(e, extras, shape)).collect();
         // A turn still going isn't all in the transcript yet: what the hub has of it since its message comes after. A turn
         // waiting on a prompt is still going.
         if self.gw.hub.chat(slot).is_some_and(|c| matches!(c.status, super::hub::ChatStatus::Working | super::hub::ChatStatus::NeedsYou)) {
             if let Some(Since::Events(kept) | Since::TooOld { kept }) = self.gw.hub.since(slot, 0) {
                 // From the message the user sent: a hook's message after it is still that turn's.
                 let start = kept.iter().rposition(|e| matches!(&e.event, UiEvent::UserText { text, .. } if crate::hooks::post_text(text).is_none())).unwrap_or(0);
-                let live: Vec<RemoteEvent> = kept[start..].iter().filter(|e| e.seq <= seq).filter_map(|e| protocol::to_remote_for(&e.event, extras)).collect();
+                let live: Vec<RemoteEvent> = kept[start..].iter().filter(|e| e.seq <= seq).filter_map(|e| protocol::to_remote_caps(&e.event, extras, shape)).collect();
                 events = merge_current_turn(events, live);
             }
         }
         // What still waits on the user is Home's list (`waiting`), and the chat shows the same: a prompt the replay lost (a message came
         // after it, or the hub let it go) is told again, last, where an open prompt belongs.
         for p in self.gw.host.pending(slot).await {
+            // (A version or knob card a phone can't read stays on the Mac: told again, it would be an Allow.)
+            if !shape && crate::shape::is_card(&p.tool_name) {
+                continue;
+            }
             if !events.iter().any(|e| matches!(e, RemoteEvent::PermissionRequested { request_id, .. } if *request_id == p.request_id)) {
                 events.push(RemoteEvent::PermissionRequested { request_id: p.request_id, tool_name: p.tool_name, input: protocol::trimmed(&p.input) });
             }
@@ -1723,7 +1732,7 @@ impl<'a> Session<'a> {
                     Some(Since::Events(events)) if after > 0 && comparable => {
                         let last = events.last().map_or(after, |e| e.seq);
                         for e in &events {
-                            if let Some(event) = protocol::to_remote_for(&e.event, self.extras) {
+                            if let Some(event) = protocol::to_remote_caps(&e.event, self.extras, self.shape) {
                                 // Missed events are a catch-up, not a live burst: let the phone drain them.
                                 send_message_waiting(link, channel, &ServerMessage::Event { slot: slot.clone(), seq: e.seq, event }).await?;
                             }
@@ -1737,7 +1746,7 @@ impl<'a> Session<'a> {
             Request::Earlier { slot, hidden } => {
                 self.chat_known(&slot)?;
                 let page = host.history(slot, Some(hidden as usize)).await?;
-                Ok(json(&protocol::EarlierPage { events: page.events.iter().filter_map(|e| protocol::to_remote_for(e, self.extras)).collect(), hidden: page.hidden as u32 }))
+                Ok(json(&protocol::EarlierPage { events: page.events.iter().filter_map(|e| protocol::to_remote_caps(e, self.extras, self.shape)).collect(), hidden: page.hidden as u32 }))
             }
             Request::Unsubscribe { slot } => {
                 self.unfollow(&slot);
@@ -1763,6 +1772,15 @@ impl<'a> Session<'a> {
                 };
                 let message = message.map(|m| m.chars().take(10_000).collect());
                 host.answer(&slot, &request_id, allow, message, updated, &self.device).await.map(|()| serde_json::Value::Null)
+            }
+            Request::PermissionImage { slot, request_id, index } => {
+                self.chat_known(&slot)?;
+                if !self.shape {
+                    return Err("Update Lantern on your phone to see this.".into());
+                }
+                let picture = host.permission_image(&slot, &request_id, index as usize).await.ok_or("That card is closed, or has no such picture.")?;
+                let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &picture.jpeg);
+                Ok(json(&protocol::RemoteImage { media_type: "image/jpeg".into(), data }))
             }
             Request::Wake { slot } => {
                 self.chat_known(&slot)?;
@@ -2132,7 +2150,8 @@ impl<'a> Session<'a> {
     async fn waiting(&self) -> Vec<Waiting> {
         let mut all = Vec::new();
         for chat in self.gw.hub.chats() {
-            all.extend(self.gw.host.pending(&chat.slot).await.into_iter().map(|p| Waiting { slot: chat.slot.clone(), chat_title: chat.title.clone(), request_id: p.request_id, tool_name: p.tool_name, input: protocol::trimmed(&p.input), at: p.at }));
+            // A card this phone can't read (version and knob cards, without "shapeitlive") waits on the Mac alone: listed, it would be an Allow.
+            all.extend(self.gw.host.pending(&chat.slot).await.into_iter().filter(|p| self.shape || !crate::shape::is_card(&p.tool_name)).map(|p| Waiting { slot: chat.slot.clone(), chat_title: chat.title.clone(), request_id: p.request_id, tool_name: p.tool_name, input: protocol::trimmed(&p.input), at: p.at }));
         }
         all.sort_by_key(|w| w.at);
         all
@@ -2213,6 +2232,8 @@ pub(crate) mod tests {
         pub sent: Mutex<Vec<(String, String, String)>>,
         pub answered: Mutex<Vec<Answered>>,
         pub pending: Mutex<Vec<Pending>>,
+        /// The pictures of the waiting Variations card, by index.
+        pub pictures: Mutex<Vec<crate::shape_images::Prepared>>,
         /// The pictures that went with each message in `sent`.
         pub sent_images: Mutex<Vec<Vec<protocol::RemoteImage>>>,
         pub woken: Mutex<Vec<String>>,
@@ -2299,6 +2320,10 @@ pub(crate) mod tests {
             self.answered.lock().unwrap().push((request_id.into(), allow, updated, by.into()));
             self.pending.lock().unwrap().retain(|p| p.request_id != request_id);
             Box::pin(async { Ok(()) })
+        }
+        fn permission_image(&self, _: &str, _: &str, index: usize) -> BoxFut<Option<crate::shape_images::Prepared>> {
+            let picture = self.pictures.lock().unwrap().get(index).cloned();
+            Box::pin(async move { picture })
         }
         fn wake(&self, slot: &str) -> Result<(), String> {
             self.woken.lock().unwrap().push(slot.into());
@@ -3109,6 +3134,63 @@ pub(crate) mod tests {
         let (_, err, _) = p.ask(Request::Answer { slot: "a".into(), request_id: "q1".into(), allow: true, message: None, answers: Some([("Which buttons should become rounded pills?".to_string(), typed.to_string())].into()) }).await;
         assert!(err.is_none(), "{err:?}");
         assert_eq!(r.host.answered.lock().unwrap()[0].2.as_ref().unwrap()["answers"], json!({"Which buttons should become rounded pills?": typed}));
+    }
+
+    async fn paired_saying(r: &Rig, features: &[&str]) -> Phone {
+        let key = generate_keypair().unwrap();
+        phone_with(&r.gw, &key, Some(offer_secret(&r.store)), PROTOCOL_VERSION, features).await.unwrap()
+    }
+
+    fn variations_card() -> (serde_json::Value, UiEvent) {
+        let input = json!({"title": "Ring", "variations": [{"label": "A", "width": 2, "height": 1}, {"label": "B", "width": 2, "height": 1}]});
+        (input.clone(), UiEvent::PermissionRequested { request_id: "v1".into(), tool_name: "Variations".into(), input })
+    }
+
+    #[tokio::test]
+    async fn a_card_of_versions_reaches_only_a_phone_that_can_read_it_and_the_rest_are_told_it_is_on_the_mac() {
+        assert!(protocol::FEATURES.contains(&protocol::SHAPE_IT_LIVE));
+        let r = rig();
+        r.hub.opened("a", "/p");
+        let (input, event) = variations_card();
+        r.bus.publish("a", user("make three rings"));
+        r.bus.publish("a", event);
+        *r.host.pending.lock().unwrap() = vec![
+            Pending { request_id: "v1".into(), tool_name: "Variations".into(), input, at: 1 },
+            Pending { request_id: "p1".into(), tool_name: "Bash".into(), input: json!({"command": "ls"}), at: 2 },
+        ];
+        // An older phone: no prompt for the card, a note that it waits on the Mac; its waiting list has the Bash prompt only.
+        let mut old = paired_saying(&r, &[]).await;
+        let (_, _, before) = old.ask(Request::Subscribe { slot: "a".into(), after: 0, epoch: EPOCH }).await;
+        let events: Vec<&RemoteEvent> = before.iter().filter_map(|m| if let ServerMessage::Reset { events, .. } = m { Some(events) } else { None }).flatten().collect();
+        assert!(!events.iter().any(|e| matches!(e, RemoteEvent::PermissionRequested { tool_name, .. } if tool_name == "Variations")), "{events:?}");
+        assert!(events.iter().any(|e| matches!(e, RemoteEvent::NeedsDesktop { .. })));
+        let list: Vec<Waiting> = serde_json::from_value(old.ask(Request::ListWaiting).await.0.unwrap()).unwrap();
+        assert_eq!(list.iter().map(|w| w.request_id.as_str()).collect::<Vec<_>>(), vec!["p1"]);
+        // A phone that said it can: the card as it is, and in the list.
+        let mut new = paired_saying(&r, &[protocol::SHAPE_IT_LIVE]).await;
+        let (_, _, before) = new.ask(Request::Subscribe { slot: "a".into(), after: 0, epoch: EPOCH }).await;
+        assert!(before.iter().any(|m| matches!(m, ServerMessage::Reset { events, .. } if events.iter().any(|e| matches!(e, RemoteEvent::PermissionRequested { tool_name, .. } if tool_name == "Variations")))));
+        let list: Vec<Waiting> = serde_json::from_value(new.ask(Request::ListWaiting).await.0.unwrap()).unwrap();
+        assert_eq!(list.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_card_s_pictures_are_fetched_one_by_one_by_a_phone_that_can_read_the_card_only() {
+        let r = rig();
+        r.hub.opened("a", "/p");
+        *r.host.pictures.lock().unwrap() = vec![crate::shape_images::Prepared { jpeg: vec![0xFF, 0xD8, 0xFF, 0xD9], width: 2, height: 1 }];
+        let ask = Request::PermissionImage { slot: "a".into(), request_id: "v1".into(), index: 0 };
+        let mut old = paired_saying(&r, &[]).await;
+        assert!(old.ask(ask.clone()).await.1.unwrap().contains("Update Lantern"));
+        let mut new = paired_saying(&r, &[protocol::SHAPE_IT_LIVE]).await;
+        let (ok, err, _) = new.ask(ask).await;
+        assert!(err.is_none(), "{err:?}");
+        let image: protocol::RemoteImage = serde_json::from_value(ok.unwrap()).unwrap();
+        assert_eq!(image.media_type, "image/jpeg");
+        assert_eq!(base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &image.data).unwrap(), vec![0xFF, 0xD8, 0xFF, 0xD9]);
+        // A picture that isn't there (the card was answered), and a chat that isn't open.
+        assert!(new.ask(Request::PermissionImage { slot: "a".into(), request_id: "v1".into(), index: 1 }).await.1.unwrap().contains("closed"));
+        assert!(new.ask(Request::PermissionImage { slot: "nope".into(), request_id: "v1".into(), index: 0 }).await.1.is_some());
     }
 
     #[tokio::test]

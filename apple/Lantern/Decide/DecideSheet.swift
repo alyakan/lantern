@@ -79,6 +79,8 @@ struct DecideSheet: View {
                 }
             }
         }
+        // Versions of a screen need the whole height; everything else opens half way.
+        .presentationDetents(asked?.toolName == variationsTool ? [.large] : [.medium, .large])
         .onAppear { kept = live }
         .onChange(of: live) { _, now in
             if let now { kept = now }
@@ -120,6 +122,75 @@ struct DecideSheet: View {
 
     @ViewBuilder
     private func content(_ asked: Waiting, others: Int) -> some View {
+        if asked.toolName == variationsTool {
+            variationsContent(asked, others: others)
+        } else {
+            plainContent(asked, others: others)
+        }
+    }
+
+    /// Claude's versions of a screen: swiped through, pointed at and answered with a choice (never an Allow or a Deny).
+    @ViewBuilder
+    private func variationsContent(_ asked: Waiting, others: Int) -> some View {
+        let base = promptView(asked.toolName, asked.input)
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(base.tag.uppercased())
+                .font(.lantern(.caption).weight(.bold))
+                .tracking(0.6)
+                .foregroundStyle(theme.accentInk)
+            Text(base.title)
+                .font(.lantern(.title))
+                .foregroundStyle(theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("Waiting \(ago(asked.at, now: now))").font(.lantern(.footnote)).foregroundStyle(theme.muted)
+        }
+        if let view = variationsOf(asked.input) {
+            if outcome.isOpen {
+                VariationsForm(slot: current.slot, requestId: current.requestId, view: view, sending: outcome == .sending) { message, words in
+                    answerCard(message, words: words)
+                }
+            }
+        } else {
+            Label("This card couldn't be read. Answer it on your Mac.", systemImage: "exclamationmark.triangle.fill")
+                .font(.lantern(.callout))
+                .foregroundStyle(theme.del)
+        }
+        status
+        if !outcome.isOpen {
+            Button(others > 0 ? "Next" : "Done") { leave() }
+                .font(.lantern(.callout).weight(.semibold))
+                .foregroundStyle(theme.accentInk)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        if outcome.isOpen, let more = moreWaitingWords(others) {
+            Text(more).font(.lantern(.footnote)).foregroundStyle(theme.faint).frame(maxWidth: .infinity)
+        }
+    }
+
+    private func answerCard(_ message: String, words: String) {
+        guard outcome != .sending else { return }
+        outcome = .sending
+        Task {
+            do {
+                #if DEBUG
+                    if Fixture.requested != nil {
+                        try await Task.sleep(for: .milliseconds(300))
+                        outcome = outcomeWhenAnswered(outcome, allowed: true, swiped: false)
+                        return
+                    }
+                #endif
+                try await model.sync.answerCard(current.slot, requestId: current.requestId, message: message, words: words)
+                outcome = outcomeWhenAnswered(outcome, allowed: true, swiped: false)
+            } catch {
+                outcome = outcomeWhenFailed(outcome, error.localizedDescription)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func plainContent(_ asked: Waiting, others: Int) -> some View {
         let base = promptView(asked.toolName, asked.input)
         let approval = approvalOf(asked.toolName, asked.input)
         let preview = base.kind == .allow && approval == nil ? diffPreviewOf(asked.toolName, asked.input) : nil

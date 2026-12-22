@@ -1010,6 +1010,22 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_card_of_versions_or_knobs_has_no_allow_or_deny_buttons_on_the_lock_screen() {
+        let r = rig_apple(1);
+        give_keys(&r);
+        r.hub.opened("a", "/p");
+        r.hub.opened("b", "/p");
+        let card = |id: &str, tool: &str| UiEvent::PermissionRequested { request_id: id.into(), tool_name: tool.into(), input: serde_json::json!({"title": "Readiness card", "variations": [{"label": "A"}, {"label": "B"}]}) };
+        r.event("a", card("v1", "Variations")).await;
+        r.event("b", card("k1", "Knobs")).await;
+        let sent = r.alerts();
+        assert_eq!(sent.len(), 2);
+        for (_, push) in &sent {
+            assert!(push["aps"]["category"].is_null(), "an Allow is no pick and a Deny would close the card: {push}");
+        }
+    }
+
+    #[tokio::test]
     async fn with_the_setting_off_or_no_key_only_the_generic_words_go() {
         for (on, keys) in [(false, true), (true, false), (false, false)] {
             let r = rig_apple(1);

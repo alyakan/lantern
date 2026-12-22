@@ -1306,4 +1306,35 @@ struct CoordinatorRequestTests {
         await #expect(throws: SyncError("Update Lantern on your Mac to resolve threads.")) { try await r.sync.resolveThread("w1", resolved: true) }
         #expect(s.asked.filter { ["start_coordinator", "start_suggested_thread", "dismiss_suggested_thread", "resolve_thread"].contains($0.op) }.isEmpty)
     }
+
+    @Test func fetchesACardsPicturesOneByOneFromAMacThatListsShapeitliveAndAsksNothingOfOneThatDoesNot() async throws {
+        let r = Rig()
+        let old = FakeSession(epoch: 7, features: ["coordinator"])
+        r.sync.onSession(old)
+        await settle()
+        #expect(!r.sync.hasShapeItLive)
+        await #expect(throws: SyncError("Update Lantern on your Mac to see this.")) { try await r.sync.variationImage("a", requestId: "v1", index: 0) }
+        #expect(old.asked.filter { $0.op == "permission_image" }.isEmpty)
+        let s = FakeSession(epoch: 8, answers: ["permission_image": .object(["media_type": .string("image/jpeg"), "data": .string("AAEC")])], features: ["shapeitlive"])
+        r.sync.onSession(s)
+        await settle()
+        #expect(r.sync.hasShapeItLive)
+        let image = try await r.sync.variationImage("a", requestId: "v1", index: 2)
+        #expect(image.mediaType == "image/jpeg" && image.data == "AAEC")
+        #expect(s.ops("permission_image") == [.permissionImage(.init(index: 2, requestId: "v1", slot: "a"))])
+    }
+
+    @Test func aCardsAnswerGoesAsAnAllowWithTheChoiceAsItsMessageOnlyToAMacThatReadsCards() async throws {
+        let r = Rig()
+        let old = FakeSession(epoch: 7, features: [])
+        r.sync.onSession(old)
+        await settle()
+        await #expect(throws: SyncError("Update Lantern on your Mac to see this.")) { try await r.sync.answerCard("a", requestId: "v1", message: #"{"choice":"none"}"#, words: "You picked none of these") }
+        #expect(old.asked.filter { $0.op == "answer" }.isEmpty)
+        let s = FakeSession(epoch: 8, features: ["shapeitlive"])
+        r.sync.onSession(s)
+        await settle()
+        try await r.sync.answerCard("a", requestId: "v1", message: #"{"choice":"use","index":1}"#, words: "You picked Bar")
+        #expect(s.ops("answer") == [.answer(.init(allow: true, answers: nil, message: #"{"choice":"use","index":1}"#, requestId: "v1", slot: "a"))])
+    }
 }

@@ -70,6 +70,9 @@ public func promptView(_ toolName: String, _ input: JSONValue?) -> PromptView {
     if let approval = approvalOf(toolName, input) {
         return allow("Approval", "Approve \(approval.action)?", approval.why.isEmpty ? nil : approval.why)
     }
+    // The cards of show_variations and show_knobs are answered with their own choices (Shape.swift): named here so a list says what they are.
+    if toolName == variationsTool { return allow("Versions", "Pick a version: \(input["title"].text ?? "a screen")", nil) }
+    if toolName == knobsTool { return allow("Knobs", "Tune \(input["title"].text ?? "the app")", nil) }
     let file = input["file_path"].text
     switch toolName {
     case "ExitPlanMode": return allow("A plan", "Approve Claude's plan?", input["plan"].text)

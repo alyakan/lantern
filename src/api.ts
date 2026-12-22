@@ -89,6 +89,9 @@ export interface ClaudeLogin {
   account: string | null;
 }
 
+/** One picture of a waiting Variations card: a JPEG, base64. */
+export type PermissionPicture = { media_type: string; data: string };
+
 /** Every chat-specific call names its slot: the chat (and claude process) it's about. */
 export const api = {
   locateClaude: (pathOverride: string | null) => invoke<string>("locate_claude", { pathOverride }),
@@ -282,6 +285,8 @@ export const api = {
   /** Fails with store.ts's NOT_PENDING when the prompt was already answered (on a phone, say) or withdrawn. */
   respondPermission: (slot: string, requestId: string, allow: boolean, message: string | null = null, updatedInput: Record<string, unknown> | null = null) =>
     invoke<void>("respond_permission", { slot, requestId, allow, message, updatedInput }),
+  /** One picture of a waiting Variations card, as Lantern shrank it (base64 of a JPEG). Fails once the card is answered. */
+  permissionImage: (slot: string, requestId: string, index: number) => invoke<PermissionPicture>("permission_image", { slot, requestId, index }),
   /** Step by step's flavours as the prompt Claude runs with has them: each one's instructions and its pages' headings. */
   stepsGuide: () => invoke<FlavourGuide[]>("steps_guide"),
   /** Where the main agent's helpers run from now on in this chat (null: ask each time again). */

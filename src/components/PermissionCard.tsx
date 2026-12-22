@@ -7,6 +7,8 @@ import { QUESTION_TOOL } from "../lib/questions";
 import { BASH_KEYS, describeRule, isChainedExact, newRule, RULE_PROVIDERS, RULE_SCOPES, ruleChoices, ruleChoicesForCalls, sshRuleHost } from "../lib/permissionRules";
 import { providerName } from "../lib/provider";
 import type { NewRule } from "../types";
+import { KNOBS_TOOL, VARIATIONS_TOOL } from "../lib/shape";
+import { VariationsCard } from "./VariationsCard";
 
 type PermissionItem = Extract<ChatItem, { type: "permission" }>;
 
@@ -48,7 +50,7 @@ export function docksInPlaceOfBox(item: PermissionItem): boolean {
   if (item.decision !== null) return false;
   if (item.toolName === QUESTION_TOOL) return true;
   if (item.provider && item.provider !== "claude") return false;
-  return ![PLAN_TOOL, REPRODUCE_TOOL, APPROVAL_TOOL].includes(item.toolName);
+  return ![PLAN_TOOL, REPRODUCE_TOOL, APPROVAL_TOOL, VARIATIONS_TOOL, KNOBS_TOOL].includes(item.toolName);
 }
 
 /** `from`: the thread asking, for its question shown in its lead's chat. */
@@ -61,6 +63,7 @@ export function PermissionCard({ item, onDecide, docked = false, from }: { item:
   if (item.toolName === PLAN_TOOL) return <PlanCard item={item} onDecide={onDecide} />;
   if (item.toolName === REPRODUCE_TOOL) return <ReproduceCard item={item} onDecide={onDecide} />;
   if (item.toolName === APPROVAL_TOOL) return <ApprovalCard item={item} onDecide={onDecide} />;
+  if (item.toolName === VARIATIONS_TOOL) return <VariationsCard item={item} onDecide={onDecide} />;
   return <ToolCard item={item} onDecide={onDecide} docked={docked} />;
 }
 

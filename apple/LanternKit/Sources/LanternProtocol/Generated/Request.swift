@@ -21,6 +21,8 @@ public enum Request: Codable, Sendable, Hashable {
     /// the answers to the input Claude sent (see answers.rs).
     case answer(Answer)
     case wake(Wake)
+    /// One picture of a waiting Variations card (`index`, from 0), as a RemoteImage (a JPEG at most 1568 px). Only with "shapeitlive".
+    case permissionImage(PermissionImage)
     /// Closes a chat on the Mac, as closing it in the window's sidebar does (its conversation stays in History). Refused while
     /// the chat is working or waiting on someone (stop it first), and for a team's Lead or agent (the window decides that).
     /// Only sent to a Mac whose Welcome lists "close" in `features`: an older Mac ends the connection at a request it doesn't know.
@@ -421,6 +423,38 @@ public enum Request: Codable, Sendable, Hashable {
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(slot, forKey: .slot)
+        }
+    }
+
+    public struct PermissionImage: Codable, Sendable, Hashable {
+        public var index: Int
+        public var requestId: String
+        public var slot: String
+
+        public init(index: Int, requestId: String, slot: String) {
+            self.index = index
+            self.requestId = requestId
+            self.slot = slot
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case index
+            case requestId = "request_id"
+            case slot
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            index = try c.decode(Int.self, forKey: .index)
+            requestId = try c.decode(String.self, forKey: .requestId)
+            slot = try c.decode(String.self, forKey: .slot)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(index, forKey: .index)
+            try c.encode(requestId, forKey: .requestId)
             try c.encode(slot, forKey: .slot)
         }
     }
@@ -1822,6 +1856,7 @@ public enum Request: Codable, Sendable, Hashable {
         case "interrupt": self = .interrupt(try Interrupt(from: decoder))
         case "answer": self = .answer(try Answer(from: decoder))
         case "wake": self = .wake(try Wake(from: decoder))
+        case "permission_image": self = .permissionImage(try PermissionImage(from: decoder))
         case "close": self = .close(try Close(from: decoder))
         case "close_check": self = .closeCheck(try CloseCheck(from: decoder))
         case "rename": self = .rename(try Rename(from: decoder))
@@ -1911,6 +1946,9 @@ public enum Request: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .wake(payload):
             try c.encode("wake", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .permissionImage(payload):
+            try c.encode("permission_image", forKey: .tag)
             try payload.encode(to: encoder)
         case let .close(payload):
             try c.encode("close", forKey: .tag)

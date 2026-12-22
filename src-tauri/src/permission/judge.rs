@@ -47,7 +47,7 @@ pub type Judge = Arc<dyn AutoJudge>;
 
 /// Requests that are the user's by what they are, never a judge's: Lantern's approval and reproduce cards, a question put to
 /// the user, and a plan put to them.
-pub const USER_ONLY: &[&str] = &[super::helper::APPROVAL, super::helper::REPRODUCE, "AskUserQuestion", "ExitPlanMode"];
+pub const USER_ONLY: &[&str] = &[super::helper::APPROVAL, super::helper::REPRODUCE, "AskUserQuestion", "ExitPlanMode", crate::shape::VARIATIONS, crate::shape::KNOBS];
 
 /// Whether a judge may answer a request for `tool`.
 pub fn judged(tool: &str) -> bool {
@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn what_is_the_users_by_its_nature_is_never_judged() {
-        for tool in ["Approval", "Reproduce", "AskUserQuestion", "ExitPlanMode"] {
+        for tool in ["Approval", "Reproduce", "AskUserQuestion", "ExitPlanMode", "Variations", "Knobs"] {
             assert!(!judged(tool), "{tool}");
         }
         for tool in ["Bash", "Write", "Edit", "WebFetch", "mcp__lantern__enter_worktree", "Skill"] {

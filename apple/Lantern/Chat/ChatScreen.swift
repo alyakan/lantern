@@ -139,7 +139,6 @@ struct ChatScreen: View {
             if let current = decide {
                 DecideSheet(request: $decide, current: current)
                     .themed()
-                    .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
         }

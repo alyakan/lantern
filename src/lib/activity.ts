@@ -101,7 +101,7 @@ export function sameRow(a: Row, b: Row): boolean {
 }
 
 /** Cards that stay in the conversation once answered, instead of folding into the turn's activity. */
-const KEPT_CARDS = ["ExitPlanMode", "Reproduce", "Approval", "AskUserQuestion"];
+const KEPT_CARDS = ["ExitPlanMode", "Reproduce", "Approval", "AskUserQuestion", "Variations", "Knobs"];
 
 function lastIndexWhere<T>(xs: T[], pred: (x: T) => boolean): number {
   for (let i = xs.length - 1; i >= 0; i--) if (pred(xs[i])) return i;

@@ -303,6 +303,16 @@ struct HeroTests {
         #expect(h.slot == "a" && h.requestId == "a1")
     }
 
+    @Test func aCardOfVersionsIsLookedAtInItsSheetNeverAllowedOnHome() throws {
+        let list = cards([wait("v1", tool: "Variations", input: #"{"title":"Readiness card","variations":[{"label":"A"},{"label":"B"}]}"#)], chats: [chat()])
+        let h = try #require(heroOf(list))
+        #expect(h.ask == "Pick a version: Readiness card")
+        #expect(!h.allows, "an Allow is no pick: the Mac would refuse it")
+        #expect(h.code == nil)
+        let knobs = try #require(heroOf(cards([wait("k1", tool: "Knobs", input: #"{"title":"Readiness card"}"#)], chats: [chat()])))
+        #expect(!knobs.allows)
+    }
+
     @Test func aQuestionAsksItAndIsAnsweredInItsSheet() throws {
         let list = cards([wait("q", tool: "AskUserQuestion", input: #"{"questions":[{"question":"Which way?","header":"W","options":[{"label":"A"}]}]}"#)],
                          chats: [chat(project: "fuelfox")])

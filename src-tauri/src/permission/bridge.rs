@@ -38,6 +38,8 @@ pub struct Pending {
 struct Waiting {
     tx: oneshot::Sender<BridgeResponse>,
     asked: Pending,
+    /// A Variations card's pictures as they were shrunk when it was asked: shown from here, and gone with the card.
+    images: Vec<crate::shape_images::Prepared>,
 }
 
 fn now_ms() -> u64 {
@@ -180,7 +182,7 @@ impl PermissionBridge {
             Ok(Ok(n)) if n > 0 => {}
             _ => return,
         }
-        let Ok(req) = serde_json::from_str::<BridgeRequest>(&line) else { return };
+        let Ok(mut req) = serde_json::from_str::<BridgeRequest>(&line) else { return };
         // An orchestra call is no permission prompt: it never becomes a card, and it is answered here.
         if req.orchestra {
             let orchestra = self.orchestra.lock().unwrap().clone();
@@ -239,6 +241,27 @@ impl PermissionBridge {
             }
             return;
         }
+        // A Variations card: its pictures are read and shrunk now, once, and any that won't do (not a picture, outside the chat's
+        // folder and the temp folders…) refuses the whole card, naming it. The card is told labels and sizes, never paths.
+        let mut images = Vec::new();
+        if req.tool_name == crate::shape::VARIATIONS {
+            let folder = self.folder().map(PathBuf::from);
+            let input = req.input.clone();
+            let prepared = tokio::task::spawn_blocking(move || crate::shape_images::prepare_all(folder.as_deref(), &input)).await.unwrap_or_else(|e| Err(e.to_string()));
+            match prepared {
+                Ok((shown, pictures)) => {
+                    req.input = shown;
+                    images = pictures;
+                }
+                Err(why) => {
+                    let resp = BridgeResponse { allow: false, message: Some(why), updated_input: None, failed: true };
+                    if let Ok(json) = serde_json::to_string(&resp) {
+                        let _ = write.write_all(format!("{json}\n").as_bytes()).await;
+                    }
+                    return;
+                }
+            }
+        }
         // The helper sends nothing after its request, so its read half only tells us when it has gone.
         let mut read = reader.into_inner().into_inner();
         let id = format!("perm-{}-{}", self.run, self.counter.fetch_add(1, Ordering::SeqCst) + 1);
@@ -291,7 +314,7 @@ impl PermissionBridge {
             None => req.input,
         };
         let asked = Pending { request_id: id.clone(), tool_name: req.tool_name.clone(), input: shown.clone(), at: now_ms() };
-        self.pending.lock().unwrap().insert(id.clone(), Waiting { tx, asked });
+        self.pending.lock().unwrap().insert(id.clone(), Waiting { tx, asked, images });
         sink(UiEvent::PermissionRequested { request_id: id.clone(), tool_name: req.tool_name, input: shown });
         tokio::select! {
             // A dropped sender (cancel_all) closes the connection; the helper then denies.
@@ -379,6 +402,11 @@ impl PermissionBridge {
             Some(waiting) => waiting.tx.send(BridgeResponse { allow, message, updated_input, failed: false }).is_ok(),
             None => false,
         }
+    }
+
+    /// A picture of a waiting Variations card, as it was shrunk when the card was asked (None once it is answered or withdrawn).
+    pub fn pending_image(&self, request_id: &str, index: usize) -> Option<crate::shape_images::Prepared> {
+        self.pending.lock().unwrap().get(request_id).and_then(|w| w.images.get(index).cloned())
     }
 
     /// The prompts waiting for an answer, the oldest first.
@@ -684,6 +712,92 @@ mod tests {
         };
         assert!(bridge.respond(&id, true, Some("go ahead".into()), None));
         assert_eq!(asked.await.unwrap(), BridgeResponse { allow: true, message: Some("go ahead".into()), updated_input: None, failed: false });
+    }
+
+    /// A 1 x 1 PNG, written into `dir`.
+    fn dot(dir: &Path, name: &str) -> String {
+        use base64::Engine;
+        let png = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==").unwrap();
+        std::fs::write(dir.join(name), png).unwrap();
+        dir.join(name).display().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_variations_card_shows_labels_and_sizes_never_paths_keeps_the_pictures_until_answered_and_is_the_users_alone() {
+        let (bridge, mut rx, dir) = setup();
+        bridge.set_folder(dir.path());
+        for scope in [Scope::Chat, Scope::Folder] {
+            assert!(bridge.add_rule(scope, Rule { tool: crate::shape::VARIATIONS.into(), matcher: rules::Matcher::Any }).is_err());
+        }
+        let (a, b) = (dot(dir.path(), "a.png"), dot(dir.path(), "b.png"));
+        let asked = ask_tool_in_background(&bridge, crate::shape::VARIATIONS, json!({"title": "Corners", "variations": [{"label": "A", "image_path": a, "note": "now"}, {"label": "B", "image_path": b}]}));
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, tool_name, input } => {
+                assert_eq!(tool_name, "Variations");
+                assert_eq!(input, json!({"title": "Corners", "variations": [{"label": "A", "width": 1, "height": 1, "note": "now"}, {"label": "B", "width": 1, "height": 1}]}));
+                request_id
+            }
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(bridge.pending()[0].input["variations"][0]["label"], "A", "a phone that comes later is shown the same card");
+        let picture = bridge.pending_image(&id, 1).expect("the picture is kept for the card");
+        assert_eq!((picture.width, picture.height), (1, 1));
+        assert!(bridge.pending_image(&id, 2).is_none() && bridge.pending_image("perm-nope", 0).is_none());
+        let answer = r#"{"choice":"use","index":0}"#;
+        assert!(bridge.respond(&id, true, Some(answer.into()), None));
+        assert_eq!(asked.await.unwrap(), BridgeResponse { allow: true, message: Some(answer.into()), updated_input: None, failed: false });
+        assert!(bridge.pending_image(&id, 0).is_none(), "once answered the pictures are dropped");
+    }
+
+    #[tokio::test]
+    async fn a_variations_card_with_a_picture_that_will_not_do_is_refused_at_once_with_no_card_and_says_which() {
+        let (bridge, mut rx, dir) = setup();
+        bridge.set_folder(dir.path());
+        let good = dot(dir.path(), "a.png");
+        std::fs::write(dir.path().join("notes.png"), "not a picture").unwrap();
+        for (path, says) in [
+            (dir.path().join("notes.png").display().to_string(), "isn't a picture"),
+            (dir.path().join("gone.png").display().to_string(), "isn't a file Lantern can read"),
+            ("/etc/hosts".to_string(), "inside this chat's folder or in /tmp"),
+        ] {
+            let r = ask_tool_in_background(&bridge, crate::shape::VARIATIONS, json!({"title": "t", "variations": [{"label": "A", "image_path": good}, {"label": "B", "image_path": path}]})).await.unwrap();
+            assert!(!r.allow && r.failed, "{path}");
+            assert!(r.message.unwrap().contains(says), "{path}");
+        }
+        assert!(bridge.pending().is_empty());
+        assert!(rx.try_recv().is_err(), "no card was shown");
+    }
+
+    #[tokio::test]
+    async fn a_variations_card_that_is_cancelled_or_withdrawn_drops_its_pictures() {
+        let (bridge, mut rx, dir) = setup();
+        bridge.set_folder(dir.path());
+        let a = dot(dir.path(), "a.png");
+        let input = json!({"title": "t", "variations": [{"label": "A", "image_path": a}, {"label": "B", "image_path": a}]});
+        let asked = ask_tool_in_background(&bridge, crate::shape::VARIATIONS, input.clone());
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, .. } => request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert!(bridge.pending_image(&id, 0).is_some());
+        assert_eq!(bridge.cancel_all(), vec![id.clone()]);
+        assert!(bridge.pending_image(&id, 0).is_none());
+        assert!(!asked.await.unwrap().allow);
+        // The helper goes away: the card is withdrawn, and the pictures with it.
+        let mut helper = UnixStream::connect(&bridge.socket_path).await.unwrap();
+        let req = BridgeRequest::permission(crate::shape::VARIATIONS.into(), input, None);
+        helper.write_all(format!("{}\n", serde_json::to_string(&req).unwrap()).as_bytes()).await.unwrap();
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, .. } => request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert!(bridge.pending_image(&id, 0).is_some());
+        drop(helper);
+        match next_event(&mut rx).await {
+            UiEvent::PermissionWithdrawn { request_id } => assert_eq!(request_id, id),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(bridge.pending_image(&id, 0).is_none());
     }
 
     fn orchestra_call() -> BridgeRequest {

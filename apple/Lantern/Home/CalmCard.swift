@@ -103,7 +103,6 @@ struct DecideSheetModifier: ViewModifier {
                     .animation(.smooth(duration: 0.35), value: current.requestId)
                     .themed()
                     .environment(model)
-                    .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
         }

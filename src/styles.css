@@ -4150,3 +4150,16 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .story-full-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: calc(13px * var(--font-scale)); }
 .story-full-box img { max-width: 100%; max-height: calc(90vh - 70px); object-fit: contain; border-radius: var(--radius-chip); }
 @media (prefers-reduced-motion: reduce) { .story-step.current .story-step-mark { animation: none; } }
+
+/* Shape it live: the Variations card. */
+.variations-card .variations-row { display: flex; gap: 12px; overflow-x: auto; padding: 6px 2px 10px; scroll-snap-type: x proximity; }
+.variation { flex: 0 0 auto; margin: 0; scroll-snap-align: center; border: 2px solid transparent; border-radius: var(--radius-md); padding: 4px; cursor: pointer; }
+.variation.on { border-color: var(--accent); }
+.variation-frame { position: relative; line-height: 0; }
+.variation-frame img, .variation-wait { display: block; height: 340px; width: auto; max-width: 70vw; border-radius: var(--radius-inner); background: var(--field); cursor: crosshair; user-select: none; }
+.variation-wait { display: grid; place-items: center; min-width: 140px; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); line-height: 1.4; }
+.variation figcaption { margin-top: 6px; font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
+.variation-pin { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--field); box-shadow: var(--shadow); pointer-events: none; }
+.variations-help { margin: 2px 0 8px; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
+.variations-hint { margin: 4px 0 0; font-size: calc(12px * var(--font-scale)); color: var(--accent-text, var(--text-2)); }
+@media (prefers-reduced-motion: reduce) { .variations-card .variations-row { scroll-behavior: auto; } }

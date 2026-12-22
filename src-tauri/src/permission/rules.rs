@@ -58,7 +58,7 @@ pub struct RuleEntry {
 
 /// Tools no rule answers: their card carries something the user must read or answer (a plan, a question, a bug to
 /// reproduce, an action to approve: an approval is for that one call, so nothing can be remembered for it).
-const NEVER_AUTO: &[&str] = &["ExitPlanMode", "AskUserQuestion", "Reproduce", "Approval"];
+const NEVER_AUTO: &[&str] = &["ExitPlanMode", "AskUserQuestion", "Reproduce", "Approval", "Variations", "Knobs"];
 /// Lantern's own MCP tools (its permission prompt, reproduce and approval requests), which are never a rule's tool.
 const OWN_TOOL_PREFIX: &str = "mcp__lantern__";
 /// Whether `tool` is one nobody answers on the user's behalf, a rule or a coordinator: the tools no rule answers (a plan, a
@@ -822,7 +822,7 @@ mod tests {
 
     #[test]
     fn tools_no_rule_answers_are_never_matched() {
-        for tool in ["ExitPlanMode", "AskUserQuestion", "Reproduce", "Approval", "mcp__lantern__approve", "mcp__lantern__reproduce", "mcp__lantern__request_approval"] {
+        for tool in ["ExitPlanMode", "AskUserQuestion", "Reproduce", "Approval", "Variations", "Knobs", "mcp__lantern__approve", "mcp__lantern__reproduce", "mcp__lantern__request_approval", "mcp__lantern__show_variations", "mcp__lantern__show_knobs"] {
             let r = Rule { tool: tool.into(), matcher: Matcher::Any };
             assert!(!matches(&r, tool, &json!({"x": 1})), "{tool}");
         }

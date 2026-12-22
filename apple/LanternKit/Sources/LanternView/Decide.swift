@@ -28,6 +28,7 @@ private let staysInChat = ["ExitPlanMode"]
 public func docksInPlaceOfBox(_ item: PromptItem) -> Bool {
     guard item.state == .open else { return false }
     if item.toolName == "AskUserQuestion" { return true }
+    if isShapeCard(item.toolName) { return false }
     if staysInChat.contains(item.toolName) || approvalOf(item.toolName, item.input) != nil { return false }
     guard promptView(item.toolName, item.input).kind == .allow else { return false }
     guard let preview = diffPreviewOf(item.toolName, item.input) else { return true }

@@ -15,7 +15,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// since a Mac that doesn't know a request ends the connection.
 /// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
 pub const FILES: &str = "files";
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE];
 
 /// A phone's messages go in a line of their own on the Mac (gateway::send_line): one sent while the link drops still goes, and
 /// sent again it waits for the first and is told how that went. A phone may send again what was lost with the link.
@@ -26,6 +26,10 @@ pub const COORDINATOR: &str = "coordinator";
 /// A coordinator may answer its threads' harmless permission requests itself, when the user lets it: RemoteChat's `answers_approvals`
 /// and the request SetAnswerApprovals. (It does so only while the chat's Permissions are Auto; the Mac keeps the switch either way.)
 pub const ANSWER_APPROVALS: &str = "answerapprovals";
+/// The Mac shows version and knob cards (the tools show_variations and show_knobs): a prompt named "Variations" or "Knobs", answered
+/// with the card's own choice (a JSON message, see shape.rs) and its pictures fetched one by one (Request::PermissionImage). A phone
+/// that doesn't say it can read them is told "needs the desktop" instead, and never shown the card as an Allow or Deny.
+pub const SHAPE_IT_LIVE: &str = "shapeitlive";
 
 /// Calmer threads: RemoteChat's `progress` (a thread's checklist progress for its pill), and the requests ThreadStory (its goal, steps,
 /// facts, pictures and merge proposal, which the story header and the Ready to merge sheet both show), ThreadPicture (one of those
@@ -73,7 +77,7 @@ pub const IMAGE_BYTES_MAX: usize = 3 << 20;
 pub const IMAGES_TOTAL_MAX: usize = 5 << 20;
 
 /// What the first bytes of each kind of picture say it is (WebP is "RIFF", four bytes of size, then "WEBP").
-fn kind_of(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn kind_of(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("image/jpeg")
     } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
@@ -296,6 +300,15 @@ impl RemoteEvent {
 /// `to_remote`, without what a phone that can't read extras would choke on.
 pub fn to_remote_for(event: &UiEvent, extras: bool) -> Option<RemoteEvent> {
     to_remote(event).filter(|e| extras || !e.is_extra())
+}
+
+/// `to_remote_for`, and for a phone that can't read version and knob cards (`shape`: it said SHAPE_IT_LIVE) such a card is a
+/// note that it waits on the Mac, never a prompt the phone could Allow.
+pub fn to_remote_caps(event: &UiEvent, extras: bool, shape: bool) -> Option<RemoteEvent> {
+    match to_remote_for(event, extras)? {
+        RemoteEvent::PermissionRequested { tool_name, .. } if !shape && crate::shape::is_card(&tool_name) => Some(RemoteEvent::NeedsDesktop { what: "Claude shows you something to choose from on your Mac.".into() }),
+        e => Some(e),
+    }
 }
 
 /// The most background tasks a phone is told of (each one's description cut short too).
@@ -1584,6 +1597,8 @@ pub enum Request {
         answers: Option<std::collections::BTreeMap<String, String>>,
     },
     Wake { slot: String },
+    /// One picture of a waiting Variations card (`index`, from 0), as a RemoteImage (a JPEG at most 1568 px). Only with "shapeitlive".
+    PermissionImage { slot: String, request_id: String, index: u32 },
     /// Closes a chat on the Mac, as closing it in the window's sidebar does (its conversation stays in History). Refused while
     /// the chat is working or waiting on someone (stop it first), and for a team's Lead or agent (the window decides that).
     /// Only sent to a Mac whose Welcome lists "close" in `features`: an older Mac ends the connection at a request it doesn't know.
@@ -2161,6 +2176,28 @@ mod tests {
         let card: Request = serde_json::from_str(r#"{"op":"live_activity","card":{"slot":"a","token":"ab","project":"p","since":5}}"#).unwrap();
         assert_eq!(card, Request::LiveActivity { start_token: None, card: Some(RemoteLiveCard { slot: "a".into(), token: "ab".into(), project: "p".into(), since: 5, summary: None }) });
         assert!(FEATURES.contains(&"liveactivity"));
+    }
+
+    #[test]
+    fn a_picture_of_a_card_is_a_request_only_a_mac_that_lists_shapeitlive_takes() {
+        let ask: Request = serde_json::from_str(r#"{"op":"permission_image","slot":"a","request_id":"v1","index":2}"#).unwrap();
+        assert_eq!(ask, Request::PermissionImage { slot: "a".into(), request_id: "v1".into(), index: 2 });
+        assert_eq!(serde_json::to_value(&ask).unwrap(), serde_json::json!({"op": "permission_image", "slot": "a", "request_id": "v1", "index": 2}));
+        assert!(FEATURES.contains(&"shapeitlive") && FEATURES.contains(&SHAPE_IT_LIVE));
+        // A picture's index is a number, never a negative or a word.
+        assert!(serde_json::from_str::<Request>(r#"{"op":"permission_image","slot":"a","request_id":"v1","index":-1}"#).is_err());
+    }
+
+    #[test]
+    fn a_card_of_versions_or_knobs_is_a_note_for_a_phone_that_cannot_read_it_and_any_other_prompt_is_not() {
+        let card = |tool: &str| UiEvent::PermissionRequested { request_id: "r".into(), tool_name: tool.into(), input: serde_json::json!({"title": "t"}) };
+        for tool in ["Variations", "Knobs"] {
+            assert!(matches!(to_remote_caps(&card(tool), true, true), Some(RemoteEvent::PermissionRequested { .. })), "{tool} as it is");
+            assert!(matches!(to_remote_caps(&card(tool), true, false), Some(RemoteEvent::NeedsDesktop { .. })), "{tool} told as a note");
+        }
+        for tool in ["Bash", "Approval", "AskUserQuestion"] {
+            assert!(matches!(to_remote_caps(&card(tool), true, false), Some(RemoteEvent::PermissionRequested { .. })), "{tool} is not held back");
+        }
     }
 
     #[test]

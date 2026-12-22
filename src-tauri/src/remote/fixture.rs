@@ -205,6 +205,10 @@ impl Host for FixtureHost {
         Box::pin(async move { result })
     }
 
+    fn permission_image(&self, _: &str, _: &str, _: usize) -> BoxFut<Option<crate::shape_images::Prepared>> {
+        Box::pin(async { None })
+    }
+
     fn wake(&self, slot: &str) -> Result<(), String> {
         self.bus.publish(slot, UiEvent::SessionStarted { session_id: format!("session-{slot}"), model: "fixture".into(), cwd: "/Users/you/dev/lantern".into(), permission_mode: "auto".into(), claude_version: "fixture".into() });
         Ok(())

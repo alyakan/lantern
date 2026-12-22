@@ -1,6 +1,6 @@
 // Dev-only fake backend so the UI can be designed in a plain browser: `npm run dev`, then open /?mock.
 // It answers the app's Tauri commands and plays a scripted Claude turn. Never imported in production builds.
-// Address flags: ?mock (no folder), ?mock=ready (a folder, empty chat), ?mock=demo (a scripted turn), &more, &rich (a long reply with code blocks, a table and quotes), &longprompt (a long message of yours), &bgend, &allow, and
+// Address flags: &say=<words> (the message the demo sends, e.g. &say=show+variations), ?mock (no folder), ?mock=ready (a folder, empty chat), ?mock=demo (a scripted turn), &more, &rich (a long reply with code blocks, a table and quotes), &longprompt (a long message of yours), &bgend, &allow, and
 // &providers: a second, fake agent CLI ("Codex", without Auto mode, advisor, skills or dollar cost) beside Claude Code.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
@@ -682,6 +682,39 @@ async function playApprovalTurn(slot: string) {
   await send({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.01, tokens: 12_000, session_cost_usd: 0.01, session_tokens: 12_000, duration_ms: 3000, auth_hint: false, denied: 0, context_window: 1_000_000 });
 }
 
+/** Three versions of a readiness card, drawn as pictures (what show_variations would be sent from the simulator). */
+const VARIATION_LABELS = ["Round ring", "Flat bar", "Tiles"];
+function variationPicture(i: number): { media_type: string; data: string } {
+  const accent = ["#d4881c", "#3f6f5a", "#6b5bb5"][i] ?? "#d4881c";
+  const body = [
+    `<circle cx="150" cy="170" r="64" fill="none" stroke="#efe6d6" stroke-width="22"/><circle cx="150" cy="170" r="64" fill="none" stroke="${accent}" stroke-width="22" stroke-linecap="round" stroke-dasharray="290 402" transform="rotate(-90 150 170)"/><text x="150" y="180" font-size="30" font-weight="700" text-anchor="middle" fill="#2a2118">72</text>`,
+    `<rect x="40" y="150" width="220" height="26" rx="6" fill="#efe6d6"/><rect x="40" y="150" width="158" height="26" rx="6" fill="${accent}"/><text x="40" y="210" font-size="20" font-weight="700" fill="#2a2118">Ready 72%</text>`,
+    [0, 1, 2, 3].map((n) => `<rect x="${52 + (n % 2) * 100}" y="${120 + Math.floor(n / 2) * 76}" width="88" height="64" rx="14" fill="${n < 3 ? accent : "#efe6d6"}"/>`).join(""),
+  ][i] ?? "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420"><rect width="300" height="420" rx="28" fill="#fbf6ec"/><text x="28" y="56" font-size="22" font-weight="700" fill="#2a2118">Today</text>${body}</svg>`;
+  return { media_type: "image/svg+xml", data: btoa(svg) };
+}
+
+/** Claude shows versions of a screen (sent with "variations" in the message): the show_variations card, then what it does with the pick. */
+async function playVariationsTurn(slot: string) {
+  const send = sendTo(slot);
+  await send({ kind: "thinking", parent: null });
+  await sleep(400);
+  await streamText(send, "va:0", "I built three versions of the readiness card and photographed each on the simulator.");
+  await send({ kind: "tool_started", parent: null, tool_use_id: `va1-${slot}`, name: "mcp__lantern__show_variations", summary: "Readiness card" });
+  await send({
+    kind: "permission_requested",
+    request_id: `variations-${slot}`,
+    tool_name: "Variations",
+    input: { title: "Readiness card", variations: VARIATION_LABELS.map((label, i) => ({ label, width: 300, height: 420, ...(i === 0 ? { note: "The ring from the mockup." } : {}) })) },
+  });
+  const answered = await new Promise<boolean>((resolve) => (pendingPermission[slot] = resolve));
+  const said = lastNotes[slot] ?? "";
+  await send({ kind: "tool_finished", parent: null, tool_use_id: `va1-${slot}`, is_error: false, output: answered ? `The user answered: ${said}` : "The user closed the card without choosing. Nothing was picked." });
+  await streamText(send, "va:1", answered ? "Got it, building on that one." : "Understood, I'll leave the card as it is.");
+  await send({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.01, tokens: 12_000, session_cost_usd: 0.01, session_tokens: 12_000, duration_ms: 3000, auth_hint: false, denied: 0, context_window: 1_000_000 });
+}
+
 /** The workers a mock orchestra starts: what each is asked, does and says, and whether it stops to ask the user. */
 const MOCK_WORKERS = [
   { id: "w1", name: "Login form", branch: "lantern/login-form", brief: "Build the login form with inline validation, and its tests. Commit as you go.", ask: false, file: "src/auth/LoginForm.tsx", final: "The login form is built, with inline validation and 6 passing tests. Committed on lantern/login-form." },
@@ -1274,8 +1307,9 @@ function autoplay(allow: boolean, openOnly: boolean, history = false) {
     const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     const flags = new URLSearchParams(location.search);
     // &threads: the message asks for threads, so the mock coordinator starts three (their pills show over the box). &openthread then
-    // opens the login thread once its branch is proposed (its story header); &sheet opens its Ready to merge sheet.
-    setValue.call(box, flags.has("longprompt") ? LONG_PROMPT : flags.has("threads") ? "Use threads: one for the login form, one for signup validation and one to audit the API docs." : "Add retries with backoff to fetchJson for transient errors, then run the retry tests.");
+    // opens the login thread once its branch is proposed (its story header); &sheet opens its Ready to merge sheet. &say=... types
+    // that instead (the Shape it live cards: "show variations", "show knobs").
+    setValue.call(box, flags.get("say") ?? (flags.has("longprompt") ? LONG_PROMPT : flags.has("threads") ? "Use threads: one for the login form, one for signup validation and one to audit the API docs." : "Add retries with backoff to fetchJson for transient errors, then run the retry tests."));
     box.dispatchEvent(new Event("input", { bubbles: true }));
     await sleep(50);
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -2259,11 +2293,13 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
             turnCount[slot] = (turnCount[slot] ?? -1) + 1;
             return turnCount[slot];
           }
-          void (String(a.text).startsWith("/") ? playCommand(slot, String(a.text)) : /\bteam\b/i.test(String(a.text)) ? playTeamTurn(slot) : /\bask me\b/i.test(String(a.text)) ? playQuestionTurn(slot) : /\bapproval\b/i.test(String(a.text)) ? playApprovalTurn(slot) : /\bworkflow\b/i.test(String(a.text)) ? playWorkflowTurn(slot) : /\bkeep going\b/i.test(String(a.text)) ? playLongTurn(slot) : /\bquick\b|^\[Lantern: the user changed this chat's settings/i.test(String(a.text)) ? playQuickTurn(slot) : mode === "steps" ? playStepByStep(slot, String(a.text)) : playTurn(slot));
+          void (String(a.text).startsWith("/") ? playCommand(slot, String(a.text)) : /\bteam\b/i.test(String(a.text)) ? playTeamTurn(slot) : /\bask me\b/i.test(String(a.text)) ? playQuestionTurn(slot) : /\bapproval\b/i.test(String(a.text)) ? playApprovalTurn(slot) : /\bvariations\b/i.test(String(a.text)) ? playVariationsTurn(slot) : /\bworkflow\b/i.test(String(a.text)) ? playWorkflowTurn(slot) : /\bkeep going\b/i.test(String(a.text)) ? playLongTurn(slot) : /\bquick\b|^\[Lantern: the user changed this chat's settings/i.test(String(a.text)) ? playQuickTurn(slot) : mode === "steps" ? playStepByStep(slot, String(a.text)) : playTurn(slot));
           // Like the backend: the turn's number.
           turnCount[slot] = (turnCount[slot] ?? -1) + 1;
           return turnCount[slot];
         }
+        case "permission_image":
+          return variationPicture(Number(a.index));
         case "respond_permission":
           lastNotes[String(a.slot)] = (a.message as string | null) ?? undefined;
           lastAnswers[String(a.slot)] = (a.updatedInput as { answers?: Record<string, string> } | null)?.answers;

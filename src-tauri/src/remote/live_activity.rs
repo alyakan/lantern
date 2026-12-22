@@ -106,7 +106,8 @@ impl Needs {
         match tool {
             "Bash" | "BashOutput" | "KillShell" => Needs::Command,
             "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => Needs::Edit,
-            "AskUserQuestion" => Needs::Question,
+            // The cards of show_variations and show_knobs are a choice to make in the app, never an Allow on a lock screen.
+            "AskUserQuestion" | "Variations" | "Knobs" => Needs::Question,
             "mcp__lantern__request_approval" | "ExitPlanMode" => Needs::Approval,
             _ => Needs::Tool,
         }

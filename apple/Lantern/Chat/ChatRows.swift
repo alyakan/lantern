@@ -401,6 +401,10 @@ private struct PromptCard: View {
                         .opacity(sent == true ? 0 : 1)
                 }
                 .padding(.top, 4)
+            } else if item.toolName == variationsTool {
+                // Versions of a screen are looked at on a page of their own: swiped through, pointed at, then chosen.
+                choice("Choose a version", primary: true) { open() }
+                    .padding(.top, 4)
             } else {
                 // A plan, a change too long to read here, or a question of several parts: read it whole before deciding.
                 choice("Review", primary: true) { open() }
@@ -455,7 +459,7 @@ private struct PromptCard: View {
         let title = view.title.hasSuffix("?") ? String(view.title.dropLast()) : view.title
         let how: String = switch item.state {
         case .withdrawn: "No longer pending"
-        case .allowed: view.kind == .question ? (item.answer.map { "Answered: \($0)" } ?? "Answered") : "Allowed"
+        case .allowed: isShapeCard(item.toolName) ? (item.answer ?? "Answered") : view.kind == .question ? (item.answer.map { "Answered: \($0)" } ?? "Answered") : "Allowed"
         default: view.kind == .question ? "Declined" : "Denied"
         }
         let by = item.by.map { " on \($0)" } ?? ""

@@ -1512,6 +1512,26 @@ public final class Sync {
         _ = try await ask(.approveThreadMerge(.init(confirmed: confirmed, slot: slot, token: token)))
     }
 
+    // MARK: Shape it live
+
+    /// Whether the Mac shows Claude's version and knob cards to this phone (and serves their pictures).
+    public var hasShapeItLive: Bool { has("shapeitlive") }
+
+    /// One picture (a JPEG) of the Variations card `requestId` is waiting on, by its place in the card.
+    public func variationImage(_ slot: String, requestId: String, index: Int) async throws -> RemoteImage {
+        try need("shapeitlive", "Update Lantern on your Mac to see this.")
+        return try await ask(.permissionImage(.init(index: index, requestId: requestId, slot: slot)), as: RemoteImage.self)
+    }
+
+    /// Answers a Variations card with its choice (Shape.swift's JSON). The Mac reads it as the card's own answer, never as an Allow.
+    /// `words` is what the card says once answered ("You picked Bar").
+    public func answerCard(_ slot: String, requestId: String, message: String, words: String) async throws {
+        try need("shapeitlive", "Update Lantern on your Mac to see this.")
+        defer { Task { await self.refreshWaiting() } }
+        _ = try await ask(.answer(.init(allow: true, answers: nil, message: message, requestId: requestId, slot: slot)))
+        apply(.answeredWith(slot: slot, requestId: requestId, text: words))
+    }
+
     // MARK: Terminal
 
     /// Runs a command typed after "!" on the Mac, in the chat's folder; the id it was given. Its card fills in as events come.

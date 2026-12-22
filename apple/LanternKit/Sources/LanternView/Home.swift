@@ -466,7 +466,7 @@ public func heroOf(_ all: [Card], in only: String? = nil, skipping: Set<String> 
         slot: c.waiting.slot, requestId: c.waiting.requestId, kicker: project.isEmpty ? "Needs you" : "Needs you · \(project)",
         title: c.waiting.chatTitle ?? c.chat?.title ?? "A chat", ask: c.view.title,
         code: approval == nil && c.view.kind == .allow ? c.view.detail : nil, note: approval.flatMap { $0.why.isEmpty ? nil : $0.why },
-        allows: c.view.kind == .allow, more: others == 0 ? nil : others == 1 ? "1 more needs you" : "\(others) more need you",
+        allows: c.view.kind == .allow && !isShapeCard(c.waiting.toolName), more: others == 0 ? nil : others == 1 ? "1 more needs you" : "\(others) more need you",
         thread: c.thread.map { "Thread in \($0)" }
     )
 }
