@@ -305,6 +305,11 @@ final class FootTracker {
         if pinned { unseen = 0 }
     }
 
+    #if DEBUG
+    /// The motion demo stands in for a finger that scrolled the reader away from the foot.
+    func readerLeft() { pinned = false }
+    #endif
+
     func measured(_ height: CGFloat) {
         if abs(height - inset) > 0.5 { inset = height }
     }
@@ -332,7 +337,7 @@ private struct FootFollowing: ViewModifier {
         content
             .onScrollPhaseChange { _, new in tracker.phase = new }
             .onScrollGeometryChange(for: Bool.self) { geo in
-                let toFoot = geo.contentSize.height + geo.contentInsets.bottom - geo.contentOffset.y - geo.containerSize.height
+                let toFoot = geo.contentSize.height + geo.contentInsets.bottom - geo.visibleRect.maxY
                 return Foot.pinned(distance: toFoot)
             } action: { _, atFoot in
                 tracker.moved(atFoot: atFoot)

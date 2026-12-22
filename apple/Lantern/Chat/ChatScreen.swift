@@ -120,7 +120,7 @@ struct ChatScreen: View {
                 // `-fixture chat -at motion`: a scripted turn to watch the chat's motion (Replay in Lantern's knobs plays it again).
                 chatList(rows: rows, now: now)
                     .task(id: Tweaks.replayCount) {
-                        await MotionDemo.run(model: model, slot: slot, say: { draft = $0; send(asCommand: false) }, scrollUp: { position.scrollTo(edge: .top) })
+                        await MotionDemo.run(model: model, slot: slot, say: { draft = $0; send(asCommand: false) }, scrollUp: { position.scrollTo(edge: .top); foot.readerLeft() })
                     }
             #else
                 chatList(rows: rows, now: now)
