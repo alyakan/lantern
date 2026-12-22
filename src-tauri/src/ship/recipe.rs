@@ -198,8 +198,33 @@ fn placeholders(text: &str) -> Result<Vec<String>, String> {
 
 /// Programs that run the file named by their first argument: that argument has to be a script that can be pinned.
 const INTERPRETERS: [&str; 5] = ["bash", "sh", "zsh", "node", "python3"];
-/// Plain tools that run no project file by themselves.
+/// The two tools a step may use besides scripts, and the only commands of each that it may name. Both can be made to start any program
+/// (git: `-c`, aliases, `git-<name>` programs, `submodule foreach`, `--upload-pack=`; gh: aliases and extensions), so a step names one of
+/// these and nothing before it.
 const TOOLS: [&str; 2] = ["git", "gh"];
+const GIT_COMMANDS: [&str; 15] = ["push", "tag", "fetch", "log", "rev-parse", "merge-base", "status", "diff", "ls-remote", "cat-file", "rev-list", "show", "describe", "ls-files", "branch"];
+const GH_COMMANDS: [&str; 5] = ["api", "run", "release", "pr", "workflow"];
+/// Options that make git run a program or look somewhere else, whichever command they come after.
+const PROGRAM_OPTIONS: [&str; 11] = ["-c", "--config", "--upload-pack", "--receive-pack", "--exec", "--exec-path", "--git-dir", "--work-tree", "--namespace", "--config-env", "--ext-cmd"];
+
+/// The arguments of a git or gh step: the first is one of the commands listed (no option, alias or extension before it), and no argument
+/// is an option that starts a program (`-c`, `--upload-pack=...`) or a remote helper address (`ext::...`).
+fn check_tool_args(at: &str, name: &str, command: &[String]) -> Result<(), String> {
+    let (list, kind): (&[&str], &str) = if name == "git" { (&GIT_COMMANDS, "git") } else { (&GH_COMMANDS, "gh") };
+    let Some(first) = command.get(1) else {
+        return Err(format!("{at}: {kind} needs a command (one of {})", list.join(", ")));
+    };
+    if !list.contains(&first.as_str()) {
+        return Err(format!("{at}: {kind} {first:?} isn't allowed in a recipe: the first argument has to be one of {} (an option, an alias or an extension there could start any program)", list.join(", ")));
+    }
+    for arg in &command[2..] {
+        let option = arg.split('=').next().unwrap_or(arg);
+        if PROGRAM_OPTIONS.contains(&option) || arg.contains("::") || (arg.starts_with("-c") && !arg.starts_with("--")) {
+            return Err(format!("{at}: {kind} {first}: {arg:?} isn't allowed in a recipe, since it can start a program or reach outside the project"));
+        }
+    }
+    Ok(())
+}
 /// Where an absolute program may be: the system's own places, not a folder anyone could put a file in.
 const SYSTEM_DIRS: [&str; 4] = ["/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/"];
 
@@ -207,10 +232,11 @@ const SYSTEM_DIRS: [&str; 4] = ["/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/h
 /// name (see `pinned_paths`), so a command has to be one of
 /// - a script file that can be pinned, run by itself (`scripts/release/x.sh`),
 /// - a known interpreter (bash, sh, zsh, node, python3) given such a script file first (an option like `-c` or `-e` can't be checked),
-/// - or git or gh.
+/// - or git or gh, with one of a short list of commands first and no option that starts a program (see `check_tool_args`).
 ///
 /// Other programs run files, or other programs, that no check here can see (`npm run`, `make`, `fastlane`, `env`, `xcrun`, `osascript`,
-/// `find -exec`, a file in /tmp), so they never get as far as being left out of the pins without a word.
+/// `find -exec`, a file in /tmp), so they never get as far as being left out of the pins without a word. git and gh are the same: with
+/// `-c`, an alias or an extension in front of the command they would start any program.
 fn check_runs_pinned_files(at: &str, command: &[String]) -> Result<(), String> {
     let program = command[0].as_str();
     // The program is a bare name, or a file in one of the system's own folders (`/bin/bash`), or a script of the project.
@@ -226,10 +252,10 @@ fn check_runs_pinned_files(at: &str, command: &[String]) -> Result<(), String> {
             }
             Err(format!("{at}: {name} has to be given a script file to run, as a path with an extension like scripts/release/x.sh (an option such as -c, or a file that isn't a plain relative path, can't be checked)"))
         }
-        Some(name) if TOOLS.contains(&name) => Ok(()),
+        Some(name) if TOOLS.contains(&name) => check_tool_args(at, name, command),
         // Run by itself it is found by its path from the project's folder; a bare name would be looked for on the PATH instead.
         _ if program.contains('/') && script_path(program).is_some() => Ok(()),
-        _ => Err(format!("{at}: {program:?} can't be run from a recipe: a step is a script file of the project (like scripts/release/x.sh, alone or after bash, sh, zsh, node or python3), or git or gh. Anything else runs files that Lantern can't check are the ones on main")),
+        _ => Err(format!("{at}: {program:?} can't be run from a recipe: a step is a script file of the project (like scripts/release/x.sh, alone or after bash, sh, zsh, node or python3), or git or gh with a command from a short list (git push, tag, fetch, log, ...; gh api, run, release, ...). Anything else could run files or programs that Lantern can't check are the ones on main")),
     }
 }
 
@@ -669,6 +695,24 @@ mod tests {
             "[\"testflight.sh\"]",
             "[\"git-evil\"]",
             "[\"bash\", \"--rcfile\", \"x.sh\", \"scripts/release/testflight.sh\"]",
+            "[\"git\"]",
+            "[\"git\", \"-c\", \"core.sshCommand=x\", \"push\"]",
+            "[\"git\", \"--exec-path=/tmp\", \"push\"]",
+            "[\"git\", \"-C\", \"/tmp\", \"status\"]",
+            "[\"git\", \"co\"]",
+            "[\"git\", \"evil\"]",
+            "[\"git\", \"submodule\", \"foreach\", \"x\"]",
+            "[\"git\", \"config\", \"alias.x\", \"!x\"]",
+            "[\"git\", \"fetch\", \"--upload-pack=x\", \"origin\"]",
+            "[\"git\", \"push\", \"--receive-pack=x\", \"origin\"]",
+            "[\"git\", \"push\", \"--exec=x\", \"origin\"]",
+            "[\"git\", \"push\", \"origin\", \"-c\"]",
+            "[\"git\", \"ls-remote\", \"ext::sh -c x\"]",
+            "[\"gh\"]",
+            "[\"gh\", \"alias\", \"set\", \"x\", \"y\"]",
+            "[\"gh\", \"extension\", \"install\", \"x/y\"]",
+            "[\"gh\", \"--repo\", \"a/b\", \"run\", \"list\"]",
+            "[\"gh\", \"somextension\"]",
         ] {
             let err = parse(&edit(publish, bad)).unwrap_err();
             assert!(err.contains("steps[1]"), "{bad}: {err}");
