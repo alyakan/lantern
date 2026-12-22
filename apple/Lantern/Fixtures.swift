@@ -31,6 +31,8 @@
             if requested == .chat, at == "paste" { return "a" }
             // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
             if requested == .chat, at == "quiet" { return "a" }
+            // `-at addcode` (`addcode-file`): the same quiet chat, with its Add code sheet open on Paste (From a file).
+            if requested == .chat, at == "addcode" || at == "addcode-file" { return "a" }
             // `-at typing`: a quiet chat with a line typed in its box (Send shows); `-at draft3`: three lines typed.
             if requested == .chat, at == "typing" || at == "draft3" { return "a" }
             // `-at working`: a chat Claude works in, with nothing in its box (Stop shows).

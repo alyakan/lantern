@@ -35,7 +35,13 @@ struct Composer: View {
     @State private var preparing = false
     @State private var photoProblem: String?
     @State private var dictation = Dictation()
-    @State private var addingCode: AddCodeSheet.Source?
+    #if DEBUG
+        // `-fixture chat -at addcode` (or `addcode-file`): the Add code sheet already open, for its screenshots.
+        @State private var addingCode: AddCodeSheet.Source? = Fixture.requested == .chat
+            ? (Fixture.at == "addcode" ? .paste : Fixture.at == "addcode-file" ? .file : nil) : nil
+    #else
+        @State private var addingCode: AddCodeSheet.Source?
+    #endif
 
     private var terminal: Bool { isTerminal(text, canRun: canRun) }
     private var attached: [PickedImage] { photos?.wrappedValue ?? [] }
