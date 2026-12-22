@@ -376,7 +376,8 @@ try {
 
   it("never moves a lock that isn't the one it read as stale, nor makes one where there is none (bash and node)", async () => {
     const p = project();
-    const live = (token) => `token=${token}\npid=${process.pid}\nwhat=somebody\nsince=${Math.floor(Date.now() / 1000)}\n`;
+    const since = Math.floor(Date.now() / 1000);
+    const live = (token) => `token=${token}\npid=${process.pid}\nwhat=somebody\nsince=${since}\n`;
     const sh = (call) => spawnSync("bash", ["-c", `source "${path.join(p.repo, "scripts/release/lock.sh")}"; _LOCK_PATH="${p.lock}"; ${call}`], { encoding: "utf8", env: p.env() });
     const { takeOver, identity } = await import(path.join(p.repo, "scripts/release/lock.mjs"));
     const left = () => fs.readdirSync(path.dirname(p.lock)).filter((f) => f.startsWith("lantern-release"));
