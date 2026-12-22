@@ -2043,6 +2043,8 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           if (mockStory[String(a.worker)]) mockStory[String(a.worker)].merged = true;
           if (mockMain) void sendTo(mockMain)({ kind: "merge_resolved", worker: String(a.worker), outcome: "merged", detail: "main" });
           return null;
+        case "orchestra_parked_threads":
+          return [];
         case "orchestra_decline_merge":
           if (mockMain) void sendTo(mockMain)({ kind: "merge_resolved", worker: String(a.worker), outcome: "declined", detail: "" });
           return null;

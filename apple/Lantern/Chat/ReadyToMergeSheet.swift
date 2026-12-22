@@ -71,6 +71,14 @@ struct ReadyToMergeSheet: View {
         }
     }
 
+    /// Whether the Mac checks a merge sent from here (a fixture has no Mac, so it says yes).
+    private var mergeAllowed: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.hasMergeConfirm
+    }
+
     private func reload() async {
         if let fresh = try? await loadStory(model, slot) { story = fresh }
     }
@@ -138,18 +146,23 @@ struct ReadyToMergeSheet: View {
         switch sheet.state {
         case .open:
             VStack(spacing: 10) {
-                Button {
-                    mergeTapped(sheet.token)
-                } label: {
-                    Text(merging ? "Merging…" : "Merge to main")
-                        .font(.lantern(.body).weight(.semibold))
-                        .foregroundStyle(theme.onAccent)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .background(theme.accent, in: Capsule())
+                // Only a Mac that checks the merge (the proposal it is for, "merge anyway?") is asked to merge from here.
+                if mergeAllowed {
+                    Button {
+                        mergeTapped(sheet.token)
+                    } label: {
+                        Text(merging ? "Merging…" : "Merge to main")
+                            .font(.lantern(.body).weight(.semibold))
+                            .foregroundStyle(theme.onAccent)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                            .background(theme.accent, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(merging)
+                } else {
+                    Text("Update Lantern on your Mac to merge from here.").font(.lantern(.footnote)).foregroundStyle(theme.ink2).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(.plain)
-                .disabled(merging)
                 HStack(spacing: 10) {
                     secondary("Send back…") { sendingBack = true }
                     secondary("Later") { dismiss() }

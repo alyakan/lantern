@@ -279,3 +279,36 @@ async fn a_thread_that_goes_on_working_or_is_stopped_is_not_parked_any_more() {
     let w2: Vec<bool> = host.events_for("w2").into_iter().filter_map(|e| if let UiEvent::ThreadParked { parked } = e { Some(parked) } else { None }).collect();
     assert_eq!(w2, [true, false]);
 }
+
+#[tokio::test]
+async fn a_turn_that_used_tools_after_a_stop_hook_and_wrote_nothing_does_not_pass_off_the_old_text_as_its_ending() {
+    let (host, o, _r, _w) = setup();
+    spawn(&o, "a").await;
+    o.observe("w1", &tool());
+    o.observe("w1", &said("Added the form."));
+    o.observe("w1", &hook_says("Before you finish: run the tests."));
+    o.observe("w1", &tool());
+    o.observe("w1", &UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
+    let wakes = host.wakes();
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].contains("(no message)") && !wakes[0].contains("Added the form."), "{wakes:?}");
+}
+
+#[tokio::test]
+async fn stopping_a_thread_whose_park_the_cap_released_tells_the_coordinator_once_and_its_end_is_quiet() {
+    let (host, o, _r, _w) = setup_with(|host| Orchestra::with_park_cap(host, Duration::from_millis(40)));
+    spawn(&o, "a").await;
+    o.observe("w1", &jobs(&[("dev", "local_bash")]));
+    o.observe("w1", &done("Started the dev server."));
+    let start = std::time::Instant::now();
+    while host.wakes().is_empty() && start.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(host.wakes().len(), 1, "{:?}", host.wakes());
+    // Told at the cap; now the user stops the dev server's thread: told that once, and its claude ending adds nothing.
+    o.note_user_stop("w1");
+    assert_eq!(host.wakes_with("the user stopped thread").len(), 1, "{:?}", host.wakes());
+    o.observe("w1", &UiEvent::SessionEnded { code: Some(0), stderr_tail: String::new() });
+    assert_eq!(host.wakes().len(), 2, "{:?}", host.wakes());
+    assert!(host.wakes_with("stopped unexpectedly").is_empty(), "{:?}", host.wakes());
+}

@@ -453,6 +453,11 @@ export default function App() {
         batch.push({ slot, event });
       }
     });
+    // Threads that parked before this window was listening: it is told now, as the event is only sent when it changes.
+    api.parkedThreads().then(
+      (slots) => slots.forEach((slot) => batch.push({ slot, event: { kind: "thread_parked", parked: true } })),
+      () => {},
+    );
     locate(null);
     return () => {
       batch.flush();

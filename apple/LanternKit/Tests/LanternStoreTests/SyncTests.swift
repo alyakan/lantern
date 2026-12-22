@@ -1277,6 +1277,23 @@ struct CoordinatorRequestTests {
         #expect(s.ops("set_answer_approvals") == [.setAnswerApprovals(.init(on: true, slot: "lead")), .setAnswerApprovals(.init(on: false, slot: "lead"))])
     }
 
+    @Test func mergesFromThePhoneOnlyOnAMacThatChecksTheMergeAndSendsItTheProposalAndTheAnswer() async throws {
+        let r = Rig()
+        // A Mac with the story but not the check (one that would ignore the token and the answer): nothing is sent, and the button stays hidden.
+        let old = FakeSession(epoch: 7, features: ["threadexperience"])
+        r.sync.onSession(old)
+        await settle()
+        #expect(r.sync.hasThreadExperience && !r.sync.hasMergeConfirm)
+        await #expect(throws: SyncError("Update Lantern on your Mac to merge from here.")) { try await r.sync.approveThreadMerge("w1", token: "00aa", confirmed: true) }
+        #expect(old.asked.filter { $0.op == "approve_thread_merge" }.isEmpty)
+        let s = FakeSession(epoch: 8, features: ["threadexperience", "mergeconfirm"])
+        r.sync.onSession(s)
+        await settle()
+        #expect(r.sync.hasMergeConfirm)
+        try await r.sync.approveThreadMerge("w1", token: "00aa11bb22cc33dd", confirmed: false)
+        #expect(s.ops("approve_thread_merge") == [.approveThreadMerge(.init(confirmed: false, slot: "w1", token: "00aa11bb22cc33dd"))])
+    }
+
     @Test func asksNothingOfAMacThatHasNoCoordinators() async {
         let r = Rig()
         let s = FakeSession(epoch: 7, features: ["images"])

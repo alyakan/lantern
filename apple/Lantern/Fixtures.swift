@@ -390,7 +390,7 @@
         @MainActor
         func model(appVersion: String) -> AppModel {
             let m = AppModel(transport: Nowhere(), store: Kept(), secrets: Memory(), deviceName: "Preview", appVersion: appVersion)
-            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "newchatmodel", "conversation", "close", "workflow", "switchbusy", "accounts", "work", "coordinator", "autoturns"], macName: "Aly's MacBook Pro", protocol: 1)
+            let welcome = Welcome(appVersion: "0.1.170", epoch: 1, features: ["images", "controls", "newchatstart", "newchatmodel", "conversation", "close", "workflow", "switchbusy", "accounts", "work", "coordinator", "autoturns", "threadexperience", "mergeconfirm"], macName: "Aly's MacBook Pro", protocol: 1)
             switch self {
             case .pair:
                 m.pretend(.unpaired)

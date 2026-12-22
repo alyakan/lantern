@@ -4334,6 +4334,12 @@ async fn orchestra_follow_account(state: State<'_, AppState>, slot: String) -> R
     state.orchestra.follow_account(&slot).await
 }
 
+/// The threads parked on their jobs now: a window opened after they parked missed it (ThreadParked is said only when it changes).
+#[tauri::command]
+fn orchestra_parked_threads(state: State<'_, AppState>) -> Vec<String> {
+    state.orchestra.parked_slots()
+}
+
 #[tauri::command]
 fn orchestra_decline_merge(state: State<'_, AppState>, worker: String) -> Result<(), String> {
     state.orchestra.decline_merge(&worker)
@@ -6413,6 +6419,11 @@ pub fn run() {
                 }
             });
             app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: Arc::new(OnceLock::new()), titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
+            // A chat's log made after its thread parked learns that from the orchestra.
+            {
+                let (orchestra, hub) = (app.state::<AppState>().orchestra.clone(), app.state::<AppState>().remote.hub.clone());
+                hub.seed_parked(Arc::new(move |slot| orchestra.is_parked(slot)));
+            }
             // Web Claude: its cards and Settings follow what changes, it follows the turns it started, and if it was left on it
             // listens again from launch.
             start_web_claude_wiring(app.handle());
@@ -6582,6 +6593,7 @@ pub fn run() {
             menu_bar::menubar_hide,
             menu_bar::menubar_act,
             orchestra_decline_merge,
+            orchestra_parked_threads,
             orchestra_merge_tests_info,
             orchestra_run_merge_tests,
             orchestra_cancel_merge_tests,

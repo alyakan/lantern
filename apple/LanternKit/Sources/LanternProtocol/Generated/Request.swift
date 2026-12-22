@@ -56,7 +56,7 @@ public enum Request: Codable, Sendable, Hashable {
     case threadPicture(ThreadPicture)
     /// The user approves the merge their coordinator proposed for the thread `slot`, as Merge on the Mac's card does (the Mac
     /// merges exactly what the proposal showed, and says no if the branch changed). Only sent to a Mac whose Welcome lists
-    /// "threadexperience". `token` is the open proposal's (RemoteThreadMerge's): a different or missing one is refused. `confirmed` says
+    /// "threadexperience" and "mergeconfirm" (an older phone, which sends no `token`, is told to update). `token` is the open proposal's (RemoteThreadMerge's): a different or missing one is refused. `confirmed` says
     /// yes to "merge anyway?" over tests that are running or failed on this branch (RemoteMergeTests' `confirm`); without it the Mac
     /// refuses then.
     case approveThreadMerge(ApproveThreadMerge)

@@ -265,13 +265,14 @@ impl Orchestra {
             };
             let root = wt2.as_ref().filter(|_| !gone).map(|w| w.root.clone());
             let shots: Vec<(String, String)> = shots_of(&mentioned, root.as_deref(), session.as_deref(), &temp_roots()).into_iter().take(SHOTS_SHOWN).map(|s| (s.id, s.name)).collect();
-            let tidy = if merged { counted.or_else(|| root.as_deref().map(tree_bytes)) } else { None };
+            // Only a folder that is still there can be tidied: a count kept from before it was removed offers nothing.
+            let tidy = if merged { root.as_deref().map(|r| counted.unwrap_or_else(|| tree_bytes(r))) } else { None };
             (changes, shots, tidy)
         })
         .await
         .map_err(|e| e.to_string())?;
         if let (true, Some(bytes)) = (merged && counted.is_none(), tidy) {
-            if let Some(w) = self.inner.lock().unwrap().workers.get_mut(worker) {
+            if let Some(w) = self.inner.lock().unwrap().workers.get_mut(worker).filter(|w| w.merge == Merge::Merged) {
                 w.story.tidy_bytes = Some(bytes);
             }
         }

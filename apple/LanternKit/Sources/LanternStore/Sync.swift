@@ -1489,6 +1489,9 @@ public final class Sync {
     /// Whether the Mac sends a thread's progress, story and merge sheet.
     public var hasThreadExperience: Bool { has("threadexperience") }
 
+    /// Whether the Mac checks a merge sent from here (the proposal it was for, and "merge anyway?"): without it the Merge button stays hidden.
+    public var hasMergeConfirm: Bool { has("mergeconfirm") }
+
     /// A thread's story: its goal, steps, test counts, pictures and (when its merge is proposed) what the merge sheet shows.
     public func threadStory(_ slot: String) async throws -> RemoteThreadStory {
         try need("threadexperience", "Update Lantern on your Mac to see a thread's story.")
@@ -1505,6 +1508,7 @@ public final class Sync {
     /// names (the one the user saw), and over tests that are running or failed only when `confirmed` says the user chose to.
     public func approveThreadMerge(_ slot: String, token: String, confirmed: Bool) async throws {
         try need("threadexperience", "Update Lantern on your Mac to merge from here.")
+        try need("mergeconfirm", "Update Lantern on your Mac to merge from here.")
         _ = try await ask(.approveThreadMerge(.init(confirmed: confirmed, slot: slot, token: token)))
     }
 

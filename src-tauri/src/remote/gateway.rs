@@ -1844,7 +1844,11 @@ impl<'a> Session<'a> {
             }
             Request::ApproveThreadMerge { slot, token, confirmed } => {
                 self.thread_slot(&slot)?;
-                if token.is_empty() || token.len() > 64 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
+                if token.is_empty() {
+                    // Only a phone from before the Mac checked a merge sends none: it can't be asked "merge anyway?", so it doesn't merge.
+                    return Err("Update the phone app to merge from it.".into());
+                }
+                if token.len() > 64 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
                     return Err("That merge changed while you looked. Open it again to see what it is now.".into());
                 }
                 host.approve_thread_merge(slot, token, confirmed).await.map(|()| serde_json::Value::Null)
@@ -4967,6 +4971,13 @@ pub(crate) mod tests {
             assert!(p.ask(approve("w1", token, true)).await.1.is_some(), "{token:?}");
         }
         assert_eq!(r.host.switched.lock().unwrap().len(), 3);
+        // A phone that sends no token is an older one (it doesn't know the Mac checks), and is told to update, not that the merge changed.
+        let old = p.ask(approve("w1", "", true)).await.1.unwrap();
+        assert!(old.contains("Update the phone app"), "{old}");
+        let bad = p.ask(approve("w1", "not hex", true)).await.1.unwrap();
+        assert!(bad.contains("changed while you looked"), "{bad}");
+        // The Mac says it has the check.
+        assert!(protocol::FEATURES.contains(&protocol::MERGE_CONFIRM));
     }
 
     #[tokio::test]

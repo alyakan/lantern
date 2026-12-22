@@ -166,6 +166,8 @@ export const api = {
   /** The user approves a worker's merge: its branch goes into the main checkout (the outcome comes as `merge_resolved`). */
   approveMerge: (worker: string) => invoke<void>("orchestra_approve_merge", { worker }),
   declineMerge: (worker: string) => invoke<void>("orchestra_decline_merge", { worker }),
+  /** The threads parked on their jobs now (a window opened after they parked missed the event). */
+  parkedThreads: () => invoke<string[]>("orchestra_parked_threads"),
   /** What the merge card knows about its worker's tests: how they would run, the run going now, the last result and whether it still holds. */
   mergeTestsInfo: (worker: string) => invoke<MergeTestsInfo>("orchestra_merge_tests_info", { worker }),
   /** Runs the tests in the worker's worktree (the user asked): `command` is the words of what they typed, null for what the worktree says. Resolves when they end; null if they were cancelled. */

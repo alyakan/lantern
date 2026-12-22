@@ -394,3 +394,66 @@ async fn a_phone_merge_that_cannot_tell_the_tests_state_is_refused_and_not_waved
     spawn_idle(&o, "login").await;
     assert!(o.approve_merge_from_phone("w1", "00aa", false).await.is_err());
 }
+
+#[tokio::test]
+async fn what_tidying_up_frees_is_counted_again_when_the_thread_is_merged_a_second_time() {
+    let (_host, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    std::fs::create_dir_all(wt.folder.join("target")).unwrap();
+    std::fs::write(wt.folder.join("target/big.bin"), vec![1u8; 50_000]).unwrap();
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b"})).await.unwrap();
+    o.approve_merge("w1").await.unwrap();
+    let first = o.thread_story("w1").await.unwrap().tidy_bytes.unwrap();
+    // More work, proposed and merged again: not the first count, and none while it waits.
+    std::fs::write(wt.folder.join("target/more.bin"), vec![1u8; 70_000]).unwrap();
+    commit_in_worktree(&o, "w1", "c.txt", "c\n");
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds c"})).await.unwrap();
+    assert!(o.thread_story("w1").await.unwrap().tidy_bytes.is_none());
+    o.approve_merge("w1").await.unwrap();
+    let second = o.thread_story("w1").await.unwrap().tidy_bytes.unwrap();
+    assert!(second >= first + 70_000, "{first} then {second}");
+}
+
+#[tokio::test]
+async fn nothing_is_offered_to_free_once_the_threads_folder_is_gone() {
+    let (_host, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    std::fs::create_dir_all(wt.folder.join("target")).unwrap();
+    std::fs::write(wt.folder.join("target/big.bin"), vec![1u8; 50_000]).unwrap();
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b"})).await.unwrap();
+    o.approve_merge("w1").await.unwrap();
+    assert!(o.thread_story("w1").await.unwrap().tidy_bytes.is_some());
+    std::fs::remove_dir_all(&wt.root).unwrap();
+    assert!(o.thread_story("w1").await.unwrap().tidy_bytes.is_none());
+}
+
+#[tokio::test]
+async fn the_merge_itself_stops_over_a_failed_run_that_the_question_before_it_did_not_see() {
+    let (_host, o, _r, _w) = setup();
+    proposed_worker(&o).await;
+    let token = token_of(&o).await;
+    // The run failed after the phone looked (or the check before it saw nothing): the merge's own start asks again.
+    o.run_merge_tests("w1", sh("echo broke; exit 2")).await.unwrap();
+    let refused = o.approve_merge_of("w1", Some(&token), false).await.unwrap_err();
+    assert!(refused.contains("tests failed"), "{refused}");
+    // Nothing was merged or left half way: it is still the same open proposal, and a yes merges it.
+    assert_eq!(o.thread_story("w1").await.unwrap().merge.unwrap().state, "open");
+    o.approve_merge_of("w1", Some(&token), true).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_card_drawn_again_with_a_new_verdict_has_another_token() {
+    let (_host, o, _r, _w) = setup();
+    proposed_worker(&o).await;
+    let before = token_of(&o).await;
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "Adds b", "verdict": "Looks safe to merge"})).await.unwrap();
+    let after = token_of(&o).await;
+    assert_ne!(before, after);
+    let refused = o.approve_merge_from_phone("w1", &before, true).await.unwrap_err();
+    assert!(refused.contains("changed while you looked"), "{refused}");
+    o.approve_merge_from_phone("w1", &after, true).await.unwrap();
+}

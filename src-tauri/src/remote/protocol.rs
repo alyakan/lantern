@@ -15,7 +15,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// since a Mac that doesn't know a request ends the connection.
 /// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
 pub const FILES: &str = "files";
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM];
 
 /// A phone's messages go in a line of their own on the Mac (gateway::send_line): one sent while the link drops still goes, and
 /// sent again it waits for the first and is told how that went. A phone may send again what was lost with the link.
@@ -31,6 +31,10 @@ pub const ANSWER_APPROVALS: &str = "answerapprovals";
 /// facts, pictures and merge proposal, which the story header and the Ready to merge sheet both show), ThreadPicture (one of those
 /// pictures) and ApproveThreadMerge. Sending a thread a note back and tidying up after a merge use Send, CloseCheck and Close.
 pub const THREAD_EXPERIENCE: &str = "threadexperience";
+
+/// The Mac checks a phone's merge (ApproveThreadMerge's `token` and `confirmed`, RemoteThreadMerge's `token` and `tests`): it merges only the
+/// proposal the phone showed, and asks "merge anyway?" where its own button does. A phone shows the Merge button only to a Mac that lists this.
+pub const MERGE_CONFIRM: &str = "mergeconfirm";
 
 /// A chat's project's pull requests, as the Mac's Pull requests tab shows them (Request::Pulls, Request::PullStep).
 pub const PHONE_PULLS: &str = "pulls";
@@ -1620,7 +1624,7 @@ pub enum Request {
     ThreadPicture { slot: String, id: String },
     /// The user approves the merge their coordinator proposed for the thread `slot`, as Merge on the Mac's card does (the Mac
     /// merges exactly what the proposal showed, and says no if the branch changed). Only sent to a Mac whose Welcome lists
-    /// "threadexperience". `token` is the open proposal's (RemoteThreadMerge's): a different or missing one is refused. `confirmed` says
+    /// "threadexperience" and "mergeconfirm" (an older phone, which sends no `token`, is told to update). `token` is the open proposal's (RemoteThreadMerge's): a different or missing one is refused. `confirmed` says
     /// yes to "merge anyway?" over tests that are running or failed on this branch (RemoteMergeTests' `confirm`); without it the Mac
     /// refuses then.
     ApproveThreadMerge {
