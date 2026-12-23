@@ -20,6 +20,8 @@ pub const KNOBS_TOOL: &str = crate::shape::KNOBS_TOOL;
 pub const CONNECT_SECONDS: u64 = 3;
 /// How long one question to the app may take.
 pub const CALL_SECONDS: u64 = 5;
+/// What a turn or a look says once its card has gone.
+const CLOSED: &str = "That card is closed.";
 /// The longest line an app may answer with.
 pub const LINE_MAX: usize = 1 << 20;
 /// The most knobs a card shows.
@@ -591,7 +593,10 @@ pub struct KnobLink {
     pub choppy: bool,
     /// The knobs this card shows (a call may ask for fewer than the app has): the only ones it may set.
     pub ids: Vec<String>,
-    initial: Vec<(String, f64)>,
+    /// What the knobs were when the card opened: put back once, by whoever takes it.
+    initial: std::sync::Mutex<Vec<(String, f64)>>,
+    /// Set once the card is gone (see `close`): looks stop, and nothing turns the app for it again.
+    gone: tokio::sync::watch::Sender<bool>,
     /// How many Keeps have read the values and not been given up: while any has, nothing turns the app (a film that began before
     /// still plays the animation, which changes no value). A Keep that lost (two clients answering together) gives up only its own,
     /// so the winner's stays.
@@ -627,6 +632,9 @@ impl KnobLink {
     }
 
     fn unkept(&self) -> Result<(), String> {
+        if *self.gone.borrow() {
+            return Err(CLOSED.into());
+        }
         if self.keeping.load(Ordering::SeqCst) > 0 || self.kept.load(Ordering::SeqCst) {
             return Err("This card was kept already.".into());
         }
@@ -649,22 +657,37 @@ impl KnobLink {
         Ok((turn, Link::connect(&self.target, &self.app).await?))
     }
 
+    /// Gives up a look, running or still waiting its turn, as soon as the card is gone.
+    async fn while_open<T>(&self, look: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+        let mut gone = self.gone.subscribe();
+        tokio::select! {
+            said = look => said,
+            _ = gone.wait_for(|gone| *gone) => Err(CLOSED.into()),
+        }
+    }
+
     /// What the app's screen looks like now.
     pub async fn snapshot(&self) -> Result<Frame, String> {
-        let (_turn, mut link) = self.camera().await?;
-        link.snapshot().await
+        self.while_open(async {
+            let (_turn, mut link) = self.camera().await?;
+            link.snapshot().await
+        })
+        .await
     }
 
     /// Plays the animation again and shows it (Replay on a card that can show the app): as a video, for a client that can play
     /// one and an app that can record one, else as pictures taken along the way. Which is asked for is settled before the app is
     /// asked, so the animation is never played twice.
     pub async fn replayed(&self, video: bool) -> Result<Look, String> {
-        let (_turn, mut link) = self.camera().await?;
-        if video && link.records {
-            link.record().await
-        } else {
-            Ok(Look { frames: link.film(FILM_FRAMES, FILM_EVERY_MS).await?, video: None })
-        }
+        self.while_open(async {
+            let (_turn, mut link) = self.camera().await?;
+            if video && link.records {
+                link.record().await
+            } else {
+                Ok(Look { frames: link.film(FILM_FRAMES, FILM_EVERY_MS).await?, video: None })
+            }
+        })
+        .await
     }
 
     /// Where the card's knobs are in the app right now: what Keep returns. Asked of the app, not taken from whoever answered.
@@ -688,6 +711,48 @@ impl KnobLink {
     pub fn commit(&self) {
         self.kept.store(true, Ordering::SeqCst);
     }
+
+    /// The card is gone (answered, cancelled or withdrawn). Its looks stop. Unless it was kept, or a Keep that has read the
+    /// values is about to say so, the knobs go back now: not when the last look lets go of the card, by which time a new card
+    /// may have read the turned values as the app's own.
+    pub fn close(self: &std::sync::Arc<Self>) {
+        self.gone.send_replace(true);
+        if self.kept.load(Ordering::SeqCst) || self.keeping.load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        let card = self.clone();
+        self.runtime.spawn(async move {
+            // After any turn already on its way: none can start now.
+            let mut held = card.link.lock().await;
+            let initial = card.take_initial();
+            put_back(held.take(), &card.target, &card.app, initial).await;
+        });
+    }
+
+    fn take_initial(&self) -> Vec<(String, f64)> {
+        std::mem::take(&mut *self.initial.lock().unwrap())
+    }
+}
+
+/// Sets an app's knobs back to these values, on the card's connection or a new one.
+async fn put_back(mut held: Option<Link>, target: &Target, app: &str, initial: Vec<(String, f64)>) {
+    for (id, value) in initial {
+        if held.as_ref().is_none_or(|l| l.dead) {
+            held = Link::connect(target, app).await.ok();
+        }
+        let Some(link) = held.as_mut() else { return };
+        let _ = link.set(&id, value).await;
+    }
+}
+
+/// A card's hold on its connection, kept by the waiting card: letting go of it, however the card went, closes the card (see
+/// `KnobLink::close`).
+pub struct KnobHold(pub std::sync::Arc<KnobLink>);
+
+impl Drop for KnobHold {
+    fn drop(&mut self) {
+        self.0.close();
+    }
 }
 
 impl Drop for KnobLink {
@@ -695,19 +760,14 @@ impl Drop for KnobLink {
         if self.kept.load(Ordering::SeqCst) {
             return;
         }
+        // Still to do only for a card closed while a Keep was reading, when that Keep didn't land.
+        let initial = self.take_initial();
+        if initial.is_empty() {
+            return;
+        }
         let held = self.link.get_mut().take();
         let (target, app) = (self.target.clone(), self.app.clone());
-        let initial = std::mem::take(&mut self.initial);
-        self.runtime.spawn(async move {
-            let mut held = held;
-            for (id, value) in initial {
-                if held.as_ref().is_none_or(|l| l.dead) {
-                    held = Link::connect(&target, &app).await.ok();
-                }
-                let Some(link) = held.as_mut() else { return };
-                let _ = link.set(&id, value).await;
-            }
-        });
+        self.runtime.spawn(async move { put_back(held, &target, &app, initial).await });
     }
 }
 
@@ -769,7 +829,7 @@ pub async fn open(args: &KnobsArgs, folder: &Path) -> Result<(Value, KnobLink), 
     }
     // An older package can show the screen only as a few pictures a second: Claude is told with the answer.
     let choppy = preview && !link.records;
-    let knobs = KnobLink { choppy, ids: shown.iter().map(|k| k.id.clone()).collect(), initial: shown.iter().map(|k| (k.id.clone(), k.value)).collect(), link: tokio::sync::Mutex::new(Some(link)), target, app: args.app.clone(), camera: tokio::sync::Mutex::new(()), keeping: AtomicUsize::new(0), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
+    let knobs = KnobLink { choppy, ids: shown.iter().map(|k| k.id.clone()).collect(), initial: std::sync::Mutex::new(shown.iter().map(|k| (k.id.clone(), k.value)).collect()), gone: tokio::sync::watch::Sender::new(false), link: tokio::sync::Mutex::new(Some(link)), target, app: args.app.clone(), camera: tokio::sync::Mutex::new(()), keeping: AtomicUsize::new(0), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
     Ok((input, knobs))
 }
 
