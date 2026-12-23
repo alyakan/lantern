@@ -17,6 +17,17 @@ describe("what you sent", () => {
     expect(container.querySelector(".msg-code-from")?.textContent).toBe("src/net/link.ts:84-87");
   });
 
+  it("keeps all of a block as code when a line in it ends with a lone carriage return", () => {
+    const { container } = render(<UserText text={"```sh\necho x\r```\n[a link](https://example.com)\n```"} />);
+    expect(container.querySelector("a")).toBeNull();
+  });
+
+  it("shows a diagram or plan-shaped block you sent as the code you typed", () => {
+    const { container } = render(<UserText text={"```mermaid\ngraph TD; A-->B\n```\n\n```\nFile: src/a.ts\nChange: rename it\n```"} />);
+    expect(container.querySelector(".plan-card, .diagram")).toBeNull();
+    expect(container.querySelectorAll("pre")).toHaveLength(2);
+  });
+
   it("leaves words with no code as they were written, not read as markdown", () => {
     const { container } = render(<UserText text={"**not bold**  and\n# not a heading"} />);
     expect(container.querySelector("strong, h1, .msg-parts")).toBeNull();

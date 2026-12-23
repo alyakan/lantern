@@ -17,7 +17,8 @@ const fenceLine = (line: string) => {
 export function messageParts(text: string): MessagePart[] {
   const untouched: MessagePart[] = [{ kind: "prose", text }];
   if (!text.includes("```")) return untouched;
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  // A lone carriage return ends a line in markdown too, so it must here: the block drawn is the block found.
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const parts: MessagePart[] = [];
   let words: string[] = [];
   // The blank lines around a block are only what kept it apart from the words.

@@ -14,7 +14,7 @@ export function UserText({ text }: { text: string }) {
         ) : (
           <div key={i}>
             {part.from && <div className="msg-code-from">{part.from}</div>}
-            <Md>{part.source}</Md>
+            <Md asTyped>{part.source}</Md>
           </div>
         ),
       )}
