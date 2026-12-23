@@ -236,7 +236,7 @@ describe("a coordinator's Threads tab", () => {
   it("keeps a failed, working or parked thread's own line, with the account under it", () => {
     const account = { text: "Still on Work. It moves to Home as soon as it's done.", failed: false };
     const broke = row("w6", "Release notes", { status: "failed", said: "Halfway.", account });
-    const parked = row("w7", "Webhooks", { dot: "parked", account });
+    const parked = row("w7", "Webhooks", { dot: "parked", said: "I started the build.", account });
     const busy = row("w2", "Sync layer", { status: "working", step: { text: "Editing store.ts", count: 3 }, account });
     show({ view: viewOf({ working: [busy], idle: [broke, parked] }) });
     for (const [name, line] of [["Release notes", "Stopped on an error"], ["Webhooks", "Waiting on a background job"], ["Sync layer", "Editing store.ts · 3 steps"]]) {

@@ -123,4 +123,6 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
     await to({ kind: "edit_applied", parent: null, tool_use_id: `p-e${i}`, path, created: false, hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 3, lines: ["-export const value = 1;", "+export const value = 2;", "+// kept in step with the server", "+export const name = 'feature';"] }] });
     await to({ kind: "tool_finished", parent: null, tool_use_id: `p-e${i}`, is_error: false, output: "ok" });
   }
+  // `&rest`: the coordinator's own turn is over, so its box can change the account.
+  if (new URLSearchParams(location.search).has("rest")) await to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
 }

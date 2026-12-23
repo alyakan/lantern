@@ -257,7 +257,7 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
                   <span className="question-desc">
                     <AgentText>{x.question}</AgentText>
                   </span>
-                  <span className={`question-label${text ? "" : " missing"}`}>{text ? text.replace(RECOMMENDED, "") : "No answer yet"}</span>
+                  <span className={`question-label${text ? "" : " missing"}`}>{text ? <span><AgentText>{text.replace(RECOMMENDED, "")}</AgentText></span> : "No answer yet"}</span>
                 </span>
                 <span className="question-recap-change" aria-hidden>
                   Change

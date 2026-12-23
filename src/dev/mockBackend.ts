@@ -909,7 +909,7 @@ const NO_ASK = typeof location !== "undefined" && new URLSearchParams(location.s
 const THREAD_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("threadask");
 const pendingInterrupt: Record<string, () => void> = {};
 /** The threads in the middle of a turn, which don't follow their coordinator to another account until it ends. */
-const mockBusy = new Set<string>();
+const mockBusy = new Set<string>(typeof location === "undefined" ? [] : new URLSearchParams(location.search).getAll("movebusy"));
 /** ?movefails=w1: that thread's claude doesn't start on the other account the first time (its name or id, or part of one). */
 const mockMoveFails = new Set(typeof location === "undefined" ? [] : new URLSearchParams(location.search).getAll("movefails"));
 

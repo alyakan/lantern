@@ -133,8 +133,8 @@ function lineOf(row: ThreadRow, group: ThreadGroupKey, docked: boolean): { text:
     return { text: said || "Working" };
   }
   if (row.status === "failed") return { text: "Stopped on an error", tone: "bad" };
-  if (said) return { text: said };
   if (row.dot === "parked") return { text: "Waiting on a background job" };
+  if (said) return { text: said };
   return { text: row.status === "ended" ? "Stopped" : "" };
 }
 
