@@ -96,14 +96,6 @@ describe("a message sent while a turn runs", () => {
     expect(s.items.find((it) => it.type === "turn")).toMatchObject({ stopped: true });
   });
 
-  it("is forgotten when the agent is gone, restarted or the chat cleared", () => {
-    const s = send(working(), "and add tests");
-    expect(ev(s, { kind: "session_ended", code: 1, stderr_tail: "" }).unheard).toEqual([]);
-    expect(reducer(s, { type: "restarting" }).unheard).toEqual([]);
-    expect(ev(s, { kind: "conversation_reset" }).unheard).toEqual([]);
-    expect(reducer(s, { type: "history_loaded", sessionId: "s1", events: [] }).unheard).toEqual([]);
-  });
-
   it("that didn't reach the agent leaves the stream and is held for the restart", () => {
     let s: State = { ...send(working(), "and add tests"), queued: ["first"] };
     s = reducer(s, { type: "send_held", text: "and add tests" });
@@ -133,5 +125,82 @@ describe("a message sent while a deck is being written", () => {
     s = send(s, "a.ts");
     s = ev(s, text(deck, "d1"));
     expect(pagesOf(s.items).map((p) => p.heading?.kind ?? null)).toEqual([null, "deck"]);
+  });
+});
+
+describe("a message claude never read, when that claude is gone", () => {
+  const lost = () => ({ ...send(working(), "and add tests"), queued: ["later"] }) as State;
+  const crashed: UiEvent = { kind: "session_ended", code: 1, stderr_tail: "" };
+  const waits = (s: State) => {
+    expect(rows(s)).toEqual(["you:add retries", "agent:Looking"]);
+    expect(s.queued).toEqual(["and add tests", "later"]);
+    expect(s.unheard).toEqual([]);
+    expect(s.resend).toBe(true);
+  };
+
+  it("leaves the stream and waits to be sent again, after a crash, a failed send or a Lead's stop", () => {
+    waits(ev(lost(), crashed));
+    waits(reducer(lost(), { type: "turn_failed", text: "broken pipe" }));
+    waits(ev(lost(), { kind: "agent_stopped", reason: null }));
+    waits(reducer(lost(), { type: "claude_replaced" }));
+  });
+
+  it("waits for the new claude of a restart, and stays with the old one when the restart is refused", () => {
+    const restarting = reducer(lost(), { type: "restarting" });
+    expect(unheard(restarting)).toEqual(["and add tests"]);
+    waits(reducer(restarting, { type: "session_ready" }));
+    waits(reducer(restarting, { type: "failed", text: "didn't start" }));
+    const refused = reducer(restarting, { type: "restart_refused", seen: { costSeen: 0, sessionTokens: 0 } });
+    expect(unheard(refused)).toEqual(["and add tests"]);
+    expect(refused.queued).toEqual(["later"]);
+  });
+
+  it("isn't taken for being answered when the new claude says it has started", () => {
+    const s = ev(reducer({ ...lost(), status: "idle" }, { type: "restarting" }), init);
+    expect(unheard(s)).toEqual(["and add tests"]);
+    expect(s.status).toBe("idle");
+  });
+
+  it("isn't sent again once claude has read it", () => {
+    let s = ev(send(ev(working(), step("t1")), "and add tests"), stepDone("t1"));
+    s = ev(s, crashed);
+    expect(s.queued).toEqual([]);
+    expect(rows(s)).toContain("you:and add tests");
+  });
+
+  it("is kept across a reload of the same conversation only", () => {
+    const s = ev(ev(lost(), init), crashed);
+    expect(reducer(s, { type: "history_loaded", sessionId: "s1", events: [] }).queued).toEqual(["and add tests", "later"]);
+    expect(reducer(s, { type: "history_loaded", sessionId: "other", events: [] }).queued).toEqual([]);
+  });
+
+  it("goes back to the box when the chat is cleared: it wasn't for the new conversation", () => {
+    const s = ev(send(working(), "and add tests"), { kind: "conversation_reset" });
+    expect(s.returned).toEqual([{ text: "and add tests", why: "cleared" }]);
+    expect(s.queued).toEqual([]);
+    expect(reducer(s, { type: "returned_taken" }).returned).toEqual([]);
+  });
+
+  it("goes back to the box when it had a picture, which isn't kept to send again", () => {
+    const s = ev(reducer(working(), { type: "user_sent", text: "like this", images: 1 }), crashed);
+    expect(rows(s)).toEqual(["you:add retries", "agent:Looking"]);
+    expect(s.returned).toEqual([{ text: "like this", why: "picture" }]);
+    expect(s.queued).toEqual([]);
+  });
+
+  it("stays a click when it was one, or came from anything but a phone or this window", () => {
+    const click = ev(reducer(working(), { type: "user_sent", text: "summarize it", click: true }), crashed);
+    expect(click.clicks).toEqual(["summarize it"]);
+    const web = ev(ev(working(), { kind: "user_text", text: "web says", sent_by: "web-claude" }), crashed);
+    expect(web.clicks).toEqual(["web says"]);
+    const phone = ev(ev(working(), { kind: "user_text", text: "phone says", sent_by: "phone-abc" }), crashed);
+    expect(phone.queued).toEqual(["phone says"]);
+    expect(phone.clicks).toEqual([]);
+  });
+
+  it("is left as it is when it was Lantern's own note: the Mac keeps those", () => {
+    const s = ev(reducer(working(), { type: "user_sent", text: "CI failed", auto: true }), crashed);
+    expect(s.queued).toEqual([]);
+    expect(rows(s)).toContain("you:CI failed (note)");
   });
 });

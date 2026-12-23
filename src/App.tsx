@@ -40,7 +40,7 @@ import { basename } from "./lib/diff";
 import { isTyping } from "./lib/typing";
 import { withShellContext } from "./lib/shell";
 import { heldMidTurn, steers } from "./lib/midTurn";
-import { prependDraft } from "./lib/paste";
+import { draftOf, prependDraft } from "./lib/paste";
 import { withPrompt } from "./lib/promptHistory";
 import { latestTurnOf, sinceLabel, withRevertNote, type RevertRequest } from "./lib/revert";
 import { withSkillNote } from "./lib/skillNote";
@@ -1551,6 +1551,19 @@ export default function App() {
     setComposerEpoch((e) => e + 1);
   };
 
+  // What claude never read and Lantern can't send again for the user (the chat was cleared, or it had a picture) goes back
+  // into that chat's box, saying why.
+  useEffect(() => {
+    for (const [slot, s] of Object.entries(chats.slots)) {
+      if (!s.returned.length) continue;
+      drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", s.returned.map((r) => r.draft ?? draftOf(r.text)).join("\n\n"));
+      if (slot === active) setComposerEpoch((e) => e + 1);
+      const body = s.returned.some((r) => r.why === "picture") ? "Your message with a picture was never read. It's back in the box: attach the picture again." : "Your last message wasn't read before the chat was cleared. It's back in the box.";
+      setHud({ key: Date.now(), kind: "warning", body, ...(slot === active ? {} : { chat: { slot, title: chatTitle(s, titles), project: basename(s.folder ?? "") } }) });
+      to(slot)({ type: "returned_taken" });
+    }
+  }, [chats.slots]);
+
   // A chat from last time, into `slot`: its conversation continued, or (typed but never sent) a new one in its folder;
   // either way with its unsent text back in the box. A chat that was part of an orchestra comes back as part of it: a worker
   // finds its main agent among the open chats (or, when that is being restored too, in `opened`, by its session).
@@ -2112,13 +2125,13 @@ export default function App() {
         if (s.status === "ended") endSwitch(slot, p);
         if (s.status !== "idle") continue;
         // What the user queued behind the stopped turn is theirs: it goes as their message, with Lantern's note in front. So
-        // does what they sent that the restart took before Claude read it. A click's words go with the note only when there
-        // is nothing typed; otherwise they stay queued, for the end of this turn.
-        const theirs = [...s.missed, ...s.queued];
+        // does what they sent that the restart took before Claude read it (see keepUnread). A click's words go with the note
+        // only when there is nothing typed; otherwise they stay queued, for the end of this turn.
+        const theirs = s.queued;
         const typed = theirs.filter((q) => !s.clicks.includes(q));
         const along = typed.length ? typed : theirs;
         if (theirs.length) {
-          to(slot)({ type: "queue_set", items: typed.length ? s.queued.filter((q) => s.clicks.includes(q)) : [] });
+          to(slot)({ type: "queue_set", items: typed.length ? theirs.filter((q) => s.clicks.includes(q)) : [] });
           const text = `${CONTINUE_TEXT}\n\n${along.join("\n\n")}`;
           if (typed.length) sendIn(slot, text);
           else clickIn(slot, text);
@@ -2138,7 +2151,6 @@ export default function App() {
       if (!next) {
         if (stopped) putSwitch(slot, { ...p, phase: "continuing", stopped });
         else {
-          if (s.missed.length && s.status === "idle") sendIn(slot, s.missed.join("\n\n"));
           endSwitch(slot, p);
         }
         continue;

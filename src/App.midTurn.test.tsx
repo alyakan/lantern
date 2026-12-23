@@ -275,6 +275,42 @@ describe("sending from the Mac while Claude works", () => {
     expect(sends(calls)[1]).toMatchObject(CLICK);
   });
 
+  /** The mock's claude goes away under the app, or says something a real one would. */
+  const fromClaude = async (event: Record<string, unknown>) => {
+    const { emit } = await import("@tauri-apps/api/event");
+    await emit("ui-event", { slot: "s1", event });
+  };
+
+  it("sends what claude never read again once it is restarted, drawn once", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    type("and add tests");
+    await waitFor(() => expect(sends(calls)).toHaveLength(2));
+    await fromClaude({ kind: "session_ended", code: 1, stderr_tail: "" });
+    await within(await screen.findByLabelText("Queued messages")).findByText("and add tests");
+    expect(screen.getByText("Held until restart")).toBeInTheDocument();
+    expect(within(chat()).queryByText("and add tests")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Restart chat" }));
+    await waitFor(() => expect(sends(calls)).toHaveLength(3));
+    expect(sends(calls)[2].text).toContain("and add tests");
+    expect(sends(calls)[2].auto).toBeFalsy();
+    await waitFor(() => expect(within(chat()).getAllByText("and add tests")).toHaveLength(1));
+    expect(screen.queryByLabelText("Queued messages")).toBeNull();
+  });
+
+  it("puts what claude never read back in the box when the chat is cleared", async () => {
+    // (The toast that says so waits until the window has focus, which jsdom never says it has.)
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const calls = await launch();
+    await startWorking(calls);
+    type("and add tests");
+    await waitFor(() => expect(sends(calls)).toHaveLength(2));
+    await fromClaude({ kind: "conversation_reset" });
+    await waitFor(() => expect(box()).toHaveValue("and add tests"));
+    await screen.findByText(/back in the box/);
+    expect(sends(calls)).toHaveLength(2);
+  });
+
   // Last: the turn the flush starts runs on in the mock, into whatever test came after.
   it("sends a held click on its own, still a click, and what was typed after it in a message of its own", async () => {
     const calls = await launch();

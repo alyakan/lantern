@@ -97,6 +97,13 @@ describe("queuesToSend", () => {
     expect(queuesToSend({ s1: "starting" }, { s1: { ...ready, queued: ["next"] } })).toEqual([]);
   });
 
+  it("sends what claude never read as soon as the chat can take it again", () => {
+    const next = { ...ready, queued: ["next"], resend: true };
+    expect(queuesToSend({ s1: "starting" }, { s1: next })).toEqual([{ slot: "s1", text: "next", click: false, rest: [] }]);
+    expect(queuesToSend({ s1: "idle" }, { s1: next })).toHaveLength(1);
+    expect(queuesToSend({ s1: "starting" }, { s1: { ...next, status: "ended" } })).toEqual([]);
+  });
+
   it("keeps the queue when a message or answer failed, since the turn didn't end normally", () => {
     const failed = reducer({ ...ready, status: "running", queued: ["next"] }, { type: "turn_failed", text: "broken pipe" });
     expect(queuesToSend({ s1: "running" }, { s1: failed })).toEqual([]);
