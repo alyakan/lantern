@@ -231,6 +231,58 @@ struct TurnTests {
         #expect(items(s).map(\.kind) == [.user, .user, .turn, .assistant, .turn])
     }
 
+    private let mac = "desktop"
+    private let reply = RemoteEvent.textDelta(.init(blockId: "a1", text: "Looking"))
+    private let step = RemoteEvent.toolStarted(.init(name: "Bash", summary: "npm test", toolUseId: "t1"))
+    private let stepDone = RemoteEvent.toolFinished(.init(isError: false, toolUseId: "t1"))
+    private let started = RemoteEvent.sessionStarted(.init(sessionId: "s"))
+    private let gone = RemoteEvent.sessionEnded(.init(code: 1))
+    /// The Mac says this when a claude starts (a restart, another account or preset, a wake).
+    private let newClaude = RemoteEvent.commands(.init(commands: []))
+
+    private func texts(_ s: SyncState) -> [String] {
+        items(s).compactMap { if case let .user(u) = $0 { u.text } else { nil } }
+    }
+
+    @Test func aMessageTheMacTakesUpAsATurnOfItsOwnShowsThePhoneWorking() {
+        let s = run(live([user("long job", at: 1, by: mac), reply, user("and this", at: 2, by: mac), done(), started]))
+        #expect(s.views["a"]?.thinking == true)
+    }
+
+    @Test func oneReadDuringItsTurnLeavesThePhoneAtRestAfterIt() {
+        let s = run(live([user("long job", at: 1, by: mac), step, user("and this", at: 2, by: mac), stepDone, done(), started]))
+        #expect(s.views["a"]?.thinking == false)
+    }
+
+    @Test func aStartWithNothingWaitingIsNoWork() {
+        let s = run(live([user("long job", at: 1, by: mac), done(), started]))
+        #expect(s.views["a"]?.thinking == false)
+    }
+
+    @Test func aMessageTheMacSendsAgainAfterItsClaudeWentIsDrawnOnce() {
+        for went in [gone, newClaude] {
+            let s = run(live([user("long job", at: 1, by: mac), step, user("and this", at: 2, by: mac), went, user("and this", at: 5, by: mac)]))
+            #expect(texts(s) == ["long job", "and this"])
+        }
+        // With what else waited, as one message.
+        let joined = run(live([user("long job", at: 1, by: mac), step, user("and this", at: 2, by: mac), gone, user("and this\n\nlater", at: 5, by: mac)]))
+        #expect(texts(joined) == ["long job", "and this\n\nlater"])
+    }
+
+    @Test func oneThatWasReadAndSentAgainByThePersonIsTwo() {
+        let s = run(live([user("long job", at: 1, by: mac), step, user("and this", at: 2, by: mac), stepDone, gone, user("and this", at: 5, by: mac)]))
+        #expect(texts(s) == ["long job", "and this", "and this"])
+    }
+
+    @Test func aNewClaudeOrASleepTakesAStopWithIt() {
+        for went in [newClaude, .asleep(.init(asleep: true))] {
+            let s = run(live([user("long job", at: 1, by: mac), .turnStopping, went, user("again", at: 2, by: mac), done(error: true, result: "boom")]))
+            guard case let .turn(t)? = items(s).last(where: { $0.kind == .turn }) else { Issue.record("no turn"); return }
+            #expect(t.isError && !t.stopped)
+            #expect(s.views["a"]?.stopping == false)
+        }
+    }
+
     @Test func aFailureAfterTheStopIsOverIsAFailureAgain() {
         let s = run(live([
             .turnStopping,

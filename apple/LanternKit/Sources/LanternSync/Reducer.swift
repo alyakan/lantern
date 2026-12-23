@@ -66,12 +66,44 @@ private func unsent(_ item: Item) -> Bool {
     if case let .user(u) = item { u.sending || u.held || u.failed != nil } else { false }
 }
 
+/// Claude is at work: what was sent before is in the turn it now runs.
+private func atWork(_ v: inout ChatView) {
+    if !v.running { (v.running, v.unread) = (true, []) }
+}
+
+/// The chat's claude is gone, and with it the turn, a stop of it, and what it hadn't read (which the Mac sends again).
+private func claudeWent(_ v: inout ChatView) {
+    v.lost += v.unread
+    v.unread = []
+    (v.running, v.stopping, v.thinking) = (false, false, false)
+}
+
+/// Whether `text` sends `old` again: it alone, or as one of the messages the Mac joined into one.
+private func sendsAgain(_ text: String, _ old: String) -> Bool {
+    "\n\n\(text)\n\n".contains("\n\n\(old)\n\n")
+}
+
+/// A message told of live (a history's says nothing of turns going): one sent while a turn goes may be read in it, or not.
+private func wasSent(_ v: inout ChatView, _ id: String) {
+    if v.running { v.unread.append(id) } else { (v.running, v.unread) = (true, []) }
+}
+
 /// One event, applied to a chat's view.
 public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     var v = view
     let items = view.items
     switch event {
     case let .userText(e):
+        // What its claude went without reading, sent again: the old bubble goes, and this one stands for it.
+        var items = items
+        if e.sentBy != nil, !view.lost.isEmpty {
+            let again = items.compactMap { item -> String? in
+                if case let .user(u) = item, view.lost.contains(u.id), sendsAgain(e.text, u.text) { u.id } else { nil }
+            }
+            items.removeAll { $0.kind == .user && again.contains($0.id) }
+            v.lost.removeAll(where: again.contains)
+            v.items = items
+        }
         let cid = clientId(of: e.sentBy)
         // The Mac's copy of a message this phone sent takes its place; the first message of a chat this phone started names
         // no client id, and the first one waiting takes it.
@@ -87,15 +119,19 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
             if !kept.thumbs.isEmpty { item.thumbs = kept.thumbs }
             v.items[mine] = .user(item)
             v.thinking = true
+            if e.sentBy != nil { wasSent(&v, item.id) }
             return v
         }
         // A stop asked for stays until its turn ends: a message sent meanwhile doesn't make that end a failure.
         v.items = upsert(items, .user(item))
         v.thinking = e.sentBy != nil
+        if e.sentBy != nil { wasSent(&v, item.id) }
     case .thinking:
+        atWork(&v)
         v.thinking = true
     case let .textDelta(e):
         if case let .assistant(a)? = items.first(where: { $0.kind == .assistant && $0.id == e.blockId }), !a.streaming { return view }
+        atWork(&v)
         v.thinking = false
         v.items = upsert(items, .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: true))) { old in
             guard case var .assistant(a) = old else { return old }
@@ -103,9 +139,11 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
             return .assistant(a)
         }
     case let .assistantText(e):
+        atWork(&v)
         v.thinking = false
         v.items = upsert(items, .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: false)))
     case let .toolStarted(e):
+        atWork(&v)
         v.items = upsert(items, .step(StepItem(id: e.toolUseId, name: e.name, summary: e.summary))) { old in
             guard case var .step(s) = old else { return old }
             s.name = e.name
@@ -113,6 +151,8 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
             return .step(s)
         }
     case let .toolFinished(e):
+        // Claude reads what was sent meanwhile after a step that ran.
+        if !e.isError { v.unread = [] }
         // A step the person's Stop cut short ends with an error result: that is the stop's doing, not the work failing.
         v.items = onStep(items, e.toolUseId) {
             $0.done = true
@@ -129,6 +169,7 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         // As the Mac counts it: a stop with no turn going (it landed after the end) is nothing to remember.
         v.stopping = view.stopping || view.thinking || items.last?.kind != .turn
     case .compacting:
+        atWork(&v)
         v.thinking = false
         // Claude Code says it started as well as the Mac: one line all the same.
         if !items.contains(where: isCompacting) { v.items = items + [.compact(CompactItem(id: compactId(items), state: .running))] }
@@ -155,6 +196,7 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         let end = TurnItem(id: id, isError: e.isError && !view.stopping, stopped: view.stopping, result: e.result, durationMs: e.durationMs)
         v.thinking = false
         v.stopping = false
+        v.running = false
         if var context = view.context, let window = e.contextWindow {
             context.window = window
             v.context = context
@@ -187,14 +229,19 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     case let .needsDesktop(e):
         v.items = upsert(items, .desktop(DesktopItem(id: "desktop-\(e.what)", what: e.what)))
     case .sessionStarted, .sessionEnded:
-        // A new claude, or none: nothing it was asking can be answered any more, and nothing it ran goes on.
-        // A session that ended takes a stop with it. (Claude starts one at every turn, a stop may already be asked for.)
-        if case .sessionEnded = event { v.stopping = false }
+        // A turn's start, or no claude: nothing it was asking can be answered any more, and nothing it ran goes on.
+        // A session that ended takes the turn and a stop with it. (Claude starts one at every turn, a stop may already be asked for.)
+        if case .sessionEnded = event { claudeWent(&v) }
         v.thinking = false
+        // With none going, what claude hadn't read is now a turn of its own: this start is all the Mac says of it.
+        if case .sessionStarted = event, !view.running, !view.unread.isEmpty { (v.running, v.thinking, v.unread) = (true, true, []) }
         v.background = []
         v.items = items.map { if case var .prompt(p) = $0, p.state == .open { p.state = .withdrawn; return .prompt(p) } else { return $0 } }
     case let .asleep(e):
-        if e.asleep { v.background = [] }
+        if e.asleep {
+            claudeWent(&v)
+            v.background = []
+        }
     case .conversationReset:
         // What this phone sent that the Mac hasn't got (going, waiting for it, or refused) was never in the conversation.
         v.items = items.filter(unsent)
@@ -202,7 +249,10 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         v.context = nil
         v.hidden = 0
         v.thinking = false
+        (v.running, v.unread, v.lost) = (false, [], [])
     case let .commands(e):
+        // The Mac says none when a claude starts: the one before is gone.
+        if e.commands.isEmpty { claudeWent(&v) }
         v.commands = e.commands
     case let .todos(e):
         v.todos = e.items

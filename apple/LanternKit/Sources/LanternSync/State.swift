@@ -74,6 +74,12 @@ public struct ChatView: Equatable, Sendable, Codable {
     public var loadError: String?
     /// The person stopped this turn: what the interrupt leaves behind is the stop's.
     public var stopping = false
+    /// A turn is going, as far as this phone has heard it live.
+    public var running = false
+    /// Messages sent while a turn went that claude hasn't been seen to read: it takes those up as a turn of its own.
+    public var unread: [String] = []
+    /// Those whose claude went before reading them. The Mac sends them again, and each is drawn once.
+    public var lost: [String] = []
     /// While the Mac sends the chat over again: the photos this phone sent, by message, put back on the Mac's copies (which only
     /// say how many there were) whichever page they come in.
     public var photos: [String: [String]]?
