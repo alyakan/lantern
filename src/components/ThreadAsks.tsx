@@ -64,9 +64,8 @@ export function ThreadAsks({ cards, proposals = [], onAnswer, onOpen }: { cards:
         <div className="ask">
           <div className={`ask-text ${way}`} key={card.key} role="group" aria-live="polite">
             <span className="ask-kicker">{askKicker(card)}</span>
-            <span className="ask-words">
-              <AgentText>{card.text}</AgentText>
-            </span>
+            {/* Only a question is prose to format: a tool's name, an error or a branch's words stay as written. */}
+            <span className="ask-words">{card.kind === "question" ? <AgentText>{card.text}</AgentText> : card.text}</span>
           </div>
           {many && (
             <span className="ask-pager" role="group" aria-label="Threads that need you">

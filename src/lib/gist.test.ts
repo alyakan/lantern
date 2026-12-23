@@ -58,6 +58,9 @@ describe("a thread's report as one plain line", () => {
     expect(plainWords("Should the screen say **Sign in** or `Log in`?")).toBe("Should the screen say Sign in or Log in?");
     // What is inside code is left as it was typed.
     expect(plainWords("Rename `__init__` or keep **`List<T>`**?")).toBe("Rename __init__ or keep List<T>?");
+    // Underscores are part of names, never marks.
+    expect(plainWords("Is __dirname__ the same as _here_?")).toBe("Is __dirname__ the same as _here_?");
+    expect(gist("Call mcp__github__create_issue once it is done.")).toBe("Call mcp__github__create_issue once it is done.");
     expect(plainWords("Delete `src/old.ts` too?")).toBe("");
     expect(plainWords("Keep the old lock for hand runs?")).toBe("Keep the old lock for hand runs?");
   });

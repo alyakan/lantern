@@ -43,8 +43,9 @@ function unmarked(text: string, code: (body: string) => string): string {
     // Set aside, so nothing below reads a mark inside it ("__init__", "List<T>").
     .replace(/`+([^`]*)`+/g, (_, body: string) => `\u0002${kept.push(code(body.trim())) - 1}\u0002`)
     .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/(\*\*|__|~~)(?=\S)(.*?\S)\1/g, "$2")
-    .replace(/(^|[\s(“"])([*_])(?=\S)(.*?\S)\2(?=$|[\s).,;:!?”"])/g, "$1$3")
+    // Only stars and tildes mark: an underscore is part of a name ("__init__.py", "__dirname").
+    .replace(/(\*\*|~~)(?=\S)(.*?\S)\1/g, "$2")
+    .replace(/(^|[\s(“"])\*(?=\S)(.*?\S)\*(?=$|[\s).,;:!?”"])/g, "$1$2")
     .replace(/\u0002(\d+)\u0002/g, (_, i) => kept[Number(i)] ?? "")
     .replace(/\s+/g, " ")
     .trim();

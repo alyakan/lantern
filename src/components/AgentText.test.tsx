@@ -11,11 +11,30 @@ const drawn = (text: string) => render(<AgentText>{text}</AgentText>).container;
 
 describe("words an agent wrote, read in full", () => {
   it("draws bold, italics and code as such, with no marks left", () => {
-    const c = drawn("Say **Sign in**, _never_ `Log in`.");
+    const c = drawn("Say **Sign in**, *never* `Log in`.");
     expect(c.textContent).toBe("Say Sign in, never Log in.");
     expect(c.querySelector("strong")?.textContent).toBe("Sign in");
     expect(c.querySelector("em")?.textContent).toBe("never");
     expect(c.querySelector("code")?.textContent).toBe("Log in");
+  });
+
+  it("leaves underscores as typed: they are part of names, not marks", () => {
+    for (const text of ["Delete __init__.py?", "Is __dirname or __filename right?", "Call mcp__github__create_issue?", "Keep _private_ and ___all___ as they are", "Rename **__init__.py** first"]) {
+      cleanup();
+      const c = drawn(text);
+      expect(c.textContent).toBe(text.replace(/\*\*/g, ""));
+      expect(c.querySelector("em")).toBeNull();
+    }
+    cleanup();
+    // The stars around a name with underscores still mark it.
+    expect(drawn("Rename **__init__.py** first").querySelector("strong")?.textContent).toBe("__init__.py");
+  });
+
+  it("says where a very long text was cut", () => {
+    const long = "word ".repeat(5000);
+    expect(drawn(long).textContent).toBe(`${long.slice(0, 20_000).trimEnd()}…`);
+    cleanup();
+    expect(drawn("short").textContent).toBe("short");
   });
 
   it("keeps every word of what a block mark would have swallowed", () => {
@@ -48,6 +67,15 @@ describe("the chat's cards about threads", () => {
     const view = { lead: "l", groups: [{ key: "waiting", title: "Waiting on you", rows: [row({ asks: question })] }], counts: { total: 1, waiting: 1, ready: 0, working: 0, resolved: 0 } } as ThreadsView;
     const { container } = render(<ThreadAsks cards={askCardsOf(view)} onAnswer={vi.fn()} onOpen={vi.fn()} />);
     expect(container.querySelector(".ask-words")?.textContent).toBe("Should it say Sign in or Log in?");
+  });
+
+  it("keeps the card about anything but a question as plain text", () => {
+    for (const [kind, text] of [["approval", "Asks to use mcp__github__create_issue"], ["approval", "Asks to use mcp__x__y **now**"], ["failed", "Couldn't run `npm test`"], ["merge", "Done: **all** green"]] as const) {
+      cleanup();
+      const { container } = render(<ThreadAsks cards={[{ key: "w1", slot: "w1", name: "Login form", kind, text, action: "Look" }]} onAnswer={vi.fn()} onOpen={vi.fn()} />);
+      expect(container.querySelector(".ask-words")?.textContent).toBe(text);
+      expect(container.querySelector(".ask-words strong, .ask-words code, .ask-words em")).toBeNull();
+    }
   });
 
   it("shows the question, its options and their notes without marks where it is answered", () => {
