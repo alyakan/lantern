@@ -36,6 +36,44 @@ use std::sync::Arc;
 /// Who sent a message typed in Lantern's own window (UserText's `sent_by`).
 pub const SENT_BY_DESKTOP: &str = "desktop";
 
+/// Which chats' turns the user is stopping, for what tells a phone how a turn ended: the interrupt ends it with an error too,
+/// which is their own doing and no failure.
+#[derive(Default)]
+pub(crate) struct Stops {
+    going: std::collections::HashSet<String>,
+    marked: std::collections::HashSet<String>,
+}
+
+impl Stops {
+    pub fn stopping(&mut self, slot: &str) {
+        self.marked.insert(slot.to_string());
+    }
+
+    /// A message went in. It starts a turn, unless one is going (it was sent mid-turn): a stop of that one stands.
+    pub fn message(&mut self, slot: &str) {
+        if self.going.insert(slot.to_string()) {
+            self.marked.remove(slot);
+        }
+    }
+
+    /// claude starts a turn (or a new claude starts): nothing from before is being stopped.
+    pub fn started(&mut self, slot: &str) {
+        self.going.insert(slot.to_string());
+        self.marked.remove(slot);
+    }
+
+    /// The turn ended well. A stop asked for is kept: the session's own end can follow it.
+    pub fn done(&mut self, slot: &str) {
+        self.going.remove(slot);
+    }
+
+    /// The turn ended in an error, or the session ended: whether the user was stopping it.
+    pub fn ended(&mut self, slot: &str) -> bool {
+        self.going.remove(slot);
+        self.marked.remove(slot)
+    }
+}
+
 /// The port Lantern listens on for phones while Remote control is on (Bonjour says it too).
 pub const PORT: u16 = 47123;
 

@@ -132,7 +132,7 @@ pub struct Notifier {
     /// What was pushed and hasn't been looked at since: one entry per chat and kind, and per prompt for the ones a button answers.
     sent: Mutex<HashSet<(String, Kind, Option<String>)>>,
     /// The chats whose turn the person stopped: the end that follows is not a failure to tell anyone of.
-    stopping: Mutex<HashSet<String>>,
+    stops: Mutex<super::Stops>,
 }
 
 /// What a prompt that needs the user asks for, and its id.
@@ -174,7 +174,7 @@ fn words(kind: Kind, title: Option<&str>) -> (String, String) {
 
 impl Notifier {
     pub fn new(store: Arc<RemoteStore>, hub: Arc<SessionHub>, sender: Arc<dyn PushSender>, apns: Arc<dyn Apns>, watched: Watched) -> Arc<Self> {
-        Arc::new(Self { store, hub, sender, apns, watched, sent: Mutex::default(), stopping: Mutex::default() })
+        Arc::new(Self { store, hub, sender, apns, watched, sent: Mutex::default(), stops: Mutex::default() })
     }
 
     /// Follows the bus until it closes (the task `start_remote` runs and `stop` aborts).
@@ -220,25 +220,26 @@ impl Notifier {
             UiEvent::TurnDone { is_error: true, .. } => {
                 // A turn the person stopped ends with an error too (the interrupt's): that is their own doing, and it isn't
                 // news to tell them of.
-                if !self.stopping.lock().unwrap().remove(slot) {
+                let stopped = self.stops.lock().unwrap().ended(slot);
+                if !stopped {
                     self.push(slot, Kind::Failed, None).await;
                 }
             }
-            UiEvent::SessionEnded { code: Some(c), .. } if *c != 0 => {
-                if !self.stopping.lock().unwrap().remove(slot) {
+            UiEvent::TurnDone { .. } => self.stops.lock().unwrap().done(slot),
+            UiEvent::SessionEnded { code, .. } => {
+                let stopped = self.stops.lock().unwrap().ended(slot);
+                if !stopped && code.is_some_and(|c| c != 0) {
                     self.push(slot, Kind::Failed, None).await;
                 }
             }
-            UiEvent::TurnStopping => {
-                self.stopping.lock().unwrap().insert(slot.to_string());
-            }
-            // A new message starts a new turn, and a new claude starts over.
+            UiEvent::TurnStopping => self.stops.lock().unwrap().stopping(slot),
+            // A new message starts a new turn (unless one is going), and a new claude starts over.
             UiEvent::UserText { .. } => {
-                self.stopping.lock().unwrap().remove(slot);
+                self.stops.lock().unwrap().message(slot);
                 self.forget(slot, &[Kind::Failed]);
             }
             UiEvent::SessionStarted { .. } => {
-                self.stopping.lock().unwrap().remove(slot);
+                self.stops.lock().unwrap().started(slot);
                 self.forget(slot, &[Kind::Failed]);
             }
             _ => {}
@@ -821,6 +822,33 @@ pub(crate) mod tests {
         r.event("a", UiEvent::UserText { text: "next".into(), at: None, sent_by: None, images: 0 }).await;
         r.event("a", done(true)).await;
         assert_eq!(r.pushed().iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["A chat stopped with an error."]);
+    }
+
+    // Stop, then a message typed before the stopped turn has ended: its error is still the user's own stop.
+    #[tokio::test]
+    async fn a_message_sent_before_the_stopped_turn_ended_doesnt_make_the_stop_a_failure() {
+        let r = rig(1);
+        let message = || UiEvent::UserText { text: "next".into(), at: None, sent_by: None, images: 0 };
+        r.event("a", message()).await;
+        r.event("a", UiEvent::TurnStopping).await;
+        r.event("a", message()).await;
+        r.event("a", done(true)).await;
+        assert!(r.pushed().is_empty());
+        // The turn that takes the message up can still fail.
+        r.event("a", UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }).await;
+        r.event("a", done(true)).await;
+        assert_eq!(r.pushed().len(), 1);
+    }
+
+    // What a real Stop can look like: the turn still ends well, then the session ends.
+    #[tokio::test]
+    async fn a_stop_whose_turn_ended_well_still_covers_the_sessions_end() {
+        let r = rig(1);
+        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::TurnStopping).await;
+        r.event("a", done(false)).await;
+        r.event("a", UiEvent::SessionEnded { code: Some(137), stderr_tail: String::new() }).await;
+        assert!(r.pushed().is_empty());
     }
 
     #[tokio::test]

@@ -361,7 +361,9 @@ impl Log {
         self.note_preview(event);
         match event {
             UiEvent::UserText { text, .. } => {
-                (self.working, self.stopping) = (true, false);
+                // A message sent mid-turn leaves a stop of that turn standing.
+                self.stopping &= self.working;
+                self.working = true;
                 if self.first_prompt.is_none() {
                     self.first_prompt = title_from(text);
                 }
@@ -1383,6 +1385,15 @@ mod tests {
         // A stop with no turn running is nothing to remember.
         feed(&hub, "a", vec![UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }, UiEvent::TurnStopping, UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }]);
         assert!(hub.chat("a").unwrap().failed);
+    }
+
+    // A message can go in after Stop, before the stopped turn has ended: the stop is still the user's.
+    #[test]
+    fn a_message_sent_while_a_stopped_turn_ends_leaves_the_stop_the_users_own() {
+        let hub = hub();
+        hub.opened("a", "/p");
+        feed(&hub, "a", vec![user("go"), UiEvent::TurnStopping, user("and this"), done(), UiEvent::SessionEnded { code: Some(137), stderr_tail: String::new() }]);
+        assert!(!hub.chat("a").unwrap().failed);
     }
 
     #[test]

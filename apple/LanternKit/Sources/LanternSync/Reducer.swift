@@ -87,13 +87,11 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
             if !kept.thumbs.isEmpty { item.thumbs = kept.thumbs }
             v.items[mine] = .user(item)
             v.thinking = true
-            v.stopping = false
             return v
         }
-        // A new message is a new turn, whoever sent it: a stop asked for earlier no longer ends this one.
+        // A stop asked for stays until its turn ends: a message sent meanwhile doesn't make that end a failure.
         v.items = upsert(items, .user(item))
         v.thinking = e.sentBy != nil
-        v.stopping = false
     case .thinking:
         v.thinking = true
     case let .textDelta(e):
@@ -142,7 +140,18 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         }
     case let .turnDone(e):
         // A turn is named for the message (or post-hook) that began it, so the same end applied twice is one end.
-        let end = TurnItem(id: "turn-\(began(items, hooks: true) ?? "start")", isError: e.isError && !view.stopping, stopped: view.stopping, result: e.result, durationMs: e.durationMs)
+        let base = "turn-\(began(items, hooks: true) ?? "start")"
+        var id = base
+        var count = 1
+        // A message sent mid-turn and not read in it runs as a turn of its own, so two ends come under it. The same end applied
+        // again says the same; another one has a reply or a step before it and says something else.
+        while let i = items.firstIndex(where: { $0.kind == .turn && $0.id == id }), case let .turn(old) = items[i],
+              old.result != e.result || old.durationMs != e.durationMs,
+              items[(i + 1)...].contains(where: { $0.kind == .assistant || $0.kind == .step }) {
+            count += 1
+            id = "\(base)-\(count)"
+        }
+        let end = TurnItem(id: id, isError: e.isError && !view.stopping, stopped: view.stopping, result: e.result, durationMs: e.durationMs)
         v.thinking = false
         v.stopping = false
         if var context = view.context, let window = e.contextWindow {
@@ -178,6 +187,8 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         v.items = upsert(items, .desktop(DesktopItem(id: "desktop-\(e.what)", what: e.what)))
     case .sessionStarted, .sessionEnded:
         // A new claude, or none: nothing it was asking can be answered any more, and nothing it ran goes on.
+        // A session that ended takes a stop with it. (Claude starts one at every turn, a stop may already be asked for.)
+        if case .sessionEnded = event { v.stopping = false }
         v.thinking = false
         v.background = []
         v.items = items.map { if case var .prompt(p) = $0, p.state == .open { p.state = .withdrawn; return .prompt(p) } else { return $0 } }

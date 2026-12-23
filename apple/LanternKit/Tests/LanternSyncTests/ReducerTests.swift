@@ -196,6 +196,29 @@ struct TurnTests {
         #expect(steps.map(\.isError) == [false, true])
     }
 
+    @Test func aMessageSentWhileAStoppedTurnEndsLeavesItStopped() {
+        let s = run(live([
+            user("long job", at: 1),
+            .turnStopping,
+            user("and this", at: 2),
+            done(error: true, result: "interrupted"),
+        ]))
+        guard case let .turn(t)? = items(s).first(where: { $0.kind == .turn }) else { Issue.record("no turn"); return }
+        #expect(!t.isError && t.stopped)
+    }
+
+    @Test func aMessageRunAsATurnOfItsOwnKeepsBothTurnsEnds() {
+        let s = run(live([
+            user("long job", at: 1),
+            user("and this", at: 2),
+            done(result: "first"),
+            .assistantText(.init(blockId: "a2", text: "Covered.")),
+            done(result: "second"),
+            done(result: "second"),
+        ]))
+        #expect(items(s).map(\.kind) == [.user, .user, .turn, .assistant, .turn])
+    }
+
     @Test func aFailureAfterTheStopIsOverIsAFailureAgain() {
         let s = run(live([
             .turnStopping,

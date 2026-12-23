@@ -846,7 +846,7 @@ pub struct LiveActivities {
     /// that went through is the last for a while (each comes with an alert that lights the screen).
     tried: Mutex<HashMap<String, (u64, bool)>>,
     /// The chats whose turn the person stopped: the card ends as done, not as failed.
-    stopping: Mutex<std::collections::HashSet<String>>,
+    stops: Mutex<super::Stops>,
 }
 
 /// What an event does to a chat's card: the push to send, and the state it leaves the card in.
@@ -869,7 +869,7 @@ impl LiveActivities {
     }
 
     fn with_clock(store: Arc<RemoteStore>, hub: Arc<SessionHub>, apns: Arc<dyn Apns>, now_ms: fn() -> u64) -> Arc<Self> {
-        Arc::new(Self { store, hub, apns, now_ms, busy_since: Mutex::new(None), started_for: Mutex::new(HashMap::new()), tried: Mutex::new(HashMap::new()), stopping: Mutex::default() })
+        Arc::new(Self { store, hub, apns, now_ms, busy_since: Mutex::new(None), started_for: Mutex::new(HashMap::new()), tried: Mutex::new(HashMap::new()), stops: Mutex::default() })
     }
 
     /// Follows the bus until it closes (the task `start_remote` runs and `stop` aborts), and looks again at the cards
@@ -1082,21 +1082,28 @@ impl LiveActivities {
             // A Stop hook keeping Claude going is the same turn, still on its clock.
             UiEvent::UserText { text, .. } if text.starts_with(crate::hooks::STOP_PREFIX) => None,
             UiEvent::UserText { .. } => {
-                self.stopping.lock().unwrap().remove(slot);
+                self.stops.lock().unwrap().message(slot);
                 Some(Next::Restart)
             }
             UiEvent::Todos { parent: None, .. } | UiEvent::PlanUsage { .. } | UiEvent::ProviderUsage { .. } => Some(Next::Detail),
             UiEvent::TurnDone { is_error: false, .. } => {
-                self.stopping.lock().unwrap().remove(slot);
+                self.stops.lock().unwrap().ended(slot);
                 Some(Next::End(Status::Done))
             }
             // A turn the person stopped ends with an error too (the interrupt's): the card says done, not failed.
-            UiEvent::TurnDone { is_error: true, .. } => Some(Next::End(if self.stopping.lock().unwrap().remove(slot) { Status::Done } else { Status::Failed })),
+            UiEvent::TurnDone { is_error: true, .. } => Some(Next::End(if self.stops.lock().unwrap().ended(slot) { Status::Done } else { Status::Failed })),
             UiEvent::TurnStopping => {
-                self.stopping.lock().unwrap().insert(slot.to_string());
+                self.stops.lock().unwrap().stopping(slot);
                 None
             }
-            UiEvent::SessionEnded { code: Some(c), .. } if *c != 0 => Some(Next::End(Status::Failed)),
+            UiEvent::SessionStarted { .. } => {
+                self.stops.lock().unwrap().started(slot);
+                None
+            }
+            UiEvent::SessionEnded { code, .. } => {
+                self.stops.lock().unwrap().ended(slot);
+                code.is_some_and(|c| c != 0).then_some(Next::End(Status::Failed))
+            }
             _ => None,
         }
     }
@@ -1661,6 +1668,18 @@ pub(crate) mod tests {
         again.event("a", go()).await;
         again.event("a", done(true)).await;
         assert_eq!(props(&again.sent().last().unwrap().1)["status"], "failed");
+    }
+
+    // Stop, then a message typed before the stopped turn has ended: the card still says done, not failed.
+    #[tokio::test]
+    async fn a_message_sent_before_the_stopped_turn_ended_doesnt_make_the_card_fail() {
+        let r = rig();
+        r.card("phone-1", "a");
+        r.event("a", go()).await;
+        r.event("a", UiEvent::TurnStopping).await;
+        r.event("a", go()).await;
+        r.event("a", done(true)).await;
+        assert_eq!(props(&r.sent().last().unwrap().1)["status"], "done");
     }
 
     #[tokio::test]
