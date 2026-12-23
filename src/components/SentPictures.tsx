@@ -17,7 +17,8 @@ function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => setNear(entries[entries.length - 1].isIntersecting), { rootMargin: "800px 0px" });
+    // The margin counts around the root only: around the window, the chat's own scroller would clip it away.
+    const observer = new IntersectionObserver((entries) => setNear(entries[entries.length - 1].isIntersecting), { root: el.closest(".chat"), rootMargin: "800px 0px" });
     observer.observe(el);
     return () => observer.disconnect();
   }, [ref]);

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { blobOf, type SentPicture } from "../lib/sentPictures";
 import { useMenuKeys } from "./useMenuKeys";
@@ -25,7 +25,16 @@ async function asPng(picture: NonNullable<SentPicture>): Promise<Blob> {
 /** Right click on a picture. The web view's own menu has no such items for a picture held in memory. */
 export function PictureMenu({ at, onClose }: { at: MenuAt; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null);
+  // What had the keyboard before the menu took it: it gets it back, so the viewer's keys go on working.
+  const [before] = useState(() => document.activeElement as HTMLElement | null);
   const keys = useMenuKeys(true, root);
+  useEffect(
+    () => () => {
+      // Only if nothing else has taken it since.
+      if (!document.activeElement || document.activeElement === document.body) before?.focus({ preventScroll: true });
+    },
+    [before],
+  );
   useEffect(() => {
     const away = (e: Event) => !root.current?.contains(e.target as Node) && onClose();
     window.addEventListener("pointerdown", away, true);

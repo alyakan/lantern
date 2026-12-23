@@ -129,4 +129,49 @@ describe("the pictures of a sent message", () => {
     expect(viewer()).not.toBeNull();
     vi.unstubAllGlobals();
   });
+
+  it("keep Escape to the viewer and the tile menu, so a waiting request isn't denied", () => {
+    const heard = vi.fn((e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented);
+    window.addEventListener("keydown", heard);
+    keepSent("r9", [png("AAAA")]);
+    render(tiles("r9", 1));
+    fireEvent.click(screen.getByRole("button", { name: "Open picture 1 of 1" }));
+    fireEvent.keyDown(viewer()!, { key: "Escape" });
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Open picture 1 of 1" }));
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(heard).not.toHaveBeenCalled();
+    window.removeEventListener("keydown", heard);
+  });
+
+  it("put the keyboard back where it was when the menu closes, in the viewer too", () => {
+    keepSent("r10", [png("AAAA")]);
+    render(tiles("r10", 1));
+    const tile = screen.getByRole("button", { name: "Open picture 1 of 1" });
+    tile.focus();
+    fireEvent.contextMenu(tile);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(document.activeElement).toBe(tile);
+    fireEvent.click(tile);
+    fireEvent.contextMenu(viewer()!.querySelector("img")!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Save Image As…" }));
+    expect(document.activeElement).toBe(viewer());
+  });
+
+  it("are asked for before they scroll into sight: the margin is around the chat's own scroller", () => {
+    const made: (IntersectionObserverInit | undefined)[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(_: unknown, options?: IntersectionObserverInit) {
+          made.push(options);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const { container } = render(<div className="chat">{tiles("r11", 1)}</div>);
+    expect(made[0]?.root).toBe(container.querySelector(".chat"));
+    expect(made[0]?.rootMargin).toBe("800px 0px");
+    vi.unstubAllGlobals();
+  });
 });

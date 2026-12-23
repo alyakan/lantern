@@ -118,7 +118,8 @@ fn meant_as_picture(path: &Path) -> bool {
 }
 
 /// One dropped file, read once. Opened without waiting, and read only if the open file is a plain one (a pipe is neither).
-fn look(path: &Path) -> What {
+/// `full`: the message has its pictures already, so only enough is read to say whether this is one more.
+fn look(path: &Path, full: bool) -> What {
     use std::os::unix::fs::OpenOptionsExt;
     let unreadable = || if meant_as_picture(path) { What::Unreadable } else { What::File };
     let Ok(mut file) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path) else { return unreadable() };
@@ -131,6 +132,9 @@ fn look(path: &Path) -> What {
         return unreadable();
     }
     let Some(media_type) = picture_kind(&bytes) else { return unreadable() };
+    if full {
+        return What::OverLimit;
+    }
     if meta.len() > SOURCE_MAX || (&mut file).take(SOURCE_MAX).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > SOURCE_MAX {
         return What::Unreadable;
     }
@@ -147,7 +151,7 @@ pub fn dropped(paths: Vec<PathBuf>) -> Vec<Dropped> {
     paths
         .into_iter()
         .map(|path| {
-            let what = if pictures == IMAGES_MAX && meant_as_picture(&path) { What::OverLimit } else { look(&path) };
+            let what = look(&path, pictures == IMAGES_MAX);
             pictures += usize::from(matches!(what, What::Picture { .. }));
             Dropped { name: path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()), path: path.display().to_string(), what }
         })
@@ -307,6 +311,17 @@ mod tests {
         assert!(got[..5].iter().all(|d| d.what == What::Unreadable), "{got:?}");
         assert!(got[5..9].iter().all(|d| matches!(d.what, What::Picture { .. })), "{got:?}");
         assert_eq!(got[9].what, What::OverLimit);
+    }
+
+    #[test]
+    fn a_fifth_picture_is_not_read_under_any_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths: Vec<PathBuf> = (0..4).map(|i| put(dir.path(), &format!("{i}.png"), &bytes(&png(1)))).collect();
+        paths.push(put(dir.path(), "screenshot", &bytes(&png(2))));
+        paths.push(put(dir.path(), "notes.txt", &bytes(&png(3))));
+        paths.push(put(dir.path(), "main.rs", b"fn main() {}"));
+        let got = dropped(paths);
+        assert_eq!((&got[4].what, &got[5].what, &got[6].what), (&What::OverLimit, &What::OverLimit, &What::File));
     }
 
     #[test]
