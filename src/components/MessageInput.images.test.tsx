@@ -115,6 +115,20 @@ describe("a picture pasted into the box", () => {
     expect(images).toEqual({});
   });
 
+  it("is numbered past every number the chat has named, so an old message's token never names it", async () => {
+    render(box({ queue: { items: [], set: vi.fn(), lastPicture: () => 5 } }));
+    await pasteScreenshot();
+    expect(area().value).toBe("[Image #6]");
+  });
+
+  it("goes with a message sent with ⌘Enter from a page", async () => {
+    const sendAndNext = vi.fn();
+    render(box({ sendAndNext }));
+    await pasteScreenshot();
+    fireEvent.keyDown(area(), { key: "Enter", metaKey: true });
+    expect(sendAndNext).toHaveBeenCalledWith("[Image #1]", { 1: shot });
+  });
+
   it("says so when the text names a picture that isn't there, as after a restart that lost it", () => {
     render(box({ draft: { initial: "look [Image #1]", save: () => {} } }));
     expect(screen.getByRole("status").textContent).toBe("The picture for [Image #1] wasn't kept. Add it again.");

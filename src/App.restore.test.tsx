@@ -671,6 +671,18 @@ describe("unsent pictures across a restart", () => {
     stored.current = { "3f1c2a": { 1: shot } };
   });
 
+  it("go when their chat is closed", async () => {
+    await launch();
+    fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("like this [Image #1]"));
+    await waitFor(() => expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Ask Claude…"));
+    // The mock's history names the chat; it is the one on screen. Closing it discards its unsent text, so it asks first.
+    fireEvent.click(await screen.findByRole("button", { name: /^Close Add retries/ }));
+    const ask = screen.queryByRole("group", { name: /^Close Add retries/ });
+    if (ask) fireEvent.click(within(ask).getAllByRole("button").find((b) => /close/i.test(b.textContent ?? ""))!);
+    await waitFor(() => expect(stored.current).toEqual({}));
+  });
+
   it("come back with the text, and go with it", async () => {
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));

@@ -42,6 +42,14 @@ export function imagesIn(text: string, kept: Record<number, PastedImage>): Paste
   return out;
 }
 
+/** The highest picture number any of `texts` names (0 for none): a new picture is numbered past it, so a token in an old
+ * message never comes to name a picture pasted later. */
+export function highestImage(texts: string[]): number {
+  let highest = 0;
+  for (const text of texts) for (const m of text.matchAll(/\[Image #(\d+)\]/g)) highest = Math.max(highest, Number(m[1]));
+  return highest;
+}
+
 /** The kept pictures `text` names, by their number: what a message that waits takes with it. */
 export function picturesIn(text: string, kept: Record<number, PastedImage>): Record<number, PastedImage> {
   const out: Record<number, PastedImage> = {};

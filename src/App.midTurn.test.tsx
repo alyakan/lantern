@@ -431,6 +431,16 @@ describe("sending from the Mac while Claude works", () => {
     expect(pictured(calls)).toHaveLength(2);
   });
 
+  it("sends no waiting picture with words that only name its number", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await typeWithPicture("like this");
+    await waitFor(() => expect(pictured(calls)).toHaveLength(1));
+    type("what was [Image #1] again");
+    await waitFor(() => expect(sends(calls)).toHaveLength(3));
+    expect(sends(calls)[2].images).toBeUndefined();
+  });
+
   // Last: the turn the flush starts runs on in the mock, into whatever test came after.
   it("sends a held click on its own, still a click, and what was typed after it in a message of its own", async () => {
     const calls = await launch();

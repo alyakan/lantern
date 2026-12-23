@@ -41,7 +41,7 @@ interface Props {
   /** Replaces the usual "Ask Claude…" when idle (e.g. on a Step-by-step page). */
   idlePlaceholder?: string;
   /** On a Step-by-step page: ⌘Enter (or the button) sends the message and approves the step, moving on. */
-  sendAndNext?: (text: string) => void;
+  sendAndNext?: (text: string, pictures?: Record<number, PastedImage>) => void;
   /** `draft`: the box as typed, encoded (see lib/paste.ts), so the message keeps its paste placeholders. `pictures`: those
    * pasted into it, by the `[Image #n]` that names each in `text` (see lib/images.ts). */
   onSend: (text: string, draft?: string, pictures?: Record<number, PastedImage>) => void;
@@ -77,7 +77,7 @@ interface Props {
    * them rather than at the end of a turn. `heldUntil`: when they all go instead, while App holds the queue back. */
   /** `pictures`: those of the chat's messages that wait (queued, or unread), by their `[Image #n]`. `set` takes those of a
    * message it adds. */
-  queue?: { items: string[]; set: (next: string[], pictures?: Record<number, PastedImage>) => void; pictures?: Record<number, PastedImage>; clicks?: string[]; sendClick?: (text: string) => void; resend?: string[]; heldUntil?: string };
+  queue?: { items: string[]; set: (next: string[], pictures?: Record<number, PastedImage>) => void; pictures?: Record<number, PastedImage>; /** The highest picture number the chat's messages name. */ lastPicture?: () => number; clicks?: string[]; sendClick?: (text: string) => void; resend?: string[]; heldUntil?: string };
   /** A message typed while the agent works is queued for the end of its turn, not sent at once (see lib/midTurn.ts). */
   holds?: boolean;
   /** Context use and timing for the footer meter. */
@@ -177,6 +177,8 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   // Kept for a picture that is still being shrunk: its number must be none of those waiting to be sent or read.
   const waitingPictures = useRef(keptPictures);
   waitingPictures.current = keptPictures;
+  const lastPicture = useRef(queue?.lastPicture);
+  lastPicture.current = queue?.lastPicture;
   // Messages back in the box bring their pictures with them.
   const takeBack = (texts: string[]) => keepImages({ ...images.current, ...picturesIn(texts.join("\n"), waitingPictures.current) });
   const placeholder =
@@ -309,10 +311,17 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     setText("");
   };
 
+  const andNextWith = (t: string) => {
+    remember(t);
+    const pictures = picturesIn(t, images.current);
+    if (Object.keys(pictures).length > 0) sendAndNext!(expand(t), pictures);
+    else sendAndNext!(expand(t));
+    keepImages({});
+  };
+
   const submitAndNext = () => {
     if (!canSend || !sendAndNext || running || terminal) return;
-    remember(text.trim());
-    sendAndNext(expand(text.trim()));
+    andNextWith(text.trim());
     setText("");
   };
 
@@ -445,8 +454,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     if (terminal) {
       if (value.slice(1).trim()) onRun!(value.slice(1).trim());
     } else if (next && sendAndNext && !running) {
-      remember(value);
-      sendAndNext(expand(value));
+      andNextWith(value);
     }
     else sendText(value);
     setText("");
@@ -590,7 +598,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
                 void shrinkImage(picture).then((image) => {
                   if (!image) return;
                   const box = latestText.current;
-                  const n = nextImage(box, { ...waitingPictures.current, ...images.current });
+                  const n = Math.max(nextImage(box, { ...waitingPictures.current, ...images.current }), (lastPicture.current?.() ?? 0) + 1);
                   keepImages({ ...images.current, [n]: image });
                   const token = imageToken(n);
                   const at = Math.min(from, box.length);

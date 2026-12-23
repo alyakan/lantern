@@ -116,7 +116,7 @@ import { PlanPaused } from "./components/PlanPaused";
 import { usePeek } from "./lib/peek";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
-import { batchOf, imagesIn, picturesIn, type PastedImage } from "./lib/images";
+import { batchOf, highestImage, imagesIn, picturesIn, type PastedImage } from "./lib/images";
 import { draftKey, loadKeptPictures, picturesSignature, picturesToKeep, saveKeptPictures, type KeptPictures } from "./lib/draftPictures";
 import { describeInput, docksInPlaceOfBox, PermissionCard } from "./components/PermissionCard";
 import { DockedPrompt } from "./components/QuestionCard";
@@ -1789,7 +1789,8 @@ export default function App() {
   // `auto`: Lantern sends it, not the user: an automatic turn, which counts toward the cap of them, unless `byUser` (a person's
   // click sent it). `notes`: the notes that waited for it. `byUser` without `auto` is what Lantern writes for a click and the
   // chat shows as a message (see clickIn): the Mac gets both flags either way, so no Auto judge reads it as the user's words.
-  // `pictures`: those the text names that the chat doesn't hold already; one that waited (queued, unread) is found by itself.
+  // `pictures`: those that may go with it, by their `[Image #n]`: only the ones `text` names do. Whoever sends a message that
+  // waited hands the chat's own; a text that merely names a number (recalled, or a click's) gets none.
   const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, pictures?: Record<number, PastedImage>, notes = false, byUser = false) => {
     // A slash command goes as typed: no note can be put in front of it, and a picked flavour waits for the next message.
     const slash = !takesShellContext(text);
@@ -1804,7 +1805,7 @@ export default function App() {
     const map = whole && chat.mode === "steps" ? architectureMap(pagesOf(chat.items)) : null;
     const broken = map?.kind === "broken" && mapNoted.current[slot] !== map.page ? mapNote(map) : null;
     if (map?.kind === "broken" && broken) mapNoted.current[slot] = map.page;
-    const kept = picturesIn(text, { ...chat?.pictures, ...pictures });
+    const kept = auto || byUser ? {} : picturesIn(text, pictures ?? {});
     const images = imagesIn(text, kept);
     to(slot)({ type: "user_sent", text, ...(images.length ? { pictures: kept } : {}), ...(auto ? { auto } : {}), ...(byUser ? { click: true } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
     // The user's own words, sent mid-turn, that don't reach the agent wait with what is held. (The queue goes as typed: not
@@ -1856,7 +1857,7 @@ export default function App() {
   const guards = useTeamGuards(chats, {
     stop: (slot) => stopIn(slot),
     // Only the Resume button sends (after the plan's limit): the user's own message when it carries what they queued.
-    send: (slot, text, click) => (click ? clickIn(slot, text) : sendIn(slot, text)),
+    send: (slot, text, click, pictures) => (click ? clickIn(slot, text) : sendIn(slot, text, undefined, false, undefined, pictures)),
     queue: (slot, items) => to(slot)({ type: "queue_set", items }),
     queueClick: (slot, text) => to(slot)({ type: "click_queued", text }),
     warn: (text) => setHud({ key: Date.now(), kind: "warning", body: text }),
@@ -1921,7 +1922,7 @@ export default function App() {
     for (const { slot, text, click, rest } of due) {
       to(slot)({ type: "queue_set", items: rest });
       if (click) clickIn(slot, text);
-      else sendIn(slot, text);
+      else sendIn(slot, text, undefined, false, undefined, chats.slots[slot]?.pictures);
     }
     // Notes from an orchestra's workers go to the main agent as soon as it is idle (not only when a turn ends: it is
     // usually idle when a worker finishes), joined into one message. Not to a chat that was just sent its queue above: this
@@ -2180,7 +2181,7 @@ export default function App() {
           for (const q of along) rest.splice(rest.indexOf(q), 1);
           to(slot)({ type: "queue_set", items: rest });
           const text = `${CONTINUE_TEXT}\n\n${along.join("\n\n")}`;
-          if (typed.length) sendIn(slot, text);
+          if (typed.length) sendIn(slot, text, undefined, false, undefined, s.pictures);
           else clickIn(slot, text);
         } else sendIn(slot, CONTINUE_TEXT, undefined, true);
         endSwitch(slot, p);
@@ -3724,7 +3725,7 @@ export default function App() {
       holdsAgents={holdsAgents(active)}
       model={state.model}
       idlePlaceholder={onDeck ? "Ask about this deck…" : stepsView ? (flavour === "review" ? "Ask about this file…" : "Ask about this page or change it…") : stepsMode && hero ? explain && flavour === "build" ? "What do you want to learn, and what for?" : heroPlaceholder(agentName(state.provider))[flavour ?? "none"] : coordinator ? "Tell the coordinator what you need…" : undefined}
-      sendAndNext={stepsView && !onDeck ? (text) => sendIn(active, andNext(text)) : undefined}
+      sendAndNext={stepsView && !onDeck ? (text, pictures) => sendIn(active, andNext(text), undefined, false, undefined, pictures) : undefined}
       hero={hero}
       folder={state.folder}
       onOpenFolder={openFolder}
@@ -3743,7 +3744,7 @@ export default function App() {
       effort={{ chosen: settingsFor(active).effort, onChoose: changeEffort }}
       preset={state.folder ? { presets, chosen: presetOf(active).id, onChoose: (id) => switchPreset(findPreset(presets, id)), onEdit: () => setSettingsAt("preset") } : undefined}
       usage={{ used: state.contextUsed, window: contextWindow, lastTurnMs, session: { cost: state.sessionCost, tokens: state.sessionTokens }, actions: state.folder && !stepsMode ? { onCompact: () => void api.conversationAction(active, "compact").catch((e) => dispatch({ type: "failed", text: errText(e) })), onClear: () => clearChat(active), ...(holdsAgents(active) ? {} : { onFresh: () => continueFresh(active) }) } : undefined }}
-      queue={{ items: state.queued, set: (items, pictures) => dispatch({ type: "queue_set", items, pictures }), pictures: state.pictures, clicks: state.clicks, resend: state.resend, heldUntil: queueWaitsFor(active), sendClick: (text) => clickIn(active, text) }}
+      queue={{ items: state.queued, set: (items, pictures) => dispatch({ type: "queue_set", items, pictures }), pictures: state.pictures, lastPicture: () => highestImage([...state.items.flatMap((it) => (it.type === "user" ? [it.text] : [])), ...state.queued]), clicks: state.clicks, resend: state.resend, heldUntil: queueWaitsFor(active), sendClick: (text) => clickIn(active, text) }}
       pendingSwitch={
         switches[active] && switches[active].phase === "waiting"
           ? { text: describeChange(switches[active].change, presetLabel), when: switches[active].when, onNow: () => queueSwitch(active, {}, "now"), onCancel: () => putSwitch(active, null) }
