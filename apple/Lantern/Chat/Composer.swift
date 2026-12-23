@@ -218,13 +218,17 @@ struct Composer: View {
 
     private func toggleList(_ kind: ListKind) {
         dictation.cancel()
-        let at = cursor(in: text) ?? (text.count, text.count)
+        var at = cursor(in: text) ?? (text.count, text.count)
+        // A box not yet tapped says its cursor is at the start; the line meant is the last.
+        if !focused, at == (0, 0) { at = (text.count, text.count) }
         focused = true
         apply(listToggle(text: text, from: at.from, to: at.to, kind: kind))
     }
 
     /// A hardware keyboard's Return leaves the field; on a list line it starts the next item instead, as the on-screen key does.
     private func returnInList() -> KeyPress.Result {
+        // One left from an earlier key must never move the cursor on a later one.
+        listReturned = nil
         guard !terminal, !composing, let at = cursor(in: text) else { return .ignored }
         var next = text
         let from = next.index(next.startIndex, offsetBy: at.from), to = next.index(next.startIndex, offsetBy: at.to)

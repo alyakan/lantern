@@ -31,7 +31,7 @@
             if requested == .chat, at == "paste" { return "a" }
             // `-at codemsg`: messages of yours with code in them (words and a block, a block alone, a long line); `-at codelong`:
             // a long block (cut, with Show all) under a long stretch of words. `-at listmsg`: messages of yours with lists.
-            if requested == .chat, at == "codemsg" || at == "codelong" || at == "listmsg" { return "a" }
+            if requested == .chat, at == "codemsg" || at == "codelong" || at == "listmsg" || at == "listdraft" { return "a" }
             // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
             if requested == .chat, at == "quiet" { return "a" }
             // `-at addcode` (`addcode-file`): the same quiet chat, with its Add code sheet open on Paste (From a file).
@@ -548,6 +548,11 @@
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.drafts.save("c", "and release to TestFlight")
+            // `-at listdraft`: a list left in the box from before.
+            case .chat where Fixture.at == "listdraft":
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                m.drafts.save("a", "• milk\n• eggs")
             case .chat where Fixture.at == "photos":
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)

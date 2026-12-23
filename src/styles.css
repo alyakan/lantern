@@ -433,7 +433,7 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 .msg-lines li { padding-left: calc(var(--depth, 0) * 1.5em + var(--mark-w)); text-indent: calc(-1 * var(--mark-w)); }
 .msg-mark { display: inline-block; width: var(--mark-w); text-indent: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .msg-mark::before { content: attr(data-mark); display: inline-block; width: calc(100% - 0.8ch); text-align: right; color: var(--muted-text); }
-.msg-typed { font-size: 0; }
+.msg-typed { font-size: 0; white-space: pre; }
 /* Code you sent is drawn as a reply's code is, inside your bubble; the words around it stay words. */
 .msg-parts { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .msg-parts .code-block { margin: 0; background: var(--bg); white-space: normal; }

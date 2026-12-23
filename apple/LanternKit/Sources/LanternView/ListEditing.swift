@@ -326,6 +326,8 @@ private func isRule(_ line: [Character]) -> Bool {
 /// Whether a message is too long for the chat and is cut to its first lines. One holding a list is allowed to be longer,
 /// as a list you wrote in the box runs to many short lines.
 public func isLongMessage(_ text: String) -> Bool {
+    // This long, a list or not; answered first, so a huge paste is not read line by line each time it is drawn.
+    if text.count >= 1500 { return true }
     guard bubbleLines(text) != nil else { return isLong(text) }
-    return text.count >= 1500 || text.split(separator: "\n", omittingEmptySubsequences: false).count >= 30
+    return text.split(separator: "\n", omittingEmptySubsequences: false).count >= 30
 }
