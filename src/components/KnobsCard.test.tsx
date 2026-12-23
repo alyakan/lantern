@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { KnobsCard } from "./KnobsCard";
 import { api } from "../api";
 import { changedCount, choicesFor, chosenNow, keepWords, knobsOf, looseKnobs } from "../lib/shape";
@@ -36,13 +36,20 @@ beforeEach(() => {
   vi.spyOn(api, "tweakSet").mockImplementation(async (_s, _r, _id, value) => ({ value }));
   vi.spyOn(api, "tweakReplay").mockResolvedValue(undefined);
   vi.spyOn(api, "tweakPreview").mockResolvedValue({ frames: [{ data: "AAAA", at_ms: 0 }] });
+  // jsdom plays nothing and has no blobs for it: what the card asks of them is all that is looked at.
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  URL.createObjectURL = vi.fn(() => `blob:clip-${++blobs}`);
+  URL.revokeObjectURL = vi.fn();
 });
+let blobs = 0;
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 const slider = (name: string) => screen.getByRole("slider", { name });
+/** The animation's plain choices (the speed beside Replay is radios too). */
+const choices = () => within(screen.getByRole("radiogroup", { name: "How the bubble travels" })).getAllByRole("radio");
 const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(600)));
 
 describe("KnobsCard with only knobs", () => {
@@ -133,7 +140,7 @@ describe("KnobsCard in plain words", () => {
     expect(screen.getByText(/Tap Send in the Simulator; watch the bubble travel/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "How the bubble travels" })).toBeInTheDocument();
     expect(screen.getByText(/the bubble fly up from the box/)).toBeInTheDocument();
-    const radios = screen.getAllByRole("radio").map((r) => r.textContent);
+    const radios = choices().map((r) => r.textContent);
     expect(radios).toEqual(["As is", "Snappier", "Softer"]);
     expect(screen.getByRole("radio", { name: "As is" })).toHaveAttribute("aria-checked", "true");
   });
@@ -168,7 +175,7 @@ describe("KnobsCard in plain words", () => {
     render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
     fireEvent.change(slider("Spring bounce"), { target: { value: "0.33" } });
     await settle();
-    for (const r of screen.getAllByRole("radio")) expect(r).toHaveAttribute("aria-checked", "false");
+    for (const r of choices()) expect(r).toHaveAttribute("aria-checked", "false");
     expect(screen.getByText("Set by hand below.")).toBeInTheDocument();
   });
 
@@ -190,7 +197,12 @@ describe("KnobsCard in plain words", () => {
     vi.mocked(api.tweakPreview).mockRejectedValue("That isn't a request this app understands.");
     render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
     await settle();
-    expect(screen.getByText("The app's screen didn't come.")).toBeInTheDocument();
+    expect(screen.getByText("This app can't show its screen here. Watch it in the Simulator.")).toBeInTheDocument();
+    // It may only have failed just now.
+    vi.mocked(api.tweakPreview).mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await settle();
+    expect(api.tweakPreview).toHaveBeenCalledWith(expect.any(String), "k1", false);
     fireEvent.click(screen.getByRole("radio", { name: "Snappier" }));
     await settle();
     expect(api.tweakSet).toHaveBeenCalledWith(expect.any(String), "k1", "Spring bounce", 0.1);
@@ -209,6 +221,100 @@ describe("KnobsCard in plain words", () => {
     expect(screen.getByRole("heading", { name: "Other settings" })).toBeInTheDocument();
     expect(slider("Card radius")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next animation" })).toBeDisabled();
+  });
+});
+
+describe("KnobsCard with a recorded replay", () => {
+  const video = { data: "AAAAGGZ0eXA=", duration_ms: 1400, width: 414, height: 900 };
+  const recorded = () =>
+    vi.mocked(api.tweakPreview).mockImplementation(async (_s, _r, replay) => (replay ? { frames: [{ data: "SETTLED", at_ms: 0 }], video } : { frames: [{ data: "AAAA", at_ms: 0 }] }));
+  const clip = () => screen.queryByLabelText("Tweaks Example's animation") as HTMLVideoElement | null;
+  const picture = () => screen.getByAltText(/as it looks now/);
+  const shown = async () => {
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    await settle();
+  };
+
+  it("plays the video over the picture, which keeps its place until the video is on and then is what it ends on", async () => {
+    recorded();
+    await shown();
+    fireEvent.click(screen.getByRole("radio", { name: "Softer" }));
+    await settle();
+    const v = clip()!;
+    expect(v.src).toMatch(/^blob:/);
+    expect(v.muted).toBe(true);
+    expect(v).not.toHaveClass("on");
+    expect(picture()).toHaveAttribute("src", "data:image/jpeg;base64,AAAA");
+    fireEvent.playing(v);
+    expect(v).toHaveClass("on");
+    expect(picture()).toHaveAttribute("src", "data:image/jpeg;base64,SETTLED");
+    // A re-render doesn't start it over.
+    const plays = vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length;
+    fireEvent.change(screen.getByRole("slider", { name: "Spring bounce" }), { target: { value: "0.5" } });
+    expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length).toBe(plays);
+  });
+
+  it("Replay starts the same recording again at once, and plays it in the app; after a change it records anew", async () => {
+    recorded();
+    await shown();
+    fireEvent.click(screen.getByRole("radio", { name: "Softer" }));
+    await settle();
+    const v = clip()!;
+    fireEvent.playing(v);
+    vi.mocked(api.tweakPreview).mockClear();
+    vi.mocked(HTMLMediaElement.prototype.play).mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    expect(api.tweakReplay).toHaveBeenCalledWith(expect.any(String), "k1");
+    expect(api.tweakPreview).not.toHaveBeenCalled();
+    // A knob turned by hand: what is on show is no longer of these values.
+    fireEvent.change(screen.getByRole("slider", { name: "Spring bounce" }), { target: { value: "0.4" } });
+    await settle();
+    vi.mocked(api.tweakPreview).mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    await settle();
+    expect(api.tweakPreview).toHaveBeenCalledWith(expect.any(String), "k1", true);
+  });
+
+  it("plays at a quarter of the speed when asked, this recording and the ones after it", async () => {
+    recorded();
+    await shown();
+    fireEvent.click(screen.getByRole("radio", { name: "Softer" }));
+    await settle();
+    fireEvent.playing(clip()!);
+    expect(screen.getByRole("radio", { name: "Normal speed" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("radio", { name: "Quarter speed" }));
+    expect(clip()!.playbackRate).toBe(0.25);
+    fireEvent.click(screen.getByRole("radio", { name: "Snappier" }));
+    await settle();
+    expect(clip()!.playbackRate).toBe(0.25);
+    expect(URL.revokeObjectURL).toHaveBeenCalled();
+  });
+
+  it("keeps the last picture, with a quiet sign of work, while the next one is recorded", async () => {
+    await shown();
+    let give: (p: Awaited<ReturnType<typeof api.tweakPreview>>) => void = () => {};
+    vi.mocked(api.tweakPreview).mockImplementation(() => new Promise((resolve) => (give = resolve)));
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    await settle();
+    expect(picture()).toHaveAttribute("src", "data:image/jpeg;base64,AAAA");
+    expect(picture().parentElement).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Replay" })).toBeDisabled();
+    await act(async () => give({ frames: [] }));
+    expect(picture()).toHaveAttribute("src", "data:image/jpeg;base64,AAAA");
+    expect(picture().parentElement).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("button", { name: "Replay" })).toBeEnabled();
+  });
+
+  it("says in the picture's place when the app can't show its screen, and where to watch it", () => {
+    const { unmount } = render(<KnobsCard item={{ ...open, input: { ...plain, preview: false } }} onDecide={vi.fn()} />);
+    expect(screen.getByText("This app can't show its screen here. Watch it in the Simulator.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Replay speed" })).toBeNull();
+    unmount();
+    render(<KnobsCard item={{ ...open, input: { ...plain, preview: false, device: true } }} onDecide={vi.fn()} />);
+    expect(screen.getByText("This app can't show its screen here. Watch it on the device running it.")).toBeInTheDocument();
+    expect(api.tweakPreview).not.toHaveBeenCalled();
   });
 });
 

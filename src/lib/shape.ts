@@ -111,6 +111,8 @@ export interface KnobsInput {
   animations: KnobAnimation[];
   /** Whether the card can show the app's screen (its package answers a picture request). */
   preview: boolean;
+  /** The app runs on a device, not on a Simulator: where to watch it when the card can't show it. */
+  device: boolean;
 }
 
 const asText = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -118,7 +120,7 @@ const asText = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 /** What a Knobs card shows, or null when its input isn't one. A knob with no real range is left out; a value is held in its range. */
 export function knobsOf(input: unknown): KnobsInput | null {
   if (!input || typeof input !== "object") return null;
-  const o = input as { title?: unknown; app?: unknown; tweaks?: unknown; instructions?: unknown; hints?: unknown; animations?: unknown; preview?: unknown };
+  const o = input as { title?: unknown; app?: unknown; tweaks?: unknown; instructions?: unknown; hints?: unknown; animations?: unknown; preview?: unknown; device?: unknown };
   if (typeof o.title !== "string" || typeof o.app !== "string" || !Array.isArray(o.tweaks)) return null;
   const tweaks: Knob[] = [];
   for (const t of o.tweaks) {
@@ -153,7 +155,7 @@ export function knobsOf(input: unknown): KnobsInput | null {
       animations.push({ name: asText(r.name), watch: asText(r.watch), knobs, choices });
     }
   }
-  return { title: o.title, app: o.app, tweaks, instructions: asText(o.instructions), hints, animations, preview: o.preview === true };
+  return { title: o.title, app: o.app, tweaks, instructions: asText(o.instructions), hints, animations, preview: o.preview === true, device: o.device === true };
 }
 
 /** The choices an animation offers, with "As is" (what the app had when the card opened) first. Each says every knob's value. */

@@ -93,8 +93,9 @@ export interface ClaudeLogin {
 export type PermissionPicture = { media_type: string; data: string };
 /** What a knob has in the running app after it was turned (the app clamps to its own range). */
 export type KnobValue = { value: number };
-/** The app a Knobs card holds, as pictures: JPEGs in base64, and when (ms into a replay) each was taken. */
-export type TweakPreview = { frames: { data: string; at_ms: number }[] };
+/** What a Knobs card is shown of its app: JPEGs in base64 (the screen, or pictures of a replay with when, in ms, each was
+ *  taken), or a replay as an H.264 mp4 in base64 with the picture it ends on as the one frame. */
+export type TweakPreview = { frames: { data: string; at_ms: number }[]; video?: { data: string; duration_ms: number; width: number; height: number } };
 
 /** Every chat-specific call names its slot: the chat (and claude process) it's about. */
 export const api = {
