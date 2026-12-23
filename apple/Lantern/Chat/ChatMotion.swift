@@ -300,6 +300,8 @@ final class FootTracker {
     /// The height of what sits over the message box, so the jump button rests above it.
     private(set) var inset: CGFloat = 0
     @ObservationIgnored var phase: ScrollPhase = .idle
+    /// The scroll offset, kept for the motion demo's flick (Debug builds read it; nothing else does).
+    @ObservationIgnored var offsetY: CGFloat = 0
     /// The chat is scrolling itself to the foot in the arrival's motion (the growth that comes with the row must not cut it short).
     @ObservationIgnored private(set) var gliding = false
     @ObservationIgnored private var glideSerial = 0
@@ -380,6 +382,9 @@ private struct FootFollowing: ViewModifier {
                 // A reply that grew under a fling is followed once the fling has stopped, if the reader is still at the foot.
                 if !tracker.gliding, tracker.growth.rested(pinned: tracker.pinned) { scrollToFootAtOnce() }
             }
+            #if DEBUG
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, new in tracker.offsetY = new }
+            #endif
             .onScrollGeometryChange(for: FootState.Sample.self) { geo in
                 FootState.Sample(maxY: geo.visibleRect.maxY, end: geo.contentSize.height + geo.contentInsets.bottom)
             } action: { _, new in

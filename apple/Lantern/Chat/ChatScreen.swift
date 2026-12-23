@@ -713,6 +713,13 @@ struct ChatScreen: View {
 
     /// The motion demo scrolls to the top as a reader who left the foot would.
     private func demoScrollUp() {
+        // `-at motion-flick`: a small flick up (50 pt, inside the slack) with nothing told to the tracker, as a finger would do it.
+        #if DEBUG
+            if Fixture.at == "motion-flick" {
+                position.scrollTo(y: foot.offsetY - 50)
+                return
+            }
+        #endif
         position.scrollTo(edge: .top)
         foot.readerLeft()
     }

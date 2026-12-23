@@ -88,7 +88,7 @@
             step("m1", "Read", "fetchJson.ts")
             await pause(0.8)
             // `motion-read`: the person scrolls back to read while Claude keeps working, and must not be dragged down.
-            if Fixture.at == "motion-read" { scrollUp() }
+            if Fixture.at == "motion-read" || Fixture.at == "motion-flick" { scrollUp() }
             step("m2", "Read", "retry.ts")
             await pause(0.8)
             step("m3", "Edit", "", edits: [FileEdit(path: "apple/Lantern/Net/fetchJson.swift", created: false, added: 31, removed: 6)])
