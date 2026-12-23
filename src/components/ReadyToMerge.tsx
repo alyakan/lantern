@@ -116,11 +116,18 @@ export function ReadyToMerge({ proposal, story, onClose }: { proposal: MergeProp
           </section>
         )}
 
-        {story && story.images.length > 0 && (
-          <section className="rtm-card" aria-label="Proof">
-            <h3>Proof</h3>
-            <Thumbnails slot={proposal.worker} images={story.images} size={84} />
-          </section>
+        {story && (
+          <Thumbnails
+            slot={proposal.worker}
+            images={story.images}
+            size={84}
+            frame={(row) => (
+              <section className="rtm-card" aria-label="Proof">
+                <h3>Proof</h3>
+                {row}
+              </section>
+            )}
+          />
         )}
 
         {verdict && (

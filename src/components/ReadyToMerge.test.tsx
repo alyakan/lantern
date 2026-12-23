@@ -94,6 +94,19 @@ describe("the Ready to merge sheet", () => {
     expect(document.activeElement).toBe(thumb);
   });
 
+  it("keeps an open picture open when a refresh of the story lists none", async () => {
+    const sheet = (s: RemoteThreadStory) => (
+      <NodeActionsContext.Provider value={actions()}>
+        <ReadyToMerge proposal={proposal} story={s} onClose={() => {}} />
+      </NodeActionsContext.Provider>
+    );
+    const view = render(sheet(story()));
+    fireEvent.click(await screen.findByRole("button", { name: "Open login.png full size" }));
+    view.rerender(sheet(story({ images: [] })));
+    expect(screen.getByRole("dialog", { name: "Picture 1 of 1" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Proof" })).toBeNull();
+  });
+
   it("leaves out the tests, the pictures and the reviewer when there are none", () => {
     show(proposal, story({ tests: [], images: [] }));
     expect(screen.queryByRole("region", { name: "Tests" })).toBeNull();

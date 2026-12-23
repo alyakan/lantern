@@ -6,7 +6,7 @@ import { Thumbnails } from "./ThreadStory";
 
 vi.mock("../api", async (orig) => {
   const real = await orig<typeof import("../api")>();
-  return { ...real, api: { ...real.api, threadPicture: vi.fn() } };
+  return { ...real, api: { ...real.api, threadPicture: vi.fn(), savePicture: vi.fn(() => Promise.resolve(null)) } };
 });
 
 const picture = (id: string) => ({ media_type: "image/png", data: btoa(id) });
@@ -142,6 +142,15 @@ describe("a thread's pictures, opened", () => {
     expect(shown()).toBe("c.png");
     view.rerender(<Thumbnails slot="w1" images={[]} />);
     expect(shown()).toBe("c.png");
+  });
+
+  it("save the one on screen as it was fetched", async () => {
+    const { images } = await open();
+    key("ArrowRight");
+    fireEvent.contextMenu(within(viewer()).getByRole("img"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Save Image As…" }));
+    await flush();
+    expect(api.savePicture).toHaveBeenCalledWith(picture(images[3].id));
   });
 
   it("close on Escape, and give the keyboard back to the thumbnail of the one on screen", async () => {

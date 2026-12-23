@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { RemoteThreadStory } from "../../shared/protocol/generated/RemoteThreadStory";
 import { api } from "../api";
@@ -68,8 +68,11 @@ export function usePicture(slot: string, id: string): { src: string | null; miss
   return { src, missing };
 }
 
-/** The pictures a thread made, as small squares; one opens full size, with the rest of the row to move through. */
-export function Thumbnails({ slot, images, size = 64 }: { slot: string; images: RemoteThreadStory["images"]; size?: number }) {
+/**
+ * The pictures a thread made, as small squares; one opens full size, with the rest of the row to move through. `frame` puts
+ * something round the row: none of it is drawn without a row, while an open picture stays.
+ */
+export function Thumbnails({ slot, images, size = 64, frame = (row) => row }: { slot: string; images: RemoteThreadStory["images"]; size?: number; frame?: (row: ReactNode) => ReactNode }) {
   // The row as it was when it was opened: a story that changes meanwhile doesn't move what is on screen.
   const [open, setOpen] = useState<{ slot: string; set: RemoteThreadStory["images"]; at: number } | null>(null);
   // Pictures the machine no longer has are left out, so the row never holds an empty box.
@@ -81,15 +84,16 @@ export function Thumbnails({ slot, images, size = 64 }: { slot: string; images: 
   const thumbnail = (id: string) => Array.from(row.current?.querySelectorAll<HTMLElement>(".story-shot") ?? []).find((el) => el.dataset.shot === id) ?? null;
   return (
     <>
-      {shown.length > 0 && (
-        <ul ref={row} className="story-shots" aria-label="Pictures it made">
-          {shown.map((img, i) => (
-            <li key={img.id}>
-              <Shot slot={slot} id={img.id} name={img.name} size={size} onOpen={() => setOpen({ slot, set: shown, at: i })} onMissing={() => setMissing((m) => new Set(m).add(img.id))} />
-            </li>
-          ))}
-        </ul>
-      )}
+      {shown.length > 0 &&
+        frame(
+          <ul ref={row} className="story-shots" aria-label="Pictures it made">
+            {shown.map((img, i) => (
+              <li key={img.id}>
+                <Shot slot={slot} id={img.id} name={img.name} size={size} onOpen={() => setOpen({ slot, set: shown, at: i })} onMissing={() => setMissing((m) => new Set(m).add(img.id))} />
+              </li>
+            ))}
+          </ul>,
+        )}
       {viewing && createPortal(<Viewing slot={slot} set={viewing.set} start={viewing.at} origin={(i) => thumbnail(viewing.set[i].id)} onClose={() => setOpen(null)} />, document.body)}
     </>
   );
