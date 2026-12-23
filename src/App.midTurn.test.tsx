@@ -83,6 +83,33 @@ beforeEach(() => {
 });
 
 describe("sending from the Mac while Claude works", () => {
+  it("draws a sent picture under an id the Mac sends it with, without reading it back", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    await typeWithPicture("what is this");
+    await waitFor(() => expect(of(calls, "send_message")).toHaveLength(1));
+    const record = (of(calls, "send_message")[0][1] as { record?: string }).record;
+    expect(record).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(within(chat()).getByRole("button", { name: "Open picture 1 of 1" })).toBeTruthy();
+    expect(of(calls, "message_pictures")).toHaveLength(0);
+  });
+
+  it("sends a picture message's pictures again on Regenerate, under a new id", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    await typeWithPicture("what is this");
+    await waitFor(() => expect(of(calls, "send_message")).toHaveLength(1));
+    // The mock's first turn asks before it edits.
+    fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }, { timeout: 5000 }));
+    fireEvent.click(await within(chat()).findByRole("button", { name: "Regenerate" }, { timeout: 5000 }));
+    await waitFor(() => expect(of(calls, "send_message")).toHaveLength(2));
+    const [first, second] = of(calls, "send_message").map((c) => c[1] as { images?: unknown[]; record?: string; text: string });
+    expect(second.images).toEqual(first.images);
+    expect(second.text).toMatch(/what is this \[Image #\d+\]/);
+    expect(second.record).toBeTruthy();
+    expect(second.record).not.toBe(first.record);
+  });
+
   it("sends at once, draws it once, and Stop and send on its row has Claude take it up next", async () => {
     const calls = await launch();
     await startWorking(calls);

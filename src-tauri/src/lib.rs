@@ -5975,6 +5975,26 @@ async fn export_text(app: AppHandle, file_name: String, text: String) -> Result<
     tauri::async_runtime::spawn_blocking(move || files::write_export(&path, &text).map(|()| Some(path.display().to_string()))).await.map_err(|e| e.to_string())?
 }
 
+/// The files just dropped on the window: pictures with their bytes (see pictures.rs). The window names no path.
+#[tauri::command]
+async fn take_dropped_pictures(drops: State<'_, pictures::Drops>) -> Result<Vec<pictures::Dropped>, String> {
+    let paths = drops.take();
+    tauri::async_runtime::spawn_blocking(move || pictures::dropped(paths)).await.map_err(|e| e.to_string())
+}
+
+/// Saves a picture the window holds, where the save dialog says. Only a picture, by its own bytes, is written. None: the
+/// dialog was cancelled.
+#[tauri::command]
+async fn save_picture(app: AppHandle, data: String) -> Result<Option<String>, String> {
+    let (bytes, extension) = pictures::to_save(&data)?;
+    let picked = tauri::async_runtime::spawn_blocking(move || app.dialog().file().add_filter("Picture", &[extension]).set_file_name(format!("Picture.{extension}")).blocking_save_file())
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(picked) = picked else { return Ok(None) };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || std::fs::write(&path, bytes).map(|()| Some(path.display().to_string())).map_err(|e| format!("Couldn't save: {e}"))).await.map_err(|e| e.to_string())?
+}
+
 /// Where Claude Code keeps transcripts (it honours CLAUDE_CONFIG_DIR, so we do too).
 /// Insights for `range` (the window's panel and a phone's tab): weeks of logs are read, off the async threads.
 async fn insights_for(app: &AppHandle, range: insights::InsightsRange) -> Result<insights::Insights, String> {
@@ -6744,6 +6764,7 @@ pub fn run() {
             // To-do reminders, on the Mac and pushed to phones (see todos.rs). A reminder missed while Lantern was closed goes off now.
             tauri::async_runtime::spawn(remind_todos(app.handle().clone()));
             app.manage(updates::Updates::default());
+            app.manage(pictures::Drops::default());
             app.manage(awake::Awake::default());
             app.manage(menu_bar::MenuBar::default());
             if updates::checks_enabled() {
@@ -6765,6 +6786,13 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
+            }
+            // Kept for the box to ask for. Tauri tells the window of the drop first, in this same call on the main thread,
+            // so the paths are here before the window's question can be heard.
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                if let Some(drops) = window.try_state::<pictures::Drops>() {
+                    drops.put(paths.clone());
+                }
             }
         })
         .on_menu_event(|app, event| {
@@ -6858,6 +6886,8 @@ pub fn run() {
             earlier_events,
             send_message,
             message_pictures,
+            take_dropped_pictures,
+            save_picture,
             continue_auto_turns,
             aside_ask,
             aside_stop,

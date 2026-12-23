@@ -116,7 +116,9 @@ import { PlanPaused } from "./components/PlanPaused";
 import { usePeek } from "./lib/peek";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
-import { batchOf, disown, highestImage, imagesIn, picturesIn, type PastedImage } from "./lib/images";
+import { batchOf, disown, highestImage, imagesIn, nextImage, picturesIn, renumbered, type PastedImage } from "./lib/images";
+import { fetchSent, keepSent } from "./lib/sentPictures";
+import type { SentWith } from "./components/ChatStream";
 import { draftKey, loadKeptPictures, picturesSignature, picturesToKeep, saveKeptPictures, type KeptPictures } from "./lib/draftPictures";
 import { describeInput, docksInPlaceOfBox, PermissionCard } from "./components/PermissionCard";
 import { DockedPrompt } from "./components/QuestionCard";
@@ -1554,9 +1556,21 @@ export default function App() {
     if (composerEpoch > 0) document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
   }, [composerEpoch]);
   // Edit: the message goes back in the box to send as a new one, in front of anything typed. Nothing is sent or removed.
-  const editInBox = (draft: string) => {
-    drafts.current[active] = prependDraft(drafts.current[active] ?? "", draft);
-    setComposerEpoch((e) => e + 1);
+  const editInBox = (draft: string, sent?: SentWith) => {
+    const slot = active;
+    const put = (text: string) => {
+      drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", text);
+      setComposerEpoch((e) => e + 1);
+    };
+    if (!sent) return put(draft);
+    withSent(slot, sent, draft).then(
+      (again) => {
+        draftImages.current[slot] = { ...draftImages.current[slot], ...again.pictures };
+        put(again.text);
+      },
+      // The words alone: the box says their pictures aren't there.
+      () => put(draft),
+    );
   };
 
   // What won't go by itself (see the store's `returned`) goes back into that chat's box, saying why.
@@ -1819,7 +1833,10 @@ export default function App() {
     text = disown(text, kept, chat?.pictures ?? {});
     draft = draft && disown(draft, kept, chat?.pictures ?? {});
     const images = imagesIn(text, kept);
-    to(slot)({ type: "user_sent", text, ...(images.length ? { pictures: kept } : {}), ...(auto ? { auto } : {}), ...(byUser ? { click: true } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
+    // A message with pictures goes under an id claude records it by, so they can be read back from its transcript.
+    const record = images.length ? crypto.randomUUID() : undefined;
+    if (record) keepSent(record, images);
+    to(slot)({ type: "user_sent", text, ...(record ? { pictures: kept, record } : {}), ...(auto ? { auto } : {}), ...(byUser ? { click: true } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
     // The user's own words, sent mid-turn, that don't reach the agent wait with what is held. (The queue goes as typed: not
     // Lantern's own messages.)
     const holdBack = chat?.status === "running" && (!auto || byUser);
@@ -1831,7 +1848,7 @@ export default function App() {
     const reverted = withRevertNote(withPageNote([unread, broken].filter(Boolean).join("\n\n") || null, pick ? withFlavourNote(pick, noted, { guide: guides[pick]?.text, explain, explainGuide: guides.explain?.text }) : noted), chats.slots[slot]?.revertNotes ?? []);
     // A chat opened from a place the folder moved from: Claude is told once that the paths in earlier messages are old.
     const moved = withMovedNote(reverted, chats.slots[slot]?.movedFrom ?? null, chats.slots[slot]?.folder ?? null);
-    api.sendMessage(slot, withShellContext(items, moved), auto || byUser, images.length ? images : undefined, notes, byUser).then(
+    api.sendMessage(slot, withShellContext(items, moved), auto || byUser, images.length ? images : undefined, notes, byUser, record).then(
       (turn) => typeof turn === "number" && to(slot)({ type: "turn_numbered", turn }),
       // An automatic message the Mac refused (the chat had its cap of them) waits, in front of any notes that came since.
       // Notes that failed otherwise (its agent was down) wait again too, as the Mac keeps them, for when the chat runs again.
@@ -1846,6 +1863,14 @@ export default function App() {
 
   /** Sends what Lantern writes for a click of the user's (see sendIn's `byUser`). */
   const clickIn = (slot: string, text: string) => sendIn(slot, text, undefined, false, undefined, undefined, false, true);
+
+  /** `text` and its draft naming again the pictures a sent message took (see lib/images.ts `renumbered`). */
+  const withSent = async (slot: string, sent: SentWith, text: string, draft?: string) => {
+    const images = (await fetchSent(slot, sent.record)).slice(-sent.count).flatMap((p) => (p ? [{ media_type: p.media_type, data: p.data }] : []));
+    const from = nextImage(drafts.current[slot] ?? "", { ...chats.slots[slot]?.pictures, ...draftImages.current[slot] });
+    const again = renumbered(text, images, from);
+    return { ...again, draft: draft && renumbered(draft, images, from).text };
+  };
 
   // "!command" in the chat box: run in the chat's folder, its output streaming into the conversation.
   const shellSeq = useRef(0);
@@ -3045,7 +3070,18 @@ export default function App() {
   const streamHandlers = useMemo(() => ({ ...steadyHandlers, testRunFor }), [steadyHandlers, testRunFor]);
   // Edit, Retry and Regenerate: only in a chat that's idle (not mid-turn, not ended) and not Step by step, whose pages
   // have their own flow.
-  const resendSteady = useSteady({ onEdit: editInBox, onResend: (p: { text: string; draft?: string; click?: boolean }) => (p.click ? clickIn(active, p.text) : sendIn(active, p.text, p.draft)) });
+  const resendSteady = useSteady({
+    onEdit: editInBox,
+    onResend: (p: { text: string; draft?: string; click?: boolean; pictures?: SentWith }) => {
+      if (p.click) return clickIn(active, p.text);
+      if (!p.pictures) return sendIn(active, p.text, p.draft);
+      const slot = active;
+      withSent(slot, p.pictures, p.text, p.draft).then(
+        (again) => sendIn(slot, again.text, again.draft, false, undefined, again.pictures),
+        () => to(slot)({ type: "failed", text: "The message's pictures couldn't be read back, so nothing was sent." }),
+      );
+    },
+  });
   const resendHandlers = state.status === "idle" && !stepsMode ? resendSteady : undefined;
   // The newest of the messages sent mid-turn that Claude hasn't read: stopping its turn has it read them all now.
   const notReadId = state.status === "running" && !state.stopRequested && steers(providerIdOf(state.provider)) ? state.items.filter((it) => it.type === "user" && !it.auto && state.unheard.includes(it.id)).map((it) => it.id).pop() : undefined;

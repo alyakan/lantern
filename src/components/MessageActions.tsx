@@ -27,9 +27,12 @@ export function MessageActions({ text, align, actions = [] }: { text: string; al
     );
   return (
     <div className={`msg-actions ${align}`} role="group" aria-label="Message actions">
-      <button className="msg-action" title="Copy the message as markdown" onClick={copy}>
-        {copied ? "Copied" : "Copy"}
-      </button>
+      {/* A message of pictures alone has no words to copy. */}
+      {text && (
+        <button className="msg-action" title="Copy the message as markdown" onClick={copy}>
+          {copied ? "Copied" : "Copy"}
+        </button>
+      )}
       {actions.map((a) => (
         <button key={a.label} className="msg-action" title={a.title} onClick={a.onClick} disabled={a.disabled}>
           {a.label}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { batchOf, disown, fitted, imagesIn, imageToken, nextImage, picturesIn, shrinkImage, type PastedImage } from "./images";
+import { batchOf, disown, renumbered, fitted, imagesIn, imageToken, nextImage, picturesIn, shrinkImage, type PastedImage } from "./images";
 
 const a: PastedImage = { media_type: "image/png", data: "AAA" };
 const b: PastedImage = { media_type: "image/jpeg", data: "BBB" };
@@ -67,5 +67,24 @@ describe("a token with no picture of its own", () => {
 
   it("is reworded whatever is held when the message can't have its pictures at all", () => {
     expect(disown("like [Image #1]", {})).toBe("like (Image #1)");
+  });
+});
+
+describe("a message sent again with its pictures", () => {
+  const shot = (data: string) => ({ media_type: "image/png", data });
+
+  it("names them by new numbers, so none takes another\x27s place", () => {
+    const { text, pictures } = renumbered("[Image #1] against [Image #2]", [shot("A"), shot("B")], 5);
+    expect(text).toBe("[Image #5] against [Image #6]");
+    expect(pictures).toEqual({ 5: shot("A"), 6: shot("B") });
+  });
+
+  it("names ones that came with no token after the words (from a phone)", () => {
+    expect(renumbered("what is this", [shot("A")], 1).text).toBe("what is this [Image #1]");
+    expect(renumbered("", [shot("A")], 1).text).toBe("[Image #1]");
+  });
+
+  it("leaves a token with no picture as words", () => {
+    expect(renumbered("[Image #1] and [Image #2]", [shot("A")], 2).text).toBe("[Image #2] and (Image #2)");
   });
 });

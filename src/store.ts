@@ -126,6 +126,8 @@ export type ChatItem =
       images?: number;
       /** Those pictures were pasted here, so they are here to send again (a phone's never are). */
       pictured?: boolean;
+      /** The id claude records a message with pictures under: they are read back by it (see lib/sentPictures.ts). */
+      record?: string;
     }
   | { type: "assistant"; id: string; text: string }
   /** The post-hook (see lib/chatHooks.ts) was sent: what follows it, up to the turn's end, is Claude doing it. `text` is the hook's words. */
@@ -503,7 +505,7 @@ export type Action =
   /** The chat runs on this provider (chosen, or told by the backend): what it can't do is hidden from now on. */
   | { type: "provider_set"; provider: ProviderInfo }
   /** `auto`: sent by Lantern from agents' notes, not typed by the user. */
-  | { type: "user_sent"; text: string; switchedTo?: Flavour; explained?: boolean; draft?: string; auto?: boolean; pictures?: Record<number, PastedImage>; click?: boolean }
+  | { type: "user_sent"; text: string; switchedTo?: Flavour; explained?: boolean; draft?: string; auto?: boolean; pictures?: Record<number, PastedImage>; click?: boolean; record?: string }
   | { type: "wakes_taken" }
   /** It reopened (a reload, a restart, a wake from sleep) paused, or with notes that hadn't been sent: the backend kept them. */
   | { type: "waits_restored"; paused: boolean; notes: string[] }
@@ -747,7 +749,7 @@ function applyEvent(state: State, ev: UiEvent): State {
       // automatic turns. It isn't sent again; its bubble stays, and its card can run it.
       const web = ev.sent_by === "web-claude";
       const unheard = midTurn ? [...state.unheard, `u${seq}`] : ev.sent_by ? [] : state.unheard;
-      return { ...state, ...live, unheard, stopRequested: midTurn && state.stopRequested, seq, items: [...state.items, ...shells, { type: "user", id: `u${seq}`, text, at: ev.at, ...(midTurn ? { midTurn } : {}), ...(click ? { click } : {}), ...(web ? { web } : {}), ...(ev.images ? { images: ev.images } : {}), ...(flavour ? { switchedTo: flavour, ...(explain ? { explained: true } : {}) } : {}) }] };
+      return { ...state, ...live, unheard, stopRequested: midTurn && state.stopRequested, seq, items: [...state.items, ...shells, { type: "user", id: `u${seq}`, text, at: ev.at, ...(midTurn ? { midTurn } : {}), ...(click ? { click } : {}), ...(web ? { web } : {}), ...(ev.images ? { images: ev.images } : {}), ...(ev.record ? { record: ev.record } : {}), ...(flavour ? { switchedTo: flavour, ...(explain ? { explained: true } : {}) } : {}) }] };
     }
     case "shell_started":
       // A command started from a paired phone: this window didn't start it, so its block is added here. One it already has
@@ -1135,7 +1137,7 @@ function reduce(state: State, action: Action): State {
       const midTurn = state.status === "running";
       const pictured = imagesIn(action.text, action.pictures ?? {}).length;
       const pictures = pictured ? { ...state.pictures, ...action.pictures } : state.pictures;
-      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(pictured ? { images: pictured, pictured: true } : {}), ...(action.auto ? { auto: true } : {}), ...(action.click ? { click: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
+      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(pictured ? { images: pictured, pictured: true, ...(action.record ? { record: action.record } : {}) } : {}), ...(action.auto ? { auto: true } : {}), ...(action.click ? { click: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
       // A picked flavour went with this message.
       // The commands run since the last message went with this one (unless it's a slash command).
       const sent = takesShellContext(action.text) ? state.items.map((it): ChatItem => (it.type === "shell" && !it.shared ? { ...it, shared: true } : it)) : state.items;

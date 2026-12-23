@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatItem } from "../store";
+import { forgetSent, keepSent } from "../lib/sentPictures";
 import { ChatStream } from "./ChatStream";
 
 const items: ChatItem[] = [
@@ -233,5 +234,49 @@ describe("a message sent while the turn runs, not read yet", () => {
   it("offers nothing once it is read", () => {
     render(<ChatStream items={two} folder={null} sections live {...handlers} />);
     expect(screen.queryByRole("button", { name: "Stop and send" })).toBeNull();
+  });
+});
+
+describe("a sent message with pictures", () => {
+  const png = { media_type: "image/png", data: "AAAA" };
+  const sent: ChatItem[] = [
+    { type: "user", id: "p1", text: "[Image #1] what is this [Image #2]", images: 2, record: "r-two" },
+    { type: "assistant", id: "a1", text: "Two screenshots." },
+  ];
+  beforeEach(() => {
+    forgetSent();
+    keepSent("r-two", [png, png]);
+    keepSent("r-one", [png]);
+  });
+
+  it("shows them above the words, which keep no [Image #n]", () => {
+    const { container } = render(<ChatStream items={sent} folder={null} sections {...handlers} />);
+    const pictures = screen.getByRole("group", { name: "2 pictures you sent" });
+    expect(container.querySelector(".msg.user")?.textContent).toBe("what is this");
+    // Above the pinned words, not inside them: they scroll away with the reply.
+    expect(pictures.closest(".turn-head")).toBeNull();
+    expect(pictures.nextElementSibling?.className).toBe("turn-head");
+    expect(screen.queryByText("2 pictures sent with it")).toBeNull();
+  });
+
+  it("copies the words without the tokens", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<ChatStream items={sent} folder={null} {...handlers} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Copy" })[0]);
+    expect(writeText).toHaveBeenCalledWith("what is this");
+  });
+
+  it("with no words has no empty bubble", () => {
+    const { container } = render(<ChatStream items={[{ type: "user", id: "p2", text: "[Image #1]", images: 1, record: "r-one" }]} folder={null} sections {...handlers} />);
+    expect(screen.getByRole("group", { name: "1 picture you sent" })).toBeTruthy();
+    expect(container.querySelector(".msg.user")).toBeNull();
+    expect(container.querySelector(".turn-head")).toBeNull();
+  });
+
+  it("says how many went when nothing names them (an older message, another provider)", () => {
+    const { container } = render(<ChatStream items={[{ type: "user", id: "p3", text: "see [Image #1]", images: 1 }]} folder={null} {...handlers} />);
+    expect(screen.getByText("1 picture sent with it")).toBeTruthy();
+    expect(container.querySelector(".msg.user")?.textContent).toBe("see");
   });
 });

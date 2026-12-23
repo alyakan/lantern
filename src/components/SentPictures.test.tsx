@@ -1,0 +1,123 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api";
+import { forgetSent, keepSent, peekSent } from "../lib/sentPictures";
+import { SentPictures } from "./SentPictures";
+
+vi.mock("../api", () => ({ api: { messagePictures: vi.fn(), savePicture: vi.fn().mockResolvedValue(null) } }));
+
+const png = (data: string) => ({ media_type: "image/png", data });
+// The chat on screen is "s1" where nothing says (lib/slot.ts).
+const tiles = (record: string, count: number) => <SentPictures record={record} count={count} />;
+const settle = () => act(async () => {});
+const viewer = () => screen.queryByRole("dialog", { name: /^Picture \d of \d$/ });
+
+beforeEach(() => {
+  forgetSent();
+  vi.mocked(api.messagePictures).mockReset();
+  vi.mocked(api.savePicture).mockClear();
+});
+afterEach(() => vi.useRealTimers());
+
+describe("the pictures of a sent message", () => {
+  it("are drawn as pictures, one button each, without asking when this window sent them", () => {
+    keepSent("r1", [png("AAAA"), png("BBBB")]);
+    render(tiles("r1", 2));
+    const group = screen.getByRole("group", { name: "2 pictures you sent" });
+    const buttons = within(group).getAllByRole("button");
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Open picture 1 of 2", "Open picture 2 of 2"]);
+    expect(group.querySelectorAll("img")).toHaveLength(2);
+    expect(api.messagePictures).not.toHaveBeenCalled();
+  });
+
+  it("are read from the chat's transcript otherwise, taking the last ones when two messages were joined", async () => {
+    vi.mocked(api.messagePictures).mockResolvedValue([png("AAAA"), png("BBBB")]);
+    render(tiles("r2", 1));
+    await settle();
+    expect(api.messagePictures).toHaveBeenCalledWith("s1", "r2");
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect((screen.getByRole("group").querySelector("img") as HTMLImageElement).src).toBe(peekSent("r2")![1]!.url);
+  });
+
+  it("say so, with Try again, when they can't be read: never an endless wait", async () => {
+    vi.useFakeTimers();
+    vi.mocked(api.messagePictures).mockRejectedValue(new Error("Those pictures aren't in this chat's transcript."));
+    render(tiles("r3", 2));
+    for (let i = 0; i < 6; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    const calls = vi.mocked(api.messagePictures).mock.calls.length;
+    expect(calls).toBeGreaterThan(1);
+    expect(calls).toBeLessThan(8);
+    expect(screen.getAllByText("Couldn’t load")).toHaveLength(2);
+    vi.mocked(api.messagePictures).mockResolvedValue([png("AAAA"), png("BBBB")]);
+    await act(async () => void fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]));
+    expect(screen.queryByText("Couldn’t load")).toBeNull();
+    expect(screen.getByRole("group").querySelectorAll("img")).toHaveLength(2);
+  });
+
+  it("show a plain tile for one that isn't fit to show", async () => {
+    vi.mocked(api.messagePictures).mockResolvedValue([null]);
+    render(tiles("r4", 1));
+    await settle();
+    expect(screen.getByText("Can’t show this picture")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("open large on a click, move with the arrows, and close with Escape", () => {
+    keepSent("r5", [png("AAAA"), png("BBBB")]);
+    render(tiles("r5", 2));
+    fireEvent.click(screen.getByRole("button", { name: "Open picture 1 of 2" }));
+    expect(viewer()?.getAttribute("aria-label")).toBe("Picture 1 of 2");
+    fireEvent.keyDown(viewer()!, { key: "ArrowRight" });
+    expect(viewer()?.getAttribute("aria-label")).toBe("Picture 2 of 2");
+    fireEvent.keyDown(viewer()!, { key: "ArrowRight" });
+    expect(viewer()?.getAttribute("aria-label")).toBe("Picture 2 of 2");
+    fireEvent.keyDown(viewer()!, { key: "ArrowLeft" });
+    expect(viewer()?.getAttribute("aria-label")).toBe("Picture 1 of 2");
+    fireEvent.keyDown(viewer()!, { key: "Escape" });
+    expect(viewer()).toBeNull();
+  });
+
+  it("zoom with ⌘+, ⌘− and a double click, and close from outside or the button", () => {
+    keepSent("r6", [png("AAAA")]);
+    render(tiles("r6", 1));
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "Open picture 1 of 1" }));
+    open();
+    const big = () => viewer()!.querySelector("img") as HTMLImageElement;
+    const scale = () => Number(/scale\(([\d.]+)\)/.exec(big().style.transform)?.[1] ?? 1);
+    fireEvent.keyDown(viewer()!, { key: "=", metaKey: true });
+    expect(scale()).toBeGreaterThan(1);
+    fireEvent.keyDown(viewer()!, { key: "-", metaKey: true });
+    expect(scale()).toBe(1);
+    fireEvent.doubleClick(big());
+    expect(scale()).toBeGreaterThan(1);
+    fireEvent.doubleClick(big());
+    expect(scale()).toBe(1);
+    fireEvent.click(viewer()!.querySelector(".picture-stage")!);
+    expect(viewer()).toBeNull();
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(viewer()).toBeNull();
+  });
+
+  it("offer Copy Image and Save Image As… on a right click", async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { write } });
+    vi.stubGlobal("ClipboardItem", class { constructor(public items: Record<string, unknown>) {} });
+    keepSent("r7", [png("AAAA")]);
+    render(tiles("r7", 1));
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Open picture 1 of 1" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Save Image As…" }));
+    expect(api.savePicture).toHaveBeenCalledWith({ media_type: "image/png", data: "AAAA" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open picture 1 of 1" }));
+    fireEvent.contextMenu(viewer()!.querySelector("img")!);
+    await act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: "Copy Image" })));
+    expect(write).toHaveBeenCalledTimes(1);
+    // Escape shuts the menu first, then the viewer.
+    fireEvent.contextMenu(viewer()!.querySelector("img")!);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(viewer()).not.toBeNull();
+    vi.unstubAllGlobals();
+  });
+});

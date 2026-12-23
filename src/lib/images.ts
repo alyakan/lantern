@@ -19,6 +19,26 @@ export const LONG_SIDE = 1568;
  * a message of IMAGES_MAX pictures is never refused as too big together. */
 const DATA_MAX = Math.floor((((5 << 20) / IMAGES_MAX) * 4) / 3) - 1024;
 
+/**
+ * A message to send again with `images`: its tokens take them in order under new numbers from `from`, so none takes the
+ * place of a picture another message holds, and those with no token (a phone's) are named after the words.
+ */
+export function renumbered(text: string, images: PastedImage[], from: number): { text: string; pictures: Record<number, PastedImage> } {
+  const pictures: Record<number, PastedImage> = {};
+  let used = 0;
+  const next = () => {
+    const n = from + used;
+    pictures[n] = images[used++];
+    return imageToken(n);
+  };
+  let named = text.replace(/\[Image #(\d+)\]/g, (_, n) => (used < images.length ? next() : `(Image #${n})`));
+  while (used < images.length) named = `${named} ${next()}`.trimStart();
+  return { text: named, pictures };
+}
+
+/** A message's words, without the `[Image #n]` that stand for pictures drawn beside them. */
+export const wordsOf = (text: string) => text.replace(/[ \t]?\[Image #\d+\]/g, "").trim();
+
 /** What a picture shows as in the box: `[Image #2]`. */
 export const imageToken = (n: number) => `[Image #${n}]`;
 

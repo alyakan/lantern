@@ -22,6 +22,9 @@ export function insertPaths(text: string, from: number, to: number, paths: strin
   return { text: before + inserted + after, caret: before.length + inserted.length };
 }
 
+/** A dropped file the backend looked at: a picture (its bytes, as they are), one it couldn't read, or any other file. */
+export type DroppedFile = { path: string; name: string } & ({ kind: "picture"; media_type: string; data: string } | { kind: "unreadable" } | { kind: "file" } | { kind: "over_limit" });
+
 export interface FileDrop {
   /** Files are being dragged over the window (true), or left it (false). */
   over: (on: boolean) => void;

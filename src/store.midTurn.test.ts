@@ -338,3 +338,20 @@ describe("a message with a picture, sent while a turn runs", () => {
     expect(s.pictures).toEqual({});
   });
 });
+
+describe("the pictures of a sent message are found by its id", () => {
+  const idle: State = { ...initialState, folder: "/p", status: "idle" };
+  const shot = { media_type: "image/png", data: "AAAA" };
+  const record = "c9138a94-6e44-4ee3-86a0-3c7248384dae";
+  const last = (s: State) => s.items[s.items.length - 1] as Extract<ChatItem, { type: "user" }>;
+
+  it("kept on a message sent from this window", () => {
+    const s = reducer(idle, { type: "user_sent", text: "see [Image #1]", pictures: { 1: shot }, record });
+    expect(last(s).record).toBe(record);
+  });
+
+  it("kept on one from a phone or from the chat\x27s history", () => {
+    const s = ev(idle, { kind: "user_text", text: "see [Image #1]", images: 1, record } as UiEvent);
+    expect(last(s).record).toBe(record);
+  });
+});
