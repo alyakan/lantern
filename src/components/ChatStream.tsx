@@ -25,7 +25,7 @@ type UserRow = Extract<ChatItem, { type: "user" }>;
 const wordsIn = (row: UserRow) => (row.images ? wordsOf(row.text) : row.text);
 /** What Edit and Regenerate take of its pictures; `record` is empty when nothing names them, so they can say so. */
 const sentWith = (row: UserRow): SentWith | undefined => (row.images ? { record: row.record ?? "", count: row.images } : undefined);
-const drawn = (row: UserRow) => (row.images && row.record ? <SentPictures record={row.record} count={row.images} windowOnly={row.windowOnly} /> : null);
+const drawn = (row: UserRow, waiting: boolean) => (row.images && row.record ? <SentPictures record={row.record} count={row.images} windowOnly={row.windowOnly} waiting={waiting} /> : null);
 
 /** A line of a note from the agents: two lines of it, and Show more for the rest. */
 function NoteLine({ text }: { text: string }) {
@@ -227,9 +227,12 @@ export function ChatStream({ items, folder, sections, live = false, resend, rest
     }
   }
   const deckOpen = (id: string) => !!decks?.idle && id === newestDeck && !closedDecks.has(id) && id !== streaming;
+  // Messages of the turn that's running: claude may not have written them down yet, so their pictures are asked for again.
+  const unwritten = new Set<string>();
+  if (live) for (let i = items.length - 1; i >= 0 && items[i].type !== "turn"; i--) unwritten.add(items[i].id);
   // Each row gets what it shows, not closures made here, so one that hasn't changed isn't drawn again while another streams.
   const render = (row: Row, picturesAbove = false): ReactNode => (
-    <RowView key={row.id} picturesAbove={picturesAbove} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} onStopAndSend={stopFor?.id === row.id ? stopFor.onStop : undefined} {...(decks && deckSent.has(row.id) ? { deckSent: deckSent.get(row.id) ?? null, deckOpen: deckOpen(row.id), onSendDeck: decks.onSend } : {})} {...handlers} />
+    <RowView key={row.id} picturesAbove={picturesAbove} waiting={unwritten.has(row.id)} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} onStopAndSend={stopFor?.id === row.id ? stopFor.onStop : undefined} {...(decks && deckSent.has(row.id) ? { deckSent: deckSent.get(row.id) ?? null, deckOpen: deckOpen(row.id), onSendDeck: decks.onSend } : {})} {...handlers} />
   );
 
   if (!sections) return <>{rows.map((row) => render(row))}</>;
@@ -248,7 +251,7 @@ export function ChatStream({ items, folder, sections, live = false, resend, rest
         const head = first.type === "user" && !first.auto && wordsIn(first) ? first : null;
         return (
           <section key={first.id} className="turn-section" data-turn={first.id}>
-            {head && drawn(head)}
+            {head && drawn(head, unwritten.has(head.id))}
             {head ? <div className="turn-head">{render(first, true)}</div> : render(first)}
             {rest.map((row) => render(row))}
           </section>
@@ -278,6 +281,8 @@ interface RowProps extends StreamHandlers {
   onSendDeck?: (text: string) => void;
   /** A sent message's pictures are drawn above this row already. */
   picturesAbove?: boolean;
+  /** A sent message whose turn still runs. */
+  waiting?: boolean;
 }
 
 /** The same row as before, with the same everything else: nothing to draw again. */
@@ -297,7 +302,7 @@ function CompactLine({ state }: { state: "running" | "done" | "ended" }) {
 }
 
 /** One row of the stream. A message streaming in redraws its own row; the hundreds before it stay as they are. */
-const RowView = memo(function RowView({ row, folder, verb, latest, streaming = false, answers, resend, restore, onStopAndSend, deckSent, deckOpen = false, onSendDeck, picturesAbove = false, ...handlers }: RowProps) {
+const RowView = memo(function RowView({ row, folder, verb, latest, streaming = false, answers, resend, restore, onStopAndSend, deckSent, deckOpen = false, onSendDeck, picturesAbove = false, waiting = false, ...handlers }: RowProps) {
   const resendOf = (p: UserRow | null | undefined) => (resend && p ? () => resend.onResend({ text: p.text, draft: p.draft, click: p.click, pictures: sentWith(p) }) : undefined);
   switch (row.type) {
     case "user": {
@@ -330,7 +335,7 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
       const words = wordsIn(row);
       return (
         <>
-          {!picturesAbove && drawn(row)}
+          {!picturesAbove && drawn(row, waiting)}
           {(words || !row.images) && (
             <div className="msg user">
               <CollapsibleText>{words}</CollapsibleText>

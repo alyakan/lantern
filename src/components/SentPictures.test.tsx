@@ -54,18 +54,46 @@ describe("the pictures of a sent message", () => {
     expect(screen.getByRole("group").querySelectorAll("img")).toHaveLength(2);
   });
 
-  it("say quietly that one was sent when the transcript has no such message: claude joined it into a later one", async () => {
-    vi.useFakeTimers();
+  it("say quietly that one was sent when a finished turn's transcript has no such message: claude joined it into a later one", async () => {
     vi.mocked(api.messagePictures).mockResolvedValue(null);
     render(tiles("r14", 1));
-    // Claude may only be about to write it: asked again for a while first.
-    await act(async () => void (await vi.advanceTimersByTimeAsync(500)));
-    expect(screen.queryByRole("note")).toBeNull();
-    for (let i = 0; i < 6; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
-    expect(vi.mocked(api.messagePictures).mock.calls.length).toBeGreaterThan(1);
+    await settle();
     expect(screen.getByRole("note").textContent).toBe("1 picture sent with it");
     expect(screen.queryByText("Couldn’t load")).toBeNull();
     expect(screen.queryByRole("group")).toBeNull();
+    expect(api.messagePictures).toHaveBeenCalledTimes(1);
+  });
+
+  it("are asked for as long as their turn runs: claude writes a message down only when it reads it", async () => {
+    vi.useFakeTimers();
+    vi.mocked(api.messagePictures).mockResolvedValue(null);
+    const view = render(<SentPictures record="r15" count={1} waiting />);
+    for (let i = 0; i < 4; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.queryByText("Couldn’t load")).toBeNull();
+    vi.mocked(api.messagePictures).mockResolvedValue([png("AAAA")]);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    expect(screen.getByRole("button", { name: "Open picture 1 of 1" })).toBeTruthy();
+    // The turn's end changes nothing for one that was read.
+    view.rerender(<SentPictures record="r15" count={1} />);
+    await settle();
+    expect(screen.getByRole("button", { name: "Open picture 1 of 1" })).toBeTruthy();
+  });
+
+  it("are given up on once the turn has ended without them, and drawn after all if they turn up", async () => {
+    vi.mocked(api.messagePictures).mockResolvedValue(null);
+    const view = render(<SentPictures record="r16" count={1} waiting />);
+    await settle();
+    expect(screen.queryByRole("note")).toBeNull();
+    view.rerender(<SentPictures record="r16" count={1} />);
+    await settle();
+    expect(screen.getByRole("note").textContent).toBe("1 picture sent with it");
+    // A turn that takes it up after all.
+    vi.mocked(api.messagePictures).mockResolvedValue([png("AAAA")]);
+    view.rerender(<SentPictures record="r16" count={1} waiting />);
+    await settle();
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open picture 1 of 1" })).toBeTruthy();
   });
 
   it("show a plain tile for one that isn't fit to show", async () => {

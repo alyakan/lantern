@@ -34,8 +34,11 @@ export function SentNote({ count }: { count: number }) {
   );
 }
 
-/** The pictures of the message `record`, read while `near`, held while drawn. */
-function useSent(record: string, near: boolean, windowOnly: boolean) {
+/**
+ * The pictures of the message `record`, read while `near`, held while drawn. `waiting`: its turn still runs, so claude may
+ * not have written it down yet (one sent mid-turn is written only when it's read).
+ */
+function useSent(record: string, near: boolean, windowOnly: boolean, waiting: boolean) {
   // The chat on screen: they are read from its transcript.
   const slot = useSlot();
   const [pictures, setPictures] = useState<SentPicture[] | null>(null);
@@ -52,16 +55,25 @@ function useSent(record: string, near: boolean, windowOnly: boolean) {
     const release = holdSent(record);
     let stopped = false;
     let timer = 0;
+    const show = (got: SentPicture[]) => {
+      setDropped(false);
+      setPictures(got);
+    };
     const read = (tries: number) => {
       const here = peekSent(record);
-      if (here) return setPictures(here);
+      if (here) return show(here);
       if (windowOnly) return setDropped(true);
+      const again = () => (timer = window.setTimeout(() => read(tries + 1), AGAIN[Math.min(tries, AGAIN.length - 1)]));
       fetchSent(slot, record).then(
-        (got) => !stopped && setPictures(got),
+        (got) => !stopped && show(got),
         (error) => {
           if (stopped) return;
-          if (tries >= AGAIN.length) (error instanceof NotThere ? setDropped : setFailed)(true);
-          else timer = window.setTimeout(() => read(tries + 1), AGAIN[tries]);
+          if (error instanceof NotThere) {
+            // Asked again for as long as its turn runs; after it, this transcript has no such message.
+            if (waiting) again();
+            else setDropped(true);
+          } else if (tries >= AGAIN.length) setFailed(true);
+          else again();
         },
       );
     };
@@ -72,17 +84,17 @@ function useSent(record: string, near: boolean, windowOnly: boolean) {
       window.clearTimeout(timer);
       release();
     };
-  }, [slot, record, near, asked, windowOnly]);
+  }, [slot, record, near, asked, windowOnly, waiting]);
   return { pictures, failed, dropped: dropped || (windowOnly && !pictures && !peekSent(record)), retry: useCallback(() => setAsked((n) => n + 1), []) };
 }
 
 /** A sent message's pictures, above its words: one as it is, more as an even grid. A click opens one large. */
-export function SentPictures({ record, count, windowOnly = false }: { record: string; count: number; windowOnly?: boolean }) {
+export function SentPictures({ record, count, windowOnly = false, waiting = false }: { record: string; count: number; windowOnly?: boolean; waiting?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<number | null>(null);
   // One open large stays, however far a growing reply pushes its message.
   const near = useNear(root) || open !== null;
-  const { pictures, failed, dropped, retry } = useSent(record, near, windowOnly);
+  const { pictures, failed, dropped, retry } = useSent(record, near, windowOnly, waiting);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   // What couldn't be done with one of them, said under them.
   const [said, setSaid] = useState<string | null>(null);
@@ -90,7 +102,12 @@ export function SentPictures({ record, count, windowOnly = false }: { record: st
   // A record that holds more (two messages claude joined into one) has this message's last.
   const own = pictures?.slice(-count);
   const many = count > 1;
-  if (dropped) return <SentNote count={count} />;
+  if (dropped)
+    return (
+      <div ref={root}>
+        <SentNote count={count} />
+      </div>
+    );
   return (
     <>
       <div ref={root} className={`msg-pictures${many ? ` grid of-${Math.min(count, 4)}` : ""}`} role="group" aria-label={many ? `${count} pictures you sent` : "1 picture you sent"}>

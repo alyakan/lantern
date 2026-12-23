@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatItem } from "../store";
+import { api } from "../api";
 import { forgetSent, keepSent } from "../lib/sentPictures";
 import { ChatStream } from "./ChatStream";
 
@@ -291,5 +292,19 @@ describe("a sent message with pictures", () => {
     expect(resend.onEdit).toHaveBeenCalledWith("see [Image #1]", { record: "", count: 1 });
     fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
     expect(resend.onResend).toHaveBeenCalledWith(expect.objectContaining({ pictures: { record: "", count: 1 } }));
+  });
+
+  it("asks on for the pictures of a message in the turn that's running, and not for one in a finished turn", async () => {
+    const asked = vi.spyOn(api, "messagePictures").mockResolvedValue(null);
+    const items: ChatItem[] = [
+      { type: "user", id: "p5", text: "[Image #1]", images: 1, record: "earlier" },
+      { type: "turn", id: "t5", isError: false, stopped: false, result: null, durationMs: null, denied: 0 },
+      { type: "user", id: "p6", text: "[Image #2]", images: 1, record: "now" },
+    ];
+    render(<ChatStream items={items} folder={null} live {...handlers} />);
+    await act(async () => {});
+    expect(screen.getAllByRole("note").map((n) => n.textContent)).toEqual(["1 picture sent with it"]);
+    expect(screen.getByRole("group", { name: "1 picture you sent" })).toBeTruthy();
+    asked.mockRestore();
   });
 });

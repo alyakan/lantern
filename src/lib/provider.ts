@@ -29,8 +29,8 @@ export const capabilitiesOf = (p: ProviderInfo | null | undefined): Capabilities
 
 export const providerIdOf = (p: ProviderInfo | null | undefined): string => p?.id ?? CLAUDE;
 
-/** Whether a sent picture can be read back later: only Claude Code (a gateway runs on it too) keeps a transcript Lantern reads. */
-export const keepsPictures = (provider: string): boolean => provider === CLAUDE || provider === "gateway";
+/** Whether a sent picture can be read back later: only Claude Code (an endpoint's chat runs on it too) keeps a transcript Lantern reads. */
+export const keepsPictures = (provider: string): boolean => provider === CLAUDE || provider === "gateway" || isGateway(provider);
 
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", antigravity: "Antigravity" };
 
