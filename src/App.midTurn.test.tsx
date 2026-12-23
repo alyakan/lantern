@@ -278,6 +278,22 @@ describe("sending from the Mac while Claude works", () => {
     await emit("ui-event", { slot: "s1", event });
   };
 
+  it("puts an unread one back in the box, unsent, when claude ends after a Stop and the app restarts it", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const calls = await launch();
+    await startWorking(calls);
+    type("and add tests");
+    await waitFor(() => expect(sends(calls)).toHaveLength(2));
+    await fromClaude({ kind: "turn_stopping" });
+    await fromClaude({ kind: "session_ended", code: 143, stderr_tail: "" });
+    await waitFor(() => expect(of(calls, "restart_session")).toHaveLength(1));
+    await waitFor(() => expect(box()).toHaveValue("and add tests"));
+    await new Promise((r) => setTimeout(r, 500));
+    expect(sends(calls)).toHaveLength(2);
+    expect(screen.queryByLabelText("Queued messages")).toBeNull();
+    expect(screen.getByText(/before you stopped it/)).toBeInTheDocument();
+  });
+
   it("sends what claude never read again once it is restarted, drawn once", async () => {
     const calls = await launch();
     await startWorking(calls);

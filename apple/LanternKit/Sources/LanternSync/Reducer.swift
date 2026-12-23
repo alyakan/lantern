@@ -71,16 +71,13 @@ private func atWork(_ v: inout ChatView) {
     if !v.running { (v.running, v.unread) = (true, []) }
 }
 
-/// The chat's claude is gone, and with it the turn, a stop of it, and what it hadn't read (which the Mac sends again).
+/// The chat's claude is gone, and with it the turn, a stop of it, and what it hadn't read. Those leave the chat, as on the Mac:
+/// what it sends again comes as a new message, and what it puts back in its box was never sent. Web Claude's text stays.
 private func claudeWent(_ v: inout ChatView) {
-    v.lost += v.unread
+    let unread = v.unread
+    v.items.removeAll { if case let .user(u) = $0 { unread.contains(u.id) && u.sentBy != "web-claude" } else { false } }
     v.unread = []
     (v.running, v.stopping, v.thinking) = (false, false, false)
-}
-
-/// Whether `text` sends `old` again: it alone, or as one of the messages the Mac joined into one.
-private func sendsAgain(_ text: String, _ old: String) -> Bool {
-    "\n\n\(text)\n\n".contains("\n\n\(old)\n\n")
 }
 
 /// A message told of live (a history's says nothing of turns going): one sent while a turn goes may be read in it, or not.
@@ -94,17 +91,6 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     let items = view.items
     switch event {
     case let .userText(e):
-        // What its claude went without reading, sent again (which only the Mac's window does): the old bubble goes, and
-        // this one stands for it.
-        var items = items
-        if e.sentBy == "desktop", !view.lost.isEmpty {
-            let again = items.compactMap { item -> String? in
-                if case let .user(u) = item, view.lost.contains(u.id), sendsAgain(e.text, u.text) { u.id } else { nil }
-            }
-            items.removeAll { $0.kind == .user && again.contains($0.id) }
-            v.lost.removeAll(where: again.contains)
-            v.items = items
-        }
         let cid = clientId(of: e.sentBy)
         // The Mac's copy of a message this phone sent takes its place; the first message of a chat this phone started names
         // no client id, and the first one waiting takes it.
@@ -237,7 +223,7 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         // With none going, what claude hadn't read is now a turn of its own: this start is all the Mac says of it.
         if case .sessionStarted = event, !view.running, !view.unread.isEmpty { (v.running, v.thinking, v.unread) = (true, true, []) }
         v.background = []
-        v.items = items.map { if case var .prompt(p) = $0, p.state == .open { p.state = .withdrawn; return .prompt(p) } else { return $0 } }
+        v.items = v.items.map { if case var .prompt(p) = $0, p.state == .open { p.state = .withdrawn; return .prompt(p) } else { return $0 } }
     case let .asleep(e):
         if e.asleep {
             claudeWent(&v)
@@ -250,7 +236,7 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         v.context = nil
         v.hidden = 0
         v.thinking = false
-        (v.running, v.unread, v.lost) = (false, [], [])
+        (v.running, v.unread) = (false, [])
     case let .commands(e):
         // The Mac says none when a claude starts: the one before is gone.
         if e.commands.isEmpty { claudeWent(&v) }

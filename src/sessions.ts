@@ -231,17 +231,20 @@ export function chatTitle(s: State, titles: Record<string, string> = {}): string
 }
 
 /**
- * The queued messages to send now: for each chat whose turn just ended normally (running → idle since `prev`), or that can
- * take again what its claude never read (`resend`), its queue joined into one. What Lantern wrote for a click (`click`) is never joined to what the user typed: the first run of
- * one kind goes, and `rest` waits for the end of the turn that one starts.
+ * The queued messages to send now: for each chat whose turn just ended normally (running → idle since `prev`), its queue joined
+ * into one; for one that can take again what its claude never read (`resend`), only those, and the rest goes on waiting. What
+ * Lantern wrote for a click (`click`) is never joined to what the user typed: the first run of one kind goes, and `rest` waits
+ * for the end of the turn that one starts.
  */
 export function queuesToSend(prev: Record<string, Status>, slots: Record<string, State>): { slot: string; text: string; click: boolean; rest: string[] }[] {
-  return Object.entries(slots)
-    .filter(([slot, s]) => s.status === "idle" && s.queued.length > 0 && (prev[slot] === "running" || s.resend))
-    .map(([slot, s]) => {
-      const click = s.clicks.includes(s.queued[0]);
-      const other = s.queued.findIndex((q) => s.clicks.includes(q) !== click);
-      const n = other < 0 ? s.queued.length : other;
-      return { slot, text: s.queued.slice(0, n).join("\n\n"), click, rest: s.queued.slice(n) };
-    });
+  return Object.entries(slots).flatMap(([slot, s]) => {
+    const due = s.status !== "idle" ? [] : prev[slot] === "running" ? s.queued : s.queued.filter((q) => s.resend.includes(q));
+    if (!due.length) return [];
+    const click = s.clicks.includes(due[0]);
+    const other = due.findIndex((q) => s.clicks.includes(q) !== click);
+    const sent = other < 0 ? due : due.slice(0, other);
+    const rest = [...s.queued];
+    for (const q of sent) rest.splice(rest.indexOf(q), 1);
+    return [{ slot, text: sent.join("\n\n"), click, rest }];
+  });
 }

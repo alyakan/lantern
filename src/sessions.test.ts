@@ -98,10 +98,18 @@ describe("queuesToSend", () => {
   });
 
   it("sends what claude never read as soon as the chat can take it again", () => {
-    const next = { ...ready, queued: ["next"], resend: true };
+    const next = { ...ready, queued: ["next"], resend: ["next"] };
     expect(queuesToSend({ s1: "starting" }, { s1: next })).toEqual([{ slot: "s1", text: "next", click: false, rest: [] }]);
     expect(queuesToSend({ s1: "idle" }, { s1: next })).toHaveLength(1);
     expect(queuesToSend({ s1: "starting" }, { s1: { ...next, status: "ended" } })).toEqual([]);
+  });
+
+  it("sends by itself only what claude never read; the rest goes when a turn ends", () => {
+    const next = { ...ready, queued: ["unread", "held"], resend: ["unread"] };
+    expect(queuesToSend({ s1: "starting" }, { s1: next })).toEqual([{ slot: "s1", text: "unread", click: false, rest: ["held"] }]);
+    expect(queuesToSend({ s1: "running" }, { s1: next })).toEqual([{ slot: "s1", text: "unread\n\nheld", click: false, rest: [] }]);
+    // Wherever it sits in the queue.
+    expect(queuesToSend({ s1: "idle" }, { s1: { ...next, queued: ["held", "unread"] } })).toEqual([{ slot: "s1", text: "unread", click: false, rest: ["held"] }]);
   });
 
   it("keeps the queue when a message or answer failed, since the turn didn't end normally", () => {

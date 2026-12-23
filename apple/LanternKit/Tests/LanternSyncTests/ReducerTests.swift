@@ -263,10 +263,28 @@ struct TurnTests {
         #expect(cut.views["a"]?.thinking == true)
     }
 
-    // Only the Mac's window sends again: a phone saying the same words is another message.
-    @Test func onlyTheMacsOwnSendTakesAnUnreadOnesPlace() {
-        let s = run(live([user("long job", at: 1, by: mac), step, user("and this", at: 2, by: mac), gone, user("and this", at: 5, by: "phone-1:x")]))
-        #expect(texts(s) == ["long job", "and this", "and this"])
+    // As on the Mac, where it goes again or back to the box: here it is no longer shown as sent.
+    @Test func whatItsClaudeNeverReadLeavesTheChatWithIt() {
+        for went in [gone, newClaude] {
+            let s = run(live([user("long job", at: 1, by: mac), step, user("and this", at: 2, by: mac), user("a photo", at: 3, by: "phone-1:x", images: 1), went]))
+            #expect(texts(s) == ["long job"])
+        }
+        // After a Stop too, whether or not the stopped turn had ended.
+        for ending in [[gone], [done(error: true), gone]] {
+            let s = run(live([user("long job", at: 1, by: mac), step, user("and this", at: 2, by: mac), .turnStopping] + ending))
+            #expect(texts(s) == ["long job"])
+        }
+    }
+
+    // The Mac keeps web Claude's where it is and never sends it again.
+    @Test func webClaudesWorkStaysWhereItIs() {
+        let s = run(live([user("long job", at: 1, by: mac), step, user("tidy the docs", at: 2, by: "web-claude"), gone]))
+        #expect(texts(s) == ["long job", "tidy the docs"])
+    }
+
+    @Test func whatWasTakenUpAsATurnStays() {
+        let s = run(live([user("long job", at: 1, by: mac), reply, user("and this", at: 2, by: mac), done(), started, gone]))
+        #expect(texts(s) == ["long job", "and this"])
     }
 
     @Test func aStartWithNothingWaitingIsNoWork() {

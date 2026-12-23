@@ -103,6 +103,21 @@ describe("switching flavour partway through", () => {
     const text = String(last(calls, "send_message")?.text);
     expect(text).toContain("this chat switched to Review");
     expect(text.trimEnd().endsWith("Continue in Review.")).toBe(true);
+    // Lantern's words for the pick: the user's click, never their typed words for an Auto judge.
+    expect(last(calls, "send_message")).toMatchObject({ auto: true, byUser: true });
+    await settle();
+  });
+
+  it("sends a typed /clear as it is, with a flavour picked for the next message", async () => {
+    const calls = await launch();
+    fireEvent.click(await screen.findByRole("button", { name: /^Design/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Workflow: Cards · Design" })).toBeEnabled());
+    const box = screen.getByRole("textbox", { name: "Message to Claude" });
+    fireEvent.change(box, { target: { value: "/clear " } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(last(calls, "send_message")).toBeDefined());
+    // A note in front would make it a message of the user's: to claude as text, and to an Auto judge as their words.
+    expect(String(last(calls, "send_message")?.text).trim()).toBe("/clear");
     await settle();
   });
 

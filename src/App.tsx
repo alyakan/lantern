@@ -38,7 +38,7 @@ import { useSteady } from "./lib/steady";
 import { attentionFor } from "./lib/attention";
 import { basename } from "./lib/diff";
 import { isTyping } from "./lib/typing";
-import { withShellContext } from "./lib/shell";
+import { takesShellContext, withShellContext } from "./lib/shell";
 import { heldMidTurn, steers } from "./lib/midTurn";
 import { draftOf, prependDraft } from "./lib/paste";
 import { withPrompt } from "./lib/promptHistory";
@@ -1551,14 +1551,20 @@ export default function App() {
     setComposerEpoch((e) => e + 1);
   };
 
-  // What claude never read and Lantern can't send again for the user (the chat was cleared, or it had a picture) goes back
-  // into that chat's box, saying why.
+  // What won't go by itself (see the store's `returned`) goes back into that chat's box, saying why.
   useEffect(() => {
     for (const [slot, s] of Object.entries(chats.slots)) {
       if (!s.returned.length) continue;
       drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", s.returned.map((r) => r.draft ?? draftOf(r.text)).join("\n\n"));
       if (slot === active) setComposerEpoch((e) => e + 1);
-      const body = s.returned.some((r) => r.why === "picture") ? "Your message with a picture was never read. It's back in the box: attach the picture again." : "Your last message wasn't read before the chat was cleared. It's back in the box.";
+      // One line says why; a picture first, being the one that asks something of the user.
+      const why = (["picture", "stopped", "moved", "cleared"] as const).find((w) => s.returned.some((r) => r.why === w))!;
+      const body = {
+        picture: "Your message with a picture was never read. It's back in the box: attach the picture again.",
+        stopped: "Your last message wasn't read before you stopped it. It's back in the box.",
+        moved: "Your message wasn't sent: this chat holds another conversation now. It's back in the box.",
+        cleared: "Your last message wasn't read before the chat was cleared. It's back in the box.",
+      }[why];
       setHud({ key: Date.now(), kind: "warning", body, ...(slot === active ? {} : { chat: { slot, title: chatTitle(s, titles), project: basename(s.folder ?? "") } }) });
       to(slot)({ type: "returned_taken" });
     }
@@ -1764,12 +1770,14 @@ export default function App() {
   // click sent it). `notes`: the notes that waited for it. `byUser` without `auto` is what Lantern writes for a click and the
   // chat shows as a message (see clickIn): the Mac gets both flags either way, so no Auto judge reads it as the user's words.
   const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, images?: PastedImage[], notes = false, byUser = false) => {
-    const pick = switchTo?.flavour ?? chats.slots[slot]?.flavourPick ?? null;
+    // A slash command goes as typed: no note can be put in front of it, and a picked flavour waits for the next message.
+    const slash = !takesShellContext(text);
+    const pick = slash ? null : (switchTo?.flavour ?? chats.slots[slot]?.flavourPick ?? null);
     const explain = pick !== null && canExplain(pick) && (switchTo ? switchTo.explain : !!chats.slots[slot]?.explainPick);
     const chat = chats.slots[slot];
     // Claude's last reply looked like a page Lantern couldn't read: it hears so with this message, and the headings.
     // (A message sent mid-turn says nothing of either: the reply it would judge is still being written.)
-    const whole = chat && chat.status !== "running";
+    const whole = !slash && chat && chat.status !== "running";
     const unread = whole && chat.mode === "steps" && !pick ? pageNote(chat.items, chatFlavour(chat), guides) : null;
     // The latest Architecture Overview's map doesn't read, so the Plan tab can't draw it: said once for each Overview.
     const map = whole && chat.mode === "steps" ? architectureMap(pagesOf(chat.items)) : null;
@@ -1859,7 +1867,8 @@ export default function App() {
   const holdsMessages = (slot: string) => heldMidTurn({ switching: !!switches[slot], planPaused: guards.heldSlots.includes(slot), provider: providerIdOf(chats.slots[slot]?.provider) });
   // What a button sends the chat on screen goes as what is typed in its box does: at once, or held. Review comments are the
   // user's own words (sendOrHold); Free up space, Summarize and Ship are Lantern's (clickOrHold, clickIn).
-  // The Cards buttons (Next, Continue in, a deck's answers, a card's question) stay the user's: the user's hooks run on them.
+  // The Cards buttons (Next, a deck's answers, a card's question) stay the user's: the user's hooks run on them. The flavour
+  // badge's "Continue in" is Lantern's words, so it is a click.
   // Beside what was pressed or typed, a deck's answers name the deck and a card's question carries the card's title, both
   // Claude's words, which an Auto judge therefore reads as the user's (as it reads the diff lines review comments quote).
   const holding = () => state.status === "running" && holdsMessages(active);
@@ -2011,7 +2020,7 @@ export default function App() {
     const explainNext = canExplain(next) && (wantExplain ?? explain);
     if (state.mode !== "steps" || state.status !== "idle" || !state.items.length || next === inChat.flavour) return pickFlavour(next, wantExplain);
     if (state.flavourPick) dispatch({ type: "flavour_picked", flavour: null, explain: false });
-    sendIn(active, continueText(FLAVOUR_LABEL[next], explainNext), undefined, false, { flavour: next, explain: explainNext });
+    sendIn(active, continueText(FLAVOUR_LABEL[next], explainNext), undefined, false, { flavour: next, explain: explainNext }, undefined, false, true);
   };
 
   /**

@@ -227,10 +227,13 @@ export interface State {
   clicks: string[];
   /** The messages (by item id) sent while a turn ran that the agent isn't seen to have read yet. */
   unheard: string[];
-  /** The queue holds what the agent never read, or what waited out a crash: it goes as soon as the chat can take it. */
-  resend: boolean;
-  /** Messages the agent never read that Lantern can't send again for the user: for the app to put back in the box. */
-  returned: { text: string; draft?: string; why: "cleared" | "picture" }[];
+  /** Those of `queued` the agent never read before it was lost unasked: they go as soon as the chat can take them. The rest wait. */
+  resend: string[];
+  /**
+   * Messages that won't go by themselves, for the app to put back in the box: the chat was cleared before they were read, one had
+   * a picture, the user pressed Stop first, or the chat now holds another conversation.
+   */
+  returned: { text: string; draft?: string; why: "cleared" | "picture" | "stopped" | "moved" }[];
   claudePath: string | null;
   setupError: string | null;
   folder: string | null;
@@ -383,7 +386,7 @@ export const initialState: State = {
   queued: [],
   clicks: [],
   unheard: [],
-  resend: false,
+  resend: [],
   returned: [],
   claudePath: null,
   setupError: null,
@@ -625,7 +628,7 @@ function withoutTimes(items: ChatItem[]): ChatItem[] {
 
 // An empty conversation for `folder`, as after opening it.
 function freshSession(state: State, folder: string | null): State {
-  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], clicks: [], unheard: [], resend: false, returned: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, threadParked: false, asleepCapped: false, earlierTurns: 0 };
+  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], clicks: [], unheard: [], resend: [], returned: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, threadParked: false, asleepCapped: false, earlierTurns: 0 };
 }
 
 // Claude replying with no prompt from here (a background task ended and it reports back) is a turn like any other,
@@ -647,34 +650,41 @@ function takeUp(state: State): State {
   return { ...state, status: "running", thinking: true, stopRequested: false, lastEndedTask: null, unheard: [], items: [...state.items.filter((it) => !mine(it)), ...state.items.filter(mine)] };
 }
 
+/** A message that won't go by itself, back in the box for the user to send or drop (see `returned`). */
+type Returned = State["returned"][number];
+
 /**
- * What the agent never read, when the claude that had it is gone: its bubble goes, and it waits again, ahead of what was
- * queued since, to go once the chat can take it (see queuesToSend). A picture isn't kept to send again, so that message
- * goes back to the box. Lantern's own automatic notes stay as they are: the Mac keeps those.
+ * What the agent never read, when the claude that had it is gone: its bubble goes. With `again` (it crashed, or was moved under
+ * the chat: nothing the user asked for), it goes by itself once the chat can take it (see queuesToSend); otherwise it waits in
+ * the queue, ahead of what was queued since. After the user's Stop nothing of theirs goes without them: it goes back to the box,
+ * and a click's words are dropped, which from the box would go as typed. A picture isn't kept to send again, so that message
+ * goes back to the box too. Lantern's own automatic notes stay as they are: the Mac keeps those.
  */
-function keepUnread(state: State): State {
+function keepUnread(state: State, again: boolean): State {
   const lost = state.items.filter((it): it is Extract<ChatItem, { type: "user" }> => it.type === "user" && state.unheard.includes(it.id) && !it.web && (!it.auto || !!it.click));
   if (!lost.length) return { ...state, unheard: [] };
-  const again = lost.filter((it) => !it.images);
-  const queued = [...again.map((it) => it.text), ...state.queued];
+  const held = state.stopRequested ? [] : lost.filter((it) => !it.images);
+  const boxed = lost.filter((it) => !it.click && !held.includes(it)).map((it): Returned => ({ text: it.text, draft: it.draft, why: it.images ? "picture" : "stopped" }));
+  const texts = held.map((it) => it.text);
+  const flavoured = lost.find((it) => it.switchedTo && (held.includes(it) || !it.click));
   return {
     ...state,
     unheard: [],
     items: state.items.filter((it) => !lost.some((l) => l === it)),
-    queued,
-    clicks: [...again.filter((it) => it.click).map((it) => it.text), ...state.clicks],
-    resend: queued.length > 0,
-    returned: [...state.returned, ...lost.filter((it) => it.images).map((it) => ({ text: it.text, draft: it.draft, why: "picture" as const }))],
+    queued: [...texts, ...state.queued],
+    clicks: [...held.filter((it) => it.click).map((it) => it.text), ...state.clicks],
+    resend: again ? [...texts, ...state.resend] : state.resend,
+    returned: [...state.returned, ...boxed],
     // The flavour it switched to goes with it again.
-    flavourPick: again.find((it) => it.switchedTo)?.switchedTo ?? state.flavourPick,
-    explainPick: again.find((it) => it.switchedTo)?.explained ?? state.explainPick,
+    flavourPick: flavoured?.switchedTo ?? state.flavourPick,
+    explainPick: flavoured?.explained ?? state.explainPick,
   };
 }
 
-/** The claude is gone: nothing unread is left with it, and what is queued waits for the restart. */
-function gone(state: State): State {
-  const kept = keepUnread(state);
-  return { ...kept, resend: kept.queued.length > 0 };
+/** The queue as it goes to another conversation: none of it by itself. What was typed goes back to the box; a click's words go nowhere. */
+function unqueued(state: State, why: Returned["why"]): Pick<State, "queued" | "clicks" | "resend" | "returned"> {
+  const typed = state.queued.filter((q) => !state.clicks.includes(q));
+  return { queued: [], clicks: [], resend: [], returned: [...state.returned, ...typed.map((text): Returned => ({ text, why }))] };
 }
 
 /** The ids of the shells the Run button starts (the backend only runs those with this start as the project's Run command). */
@@ -854,8 +864,10 @@ function applyEvent(state: State, ev: UiEvent): State {
       const seq = state.seq + 1;
       return { ...state, seq, items: [...state.items, { type: "compact", id: `c${seq}`, state: "done" }] };
     }
-    case "conversation_reset":
-      return { ...state, returned: [...state.returned, ...state.items.flatMap((it) => (it.type === "user" && state.unheard.includes(it.id) && !it.auto && !it.click ? [{ text: it.text, draft: it.draft, why: "cleared" as const }] : []))], items: [], unheard: [], todos: [], sessionId: null, contextUsed: null, firstCall: null, thinking: false, cleared: true, reviewTarget: null, earlierTurns: 0, status: state.status === "running" ? "idle" : state.status, stopRequested: false };
+    case "conversation_reset": {
+      const unread = state.items.flatMap((it): Returned[] => (it.type === "user" && state.unheard.includes(it.id) && !it.auto && !it.click ? [{ text: it.text, draft: it.draft, why: "cleared" }] : []));
+      return { ...state, ...unqueued({ ...state, returned: [...state.returned, ...unread] }, "cleared"), items: [], unheard: [], todos: [], sessionId: null, contextUsed: null, firstCall: null, thinking: false, cleared: true, reviewTarget: null, earlierTurns: 0, status: state.status === "running" ? "idle" : state.status, stopRequested: false };
+    }
     case "turn_done": {
       const banner: Banner | null = ev.auth_hint
         ? { kind: "auth", text: signInText(state.provider), action: null }
@@ -929,7 +941,7 @@ function applyEvent(state: State, ev: UiEvent): State {
     case "session_ended": {
       const detail = lastLine(ev.stderr_tail);
       const text = `${agentName(state.provider)} stopped unexpectedly${ev.code === null ? "" : ` (exit code ${ev.code})`}.${detail ? ` ${detail}` : ""}`;
-      const left = gone(state);
+      const left = keepUnread(state, true);
       return {
         ...left,
         status: "ended",
@@ -963,7 +975,7 @@ function applyEvent(state: State, ev: UiEvent): State {
     // Stopped by the main agent, which is a decision of its own: the user's earlier Stop (if any) must not turn it into a
     // restart (the app restarts a chat that ended after the user pressed Stop).
     case "agent_stopped": {
-      const left = gone(state);
+      const left = keepUnread(state, false);
       return {
         ...left,
         status: "ended",
@@ -1054,9 +1066,10 @@ export function reducer(state: State, action: Action): State {
       // nothing waiting on it any more: no claude of the run that asked it is left to take an answer.
       // The replayed wakes were notes already sent (the Mac cleared them from its waiting list when they went): they wait
       // for nothing, and only a note the Mac still keeps comes back, with waits_restored after this.
-      const left = gone(state);
-      const same = !state.sessionId || state.sessionId === action.sessionId;
-      const held = { queued: same ? left.queued : [], clicks: same ? left.clicks : [], resend: same && left.resend, returned: left.returned };
+      const left = keepUnread(state, false);
+      // Only for the conversation it was written to: one that had none yet (cleared, or never started) isn't this one.
+      const same = !!state.sessionId && state.sessionId === action.sessionId;
+      const held = same ? { queued: left.queued, clicks: left.clicks, resend: left.resend, returned: left.returned } : unqueued(left, "moved");
       return { ...replayed, ...held, wakes: [], status: "starting", thinking: false, items: denyPending(settleRunning(withoutTimes(items))), movedFrom: action.movedFrom ?? null, earlierTurns: action.earlier ?? 0, asleepTitle: first ? null : name };
     }
     case "earlier_loaded": {
@@ -1080,7 +1093,7 @@ export function reducer(state: State, action: Action): State {
       return state.notesApplied === action.text ? state : { ...state, notesApplied: action.text };
     case "session_ready": {
       // The claude that is ready now never had what the one before it hadn't read.
-      const kept = state.unheard.length ? keepUnread(state) : state;
+      const kept = state.unheard.length ? keepUnread(state, false) : state;
       return kept.status === "starting" ? { ...kept, status: "idle" } : kept;
     }
     case "provider_set": {
@@ -1181,7 +1194,7 @@ export function reducer(state: State, action: Action): State {
       };
     // As for "restarting": the new claude counts from nothing.
     case "claude_replaced":
-      return { ...keepUnread(state), costBase: state.costBase + state.costSeen, costSeen: 0, tokenBase: state.tokenBase + state.sessionTokens, sessionTokens: 0 };
+      return { ...keepUnread(state, true), costBase: state.costBase + state.costSeen, costSeen: 0, tokenBase: state.tokenBase + state.sessionTokens, sessionTokens: 0 };
     case "select_file":
       return { ...state, selectedFile: action.path, follow: false };
     case "follow_latest":
@@ -1189,11 +1202,11 @@ export function reducer(state: State, action: Action): State {
     // A failed call (a model change, an update) leaves the chat's status as it was: a turn may well be going on.
     // A start that failed has nothing running, so it's ended, with a restart to try again.
     case "failed":
-      if (state.status === "starting") return { ...gone(state), status: "ended", thinking: false, banner: { kind: "error", text: action.text, action: "restart" } };
+      if (state.status === "starting") return { ...keepUnread(state, false), status: "ended", thinking: false, banner: { kind: "error", text: action.text, action: "restart" } };
       return { ...state, banner: { kind: "error", text: action.text, action: null } };
     // A message or an answer that didn't reach claude: the turn can't go on from here, so the chat ends and a restart resumes it.
     case "turn_failed": {
-      const left = gone(state);
+      const left = keepUnread(state, true);
       return { ...left, status: "ended", thinking: false, items: denyPending(failRunning(left.items)), banner: { kind: "error", text: action.text, action: "restart" } };
     }
     // Stop didn't reach claude: the turn runs on, so it isn't recorded as stopped.
@@ -1202,7 +1215,7 @@ export function reducer(state: State, action: Action): State {
     case "dismiss_banner":
       return { ...state, banner: null };
     case "queue_set":
-      return { ...state, queued: action.items, clicks: state.clicks.filter((c) => action.items.includes(c)), resend: state.resend && action.items.length > 0 };
+      return { ...state, queued: action.items, clicks: state.clicks.filter((c) => action.items.includes(c)), resend: state.resend.filter((r) => action.items.includes(r)) };
     case "returned_taken":
       return { ...state, returned: [] };
     case "click_queued":
@@ -1212,7 +1225,10 @@ export function reducer(state: State, action: Action): State {
       const at = state.items.map((it) => it.type === "user" && it.turn === undefined && it.text === action.text).lastIndexOf(true);
       if (at < 0) return state;
       const gone = state.items[at] as Extract<ChatItem, { type: "user" }>;
-      return { ...state, items: state.items.filter((_, i) => i !== at), unheard: state.unheard.filter((id) => id !== gone.id), queued: [...state.queued, action.text], clicks: gone.click ? [...state.clicks, action.text] : state.clicks };
+      const without = { ...state, items: state.items.filter((_, i) => i !== at), unheard: state.unheard.filter((id) => id !== gone.id) };
+      // As an unread one (see keepUnread): after a Stop it is the user's to send, otherwise it goes once the chat can take it.
+      if (state.stopRequested) return gone.click ? without : { ...without, returned: [...state.returned, { text: action.text, draft: gone.draft, why: "stopped" }] };
+      return { ...without, queued: [...state.queued, action.text], clicks: gone.click ? [...state.clicks, action.text] : state.clicks, resend: [...state.resend, action.text] };
     }
     case "run_started":
       return { ...state, run: { id: action.id, command: action.command, status: "running", code: null, output: "", url: null, startedAt: Date.now() } };

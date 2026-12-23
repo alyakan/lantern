@@ -131,12 +131,15 @@ describe("a message sent while a deck is being written", () => {
 describe("a message claude never read, when that claude is gone", () => {
   const lost = () => ({ ...send(working(), "and add tests"), queued: ["later"] }) as State;
   const crashed: UiEvent = { kind: "session_ended", code: 1, stderr_tail: "" };
-  const waits = (s: State) => {
+  const waits = (s: State, resend: string[]) => {
     expect(rows(s)).toEqual(["you:add retries", "agent:Looking"]);
     expect(s.queued).toEqual(["and add tests", "later"]);
     expect(s.unheard).toEqual([]);
-    expect(s.resend).toBe(true);
+    expect(s.resend).toEqual(resend);
+    expect(s.returned).toEqual([]);
   };
+  const stopped = (s: State) => ev(s, { kind: "turn_stopping" });
+  const stoppedTurn: UiEvent = { ...done, is_error: true } as UiEvent;
 
   it("never sends web Claude's work again, which would count as the user's click", () => {
     const s = ev(ev(working(), { kind: "user_text", text: "tidy the docs", at: 1, sent_by: "web-claude" }), crashed);
@@ -147,21 +150,56 @@ describe("a message claude never read, when that claude is gone", () => {
     expect(ev(ev(working(), { kind: "user_text", text: "tidy the docs", at: 1, sent_by: "phone-1" }), crashed).queued).toEqual(["tidy the docs"]);
   });
 
-  it("leaves the stream and waits to be sent again, after a crash, a failed send or a Lead's stop", () => {
-    waits(ev(lost(), crashed));
-    waits(reducer(lost(), { type: "turn_failed", text: "broken pipe" }));
-    waits(ev(lost(), { kind: "agent_stopped", reason: null }));
-    waits(reducer(lost(), { type: "claude_replaced" }));
+  it("leaves the stream and goes again by itself after a crash, a failed send or a move, and only it", () => {
+    waits(ev(lost(), crashed), ["and add tests"]);
+    waits(reducer(lost(), { type: "turn_failed", text: "broken pipe" }), ["and add tests"]);
+    waits(reducer(lost(), { type: "claude_replaced" }), ["and add tests"]);
+    // What was only queued waits, as it did: a later end of the claude doesn't send it.
+    expect(ev({ ...working(), queued: ["later"] }, crashed).resend).toEqual([]);
   });
 
-  it("waits for the new claude of a restart, and stays with the old one when the restart is refused", () => {
+  it("waits for the user after a Lead's stop", () => {
+    waits(ev(lost(), { kind: "agent_stopped", reason: null }), []);
+  });
+
+  it("waits for the new claude of a restart the user asked for, and doesn't go by itself", () => {
     const restarting = reducer(lost(), { type: "restarting" });
     expect(unheard(restarting)).toEqual(["and add tests"]);
-    waits(reducer(restarting, { type: "session_ready" }));
-    waits(reducer(restarting, { type: "failed", text: "didn't start" }));
+    waits(reducer(restarting, { type: "session_ready" }), []);
+    waits(reducer(restarting, { type: "failed", text: "didn't start" }), []);
     const refused = reducer(restarting, { type: "restart_refused", seen: { costSeen: 0, sessionTokens: 0 } });
     expect(unheard(refused)).toEqual(["and add tests"]);
     expect(refused.queued).toEqual(["later"]);
+  });
+
+  it("goes back to the box when the claude ends after a Stop, before or after the stopped turn's end", () => {
+    for (const s of [ev(stopped(lost()), crashed), ev(ev(stopped(lost()), stoppedTurn), crashed), reducer(stopped(lost()), { type: "turn_failed", text: "broken pipe" })]) {
+      expect(s.returned).toEqual([{ text: "and add tests", why: "stopped" }]);
+      expect(s.queued).toEqual(["later"]);
+      expect(s.resend).toEqual([]);
+      expect(rows(s).filter((r) => r === "you:and add tests")).toEqual([]);
+    }
+  });
+
+  it("drops a click's words after a Stop: from the box they would go as typed", () => {
+    const s = ev(stopped(reducer(working(), { type: "user_sent", text: "summarize it", click: true })), crashed);
+    expect(s.returned).toEqual([]);
+    expect(s.queued).toEqual([]);
+    expect(s.clicks).toEqual([]);
+  });
+
+  it("keeps one the agent never got: to go again after a crash, to the box after a Stop", () => {
+    const failed = reducer(send(working(), "and add tests"), { type: "send_held", text: "and add tests" });
+    expect(failed.queued).toEqual(["and add tests"]);
+    expect(failed.resend).toEqual(["and add tests"]);
+    const after = reducer(stopped(send(working(), "and add tests")), { type: "send_held", text: "and add tests" });
+    expect(after.queued).toEqual([]);
+    expect(after.returned).toEqual([{ text: "and add tests", why: "stopped" }]);
+  });
+
+  it("sends nothing by itself once it is taken off the queue", () => {
+    const s = reducer(ev(lost(), crashed), { type: "queue_set", items: ["later"] });
+    expect(s.resend).toEqual([]);
   });
 
   it("isn't taken for being answered when the new claude says it has started", () => {
@@ -179,15 +217,31 @@ describe("a message claude never read, when that claude is gone", () => {
 
   it("is kept across a reload of the same conversation only", () => {
     const s = ev(ev(lost(), init), crashed);
-    expect(reducer(s, { type: "history_loaded", sessionId: "s1", events: [] }).queued).toEqual(["and add tests", "later"]);
-    expect(reducer(s, { type: "history_loaded", sessionId: "other", events: [] }).queued).toEqual([]);
+    const same = reducer(s, { type: "history_loaded", sessionId: "s1", events: [] });
+    expect(same.queued).toEqual(["and add tests", "later"]);
+    expect(same.resend).toEqual(["and add tests"]);
+    // Another conversation, or a chat that had none yet: not for it. The words go back to the box, a click's nowhere.
+    const click = reducer(s, { type: "click_queued", text: "summarize it" });
+    for (const [from, to] of [[click, "other"], [{ ...click, sessionId: null }, "s1"]] as const) {
+      const moved = reducer(from, { type: "history_loaded", sessionId: to, events: [] });
+      expect(moved.queued).toEqual([]);
+      expect(moved.clicks).toEqual([]);
+      expect(moved.resend).toEqual([]);
+      expect(moved.returned).toEqual([{ text: "and add tests", why: "moved" }, { text: "later", why: "moved" }]);
+    }
   });
 
-  it("goes back to the box when the chat is cleared: it wasn't for the new conversation", () => {
+  it("goes back to the box when the chat is cleared, with what waited: it wasn't for the new conversation", () => {
     const s = ev(send(working(), "and add tests"), { kind: "conversation_reset" });
     expect(s.returned).toEqual([{ text: "and add tests", why: "cleared" }]);
     expect(s.queued).toEqual([]);
     expect(reducer(s, { type: "returned_taken" }).returned).toEqual([]);
+    // A crashed chat carried on fresh.
+    const fresh = ev(reducer(ev(lost(), crashed), { type: "click_queued", text: "summarize it" }), { kind: "conversation_reset" });
+    expect(fresh.queued).toEqual([]);
+    expect(fresh.clicks).toEqual([]);
+    expect(fresh.resend).toEqual([]);
+    expect(fresh.returned).toEqual([{ text: "and add tests", why: "cleared" }, { text: "later", why: "cleared" }]);
   });
 
   it("goes back to the box when it had a picture, which isn't kept to send again", () => {
