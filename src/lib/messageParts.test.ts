@@ -44,6 +44,26 @@ describe("a message of yours, as its words and its code", () => {
     expect(messageParts(fence)).toEqual([{ kind: "code", source: fence, from: "src/net/link.ts:84-87" }]);
   });
 
+  it("keeps a fence line of words whole, as what is above the block", () => {
+    for (const info of ["npm install", "to fix, run:", "sh # install it", "see below."]) {
+      expect(messageParts("```" + info + "\nx\n```"), info).toEqual([{ kind: "code", source: "```\nx\n```", from: info }]);
+    }
+  });
+
+  it("reads a fence line that names a file as its language and the file", () => {
+    for (const [fence, from] of [
+      ["```py main.py", "main.py"],
+      ["```sh .zshrc", ".zshrc"],
+      ["```text Makefile:3-9", "Makefile:3-9"],
+      ["```swift My App/a.swift:3-9", "My App/a.swift:3-9"],
+      ['```rust title="lib.rs"', 'title="lib.rs"'],
+    ]) {
+      const source = fence + "\nx\n```";
+      expect(messageParts(source), fence).toEqual([{ kind: "code", source, from }]);
+    }
+    expect(messageParts("```src/a.ts\nx\n```")).toEqual([{ kind: "code", source: "```\nx\n```", from: "src/a.ts" }]);
+  });
+
   it("leaves an empty fence as text", () => {
     expect(messageParts("```\n\n```")).toEqual([prose("```\n\n```")]);
   });
@@ -73,5 +93,20 @@ describe("the lists in your own bubble", () => {
 
   it("takes bullets already drawn and Windows line breaks", () => {
     expect(bubbleLines("• a 🍎\r\n• b")).toEqual([item("•", "a 🍎"), item("•", "b")]);
+  });
+
+  it("leaves code alone: tilde fences, longer fences and indented lines", () => {
+    for (const text of ["~~~\n- a\n~~~", "````\n```\n- a\n```\n````", "~~~~\n~~~\n- a\n~~~~", "```\n~~~\n- a\n```", "words\n\n    - a\n    * b", "words\n\n\t- a"]) {
+      expect(bubbleLines(text), text).toBeNull();
+    }
+    expect(bubbleLines("- a\n\n    - b")).toHaveLength(3);
+    expect(bubbleLines("```x``` is inline\n- a")).toHaveLength(2);
+    expect(bubbleLines("~~~\nx\n~~~\n- a")).toHaveLength(4);
+  });
+
+  it("draws a run of two or more that counts up, wherever it starts", () => {
+    expect(bubbleLines("8. eight\n9. nine\n10. ten")).toEqual([item("8.", "eight"), item("9.", "nine"), item("10.", "ten")]);
+    expect(bubbleLines("3. c\n   - sub\n4. d")).toHaveLength(3);
+    for (const text of ["2024. was a year", "3. a\n7. b", "5. a\n\n9. b"]) expect(bubbleLines(text), text).toBeNull();
   });
 });
