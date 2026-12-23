@@ -69,9 +69,10 @@ function useSent(record: string, near: boolean, windowOnly: boolean, waiting: bo
         (error) => {
           if (stopped) return;
           if (error instanceof NotThere) {
-            // Asked again for as long as its turn runs; after it, this transcript has no such message.
-            if (waiting) again();
-            else setDropped(true);
+            // Asked again for as long as its turn runs. After it the line says one was sent, and a few more looks, with
+            // the line in place, catch one claude writes just after.
+            if (!waiting) setDropped(true);
+            if (waiting || tries < AGAIN.length) again();
           } else if (tries >= AGAIN.length) setFailed(true);
           else again();
         },

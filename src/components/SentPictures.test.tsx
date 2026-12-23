@@ -2,6 +2,9 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { forgetSent, keepSent, peekSent } from "../lib/sentPictures";
+import { initialState, reducer, type State } from "../store";
+import type { UiEvent } from "../types";
+import { ChatStream } from "./ChatStream";
 import { SentPictures } from "./SentPictures";
 
 vi.mock("../api", () => ({ api: { messagePictures: vi.fn(), savePicture: vi.fn().mockResolvedValue(null) } }));
@@ -94,6 +97,45 @@ describe("the pictures of a sent message", () => {
     await settle();
     expect(screen.queryByRole("note")).toBeNull();
     expect(screen.getByRole("button", { name: "Open picture 1 of 1" })).toBeTruthy();
+  });
+
+  it("come back by themselves when claude writes them down just after the turn ended, and are not asked for for ever", async () => {
+    vi.useFakeTimers();
+    vi.mocked(api.messagePictures).mockResolvedValue(null);
+    render(tiles("r17", 1));
+    await settle();
+    expect(screen.getByRole("note").textContent).toBe("1 picture sent with it");
+    vi.mocked(api.messagePictures).mockResolvedValue([png("AAAA")]);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+    expect(screen.getByRole("button", { name: "Open picture 1 of 1" })).toBeTruthy();
+    expect(screen.queryByRole("note")).toBeNull();
+
+    // One that never turns up: a few more looks, then no more, with the line there all along.
+    vi.mocked(api.messagePictures).mockReset().mockResolvedValue(null);
+    render(tiles("r18", 1));
+    for (let i = 0; i < 10; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    expect(api.messagePictures).toHaveBeenCalledTimes(5);
+    expect(screen.getByRole("note").textContent).toBe("1 picture sent with it");
+  });
+
+  it("are asked for again when the next turn takes up a message sent mid-turn", async () => {
+    const event = (state: State, event: UiEvent) => reducer(state, { type: "ui_event", event });
+    const picture = png("AAAA");
+    let state = reducer({ ...initialState, status: "running" }, { type: "user_sent", text: "look [Image #1]", pictures: { 1: picture }, record: "r19" });
+    state = event(state, { kind: "turn_done", is_error: false, result: null, cost_usd: null, duration_ms: null, auth_hint: false, denied: 0, context_window: null });
+    const stream = () => <ChatStream items={state.items} folder={null} sections live={state.status === "running"} onDecide={() => {}} onOpenFile={() => {}} />;
+    // The window let its copy go, and claude has not read the message.
+    vi.mocked(api.messagePictures).mockResolvedValue(null);
+    const view = render(stream());
+    await settle();
+    expect(screen.getByRole("note").textContent).toBe("1 picture sent with it");
+    // The next turn: the message moves into it, and the transcript has it now.
+    vi.mocked(api.messagePictures).mockResolvedValue([picture]);
+    state = event(state, { kind: "session_started", session_id: "s", model: "m", cwd: "/", permission_mode: "default", claude_version: "1" });
+    view.rerender(stream());
+    await settle();
+    expect(screen.getByRole("button", { name: "Open picture 1 of 1" })).toBeTruthy();
+    expect(screen.queryByRole("note")).toBeNull();
   });
 
   it("show a plain tile for one that isn't fit to show", async () => {
