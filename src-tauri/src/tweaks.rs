@@ -345,6 +345,8 @@ const FILM_AT_MAX_MS: u64 = 3_000;
 const FILM_SECONDS: u64 = 10;
 /// The longest an app's own words about why it refused are shown: they go on a card and to a phone.
 const ERROR_MAX: usize = 200;
+/// The kinds of knob the package declares (its `TweakKind`). A knob of any other kind is left out.
+const KINDS: [&str; 2] = ["number", "haptic"];
 
 /// What an app says when it refuses, as it may be shown: one line of plain text, cut short.
 fn app_words(said: Option<&str>) -> String {
@@ -470,7 +472,7 @@ impl Link {
     pub async fn list(&mut self) -> Result<Vec<Knob>, String> {
         let reply = self.call(json!({"op": "list"})).await?;
         let mut knobs: Vec<Knob> = serde_json::from_value(reply["tweaks"].clone()).map_err(|_| "The app's list of knobs wasn't understood.".to_string())?;
-        knobs.retain(|k| one_line(&k.id, 60) && k.min.is_finite() && k.max.is_finite() && k.value.is_finite() && k.default.is_finite());
+        knobs.retain(|k| one_line(&k.id, 60) && KINDS.contains(&k.kind.as_str()) && k.min.is_finite() && k.max.is_finite() && k.value.is_finite() && k.default.is_finite());
         knobs.truncate(KNOBS_MAX);
         Ok(knobs)
     }
@@ -893,6 +895,18 @@ mod tests {
         let args = KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap();
         let (_, link) = open(&args, dir.path()).await.unwrap();
         (app, link, dir)
+    }
+
+    #[tokio::test]
+    async fn a_knob_of_a_kind_the_package_doesnt_declare_is_left_out() {
+        // The made-up app says a knob named "kind:x" is of kind x.
+        let app = fake_app("secret", vec![("Card radius", 4.0, 32.0, 18.0), ("kind:haptic", 0.0, 1.0, 0.5), ("kind:slider", 0.0, 1.0, 0.5), ("kind:number\u{202e}", 0.0, 1.0, 0.5), ("kind:", 0.0, 1.0, 0.5)]).await;
+        let dir = tempfile::tempdir().unwrap();
+        running(dir.path(), app.port, "secret");
+        let args = KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap();
+        let (card, link) = open(&args, dir.path()).await.unwrap();
+        assert_eq!(card["tweaks"].as_array().unwrap().iter().map(|k| k["kind"].as_str().unwrap()).collect::<Vec<_>>(), vec!["number", "haptic"]);
+        assert_eq!(link.ids, vec!["Card radius", "kind:haptic"]);
     }
 
     #[tokio::test]
@@ -1335,7 +1349,7 @@ pub(crate) mod testing {
                         let reply = match req["op"].as_str() {
                             Some("list") => {
                                 let now = values.lock().unwrap().clone();
-                                let tweaks: Vec<Value> = knobs.iter().map(|k| json!({"id": k.0, "kind": "number", "min": k.1, "max": k.2, "default": k.3, "value": now.iter().find(|n| n.0 == k.0).unwrap().1})).collect();
+                                let tweaks: Vec<Value> = knobs.iter().map(|k| json!({"id": k.0, "kind": k.0.strip_prefix("kind:").unwrap_or("number"), "min": k.1, "max": k.2, "default": k.3, "value": now.iter().find(|n| n.0 == k.0).unwrap().1})).collect();
                                 json!({"ok": true, "tweaks": tweaks})
                             }
                             Some("set") => {
