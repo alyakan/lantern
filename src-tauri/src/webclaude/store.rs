@@ -1424,7 +1424,7 @@ mod tests {
     }
 
     fn user(t: &str, by: Option<&str>) -> UiEvent {
-        UiEvent::UserText { text: t.into(), at: None, sent_by: by.map(String::from), images: 0 }
+        UiEvent::UserText { text: t.into(), at: None, sent_by: by.map(String::from), images: 0, record: None }
     }
 
     fn done() -> UiEvent {

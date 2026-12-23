@@ -1049,7 +1049,7 @@ mod tests {
     }
 
     fn user(t: &str) -> UiEvent {
-        UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0 }
+        UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None }
     }
 
     fn done() -> UiEvent {
@@ -1199,7 +1199,7 @@ mod tests {
     fn a_chats_steps_are_counted_and_its_real_title_is_never_the_stand_in() {
         let hub = SessionHub { chats: Mutex::default(), parked_now: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         let todo = |s: &str| crate::ui_event::Todo { content: "secret step".into(), status: s.into(), active_form: "a".into() };
-        feed(&hub, "a", vec![UiEvent::UserText { text: "my first message".into(), at: None, sent_by: None, images: 0 }]);
+        feed(&hub, "a", vec![UiEvent::UserText { text: "my first message".into(), at: None, sent_by: None, images: 0, record: None }]);
         assert_eq!(hub.steps("a"), None, "no plan yet");
         assert_eq!(hub.chat("a").unwrap().title.as_deref(), Some("my first message"), "the list may stand in the first message");
         assert_eq!(hub.real_title("a"), None, "but the lock screen never does");
@@ -1631,7 +1631,7 @@ mod tests {
     fn the_post_hooks_turn_never_replaces_the_answer_in_the_preview() {
         let hub = hub();
         feed(&hub, "a", vec![user("fix it"), said("All fixed.")]);
-        feed(&hub, "a", vec![UiEvent::UserText { text: crate::hooks::post_message("Update the brain if needed"), at: None, sent_by: Some("lantern".into()), images: 0 }, UiEvent::Thinking { parent: None }, started(None, "Bash", "brain log"), said("The brain is updated."), done()]);
+        feed(&hub, "a", vec![UiEvent::UserText { text: crate::hooks::post_message("Update the brain if needed"), at: None, sent_by: Some("lantern".into()), images: 0, record: None }, UiEvent::Thinking { parent: None }, started(None, "Bash", "brain log"), said("The brain is updated."), done()]);
         assert_eq!(hub.chat("a").unwrap().preview.as_deref(), Some("All fixed."));
         // The user's next turn is its own again.
         feed(&hub, "a", vec![user("more"), said("Sure.")]);

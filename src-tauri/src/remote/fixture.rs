@@ -57,7 +57,7 @@ fn title_of(text: &str) -> String {
 }
 
 fn user(text: &str, at: u64) -> UiEvent {
-    UiEvent::UserText { text: text.into(), at: Some(at), sent_by: None, images: 0 }
+    UiEvent::UserText { text: text.into(), at: Some(at), sent_by: None, images: 0, record: None }
 }
 
 /// What Claude says once what it asked is answered, as a person would say it (not the answers' JSON).
@@ -127,13 +127,13 @@ impl FixtureHost {
         }
 
         // Design: working.
-        bus.publish(DESIGN, UiEvent::UserText { text: "Keep going.".into(), at: Some(now_ms()), sent_by: Some("desktop".into()), images: 0 });
+        bus.publish(DESIGN, UiEvent::UserText { text: "Keep going.".into(), at: Some(now_ms()), sent_by: Some("desktop".into()), images: 0, record: None });
         bus.publish(DESIGN, UiEvent::Thinking { parent: None });
         host
     }
 
     fn wait_on_release(bus: &Arc<EventBus>, host: &Arc<Self>) {
-        bus.publish(RELEASE, UiEvent::UserText { text: "Go ahead and push it.".into(), at: Some(now_ms()), sent_by: Some("desktop".into()), images: 0 });
+        bus.publish(RELEASE, UiEvent::UserText { text: "Go ahead and push it.".into(), at: Some(now_ms()), sent_by: Some("desktop".into()), images: 0, record: None });
         let push = Pending { request_id: PUSH_PROMPT.into(), tool_name: "Bash".into(), input: serde_json::json!({"command": "git push origin release/0.1.53", "description": "Push the release branch"}), at: now_ms() };
         let question = Pending {
             request_id: QUESTION_PROMPT.into(),
@@ -171,7 +171,7 @@ impl Host for FixtureHost {
         if self.hub.chat(&slot).is_some_and(|c| c.title.is_none()) {
             self.hub.titled(&slot, &title_of(&text));
         }
-        self.bus.publish(&slot, UiEvent::UserText { text: text.clone(), at: Some(now_ms()), sent_by: Some(by), images: images.len() as u32 });
+        self.bus.publish(&slot, UiEvent::UserText { text: text.clone(), at: Some(now_ms()), sent_by: Some(by), images: images.len() as u32, record: None });
         self.reply(&slot, text);
         Box::pin(async { Ok(()) })
     }
@@ -305,7 +305,7 @@ impl Host for FixtureHost {
         // With no message, the phone sends the first one itself once the chat is there.
         if !text.trim().is_empty() {
             self.hub.titled(&slot, &title_of(&text));
-            self.bus.publish(&slot, UiEvent::UserText { text: text.clone(), at: Some(now_ms()), sent_by: Some(by), images: images.len() as u32 });
+            self.bus.publish(&slot, UiEvent::UserText { text: text.clone(), at: Some(now_ms()), sent_by: Some(by), images: images.len() as u32, record: None });
             self.reply(&slot, text);
         }
         Box::pin(async move { Ok(slot) })

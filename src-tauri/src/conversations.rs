@@ -259,6 +259,10 @@ impl Store {
     }
     /// Everything the chat open in `slot` has kept (its history too, for a resumed chat), as events.
     pub fn events_of_slot(&self, slot: &str) -> Option<Vec<UiEvent>> { self.data.lock().unwrap().slots.get(slot).map(Conversation::replay) }
+    /// The session the conversation in `slot` is on.
+    pub fn native_id_in(&self, slot: &str) -> Option<String> {
+        self.data.lock().unwrap().slots.get(slot).map(|c| c.native_id.clone()).filter(|id| !id.is_empty())
+    }
     pub fn attach(&self, slot: &str, mut chat: Conversation) {
         chat.updated_ms = crate::remote::now_ms();
         chat.note_endpoint();
@@ -439,7 +443,7 @@ mod tests {
         let c = Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
         store.attach("s1", c);
         store.observe("s1", &mut UiEvent::ThreadParked { parked: true });
-        store.observe("s1", &mut UiEvent::UserText { text: "hi".into(), at: None, sent_by: Some("desktop".into()), images: 0 });
+        store.observe("s1", &mut UiEvent::UserText { text: "hi".into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None });
         let kept = store.get("aaaa").unwrap();
         assert!(kept.events.iter().all(|e| e["kind"] != "thread_parked"), "{:?}", kept.events);
         assert_eq!(kept.events.len(), 1);
@@ -506,7 +510,7 @@ mod tests {
         let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
         store.attach("s1", c);
         for n in 0..50 {
-            store.observe("s1", &mut UiEvent::UserText { text: format!("message {n}"), at: None, sent_by: Some("desktop".into()), images: 0 });
+            store.observe("s1", &mut UiEvent::UserText { text: format!("message {n}"), at: None, sent_by: Some("desktop".into()), images: 0, record: None });
         }
         // Kept in memory at once, whatever the writer has got to.
         assert_eq!(store.get("aaaa-bbbb").unwrap().events.len(), 50);
@@ -640,7 +644,7 @@ mod regression_tests {
     fn the_first_user_message_is_kept_when_the_native_id_arrives_later() {
         let store = Store::load(None);
         store.attach("s1", chat(""));
-        store.observe("s1", &mut UiEvent::UserText { text: "Keep my first message".into(), at: None, sent_by: Some("desktop".into()), images: 0 });
+        store.observe("s1", &mut UiEvent::UserText { text: "Keep my first message".into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None });
         store.observe("s1", &mut UiEvent::SessionStarted { session_id: "aaaa".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "ask".into(), claude_version: "".into() });
         assert!(store.get("aaaa").unwrap().words().contains("Keep my first message"));
     }
@@ -651,8 +655,8 @@ mod regression_tests {
         // lost every one of the user's messages (the replies came back, the prompts did not).
         let store = Store::load(None);
         store.attach("s1", chat("aaaa"));
-        store.observe("s1", &mut UiEvent::UserText { text: "plain".into(), at: Some(5), sent_by: Some("desktop".into()), images: 0 });
-        store.observe("s1", &mut UiEvent::UserText { text: "with photos".into(), at: None, sent_by: Some("phone-x".into()), images: 2 });
+        store.observe("s1", &mut UiEvent::UserText { text: "plain".into(), at: Some(5), sent_by: Some("desktop".into()), images: 0, record: None });
+        store.observe("s1", &mut UiEvent::UserText { text: "with photos".into(), at: None, sent_by: Some("phone-x".into()), images: 2, record: None });
         store.observe("s1", &mut UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "ok".into() });
         let saved = store.get("aaaa");
         let events = saved.as_ref().map(|c| c.events.clone()).unwrap_or_default();
@@ -734,7 +738,7 @@ mod regression_tests {
         store.attach("w1", chat("aaaa"));
         for event in [
             UiEvent::AgentMessage { from: "main agent".into(), text: "Build the login form.".into() },
-            UiEvent::UserText { text: "Use our Button.".into(), at: None, sent_by: None, images: 0 },
+            UiEvent::UserText { text: "Use our Button.".into(), at: None, sent_by: None, images: 0, record: None },
             UiEvent::AgentMessage { from: "main agent".into(), text: "Add a test too.".into() },
         ] {
             store.observe("w1", &mut { event });

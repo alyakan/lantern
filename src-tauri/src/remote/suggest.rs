@@ -576,9 +576,9 @@ mod tests {
         for (i, slot) in ["a", "b", "c", "d", "e", "f", "g", "h"].iter().enumerate() {
             remote.hub.opened(slot, &format!("/Users/me/proj-{slot}"));
             remote.hub.titled(slot, &format!("Chat {slot}"));
-            remote.bus.publish(slot, UiEvent::UserText { text: format!("first {slot}"), at: Some(i as u64), sent_by: None, images: 0 });
+            remote.bus.publish(slot, UiEvent::UserText { text: format!("first {slot}"), at: Some(i as u64), sent_by: None, images: 0, record: None });
         }
-        remote.bus.publish("c", UiEvent::UserText { text: "second thing\n\n   in c".into(), at: Some(100), sent_by: None, images: 0 });
+        remote.bus.publish("c", UiEvent::UserText { text: "second thing\n\n   in c".into(), at: Some(100), sent_by: None, images: 0, record: None });
         remote.bus.publish("c", UiEvent::AssistantText { parent: None, block_id: "x".into(), text: "reply  in c".into() });
         let got = digests(&remote.hub, &clear(&remote.hub));
         assert_eq!(got.len(), CHATS, "only the most recent");
@@ -598,7 +598,7 @@ mod tests {
         for slot in ["claude-chat", "local-chat"] {
             remote.hub.opened(slot, "/Users/me/app");
             remote.hub.titled(slot, &format!("Title of {slot}"));
-            remote.bus.publish(slot, UiEvent::UserText { text: format!("private words in {slot}"), at: Some(1), sent_by: None, images: 0 });
+            remote.bus.publish(slot, UiEvent::UserText { text: format!("private words in {slot}"), at: Some(1), sent_by: None, images: 0, record: None });
         }
         remote.hub.set_off_claude("local-chat", true);
         let got = digests(&remote.hub, &clear(&remote.hub));
@@ -652,7 +652,7 @@ mod tests {
             remote.hub.opened(slot, "/Users/me/app");
             remote.hub.titled(slot, &format!("Fix {ADDRESS}"));
             // The cut at SAID_CHARS falls in the middle of the key.
-            remote.bus.publish(slot, UiEvent::UserText { text: format!("{}{KEY} {}", "y ".repeat(SAID_CHARS / 2 - 6), "z".repeat(40)), at: Some(1), sent_by: None, images: 0 });
+            remote.bus.publish(slot, UiEvent::UserText { text: format!("{}{KEY} {}", "y ".repeat(SAID_CHARS / 2 - 6), "z".repeat(40)), at: Some(1), sent_by: None, images: 0, record: None });
             remote.bus.publish(slot, UiEvent::AssistantText { parent: None, block_id: "x".into(), text: format!("on {ADDRESS}") });
         }
         let mut words: Words = [("hid".to_string(), secret_words()), ("blind".to_string(), Err("(withheld: the key of \"Secret\" can't be read right now)".to_string()))].into();
@@ -683,7 +683,7 @@ mod tests {
     fn a_key_cut_in_half_by_the_length_of_a_chats_name_is_hidden_too() {
         let remote = crate::remote::Remote::default();
         remote.hub.opened("a", "/Users/me/app");
-        remote.bus.publish("a", UiEvent::UserText { text: format!("{}{KEY} and more", "x".repeat(70)), at: Some(1), sent_by: None, images: 0 });
+        remote.bus.publish("a", UiEvent::UserText { text: format!("{}{KEY} and more", "x".repeat(70)), at: Some(1), sent_by: None, images: 0, record: None });
         let words: Words = [("a".to_string(), secret_words())].into();
         let got = digests(&remote.hub, &words);
         assert!(got[0].title.starts_with("xxxx") && got[0].title.ends_with('…') && !got[0].title.contains("sk-ma"), "{:?}", got[0].title);
@@ -947,7 +947,7 @@ mod tests {
         let remote = crate::remote::Remote::default();
         remote.hub.opened("a", "/Users/me/app");
         remote.hub.titled("a", "Release");
-        remote.bus.publish("a", UiEvent::UserText { text: "Cut the release".into(), at: Some(1), sent_by: None, images: 0 });
+        remote.bus.publish("a", UiEvent::UserText { text: "Cut the release".into(), at: Some(1), sent_by: None, images: 0, record: None });
         let before = digests(&remote.hub, &clear(&remote.hub));
         for piece in ["Do", "ing ", "it ", "now"] {
             remote.bus.publish("a", UiEvent::TextDelta { parent: None, block_id: "b".into(), text: piece.into() });

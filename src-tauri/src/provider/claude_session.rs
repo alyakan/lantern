@@ -405,11 +405,19 @@ impl ClaudeSession {
     /// Writes a user message: the `images` (Claude's image blocks, which read best before the words) and then `text`, when
     /// there are any words.
     pub async fn send_with(&mut self, text: &str, images: Vec<serde_json::Value>) -> Result<(), String> {
+        self.send_as(text, images, None).await
+    }
+
+    /// `send_with`, under a message id of the caller's choosing.
+    pub async fn send_as(&mut self, text: &str, images: Vec<serde_json::Value>, id: Option<&str>) -> Result<(), String> {
         let mut content = images;
         if !text.is_empty() || content.is_empty() {
             content.push(serde_json::json!({"type": "text", "text": text}));
         }
-        let msg = serde_json::json!({"type": "user", "message": {"role": "user", "content": content}});
+        let mut msg = serde_json::json!({"type": "user", "message": {"role": "user", "content": content}});
+        if let Some(id) = id {
+            msg["uuid"] = id.into();
+        }
         let mut guard = self.stdin.lock().await;
         let stdin = guard.as_mut().ok_or("The Claude session is not running")?;
         stdin.write_all(format!("{msg}\n").as_bytes()).await.map_err(|e| format!("Could not send to claude: {e}"))?;
@@ -1051,11 +1059,15 @@ done"#,
         next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await;
         s.send("just words").await.unwrap();
         next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await;
+        s.send_as("named", Vec::new(), Some("c9138a94-6e44-4ee3-86a0-3c7248384dae")).await.unwrap();
+        next_matching(&mut rx, |e| matches!(e, UiEvent::TurnDone { .. })).await;
         let stdin = std::fs::read_to_string(dir.path().join("stdin.txt")).unwrap();
         let sent: Vec<serde_json::Value> = stdin.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(sent[0]["message"]["content"], serde_json::json!([block, {"type": "text", "text": "what is this?"}]));
         assert_eq!(sent[1]["message"]["content"], serde_json::json!([block]));
         assert_eq!(sent[2]["message"]["content"], serde_json::json!([{"type": "text", "text": "just words"}]));
+        // The record it writes carries the id it is given, so the window can ask for its pictures by it.
+        assert_eq!((sent[2].get("uuid"), sent[3]["uuid"].as_str()), (None, Some("c9138a94-6e44-4ee3-86a0-3c7248384dae")));
         s.stop().await;
     }
 

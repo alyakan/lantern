@@ -12,6 +12,7 @@ pub mod endpoints;
 pub mod files;
 pub mod git;
 pub mod history;
+pub mod pictures;
 pub mod insights;
 pub mod launch_env;
 pub mod history_search;
@@ -405,7 +406,7 @@ fn route_hooks(s: &Arc<Slot>, event: ui_event::UiEvent, tell: impl Fn(ui_event::
                         };
                         match sent {
                             // The window shows the hook where it was sent (as a message of Lantern's own, see sent_by).
-                            Ok(()) => tell(UiEvent::UserText { text: message, at: now_ms(), sent_by: Some("lantern".into()), images: 0 }),
+                            Ok(()) => tell(UiEvent::UserText { text: message, at: now_ms(), sent_by: Some("lantern".into()), images: 0, record: None }),
                             // Not sent: the user's turn ends now, as it would have without a post-hook.
                             Err(_) => {
                                 if let Some(held) = s.hooks.post_failed() {
@@ -947,7 +948,7 @@ async fn run_web_request_by(app: &AppHandle, id: &str, run: bool, folder: Option
         async move {
             match web_turn(by) {
                 Some(turn) => send_auto(app, state, &slot, &text, turn).await,
-                None => send_user_message(app, state, &slot, &text, SENT_BY_WEB_CLAUDE, &[], Sender::Person).await,
+                None => send_user_message(app, state, &slot, &text, SENT_BY_WEB_CLAUDE, &[], Sender::Person, None).await,
             }
             .map(|_| slot)
         }
@@ -1045,7 +1046,7 @@ impl remote::gateway::Host for RemoteHost {
             let state = app.state::<AppState>();
             // A chat this phone just started: its first message waits for the agent instead of finding none.
             agent_up(&state, &slot).await?;
-            send_user_message(&app, &state, &slot, &text, &by, &images, Sender::Person).await.map(|_| ())
+            send_user_message(&app, &state, &slot, &text, &by, &images, Sender::Person, None).await.map(|_| ())
         })
     }
 
@@ -1952,7 +1953,7 @@ impl orchestra::Host for AppHost {
             // The main agent's mode may have been lowered while this one started (the mode it was given was read before):
             // checked again now that it runs, so a restart that missed it can't leave it freer than its main agent.
             lower_worker(&self.app, &state, &req.slot, main_ceiling(&state, &parent_slot)).await;
-            send_text(&self.app, &req.slot, &s, &req.brief, Vec::new()).await.map(|_| ())?;
+            send_text(&self.app, &req.slot, &s, &req.brief, Vec::new(), None).await.map(|_| ())?;
             // Kept with its conversation, as its coordinator's later messages are: moved to another provider, the thread is handed it.
             state.conversations.observe(&req.slot, &mut ui_event::UiEvent::AgentMessage { from: "main agent".into(), text: req.brief.clone() });
             Ok(())
@@ -1962,7 +1963,7 @@ impl orchestra::Host for AppHost {
     fn send_to<'a>(&'a self, slot: &'a str, text: String) -> orchestra::Fut<'a, Result<(), String>> {
         Box::pin(async move {
             let s = self.app.state::<AppState>().slots.get(slot)?;
-            send_text(&self.app, slot, &s, &text, Vec::new()).await.map(|_| ())
+            send_text(&self.app, slot, &s, &text, Vec::new(), None).await.map(|_| ())
         })
     }
 
@@ -3024,6 +3025,7 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
             cfg.helper.endpoints = state.endpoints.thread_endpoints(cfg.endpoint.as_ref().map(|e| e.id.as_str()));
         }
     }
+    *slot.read_from.lock().unwrap() = None;
     let changes = slot.changes.clone();
     let on_edit: EditHook = Arc::new(move |path: &str, original: Option<String>| changes.lock().unwrap().record(path, original));
     // Startup events are committed only after the replacement is ready. A failed
@@ -3971,7 +3973,7 @@ async fn conversation_action_inner(app: &AppHandle, slot: &str, action: &str, ty
             // its own already (see remote::for_window). Compacting takes a minute or so, with nothing else to say so.
             session.compact().await?;
             if let Some(by) = typed {
-                publish(app, slot, ui_event::UiEvent::UserText { text: "/compact".into(), at: now_ms(), sent_by: Some(by.to_string()), images: 0 });
+                publish(app, slot, ui_event::UiEvent::UserText { text: "/compact".into(), at: now_ms(), sent_by: Some(by.to_string()), images: 0, record: None });
             }
             publish(app, slot, ui_event::UiEvent::Compacting);
             Ok(())
@@ -4245,17 +4247,60 @@ async fn set_model(state: State<'_, AppState>, slot: String, model: Option<Strin
 /// `auto`: Lantern sends it, not the user (an agents' note to a Lead): the user's hooks aren't run for it.
 /// `images`: pictures pasted into the box, checked as a phone's are (see remote::protocol::check_images).
 /// `notes`: the notes waiting for it (its threads'), joined: they stop waiting once sent.
+/// `record`: the id the window will ask for those pictures by (see pictures.rs).
 /// `by_user`: an `auto` message a person sent with a click (a pull request's button, a phone's work step): it is theirs, not
 /// one of Lantern's own. Every other `auto` message, and the notes, is an automatic turn and counts toward the cap.
 #[allow(clippy::too_many_arguments)]
-async fn send_message(app: AppHandle, state: State<'_, AppState>, slot: String, text: String, auto: Option<bool>, images: Option<Vec<remote::protocol::RemoteImage>>, notes: Option<bool>, by_user: Option<bool>) -> Result<usize, String> {
+async fn send_message(app: AppHandle, state: State<'_, AppState>, slot: String, text: String, auto: Option<bool>, images: Option<Vec<remote::protocol::RemoteImage>>, notes: Option<bool>, by_user: Option<bool>, record: Option<String>) -> Result<usize, String> {
     let images = images.unwrap_or_default();
     remote::protocol::check_images(&images)?;
     if automatic(auto, notes, by_user) {
         return send_auto(&app, &state, &slot, &text, AutoTurn::Lantern { notes: notes == Some(true) }).await;
     }
     let sender = if auto == Some(true) { Sender::PersonsClick } else { Sender::Person };
-    send_user_message(&app, &state, &slot, &text, remote::SENT_BY_DESKTOP, &images, sender).await
+    send_user_message(&app, &state, &slot, &text, remote::SENT_BY_DESKTOP, &images, sender, record).await
+}
+
+/// The pictures of a message of chat `slot`, by the id its event carries, read from the transcript Claude Code keeps of
+/// that chat (see pictures.rs): Lantern keeps no copies. The window names no file.
+#[tauri::command]
+async fn message_pictures(state: State<'_, AppState>, slot: String, record: String) -> Result<Vec<Option<remote::protocol::RemoteImage>>, String> {
+    if !pictures::is_id(&record) {
+        return Err("Not a message id.".into());
+    }
+    let s = state.slots.get(&slot)?;
+    let mut files: Vec<std::path::PathBuf> = s.read_from.lock().unwrap().iter().cloned().collect();
+    if let Ok(folder) = s.folder() {
+        let running = s.session.lock().await.as_ref().and_then(|claude| claude.session_id());
+        let resumed = s.config.lock().unwrap().as_ref().and_then(|c| c.resume.clone());
+        let ids: Vec<String> = [running, resumed, state.conversations.native_id_in(&slot)].into_iter().flatten().collect();
+        let (root, aliases) = (projects_root()?, aliases_for(&state, &folder.to_string_lossy()));
+        files.extend(ids.iter().filter_map(|id| history::transcript_path_with_aliases(&root, &folder, &aliases, id).ok()));
+    }
+    files.dedup();
+    tauri::async_runtime::spawn_blocking(move || files.iter().find_map(|file| pictures::read(file, &record)).ok_or_else(|| "Those pictures aren't in this chat's transcript.".into()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// A saved chat's events, those with pictures given the ids they are asked for by when they were saved without one.
+async fn replayed_with_ids(state: &AppState, chat: &conversations::Conversation) -> Vec<ui_event::UiEvent> {
+    let mut events = chat.replay();
+    let wanting = chat.provider == ProviderId::Claude && events.iter().any(|e| matches!(e, ui_event::UiEvent::UserText { images, record: None, .. } if *images > 0));
+    let Ok(root) = projects_root() else { return events };
+    if !wanting {
+        return events;
+    }
+    let (folder, id, aliases) = (std::path::PathBuf::from(&chat.folder), chat.native_id.clone(), aliases_for(state, &chat.folder));
+    let before = events.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(path) = history::transcript_path_with_aliases(&root, &folder, &aliases, &id) {
+            history::fill_records(&mut events, &path);
+        }
+        events
+    })
+    .await
+    .unwrap_or(before)
 }
 
 /// Who a message to a chat is from, which decides whether the user's hooks run for it and how it counts toward the cap on
@@ -4321,7 +4366,7 @@ async fn send_auto(app: &AppHandle, state: &AppState, slot: &str, text: &str, tu
         AutoTurn::Lantern { .. } => (remote::SENT_BY_DESKTOP, Sender::Lantern),
         AutoTurn::WebAutoRun => (SENT_BY_WEB_CLAUDE, Sender::WebAutoRun),
     };
-    match send_user_message(app, state, slot, text, sent_by, &[], sender).await {
+    match send_user_message(app, state, slot, text, sent_by, &[], sender, None).await {
         Ok(turn) => {
             state.conversations.auto(slot, |a| a.sent(text));
             if take == auto_turns::Take::Last {
@@ -4352,7 +4397,8 @@ fn continue_auto_turns(app: AppHandle, state: State<'_, AppState>, slot: String)
 /// Every client is told of it first, so it comes before Claude's answer; the window, which shows its own messages already,
 /// isn't. The pictures go to Claude and nowhere else: clients are told only how many there were. `hooks`: the user's hooks
 /// apply to it (not to what Lantern sends in their place) only when its `sender` has them (see `Sender::hooks`).
-async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: &str, sent_by: &str, images: &[remote::protocol::RemoteImage], sender: Sender) -> Result<usize, String> {
+#[allow(clippy::too_many_arguments)]
+async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: &str, sent_by: &str, images: &[remote::protocol::RemoteImage], sender: Sender, record: Option<String>) -> Result<usize, String> {
     let hooks = sender.hooks();
     if images.is_empty() && matches!(text.trim(), "/clear" | "/compact") {
         conversation_action_inner(app, slot, text.trim().trim_start_matches('/'), Some(sent_by)).await?;
@@ -4366,7 +4412,9 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     let _control = s.control.lock().await;
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
-    publish(app, slot, ui_event::UiEvent::UserText { text: text.to_string(), at: now_ms(), sent_by: Some(sent_by.to_string()), images: images.len() as u32 });
+    // A message with pictures goes under an id of its own, which the window asks for them by later.
+    let record = (!images.is_empty()).then(|| record.filter(|id| pictures::is_id(id)).unwrap_or_else(pictures::new_id));
+    publish(app, slot, ui_event::UiEvent::UserText { text: text.to_string(), at: now_ms(), sent_by: Some(sent_by.to_string()), images: images.len() as u32, record: record.clone() });
     // The user's own words, for a provider's own Auto to read (see permission/judge.rs): typed on the Mac or a paired phone.
     // Never what Lantern sends in their place, nor web Claude's work, which is another agent's words and could ask for anything.
     if hooks && sent_by != SENT_BY_WEB_CLAUDE {
@@ -4389,7 +4437,7 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
             s.hooks.follow_with(post);
         }
     }
-    let turn = match send_text(app, slot, &s, &sent, blocks).await {
+    let turn = match send_text(app, slot, &s, &sent, blocks, record.as_deref()).await {
         Ok(turn) => turn,
         Err(e) => {
             // Not sent: it is still paused.
@@ -4462,7 +4510,7 @@ where
 
 /// Sends `text` (and the `images`, as Claude's own image blocks) into the chat's claude as a new message and returns the
 /// turn's number.
-async fn send_text(app: &AppHandle, id: &str, s: &Arc<Slot>, text: &str, images: Vec<session::InputImage>) -> Result<usize, String> {
+async fn send_text(app: &AppHandle, id: &str, s: &Arc<Slot>, text: &str, images: Vec<session::InputImage>, record: Option<&str>) -> Result<usize, String> {
     // Before waiting for the session, so a Stop from here on is this message's (see slots::Sending).
     let _on_its_way = s.sending.begin();
     let mut session = s.session.lock().await;
@@ -4489,7 +4537,7 @@ async fn send_text(app: &AppHandle, id: &str, s: &Arc<Slot>, text: &str, images:
     // Lead's for an agent). Put back if the message doesn't go, so the next one carries it.
     let note = if carries_settings_note(text) { s.settings_note.lock().unwrap().take() } else { None };
     let noted = note.as_ref().map(|note| format!("{note}\n\n{text}"));
-    if let Err(e) = claude.send_with(noted.as_deref().unwrap_or(text), images).await {
+    if let Err(e) = claude.send_as(noted.as_deref().unwrap_or(text), images, record).await {
         if let Some(note) = note {
             s.settings_note.lock().unwrap().get_or_insert(note);
         }
@@ -5469,7 +5517,7 @@ async fn request_new_chat(app: &AppHandle, folder: String, text: String, by: Str
     if !images.is_empty() {
         // An older phone's first message with pictures: it goes from here, once the chat's agent is running.
         agent_up(&state, &slot).await.map_err(|_| "The chat started, but your message and photos didn't go. Open the chat and send them again.".to_string())?;
-        send_user_message(app, &state, &slot, &text, &format!("{by}:first"), &images, Sender::Person).await?;
+        send_user_message(app, &state, &slot, &text, &format!("{by}:first"), &images, Sender::Person, None).await?;
     }
     Ok(slot)
 }
@@ -6034,7 +6082,7 @@ async fn session_events(state: State<'_, AppState>, folder: String, session_id: 
 /// from the first. Read from the transcript again, so the window keeps no more of a long session than it shows.
 #[tauri::command]
 async fn earlier_events(state: State<'_, AppState>, folder: String, session_id: String, hidden: usize) -> Result<history::Page, String> {
-    if let Some(chat) = state.conversations.get(&session_id).filter(|c|c.folder == folder) { return Ok(history::page(chat.replay(), Some(hidden), history::PAGE_TURNS)); }
+    if let Some(chat) = state.conversations.get(&session_id).filter(|c|c.folder == folder) { return Ok(history::page(replayed_with_ids(&state, &chat).await, Some(hidden), history::PAGE_TURNS)); }
     if !history::valid_id(&session_id) {
         return Err("Not a session id.".into());
     }
@@ -6349,7 +6397,7 @@ async fn open_session(
             if let Some(current) = state.conversations.get(&chat.id) { chat.native_id = current.native_id; }
             state.conversations.attach(&slot, chat.clone());
         }
-        let page = history::page(chat.replay(), None, history::PAGE_TURNS);
+        let page = history::page(replayed_with_ids(&state, &chat).await, None, history::PAGE_TURNS);
         let (edits, before_last) = chat.edits();
         if lowered { told_ask(&app, &slot); }
         if let Some(parent) = &parent_slot { lower_worker(&app, &state, &slot, main_ceiling(&state, parent)).await; }
@@ -6381,6 +6429,7 @@ async fn open_session(
     .map_err(|e| e.to_string())??;
     match ready {
         relocate::Ready::ReadOnly { source, reason } => {
+            *s.read_from.lock().unwrap() = Some(source.clone());
             let page = tauri::async_runtime::spawn_blocking(move || history::page(history::replay(&source).events, None, history::PAGE_TURNS)).await.map_err(|e| e.to_string())?;
             Ok(OpenedSession { events: page.events, earlier: page.hidden, moved_from: None, read_only: Some(reason), provider, auto_paused: false, waiting: vec![] })
         }
@@ -6808,6 +6857,7 @@ pub fn run() {
             orchestra_follow_account,
             earlier_events,
             send_message,
+            message_pictures,
             continue_auto_turns,
             aside_ask,
             aside_stop,
@@ -7973,7 +8023,7 @@ mod tests {
     #[test]
     fn a_model_told_of_a_chat_never_gets_its_endpoints_address_or_key() {
         let words = secret_words();
-        let user = |t: &str| ui_event::UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0 };
+        let user = |t: &str| ui_event::UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
         let claude = |t: &str| ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
         // The cut at the last 33 characters falls inside the key.
         let events = vec![user(&format!("{}{KEY}{}", "y".repeat(50), "z".repeat(20))), claude(&format!("on {ADDRESS}"))];

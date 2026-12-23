@@ -2875,7 +2875,7 @@ pub(crate) mod tests {
     }
 
     fn user(t: &str) -> UiEvent {
-        UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0 }
+        UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None }
     }
 
     #[tokio::test]
@@ -4607,7 +4607,7 @@ pub(crate) mod tests {
     fn talked(r: &Rig) {
         r.hub.opened("a", "/Users/me/app");
         r.hub.titled("a", "Release 0.1.53");
-        r.bus.publish("a", UiEvent::UserText { text: "Cut the release".into(), at: Some(1), sent_by: None, images: 0 });
+        r.bus.publish("a", UiEvent::UserText { text: "Cut the release".into(), at: Some(1), sent_by: None, images: 0, record: None });
         r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "Done: tests pass.".into() });
     }
 
@@ -4644,7 +4644,7 @@ pub(crate) mod tests {
         *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
         let mut words = crate::endpoints::address_words("https://secret.test:8443", "Secret");
         words.extend(crate::endpoints::Private::key("sk-made-up-0123456789abcdef"));
-        r.bus.publish("a", UiEvent::UserText { text: "use https://secret.test:8443 with sk-made-up-0123456789abcdef".into(), at: Some(9), sent_by: None, images: 0 });
+        r.bus.publish("a", UiEvent::UserText { text: "use https://secret.test:8443 with sk-made-up-0123456789abcdef".into(), at: Some(9), sent_by: None, images: 0, record: None });
         r.host.private_words.lock().unwrap().insert("a".into(), Ok(words));
         let (_, mut p) = paired(&r).await;
         p.ask(Request::Suggest { refresh: false }).await;
@@ -5614,7 +5614,7 @@ pub(crate) mod tests {
         r.hub.set_off_claude("b", true);
         r.hub.desk.set(desk_said(&["a", "b"]));
         let (_, mut p) = paired(&r).await;
-        let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0 };
+        let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
         let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
         let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let reply = |slot: &str, after: u64| Request::DeskReply { desk: "home".into(), slot: slot.into(), text: "cap the delay".into(), after };
@@ -5654,7 +5654,7 @@ pub(crate) mod tests {
         r.host.private_words.lock().unwrap().insert("a".into(), Ok(words));
         r.host.private_words.lock().unwrap().insert("b".into(), Err("(withheld: the key of \"Secret\" can't be read right now)".into()));
         let (_, mut p) = paired(&r).await;
-        let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0 };
+        let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
         let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
         let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let reply = |slot: &str| Request::DeskReply { desk: "home".into(), slot: slot.into(), text: "use sk-made-up-0123456789abcdef".into(), after: 0 };

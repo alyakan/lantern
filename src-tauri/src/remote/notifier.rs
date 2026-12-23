@@ -675,7 +675,7 @@ pub(crate) mod tests {
     async fn a_chat_that_needs_you_is_pushed_with_words_that_name_nothing() {
         let r = rig(2);
         r.hub.opened("a", "/p");
-        r.event("a", UiEvent::UserText { text: "SECRET-PROMPT".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "SECRET-PROMPT".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.event("a", ask("p1")).await;
         let sent = r.pushed();
         assert_eq!(sent.len(), 2, "one for each phone with a token");
@@ -805,7 +805,7 @@ pub(crate) mod tests {
     async fn a_failed_turn_is_news_again_after_the_next_message() {
         let r = rig(1);
         r.event("a", done(true)).await;
-        r.event("a", UiEvent::UserText { text: "next".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "next".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.event("a", done(true)).await;
         assert_eq!(r.pushed().iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["A chat stopped with an error.", "A chat stopped with an error."]);
     }
@@ -820,7 +820,7 @@ pub(crate) mod tests {
         r.event("b", UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }).await;
         assert!(r.pushed().is_empty());
         // The next turn's own error is news again.
-        r.event("a", UiEvent::UserText { text: "next".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "next".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.event("a", done(true)).await;
         assert_eq!(r.pushed().iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["A chat stopped with an error."]);
     }
@@ -829,7 +829,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_message_sent_before_the_stopped_turn_ended_doesnt_make_the_stop_a_failure() {
         let r = rig(1);
-        let message = || UiEvent::UserText { text: "next".into(), at: None, sent_by: None, images: 0 };
+        let message = || UiEvent::UserText { text: "next".into(), at: None, sent_by: None, images: 0, record: None };
         r.event("a", message()).await;
         r.event("a", UiEvent::TurnStopping).await;
         r.event("a", message()).await;
@@ -845,7 +845,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_stop_whose_turn_ended_well_still_covers_the_sessions_end() {
         let r = rig(1);
-        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.event("a", UiEvent::TurnStopping).await;
         r.event("a", done(false)).await;
         r.event("a", UiEvent::SessionEnded { code: Some(137), stderr_tail: String::new() }).await;
@@ -858,7 +858,7 @@ pub(crate) mod tests {
     async fn a_stop_goes_with_the_claude_it_was_for() {
         for taken in [UiEvent::ProviderChanged { provider: crate::provider::ProviderId::Claude.info(), key: "claude".into() }, UiEvent::AgentStopped { reason: None }, UiEvent::AgentAsleep { asleep: true }] {
             let r = rig(1);
-            r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0 }).await;
+            r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0, record: None }).await;
             r.event("a", UiEvent::TurnStopping).await;
             r.event("a", taken.clone()).await;
             r.event("a", UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }).await;
@@ -973,7 +973,7 @@ pub(crate) mod tests {
     async fn a_prompt_for_a_command_goes_straight_to_apple_with_allow_and_deny_and_names_nothing() {
         let r = rig_apple(1);
         r.hub.opened("a", "/p");
-        r.event("a", UiEvent::UserText { text: "SECRET-PROMPT".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "SECRET-PROMPT".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.event("a", ask("p1")).await;
         assert!(r.pushed().is_empty(), "not through Expo");
         let sent = r.alerts();

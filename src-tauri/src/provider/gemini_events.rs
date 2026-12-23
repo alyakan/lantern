@@ -174,7 +174,7 @@ impl GeminiMapper {
         if text.trim().is_empty() {
             return vec![];
         }
-        vec![UiEvent::UserText { text, at: None, sent_by: None, images: 0 }]
+        vec![UiEvent::UserText { text, at: None, sent_by: None, images: 0, record: None }]
     }
 
     fn block(&self) -> String {

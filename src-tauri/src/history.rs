@@ -572,6 +572,44 @@ pub fn page(mut events: Vec<UiEvent>, before: Option<usize>, count: usize) -> Pa
     Page { events: shown, hidden: first }
 }
 
+/// The id a message's pictures are asked for by: the one it was sent under (a message claude read mid-turn keeps it as its
+/// source's), else its record's.
+fn picture_id(r: &Value) -> Option<String> {
+    r["attachment"]["source_uuid"].as_str().or_else(|| r["uuid"].as_str()).map(String::from)
+}
+
+/// Gives the events of a saved chat that have pictures but no id (saved before there were ids) theirs from `transcript`.
+/// Matched from the newest back, while the transcript's messages agree with the saved ones.
+pub fn fill_records(events: &mut [UiEvent], transcript: &Path) {
+    if !events.iter().any(|e| matches!(e, UiEvent::UserText { images, record: None, .. } if *images > 0)) {
+        return;
+    }
+    let written: Vec<(String, u32, Option<String>)> = records(transcript)
+        .filter(in_conversation)
+        .filter_map(|r| {
+            let (text, images) = replayed_prompt(mid_turn_prompt(&r).as_ref().unwrap_or(&r))?;
+            (images > 0).then(|| (text, images, picture_id(&r)))
+        })
+        .collect();
+    let mut written = written.iter().rev();
+    for event in events.iter_mut().rev() {
+        let UiEvent::UserText { text, images, record, .. } = event else { continue };
+        if *images == 0 {
+            continue;
+        }
+        let Some((said, count, id)) = written.next() else { return };
+        // What claude was sent may hold more than what was saved (a note, a hook's words), never something else.
+        let (saved, said) = (without_lantern_note(text).trim(), said.trim());
+        let alike = saved == said || (!saved.is_empty() && !said.is_empty() && (said.contains(saved) || saved.contains(said)));
+        if count != images || !alike {
+            return;
+        }
+        if record.is_none() {
+            record.clone_from(id);
+        }
+    }
+}
+
 /// Rebuilds a session's UI events by feeding its transcript through the live stream parser.
 pub fn replay(path: &Path) -> Replay {
     let mut parser = StreamParser::default();
@@ -580,7 +618,7 @@ pub fn replay(path: &Path) -> Replay {
         // A Stop hook's feedback is written as meta, but it splits the answer from what Claude did for the hook.
         if r["type"] == "user" && r["isMeta"] == true && r["isSidechain"] != true {
             if let Some(text) = crate::hooks::stop_feedback(&r["message"]) {
-                events.push(UiEvent::UserText { text, at: r["timestamp"].as_str().and_then(iso_ms), sent_by: None, images: 0 });
+                events.push(UiEvent::UserText { text, at: r["timestamp"].as_str().and_then(iso_ms), sent_by: None, images: 0, record: None });
                 continue;
             }
         }
@@ -594,7 +632,8 @@ pub fn replay(path: &Path) -> Replay {
             continue;
         }
         if let Some((text, images)) = replayed_prompt(mid_turn_prompt(&r).as_ref().unwrap_or(&r)) {
-            events.push(UiEvent::UserText { text, at: r["timestamp"].as_str().and_then(iso_ms), sent_by: None, images });
+            let record = if images > 0 { picture_id(&r) } else { None };
+            events.push(UiEvent::UserText { text, at: r["timestamp"].as_str().and_then(iso_ms), sent_by: None, images, record });
             continue;
         }
         let line = match r["type"].as_str() {
@@ -714,7 +753,7 @@ mod tests {
     fn turns(n: usize) -> Vec<UiEvent> {
         let mut events = vec![UiEvent::ContextUsed { tokens: 1 }];
         for i in 0..n {
-            events.push(UiEvent::UserText { text: format!("u{i}"), at: None, sent_by: None, images: 0 });
+            events.push(UiEvent::UserText { text: format!("u{i}"), at: None, sent_by: None, images: 0, record: None });
             events.push(UiEvent::AssistantText { parent: None, block_id: format!("a{i}"), text: format!("a{i}") });
         }
         events
@@ -776,7 +815,7 @@ mod tests {
         // 10 turns of 200 events each: a page takes the last two (400) and leaves the third (600) for Show earlier.
         let mut all = Vec::new();
         for i in 0..10 {
-            all.push(UiEvent::UserText { text: format!("u{i}"), at: None, sent_by: None, images: 0 });
+            all.push(UiEvent::UserText { text: format!("u{i}"), at: None, sent_by: None, images: 0, record: None });
             all.extend((0..199).map(|_| UiEvent::ContextUsed { tokens: 1 }));
         }
         let last = page(all.clone(), None, 25);
@@ -792,7 +831,7 @@ mod tests {
         }
         assert_eq!(seen, all.len());
         // One turn bigger than the budget still comes whole.
-        let mut huge = vec![UiEvent::UserText { text: "big".into(), at: None, sent_by: None, images: 0 }];
+        let mut huge = vec![UiEvent::UserText { text: "big".into(), at: None, sent_by: None, images: 0, record: None }];
         huge.extend((0..900).map(|_| UiEvent::ContextUsed { tokens: 1 }));
         assert_eq!(page(huge, None, 25).events.len(), 901);
     }
@@ -1046,7 +1085,7 @@ mod tests {
         let r = replay(&path);
         let kinds: Vec<String> = r.events.iter().map(|e| serde_json::to_value(e).unwrap()["kind"].as_str().unwrap().to_string()).collect();
         assert_eq!(kinds, vec!["user_text", "assistant_text", "tool_started", "edit_applied", "tool_finished", "assistant_text", "user_text"]);
-        assert_eq!(r.events[0], UiEvent::UserText { text: "Add retries to fetchJson\nfor transient errors".into(), at: None, sent_by: None, images: 0 });
+        assert_eq!(r.events[0], UiEvent::UserText { text: "Add retries to fetchJson\nfor transient errors".into(), at: None, sent_by: None, images: 0, record: None });
         let blocks: Vec<&str> = r.events.iter().filter_map(|e| match e {
             UiEvent::AssistantText { block_id, .. } => Some(block_id.as_str()),
             _ => None,
@@ -1129,6 +1168,32 @@ mod tests {
         let order: Vec<&str> = events.iter().filter_map(|e| match e { UiEvent::UserText { .. } => Some("user"), UiEvent::AssistantText { .. } => Some("assistant"), _ => None }).collect();
         assert_eq!(order, vec!["user", "assistant", "user", "assistant", "user", "assistant"]);
         assert_eq!(page(events, None, 2).hidden, 1);
+    }
+
+    #[test]
+    fn a_message_with_pictures_is_replayed_with_the_id_they_are_asked_for_by() {
+        let img = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
+        let body = [
+            rec(json!({"type": "user", "uuid": "at-rest", "cwd": FOLDER, "entrypoint": "cli", "message": {"role": "user", "content": [img, {"type": "text", "text": "look"}]}})),
+            rec(json!({"type": "attachment", "uuid": "own", "cwd": FOLDER, "entrypoint": "cli", "attachment": {"type": "queued_command", "commandMode": "prompt", "source_uuid": "mid-turn", "prompt": [img, {"type": "text", "text": "and this"}]}})),
+            rec(json!({"type": "user", "uuid": "words", "cwd": FOLDER, "entrypoint": "cli", "message": {"role": "user", "content": "just words"}})),
+        ]
+        .join("\n");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("s.jsonl");
+        std::fs::write(&path, body).unwrap();
+        let got: Vec<(String, Option<String>)> = replay(&path).events.into_iter().filter_map(|e| if let UiEvent::UserText { text, record, .. } = e { Some((text, record)) } else { None }).collect();
+        assert_eq!(got, vec![("look".to_string(), Some("at-rest".to_string())), ("and this".to_string(), Some("mid-turn".to_string())), ("just words".to_string(), None)]);
+
+        // A saved chat's events from before there were ids get theirs from the transcript, newest first, while they agree.
+        let said = |text: &str, images: u32| UiEvent::UserText { text: text.into(), at: None, sent_by: None, images, record: None };
+        let mut saved = vec![said("from an older session", 1), said("look", 1), said("and this", 1), said("just words", 0)];
+        fill_records(&mut saved, &path);
+        let ids: Vec<Option<String>> = saved.iter().map(|e| if let UiEvent::UserText { record, .. } = e { record.clone() } else { None }).collect();
+        assert_eq!(ids, vec![None, Some("at-rest".into()), Some("mid-turn".into()), None]);
+        let mut other = vec![said("two of them", 2)];
+        fill_records(&mut other, &path);
+        assert!(matches!(&other[0], UiEvent::UserText { record: None, .. }));
     }
 
     #[test]
