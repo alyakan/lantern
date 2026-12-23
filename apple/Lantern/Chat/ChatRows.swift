@@ -378,8 +378,13 @@ private struct PageCard: View {
                 }
                 .padding(.top, 14)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if row.live, $0 > 0 { actionsHeight = $0 } }
+                // The buttons are gone before the card has closed much: a quick fade of their own, so no half-drawn button shows at
+                // the card's foot while its height is still collapsing.
                 .opacity(row.live ? 1 : 0)
+                .animation(.easeOut(duration: 0.12 * Motion.slow), value: row.live)
                 .allowsHitTesting(row.live)
+                // Answered, the closed buttons are not there for VoiceOver either.
+                .accessibilityHidden(!row.live)
                 .frame(height: row.live ? actionsHeight : 0, alignment: .top)
                 .clipped()
             }
