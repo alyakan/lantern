@@ -537,8 +537,9 @@ pub struct KnobLink {
     /// The knobs this card shows (a call may ask for fewer than the app has): the only ones it may set.
     pub ids: Vec<String>,
     initial: Vec<(String, f64)>,
-    /// How many Keeps have read the values and not been given up: while any has, nothing turns the app. A Keep that lost (two
-    /// clients answering together) gives up only its own, so the winner's stays.
+    /// How many Keeps have read the values and not been given up: while any has, nothing turns the app (a film that began before
+    /// still plays the animation, which changes no value). A Keep that lost (two clients answering together) gives up only its own,
+    /// so the winner's stays.
     keeping: AtomicUsize,
     /// The answer was taken (Keep won): only then is the app left as it is. A card closed instead is put back.
     kept: AtomicBool,
@@ -933,18 +934,16 @@ mod tests {
     #[tokio::test]
     async fn a_film_does_not_hold_up_a_turn_or_keep() {
         let (app, link, _dir) = knobs_of_a_fake_app().await;
-        *app.film_delay.lock().unwrap() = Duration::from_secs(3);
+        *app.film_delay.lock().unwrap() = Duration::from_secs(5);
         let link = std::sync::Arc::new(link);
         let filming = tokio::spawn({
             let link = link.clone();
             async move { link.film().await }
         });
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let began = std::time::Instant::now();
         assert_eq!(link.set("Card radius", 20.0).await, Ok(20.0));
         link.keep().await.unwrap();
-        assert!(began.elapsed() < Duration::from_secs(2), "waited behind the film: {:?}", began.elapsed());
-        assert!(!filming.is_finished());
+        assert!(!filming.is_finished(), "the turn and Keep waited behind the film");
         assert_eq!(filming.await.unwrap().unwrap().len(), FILM_FRAMES);
     }
 

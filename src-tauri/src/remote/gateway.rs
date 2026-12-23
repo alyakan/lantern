@@ -1565,7 +1565,7 @@ impl<'a> Session<'a> {
                     let msg: ClientMessage = serde_json::from_slice(&plain).map_err(|e| e.to_string())?;
                     let ClientMessage::Request { id, request } = msg else { continue };
                     match request {
-                        Request::TweakPreview { .. } | Request::Suggest { .. } | Request::Cruise { .. } | Request::Insights { .. } | Request::ReviewDiff { .. } | Request::DeskRoute { .. } | Request::DeskTalk { .. } | Request::DeskReply { .. } | Request::WorkStep { .. } | Request::Pulls { .. } | Request::PullStep { .. } | Request::Dashboards { .. } | Request::Ship { .. } if slow.len() >= SLOW_AT_ONCE => {
+                        Request::Suggest { .. } | Request::Cruise { .. } | Request::Insights { .. } | Request::ReviewDiff { .. } | Request::DeskRoute { .. } | Request::DeskTalk { .. } | Request::DeskReply { .. } | Request::WorkStep { .. } | Request::Pulls { .. } | Request::PullStep { .. } | Request::Dashboards { .. } | Request::Ship { .. } if slow.len() >= SLOW_AT_ONCE => {
                             respond(link, channel, id, Err("That is one thing at a time: wait for the others to finish first.".into()))?;
                         }
                         Request::Suggest { refresh } => slow.push(Box::pin(async move { (id, gw.suggest(refresh).await) })),
@@ -1574,7 +1574,8 @@ impl<'a> Session<'a> {
                         Request::DeskTalk { desk, text, history } => slow.push(Box::pin(async move { (id, gw.desk_talk(desk, text, history).await) })),
                         Request::DeskReply { desk, slot, text, after } => slow.push(Box::pin(async move { (id, gw.desk_reply(desk, slot, text, after).await) })),
                         Request::ReviewDiff { slot, path } => slow.push(Box::pin(async move { (id, gw.review_diff(slot, path).await) })),
-                        // A film takes seconds: a Keep or a turn sent after it is not to wait behind it.
+                        // A film takes seconds: a Keep or a turn sent after it is not to wait behind it. Never refused for the
+                        // others in flight (the card holds them to one at a time), so the newest look at the app always comes.
                         Request::TweakPreview { slot, request_id, replay } => {
                             let shape = self.shape;
                             slow.push(Box::pin(async move { (id, gw.tweak_preview(shape, slot, request_id, replay).await) }));
@@ -3440,10 +3441,19 @@ pub(crate) mod tests {
         r.hub.opened("a", "/p");
         *r.host.preview_delay.lock().unwrap() = Duration::from_millis(600);
         let mut p = paired_saying(&r, &[protocol::SHAPE_IT_LIVE]).await;
-        p.send(&ClientMessage::Request { id: 100, request: Request::TweakPreview { slot: "a".into(), request_id: "k1".into(), replay: true } });
-        p.send(&ClientMessage::Request { id: 101, request: Request::ListChats });
-        let order = heard_until(&mut p, &[100, 101]).await;
-        assert_eq!(order, vec!["answer 101".to_string(), "answer 100".to_string()]);
+        // More than SLOW_AT_ONCE: choices tapped quickly are all answered, none refused.
+        for id in 100..104 {
+            p.send(&ClientMessage::Request { id, request: Request::TweakPreview { slot: "a".into(), request_id: "k1".into(), replay: true } });
+        }
+        p.send(&ClientMessage::Request { id: 104, request: Request::ListChats });
+        let mut order = Vec::new();
+        while order.len() < 5 {
+            if let ServerMessage::Response { id, error, .. } = p.next().await.expect("something") {
+                assert_eq!(error, None, "request {id}");
+                order.push(id);
+            }
+        }
+        assert_eq!(order[0], 104, "a quick request is answered while the films are taken: {order:?}");
     }
 
     #[tokio::test]

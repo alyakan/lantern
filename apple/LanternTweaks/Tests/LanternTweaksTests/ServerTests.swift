@@ -168,6 +168,25 @@ struct ServerTests {
         _ = hogs
     }
 
+    /// Lantern keeps one connection for the knobs and makes one more for each picture, and closes it after.
+    @Test func manyPicturesOneAfterAnotherAreAllLetInBesideTheHeldConnection() async throws {
+        let (server, store, port) = try await start()
+        defer { server.stop() }
+        let held = try await LineClient(port: port)
+        #expect(await signIn(held))
+        for n in 0..<(TweakServer.connectionsMax * 3) {
+            let camera = try await LineClient(port: port)
+            #expect(await signIn(camera), "picture \(n) let in")
+            camera.send(#"{"op":"snapshot"}"#)
+            #expect(await camera.line() != nil)
+            camera.close()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        held.send(#"{"op":"set","id":"Card radius","value":26}"#)
+        #expect(await held.line()?["value"] as? Double == 26)
+        #expect(store.value("Card radius") == 26)
+    }
+
     @Test func aLineThatIsTooLongClosesTheConnection() async throws {
         let (server, _, port) = try await start()
         defer { server.stop() }
