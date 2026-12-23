@@ -277,9 +277,11 @@ extension View {
 extension View {
     /// Debug builds: plays the scripted turn of `-fixture chat -at motion` (MotionDemo.swift). In a Release build this is nothing.
     @ViewBuilder
-    func motionDemo(model: AppModel, slot: String, say: @escaping (String) -> Void, scrollUp: @escaping () -> Void) -> some View {
+    func motionDemo(
+        model: AppModel, slot: String, say: @escaping (String) -> Void, scrollUp: @escaping () -> Void, tapPill: @escaping () -> Void
+    ) -> some View {
         #if DEBUG
-            task { await MotionDemo.run(model: model, slot: slot, say: say, scrollUp: scrollUp) }
+            task { await MotionDemo.run(model: model, slot: slot, say: say, scrollUp: scrollUp, tapPill: tapPill) }
         #else
             self
         #endif
@@ -375,6 +377,41 @@ final class FootTracker {
         return follow
     }
 
+    /// The reader tapped the jump button: pinned at once (as an own send is), then the chat glides to the foot and keeps following what
+    /// grows, so it lands on the real foot of a reply that is still streaming, not on the end it had when they tapped.
+    func jumped(_ position: Binding<ScrollPosition>, reduce: Bool) {
+        state.jumped()
+        mirror()
+        glideToFoot(position, reduce: reduce)
+    }
+
+    /// Scrolls to the foot in the arrival's motion, as a glide: the growth that comes meanwhile is carried by it, and when it is over
+    /// (or timed out) the chat lands exactly on the foot.
+    func glideToFoot(_ position: Binding<ScrollPosition>, reduce: Bool) {
+        if reduce {
+            position.wrappedValue.scrollTo(edge: .bottom)
+            return
+        }
+        let glide = beginGlide(timedOut: { [weak self] in self?.catchUp(position) })
+        withAnimation(Motion.scrolling(reduce: reduce)) {
+            position.wrappedValue.scrollTo(edge: .bottom)
+        } completion: { [weak self] in
+            self?.endGlide(glide)
+            self?.catchUp(position)
+        }
+    }
+
+    /// A glide is over (it finished, or timed out): land exactly on the foot, whatever grew in the meantime (unless a finger has taken over).
+    func catchUp(_ position: Binding<ScrollPosition>) {
+        if Foot.followsGrowth(pinned: pinned, fingerMoving: fingerMoving) { scrollToFootAtOnce(position) }
+    }
+
+    func scrollToFootAtOnce(_ position: Binding<ScrollPosition>) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { position.wrappedValue.scrollTo(edge: .bottom) }
+    }
+
     private func mirror() {
         if pinned != state.pinned { pinned = state.pinned }
         if unseen != state.unseen { unseen = state.unseen }
@@ -419,32 +456,11 @@ private struct FootFollowing: ViewModifier {
             .onChange(of: plan.token) {
                 defer { tracker.handled = plan.token }
                 guard tracker.arrived(plan) == .glide else { return }
-                let reduce = Motion.reduced(reduceSetting)
-                if reduce {
-                    position.scrollTo(edge: .bottom)
-                    return
-                }
-                let glide = tracker.beginGlide(timedOut: catchUp)
-                withAnimation(Motion.scrolling(reduce: reduce)) {
-                    position.scrollTo(edge: .bottom)
-                } completion: {
-                    // The glide is over: land exactly on the foot, whatever grew in the meantime (unless a finger has taken over).
-                    tracker.endGlide(glide)
-                    catchUp()
-                }
+                tracker.glideToFoot($position, reduce: Motion.reduced(reduceSetting))
             }
     }
 
-    /// A glide is over (it finished, or timed out): land exactly on the foot, whatever grew in the meantime (unless a finger has taken over).
-    private func catchUp() {
-        if Foot.followsGrowth(pinned: tracker.pinned, fingerMoving: tracker.fingerMoving) { scrollToFootAtOnce() }
-    }
-
-    private func scrollToFootAtOnce() {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { position.scrollTo(edge: .bottom) }
-    }
+    private func scrollToFootAtOnce() { tracker.scrollToFootAtOnce($position) }
 }
 
 extension View {

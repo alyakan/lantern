@@ -280,6 +280,33 @@ struct FootStateTests {
         #expect(foot.unseen == 6)
     }
 
+    /// Found by the lead: the pill's tap was a plain scroll, so while a reply streamed it landed on the old end and the reader, not having
+    /// moved a finger down, stayed unpinned with the pill up. Tapping it pins at once, with nothing unseen.
+    @Test func jumpingToTheLatestPinsAtOnceWithNothingUnseen() {
+        var arrivals = Arrivals()
+        _ = arrivals.plan([you("a")])
+        var foot = atTheFoot()
+        foot.scrolled(to: at(100))
+        _ = foot.arrived(arrivals.plan([you("a"), said("b")]))
+        #expect(!foot.pinned)
+        #expect(foot.unseen == 1)
+
+        foot.jumped()
+        #expect(foot.pinned)
+        #expect(foot.unseen == 0)
+
+        // The chat's glide starts from where the reader was (a long way up): the chat's own moves down, not the reader leaving.
+        foot.scrolled(to: at(100, of: 2300), byChat: true, byReader: false)
+        foot.scrolled(to: at(1200, of: 2300), byChat: true, byReader: false)
+        #expect(foot.pinned)
+        // The reply keeps growing under the glide, which lands on an end that has moved on; still pinned, nothing unseen.
+        foot.scrolled(to: at(2300, of: 2380), byChat: true, byReader: false)
+        #expect(foot.pinned)
+        foot.scrolled(to: at(2380, of: 2380))
+        #expect(foot.pinned)
+        #expect(foot.unseen == 0)
+    }
+
     /// Older rows paged in above are not news; only what came after the newest row the reader already had.
     @Test func olderRowsPagedInAboveAreNotNew() {
         var arrivals = Arrivals()

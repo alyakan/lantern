@@ -33,14 +33,18 @@
         Want me to wire the same schedule into the upload helper?
         """
 
-        static func run(model: AppModel, slot: String, say: @escaping (String) -> Void, scrollUp: @escaping () -> Void) async {
+        static func run(
+            model: AppModel, slot: String, say: @escaping (String) -> Void, scrollUp: @escaping () -> Void, tapPill: @escaping () -> Void
+        ) async {
             guard requested, !started else { return }
             started = true
             // Its own task, so the screen being rebuilt (which cancels the task it was started from) doesn't cut its pauses short.
-            Task { await script(model: model, slot: slot, say: say, scrollUp: scrollUp) }
+            Task { await script(model: model, slot: slot, say: say, scrollUp: scrollUp, tapPill: tapPill) }
         }
 
-        private static func script(model: AppModel, slot: String, say: @escaping (String) -> Void, scrollUp: @escaping () -> Void) async {
+        private static func script(
+            model: AppModel, slot: String, say: @escaping (String) -> Void, scrollUp: @escaping () -> Void, tapPill: @escaping () -> Void
+        ) async {
             let sync = model.sync
             if base == nil { base = sync.state.views[slot] }
             guard let base else { return }
@@ -88,7 +92,7 @@
             step("m1", "Read", "fetchJson.ts")
             await pause(0.8)
             // `motion-read`: the person scrolls back to read while Claude keeps working, and must not be dragged down.
-            if Fixture.at == "motion-read" || Fixture.at == "motion-flick" { scrollUp() }
+            if Fixture.at == "motion-read" || Fixture.at == "motion-flick" || Fixture.at == "motion-jump" { scrollUp() }
             step("m2", "Read", "retry.ts")
             await pause(0.8)
             step("m3", "Edit", "", edits: [FileEdit(path: "apple/Lantern/Net/fetchJson.swift", created: false, added: 31, removed: 6)])
@@ -113,6 +117,8 @@
                         v.items[i] = .assistant(a)
                     }
                 }
+                // `motion-jump`: the reader taps the "New message" pill a third of the way through the reply, while it is still streaming.
+                if Fixture.at == "motion-jump", n == words.count / 3 { tapPill() }
                 // Not slowed: it is the Mac's speed, not an animation's.
                 try? await Task.sleep(for: .milliseconds(35))
             }

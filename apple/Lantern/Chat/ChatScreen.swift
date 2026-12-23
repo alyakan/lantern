@@ -117,7 +117,7 @@ struct ChatScreen: View {
             }
             chatList(rows: rows, now: now)
                 // `-fixture chat -at motion` (Debug builds): a scripted turn to watch the chat's motion.
-                .motionDemo(model: model, slot: slot, say: demoSay, scrollUp: demoScrollUp)
+                .motionDemo(model: model, slot: slot, say: demoSay, scrollUp: demoScrollUp, tapPill: demoTapPill)
         }
         .background(theme.ground)
         .chatMotion(flights)
@@ -460,7 +460,8 @@ struct ChatScreen: View {
         // all of it but a strip of the chat.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
         .jumpToLatest(foot) {
-            withAnimation(Motion.scrolling(reduce: reduce)) { position.scrollTo(edge: .bottom) }
+            // Pins the reader at once and glides, so it lands on the real foot of a reply still streaming and keeps following it.
+            foot.jumped($position, reduce: reduce)
         }
         .task(id: view?.items.count) {
             // Pages that stop coming are drawn after a while (PageHold.stallMs): look again then.
@@ -711,11 +712,16 @@ struct ChatScreen: View {
         send(asCommand: false)
     }
 
+    /// The motion demo (`-at motion-jump`) taps the "New message" pill, as the button's own action does.
+    private func demoTapPill() {
+        foot.jumped($position, reduce: Motion.reduced(reduceMotion))
+    }
+
     /// The motion demo scrolls to the top as a reader who left the foot would.
     private func demoScrollUp() {
         // `-at motion-flick`: a small flick up (50 pt, inside the slack) with nothing told to the tracker, as a finger would do it.
         #if DEBUG
-            if Fixture.at == "motion-flick" {
+            if Fixture.at == "motion-flick" || Fixture.at == "motion-jump" {
                 position.scrollTo(y: foot.offsetY - 50)
                 return
             }

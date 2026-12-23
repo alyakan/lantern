@@ -199,6 +199,15 @@ public struct FootState: Sendable, Equatable {
     /// The motion demo (Debug builds) stands in for a finger that scrolled the reader away from the foot.
     public mutating func readerLeft() { pinned = false }
 
+    /// The reader tapped "jump to the latest": they are at the foot from now on (the chat is about to carry them there, and keeps
+    /// following what grows), whatever the first frames of that scroll look like. Nothing is unseen any more, and no old anchor is
+    /// left for the scroll that is about to come.
+    public mutating func jumped() {
+        pinned = true
+        unseen = 0
+        anchor = nil
+    }
+
     /// Rows arrived. A new row (or the reader's own message) carries the chat to the foot; a change of shape only keeps a pinned
     /// reader pinned, and the chat's growth does that.
     public mutating func arrived(_ plan: ArrivalPlan) -> Follow {
