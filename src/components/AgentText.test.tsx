@@ -72,7 +72,7 @@ describe("the chat's cards about threads", () => {
   it("keeps the card about anything but a question as plain text", () => {
     for (const [kind, text] of [["approval", "Asks to use mcp__github__create_issue"], ["approval", "Asks to use mcp__x__y **now**"], ["failed", "Couldn't run `npm test`"], ["merge", "Done: **all** green"]] as const) {
       cleanup();
-      const { container } = render(<ThreadAsks cards={[{ key: "w1", slot: "w1", name: "Login form", kind, text, action: "Look" }]} onAnswer={vi.fn()} onOpen={vi.fn()} />);
+      const { container } = render(<ThreadAsks cards={[{ key: "w1", slot: "w1", name: "Login form", kind, text, action: "Look", proposal: null }]} onAnswer={vi.fn()} onOpen={vi.fn()} />);
       expect(container.querySelector(".ask-words")?.textContent).toBe(text);
       expect(container.querySelector(".ask-words strong, .ask-words code, .ask-words em")).toBeNull();
     }
