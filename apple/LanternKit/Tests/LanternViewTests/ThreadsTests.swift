@@ -84,7 +84,7 @@ struct ThreadsTests {
         #expect(t.line == "2 threads · 1 needs you · 1 ready to merge · 1 working")
         #expect(t.needsYou == 1 && t.ready == 1)
         let older = threadsOf(list.map { $0.slot == "w2" ? chat("w2", title: "Old", status: .idle, lead: "main", activeAt: 10, resolved: true) : $0 }, lead: "main", now: now)!
-        #expect(older.resolved.map(\.slot) == ["w3", "w2"], "newest first")
+        #expect(older.resolved.map(\.slot) == ["w2", "w3"], "oldest first, as every group is")
         // Everything resolved: the line says so, and the sheet is still there to reopen them.
         let all = threadsOf([chat("main"), chat("w2", lead: "main", resolved: true)], lead: "main", now: now)!
         #expect(all.groups.isEmpty && all.resolved.count == 1 && all.line == "1 resolved")
