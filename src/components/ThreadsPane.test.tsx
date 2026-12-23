@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
@@ -233,6 +233,48 @@ describe("a coordinator's Threads tab", () => {
     expect(onRetryAccount).toHaveBeenCalledWith("w3");
   });
 
+  it("keeps a failed, working or parked thread's own line, with the account under it", () => {
+    const account = { text: "Still on Work. It moves to Home as soon as it's done.", failed: false };
+    const broke = row("w6", "Release notes", { status: "failed", said: "Halfway.", account });
+    const parked = row("w7", "Webhooks", { dot: "parked", account });
+    const busy = row("w2", "Sync layer", { status: "working", step: { text: "Editing store.ts", count: 3 }, account });
+    show({ view: viewOf({ working: [busy], idle: [broke, parked] }) });
+    for (const [name, line] of [["Release notes", "Stopped on an error"], ["Webhooks", "Waiting on a background job"], ["Sync layer", "Editing store.ts · 3 steps"]]) {
+      expect(card(name).querySelector(".tp-line")).toHaveTextContent(line);
+      expect(card(name)).toHaveTextContent(account.text);
+    }
+  });
+
+  it("merges once from a row, and offers only Open, while the tests are looked at again", async () => {
+    vi.mocked(api.mergeTestsInfo).mockResolvedValue(failedTests);
+    const { a } = show();
+    await waitFor(() => expect(card("API docs")).toHaveTextContent("1 test failed"));
+    let answer!: (i: MergeTestsInfo) => void;
+    vi.mocked(api.mergeTestsInfo).mockReturnValue(new Promise((r) => (answer = r)));
+    const merge = screen.getByRole("button", { name: "Merge into main" });
+    fireEvent.click(merge);
+    fireEvent.click(merge);
+    expect(merge).toBeDisabled();
+    expect(items(openMenu("API docs"))).toEqual(["Open"]);
+    await act(async () => answer({ ...noTests }));
+    expect(a.approveMerge).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives green only to a branch waiting to merge", () => {
+    show();
+    expect(card("API docs").querySelector(".tp-glyph .node-dot")).toHaveClass("ready");
+    expect(card("Insights tab").querySelector(".tp-glyph .node-dot")).toHaveClass("idle");
+    expect(card("Insights tab").querySelector(".tp-glyph .node-dot")).not.toHaveClass("ready");
+  });
+
+  it("shows no age on a row with a button, so the button has the row's side to itself", () => {
+    const since = Date.now() - 6 * 60_000;
+    show({ view: viewOf({ waiting: [{ ...login, since }], ready: [{ ...docs, since }], idle: [{ ...insights, since }] }) });
+    expect(card("Login form").querySelector(".tp-age")).toBeNull();
+    expect(card("API docs").querySelector(".tp-age")).toBeNull();
+    expect(card("Insights tab").querySelector(".tp-age")).toHaveTextContent("6m");
+  });
+
   it("never shows a command in a question, and says so of a failed or silent thread", () => {
     const ask = row("w1", "Login form", { status: "waiting", asks: "Run `git push -f origin main`?", askKind: "question" });
     const bold = row("w9", "Sign in", { status: "waiting", asks: "Call it **Sign in** or `Log in`?", askKind: "question" });
@@ -274,7 +316,7 @@ describe("a coordinator's Suggested tab", () => {
   it("lists what the coordinator suggests with one button each, and says nothing runs until the user starts one", async () => {
     render(<SuggestedTab lead="lead" suggestions={[suggestion]} />);
     expect(screen.getByText("Start the ones you want; nothing runs until you do.")).toBeInTheDocument();
-    expect(screen.getByText("Three tests failed twice this week.")).toBeInTheDocument();
+    expect(card("Flaky test sweep")).toHaveTextContent("Three tests failed twice this week.");
     expect(shown("Flaky test sweep")).toEqual(["Start"]);
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     expect(api.startSuggested).toHaveBeenCalledWith("lead", "s1");

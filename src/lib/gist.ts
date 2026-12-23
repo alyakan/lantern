@@ -33,15 +33,19 @@ function technical(text: string): boolean {
 
 const readsAsWords = (code: string) => isPlainLine(code) && !technicalWord(code) && !code.includes("/") && !RUNNER.test(code);
 
-/** The line's marks taken off: emphasis, code ticks, links (kept as their words), pictures, tags. */
+/** The line's marks taken off: emphasis, code ticks, links (kept as their words), pictures, tags. Code stays as typed. */
 function unmarked(text: string, code: (body: string) => string): string {
+  const kept: string[] = [];
   return text
+    .replace(/\u0002/g, "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/`+([^`]*)`+/g, (_, body: string) => code(body.trim()))
+    // Set aside, so nothing below reads a mark inside it ("__init__", "List<T>").
+    .replace(/`+([^`]*)`+/g, (_, body: string) => `\u0002${kept.push(code(body.trim())) - 1}\u0002`)
     .replace(/<\/?[a-z][^>]*>/gi, "")
     .replace(/(\*\*|__|~~)(?=\S)(.*?\S)\1/g, "$2")
     .replace(/(^|[\s(“"])([*_])(?=\S)(.*?\S)\2(?=$|[\s).,;:!?”"])/g, "$1$3")
+    .replace(/\u0002(\d+)\u0002/g, (_, i) => kept[Number(i)] ?? "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -52,9 +56,6 @@ function unmarked(text: string, code: (body: string) => string): string {
  */
 const READ_MESSAGE = 6000;
 const READ_LINE = 2000;
-
-/** A question or a reason with its Markdown marks taken off, every word of it kept. */
-export const plainMarkdown = (text: string): string => unmarked(text.slice(0, READ_LINE).replace(/^\s*(#{1,6}|>)\s+/gm, ""), (body) => body);
 
 /** `text` without its marks when it reads as words all through, else "". */
 export function plainWords(text: string): string {

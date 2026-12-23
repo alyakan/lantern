@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gist, plainMarkdown, plainWords } from "./gist";
+import { gist, plainWords } from "./gist";
 
 const REPORT = `## Report: login form
 
@@ -55,7 +55,9 @@ describe("a thread's report as one plain line", () => {
   });
 
   it("takes the marks off a question without dropping its words", () => {
-    expect(plainMarkdown("Should the screen say **Sign in** or `Log in`?")).toBe("Should the screen say Sign in or Log in?");
+    expect(plainWords("Should the screen say **Sign in** or `Log in`?")).toBe("Should the screen say Sign in or Log in?");
+    // What is inside code is left as it was typed.
+    expect(plainWords("Rename `__init__` or keep **`List<T>`**?")).toBe("Rename __init__ or keep List<T>?");
     expect(plainWords("Delete `src/old.ts` too?")).toBe("");
     expect(plainWords("Keep the old lock for hand runs?")).toBe("Keep the old lock for hand runs?");
   });
@@ -64,7 +66,6 @@ describe("a thread's report as one plain line", () => {
     const hostile = "Done with it. " + "[".repeat(100_000) + " **a".repeat(50_000);
     const began = Date.now();
     expect(gist(hostile)).toContain("Done with it.");
-    expect(plainMarkdown(hostile).length).toBeLessThanOrEqual(2000);
     expect(plainWords(hostile).length).toBeLessThanOrEqual(2000);
     expect(Date.now() - began).toBeLessThan(1000);
   });

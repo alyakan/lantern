@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
-import { plainMarkdown, plainWords } from "../lib/gist";
+import { plainWords } from "../lib/gist";
 import { elapsed } from "../lib/time";
 import { testsHeadline } from "../lib/mergeTests";
 import type { ThreadGroupKey, ThreadRow, ThreadsView } from "../lib/threads";
 import type { ThreadSuggestion } from "../types";
 import { AgentMenu, type AgentMenuItem } from "./AgentMenu";
+import { AgentText } from "./AgentText";
 import { useMergeApproval } from "./MergeCard";
 import { ReadyToMergeHost } from "./ThreadHeader";
 import { ApprovalsSwitch } from "./ApprovalsSwitch";
@@ -30,8 +31,9 @@ interface RowProps {
 
 /**
  * A coordinator's Threads tab: one list, grouped Waiting on you, Ready to merge, Working and Idle, with the resolved ones
- * folded at the bottom. A row is the thread's name, its age and at most one plain line; only what needs the person has a
- * button (Answer, Merge), and the rest is in the row's menu. The chat's two thread settings sit at the foot.
+ * folded at the bottom. A row is the thread's name and one plain line, with its age; only what needs the person has a
+ * button (Answer, Merge) where the age would be, and the rest is in the row's menu. The chat's two thread settings sit
+ * at the foot.
  */
 export function ThreadsTab({ lead, view, docked, onOpen, onResolve, onRetryAccount, onAnswer }: { lead: string; view: ThreadsView | null; docked: string | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void }) {
   const [resolvedOpen, setResolvedOpen] = useState(false);
@@ -136,31 +138,36 @@ function lineOf(row: ThreadRow, group: ThreadGroupKey, docked: boolean): { text:
   return { text: row.status === "ended" ? "Stopped" : "" };
 }
 
-const glyphOf = (row: ThreadRow, group: ThreadGroupKey) =>
-  group === "resolved" ? <span className="node-dot ended" /> : row.status === "working" || row.status === "starting" ? <span className="spinner" /> : <span className={`node-dot ${row.status}`} />;
+/** The row's mark, as the sidebar and the phone mean them. Green is only a branch waiting to be merged: idle is quiet. */
+function glyphOf(row: ThreadRow, group: ThreadGroupKey) {
+  if (group === "resolved") return <span className="node-dot ended" />;
+  if (row.status === "working" || row.status === "starting") return <span className="spinner" />;
+  return <span className={`node-dot ${group === "ready" && row.status !== "failed" ? "ready" : row.status}`} />;
+}
 
 /** A thread waiting, working, idle or resolved. */
 function ThreadListRow({ row, group, now, moved, onSettled, onOpen, onResolve, onRetryAccount, docked, onAnswer }: RowProps & { docked: boolean; onAnswer?: (slot: string) => void }) {
   const open = () => onOpen(row.slot);
-  // Which account a thread is on takes an idle row's one line; a row that needs you keeps its own, with the account under it.
-  const accountIsLine = !!row.account && group !== "waiting";
+  // Which account a thread is on takes the line of a row with nothing else to say; any state keeps it, the account under it.
+  const accountIsLine = !!row.account && (group === "idle" || group === "resolved") && row.status !== "failed" && row.dot !== "parked";
   const line = accountIsLine ? null : lineOf(row, group, docked);
   const menu: AgentMenuItem[] = [{ key: "open", label: "Open", run: open }];
   if (group === "idle") menu.push({ key: "resolve", label: "Resolve", title: `Done with it: fold it away under Resolved. ${RESOLVED_LINE}`, run: () => onResolve(row.slot, true) });
   if (group === "resolved") menu.push({ key: "reopen", label: "Reopen", run: () => onResolve(row.slot, false) });
   // A question is answered in this chat's box; anything else it asks is answered in its own chat.
   const answer = () => (row.askKind === "question" && onAnswer ? onAnswer(row.slot) : open());
+  const asks = group === "waiting" && !docked;
   return (
     <Row
       name={row.name}
       group={group}
       glyph={glyphOf(row, group)}
-      age={row.since && group !== "resolved" ? elapsed(now - row.since) : null}
+      age={row.since && group !== "resolved" && !asks ? elapsed(now - row.since) : null}
       line={line?.text || null}
       tone={line?.tone}
       account={<ThreadAccount row={row} onRetry={onRetryAccount} />}
       action={
-        group === "waiting" && !docked ? (
+        asks ? (
           <button type="button" className="tp-primary" onClick={answer}>
             Answer
           </button>
@@ -175,7 +182,7 @@ function ThreadListRow({ row, group, now, moved, onSettled, onOpen, onResolve, o
 }
 
 /** A branch waiting on the user's merge: what it adds, and Merge (the same test checks as the merge card). */
-function ReadyRow({ row, group, now, moved, onSettled, onOpen, onResolve, onRetryAccount, proposal }: RowProps & { proposal: NonNullable<ThreadRow["proposal"]> }) {
+function ReadyRow({ row, group, moved, onSettled, onOpen, onResolve, onRetryAccount, proposal }: RowProps & { proposal: NonNullable<ThreadRow["proposal"]> }) {
   const m = useMergeApproval(proposal);
   const [details, setDetails] = useState(false);
   const added = proposal.files.reduce((n, f) => n + f.added, 0);
@@ -184,8 +191,8 @@ function ReadyRow({ row, group, now, moved, onSettled, onOpen, onResolve, onRetr
   const tests = m.tests.going ? "tests running" : last && !last.stale ? (last.result === "passed" ? "tests pass" : testsHeadline(last).toLowerCase()) : null;
   const open = () => onOpen(row.slot);
   const menu: AgentMenuItem[] = [{ key: "open", label: "Open", run: open }];
-  // While it asks once more about the tests, the answer is Go back or Merge anyway.
-  if (!m.confirming)
+  // While the tests are looked at, or it asks once more about them, there is nothing else to do with the row.
+  if (!m.checking && !m.confirming)
     menu.push(
       { key: "diff", label: "See the diff", run: m.review },
       { key: "details", label: "Details", title: "What changed, its tests, its pictures and the reviewer's verdict, in one place", run: () => setDetails(true) },
@@ -197,7 +204,6 @@ function ReadyRow({ row, group, now, moved, onSettled, onOpen, onResolve, onRetr
       name={row.name}
       group={group}
       glyph={glyphOf(row, group)}
-      age={row.since ? elapsed(now - row.since) : null}
       line={
         <>
           <span className="tp-num">{proposal.commits}</span> {proposal.commits === 1 ? "commit" : "commits"} · <span className="tp-num tp-add">+{added}</span> <span className="tp-num tp-del">−{removed}</span>
@@ -207,7 +213,7 @@ function ReadyRow({ row, group, now, moved, onSettled, onOpen, onResolve, onRetr
       account={<ThreadAccount row={row} onRetry={onRetryAccount} />}
       action={
         m.confirming ? null : (
-          <button type="button" className="tp-primary" disabled={m.busy} onClick={m.onApprove} aria-label={m.busy || retry ? undefined : `Merge into ${proposal.into}`} title={`Merge into ${proposal.into}`}>
+          <button type="button" className="tp-primary" disabled={m.busy || m.checking} onClick={m.onApprove} aria-label={m.busy || retry ? undefined : `Merge into ${proposal.into}`} title={`Merge into ${proposal.into}`}>
             {m.busy ? "Merging…" : retry ? "Try again" : "Merge"}
           </button>
         )
@@ -252,8 +258,9 @@ function ReadyRow({ row, group, now, moved, onSettled, onOpen, onResolve, onRetr
 }
 
 /**
- * One row of the list: a status glyph, the name and age, one line, and at most one button. The whole row opens it (`onOpen`);
- * the rest of what can be done is in its menu, from the "…" that shows on hover or focus, or a right click.
+ * One row of the list: a status glyph, the name and age, one line, and at most one button, centred beside them. The whole
+ * row opens it (`onOpen`); the rest of what can be done is in its menu, from the "…" that shows on hover or focus, or a
+ * right click.
  */
 function Row({ name, group, glyph, age, line, tone, account, action, extras, after, menu, onOpen, moved, onSettled }: { name: string; group: string; glyph: ReactNode; age?: string | null; line?: ReactNode; tone?: "lit" | "bad" | "why"; account?: ReactNode; action?: ReactNode; extras?: ReactNode; after?: ReactNode; menu: AgentMenuItem[]; onOpen?: () => void; moved?: boolean; onSettled?: () => void }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
@@ -283,7 +290,9 @@ function Row({ name, group, glyph, age, line, tone, account, action, extras, aft
           {glyph}
         </span>
         <div className="tp-main">
-          <div className="tp-title">
+          <div className="tp-top">
+            <div className="tp-text">
+              <div className="tp-title">
             <span className="tp-name">{name}</span>
             <span className="tp-trail">
               {age && <span className="tp-age">{age}</span>}
@@ -309,17 +318,15 @@ function Row({ name, group, glyph, age, line, tone, account, action, extras, aft
                 </svg>
               </button>
             </span>
-          </div>
-          {(line || action) && (
-            <div className="tp-sub">
+              </div>
               {line && (
                 <span id={lineId} className={`tp-line${tone ? ` ${tone}` : ""}`}>
                   {line}
                 </span>
               )}
-              {action}
             </div>
-          )}
+            {action}
+          </div>
           {account}
           {extras}
         </div>
@@ -382,7 +389,7 @@ export function SuggestedTab({ lead, suggestions }: { lead: string; suggestions:
               name={s.name}
               group="suggested"
               glyph={<span className="tp-hollow" />}
-              line={plainMarkdown(s.why)}
+              line={<AgentText>{s.why}</AgentText>}
               tone="why"
               action={
                 <button type="button" className="tp-primary" disabled={busy !== null} onClick={() => act(s.id, () => api.startSuggested(lead, s.id))}>
