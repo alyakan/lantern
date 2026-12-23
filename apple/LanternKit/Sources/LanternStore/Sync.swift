@@ -1544,6 +1544,14 @@ public final class Sync {
         _ = try await ask(.tweakReplay(.init(requestId: requestId, slot: slot)))
     }
 
+    /// What the running app looks like, for a Knobs card that says it can show it: one picture of its screen, or with `replay` the
+    /// animation played again and filmed (the pictures in order, each with how far into the film it was taken). A frame's `data` is
+    /// a JPEG in base64.
+    public func tweakPreview(_ slot: String, requestId: String, replay: Bool) async throws -> [RemoteFrame] {
+        try need("shapeitlive", "Update Lantern on your Mac to see this.")
+        return try await ask(.tweakPreview(.init(replay: replay, requestId: requestId, slot: slot)), as: RemoteTweakPreview.self).frames
+    }
+
     // MARK: Terminal
 
     /// Runs a command typed after "!" on the Mac, in the chat's folder; the id it was given. Its card fills in as events come.

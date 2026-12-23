@@ -320,3 +320,91 @@ struct KnobPumpTests {
         #expect(!p.failed)
     }
 }
+
+private func richKnobsCard() -> JSONValue {
+    let knob = { (id: String, min: Double, max: Double, dflt: Double, value: Double) -> JSONValue in
+        .object(["id": .string(id), "kind": .string("number"), "min": .number(min), "max": .number(max), "default": .number(dflt), "value": .number(value)])
+    }
+    return .object([
+        "title": .string("Checklist"), "app": .string("Lantern"), "preview": .bool(true),
+        "instructions": .string("  Tap Checklist at the top of a chat.  "),
+        "hints": .object(["Open speed": .string("How long it takes"), "Ghost": .string("not a knob"), "Open bounce": .string("  ")]),
+        "tweaks": .array([knob("Open speed", 0.1, 1, 0.5, 0.5), knob("Open bounce", 0, 0.6, 0.2, 0.2), knob("Radius", 4, 32, 18, 18)]),
+        "animations": .array([
+            .object([
+                "name": .string("How the checklist opens"), "watch": .string("The panel under Checklist"),
+                "knobs": .array([.string("Open speed"), .string("Open bounce"), .string("Gone")]),
+                "choices": .array([
+                    .object(["label": .string("Snappier"), "values": .object(["Open speed": .number(0.25), "Open bounce": .number(0.1), "Gone": .number(3)])]),
+                    .object(["label": .string("Softer"), "values": .object(["Open speed": .number(0.8), "Open bounce": .number(0.4)])]),
+                    .object(["label": .string(" "), "values": .object(["Open speed": .number(0.8)])]),
+                    .object(["label": .string("Nothing"), "values": .object(["Radius": .number(9)])]),
+                ]),
+            ]),
+            .object(["name": .string("Nobody"), "knobs": .array([.string("Gone")])]),
+        ]),
+    ])
+}
+
+@Suite("Reading a Knobs card's words, animations and choices")
+struct KnobsAnimationTests {
+    @Test func aCardWithNoAnimationsIsReadAsBeforeAndTheKnobsAreOneUnnamedStep() throws {
+        let view = try #require(knobsOf(knobsCard()))
+        #expect(view.instructions == "" && view.hints.isEmpty && view.animations.isEmpty && !view.preview)
+        #expect(view.steps.count == 1 && view.steps[0].name == "" && view.steps[0].knobs == ["Card radius", "Spring bounce"])
+    }
+
+    @Test func theInstructionsAndHintsAreTrimmedAndOnlyForKnobsTheCardShows() throws {
+        let view = try #require(knobsOf(richKnobsCard()))
+        #expect(view.preview)
+        #expect(view.instructions == "Tap Checklist at the top of a chat.")
+        #expect(view.hints == ["Open speed": "How long it takes"])
+    }
+
+    @Test func anAnimationKeepsOnlyKnobsAndValuesTheCardShowsAndNeedsAName() throws {
+        let view = try #require(knobsOf(richKnobsCard()))
+        #expect(view.animations.map(\.name) == ["How the checklist opens"])
+        let a = view.animations[0]
+        #expect(a.knobs == ["Open speed", "Open bounce"] && a.watch == "The panel under Checklist")
+        #expect(a.choices.map(\.label) == ["Snappier", "Softer"])
+        #expect(a.choices[0].values == ["Open speed": 0.25, "Open bounce": 0.1])
+    }
+
+    @Test func theKnobsNoAnimationOwnsBecomeAnOtherSettingsStep() throws {
+        let view = try #require(knobsOf(richKnobsCard()))
+        #expect(view.steps.map(\.name) == ["How the checklist opens", "Other settings"])
+        #expect(view.steps[1].knobs == ["Radius"] && view.steps[1].choices.isEmpty)
+    }
+
+    @Test func asIsComesFirstAndEveryChoiceSaysEveryKnobOfItsAnimation() throws {
+        let view = try #require(knobsOf(richKnobsCard()))
+        let choices = knobChoices(view.animations[0], in: view)
+        #expect(choices.map(\.label) == ["As is", "Snappier", "Softer"])
+        #expect(choices[0].values == ["Open speed": 0.5, "Open bounce": 0.2])
+        #expect(choices[1].values == ["Open speed": 0.25, "Open bounce": 0.1])
+        #expect(knobChoices(view.steps[1], in: view).isEmpty)
+    }
+
+    @Test func theChoiceThatMatchesTheKnobsIsSelectedAndBetweenIsNil() throws {
+        let view = try #require(knobsOf(richKnobsCard()))
+        var d = KnobsDraft(view: view)
+        let choices = knobChoices(view.animations[0], in: view)
+        #expect(chosenNow(choices, draft: d) == 0)
+        for (id, v) in choices[1].values { _ = d.turn(id, to: v) }
+        #expect(chosenNow(choices, draft: d) == 1)
+        _ = d.turn("Open speed", to: 0.4)
+        #expect(chosenNow(choices, draft: d) == nil)
+    }
+
+    @Test func keepSaysHowManyChangesItWillUse() throws {
+        let view = try #require(knobsOf(richKnobsCard()))
+        var d = KnobsDraft(view: view)
+        #expect(changedCount(d) == 0 && keepWords(0) == "Keep it as it is")
+        _ = d.turn("Open speed", to: 0.9)
+        #expect(changedCount(d) == 1 && keepWords(1) == "Use this 1 change")
+        _ = d.turn("Radius", to: 30)
+        #expect(changedCount(d) == 2 && keepWords(2) == "Use these 2 changes")
+        _ = d.turn("Radius", to: 18)
+        #expect(changedCount(d) == 1)
+    }
+}

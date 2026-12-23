@@ -180,7 +180,7 @@ struct DecideSheet: View {
                 .font(.lantern(.caption).weight(.bold))
                 .tracking(0.6)
                 .foregroundStyle(theme.accentInk)
-            Text(promptView(asked.toolName, asked.input).title)
+            Text(knobsOf(asked.input)?.title ?? promptView(asked.toolName, asked.input).title)
                 .font(.lantern(.title))
                 .foregroundStyle(theme.ink)
                 .fixedSize(horizontal: false, vertical: true)

@@ -163,15 +163,62 @@ public struct Knob: Equatable, Hashable, Sendable {
     }
 }
 
+/// A plain choice for an animation ("Snappier"): the values it sets, by knob name.
+public struct KnobChoice: Equatable, Hashable, Sendable {
+    public var label: String
+    public var values: [String: Double]
+
+    public init(label: String, values: [String: Double]) {
+        self.label = label
+        self.values = values
+    }
+}
+
+/// One animation the card shows by itself: its name, what to watch, the knobs that make it and its plain choices.
+public struct KnobAnimation: Equatable, Hashable, Sendable {
+    public var name: String
+    public var watch: String
+    public var knobs: [String]
+    public var choices: [KnobChoice]
+
+    public init(name: String, watch: String = "", knobs: [String], choices: [KnobChoice] = []) {
+        self.name = name
+        self.watch = watch
+        self.knobs = knobs
+        self.choices = choices
+    }
+}
+
 public struct KnobsView: Equatable, Sendable {
     public var title: String
     public var app: String
     public var knobs: [Knob]
+    /// One line on what to do in the app to see it move.
+    public var instructions: String
+    /// A few plain words per knob, by name.
+    public var hints: [String: String]
+    public var animations: [KnobAnimation]
+    /// Whether the card can show the app's screen (the app's package answers a picture request).
+    public var preview: Bool
 
-    public init(title: String, app: String, knobs: [Knob]) {
+    public init(title: String, app: String, knobs: [Knob], instructions: String = "", hints: [String: String] = [:], animations: [KnobAnimation] = [], preview: Bool = false) {
         self.title = title
         self.app = app
         self.knobs = knobs
+        self.instructions = instructions
+        self.hints = hints
+        self.animations = animations
+        self.preview = preview
+    }
+
+    /// The steps the card goes through: each animation, then the knobs no animation owns as one step of sliders. With no animations
+    /// given, the knobs are one step with no name.
+    public var steps: [KnobAnimation] {
+        var out = animations
+        let owned = Set(animations.flatMap(\.knobs))
+        let loose = knobs.map(\.id).filter { !owned.contains($0) }
+        if !loose.isEmpty { out.append(KnobAnimation(name: animations.isEmpty ? "" : "Other settings", knobs: loose)) }
+        return out
     }
 }
 
@@ -184,7 +231,59 @@ public func knobsOf(_ input: JSONValue?) -> KnobsView? {
               [lo, hi, now, start].allSatisfy(\.isFinite), hi > lo else { continue }
         knobs.append(Knob(id: id, kind: item["kind"].string ?? "number", min: lo, max: hi, defaultValue: start, value: Swift.min(hi, Swift.max(lo, now))))
     }
-    return knobs.isEmpty ? nil : KnobsView(title: title, app: app, knobs: knobs)
+    guard !knobs.isEmpty else { return nil }
+    let known = Set(knobs.map(\.id))
+    let clean = { (text: String?) in (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    var hints: [String: String] = [:]
+    if case .object(let map)? = input["hints"] {
+        for (id, text) in map where known.contains(id) && !clean(text.string).isEmpty { hints[id] = clean(text.string) }
+    }
+    var animations: [KnobAnimation] = []
+    for item in input["animations"].list {
+        let ids = item["knobs"].list.compactMap(\.string).filter { known.contains($0) }
+        guard !clean(item["name"].string).isEmpty, !ids.isEmpty else { continue }
+        var choices: [KnobChoice] = []
+        for c in item["choices"].list {
+            guard !clean(c["label"].string).isEmpty, case .object(let map)? = c["values"] else { continue }
+            var set: [String: Double] = [:]
+            for (id, n) in map where ids.contains(id) { if let n = n.number, n.isFinite { set[id] = n } }
+            if !set.isEmpty { choices.append(KnobChoice(label: clean(c["label"].string), values: set)) }
+        }
+        animations.append(KnobAnimation(name: clean(item["name"].string), watch: clean(item["watch"].string), knobs: ids, choices: choices))
+    }
+    return KnobsView(title: title, app: app, knobs: knobs, instructions: clean(input["instructions"].string), hints: hints, animations: animations, preview: input["preview"] == .bool(true))
+}
+
+/// The choices an animation offers with "As is" (what the app had when the card opened) first; each says every knob's value.
+public func knobChoices(_ animation: KnobAnimation, in view: KnobsView) -> [KnobChoice] {
+    guard !animation.choices.isEmpty else { return [] }
+    var start: [String: Double] = [:]
+    for id in animation.knobs { start[id] = view.knobs.first { $0.id == id }?.value ?? 0 }
+    return [KnobChoice(label: "As is", values: start)] + animation.choices.map { KnobChoice(label: $0.label, values: start.merging($0.values) { _, new in new }) }
+}
+
+/// Which choice the knobs are on (an index into `knobChoices`), or nil when they are somewhere between: "set by hand".
+public func chosenNow(_ choices: [KnobChoice], draft: KnobsDraft) -> Int? {
+    choices.firstIndex { choice in
+        choice.values.allSatisfy { id, wanted in
+            guard let knob = draft.view.knobs.first(where: { $0.id == id }) else { return false }
+            return abs(wanted - (draft.value(id) ?? knob.value)) <= Swift.max(1e-9, (knob.max - knob.min) * 0.002)
+        }
+    }
+}
+
+/// How many knobs are not where the card found them.
+public func changedCount(_ draft: KnobsDraft) -> Int {
+    draft.view.knobs.filter { abs((draft.value($0.id) ?? $0.value) - $0.value) > ($0.max - $0.min) * 0.002 }.count
+}
+
+/// What Keep says it will do, in the words of what the person changed.
+public func keepWords(_ changed: Int) -> String {
+    switch changed {
+    case 0: "Keep it as it is"
+    case 1: "Use this 1 change"
+    default: "Use these \(changed) changes"
+    }
 }
 
 /// How fine a knob's slider moves: whole numbers over a wide range, hundredths over a narrow one.

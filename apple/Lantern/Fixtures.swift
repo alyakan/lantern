@@ -214,16 +214,31 @@
             ]),
         ])
 
-        /// The card Claude shows in `-fixture review -at k1`: a running app's four knobs.
+        /// The card Claude shows in `-fixture review -at k1`: Lantern's own animations, in plain words, with a picture of the app.
         static let knobsInput: JSONValue = {
-            let knob = { (id: String, kind: String, min: Double, max: Double, dflt: Double, value: Double) -> JSONValue in
-                .object(["id": .string(id), "kind": .string(kind), "min": .number(min), "max": .number(max), "default": .number(dflt), "value": .number(value)])
+            let knob = { (id: String, min: Double, max: Double, dflt: Double, value: Double) -> JSONValue in
+                .object(["id": .string(id), "kind": .string("number"), "min": .number(min), "max": .number(max), "default": .number(dflt), "value": .number(value)])
             }
+            let choice = { (label: String, values: [String: Double]) -> JSONValue in
+                .object(["label": .string(label), "values": .object(values.mapValues { .number($0) })])
+            }
+            let ids = ["Open speed", "Open bounce", "Send speed", "Send bounce"]
             return .object([
-                "title": .string("Readiness card"), "app": .string("Tweaks Example"),
+                "title": .string("How the chat moves"), "app": .string("Lantern"), "preview": .bool(true),
+                "instructions": .string("Tap Checklist at the top of a chat in the Simulator, then tap Send."),
                 "tweaks": .array([
-                    knob("Card radius", "number", 4, 32, 18, 18), knob("Padding", "number", 8, 28, 16, 16),
-                    knob("Spring bounce", "number", 0, 0.6, 0.25, 0.25), knob("Haptic strength", "haptic", 0.1, 1, 0.6, 0.6),
+                    knob("Open speed", 0.15, 0.8, 0.35, 0.35), knob("Open bounce", 0, 0.5, 0.2, 0.2),
+                    knob("Send speed", 0.1, 0.6, 0.25, 0.25), knob("Send bounce", 0, 0.4, 0.12, 0.12),
+                ]),
+                "hints": .object([
+                    "Open speed": .string("How long the list takes to open."), "Open bounce": .string("How far it overshoots before it settles."),
+                    "Send speed": .string("How long a message takes to fly off."), "Send bounce": .string("How much it wobbles on landing."),
+                ]),
+                "animations": .array([
+                    .object(["name": .string("How the checklist opens"), "watch": .string("how the line grows into the list"), "knobs": .array([.string(ids[0]), .string(ids[1])]),
+                             "choices": .array([choice("Snappier", ["Open speed": 0.2, "Open bounce": 0.1]), choice("Softer", ["Open speed": 0.55, "Open bounce": 0.35])])]),
+                    .object(["name": .string("How a message flies off"), "watch": .string("how the bubble travels up from the box"), "knobs": .array([.string(ids[2]), .string(ids[3])]),
+                             "choices": .array([choice("Snappier", ["Send speed": 0.15, "Send bounce": 0.05]), choice("Softer", ["Send speed": 0.4, "Send bounce": 0.3])])]),
                 ]),
             ])
         }()
@@ -1039,6 +1054,94 @@
                 }
             }
             .padding(.top, 16)
+        }
+    }
+    /// Lantern's chat screen with its checklist `open` of the way open (0 to 1.25 for a little overshoot): the app a Knobs fixture
+    /// shows, drawn the way a simulator screenshot would arrive.
+    struct SampleKnobScreen: View {
+        let open: Double
+        private static let ink = Color(red: 0.12, green: 0.10, blue: 0.08)
+        private static let muted = Color(red: 0.48, green: 0.44, blue: 0.38)
+        private static let saffron = Color(red: 0.95, green: 0.72, blue: 0.02)
+        private static let done = Color(red: 0.25, green: 0.56, blue: 0.38)
+        private let items: [(String, Bool)] = [("Branch from main", true), ("Write the viewer", true), ("Take the screenshots", false), ("Run the checks", false)]
+
+        var body: some View {
+            let grown = max(0, min(1.25, open))
+            VStack(alignment: .leading, spacing: 0) {
+                Text("9:41").font(.system(size: 15, weight: .semibold)).padding(.top, 14).padding(.leading, 24)
+                Text("Shape it live: the picture viewer").font(.system(size: 17, weight: .heavy)).padding(.top, 20).padding(.horizontal, 24)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("CHECKLIST · 2 OF 4").font(.system(size: 12, weight: .bold)).foregroundStyle(Self.muted)
+                        Spacer()
+                        Capsule().fill(Color(red: 0.95, green: 0.91, blue: 0.83)).frame(width: 62, height: 6)
+                            .overlay(alignment: .leading) { Capsule().fill(Color(red: 0.91, green: 0.64, blue: 0.09)).frame(width: 31, height: 6) }
+                    }
+                    .frame(height: 56)
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(items, id: \.0) { item in
+                            HStack(spacing: 12) {
+                                Circle().fill(item.1 ? Self.done : .clear).overlay(Circle().stroke(item.1 ? Self.done : Color(red: 0.79, green: 0.74, blue: 0.64), lineWidth: 2)).frame(width: 18, height: 18)
+                                Text(item.0).font(.system(size: 15, weight: .medium)).foregroundStyle(item.1 ? Self.muted : Self.ink)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(min(1, grown * 1.4))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 56 + 176 * grown, alignment: .top)
+                .clipped()
+                .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 16).padding(.top, 14)
+                Text("Photos load while you wait.").font(.system(size: 15)).padding(16).frame(width: 250, alignment: .leading)
+                    .background(Color(red: 0.92, green: 0.89, blue: 0.81), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(.leading, 16).padding(.top, 18)
+                Text("Add the retry button too.").font(.system(size: 15, weight: .medium)).padding(16).frame(width: 270, alignment: .leading)
+                    .background(Self.saffron, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 16).padding(.top, 16)
+                Spacer(minLength: 0)
+                HStack(spacing: 12) {
+                    Text("Message").font(.system(size: 15)).foregroundStyle(Self.muted).padding(.leading, 20).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .background(.white, in: Capsule())
+                    Circle().fill(Self.saffron).frame(width: 44, height: 44)
+                        .overlay(Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold)).foregroundStyle(Self.ink))
+                }
+                .padding(.horizontal, 16).padding(.bottom, 30)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(red: 0.965, green: 0.94, blue: 0.886))
+            .foregroundStyle(Self.ink)
+        }
+    }
+
+    /// The app a Knobs fixture shows: what its two opening knobs are now, and the pictures of its screen for them (one, or a replay's).
+    @MainActor
+    enum FixtureKnobs {
+        static var values: [String: Double] = [:]
+
+        /// How far the checklist has opened `t` seconds after it was tapped: a damped spring from the speed and bounce set now.
+        static func opened(_ t: Double) -> Double {
+            let speed = values["Open speed"] ?? 0.35
+            let bounce = values["Open bounce"] ?? 0.2
+            let k = 4.2 / speed
+            let w = Double.pi * 2 / (speed * 1.6)
+            let wobble = cos(w * t) * exp(-k * t * (1.15 - bounce))
+            return min(1.25, max(0, 1 - wobble * (0.25 + bounce)))
+        }
+
+        private static func frame(_ open: Double, at: Int) -> RemoteFrame? {
+            let renderer = ImageRenderer(content: SampleKnobScreen(open: open).frame(width: 390, height: 844))
+            renderer.scale = 1
+            guard let data = renderer.uiImage?.jpegData(compressionQuality: 0.7) else { return nil }
+            return RemoteFrame(atMs: at, data: data.base64EncodedString())
+        }
+
+        static func frames(replay: Bool) -> [RemoteFrame] {
+            if !replay { return [frame(1, at: 0)].compactMap { $0 } }
+            return (0 ..< 10).compactMap { frame(opened(Double($0) * 0.08), at: $0 * 80) }
         }
     }
 #endif
