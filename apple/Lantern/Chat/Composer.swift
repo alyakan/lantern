@@ -3,10 +3,10 @@ import LanternView
 import PhotosUI
 import SwiftUI
 
-/// The message bar at the foot of a chat, as WhatsApp lays it out, each part its own Liquid Glass shape of one height with
-/// nothing behind them: the plus, and the field, which holds at its right end one button: the microphone until there is
-/// something to send, then Send; while Claude works with nothing written, Stop in its place. The chat screen puts the threads' circle beside it, in the same
-/// GlassEffectContainer, so the shapes melt into each other as they come and go.
+/// The message bar at the foot of a chat: one Liquid Glass box across it, with nothing behind. It holds the plus at its left
+/// end and at its right end one button: the microphone until there is something to send, then Send; while Claude works with
+/// nothing written, Stop in its place. Both stay on the last line as the words grow. The chat screen puts the threads'
+/// circle beside the box.
 struct Composer: View {
     @Binding var text: String
     let working: Bool
@@ -58,17 +58,15 @@ struct Composer: View {
         return !(terminal ? commandOf(text) : sentList(text)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !held.isEmpty))
     }
 
-    /// The height of every shape in the bar (the circles, and the field when it holds one line).
+    /// The height of the box when it holds one line, and the side of the square each of its two buttons takes.
     private static let height: CGFloat = 46
+    /// The words' room on the left when the box has no plus (a terminal).
+    private static let inset: CGFloat = 16
+    /// Where the words start, from the box's left edge.
+    private var wordsInset: CGFloat { terminal ? Self.inset : Self.height }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            if !terminal {
-                plus
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
-            }
-            field
-        }
+        field
         .padding(.leading, 12)
         .padding(.trailing, trailing)
         .padding(.bottom, 8)
@@ -188,10 +186,9 @@ struct Composer: View {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(theme.ink)
+                .foregroundStyle(theme.ink2)
                 .frame(width: Self.height, height: Self.height)
-                .glassEffect(theme.overChat.interactive(), in: Circle())
-                .contentShape(Circle())
+                .contentShape(Rectangle())
         }
         // Top to bottom as written, whichever way the menu opens.
         .menuOrder(.fixed)
@@ -397,8 +394,8 @@ struct Composer: View {
         .transition(.scale(scale: 0.6).combined(with: .opacity))
     }
 
-    /// The field, a glass shape of its own: what is held above the words (the terminal line, pastes, photos) and the words,
-    /// growing upward as lines are added, with the one button at its right end.
+    /// The box: what is held above the words (the terminal line, pastes, photos) and the words, growing upward as lines are
+    /// added, with the plus at its left end and the one button at its right.
     private var field: some View {
         VStack(alignment: .leading, spacing: 0) {
             // A "!" first makes the box a terminal, as on the Mac: what is typed runs in the chat's folder, after a swipe.
@@ -425,6 +422,10 @@ struct Composer: View {
                     .padding(.top, 8)
             }
             HStack(alignment: .bottom, spacing: 0) {
+                if !terminal {
+                    plus
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
                 let prompt = dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude")
                 // The placeholder is drawn here, not by the field, so it can stay away while a message flies out of the box: the box is
                 // empty the moment the bubble lifts, and the words come back only once the bubble has gone.
@@ -448,7 +449,7 @@ struct Composer: View {
                     .autocorrectionDisabled(terminal)
                     .lineLimit(1 ... 8)
                     .focused($focused)
-                    .padding(.leading, 16)
+                    .padding(.leading, terminal ? Self.inset : 0)
                     .padding(.vertical, 13)
                     .submitLabel(.return)
                     .onSubmit(takeBackAfterReturn)
@@ -465,8 +466,12 @@ struct Composer: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(dictation.listening ? .regular.tint(theme.del.opacity(0.22)) : theme.overChat, in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous).strokeBorder(terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
-        // Where the field is, for a sent message to fly from (kept in a plain property: nothing redraws for it).
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flights?.field = $0 }
+        // Where the words are typed, for a sent message to fly from: the bubble's own margin before them, not the plus (kept in
+        // a plain property: nothing redraws for it).
+        .onGeometryChange(for: CGRect.self) { [lead = wordsInset - Self.inset] proxy in
+            let box = proxy.frame(in: .global)
+            return CGRect(x: box.minX + lead, y: box.minY, width: box.width - lead, height: box.height)
+        } action: { flights?.field = $0 }
     }
 }
 
