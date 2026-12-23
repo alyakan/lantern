@@ -6,6 +6,9 @@
 //!
 //! `SLEEP` is the same kind of log for chats put to sleep (`sleep.log`): which chat, what it looked like to the window and
 //! to the hub when it was, so that a chat that slept while it worked can be told from one that was only idle.
+//!
+//! `CLIPS` is the same for a replay recording the Mac refused (`clips.log`): which box or limit of the file refused it, by name,
+//! and nothing else of it, so that a device that writes its file differently can be put right from a report.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -21,6 +24,7 @@ pub struct Log {
 
 static PUSH: Log = Log::new();
 pub static SLEEP: Log = Log::new();
+pub static CLIPS: Log = Log::new();
 
 /// Where the push log is kept (the app sets it once at launch; without it nothing is written, as in tests).
 pub fn set_path(path: PathBuf) {

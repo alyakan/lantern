@@ -28,29 +28,43 @@ pub struct Info {
     pub duration_ms: u32,
 }
 
-const BAD: &str = "The app's recording wasn't a video Lantern takes.";
+/// What is wrong with a recording, by name only, for the log: a box or a limit, never anything else of what was in the file.
+/// None when there is no more to say than which box was being read.
+type Fault = Option<String>;
+
+/// A box's name as it may be written down: its four letters and nothing that isn't one.
+fn name(kind: &[u8; 4]) -> String {
+    kind.iter().map(|&b| if b.is_ascii_alphanumeric() || b == b' ' { b as char } else { '?' }).collect()
+}
+
+fn fault(what: &str) -> Fault {
+    Some(what.to_string())
+}
 
 /// One box: its kind, and what is inside it.
 type Atom<'a> = ([u8; 4], &'a [u8]);
 
 /// The boxes of one level. A box that says it is longer than what holds it, shorter than
 /// its own header, or that runs "to the end", makes the whole file no good.
-fn boxes<'a>(mut data: &'a [u8], seen: &mut usize) -> Result<Vec<Atom<'a>>, String> {
+fn boxes<'a>(mut data: &'a [u8], seen: &mut usize) -> Result<Vec<Atom<'a>>, Fault> {
     let mut out = Vec::new();
     while !data.is_empty() {
         *seen += 1;
-        if *seen > BOXES_MAX || data.len() < 8 {
-            return Err(BAD.into());
+        if *seen > BOXES_MAX {
+            return Err(fault("limit: boxes"));
+        }
+        if data.len() < 8 {
+            return Err(None);
         }
         let size = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
         let kind = [data[4], data[5], data[6], data[7]];
         let (header, size) = match size {
-            1 => (16, u64::from_be_bytes(data.get(8..16).ok_or(BAD)?.try_into().map_err(|_| BAD)?)),
+            1 => (16, u64::from_be_bytes(data.get(8..16).ok_or(None)?.try_into().map_err(|_| None)?)),
             n => (8, u64::from(n)),
         };
-        let size = usize::try_from(size).map_err(|_| BAD)?;
+        let size = usize::try_from(size).map_err(|_| None)?;
         if size < header || size > data.len() {
-            return Err(BAD.into());
+            return Err(None);
         }
         out.push((kind, &data[header..size]));
         data = &data[size..];
@@ -59,99 +73,114 @@ fn boxes<'a>(mut data: &'a [u8], seen: &mut usize) -> Result<Vec<Atom<'a>>, Stri
 }
 
 /// The one box of this kind, or an error when there is none or more than one.
-fn one<'a>(boxes: &[Atom<'a>], kind: &[u8; 4]) -> Result<&'a [u8], String> {
+fn one<'a>(boxes: &[Atom<'a>], kind: &[u8; 4]) -> Result<&'a [u8], Fault> {
     let mut found = boxes.iter().filter(|(k, _)| k == kind);
-    let first = found.next().ok_or(BAD)?;
+    let first = found.next().ok_or_else(|| Some(format!("no {}", name(kind))))?;
     if found.next().is_some() {
-        return Err(BAD.into());
+        return Err(Some(format!("two {}", name(kind))));
     }
     Ok(first.1)
 }
 
-/// Refuses a level holding anything but these, and plain padding.
-fn only(boxes: &[Atom], allowed: &[&[u8; 4]]) -> Result<(), String> {
-    if boxes.iter().any(|(k, _)| !matches!(k, b"free" | b"wide" | b"skip") && !allowed.contains(&k)) {
-        return Err(BAD.into());
+/// Refuses a level (what holds it is `held_by`) holding anything but these, and plain padding.
+fn only(boxes: &[Atom], held_by: &str, allowed: &[&[u8; 4]]) -> Result<(), Fault> {
+    match boxes.iter().find(|(k, _)| !matches!(k, b"free" | b"wide" | b"skip") && !allowed.contains(&k)) {
+        Some((kind, _)) => Err(Some(format!("{} in {held_by}", name(kind)))),
+        None => Ok(()),
     }
-    Ok(())
 }
 
-fn be16(data: &[u8], at: usize) -> Result<u16, String> {
-    Ok(u16::from_be_bytes(data.get(at..at + 2).ok_or(BAD)?.try_into().map_err(|_| BAD)?))
+fn be16(data: &[u8], at: usize) -> Result<u16, Fault> {
+    Ok(u16::from_be_bytes(data.get(at..at + 2).ok_or(None)?.try_into().map_err(|_| None)?))
 }
 
-fn be32(data: &[u8], at: usize) -> Result<u32, String> {
-    Ok(u32::from_be_bytes(data.get(at..at + 4).ok_or(BAD)?.try_into().map_err(|_| BAD)?))
+fn be32(data: &[u8], at: usize) -> Result<u32, Fault> {
+    Ok(u32::from_be_bytes(data.get(at..at + 4).ok_or(None)?.try_into().map_err(|_| None)?))
 }
 
-fn be64(data: &[u8], at: usize) -> Result<u64, String> {
-    Ok(u64::from_be_bytes(data.get(at..at + 8).ok_or(BAD)?.try_into().map_err(|_| BAD)?))
+fn be64(data: &[u8], at: usize) -> Result<u64, Fault> {
+    Ok(u64::from_be_bytes(data.get(at..at + 8).ok_or(None)?.try_into().map_err(|_| None)?))
 }
 
 /// The time scale and length of an `mvhd` or `mdhd` (they are laid out alike), as milliseconds.
-fn length_ms(header: &[u8]) -> Result<(u32, u64), String> {
+fn length_ms(header: &[u8]) -> Result<(u32, u64), Fault> {
     let (scale, duration) = match header.first() {
         Some(0) => (be32(header, 12)?, u64::from(be32(header, 16)?)),
         Some(1) => (be32(header, 20)?, be64(header, 24)?),
-        _ => return Err(BAD.into()),
+        _ => return Err(None),
     };
     Ok((scale, ms(duration, scale)?))
 }
 
-fn ms(units: u64, scale: u32) -> Result<u64, String> {
+fn ms(units: u64, scale: u32) -> Result<u64, Fault> {
     if scale == 0 {
-        return Err(BAD.into());
+        return Err(None);
     }
-    units.checked_mul(1000).map(|n| n / u64::from(scale)).ok_or_else(|| BAD.into())
+    units.checked_mul(1000).map(|n| n / u64::from(scale)).ok_or(None)
 }
 
-fn within_length(ms: u64) -> Result<u64, String> {
+fn within_length(ms: u64) -> Result<u64, Fault> {
     if ms == 0 || ms > MS_MAX {
-        return Err("The app's recording was too long.".into());
+        return Err(fault("limit: length"));
     }
     Ok(ms)
 }
 
-fn within_size(width: u32, height: u32) -> Result<(), String> {
+fn within_size(width: u32, height: u32) -> Result<(), Fault> {
     if !(SIDE_MIN..=SIDE_MAX).contains(&width) || !(SIDE_MIN..=SIDE_MAX).contains(&height) {
-        return Err("The app's recording was too large.".into());
+        return Err(fault("limit: pixel size"));
     }
     Ok(())
 }
 
-/// Looks at a recording and says what it is, or why it isn't one to pass on.
+/// Looks at a recording and says what it is. One that isn't to be passed on gives the name of the box or the limit that
+/// refused it.
 pub fn check(data: &[u8]) -> Result<Info, String> {
+    // The box being read: what is named when there is no more to say.
+    let mut reading = "ftyp";
+    look(data, &mut reading).map_err(|fault| fault.unwrap_or_else(|| format!("the {reading} box")))
+}
+
+fn look(data: &[u8], reading: &mut &'static str) -> Result<Info, Fault> {
     if data.len() > BYTES_MAX {
-        return Err("The app's recording was too large.".into());
+        return Err(fault("limit: bytes"));
     }
     // The first box is what kind of file it is.
     if data.get(4..8) != Some(b"ftyp".as_slice()) {
-        return Err(BAD.into());
+        return Err(fault("no ftyp first"));
     }
     let mut seen = 0;
     let top = boxes(data, &mut seen)?;
-    only(&top, &[b"ftyp", b"moov", b"mdat"])?;
+    only(&top, "the file", &[b"ftyp", b"moov", b"mdat"])?;
     let ftyp = one(&top, b"ftyp")?;
     // The major brand, a version, then the other kinds the file says it also is.
-    let major = ftyp.get(0..4).ok_or(BAD)?;
-    let also = ftyp.get(8..).ok_or(BAD)?;
-    if !BRANDS.contains(&major) || also.chunks(4).any(|brand| brand == b"qt  ") || !top.iter().any(|(k, _)| k == b"mdat") {
-        return Err(BAD.into());
+    let major = ftyp.get(0..4).ok_or(None)?;
+    let also = ftyp.get(8..).ok_or(None)?;
+    if !BRANDS.contains(&major) || also.chunks(4).any(|brand| brand == b"qt  ") {
+        return Err(fault("ftyp brand"));
     }
+    if !top.iter().any(|(k, _)| k == b"mdat") {
+        return Err(fault("no mdat"));
+    }
+    *reading = "moov";
     let moov = boxes(one(&top, b"moov")?, &mut seen)?;
     // Among what is not here: `mvex` (more of the film in fragments, which these lengths say nothing about) and `rmra` (media
     // kept somewhere else).
-    only(&moov, &[b"mvhd", b"trak"])?;
-    let (movie_scale, movie_ms) = length_ms(one(&moov, b"mvhd")?)?;
+    only(&moov, "moov", &[b"mvhd", b"trak"])?;
+    let mvhd = one(&moov, b"mvhd")?;
+    *reading = "mvhd";
+    let (movie_scale, movie_ms) = length_ms(mvhd)?;
     within_length(movie_ms)?;
+    *reading = "trak";
     let trak = boxes(one(&moov, b"trak")?, &mut seen)?;
-    only(&trak, &[b"tkhd", b"edts", b"mdia"])?;
+    only(&trak, "trak", &[b"tkhd", b"edts", b"mdia"])?;
 
     let tkhd = one(&trak, b"tkhd")?;
+    *reading = "tkhd";
     let (length_at, size_at) = match tkhd.first() {
         Some(0) => (20, 76),
         Some(1) => (28, 88),
-        _ => return Err(BAD.into()),
+        _ => return Err(None),
     };
     let track_units = if tkhd[0] == 0 { u64::from(be32(tkhd, length_at)?) } else { be64(tkhd, length_at)? };
     within_length(ms(track_units, movie_scale)?)?;
@@ -160,88 +189,103 @@ pub fn check(data: &[u8]) -> Result<Info, String> {
     within_size(shown_width, shown_height)?;
 
     // An edit list plays parts of the track again: each part is held to the same length, and there are only a couple.
+    *reading = "edts";
     for (_, edts) in trak.iter().filter(|(k, _)| k == b"edts") {
         let edits = boxes(edts, &mut seen)?;
-        only(&edits, &[b"elst"])?;
+        only(&edits, "edts", &[b"elst"])?;
         for (_, elst) in edits.iter().filter(|(k, _)| k == b"elst") {
-            let version = *elst.first().ok_or(BAD)?;
+            let version = *elst.first().ok_or(None)?;
             let count = be32(elst, 4)? as usize;
             if count > 2 || version > 1 {
-                return Err(BAD.into());
+                return Err(fault("limit: edits"));
             }
             let entry = if version == 0 { 12 } else { 20 };
             let mut total = 0u64;
             for i in 0..count {
                 let at = 8 + i * entry;
                 let units = if version == 0 { u64::from(be32(elst, at)?) } else { be64(elst, at)? };
-                total = total.checked_add(units).ok_or(BAD)?;
+                total = total.checked_add(units).ok_or(None)?;
             }
             within_length(ms(total, movie_scale)?)?;
         }
     }
 
+    *reading = "mdia";
     let mdia = boxes(one(&trak, b"mdia")?, &mut seen)?;
-    only(&mdia, &[b"mdhd", b"hdlr", b"minf"])?;
-    let (media_scale, media_ms) = length_ms(one(&mdia, b"mdhd")?)?;
+    only(&mdia, "mdia", &[b"mdhd", b"hdlr", b"minf"])?;
+    let mdhd = one(&mdia, b"mdhd")?;
+    *reading = "mdhd";
+    let (media_scale, media_ms) = length_ms(mdhd)?;
     within_length(media_ms)?;
     if one(&mdia, b"hdlr")?.get(8..12) != Some(b"vide".as_slice()) {
-        return Err(BAD.into());
+        return Err(fault("hdlr kind"));
     }
+    *reading = "minf";
     let minf = boxes(one(&mdia, b"minf")?, &mut seen)?;
-    only(&minf, &[b"vmhd", b"dinf", b"stbl"])?;
+    only(&minf, "minf", &[b"vmhd", b"dinf", b"stbl"])?;
     // Where the samples are: one entry saying "in this file", with no address at all.
+    *reading = "dinf";
     let dinf = boxes(one(&minf, b"dinf")?, &mut seen)?;
-    only(&dinf, &[b"dref"])?;
+    only(&dinf, "dinf", &[b"dref"])?;
     let dref = one(&dinf, b"dref")?;
+    *reading = "dref";
     if be32(dref, 4)? != 1 {
-        return Err(BAD.into());
+        return Err(fault("dref entry"));
     }
-    let references = boxes(dref.get(8..).ok_or(BAD)?, &mut seen)?;
-    let [(reference, flags)] = references.as_slice() else { return Err(BAD.into()) };
+    let references = boxes(dref.get(8..).ok_or(None)?, &mut seen)?;
+    let [(reference, flags)] = references.as_slice() else { return Err(fault("dref entry")) };
     if reference != b"url " || *flags != [0, 0, 0, 1] {
-        return Err(BAD.into());
+        return Err(fault("dref entry"));
     }
+    *reading = "stbl";
     let stbl = boxes(one(&minf, b"stbl")?, &mut seen)?;
-    only(&stbl, &[b"stsd", b"stts", b"stss", b"sdtp", b"stsc", b"stsz", b"stco", b"co64", b"ctts", b"sgpd", b"sbgp"])?;
+    only(&stbl, "stbl", &[b"stsd", b"stts", b"stss", b"sdtp", b"stsc", b"stsz", b"stco", b"co64", b"ctts", b"sgpd", b"sbgp"])?;
 
     let stsd = one(&stbl, b"stsd")?;
+    *reading = "stsd";
     if be32(stsd, 4)? != 1 {
-        return Err(BAD.into());
+        return Err(fault("stsd entry"));
     }
-    let entries = boxes(stsd.get(8..).ok_or(BAD)?, &mut seen)?;
-    let [(kind, entry)] = entries.as_slice() else { return Err(BAD.into()) };
+    let entries = boxes(stsd.get(8..).ok_or(None)?, &mut seen)?;
+    let [(kind, entry)] = entries.as_slice() else { return Err(fault("stsd entry")) };
+    if kind != b"avc1" {
+        return Err(Some(format!("{} in stsd", name(kind))));
+    }
+    *reading = "avc1";
     // Its data is the one reference above.
-    if kind != b"avc1" || be16(entry, 6)? != 1 {
-        return Err(BAD.into());
+    if be16(entry, 6)? != 1 {
+        return Err(fault("avc1 data reference"));
     }
-    let beside = boxes(entry.get(78..).ok_or(BAD)?, &mut seen)?;
-    only(&beside, &[b"avcC", b"colr", b"pasp", b"fiel", b"chrm", b"btrt", b"clap"])?;
+    let beside = boxes(entry.get(78..).ok_or(None)?, &mut seen)?;
+    only(&beside, "avc1", &[b"avcC", b"colr", b"pasp", b"fiel", b"chrm", b"btrt", b"clap"])?;
     one(&beside, b"avcC")?;
     let (width, height) = (u32::from(be16(entry, 24)?), u32::from(be16(entry, 26)?));
     within_size(width, height)?;
 
     // The samples' own times, which are what is played.
     let stts = one(&stbl, b"stts")?;
+    *reading = "stts";
     let count = be32(stts, 4)? as usize;
     if count > (stts.len().saturating_sub(8)) / 8 {
-        return Err(BAD.into());
+        return Err(None);
     }
     let (mut units, mut total) = (0u64, 0u64);
     for i in 0..count {
         let (samples, delta) = (be32(stts, 8 + i * 8)?, be32(stts, 12 + i * 8)?);
         // A sample that takes no time costs nothing by the clock, however many there are.
         if samples == 0 || delta == 0 {
-            return Err(BAD.into());
+            return Err(None);
         }
-        total = total.checked_add(u64::from(samples)).filter(|t| *t <= SAMPLES_MAX).ok_or(BAD)?;
-        units = units.checked_add(u64::from(samples) * u64::from(delta)).ok_or(BAD)?;
+        total = total.checked_add(u64::from(samples)).filter(|t| *t <= SAMPLES_MAX).ok_or_else(|| fault("limit: samples"))?;
+        units = units.checked_add(u64::from(samples) * u64::from(delta)).ok_or(None)?;
     }
     within_length(ms(units, media_scale)?)?;
     // The sizes' table speaks of the same samples: one size for all of them, or one each.
     let stsz = one(&stbl, b"stsz")?;
+    *reading = "stsz";
     let each = if be32(stsz, 4)? == 0 { 4 } else { 0 };
     if u64::from(be32(stsz, 8)?) != total || stsz.len() as u64 != 12 + each * total {
-        return Err(BAD.into());
+        return Err(fault("stsz count"));
     }
 
     Ok(Info { width, height, duration_ms: movie_ms as u32 })
@@ -342,13 +386,13 @@ pub(crate) mod tests {
     #[test]
     fn a_recording_over_the_caps_is_refused_whichever_box_says_so() {
         for long in [Made { movie_ms: 4_501, ..Made::default() }, Made { track_ms: 60_000, ..Made::default() }, Made { media_ms: 60_000, ..Made::default() }, Made { samples_ms: 60_000, ..Made::default() }] {
-            assert!(refused(long).contains("too long"));
+            assert!(refused(long).contains("length"));
         }
-        assert!(refused(Made { movie_ms: 0, ..Made::default() }).contains("too long"));
+        assert!(refused(Made { movie_ms: 0, ..Made::default() }).contains("length"));
         for big in [Made { width: 4000, ..Made::default() }, Made { height: 961, ..Made::default() }, Made { coded: (8000, 900), ..Made::default() }, Made { width: 2, ..Made::default() }] {
-            assert!(refused(big).contains("too large"));
+            assert!(refused(big).contains("pixel size"));
         }
-        assert!(refused(Made { mdat: BYTES_MAX, ..Made::default() }).contains("too large"));
+        assert!(refused(Made { mdat: BYTES_MAX, ..Made::default() }).contains("bytes"));
     }
 
     #[test]
@@ -363,7 +407,7 @@ pub(crate) mod tests {
         refused(Made { extra_top: boxed(b"moov", b""), ..Made::default() });
         // An edit list that would play the track over and over.
         let elst = boxed(b"elst", &words(&[0, 1, 3_600_000, 0, 1 << 16]));
-        assert!(refused(Made { extra_trak: boxed(b"edts", &elst), ..Made::default() }).contains("too long"));
+        assert!(refused(Made { extra_trak: boxed(b"edts", &elst), ..Made::default() }).contains("length"));
         assert!(check(&[]).is_err());
         assert!(check(b"\xff\xd8\xff\xe0 a picture").is_err());
         assert!(check(&whole[8..]).is_err(), "it must start by saying what it is");
@@ -404,6 +448,21 @@ pub(crate) mod tests {
         for kind in [b"stss", b"sdtp", b"stsc", b"stco"] {
             assert!(check(&Made { extra_stbl: boxed(kind, &[0; 8]), ..Made::default() }.bytes()).is_ok());
         }
+    }
+
+    /// What the Mac logs when a device's recording differs: which box or limit, and nothing of what was in the file.
+    #[test]
+    fn a_refusal_names_the_box_or_the_limit_and_nothing_else_of_the_file() {
+        assert_eq!(refused(Made { extra_moov: boxed(b"udta", b"made on somebody's phone"), ..Made::default() }), "udta in moov");
+        assert_eq!(refused(Made { extra_stbl: boxed(b"cslg", &[0; 24]), ..Made::default() }), "cslg in stbl");
+        assert_eq!(refused(Made { extra_top: boxed(b"\n\x1b[m", b""), ..Made::default() }), "???m in the file");
+        assert_eq!(refused(Made { brand: *b"qt  ", ..Made::default() }), "ftyp brand");
+        assert_eq!(refused(Made { movie_ms: 60_000, ..Made::default() }), "limit: length");
+        assert_eq!(refused(Made { width: 4000, ..Made::default() }), "limit: pixel size");
+        assert_eq!(refused(Made { mdat: BYTES_MAX, ..Made::default() }), "limit: bytes");
+        assert_eq!(refused(Made { samples: 301, sizes: 301, samples_ms: 1, ..Made::default() }), "limit: samples");
+        // A box too short for what is read from it is named too.
+        assert_eq!(refused(Made { extra_trak: boxed(b"edts", &boxed(b"elst", b"")), ..Made::default() }), "the edts box");
     }
 
     #[test]

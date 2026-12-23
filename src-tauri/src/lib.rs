@@ -299,6 +299,8 @@ fn window_remote(app: &AppHandle) -> remote::Remote {
             provider::acp_lantern::load_key(&dir);
             remote::push_log::set_path(dir.join("push.log"));
             remote::push_log::SLEEP.set_path(dir.join("sleep.log"));
+            // Why a replay recording was refused, by box or limit (see remote/push_log.rs).
+            remote::push_log::CLIPS.set_path(dir.join("clips.log"));
             // The approvals answered, for Insights (a time and where, nothing of what was asked).
             insights::keep_approvals_in(dir.join("approvals.log"));
         }

@@ -422,15 +422,26 @@ fn film_of(reply: &Value) -> Result<Vec<Frame>, String> {
     Ok(out)
 }
 
-/// What an app sent for a recording, if it is fit to pass on: a small H.264 mp4 (`clip::check`) and the JPEG it ends on.
-fn look_of(reply: &Value) -> Result<Look, String> {
+/// What came of asking for a recording: it, to pass on, or the name of the box or limit that Lantern refused it for.
+enum Recording {
+    Taken(Look),
+    Refused(String),
+}
+
+/// What an app sent for a recording: a small H.264 mp4 (`clip::check`) and the JPEG it ends on.
+fn look_of(reply: &Value) -> Result<Recording, String> {
     use base64::Engine as _;
     let still = Frame::from(&reply["still"], 0)?;
     // Looked at before it is decoded: a huge string is refused without the work of reading it.
-    let data = reply["video"].as_str().filter(|d| !d.is_empty() && d.len() <= crate::clip::BYTES_MAX.div_ceil(3) * 4).ok_or("The app's recording wasn't usable.")?;
+    let data = reply["video"].as_str().filter(|d| !d.is_empty()).ok_or("The app's recording wasn't usable.")?;
+    if data.len() > crate::clip::BYTES_MAX.div_ceil(3) * 4 {
+        return Ok(Recording::Refused("limit: bytes".into()));
+    }
     let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "The app's recording didn't arrive whole.".to_string())?;
-    let info = crate::clip::check(&bytes)?;
-    Ok(Look { frames: vec![still], video: Some(Video { data: data.to_string(), width: info.width, height: info.height, duration_ms: info.duration_ms }) })
+    Ok(match crate::clip::check(&bytes) {
+        Ok(info) => Recording::Taken(Look { frames: vec![still], video: Some(Video { data: data.to_string(), width: info.width, height: info.height, duration_ms: info.duration_ms }) }),
+        Err(what) => Recording::Refused(what),
+    })
 }
 
 /// A signed-in connection to an app.
@@ -551,7 +562,7 @@ impl Link {
     }
 
     /// Plays the app's animation again and records its screen until it is still.
-    pub async fn record(&mut self) -> Result<Look, String> {
+    async fn record(&mut self) -> Result<Recording, String> {
         let reply = self.call_within(json!({"op": "record"}), RECORD_SECONDS, FILM_LINE_MAX).await?;
         look_of(&reply)
     }
@@ -595,6 +606,9 @@ pub struct KnobLink {
     camera: tokio::sync::Mutex<()>,
     /// The app shows its replay only as a few pictures a second (its package is older than the recording).
     pub choppy: bool,
+    /// Lantern refused a recording of this app's (a device may write its file another way than what `clip::check` takes), so
+    /// this card asks it for pictures from then on.
+    refused: AtomicBool,
     /// The knobs this card shows (a call may ask for fewer than the app has): the only ones it may set.
     pub ids: Vec<String>,
     /// What the knobs were when the card opened: put back once, by whoever takes it.
@@ -681,15 +695,21 @@ impl KnobLink {
 
     /// Plays the animation again and shows it (Replay on a card that can show the app): as a video, for a client that can play
     /// one and an app that can record one, else as pictures taken along the way. Which is asked for is settled before the app is
-    /// asked, so the animation is never played twice.
+    /// asked, so the animation plays once. The one exception is the first recording Lantern refuses: the animation plays again
+    /// to be pictured, and nothing of the refused file is passed on.
     pub async fn replayed(&self, video: bool) -> Result<Look, String> {
         self.while_open(async {
             let (_turn, mut link) = self.camera().await?;
-            if video && link.records {
-                link.record().await
-            } else {
-                Ok(Look { frames: link.film(FILM_FRAMES, FILM_EVERY_MS).await?, video: None })
+            if video && link.records && !self.refused.load(Ordering::SeqCst) {
+                match link.record().await? {
+                    Recording::Taken(look) => return Ok(look),
+                    Recording::Refused(what) => {
+                        self.refused.store(true, Ordering::SeqCst);
+                        crate::remote::push_log::CLIPS.note(&format!("refused a replay recording ({what}); that card shows its replays as pictures"));
+                    }
+                }
             }
+            Ok(Look { frames: link.film(FILM_FRAMES, FILM_EVERY_MS).await?, video: None })
         })
         .await
     }
@@ -833,7 +853,7 @@ pub async fn open(args: &KnobsArgs, folder: &Path) -> Result<(Value, KnobLink), 
     }
     // An older package can show the screen only as a few pictures a second: Claude is told with the answer.
     let choppy = preview && !link.records;
-    let knobs = KnobLink { choppy, ids: shown.iter().map(|k| k.id.clone()).collect(), initial: std::sync::Mutex::new(shown.iter().map(|k| (k.id.clone(), k.value)).collect()), gone: tokio::sync::watch::Sender::new(false), link: tokio::sync::Mutex::new(Some(link)), target, app: args.app.clone(), camera: tokio::sync::Mutex::new(()), keeping: AtomicUsize::new(0), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
+    let knobs = KnobLink { choppy, refused: AtomicBool::new(false), ids: shown.iter().map(|k| k.id.clone()).collect(), initial: std::sync::Mutex::new(shown.iter().map(|k| (k.id.clone(), k.value)).collect()), gone: tokio::sync::watch::Sender::new(false), link: tokio::sync::Mutex::new(Some(link)), target, app: args.app.clone(), camera: tokio::sync::Mutex::new(()), keeping: AtomicUsize::new(0), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
     Ok((input, knobs))
 }
 
@@ -919,7 +939,7 @@ mod tests {
             if direct.records {
                 let started = std::time::Instant::now();
                 let reply = direct.call_within(json!({"op": "record"}), RECORD_SECONDS, FILM_LINE_MAX).await.unwrap();
-                let look = look_of(&reply).unwrap();
+                let Recording::Taken(look) = look_of(&reply).unwrap() else { panic!("the Mac refused the app's recording: {}", reply["stats"]) };
                 let video = look.video.unwrap();
                 println!("video: {} base64 bytes ({} of the mp4) + {} of its last picture, {}x{}, {} ms, asked for {} ms, the app says {}", video.data.len(), video.data.len() / 4 * 3, look.frames[0].data.len(), video.width, video.height, video.duration_ms, started.elapsed().as_millis(), reply["stats"]);
                 write("clip.mp4".into(), &video.data);
@@ -1012,14 +1032,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_recording_that_isnt_a_video_is_refused_and_the_next_one_can_still_be_asked_for() {
+    async fn a_recording_the_mac_refuses_is_shown_as_pictures_and_never_asked_for_again() {
         let (_dir, app, opened) = card_for(Package::RecordsRubbish, example()).await;
         let (_, link) = opened.unwrap();
-        let why = link.replayed(true).await.unwrap_err();
-        assert!(why.contains("video"), "{why}");
-        assert_eq!((asked(&app, "record"), asked(&app, "film")), (1, 0), "not played again as a film");
-        assert!(link.replayed(true).await.is_err());
-        assert_eq!(asked(&app, "record"), 2);
+        let look = link.replayed(true).await.unwrap();
+        assert!(look.video.is_none(), "the refused file is never passed on");
+        assert_eq!(look.frames.len(), FILM_FRAMES);
+        assert_eq!((asked(&app, "record"), asked(&app, "film")), (1, 1));
+        // This app's recordings are refused here, so the next replay plays once, as pictures.
+        assert!(link.replayed(true).await.unwrap().video.is_none());
+        assert_eq!((asked(&app, "record"), asked(&app, "film")), (1, 2));
+    }
+
+    #[tokio::test]
+    async fn when_the_pictures_fail_too_the_replay_fails_with_what_the_app_said_of_them() {
+        let (_dir, _app, opened) = card_for(Package::RubbishAndNoPictures, example()).await;
+        let why = opened.unwrap().1.replayed(true).await.unwrap_err();
+        assert!(why.contains("photographed"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn an_app_that_cant_record_just_now_keeps_its_own_message_and_is_asked_again() {
+        let (_dir, app, opened) = card_for(Package::CantRecord, example()).await;
+        let (_, link) = opened.unwrap();
+        for _ in 0..2 {
+            let why = link.replayed(true).await.unwrap_err();
+            assert!(why.contains("recorded"), "{why}");
+        }
+        assert_eq!((asked(&app, "record"), asked(&app, "film")), (2, 0));
     }
 
     #[test]
@@ -1565,6 +1605,10 @@ pub(crate) mod testing {
         Records,
         /// Records, but what it sends isn't a video.
         RecordsRubbish,
+        /// The same, and it can't be filmed either.
+        RubbishAndNoPictures,
+        /// Says it records, but can't just now.
+        CantRecord,
         /// Has pictures, but can't take one just now.
         Busy,
     }
@@ -1596,7 +1640,7 @@ pub(crate) mod testing {
                     let mut lines = BufReader::new(r).lines();
                     let nonce = [7u8; 16];
                     let mut hello = json!({"hello": "lantern-tweaks", "v": 1, "app": "com.example.App", "name": "Example", "nonce": hex(&nonce)});
-                    if matches!(package, Package::Records | Package::RecordsRubbish) {
+                    if matches!(package, Package::Records | Package::RecordsRubbish | Package::RubbishAndNoPictures | Package::CantRecord) {
                         hello["can"] = json!(["snapshot", "film", "video"]);
                     }
                     w.write_all(format!("{hello}\n").as_bytes()).await.unwrap();
@@ -1631,6 +1675,15 @@ pub(crate) mod testing {
                             let _ = w.write_all(format!("{}\n", json!({"ok": false, "error": UNKNOWN_OP})).as_bytes()).await;
                             continue;
                         }
+                        let cant = match (package, req["op"].as_str()) {
+                            (Package::CantRecord, Some("record")) => Some("The screen can't be recorded right now."),
+                            (Package::RubbishAndNoPictures, Some("film")) => Some("The screen can't be photographed right now."),
+                            _ => None,
+                        };
+                        if let Some(error) = cant {
+                            let _ = w.write_all(format!("{}\n", json!({"ok": false, "error": error})).as_bytes()).await;
+                            continue;
+                        }
                         if package == Package::Busy && req["op"] == "snapshot" {
                             let _ = w.write_all(format!("{}\n", json!({"ok": false, "error": "The screen can't be photographed right now."})).as_bytes()).await;
                             continue;
@@ -1639,7 +1692,7 @@ pub(crate) mod testing {
                             Some("record") => {
                                 use base64::Engine as _;
                                 let video = match package {
-                                    Package::RecordsRubbish => b"not a video at all".to_vec(),
+                                    Package::RecordsRubbish | Package::RubbishAndNoPictures => b"not a video at all".to_vec(),
                                     _ => crate::clip::tests::Made::default().bytes(),
                                 };
                                 json!({"ok": true, "video": base64::engine::general_purpose::STANDARD.encode(video), "still": "/9j/4AAQSkZJRg==", "width": 9999, "height": 9999, "duration_ms": 1})
