@@ -58,7 +58,18 @@ struct ReadinessCard: View {
     private func replay() {
         let bounce = Tweaks.number("Spring bounce", default: 0.25, in: 0...0.6)
         progress = 0
-        withAnimation(.spring(duration: 0.9, bounce: bounce)) { progress = 0.72 }
+        // Two shapes of replay a recording must not cut short (launch arguments, as `-glass` is): `-delayed` starts a second
+        // late, `-twostep` stops halfway for a moment.
+        let asked = ProcessInfo.processInfo.arguments
+        if asked.contains("-twostep") {
+            withAnimation(.easeInOut(duration: 0.4)) { progress = 0.4 }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(0.8))
+                withAnimation(.easeInOut(duration: 0.4)) { progress = 0.72 }
+            }
+            return
+        }
+        withAnimation(.spring(duration: 0.9, bounce: bounce).delay(asked.contains("-delayed") ? 1 : 0)) { progress = 0.72 }
     }
 }
 

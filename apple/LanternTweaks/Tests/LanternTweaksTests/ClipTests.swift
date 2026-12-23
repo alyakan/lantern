@@ -17,20 +17,69 @@ struct ClipTests {
         return time
     }
 
-    @Test func aScreenThatNeverMovesIsStillRecordedForALittleWhile() {
-        #expect(abs(stops { _ in false } - 0.6) < 0.02)
+    @Test func aScreenThatNeverMovesIsRecordedLongEnoughForALateStart() {
+        #expect(abs(stops { _ in false } - 1.5) < 0.02)
     }
 
-    @Test func itStopsAQuarterSecondAfterTheLastChange() {
-        #expect(abs(stops { $0 < 1.4 } - 1.65) < 0.03)
+    @Test func itStopsHalfASecondAfterTheLastChange() {
+        #expect(abs(stops { $0 < 1.4 } - 1.9) < 0.03)
     }
 
-    @Test func aPauseInsideAnAnimationShorterThanThatDoesNotEndIt() {
-        #expect(abs(stops { $0 < 0.7 || ($0 > 0.85 && $0 < 1.2) } - 1.45) < 0.03)
+    @Test func aChangeAsTheReplayResetsIsNotYetTheAnimation() {
+        // The screen jumps back to the start, waits a second, then moves for 0.6 s.
+        #expect(abs(stops { $0 < 0.05 || ($0 > 1.0 && $0 < 1.6) } - 2.1) < 0.03)
+    }
+
+    @Test func aPauseBetweenTwoStepsDoesNotEndIt() {
+        #expect(abs(stops { $0 < 0.7 || ($0 > 1.1 && $0 < 1.5) } - 2.0) < 0.03)
+    }
+
+    @Test func aShortAnimationStillEndsAHalfSecondAfterItDoes() {
+        #expect(abs(stops { $0 < 0.3 } - 0.8) < 0.03)
     }
 
     @Test func aScreenThatNeverSettlesStopsAtFourSeconds() {
         #expect(abs(stops { _ in true } - 4) < 0.02)
+    }
+
+    /// A dark picture with a small part (a few rows: a dot, a thin bar) at `level`, as the writer hands them out.
+    private func shade(_ writer: ClipWriter, _ level: Int, rows: Int = 10) throws -> CVPixelBuffer {
+        let buffer = try #require(writer.buffer())
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let base = CVPixelBufferGetBaseAddress(buffer)!, stride = CVPixelBufferGetBytesPerRow(buffer)
+        memset(base, 40, stride * CVPixelBufferGetHeight(buffer))
+        memset(base + 20 * stride, Int32(level), stride * rows)
+        return buffer
+    }
+
+    @Test func aFadeTooFaintToSeeBetweenTwoPicturesStillCountsAsMovement() throws {
+        let writer = try #require(ClipWriter(width: 64, height: 128))
+        defer { writer.cancel() }
+        var watch = ChangeWatch()
+        _ = watch.changed(try shade(writer, 40))
+        // Two levels a picture: none differs from the one before it by more than the noise.
+        var seen = 0
+        for step in 1...40 where watch.changed(try shade(writer, 40 + step * 2)) { seen += 1 }
+        #expect(seen >= 8)
+        // And a part that only shimmers by a level stays still.
+        var still = ChangeWatch()
+        _ = still.changed(try shade(writer, 100))
+        for step in 1...40 { #expect(!still.changed(try shade(writer, 100 + step % 2))) }
+    }
+
+    @Test func aPictureIsBlankedToOpaqueBlackBeforeItIsDrawnOn() throws {
+        let writer = try #require(ClipWriter(width: 64, height: 128))
+        defer { writer.cancel() }
+        let buffer = try shade(writer, 137, rows: 100)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        ClipWriter.blank(buffer)
+        let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        for (x, y) in [(0, 0), (63, 0), (31, 64), (63, 127)] {
+            #expect((0..<4).map { base[y * stride + x * 4 + $0] } == [0, 0, 0, 255])
+        }
     }
 
     @Test func aCheapPictureIsTakenAtEveryRefreshAndAnExpensiveOneAtEveryOther() {

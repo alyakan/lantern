@@ -6,19 +6,28 @@ import os
 import UIKit
 #endif
 
-/// When a recording may stop: the screen has not changed for a quarter of a second, but never before the animation had time to
-/// begin, and never later than the most a recording may be.
+/// When a recording may stop. The screen is still for half a second, but only once the animation has been seen to move: one may
+/// start after a delay, or pause between two steps. A screen that never moves ends the recording after a second and a half, and
+/// nothing records longer than four seconds.
 struct StillJudge {
-    var stillFor = 0.25
+    var stillFor = 0.5
     var atLeast = 0.6
     var atMost = 4.0
+    /// Changes this early are the replay putting the screen back to its start, not yet the animation.
+    var opening = 0.15
+    /// How long a first movement is waited for.
+    var waitForMotion = 1.5
     private var lastChange = 0.0
+    private var moved = false
 
-    /// `time` is seconds since the recording began; `changed` whether this picture differs from the one before it.
+    /// `time` is seconds since the recording began; `changed` whether the screen has moved since the last picture it moved in.
     mutating func done(at time: Double, changed: Bool) -> Bool {
-        if changed { lastChange = time }
+        if changed {
+            lastChange = time
+            if time > opening { moved = true }
+        }
         if time >= atMost { return true }
-        return time >= atLeast && time - lastChange >= stillFor
+        return time >= (moved ? atLeast : waitForMotion) && time - lastChange >= stillFor
     }
 }
 
@@ -78,6 +87,30 @@ enum PictureChange {
     }
 }
 
+/// Whether the screen has moved, told against the last picture that counted as a movement rather than the one just before, so a
+/// slow or faint change adds up until it shows.
+struct ChangeWatch {
+    /// Held on to, so the writer's pool can't hand it out to be drawn over.
+    private var reference: CVPixelBuffer?
+
+    mutating func changed(_ now: CVPixelBuffer) -> Bool {
+        guard let before = reference else {
+            reference = now
+            return true
+        }
+        CVPixelBufferLockBaseAddress(before, .readOnly)
+        CVPixelBufferLockBaseAddress(now, .readOnly)
+        defer {
+            CVPixelBufferUnlockBaseAddress(now, .readOnly)
+            CVPixelBufferUnlockBaseAddress(before, .readOnly)
+        }
+        guard let a = CVPixelBufferGetBaseAddress(before), let b = CVPixelBufferGetBaseAddress(now) else { return true }
+        let moved = PictureChange.differs(a, b, rows: CVPixelBufferGetHeight(now), used: CVPixelBufferGetWidth(now) * 4, stride: CVPixelBufferGetBytesPerRow(now))
+        if moved { reference = now }
+        return moved
+    }
+}
+
 /// Writes pictures into a short H.264 mp4 as they are taken, each at the time it was taken, so a picture that was missed never
 /// changes the speed of what plays. The file is in the app's own temporary folder and is gone once it has been read.
 final class ClipWriter: @unchecked Sendable {
@@ -128,6 +161,15 @@ final class ClipWriter: @unchecked Sendable {
         writer.add(input)
         guard writer.startWriting() else { return nil }
         writer.startSession(atSourceTime: .zero)
+    }
+
+    /// Opaque black all over (the buffer is locked by the caller), so nothing of the picture it held last shows through where
+    /// the window is see-through.
+    static func blank(_ buffer: CVPixelBuffer) {
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
+        // Blue, green, red, alpha, as they lie in memory.
+        var black = UInt32(0xFF00_0000).littleEndian
+        memset_pattern4(base, &black, CVPixelBufferGetBytesPerRow(buffer) * CVPixelBufferGetHeight(buffer))
     }
 
     /// A picture to draw into: BGRA, the writer's own size.
@@ -192,8 +234,8 @@ struct TweakClip {
 }
 
 #if canImport(UIKit)
-/// Records the app's key window while its animation replays: a picture at each refresh, until the screen has been still for a
-/// moment. Only what the app draws, in the app's own process.
+/// Records the app's key window while its animation replays: a picture at each refresh, until the animation has been seen and
+/// the screen has been still for a moment (see `StillJudge`). Only what the app draws, in the app's own process.
 ///
 /// There are two ways to draw the window. Its layers, as they are on screen this instant (`presentation().render(in:)`), cost
 /// about a millisecond, so the app keeps its own 60 a second; but that leaves out masks, filters, blurs, glass and 3D turns.
@@ -220,6 +262,7 @@ final class TweakRecorder: NSObject {
     private var link: CADisplayLink?
     private var done: CheckedContinuation<Void, Never>?
     private var judge = StillJudge()
+    private var watch = ChangeWatch()
     private var pace = CapturePace()
     private var previous: CVPixelBuffer?
     private var missed = false
@@ -305,7 +348,8 @@ final class TweakRecorder: NSObject {
     private func run(replay: () -> Void) async -> Outcome {
         began = CACurrentMediaTime()
         // The screen as it was, then the replay.
-        guard take(at: 0) else { writer.cancel(); return .failed }
+        guard take(at: 0), let first = previous else { writer.cancel(); return .failed }
+        _ = watch.changed(first)
         replay()
         // An app sent to the background gets no refreshes: the recording still ends.
         let patience = Task { [weak self] in
@@ -346,9 +390,8 @@ final class TweakRecorder: NSObject {
         if time >= judge.atMost { end = judge.atMost; stop(); return }
         guard time > last, pace.due(since: time - last) else { return }
         if way == .layers, Self.hasUndrawable(window.layer) { missed = true; stop(); return }
-        let before = previous
-        guard take(at: time) else { stop(); return }
-        if judge.done(at: time, changed: changed(since: before)) { end = time; stop() }
+        guard take(at: time), let now = previous else { stop(); return }
+        if judge.done(at: time, changed: watch.changed(now)) { end = time; stop() }
     }
 
     private func stop() {
@@ -362,6 +405,7 @@ final class TweakRecorder: NSObject {
     private func draw(into buffer: CVPixelBuffer, way: Way) -> Bool {
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        ClipWriter.blank(buffer)
         guard let context = context(buffer) else { return false }
         context.translateBy(x: 0, y: CGFloat(writer.height))
         switch way {
@@ -393,18 +437,6 @@ final class TweakRecorder: NSObject {
         previous = buffer
         writer.append(buffer, at: time)
         return true
-    }
-
-    private func changed(since before: CVPixelBuffer?) -> Bool {
-        guard let before, let now = previous else { return true }
-        CVPixelBufferLockBaseAddress(before, .readOnly)
-        CVPixelBufferLockBaseAddress(now, .readOnly)
-        defer {
-            CVPixelBufferUnlockBaseAddress(now, .readOnly)
-            CVPixelBufferUnlockBaseAddress(before, .readOnly)
-        }
-        guard let a = CVPixelBufferGetBaseAddress(before), let b = CVPixelBufferGetBaseAddress(now) else { return true }
-        return PictureChange.differs(a, b, rows: writer.height, used: writer.width * 4, stride: CVPixelBufferGetBytesPerRow(now))
     }
 
     private func context(_ buffer: CVPixelBuffer) -> CGContext? {

@@ -62,7 +62,7 @@ For a device, tell Lantern once which device that app is on. Put this in `~/Libr
 
 ## Replays as video
 
-Lantern shows a replay as a video at up to 60 frames a second, recorded until the screen has been still for a quarter of a second (at least 0.6 s, at most 4 s), so a spring is seen settling. Play the animation from its start in `.onTweakReplay`: that is what gets recorded.
+Lantern shows a replay as a video at up to 60 frames a second, recorded until the screen has moved and then been still for half a second, so a spring is seen settling, and an animation that starts late or pauses between two steps is recorded whole. A first movement is waited for up to 1.5 s, and nothing records longer than 4 s. Play the animation from its start in `.onTweakReplay`: that is what gets recorded.
 
 The recording draws your window's layers, which costs about a millisecond a frame, so your animation keeps its pace. Layers drawn that way leave out masks, filters, blur and glass, and 3D turns; a screen with any of those is drawn whole instead (`drawHierarchy`), smaller, so it still keeps up. An effect the check can't tell (a shader, say) may look different in the card than on the device.
 
