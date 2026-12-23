@@ -168,7 +168,8 @@ struct HomeView: View {
                     SectionHeader(text: "Starting")
                 }
             }
-            if query.isEmpty {
+            // With no chats there is no list, and its label would sit over the empty page's own words.
+            if query.isEmpty, !all.isEmpty {
                 Section {
                     ForEach(groups(all)) { group in
                         ProjectRow(group: group, now: now)
@@ -186,7 +187,7 @@ struct HomeView: View {
                 } header: {
                     SectionHeader(text: "Projects")
                 }
-            } else {
+            } else if !query.isEmpty {
                 // A search finds chats in every project: a tap opens the chat in its project.
                 Section {
                     ForEach(found) { row in
