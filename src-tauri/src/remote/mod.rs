@@ -49,17 +49,12 @@ impl Stops {
         self.marked.insert(slot.to_string());
     }
 
-    /// A message went in. It starts a turn, unless one is going (it was sent mid-turn): a stop of that one stands.
-    pub fn message(&mut self, slot: &str) {
+    /// A message went in, or claude says it starts a turn. That starts one, unless one is going (the message was sent mid-turn,
+    /// or the start is that message's own, after it): a stop of that one stands.
+    pub fn begins(&mut self, slot: &str) {
         if self.going.insert(slot.to_string()) {
             self.marked.remove(slot);
         }
-    }
-
-    /// claude starts a turn (or a new claude starts): nothing from before is being stopped.
-    pub fn started(&mut self, slot: &str) {
-        self.going.insert(slot.to_string());
-        self.marked.remove(slot);
     }
 
     /// The turn ended well. A stop asked for is kept: the session's own end can follow it.

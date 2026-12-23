@@ -207,6 +207,18 @@ struct TurnTests {
         #expect(!t.isError && t.stopped)
     }
 
+    @Test func aStopThatLandsAfterTheTurnEndedIsForgotten() {
+        let s = run(live([
+            user("long job", at: 1),
+            done(result: "ok"),
+            .turnStopping,
+            user("again", at: 2),
+            done(error: true, result: "boom"),
+        ]))
+        guard case let .turn(t)? = items(s).last(where: { $0.kind == .turn }) else { Issue.record("no turn"); return }
+        #expect(t.isError && !t.stopped)
+    }
+
     @Test func aMessageRunAsATurnOfItsOwnKeepsBothTurnsEnds() {
         let s = run(live([
             user("long job", at: 1),

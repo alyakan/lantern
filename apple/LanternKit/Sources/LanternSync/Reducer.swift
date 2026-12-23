@@ -126,7 +126,8 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     case let .testsRan(e):
         v.items = onStep(items, e.toolUseId) { $0.tests = StepTests(passed: e.passed, failed: e.failed, skipped: e.skipped) }
     case .turnStopping:
-        v.stopping = true
+        // As the Mac counts it: a stop with no turn going (it landed after the end) is nothing to remember.
+        v.stopping = view.stopping || view.thinking || items.last?.kind != .turn
     case .compacting:
         v.thinking = false
         // Claude Code says it started as well as the Mac: one line all the same.

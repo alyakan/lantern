@@ -235,11 +235,11 @@ impl Notifier {
             UiEvent::TurnStopping => self.stops.lock().unwrap().stopping(slot),
             // A new message starts a new turn (unless one is going), and a new claude starts over.
             UiEvent::UserText { .. } => {
-                self.stops.lock().unwrap().message(slot);
+                self.stops.lock().unwrap().begins(slot);
                 self.forget(slot, &[Kind::Failed]);
             }
             UiEvent::SessionStarted { .. } => {
-                self.stops.lock().unwrap().started(slot);
+                self.stops.lock().unwrap().begins(slot);
                 self.forget(slot, &[Kind::Failed]);
             }
             _ => {}

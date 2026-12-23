@@ -1082,7 +1082,7 @@ impl LiveActivities {
             // A Stop hook keeping Claude going is the same turn, still on its clock.
             UiEvent::UserText { text, .. } if text.starts_with(crate::hooks::STOP_PREFIX) => None,
             UiEvent::UserText { .. } => {
-                self.stops.lock().unwrap().message(slot);
+                self.stops.lock().unwrap().begins(slot);
                 Some(Next::Restart)
             }
             UiEvent::Todos { parent: None, .. } | UiEvent::PlanUsage { .. } | UiEvent::ProviderUsage { .. } => Some(Next::Detail),
@@ -1097,7 +1097,7 @@ impl LiveActivities {
                 None
             }
             UiEvent::SessionStarted { .. } => {
-                self.stops.lock().unwrap().started(slot);
+                self.stops.lock().unwrap().begins(slot);
                 None
             }
             UiEvent::SessionEnded { code, .. } => {
@@ -1678,6 +1678,18 @@ pub(crate) mod tests {
         r.event("a", go()).await;
         r.event("a", UiEvent::TurnStopping).await;
         r.event("a", go()).await;
+        r.event("a", done(true)).await;
+        assert_eq!(props(&r.sent().last().unwrap().1)["status"], "done");
+    }
+
+    // Stop pressed before claude has said it started the turn: that start doesn't forget the stop.
+    #[tokio::test]
+    async fn a_stop_before_the_turns_own_start_still_ends_the_card_as_done() {
+        let r = rig();
+        r.card("phone-1", "a");
+        r.event("a", go()).await;
+        r.event("a", UiEvent::TurnStopping).await;
+        r.event("a", UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }).await;
         r.event("a", done(true)).await;
         assert_eq!(props(&r.sent().last().unwrap().1)["status"], "done");
     }
