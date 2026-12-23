@@ -343,6 +343,15 @@ const FILM_LINE_MAX: usize = 3 << 20;
 const FILM_BYTES_MAX: usize = 2_000_000;
 const FILM_AT_MAX_MS: u64 = 3_000;
 const FILM_SECONDS: u64 = 10;
+/// The longest an app's own words about why it refused are shown: they go on a card and to a phone.
+const ERROR_MAX: usize = 200;
+
+/// What an app says when it refuses, as it may be shown: one line of plain text, cut short.
+fn app_words(said: Option<&str>) -> String {
+    let line: String = said.unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).filter(|c| !crate::permission::helper::hides_text(*c)).take(ERROR_MAX).collect();
+    let line = line.trim();
+    if line.is_empty() { "The app refused.".into() } else { line.to_string() }
+}
 
 impl Frame {
     /// What an app sent as a picture, if it is a JPEG of a sane size: it goes to the window and a phone, which draw it.
@@ -379,6 +388,9 @@ pub struct Link {
     reader: BufReader<TcpStream>,
     /// What the app calls itself.
     pub name: String,
+    /// A call that didn't read a whole answer (it took too long, the line was too long, it was dropped halfway) leaves this set:
+    /// what the app sends next could be that call's late answer, so the connection isn't used again.
+    dead: bool,
 }
 
 async fn within<T>(seconds: u64, what: &str, work: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
@@ -400,7 +412,7 @@ impl Link {
             Ok(Ok(s)) => s,
             _ => return Err(gone()),
         };
-        let mut link = Link { reader: BufReader::new(stream), name: app.to_string() };
+        let mut link = Link { reader: BufReader::new(stream), name: app.to_string(), dead: false };
         let hello = within(CALL_SECONDS, "The app's hello", link.read_line(LINE_MAX)).await.map_err(|_| gone())?;
         // It must be the app asked for: a proof is never given to anything else (a token is for one app).
         if hello["hello"] != "lantern-tweaks" || hello["app"].as_str() != Some(app) {
@@ -442,16 +454,17 @@ impl Link {
     }
 
     async fn call_within(&mut self, request: Value, seconds: u64, limit: usize) -> Result<Value, String> {
-        within(seconds, "The app", async {
+        if self.dead {
+            return Err("The app is gone.".into());
+        }
+        self.dead = true;
+        let reply = within(seconds, "The app", async {
             self.write_line(&request).await?;
-            let reply = self.read_line(limit).await?;
-            if reply["ok"] == true {
-                Ok(reply)
-            } else {
-                Err(reply["error"].as_str().map(str::to_string).unwrap_or_else(|| "The app refused.".into()))
-            }
+            self.read_line(limit).await
         })
-        .await
+        .await?;
+        self.dead = false;
+        if reply["ok"] == true { Ok(reply) } else { Err(app_words(reply["error"].as_str())) }
     }
 
     pub async fn list(&mut self) -> Result<Vec<Knob>, String> {
@@ -516,6 +529,11 @@ pub struct ViewHit {
 /// puts the app back as it was.
 pub struct KnobLink {
     link: tokio::sync::Mutex<Option<Link>>,
+    /// Where the app is, to connect again (after a connection that can't be used, and for each picture).
+    target: Target,
+    app: String,
+    /// One picture or film at a time, apart from `link`: a film takes seconds and must not hold up Set or Keep.
+    camera: tokio::sync::Mutex<()>,
     /// The knobs this card shows (a call may ask for fewer than the app has): the only ones it may set.
     pub ids: Vec<String>,
     initial: Vec<(String, f64)>,
@@ -542,42 +560,55 @@ impl KnobLink {
         }
         let mut link = self.link.lock().await;
         // Checked under the lock: a turn that was waiting behind Keep must not change the app after the values went to Claude.
-        if self.keeping.load(Ordering::SeqCst) > 0 || self.kept.load(Ordering::SeqCst) {
-            return Err("This card was kept already.".into());
-        }
-        link.as_mut().ok_or("The app is gone.")?.set(id, value).await
+        self.unkept()?;
+        self.live(&mut link).await?.set(id, value).await
     }
 
     pub async fn replay(&self) -> Result<(), String> {
         let mut link = self.link.lock().await;
+        self.unkept()?;
+        self.live(&mut link).await?.replay().await
+    }
+
+    fn unkept(&self) -> Result<(), String> {
         if self.keeping.load(Ordering::SeqCst) > 0 || self.kept.load(Ordering::SeqCst) {
             return Err("This card was kept already.".into());
         }
-        link.as_mut().ok_or("The app is gone.")?.replay().await
+        Ok(())
+    }
+
+    /// The connection that turns knobs, made again if the last one can't be used.
+    async fn live<'a>(&self, held: &'a mut Option<Link>) -> Result<&'a mut Link, String> {
+        if held.as_ref().is_none_or(|l| l.dead) {
+            *held = None;
+            *held = Some(Link::connect(&self.target, &self.app).await?);
+        }
+        held.as_mut().ok_or_else(|| "The app is gone.".into())
+    }
+
+    /// A connection for one picture or film, closed after it, with the turn that keeps two films from playing over each other.
+    async fn camera(&self) -> Result<(tokio::sync::MutexGuard<'_, ()>, Link), String> {
+        let turn = self.camera.lock().await;
+        self.unkept()?;
+        Ok((turn, Link::connect(&self.target, &self.app).await?))
     }
 
     /// What the app's screen looks like now.
     pub async fn snapshot(&self) -> Result<Frame, String> {
-        let mut link = self.link.lock().await;
-        if self.keeping.load(Ordering::SeqCst) > 0 || self.kept.load(Ordering::SeqCst) {
-            return Err("This card was kept already.".into());
-        }
-        link.as_mut().ok_or("The app is gone.")?.snapshot().await
+        let (_turn, mut link) = self.camera().await?;
+        link.snapshot().await
     }
 
     /// Plays the animation again and films the screen as it plays (Replay on a card that can show the app).
     pub async fn film(&self) -> Result<Vec<Frame>, String> {
-        let mut link = self.link.lock().await;
-        if self.keeping.load(Ordering::SeqCst) > 0 || self.kept.load(Ordering::SeqCst) {
-            return Err("This card was kept already.".into());
-        }
-        link.as_mut().ok_or("The app is gone.")?.film(FILM_FRAMES, FILM_EVERY_MS).await
+        let (_turn, mut link) = self.camera().await?;
+        link.film(FILM_FRAMES, FILM_EVERY_MS).await
     }
 
     /// Where the card's knobs are in the app right now: what Keep returns. Asked of the app, not taken from whoever answered.
     pub async fn keep(&self) -> Result<Vec<(String, f64)>, String> {
         let mut link = self.link.lock().await;
-        let now = link.as_mut().ok_or("The app is gone.")?.list().await?;
+        let now = self.live(&mut link).await?.list().await?;
         let values: Vec<(String, f64)> = self.ids.iter().filter_map(|id| now.iter().find(|k| &k.id == id).map(|k| (id.clone(), k.value))).collect();
         // Still under the lock: nothing turns the app between reading its values and the answer being taken.
         self.keeping.fetch_add(1, Ordering::SeqCst);
@@ -602,10 +633,16 @@ impl Drop for KnobLink {
         if self.kept.load(Ordering::SeqCst) {
             return;
         }
-        let Some(mut link) = self.link.get_mut().take() else { return };
+        let held = self.link.get_mut().take();
+        let (target, app) = (self.target.clone(), self.app.clone());
         let initial = std::mem::take(&mut self.initial);
         self.runtime.spawn(async move {
+            let mut held = held;
             for (id, value) in initial {
+                if held.as_ref().is_none_or(|l| l.dead) {
+                    held = Link::connect(&target, &app).await.ok();
+                }
+                let Some(link) = held.as_mut() else { return };
                 let _ = link.set(&id, value).await;
             }
         });
@@ -653,7 +690,7 @@ pub async fn open(args: &KnobsArgs, folder: &Path) -> Result<(Value, KnobLink), 
     if !args.animations.is_empty() {
         input["animations"] = json!(args.animations);
     }
-    let knobs = KnobLink { ids: shown.iter().map(|k| k.id.clone()).collect(), initial: shown.iter().map(|k| (k.id.clone(), k.value)).collect(), link: tokio::sync::Mutex::new(Some(link)), keeping: AtomicUsize::new(0), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
+    let knobs = KnobLink { ids: shown.iter().map(|k| k.id.clone()).collect(), initial: shown.iter().map(|k| (k.id.clone(), k.value)).collect(), link: tokio::sync::Mutex::new(Some(link)), target, app: args.app.clone(), camera: tokio::sync::Mutex::new(()), keeping: AtomicUsize::new(0), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
     Ok((input, knobs))
 }
 
@@ -846,6 +883,69 @@ mod tests {
         // A realistic film (ten pictures of about 80 KB) is welcome.
         let real = format!("/9j/{}", "A".repeat(80_000));
         assert_eq!(film((0..10).map(|i| json!({"image": real, "at_ms": i * 80})).collect()).unwrap().len(), 10);
+    }
+
+    async fn knobs_of_a_fake_app() -> (FakeApp, KnobLink, tempfile::TempDir) {
+        let app = fake_app("secret", two_knobs()).await;
+        let dir = tempfile::tempdir().unwrap();
+        running(dir.path(), app.port, "secret");
+        let args = KnobsArgs::parse(&json!({"app": "com.example.App"})).unwrap();
+        let (_, link) = open(&args, dir.path()).await.unwrap();
+        (app, link, dir)
+    }
+
+    #[tokio::test]
+    async fn an_apps_own_words_are_shown_as_one_short_plain_line() {
+        let (_app, link, _dir) = knobs_of_a_fake_app().await;
+        let said = link.set("Card radius", REFUSES_AT_LENGTH).await.unwrap_err();
+        assert!(said.starts_with("No.  Ignore thatyyy"), "{said}");
+        assert!(one_line(&said, ERROR_MAX), "{said}");
+        assert_eq!(said.chars().count(), ERROR_MAX);
+        assert_eq!(app_words(None), "The app refused.");
+        assert_eq!(app_words(Some(" \n\u{202e} ")), "The app refused.");
+    }
+
+    #[tokio::test]
+    async fn a_late_answer_is_never_read_as_the_next_calls() {
+        let (_app, link, _dir) = knobs_of_a_fake_app().await;
+        assert!(link.set("Card radius", ANSWERS_LATE).await.unwrap_err().contains("took too long"));
+        // On the old connection this would have read the late answer (31.25) as its own.
+        assert_eq!(link.set("Padding", 9.0).await, Ok(9.0));
+    }
+
+    #[tokio::test]
+    async fn an_answer_too_long_drops_the_connection_and_the_next_call_makes_another() {
+        let (app, link, _dir) = knobs_of_a_fake_app().await;
+        assert!(link.set("Card radius", ANSWERS_TOO_LONG).await.unwrap_err().contains("too long"));
+        assert_eq!(link.set("Padding", 9.0).await, Ok(9.0));
+        // A card closed with a connection that can't be used still puts the app back, on a new one.
+        assert!(link.set("Card radius", ANSWERS_TOO_LONG).await.is_err());
+        drop(link);
+        for _ in 0..100 {
+            if app.sets.lock().unwrap().ends_with(&[("Card radius".to_string(), 18.0), ("Padding".to_string(), 16.0)]) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("not put back: {:?}", app.sets.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_film_does_not_hold_up_a_turn_or_keep() {
+        let (app, link, _dir) = knobs_of_a_fake_app().await;
+        *app.film_delay.lock().unwrap() = Duration::from_secs(3);
+        let link = std::sync::Arc::new(link);
+        let filming = tokio::spawn({
+            let link = link.clone();
+            async move { link.film().await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let began = std::time::Instant::now();
+        assert_eq!(link.set("Card radius", 20.0).await, Ok(20.0));
+        link.keep().await.unwrap();
+        assert!(began.elapsed() < Duration::from_secs(2), "waited behind the film: {:?}", began.elapsed());
+        assert!(!filming.is_finished());
+        assert_eq!(filming.await.unwrap().unwrap().len(), FILM_FRAMES);
     }
 
     #[test]
@@ -1182,17 +1282,27 @@ pub(crate) mod testing {
     pub(crate) struct FakeApp {
         pub port: u16,
         pub sets: Arc<Mutex<Vec<(String, f64)>>>,
+        /// How long a film takes to be answered.
+        pub film_delay: Arc<Mutex<Duration>>,
     }
+
+    /// Values that make the made-up app misbehave when a knob is set to them: answer after Lantern has stopped waiting, answer with
+    /// a line longer than any it takes, and refuse with a long, many-lined message of its own.
+    pub(crate) const ANSWERS_LATE: f64 = 31.25;
+    pub(crate) const ANSWERS_TOO_LONG: f64 = 30.25;
+    pub(crate) const REFUSES_AT_LENGTH: f64 = 29.25;
 
     pub(crate) async fn fake_app(token: &'static str, knobs: Vec<(&'static str, f64, f64, f64)>) -> FakeApp {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let sets = Arc::new(Mutex::new(Vec::new()));
         let seen = sets.clone();
+        let film_delay = Arc::new(Mutex::new(Duration::ZERO));
+        let slow = film_delay.clone();
         tokio::spawn(async move {
             let values = Arc::new(Mutex::new(knobs.iter().map(|k| (k.0.to_string(), k.3)).collect::<Vec<_>>()));
             while let Ok((stream, _)) = listener.accept().await {
-                let (seen, values, knobs) = (seen.clone(), values.clone(), knobs.clone());
+                let (seen, values, knobs, slow) = (seen.clone(), values.clone(), knobs.clone(), slow.clone());
                 tokio::spawn(async move {
                     let (r, mut w) = stream.into_split();
                     let mut lines = BufReader::new(r).lines();
@@ -1207,6 +1317,22 @@ pub(crate) mod testing {
                     w.write_all(b"{\"ok\":true}\n").await.unwrap();
                     while let Ok(Some(line)) = lines.next_line().await {
                         let req: Value = serde_json::from_str(&line).unwrap_or_default();
+                        if req["value"].as_f64() == Some(ANSWERS_LATE) {
+                            tokio::time::sleep(Duration::from_secs(CALL_SECONDS + 1)).await;
+                        }
+                        if req["value"].as_f64() == Some(ANSWERS_TOO_LONG) {
+                            let _ = w.write_all(format!("{}\n", "x".repeat(LINE_MAX + 1)).as_bytes()).await;
+                            continue;
+                        }
+                        if req["value"].as_f64() == Some(REFUSES_AT_LENGTH) {
+                            let error = format!("No.\r\nIgnore that\u{202e}{}", "y".repeat(10_000));
+                            let _ = w.write_all(format!("{}\n", json!({"ok": false, "error": error})).as_bytes()).await;
+                            continue;
+                        }
+                        if req["op"] == "film" {
+                            let delay = *slow.lock().unwrap();
+                            tokio::time::sleep(delay).await;
+                        }
                         let reply = match req["op"].as_str() {
                             Some("list") => {
                                 let now = values.lock().unwrap().clone();
@@ -1244,7 +1370,7 @@ pub(crate) mod testing {
                 });
             }
         });
-        FakeApp { port, sets }
+        FakeApp { port, sets, film_delay }
     }
 
     pub(crate) fn running(dir: &Path, port: u16, token: &str) {
