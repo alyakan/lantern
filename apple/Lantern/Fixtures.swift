@@ -591,7 +591,11 @@
             }
             // `-at coordinator`: chat "b" is the project's coordinator, with three threads (one working, one ready to merge, one
             // resolved) and two suggestions (`coordinator-threads` opens its Threads sheet, `coordinator-resolved` with Resolved unfolded).
-            let coordinating = Fixture.at?.hasPrefix("coordinator") == true
+            // `-at threads-five` / `threads-five-b`: the coordinator's Threads sheet (open at launch; `-tap` opens it after a moment) over five
+            // threads that were started in this order but have last spoken in another, each with the raw command the Mac's row line holds
+            // while it works. `-b`: one of them has asked a question, and so moved to Waiting on you.
+            let five = Fixture.at?.hasPrefix("threads-five") == true
+            let coordinating = Fixture.at?.hasPrefix("coordinator") == true || five
             // `-at line-working1|working4|ask1|ask2|failed|none`: chat "b" with what sits over its box in each state of its threads
             // (seven threads, a checklist except for `none`).
             let lining = Fixture.at?.hasPrefix("line-") == true
@@ -614,7 +618,20 @@
                 }
                 return list
             }
-            let threads = lining && Fixture.at != "line-none" ? lineThreads : coordinating ? [
+            let fiveThreads: [RemoteChat] = {
+                let asked = Fixture.at?.hasPrefix("threads-five-b") == true
+                var list = [
+                    thread("w1", "Threads motion and fixes", .working, ago: 20, preview: "Bash cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings"),
+                    thread("w2", "Chat motion", .working, ago: 90_000, preview: "Bash bash /private/tmp/claude-501/-Users-alyyakan-Library-Application-Support/shot.sh 90FDAB2A chat x"),
+                    thread("w3", "Phone polish sweep", asked ? .needsYou : .working, ago: 5 * min, preview: asked ? "Should the sweep also cover the iPad?" : "Bash xcodebuild -project apple/Lantern.xcodeproj -scheme Lantern -configuration Debug build"),
+                    thread("w4", "Mac mid-turn send", .working, ago: 3 * min, preview: "Bash PATH=\"/Users/alyyakan/.nvm/versions/node/v24.13.0/bin:$PATH\" npx vitest run"),
+                    thread("w5", "Shape it live", .working, ago: 40_000, preview: "Edit apple/Lantern/Chat/ThreadsSheet.swift"),
+                ]
+                list[1].progress = RemoteThreadProgress(done: 2, step: "Recording the iPhone demo", total: 5)
+                list[3].progress = RemoteThreadProgress(done: 1, step: "Send a message while Claude is working", total: 4)
+                return list
+            }()
+            let threads = five ? fiveThreads : lining && Fixture.at != "line-none" ? lineThreads : coordinating ? [
                 { var c = thread("t1", "Drafts offline", .working, ago: 6 * min, preview: "Writing the draft store"); c.progress = RemoteThreadProgress(done: 2, step: "Write the draft store", total: 5); return c }(),
                 { var c = thread("t2", "API docs audit", .idle, ago: 12 * min, preview: "3 commits · tests pass"); c.readyToMerge = true; return c }(),
                 { var c = thread("t3", "Login form", .needsYou, ago: 2 * min, preview: "Should the form remember the email?"); c.progress = RemoteThreadProgress(done: 1, total: 3); return c }(),
@@ -628,10 +645,10 @@
             var coordinator = chat("b", coordinating ? "Coordinator" : "Native app: chats list", "lantern", coordinating || lining ? .idle : .working, ago: 14 * min, color: "#e0a100", preview: coordinating ? "Drafts offline is going; the docs audit is ready." : "Writing HomeView.swift")
             if coordinating {
                 coordinator.coordinator = true
-                coordinator.suggestions = [
+                if !five { coordinator.suggestions = [
                     RemoteThreadSuggestion(id: "s1", name: "Fix the flaky test", why: "Longer wait, or run it serially"),
                     RemoteThreadSuggestion(id: "s2", name: "Fixture for offline drafts", why: "Once Drafts offline lands"),
-                ]
+                ] }
             }
             // `-fixture chat -at paused`: coordinator "b" paused after its 30 automatic turns, with its bar over the box.
             // `-fixture chat -at paused-inbox`: chat "d" paused, Continue on its row in the inbox sheet that opens.
@@ -704,7 +721,7 @@
             let versions = Fixture.at?.hasPrefix("v1") == true ? [Waiting(at: now - min, chatTitle: "Native iOS app", input: Fixture.variationsInput, requestId: "v1", slot: "b", toolName: variationsTool)] : []
             // `-fixture review -at k1`: Claude shows a running app's knobs, waiting in chat "b".
             let knobs = Fixture.at == "k1" ? [Waiting(at: now - min, chatTitle: "Native iOS app", input: Fixture.knobsInput, requestId: "k1", slot: "b", toolName: knobsTool)] : []
-            m.sync.apply(.waiting(calm ? [] : versions + knobs + threadWaits + waiting, observed: [:]))
+            m.sync.apply(.waiting(calm || five ? [] : versions + knobs + threadWaits + waiting, observed: [:]))
             m.pins.set("d", pinned: true)
             m.seen.markSeen("e", at: now)
         }
@@ -871,7 +888,7 @@
         ]
         // `-at thread-ask`: nothing of its own open, so its thread's question docks where the box is.
         // `-at paused`: nothing open either, so the paused bar shows over the box.
-        if Fixture.at == "thread-ask" || Fixture.at == "paused" || Fixture.at?.hasPrefix("line-") == true {
+        if Fixture.at == "thread-ask" || Fixture.at == "paused" || Fixture.at?.hasPrefix("line-") == true || Fixture.at?.hasPrefix("threads-five") == true {
             v.items.removeLast()
         }
         // `-at plan` (or `plan-open`): no question open, and the plan card over the message box.

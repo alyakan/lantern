@@ -21,8 +21,15 @@ struct ThreadsButton: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Half height to start with; a fixture may start it tall (`-at threads-five-large`).
+    #if DEBUG
+        @State private var detent: PresentationDetent = Fixture.at?.hasSuffix("-large") == true ? .large : .medium
+    #else
+        @State private var detent: PresentationDetent = .medium
+    #endif
     #if DEBUG
         @State private var open = Fixture.at == "threads-open" || Fixture.at?.hasPrefix("coordinator-") == true
+            || (Fixture.at?.hasPrefix("threads-five") == true && Fixture.at?.hasSuffix("-tap") != true)
     #else
         @State private var open = false
     #endif
@@ -48,7 +55,7 @@ struct ThreadsButton: View {
                     }
                     .themed()
                     .environment(model)
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.medium, .large], selection: $detent)
                     .modifier(ZoomOutOfButton(id: "threads", namespace: zoom, reduced: reduceMotion))
                 }
                 #if DEBUG
@@ -132,9 +139,10 @@ private struct ZoomOutOfButton: ViewModifier {
     }
 }
 
-/// A chat's threads in a half sheet, as Claude's projects show them: Threads and Suggested, the threads grouped by what they need
-/// (Waiting on you, Ready to merge, Working, Idle), a card each with the one thing to do, and Resolved folded at the foot. A tap
-/// opens one on top of this chat.
+/// A chat's threads in a half sheet, as Apple's own sheets are: an inset grouped list under a plain title with its close button.
+/// The threads are grouped by what they need (Waiting on you, Ready to merge, Working, Idle), each group oldest thread first, a row
+/// each with the one line of what it does, and Resolved folded at the foot. The approvals switch is the last thing in the list, so
+/// nothing is pinned over a row. A tap opens a thread on top of this chat.
 struct ThreadsSheet: View {
     let slot: String
     /// On an iPad, a coordinator's project is a column of its threads beside its chat: no sheet's frame, the project's name for a
@@ -155,10 +163,10 @@ struct ThreadsSheet: View {
     @State private var problem: String?
     /// What the user just set the approvals switch to, until the Mac's list says so too.
     @State private var approvalsAsked: Bool?
-    /// The full note of the approvals switch is folded away until the user taps its info button.
+    /// The full note of the approvals switch is folded away until the user asks for it.
     @State private var showApprovalsNote = false
 
-    enum Tab { case threads, suggested }
+    enum Tab: Hashable { case threads, suggested }
 
     var body: some View {
         if let column {
@@ -169,28 +177,17 @@ struct ThreadsSheet: View {
             .navigationTitle(column)
             .toolbarTitleDisplayMode(.large)
         } else {
-            VStack(spacing: 14) {
-                HStack(spacing: 10) {
-                    Text("Threads")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(theme.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 6)
-                    Button("Close") { dismiss() }
-                        .font(.lantern(.callout).weight(.medium))
-                        .foregroundStyle(theme.ink)
-                        .padding(.horizontal, 14)
-                        .frame(height: 32)
-                        .background(theme.raised, in: Capsule())
-                        .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 18)
+            NavigationStack {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     content(now: Int(context.date.timeIntervalSince1970 * 1000))
                 }
+                .background(theme.surface)
+                .navigationTitle("Threads")
+                .toolbarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
+                }
             }
-            .background(theme.surface)
             .presentationDragIndicator(.visible)
         }
     }
@@ -201,87 +198,91 @@ struct ThreadsSheet: View {
         let threads = threadsOf(s.chats, lead: slot, now: now, workingSince: s.workingSince, waiting: s.waiting)
         let others = otherChatsOf(s.chats, coordinator: slot, now: now, workingSince: s.workingSince)
         let suggested = suggestionsOf(s.chats, lead: slot)
-        VStack(spacing: 14) {
-            if !suggested.isEmpty { tabs(suggested: suggested.count).padding(.horizontal, 16) }
-            if tab == .suggested, !suggested.isEmpty {
+        let approvals = approvalsSwitchOf(s.chats, slot: slot, macHas: macHasApprovals)
+        let showing = tab == .suggested && !suggested.isEmpty
+        Group {
+            if showing {
                 ScrollView {
                     SuggestedCard(slot: slot, inSheet: true)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 24)
                 }
-            } else if threads != nil || !others.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let threads {
-                            ForEach(threads.groups) { group($0) }
-                            if !threads.resolved.isEmpty { resolvedFold(threads.resolved) }
-                        }
-                        if !others.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                groupTitle("Other chats", dot: theme.faint.opacity(0.6))
-                                ForEach(others) { card($0, resolvable: false) }
-                            }
-                        }
-                        if let problem {
-                            Label(problem, systemImage: "exclamationmark.triangle.fill")
-                                .font(.lantern(.footnote))
-                                .foregroundStyle(theme.del)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 24)
-                }
-                .animation(.smooth(duration: 0.3), value: threads)
-                .animation(.smooth(duration: 0.3), value: others)
-                .animation(.smooth(duration: 0.3), value: showResolved)
+                .safeAreaInset(edge: .top, spacing: 0) { tabs(suggested: suggested.count) }
+            } else if threads != nil || !others.isEmpty || approvals != nil {
+                list(threads: threads, others: others, approvals: approvals, tabs: suggested.isEmpty ? nil : suggested.count)
             } else {
                 ContentUnavailableView("No threads yet", systemImage: "square.stack",
                                        description: Text("Ask for work in the chat. The coordinator hands each area of it to a thread of its own."))
             }
-            if let approvals = approvalsSwitchOf(s.chats, slot: slot, macHas: model.sync.hasAnswerApprovals) { approvalsRow(approvals) }
         }
         .onChange(of: s.chats.first { $0.slot == slot }?.answersApprovals) { approvalsAsked = nil }
     }
 
-    /// "Answer its threads' approvals": one compact row — a short label, the switch, and a one-line caption under it whose info
-    /// button opens the full note. Off until the user turns it on, and only while the chat is on Auto.
-    private func approvalsRow(_ a: ApprovalsSwitch) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    /// The list: a section a group, then the other chats, Resolved, and last the approvals switch. Rows that change group slide to it.
+    private func list(threads: ChatThreads?, others: [ThreadEntry], approvals: ApprovalsSwitch?, tabs suggested: Int?) -> some View {
+        List {
+            if let suggested {
+                tabs(suggested: suggested)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            if let threads {
+                ForEach(threads.groups) { g in
+                    Section {
+                        ForEach(g.rows) { row($0, resolvable: true) }
+                    } header: { groupTitle(g.title, count: g.rows.count, dot: dotColor(g.title)) }
+                }
+                if !threads.resolved.isEmpty { resolvedSection(threads.resolved) }
+            }
+            if !others.isEmpty {
+                Section {
+                    ForEach(others) { row($0, resolvable: false) }
+                } header: { groupTitle("Other chats", count: others.count, dot: theme.faint.opacity(0.6)) }
+            }
+            if let problem {
+                Section {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.lantern(.footnote))
+                        .foregroundStyle(theme.del)
+                        .listRowBackground(Color.clear)
+                }
+            }
+            if let approvals { approvalsSection(approvals) }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .listSectionSpacing(14)
+        .animation(.smooth(duration: 0.35), value: threads)
+        .animation(.smooth(duration: 0.35), value: others)
+        .animation(.smooth(duration: 0.3), value: showResolved)
+    }
+
+    /// "Answer its threads' approvals": a switch in the last section, its one line of what it may allow under it, and the whole note
+    /// one tap away. Off until the user turns it on, and only while the chat is on Auto.
+    private func approvalsSection(_ a: ApprovalsSwitch) -> some View {
+        Section {
             Toggle(isOn: Binding(get: { approvalsAsked ?? a.on }, set: { setApprovals($0) })) {
                 Text("Answer its threads' approvals")
-                    .font(.lantern(.callout).weight(.semibold))
+                    .font(.lantern(.body))
                     .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             }
             .tint(theme.accent)
-            HStack(spacing: 4) {
-                Text(a.short)
-                    .font(.system(size: 12))
-                    .foregroundStyle(a.warns ? theme.accentInk : theme.ink2)
-                    .lineLimit(1)
-                Button {
+            .listRowBackground(theme.raised)
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(showApprovalsNote ? a.note : a.short)
+                    .foregroundStyle(a.warns && !showApprovalsNote ? theme.accentInk : theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(showApprovalsNote ? "Less" : "What it may allow") {
                     withAnimation(.smooth(duration: 0.25)) { showApprovalsNote.toggle() }
-                } label: {
-                    Image(systemName: showApprovalsNote ? "chevron.up.circle" : "info.circle")
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.faint)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("What it may allow")
+                .foregroundStyle(theme.accentInk)
             }
-            if showApprovalsNote {
-                Text(a.note)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(theme.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            .font(.lantern(.footnote))
+            .textCase(nil)
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 12)
-        .background(theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
     }
 
     private func setApprovals(_ on: Bool) {
@@ -300,41 +301,27 @@ struct ThreadsSheet: View {
         }
     }
 
-    /// Threads | Suggested, as a saffron segmented control.
+    /// Threads | Suggested: the system's own segmented control.
     private func tabs(suggested: Int) -> some View {
-        HStack(spacing: 2) {
-            segment("Threads", count: nil, on: tab == .threads) { tab = .threads }
-            segment("Suggested", count: suggested, on: tab == .suggested) { tab = .suggested }
+        Picker("Show", selection: $tab) {
+            Text("Threads").tag(Tab.threads)
+            Text("Suggested · \(suggested)").tag(Tab.suggested)
         }
-        .padding(2)
-        .background(theme.raised.opacity(0.7), in: Capsule())
-        .accessibilityElement(children: .contain)
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
     }
 
-    private func segment(_ title: String, count: Int?, on: Bool, pick: @escaping () -> Void) -> some View {
-        Button(action: pick) {
-            HStack(spacing: 5) {
-                Text(title).fontWeight(on ? .semibold : .regular)
-                if let count { Text("\(count)").monospacedDigit().foregroundStyle(theme.accentInk) }
-            }
-            .font(.lantern(.footnote))
-            .foregroundStyle(on ? theme.ink : theme.ink2)
-            .frame(maxWidth: .infinity)
-            .frame(height: 30)
-            .background(on ? theme.accentSoft : .clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(on ? theme.accent : .clear, lineWidth: 1.5))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
-    }
-
-    private func groupTitle(_ title: String, dot: Color) -> some View {
-        HStack(spacing: 8) {
+    private func groupTitle(_ title: String, count: Int, dot: Color) -> some View {
+        HStack(spacing: 7) {
             Circle().fill(dot).frame(width: 8, height: 8)
-            Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.ink2)
+            Text(title)
+            Text("\(count)").monospacedDigit().foregroundStyle(theme.faint)
         }
-        .padding(.horizontal, 4)
+        .font(.lantern(.footnote).weight(.semibold))
+        .foregroundStyle(theme.ink2)
+        .textCase(nil)
+        .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
 
@@ -347,35 +334,26 @@ struct ThreadsSheet: View {
         }
     }
 
-    private func group(_ g: ThreadGroup) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            groupTitle(g.title, dot: dotColor(g.title))
-            ForEach(g.rows) { card($0, resolvable: true) }
-        }
-    }
-
-    /// The threads marked done: one line saying how many, which opens them.
-    private func resolvedFold(_ rows: [ThreadEntry]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    /// The threads marked done: one row saying how many, which opens them.
+    private func resolvedSection(_ rows: [ThreadEntry]) -> some View {
+        Section {
             Button { showResolved.toggle() } label: {
                 HStack(spacing: 8) {
                     Text("Resolved · \(rows.count)")
-                        .font(.lantern(.footnote))
+                        .font(.lantern(.body))
                         .foregroundStyle(theme.ink2)
                     Spacer(minLength: 6)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(theme.faint)
                         .rotationEffect(.degrees(showResolved ? 90 : 0))
                 }
-                .padding(.horizontal, 14)
-                .frame(height: 40)
                 .contentShape(Rectangle())
-                .background(theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(.plain)
+            .listRowBackground(theme.raised)
             .accessibilityHint(showResolved ? "Folds the resolved threads away" : "Shows the resolved threads")
-            if showResolved { ForEach(rows) { card($0, resolvable: true) } }
+            if showResolved { ForEach(rows) { row($0, resolvable: true) } }
         }
     }
 
@@ -394,6 +372,13 @@ struct ThreadsSheet: View {
         }
     }
 
+    private var macHasApprovals: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.hasAnswerApprovals
+    }
+
     private var mayResolve: Bool {
         #if DEBUG
             if Fixture.requested != nil { return true }
@@ -401,7 +386,8 @@ struct ThreadsSheet: View {
         return model.sync.hasCoordinator
     }
 
-    /// What a card says under the thread's name: what it asks, what it is doing and for how long, or what it last said.
+    /// What a row says under the thread's name: what it asks, or what it is doing in words (and for how long). Never a command: the
+    /// line is `plainStatus`, and with none the thread's state.
     private func sub(_ e: ThreadEntry) -> String? {
         if e.resolved { return e.line }
         if e.status == .needsYou { return e.asks.map { "Asks: \($0)" } ?? e.line ?? "Waiting on you" }
@@ -409,26 +395,27 @@ struct ThreadsSheet: View {
         return e.line ?? e.label
     }
 
-    /// One thread: its name and what it needs, and its one button (Answer when it waits on you). The card opens it.
+    /// One thread: its name, what it does, and what it needs (Answer when it waits on you). The row opens it.
     /// `resolvable`: a thread of this chat (a chat beside it can't be marked resolved).
-    private func card(_ e: ThreadEntry, resolvable: Bool) -> some View {
+    private func row(_ e: ThreadEntry, resolvable: Bool) -> some View {
         let waits = e.status == .needsYou && !e.resolved
         let ready = e.readyToMerge && !e.resolved && !waits
         return Button { pick(e.slot) } label: {
             HStack(spacing: 10) {
                 if e.resolved {
-                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.faint)
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.faint)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(e.title)
-                        .font(.lantern(.body).weight(.semibold))
+                        .font(.lantern(.body).weight(.medium))
                         .foregroundStyle(e.resolved ? theme.ink2 : theme.ink)
                         .lineLimit(1)
                     if let line = sub(e) {
                         Text(line)
-                            .font(.system(size: 12.5))
+                            .font(.lantern(.footnote))
                             .foregroundStyle(theme.ink2)
                             .lineLimit(1)
+                            .contentTransition(.opacity)
                     }
                 }
                 Spacer(minLength: 6)
@@ -437,7 +424,7 @@ struct ThreadsSheet: View {
                         .font(.lantern(.footnote).weight(.semibold))
                         .foregroundStyle(theme.onAccent)
                         .padding(.horizontal, 14)
-                        .frame(height: 32)
+                        .frame(height: 30)
                         .background(theme.accent, in: Capsule())
                 } else if ready {
                     // The merge itself is approved on the Mac.
@@ -446,25 +433,30 @@ struct ThreadsSheet: View {
                         .foregroundStyle(theme.done)
                 } else {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(theme.faint)
                 }
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 12)
-            .padding(.vertical, 11)
-            .frame(minHeight: 56)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
-            .background(theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(waits ? theme.accent.opacity(0.55) : .clear, lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .listRowBackground(theme.raised)
         .contextMenu {
             if mayResolve, resolvable {
                 if e.resolved {
                     Button("Reopen", systemImage: "arrow.uturn.backward") { resolve(e, false) }
                 } else {
                     Button("Resolve", systemImage: "checkmark.circle") { resolve(e, true) }
+                }
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            if mayResolve, resolvable {
+                if e.resolved {
+                    Button("Reopen") { resolve(e, false) }.tint(theme.accent)
+                } else {
+                    Button("Resolve") { resolve(e, true) }.tint(theme.done)
                 }
             }
         }
