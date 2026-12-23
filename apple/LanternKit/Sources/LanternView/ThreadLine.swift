@@ -97,8 +97,8 @@ public func plainStatus(_ c: RemoteChat) -> String? {
         if let name = clean(tool) { return toolVerb(named: name) }
         return isPlainLine(line) ? line : nil
     }
-    // A Mac that doesn't say: a tool's step exists only while a turn goes (the hub clears it at the turn's end), so a thread that is
-    // not working has only words to show.
-    if c.status == .working, let verb = legacyToolStepVerb(line) { return verb }
+    // A Mac that doesn't say: the line may be a tool's step whatever the thread's state (a tool waiting for approval is "needs you" and
+    // still the line), so it is read as one first, and said as its verb.
+    if let verb = legacyToolStepVerb(line) { return verb }
     return isPlainLine(line) ? line : nil
 }

@@ -111,9 +111,9 @@ struct ThreadOrderTests {
         for words in ["Built the form and ran its tests.", "TestFlight 145 is uploaded.", "Read the brief and started.", "Edit done, ExitPlanMode next."] {
             #expect(plainStatus(chat("w1", preview: words, previewTool: "")) == words, "\(words)")
         }
-        // From a Mac that says nothing, a thread that isn't working has no step, only words.
-        for words in ["TestFlight 145 is uploaded.", "Read the brief and started."] {
-            #expect(plainStatus(chat("w1", status: .idle, preview: words)) == words, "\(words)")
+        // From a Mac that says nothing, a tool waiting for approval is the line while the thread "needs you": still only a verb.
+        for (raw, plain) in [("Bash ls foo", "Running a command"), ("Bash git status", "Running a command"), ("Edit src/store.ts", "Editing code"), ("mcp__x__y rm -rf foo", "Using a tool")] {
+            #expect(plainStatus(chat("w1", status: .needsYou, preview: raw)) == plain, "\(raw)")
         }
         // A parked thread never says what it waits on, however plain the text reads.
         let parked = RemoteThreadProgress(done: 0, parked: true, step: nil, total: 1, waitingOn: "the password reset email")
