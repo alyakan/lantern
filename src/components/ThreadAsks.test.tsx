@@ -99,7 +99,7 @@ describe("the stack of ask cards", () => {
 });
 
 describe("ThreadAsks motion", () => {
-  const card = (key: string): AskCard => ({ key, slot: key, name: key, kind: "question", text: `${key}?`, action: "Answer" });
+  const card = (key: string): AskCard => ({ key, slot: key, name: key, kind: "question", text: `${key}?`, action: "Answer", proposal: null });
 
   it("says which way the stack went, and rises for anything else", () => {
     expect(shownWay(0, 1, 3)).toBe("next");

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { initialState, type MergeProposal, type State } from "../store";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
 import { askCardsOf, parentOf, parkedToSeed, threadQuestion, threadsLine, threadsOf, threadsWords } from "./threads";
-import { describeStep } from "./activity";
 import { POST_PREFIX } from "./chatHooks";
 
 const base: State = { ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/p" };
@@ -34,7 +33,7 @@ describe("threadsOf", () => {
     c = set(c, "s1", { proposals: [proposal("w1")] });
     const rows = Object.fromEntries(threadsOf(c, "s1")!.groups.flatMap((g) => g.rows).map((r) => [r.slot, r]));
     expect(rows.w2).toMatchObject({ asks: "Remember the email?", step: null, proposal: null });
-    expect(rows.w3).toMatchObject({ asks: null, since: 42, step: { text: describeStep(tool("t2", "Edit", "/wt/w3/b.ts") as never, "/wt/w3"), count: 2 } });
+    expect(rows.w3).toMatchObject({ asks: null, since: 42, step: { text: "Editing code", count: 2 } });
     expect(rows.w1.proposal?.worker).toBe("w1");
     expect(rows.w1.since).toBeNull();
     expect(threadsOf(set(three(), "w2", asking), "s1")!.groups[0].rows[0].asks).toMatch(/^Asks to use /);

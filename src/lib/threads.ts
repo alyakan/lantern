@@ -1,9 +1,10 @@
 import type { Chats } from "../sessions";
 import type { ChatItem, MergeProposal, ToolItem } from "../store";
-import { describeStep, stepLabel } from "./activity";
+import { stepLabel } from "./activity";
 import { QUESTION_TOOL } from "./questions";
 import type { AccountLine } from "./threadAccounts";
 import { nodeStatus, statusLabel, summaryLine, type NodeStatus } from "./orchestraView";
+import { plainStepText, toolVerb } from "./threadLine";
 
 /**
  * A chat's threads: the chats it started to work on parts of its job in parallel (the backend's workers, `chats.agents`
@@ -35,7 +36,7 @@ export interface ThreadRow {
   progress: ThreadProgress | null;
   /** What it is doing, in a word or two: "Working", "Needs you", "Ready to merge", "Done", "Asleep"… */
   label: string;
-  /** Its latest words, else its step, else its task. */
+  /** Its latest words, else its step said in words (never a command or a path), else its task. */
   line: string;
   branch: string | null;
   /** The user marked it resolved (done): it sits under Resolved until they reopen it. */
@@ -121,13 +122,13 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
       progress,
       pill: pillText({ status, ready, parked, label, asks, progress, jobs: s.backgroundTasks.map((t) => t.description).filter(Boolean) }),
       label,
-      line: summaryLine(s),
+      line: summaryLine(s, 160, toolVerb),
       branch: meta.branch,
       resolved,
       since: lastAsked(s.items),
       asks,
       askKind: ask?.kind ?? null,
-      step: status === "working" || status === "starting" ? stepOf(s.items, s.folder) : null,
+      step: status === "working" || status === "starting" ? stepOf(s.items, progress?.current ?? null) : null,
       proposal,
       ...(accounts[slot] ? { account: accounts[slot] } : {}),
     });
@@ -176,8 +177,11 @@ function asksOf(items: ChatItem[]): { text: string; kind: "question" | "approval
   return { text: `Asks to use ${stepLabel({ type: "tool", id: item.id, name: item.toolName, summary: "", status: "running", output: null, edit: null, children: [] })}`, kind: "approval" };
 }
 
-/** What a working thread is doing now, and how many steps its current turn has taken (subagents' steps not counted). */
-function stepOf(items: ChatItem[], folder: string | null): { text: string; count: number } | null {
+/**
+ * What a working thread is doing now, in words (its checklist's step, else the kind of tool it is in: never the command or the
+ * path), and how many steps its current turn has taken (subagents' steps not counted).
+ */
+function stepOf(items: ChatItem[], current: string | null): { text: string; count: number } | null {
   let start = 0;
   for (let i = items.length - 1; i >= 0; i--) {
     if (items[i].type === "user") {
@@ -187,7 +191,8 @@ function stepOf(items: ChatItem[], folder: string | null): { text: string; count
   }
   const tools = items.slice(start).filter((it): it is ToolItem => it.type === "tool");
   const now = tools.length ? tools[tools.length - 1] : null;
-  return now ? { text: describeStep(now, folder), count: tools.length } : null;
+  const text = plainStepText(current, now);
+  return text ? { text, count: tools.length } : null;
 }
 
 /** "3 threads · 1 needs you · 1 ready to merge · 1 working": the line over a chat's message box. */

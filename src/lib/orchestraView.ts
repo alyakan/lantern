@@ -94,13 +94,13 @@ function lastSaid(items: ChatItem[]): string | null {
   return null;
 }
 
-/** What an agent's summary card says: its latest words, else the step it is on, else what it was asked. */
-export function summaryLine(s: State, max = 160): string {
+/** What an agent's summary card says: its latest words, else the step it is on (`toolLine` says it), else what it was asked. */
+export function summaryLine(s: State, max = 160, toolLine: (tool: Extract<ChatItem, { type: "tool" }>) => string = (t) => `${t.name} ${t.summary}`.trim()): string {
   const clip = (t: string) => (t.length > max ? `${t.slice(0, max).trimEnd()}…` : t);
   const said = lastSaid(outsideHooks(s.items));
   if (said) return clip(said);
   const tool = [...s.items].reverse().find((it): it is Extract<ChatItem, { type: "tool" }> => it.type === "tool");
-  if (tool) return clip(`${tool.name} ${tool.summary}`.trim());
+  if (tool) return clip(toolLine(tool));
   const asked = s.items.find((it) => it.type === "user");
   const first = asked?.type === "user" ? asked.text.split("\n").map((l) => l.trim()).find(Boolean) : undefined;
   return first ? clip(first) : "Waiting to start";
