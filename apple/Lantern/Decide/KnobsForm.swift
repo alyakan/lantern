@@ -42,6 +42,7 @@ struct KnobsForm: View {
     @State private var fresh = false
     /// Which look at the app is the newest: an older one's answer is let go.
     @State private var looks = 0
+    @Environment(\.scenePhase) private var scenePhase
     @State private var turns = 0
 
     init(slot: String, requestId: String, view: KnobsView, sending: Bool, send: @escaping (String, String) -> Void, putBack: @escaping () -> Void) {
@@ -107,6 +108,9 @@ struct KnobsForm: View {
             reeling?.cancel()
             clip.clear()
             fresh = false
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { clip.finishIfStopped() }
         }
         .onChange(of: clip.ready) { _, ready in
             if ready, let settled { screen.picture = settled }
@@ -178,9 +182,9 @@ struct KnobsForm: View {
             Text(knobNoPicture(device: view.device))
                 .font(.lantern(.callout)).foregroundStyle(theme.ink2).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            // It may only have failed just now.
+            // It may only have failed just now. It plays in the app too: there is no Replay until there is a picture.
             if view.preview {
-                Button { look() } label: {
+                Button { tryAgain() } label: {
                     Label("Try again", systemImage: "arrow.clockwise")
                         .font(.lantern(.callout).weight(.semibold))
                         .foregroundStyle(theme.accentInk)
@@ -261,7 +265,7 @@ struct KnobsForm: View {
         if !hasChoices {
             VStack(spacing: 16) {
                 ForEach(knobs, id: \.id) { row($0) }
-                HStack(spacing: 10) { Spacer(minLength: 0); speedControl; replayButton }
+                if canReplay { HStack(spacing: 10) { Spacer(minLength: 0); speedControl; replayButton } }
             }
         } else {
             let open = fineOpen.contains(step) || custom
@@ -285,8 +289,10 @@ struct KnobsForm: View {
                     .buttonStyle(.plain)
                     .accessibilityValue(open ? "Open" : "Closed")
                     Spacer(minLength: 8)
-                    speedControl
-                    replayButton
+                    if canReplay {
+                        speedControl
+                        replayButton
+                    }
                 }
                 if open {
                     VStack(spacing: 16) { ForEach(knobs, id: \.id) { row($0) } }
@@ -318,6 +324,10 @@ struct KnobsForm: View {
         }
     }
 
+    /// Replay and its speed aren't there until there is a picture, for an app that has one to show: without one, Try again is
+    /// the one thing to press.
+    private var canReplay: Bool { !view.preview || screen.picture != nil }
+
     private var replayButton: some View {
         Button { replay() } label: {
             HStack(spacing: 8) {
@@ -338,7 +348,7 @@ struct KnobsForm: View {
     /// 1× or ¼×: a slow look is how a spring is judged. Quiet, beside Replay; not there when nothing plays here.
     @ViewBuilder
     private var speedControl: some View {
-        if view.preview && !reduceMotion && screen.phase != .failed {
+        if view.preview && !reduceMotion {
             HStack(spacing: 0) {
                 ForEach([(Float(1), "1×", "Normal speed"), (Float(0.25), "¼×", "Quarter speed")], id: \.1) { rate, label, name in
                     let on = speed == rate
@@ -421,6 +431,13 @@ struct KnobsForm: View {
 
     private func look() {
         Task { await look(replay: false) }
+    }
+
+    private func tryAgain() {
+        Task {
+            await look(replay: false)
+            await plain()
+        }
     }
 
     private func replay() {
@@ -523,7 +540,12 @@ struct KnobsForm: View {
         } catch {
             guard mine == looks else { return }
             screen.phase = screen.picture == nil ? .failed : .ready
-            if screen.picture != nil { self.error = error.localizedDescription }
+            if screen.picture != nil {
+                self.error = error.localizedDescription
+            } else if replay {
+                // With nothing to show here, what was asked for still plays where the card says to watch it.
+                await plain()
+            }
         }
     }
 

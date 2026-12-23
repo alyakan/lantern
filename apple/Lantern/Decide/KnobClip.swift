@@ -55,6 +55,12 @@ final class KnobClipPlayer {
         player.playImmediately(atRate: rate)
     }
 
+    /// A video stopped part way (leaving the app stops it) shows the end it was heading for, never a frame from the middle.
+    func finishIfStopped() {
+        guard let player, player.timeControlStatus == .paused, let end = player.currentItem?.duration, end.isNumeric, player.currentTime() < end else { return }
+        player.seek(to: end, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
     func shown(_ of: AVPlayer) {
         if of === player { ready = true }
     }
