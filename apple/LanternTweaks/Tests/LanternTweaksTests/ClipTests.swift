@@ -86,6 +86,8 @@ struct ClipTests {
         var cheap = CapturePace()
         cheap.took(0.004)
         #expect(cheap.due(since: 1.0 / 60))
+        // A screen that refreshes 120 times a second still gives 60 pictures, never more: the Mac refuses more than 300.
+        #expect(!cheap.due(since: 1.0 / 120))
         var dear = CapturePace()
         dear.took(0.020)
         #expect(!dear.due(since: 1.0 / 60))

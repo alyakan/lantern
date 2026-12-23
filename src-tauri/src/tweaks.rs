@@ -374,6 +374,10 @@ const FILM_LINE_MAX: usize = 3 << 20;
 const FILM_BYTES_MAX: usize = 2_000_000;
 const FILM_AT_MAX_MS: u64 = 3_000;
 const FILM_SECONDS: u64 = 10;
+/// A recording takes longer than a film: it runs until the screen is still (4 s at most), and where the quick way of drawing
+/// turns out wrong it is taken over again the other way. That is about 11 s at worst (7.6 s measured on the Simulator). A phone
+/// waits 45 s, which covers the recording that is out and the newest one waiting behind it.
+const RECORD_SECONDS: u64 = 20;
 /// What an app's package says of a request it has never heard of. A package too old to show the screen says it to `snapshot`.
 const UNKNOWN_OP: &str = "That isn't a request this app understands.";
 /// The longest an app's own words about why it refused are shown: they go on a card and to a phone.
@@ -548,7 +552,7 @@ impl Link {
 
     /// Plays the app's animation again and records its screen until it is still.
     pub async fn record(&mut self) -> Result<Look, String> {
-        let reply = self.call_within(json!({"op": "record"}), FILM_SECONDS, FILM_LINE_MAX).await?;
+        let reply = self.call_within(json!({"op": "record"}), RECORD_SECONDS, FILM_LINE_MAX).await?;
         look_of(&reply)
     }
 
@@ -914,7 +918,7 @@ mod tests {
             let mut direct = Link::connect(&link.target, &link.app).await.unwrap();
             if direct.records {
                 let started = std::time::Instant::now();
-                let reply = direct.call_within(json!({"op": "record"}), FILM_SECONDS, FILM_LINE_MAX).await.unwrap();
+                let reply = direct.call_within(json!({"op": "record"}), RECORD_SECONDS, FILM_LINE_MAX).await.unwrap();
                 let look = look_of(&reply).unwrap();
                 let video = look.video.unwrap();
                 println!("video: {} base64 bytes ({} of the mp4) + {} of its last picture, {}x{}, {} ms, asked for {} ms, the app says {}", video.data.len(), video.data.len() / 4 * 3, look.frames[0].data.len(), video.width, video.height, video.duration_ms, started.elapsed().as_millis(), reply["stats"]);

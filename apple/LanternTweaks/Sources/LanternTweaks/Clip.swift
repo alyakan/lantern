@@ -41,8 +41,9 @@ struct CapturePace {
     mutating func took(_ seconds: Double) { cost = cost == 0 ? seconds : cost * 0.7 + seconds * 0.3 }
 
     func due(since: Double) -> Bool {
-        // Half a refresh of slack, as the refreshes never fall exactly where the sum says.
-        since >= min(max(cost * 2, Self.fastest), Self.slowest) - Self.fastest / 2
+        // Half a refresh of slack, as the refreshes never fall exactly where the sum says; never so much that a screen refreshing
+        // faster than 60 a second gives more pictures than that.
+        since >= max(min(max(cost * 2, Self.fastest), Self.slowest) - Self.fastest / 2, Self.fastest * 0.8)
     }
 }
 
