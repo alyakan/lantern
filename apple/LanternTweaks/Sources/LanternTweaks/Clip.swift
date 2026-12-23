@@ -17,8 +17,15 @@ struct StillJudge {
     var opening = 0.15
     /// How long a first movement is waited for.
     var waitForMotion = 1.5
+    /// How long the video goes on past the last change large enough to see.
+    var tail = 0.3
     private var lastChange = 0.0
     private var moved = false
+
+    /// Where the video ends: soon after the last change the eye could find (`PictureChange.seen`), though the recording went on
+    /// while anything at all still stirred, such as a spring's last shimmer of less than a pixel. Never past what was recorded,
+    /// nor shorter than `atLeast`.
+    func end(recorded: Double, lastSeen: Double) -> Double { min(recorded, max(atLeast, lastSeen + tail)) }
 
     /// `time` is seconds since the recording began; `changed` whether the screen has moved since the last picture it moved in.
     mutating func done(at time: Double, changed: Bool) -> Bool {
@@ -86,6 +93,48 @@ enum PictureChange {
         }
         return false
     }
+
+    /// Whether one picture shows something the other doesn't have within a pixel of it: a movement of a pixel or more, or a
+    /// change of shade. A shift of less than a pixel redraws the edges it crosses, by a lot where they are sharp, and is not
+    /// seen. Told both ways, so a hairline that goes is seen as much as one that comes.
+    ///
+    /// Only the runs of bytes that differ are looked through, and only so many of them, as this too runs between two frames of
+    /// a Debug build: more stirring than that is taken as seen, which leaves the video as long as it was recorded.
+    static func seen(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer, rows: Int, used: Int, stride: Int) -> Bool {
+        var off = 0, looked = 0
+        for y in 0..<rows {
+            let left = a + y * stride, right = b + y * stride
+            if memcmp(left, right, used) == 0 { continue }
+            for start in Swift.stride(from: 0, to: used, by: 16) {
+                let end = min(start + 16, used)
+                if memcmp(left + start, right + start, end - start) == 0 { continue }
+                looked += 1
+                if looked > 4_000 { return true }
+                for x in start..<end {
+                    let one = left.load(fromByteOffset: x, as: UInt8.self), two = right.load(fromByteOffset: x, as: UInt8.self)
+                    if one > two ? one - two <= 6 : two - one <= 6 { continue }
+                    if around(b, x: x, y: y, rows: rows, used: used, stride: stride, holds: one), around(a, x: x, y: y, rows: rows, used: used, stride: stride, holds: two) { continue }
+                    off += 1
+                    if off > 12 { return true }
+                }
+            }
+        }
+        return false
+    }
+
+    /// Whether `value` lies among what `picture` holds around byte `x` of row `y` (that pixel and its neighbours, the same
+    /// colour of each), give or take the noise.
+    private static func around(_ picture: UnsafeRawPointer, x: Int, y: Int, rows: Int, used: Int, stride: Int, holds value: UInt8) -> Bool {
+        var low = UInt8.max, high = UInt8.min
+        for row in max(0, y - 1)...min(rows - 1, y + 1) {
+            for at in Swift.stride(from: x - 4, through: x + 4, by: 4) where at >= 0 && at < used {
+                let found = picture.load(fromByteOffset: row * stride + at, as: UInt8.self)
+                low = min(low, found)
+                high = max(high, found)
+            }
+        }
+        return Int(value) >= Int(low) - 6 && Int(value) <= Int(high) + 6
+    }
 }
 
 /// Whether the screen has moved, told against the last picture that counted as a movement rather than the one just before, so a
@@ -93,6 +142,10 @@ enum PictureChange {
 struct ChangeWatch {
     /// Held on to, so the writer's pool can't hand it out to be drawn over.
     private var reference: CVPixelBuffer?
+    /// Only what the eye could see counts (`PictureChange.seen`): for where the video ends, never for when to stop.
+    private let seenOnly: Bool
+
+    init(seenOnly: Bool = false) { self.seenOnly = seenOnly }
 
     mutating func changed(_ now: CVPixelBuffer) -> Bool {
         guard let before = reference else {
@@ -106,7 +159,8 @@ struct ChangeWatch {
             CVPixelBufferUnlockBaseAddress(before, .readOnly)
         }
         guard let a = CVPixelBufferGetBaseAddress(before), let b = CVPixelBufferGetBaseAddress(now) else { return true }
-        let moved = PictureChange.differs(a, b, rows: CVPixelBufferGetHeight(now), used: CVPixelBufferGetWidth(now) * 4, stride: CVPixelBufferGetBytesPerRow(now))
+        let compare = seenOnly ? PictureChange.seen : PictureChange.differs
+        let moved = compare(a, b, CVPixelBufferGetHeight(now), CVPixelBufferGetWidth(now) * 4, CVPixelBufferGetBytesPerRow(now))
         if moved { reference = now }
         return moved
     }
@@ -264,6 +318,9 @@ final class TweakRecorder: NSObject {
     private var done: CheckedContinuation<Void, Never>?
     private var judge = StillJudge()
     private var watch = ChangeWatch()
+    /// Watches beside `watch` for changes the eye could find, and when the last one was.
+    private var eye = ChangeWatch(seenOnly: true)
+    private var lastSeen = 0.0
     private var pace = CapturePace()
     private var previous: CVPixelBuffer?
     private var missed = false
@@ -351,6 +408,7 @@ final class TweakRecorder: NSObject {
         // The screen as it was, then the replay.
         guard take(at: 0), let first = previous else { writer.cancel(); return .failed }
         _ = watch.changed(first)
+        _ = eye.changed(first)
         replay()
         // An app sent to the background gets no refreshes: the recording still ends.
         let patience = Task { [weak self] in
@@ -369,7 +427,8 @@ final class TweakRecorder: NSObject {
         // What settled on screen is checked too: something the quick way can't draw may have come with the animation.
         if way == .layers, !missed { missed = !settledAsShown() }
         if missed { writer.cancel(); return .missed }
-        let duration = max(end, last) + CapturePace.fastest
+        // What stirred after the last change that can be seen is cut from the video; the still is the screen as it ended.
+        let duration = judge.end(recorded: max(end, last) + CapturePace.fastest, lastSeen: lastSeen)
         guard let video = await writer.finish(at: duration), let still = jpeg() else { return .failed }
         let stats: [String: Any] = [
             "drawn": way == .layers ? "layers" : "screen",
@@ -392,6 +451,7 @@ final class TweakRecorder: NSObject {
         guard time > last, pace.due(since: time - last) else { return }
         if way == .layers, Self.hasUndrawable(window.layer) { missed = true; stop(); return }
         guard take(at: time), let now = previous else { stop(); return }
+        if eye.changed(now) { lastSeen = time }
         if judge.done(at: time, changed: watch.changed(now)) { end = time; stop() }
     }
 

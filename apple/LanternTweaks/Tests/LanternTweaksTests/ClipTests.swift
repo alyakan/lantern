@@ -62,6 +62,12 @@ struct ClipTests {
         var seen = 0
         for step in 1...40 where watch.changed(try shade(writer, 40 + step * 2)) { seen += 1 }
         #expect(seen >= 8)
+        // The eye sees it too, so the video is not ended while it goes on.
+        var eye = ChangeWatch(seenOnly: true)
+        _ = eye.changed(try shade(writer, 40))
+        var toTheEye = 0
+        for step in 1...40 where eye.changed(try shade(writer, 40 + step * 2)) { toTheEye += 1 }
+        #expect(toTheEye >= 8)
         // And a part that only shimmers by a level stays still.
         var still = ChangeWatch()
         _ = still.changed(try shade(writer, 100))
@@ -121,6 +127,58 @@ struct ClipTests {
         #expect(!differs(base, padding))
     }
 
+    /// Dark on the left, light on the right, and between them one column of pixels that is part of each: how an edge that
+    /// lies between two pixels is drawn.
+    private func edge(at column: Int, mix: UInt8) -> [UInt8] {
+        var picture = [UInt8](repeating: 255, count: 64 * 64)
+        for y in 0..<64 {
+            for x in 0..<16 {
+                for c in 0..<4 { picture[y * 64 + x * 4 + c] = x < column ? 0 : x == column ? mix : 255 }
+            }
+        }
+        return picture
+    }
+
+    private func seen(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+        a.withUnsafeBytes { left in b.withUnsafeBytes { right in PictureChange.seen(left.baseAddress!, right.baseAddress!, rows: 64, used: 64, stride: 64) } }
+    }
+
+    @Test func aShiftOfLessThanAPixelIsTooSmallToSeeHoweverSharpTheEdge() {
+        // A third of a pixel on every row: 72 levels at the edge, and nothing the eye finds.
+        #expect(!seen(edge(at: 8, mix: 128), edge(at: 8, mix: 200)))
+        // All but a whole pixel.
+        #expect(!seen(edge(at: 8, mix: 250), edge(at: 9, mix: 250)))
+        // Two pixels is movement.
+        #expect(seen(edge(at: 8, mix: 128), edge(at: 10, mix: 128)))
+    }
+
+    @Test func aHairlineThatComesOrGoesAndAFaintFillAreSeen() {
+        let plain = [UInt8](repeating: 200, count: 64 * 64)
+        var line = plain
+        for y in 0..<64 { for c in 0..<3 { line[y * 64 + 20 + c] = 40 } }
+        #expect(seen(plain, line))
+        #expect(seen(line, plain))
+        #expect(seen(plain, [UInt8](repeating: 208, count: 64 * 64)))
+        #expect(!seen(plain, [UInt8](repeating: 203, count: 64 * 64)))
+    }
+
+    @Test func moreStirringThanCanBeLookedThroughInTimeCountsAsSeen() {
+        // A shimmer of one level over a whole screen: looking through all of it would hold up the app's next frame, so it is
+        // taken as seen, which only leaves the video as long as it was recorded.
+        let a = [UInt8](repeating: 100, count: 1024 * 200), b = [UInt8](repeating: 101, count: 1024 * 200)
+        #expect(a.withUnsafeBytes { left in b.withUnsafeBytes { right in PictureChange.seen(left.baseAddress!, right.baseAddress!, rows: 200, used: 1024, stride: 1024) } })
+    }
+
+    @Test func theVideoEndsSoonAfterTheLastChangeThatCanBeSeen() {
+        let judge = StillJudge()
+        // A spring whose last visible swing was at 2.2 s, recorded to 3.7 s while it shimmered.
+        #expect(abs(judge.end(recorded: 3.7, lastSeen: 2.2) - 2.5) < 0.001)
+        // Never shorter than a recording may be, and never longer than what was recorded.
+        #expect(judge.end(recorded: 1.5, lastSeen: 0) == judge.atLeast)
+        #expect(judge.end(recorded: 4, lastSeen: 3.9) == 4)
+        #expect(judge.end(recorded: 0.4, lastSeen: 0) == 0.4)
+    }
+
     @Test func theQuickWayIsBelievedOnlyWhenItShowsWhatTheScreenShows() {
         func share(_ a: [UInt8], _ b: [UInt8]) -> Double {
             a.withUnsafeBytes { left in b.withUnsafeBytes { right in PictureChange.mismatch(left.baseAddress!, right.baseAddress!, width: 16, height: 16, stride: 64) } }
@@ -156,6 +214,23 @@ struct ClipTests {
         #expect(abs(duration - 0.5) < 0.05)
         let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
         #expect(try await track.load(.naturalSize) == CGSize(width: 64, height: 128))
+    }
+
+    @Test func aRecordingEndedBeforeItsLastPicturesPlaysOnlyUpToThere() async throws {
+        let writer = try #require(ClipWriter(width: 64, height: 128))
+        for i in 0..<30 {
+            let buffer = try #require(writer.buffer())
+            CVPixelBufferLockBaseAddress(buffer, [])
+            memset(CVPixelBufferGetBaseAddress(buffer)!, Int32(i * 8), CVPixelBufferGetBytesPerRow(buffer) * CVPixelBufferGetHeight(buffer))
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            writer.append(buffer, at: Double(i) / 60)
+        }
+        let data = try #require(await writer.finish(at: 0.25))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("clip-test-\(UUID().uuidString).mp4")
+        try data.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let duration = try await AVURLAsset(url: file).load(.duration).seconds
+        #expect(abs(duration - 0.25) < 0.02)
     }
 }
 #endif
