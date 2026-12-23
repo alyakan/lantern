@@ -46,12 +46,19 @@ function unmarked(text: string, code: (body: string) => string): string {
     .trim();
 }
 
+/**
+ * How much of a text is read at most. The patterns here look ahead for a mark's other half, which over a huge text full of
+ * unpaired marks takes seconds, on the thread that draws the window; a row shows one line of it.
+ */
+const READ_MESSAGE = 6000;
+const READ_LINE = 2000;
+
 /** A question or a reason with its Markdown marks taken off, every word of it kept. */
-export const plainMarkdown = (text: string): string => unmarked(text.replace(/^\s*(#{1,6}|>)\s+/gm, ""), (body) => body);
+export const plainMarkdown = (text: string): string => unmarked(text.slice(0, READ_LINE).replace(/^\s*(#{1,6}|>)\s+/gm, ""), (body) => body);
 
 /** `text` without its marks when it reads as words all through, else "". */
 export function plainWords(text: string): string {
-  const marked = unmarked(text, (body) => (readsAsWords(body) ? body : TECH));
+  const marked = unmarked(text.slice(0, READ_LINE), (body) => (readsAsWords(body) ? body : TECH));
   return technical(marked) ? "" : marked;
 }
 
@@ -59,6 +66,7 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 
 export function gist(markdown: string, max = 200): string {
   const lines = markdown
+    .slice(0, READ_MESSAGE)
     .replace(/<!--[\s\S]*?(-->|$)/g, "")
     // Fenced code, and one still being written.
     .replace(/^[ \t]*(```|~~~)[\s\S]*?(^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, "")

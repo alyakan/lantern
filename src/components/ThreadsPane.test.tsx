@@ -158,6 +158,18 @@ describe("a coordinator's Threads tab", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("keeps the menu open while something else scrolls, and drops it when its own list does", () => {
+    show();
+    openMenu("Insights tab");
+    // The chat beside the pane scrolls all the time while Claude writes.
+    const chat = document.body.appendChild(document.createElement("div"));
+    fireEvent.scroll(chat);
+    expect(screen.getByRole("menu", { name: "Insights tab actions" })).toBeInTheDocument();
+    chat.remove();
+    fireEvent.scroll(document.querySelector(".tp-list")!);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("folds resolved threads, which open and reopen", () => {
     const { onOpen, onResolve } = show();
     const fold = screen.getByRole("button", { name: /Resolved/ });

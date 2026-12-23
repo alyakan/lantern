@@ -59,4 +59,13 @@ describe("a thread's report as one plain line", () => {
     expect(plainWords("Delete `src/old.ts` too?")).toBe("");
     expect(plainWords("Keep the old lock for hand runs?")).toBe("Keep the old lock for hand runs?");
   });
+
+  it("reads only the start of a huge message, so no text can hang the list", () => {
+    const hostile = "Done with it. " + "[".repeat(100_000) + " **a".repeat(50_000);
+    const began = Date.now();
+    expect(gist(hostile)).toContain("Done with it.");
+    expect(plainMarkdown(hostile).length).toBeLessThanOrEqual(2000);
+    expect(plainWords(hostile).length).toBeLessThanOrEqual(2000);
+    expect(Date.now() - began).toBeLessThan(1000);
+  });
 });

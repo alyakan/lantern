@@ -3994,6 +3994,8 @@ button.permission-quiet { color: var(--text-2); }
 .tp-glyph, .tp-main { position: relative; pointer-events: none; }
 .tp-main button, .tp-main .thread-account, .tp-main .tp-problem, .tp-main .tp-confirm { pointer-events: auto; }
 .tp-glyph { display: flex; align-items: center; justify-content: center; height: calc(20px * var(--font-scale)); margin-top: 8px; }
+/* A dot here says its state by colour alone: in a list, nothing pulses. */
+.tp-glyph .node-dot { animation: none; }
 .tp-hollow { width: 8px; height: 8px; box-sizing: border-box; border: 1.5px solid var(--faint); border-radius: 50%; }
 .tp-main { min-width: 0; padding: 8px 0; border-top: 1px solid transparent; }
 .tp-item + .tp-item .tp-main { border-top-color: var(--line); }

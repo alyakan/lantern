@@ -258,15 +258,17 @@ function ReadyRow({ row, group, now, moved, onSettled, onOpen, onResolve, onRetr
 function Row({ name, group, glyph, age, line, tone, account, action, extras, after, menu, onOpen, moved, onSettled }: { name: string; group: string; glyph: ReactNode; age?: string | null; line?: ReactNode; tone?: "lit" | "bad" | "why"; account?: ReactNode; action?: ReactNode; extras?: ReactNode; after?: ReactNode; menu: AgentMenuItem[]; onOpen?: () => void; moved?: boolean; onSettled?: () => void }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const lineId = useId();
+  const item = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (!at) return;
-    // The menu stays where it was asked for: a list scrolled from under it takes it away.
-    const close = () => setAt(null);
+    // The menu stays where it was asked for: its own list scrolled from under it takes it away. Anything else that
+    // scrolls (the chat, following Claude as it writes) doesn't.
+    const close = (e: Event) => e.target instanceof Node && e.target.contains(item.current) && setAt(null);
     document.addEventListener("scroll", close, true);
     return () => document.removeEventListener("scroll", close, true);
   }, [at]);
   return (
-    <li className="tp-item">
+    <li className="tp-item" ref={item}>
       <article
         className={`tp-row ${group}${moved ? " moved" : ""}${at ? " menu-open" : ""}`}
         aria-label={name}
@@ -296,7 +298,8 @@ function Row({ name, group, glyph, age, line, tone, account, action, extras, aft
                 onClick={(e) => {
                   if (at) return setAt(null);
                   const box = e.currentTarget.getBoundingClientRect();
-                  setAt({ x: box.right - MENU_WIDTH, y: box.bottom + 4 });
+                  // Over the row's button rather than just short of it.
+                  setAt({ x: box.right - MENU_WIDTH, y: box.bottom - 2 });
                 }}
               >
                 <svg width="14" height="4" viewBox="0 0 14 4" aria-hidden="true" fill="currentColor">
