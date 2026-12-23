@@ -1104,6 +1104,10 @@ impl LiveActivities {
                 self.stops.lock().unwrap().ended(slot);
                 code.is_some_and(|c| c != 0).then_some(Next::End(Status::Failed))
             }
+            UiEvent::ProviderChanged { .. } | UiEvent::AgentStopped { .. } | UiEvent::AgentAsleep { asleep: true } => {
+                self.stops.lock().unwrap().over(slot);
+                None
+            }
             _ => None,
         }
     }
@@ -1692,6 +1696,20 @@ pub(crate) mod tests {
         r.event("a", UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }).await;
         r.event("a", done(true)).await;
         assert_eq!(props(&r.sent().last().unwrap().1)["status"], "done");
+    }
+
+    // A claude taken away mid-stop (a restart, a Lead's stop, a sleep) takes the stop with it.
+    #[tokio::test]
+    async fn a_stop_goes_with_the_claude_it_was_for() {
+        for taken in [UiEvent::ProviderChanged { provider: crate::provider::ProviderId::Claude.info(), key: "claude".into() }, UiEvent::AgentStopped { reason: None }, UiEvent::AgentAsleep { asleep: true }] {
+            let r = rig();
+            r.card("phone-1", "a");
+            r.event("a", go()).await;
+            r.event("a", UiEvent::TurnStopping).await;
+            r.event("a", taken.clone()).await;
+            r.event("a", done(true)).await;
+            assert_eq!(props(&r.sent().last().unwrap().1)["status"], "failed", "{taken:?}");
+        }
     }
 
     #[tokio::test]

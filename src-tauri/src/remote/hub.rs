@@ -191,6 +191,9 @@ struct Log {
     failed: bool,
     /// The user pressed Stop on the turn in flight (the window's `stopRequested`): the session ending next is that, not a failure.
     stopping: bool,
+    /// A message sent mid-turn that claude hasn't been seen to read (no tool step ended since): if it wasn't, claude runs it
+    /// as a turn of its own after this one, and says so only by starting it.
+    unread: bool,
 }
 
 impl Log {
@@ -363,6 +366,7 @@ impl Log {
             UiEvent::UserText { text, .. } => {
                 // A message sent mid-turn leaves a stop of that turn standing.
                 self.stopping &= self.working;
+                self.unread |= self.working;
                 self.working = true;
                 if self.first_prompt.is_none() {
                     self.first_prompt = title_from(text);
@@ -373,6 +377,7 @@ impl Log {
             UiEvent::Thinking { parent: None } | UiEvent::TextDelta { parent: None, .. } | UiEvent::ToolStarted { parent: None, .. } => self.working = true,
             // Both Claude's /compact and Codex's compaction end with a turn's end, which makes the chat free again.
             UiEvent::Compacting => self.working = true,
+            UiEvent::ToolFinished { parent: None, is_error: false, .. } => self.unread = false,
             // Only ever set, as the window does: a Stop with no turn running is nothing, and one before it isn't undone by it.
             UiEvent::TurnStopping => self.stopping |= self.working,
             UiEvent::TurnDone { context_window, .. } => {
@@ -389,11 +394,14 @@ impl Log {
             UiEvent::SessionStarted { session_id, cwd, .. } => {
                 (self.ended, self.asleep, self.failed, self.stopping) = (false, false, false, false);
                 self.pending.clear();
+                if self.unread && !self.working {
+                    (self.unread, self.working) = (false, true);
+                }
                 self.session_id = Some(session_id.clone());
                 self.folder.get_or_insert_with(|| cwd.clone());
             }
             UiEvent::SessionEnded { .. } => {
-                (self.working, self.ended) = (false, true);
+                (self.working, self.ended, self.unread) = (false, true, false);
                 self.failed = !self.stopping;
                 self.pending.clear();
                 self.background.clear();
@@ -403,11 +411,21 @@ impl Log {
                 self.asleep = *asleep;
                 if *asleep {
                     self.background.clear();
+                    (self.working, self.stopping, self.unread) = (false, false, false);
                 }
+            }
+            // Lantern stopped its claude: no turn's end or session's end says so.
+            UiEvent::AgentStopped { .. } => {
+                (self.working, self.stopping, self.unread) = (false, false, false);
+                self.pending.clear();
             }
             UiEvent::BackgroundTasks { tasks } => self.background = tasks.clone(),
             UiEvent::ThreadParked { parked } => self.parked = *parked,
-            UiEvent::ProviderChanged { .. } => { self.commands = None; self.context = None; self.window = None; },
+            // Said when a claude starts (see launch_held): the one before it took its turn, a stop of it and what it hadn't read.
+            UiEvent::ProviderChanged { .. } => {
+                (self.commands, self.context, self.window) = (None, None, None);
+                (self.working, self.stopping, self.unread) = (false, false, false);
+            }
             UiEvent::ConversationReset => {
                 self.session_id = None;
                 self.first_prompt = None;
@@ -1394,6 +1412,41 @@ mod tests {
         hub.opened("a", "/p");
         feed(&hub, "a", vec![user("go"), UiEvent::TurnStopping, user("and this"), done(), UiEvent::SessionEnded { code: Some(137), stderr_tail: String::new() }]);
         assert!(!hub.chat("a").unwrap().failed);
+    }
+
+    // A claude taken away mid-turn (a restart, a Lead's stop, a sleep) takes its work and any stop of it along: the chat
+    // isn't left working, and what fails after isn't passed off as the user's stop.
+    #[test]
+    fn a_stop_and_the_work_go_with_the_claude_they_were_for() {
+        for taken in [UiEvent::ProviderChanged { provider: crate::provider::ProviderId::Claude.info(), key: "claude".into() }, UiEvent::AgentStopped { reason: None }, UiEvent::AgentAsleep { asleep: true }] {
+            let hub = hub();
+            hub.opened("a", "/p");
+            feed(&hub, "a", vec![user("go"), UiEvent::TurnStopping, taken.clone()]);
+            assert_ne!(hub.chat("a").unwrap().status, ChatStatus::Working, "{taken:?}");
+            feed(&hub, "a", vec![UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }]);
+            assert!(hub.chat("a").unwrap().failed, "{taken:?}");
+        }
+    }
+
+    // A message sent mid-turn that claude didn't read runs as a turn of its own, which it only says by starting one.
+    #[test]
+    fn a_message_taken_up_as_a_turn_of_its_own_shows_the_chat_working() {
+        let start = || UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() };
+        let read = || UiEvent::ToolFinished { parent: None, tool_use_id: "t".into(), is_error: false, output: String::new() };
+        let working = |events: Vec<UiEvent>| {
+            let hub = hub();
+            hub.opened("a", "/p");
+            feed(&hub, "a", events);
+            hub.chat("a").unwrap().status == ChatStatus::Working
+        };
+        assert!(working(vec![user("go"), delta("b", "Looking"), user("and this"), done(), start()]));
+        // Read during its turn, or with nothing sent mid-turn, no turn follows: a start says nothing of work.
+        assert!(!working(vec![user("go"), user("and this"), read(), done(), start()]));
+        assert!(!working(vec![user("go"), done(), start()]));
+        // Its claude gone, the message went with it: the next claude's start is no turn of it.
+        for taken in [UiEvent::ProviderChanged { provider: crate::provider::ProviderId::Claude.info(), key: "claude".into() }, UiEvent::AgentStopped { reason: None }, UiEvent::AgentAsleep { asleep: true }, UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }] {
+            assert!(!working(vec![user("go"), user("and this"), taken.clone(), start()]), "{taken:?}");
+        }
     }
 
     #[test]

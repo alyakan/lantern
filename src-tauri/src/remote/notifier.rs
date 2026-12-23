@@ -233,6 +233,7 @@ impl Notifier {
                 }
             }
             UiEvent::TurnStopping => self.stops.lock().unwrap().stopping(slot),
+            UiEvent::ProviderChanged { .. } | UiEvent::AgentStopped { .. } | UiEvent::AgentAsleep { asleep: true } => self.stops.lock().unwrap().over(slot),
             // A new message starts a new turn (unless one is going), and a new claude starts over.
             UiEvent::UserText { .. } => {
                 self.stops.lock().unwrap().begins(slot);
@@ -849,6 +850,20 @@ pub(crate) mod tests {
         r.event("a", done(false)).await;
         r.event("a", UiEvent::SessionEnded { code: Some(137), stderr_tail: String::new() }).await;
         assert!(r.pushed().is_empty());
+    }
+
+    // A chat's claude can be taken away mid-stop with no turn's end or session's end said (a restart, a Lead's stop, a
+    // sleep): the stop goes with it, and what fails after is news.
+    #[tokio::test]
+    async fn a_stop_goes_with_the_claude_it_was_for() {
+        for taken in [UiEvent::ProviderChanged { provider: crate::provider::ProviderId::Claude.info(), key: "claude".into() }, UiEvent::AgentStopped { reason: None }, UiEvent::AgentAsleep { asleep: true }] {
+            let r = rig(1);
+            r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0 }).await;
+            r.event("a", UiEvent::TurnStopping).await;
+            r.event("a", taken.clone()).await;
+            r.event("a", UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }).await;
+            assert_eq!(r.pushed().len(), 1, "{taken:?}");
+        }
     }
 
     #[tokio::test]

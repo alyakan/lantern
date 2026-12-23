@@ -67,6 +67,13 @@ impl Stops {
         self.going.remove(slot);
         self.marked.remove(slot)
     }
+
+    /// Lantern stopped the claude the turn was in, or put it to sleep, or starts another: no turn's end or session's end
+    /// says so, and neither the turn nor a stop of it is carried to what comes next.
+    pub fn over(&mut self, slot: &str) {
+        self.going.remove(slot);
+        self.marked.remove(slot);
+    }
 }
 
 /// The port Lantern listens on for phones while Remote control is on (Bonjour says it too).
