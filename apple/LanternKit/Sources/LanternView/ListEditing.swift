@@ -3,6 +3,9 @@
 /// The box holds "• " for a bullet and "1. " for a number; `sentList` turns the bullets back into markdown's on the way out.
 /// Every rule is keyed on what one change did (typed, pasted or deleted), never on what the text merely says, so a change the
 /// rules made themselves does nothing more.
+///
+/// What is sent is what the person typed or pasted. The only text written here is the marker they just asked for, and the
+/// numbers of the one list they are editing.
 
 /// The two kinds of list the message box makes.
 public enum ListKind: Sendable { case bullet, number }
@@ -26,7 +29,15 @@ private struct Marker {
     var number: Int?
     /// The indent, the sign (and the number) and the space: where the item's words begin.
     var length: Int
+    /// The space after the sign: `markerSpace` when the box wrote the marker.
+    var space: Character
 }
+
+/// The space in a marker the box wrote: it looks like any other, and tells what the box wrote from what was typed or pasted
+/// (a pasted "• item" must go out as it came).
+private let markerSpace: Character = "\u{2004}"
+
+private func isMarkerSpace(_ c: Character?) -> Bool { c == " " || c == markerSpace }
 
 private func indentOf(_ line: [Character]) -> Int { line.prefix { $0 == " " || $0 == "\t" }.count }
 
@@ -36,13 +47,14 @@ private func markerOf(_ line: [Character]) -> Marker? {
     let rest = line.dropFirst(indent)
     guard let first = rest.first else { return nil }
     if "•-*".contains(first) {
-        guard rest.dropFirst().first == " " else { return nil }
-        return Marker(indent: indent, sign: first, length: indent + 2)
+        guard let space = rest.dropFirst().first, isMarkerSpace(space) else { return nil }
+        return Marker(indent: indent, sign: first, length: indent + 2, space: space)
     }
     let digits = rest.prefix { $0.isASCII && $0.isNumber }
     let after = rest.dropFirst(digits.count)
-    guard (1 ... 3).contains(digits.count), let sign = after.first, ".)".contains(sign), after.dropFirst().first == " " else { return nil }
-    return Marker(indent: indent, sign: sign, number: Int(String(digits)), length: indent + digits.count + 2)
+    guard (1 ... 3).contains(digits.count), let sign = after.first, ".)".contains(sign), let space = after.dropFirst().first,
+          isMarkerSpace(space) else { return nil }
+    return Marker(indent: indent, sign: sign, number: Int(String(digits)), length: indent + digits.count + 2, space: space)
 }
 
 private func linesOf(_ text: [Character]) -> [[Character]] {
@@ -51,13 +63,37 @@ private func linesOf(_ text: [Character]) -> [[Character]] {
 
 private func joined(_ lines: [[Character]]) -> String { String(lines.joined(separator: "\n")) }
 
-/// Which lines are a code fence or inside one: no list rule touches those.
+/// How far in a line's words start, a tab reaching the next fourth column.
+private func columns(_ line: [Character]) -> Int {
+    line.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $1 == "\t" ? ($0 / 4 + 1) * 4 : $0 + 1 }
+}
+
+/// Which lines are code, so no list rule touches them: a fence (of backticks or tildes) and what it holds up to one of its own
+/// kind at least as long, and a line indented four or more that isn't under a list item.
 private func codeLines(_ lines: [[Character]]) -> [Bool] {
-    var inside = false
+    var fence: (mark: Character, count: Int, indent: Int)?
+    var underItem = false
     return lines.map { line in
-        guard line.drop(while: { $0 == " " }).starts(with: "```") else { return inside }
-        inside.toggle()
-        return true
+        let indent = columns(line)
+        let rest = line.drop { $0 == " " || $0 == "\t" }
+        let run = rest.prefix { $0 == rest.first }.count
+        if let open = fence {
+            if rest.first == open.mark, run >= open.count, indent <= open.indent + 3, rest.dropFirst(run).allSatisfy(\.isWhitespace) { fence = nil }
+            return true
+        }
+        guard let first = rest.first else { return false }
+        // An inline span that opens a line ("```x``` is") is not a fence.
+        if "`~".contains(first), run >= 3, indent <= 3 || underItem, !(first == "`" && rest.dropFirst(run).contains("`")) {
+            fence = (first, run, indent)
+            return true
+        }
+        if indent >= 4, !underItem { return true }
+        if markerOf(line) != nil {
+            underItem = true
+        } else if indent == 0 {
+            underItem = false
+        }
+        return false
     }
 }
 
@@ -111,10 +147,30 @@ private func inList(_ line: Int, _ lines: [[Character]]) -> Bool {
     numberRuns(lines).contains { $0.contains(line) && isList($0, lines) }
 }
 
-/// Numbers every list 1, 2, 3: those that start at 1, and those holding a line that was in a list before this change (its
-/// first item deleted, or cut in two). Other numbers are the person's own. `positions` follow their lines' markers.
-private func renumber(_ lines: inout [[Character]], were: Set<[Character]>, positions: inout [(line: Int, column: Int)]) {
-    for run in numberRuns(lines) where isList(run, lines) || run.contains(where: { were.contains(lines[$0]) }) {
+/// What a line of the box was before a change: the numbered runs of the old text it comes from, and whether the change
+/// wrote on it.
+private struct Origin {
+    var runs: Set<Int> = []
+    var edited = false
+}
+
+/// The old text's numbered runs: which each line is in, and which are lists counted 1, 2, 3 (the only ones ever renumbered).
+private func oldRuns(_ lines: [[Character]]) -> (of: [Set<Int>], counted: Set<Int>) {
+    var of = [Set<Int>](repeating: [], count: lines.count)
+    var counted: Set<Int> = []
+    for (r, run) in numberRuns(lines).enumerated() {
+        for i in run { of[i] = [r] }
+        if run.enumerated().allSatisfy({ n, i in markerOf(lines[i])?.number == n + 1 }) { counted.insert(r) }
+    }
+    return (of, counted)
+}
+
+/// Counts 1, 2, 3 again in the list this change is in: its lines that were counted so before, and what joined them.
+/// `hit` are the old runs the change reached. `positions` follow their lines' markers.
+private func renumber(_ lines: inout [[Character]], origins: [Origin], counted: Set<Int>, hit: Set<Int>, positions: inout [(line: Int, column: Int)]) {
+    for run in numberRuns(lines) {
+        let from = run.reduce(into: Set<Int>()) { $0.formUnion(origins[$1].runs) }
+        guard !from.isEmpty, from.isSubset(of: counted), !from.isDisjoint(with: hit) || run.contains(where: { origins[$0].edited }) else { continue }
         for (n, i) in run.enumerated() {
             guard let marker = markerOf(lines[i]) else { continue }
             let number = Array(String(n + 1))
@@ -127,9 +183,9 @@ private func renumber(_ lines: inout [[Character]], were: Set<[Character]>, posi
     }
 }
 
-/// The lines that are in a list, as they read.
-private func listLines(_ lines: [[Character]]) -> Set<[Character]> {
-    Set(numberRuns(lines).filter { isList($0, lines) }.flatMap { $0.map { lines[$0] } })
+/// What a line is to a list: how deep, and numbered or not. A change that leaves it the same neither adds nor takes an item.
+private func shape(_ line: [Character]) -> [Int] {
+    markerOf(line).map { [$0.indent, $0.number == nil ? 0 : 1] } ?? []
 }
 
 /// The one stretch a change replaced: at `at`, `removed` became `inserted`. Where the same characters repeat, the cursor
@@ -140,6 +196,7 @@ private func difference(_ old: [Character], _ new: [Character], caret: Int?) -> 
     var end = 0
     while end < old.count - start, end < new.count - start, old[old.count - 1 - end] == new[new.count - 1 - end] { end += 1 }
     var oldEnd = old.count - end, newEnd = new.count - end
+    let latest = (start, oldEnd, newEnd)
     if let caret {
         while start > 0, newEnd > caret {
             // A stretch added (or taken) can stand one place earlier when what is before it repeats at its end.
@@ -149,6 +206,8 @@ private func difference(_ old: [Character], _ new: [Character], caret: Int?) -> 
             oldEnd -= 1
             newEnd -= 1
         }
+        // A caret the change can't have left behind (the field's from before it) says nothing about which place it was.
+        if newEnd > caret { (start, oldEnd, newEnd) = latest }
     }
     return (start, Array(old[start ..< oldEnd]), Array(new[start ..< newEnd]))
 }
@@ -158,23 +217,43 @@ public func listTyping(old: String, new: String, caret: Int?) -> ListEdit? {
     guard old != new, !isCommand(new) else { return nil }
     let before = Array(old), after = Array(new)
     let change = difference(before, after, caret: caret)
-    let were = listLines(linesOf(before))
+    let was = linesOf(before)
     var lines = linesOf(after)
     let code = codeLines(lines)
-    var cursor = place(min(caret ?? change.at + change.inserted.count, after.count), in: lines)
+    // The field may still hold the cursor from before the change: one that is short of what was just put in is not believed.
+    let end = change.at + change.inserted.count
+    var cursor = place(min(change.inserted.isEmpty ? change.at : max(caret ?? end, end), after.count), in: lines)
     var announce: ListAnnouncement?
 
-    // "- " or "* " typed (or pasted) at a line's start becomes a bullet; "1. " is one already, and is only announced.
-    for p in change.at ..< change.at + change.inserted.count where after[p] == " " {
-        let (i, column) = place(p, in: lines)
-        guard !code[i], let marker = markerOf(lines[i]), marker.length == column + 1 else { continue }
-        let above = i > 0 ? markerOf(lines[i - 1]) : nil
-        if marker.number == nil {
-            guard marker.sign != "•" else { continue }
-            lines[i][marker.indent] = "•"
-            if above == nil || above?.number != nil { announce = .bulleted }
-        } else if above?.number == nil, inList(i, lines) {
-            announce = .numbered
+    // The lines the change reached, in the old text and in the new, and where each new line comes from.
+    let first = place(change.at, in: was).line
+    let lastWas = place(change.at + change.removed.count, in: was).line
+    let lastNow = place(end, in: lines).line
+    let runs = oldRuns(was)
+    let hit = (first ... lastWas).reduce(into: Set<Int>()) { $0.formUnion(runs.of[$1]) }
+    var origins = lines.indices.map { i in
+        if i < first { return Origin(runs: runs.of[i]) }
+        if i > lastNow { return Origin(runs: runs.of[i - lastNow + lastWas]) }
+        return Origin(runs: hit, edited: true)
+    }
+    // An item added or taken, not a number or a word changed by hand.
+    let restructured = change.inserted.contains("\n") || change.removed.contains("\n") || shape(was[first]) != shape(lines[first])
+
+    // "- " or "* " typed at a line's start becomes a bullet; "1. " is one already, and is only announced. A space typed by
+    // hand only: a pasted line keeps its own marker.
+    if change.removed.isEmpty, change.inserted == [" "] {
+        let (i, column) = place(change.at, in: lines)
+        if !code[i], let marker = markerOf(lines[i]), marker.length == column + 1 {
+            let above = i > 0 ? markerOf(lines[i - 1]) : nil
+            if marker.number == nil {
+                if marker.sign != "•" {
+                    lines[i][marker.indent] = "•"
+                    lines[i][marker.indent + 1] = markerSpace
+                    if above == nil || above?.number != nil { announce = .bulleted }
+                }
+            } else if above?.number == nil, inList(i, lines) {
+                announce = .numbered
+            }
         }
     }
 
@@ -182,16 +261,19 @@ public func listTyping(old: String, new: String, caret: Int?) -> ListEdit? {
     let isReturn = change.inserted == ["\n"]
         || (change.inserted.last == "\n" && !change.removed.isEmpty && !change.inserted.dropLast().contains { $0 == "\n" || $0 == " " })
     if isReturn {
-        let i = place(change.at + change.inserted.count - 1, in: lines).line
+        let i = place(end - 1, in: lines).line
         if !code[i], i + 1 < lines.count, let marker = markerOf(lines[i]), marker.number == nil || inList(i, lines) {
             let empty = lines[i].dropFirst(marker.length).allSatisfy(\.isWhitespace)
             if empty, lines[i + 1].allSatisfy(\.isWhitespace) {
                 lines[i] = []
                 lines.remove(at: i + 1)
+                origins.remove(at: i + 1)
                 cursor = (i, 0)
                 announce = .ended
             } else {
-                let sign = marker.number.map { Array("\($0 + 1)\(marker.sign) ") } ?? [marker.sign, " "]
+                // A pasted "• " list goes on as it was pasted.
+                let space = marker.sign == "•" ? marker.space : markerSpace
+                let sign = (marker.number.map { Array("\($0 + 1)\(marker.sign)") } ?? [marker.sign]) + [space]
                 let next = Array(lines[i].prefix(marker.indent)) + sign
                 lines[i + 1] = next + lines[i + 1]
                 cursor = (i + 1, next.count)
@@ -200,8 +282,7 @@ public func listTyping(old: String, new: String, caret: Int?) -> ListEdit? {
     }
 
     // Backspace right after a marker takes the marker, not the line break before it.
-    if change.inserted.isEmpty, change.removed == [" "] {
-        let was = linesOf(before)
+    if change.inserted.isEmpty, change.removed.count == 1, isMarkerSpace(change.removed.first) {
         let (i, column) = place(change.at, in: was)
         if !codeLines(was)[i], let marker = markerOf(was[i]), marker.length == column + 1 {
             lines[i] = Array(was[i].dropFirst(marker.length))
@@ -211,7 +292,7 @@ public func listTyping(old: String, new: String, caret: Int?) -> ListEdit? {
     }
 
     var positions = [cursor]
-    renumber(&lines, were: were, positions: &positions)
+    if restructured { renumber(&lines, origins: origins, counted: runs.counted, hit: hit, positions: &positions) }
     let text = joined(lines)
     guard text != new || announce != nil else { return nil }
     let at = offset(positions[0].line, positions[0].column, in: lines)
@@ -222,7 +303,7 @@ public func listTyping(old: String, new: String, caret: Int?) -> ListEdit? {
 /// have it takes the markers off; the other one switches them.
 public func listToggle(text: String, from: Int, to: Int, kind: ListKind) -> ListEdit {
     var lines = linesOf(Array(text))
-    let were = listLines(lines)
+    let runs = oldRuns(lines)
     let code = codeLines(lines)
     var positions = [place(from, in: lines), place(to, in: lines)]
     let first = positions[0].line
@@ -241,7 +322,7 @@ public func listToggle(text: String, from: Int, to: Int, kind: ListKind) -> List
         // Lists a blank line apart each start over.
         if (previous ..< i).contains(where: { lines[$0].allSatisfy(\.isWhitespace) }) { number = 1 }
         previous = i
-        let sign = off ? [] : kind == .bullet ? Array("• ") : Array("\(number). ")
+        let sign = off ? [] : (kind == .bullet ? Array("•") : Array("\(number).")) + [markerSpace]
         number += 1
         lines[i].replaceSubrange(indent ..< had, with: sign)
         let has = indent + sign.count
@@ -249,7 +330,9 @@ public func listToggle(text: String, from: Int, to: Int, kind: ListKind) -> List
             positions[p].column = positions[p].column <= had ? has : positions[p].column + has - had
         }
     }
-    renumber(&lines, were: were, positions: &positions)
+    let hit = touched.reduce(into: Set<Int>()) { $0.formUnion(runs.of[$1]) }
+    let origins = lines.indices.map { Origin(runs: runs.of[$0], edited: touched.contains($0)) }
+    renumber(&lines, origins: origins, counted: runs.counted, hit: hit, positions: &positions)
     return ListEdit(
         text: joined(lines), from: offset(positions[0].line, positions[0].column, in: lines),
         to: offset(positions[1].line, positions[1].column, in: lines),
@@ -257,7 +340,8 @@ public func listToggle(text: String, from: Int, to: Int, kind: ListKind) -> List
     )
 }
 
-/// The box's words as they are sent: its bullets as markdown's, and no empty item left at the end.
+/// The box's words as they are sent: the markers it wrote as markdown's, and none of its empty items left at the end.
+/// What was typed or pasted goes out as it is.
 public func sentList(_ text: String) -> String {
     guard !isCommand(text) else { return text }
     var lines = linesOf(Array(text))
@@ -266,7 +350,7 @@ public func sentList(_ text: String) -> String {
     var dropped = false
     while end > 0, !code[end - 1] {
         let line = lines[end - 1]
-        if let marker = markerOf(line), line.dropFirst(marker.length).allSatisfy(\.isWhitespace) {
+        if let marker = markerOf(line), line.dropFirst(marker.length).allSatisfy(\.isWhitespace), wrote(marker, at: end - 1, in: lines) {
             dropped = true
         } else if !line.allSatisfy(\.isWhitespace) {
             break
@@ -274,9 +358,18 @@ public func sentList(_ text: String) -> String {
         end -= 1
     }
     for i in lines.indices where !code[i] {
-        if let marker = markerOf(lines[i]), marker.sign == "•" { lines[i][marker.indent] = "-" }
+        guard let marker = markerOf(lines[i]), marker.space == markerSpace else { continue }
+        if marker.sign == "•" { lines[i][marker.indent] = "-" }
+        lines[i][marker.length - 1] = " "
     }
     return joined(Array(lines.prefix(dropped ? end : lines.count)))
+}
+
+/// Whether the box wrote this marker: it has the box's space, or it goes on a pasted "• " list.
+private func wrote(_ marker: Marker, at i: Int, in lines: [[Character]]) -> Bool {
+    if marker.space == markerSpace { return true }
+    guard marker.sign == "•", i > 0, let above = markerOf(lines[i - 1]) else { return false }
+    return above.sign == "•"
 }
 
 // MARK: - Your own bubble
@@ -294,6 +387,10 @@ public func bubbleLines(_ text: String) -> [BubbleLine]? {
     let code = codeLines(lines)
     /// The number each depth of numbered list is at, so one that goes on after some words is still a list.
     var at: [Int: Int] = [:]
+    // A run of two or more counting up is a list wherever it starts.
+    let counting = Set(numberRuns(lines).filter { run in
+        run.count >= 2 && zip(run, run.dropFirst()).allSatisfy { markerOf(lines[$1])?.number == (markerOf(lines[$0])?.number ?? 0) + 1 }
+    }.joined())
     var found = false
     let out: [BubbleLine] = lines.enumerated().map { i, line in
         let words = BubbleLine.words(String(line))
@@ -301,7 +398,7 @@ public func bubbleLines(_ text: String) -> [BubbleLine]? {
         let content = String(line.dropFirst(marker.length))
         guard content.contains(where: { !$0.isWhitespace }) else { return words }
         if let number = marker.number {
-            guard number == 1 || at[marker.indent].map({ number == $0 + 1 }) == true else { return words }
+            guard number == 1 || counting.contains(i) || at[marker.indent].map({ number == $0 + 1 }) == true else { return words }
             at[marker.indent] = number
         }
         found = true
@@ -330,4 +427,24 @@ public func isLongMessage(_ text: String) -> Bool {
     if text.count >= 1500 { return true }
     guard bubbleLines(text) != nil else { return isLong(text) }
     return text.split(separator: "\n", omittingEmptySubsequences: false).count >= 30
+}
+
+/// What one change to the box becomes.
+public enum BoxChange: Equatable, Sendable {
+    /// A long paste, taken out to be held as a card; `rest` is what stays.
+    case held(pasted: String, rest: String)
+    case list(ListEdit)
+    case nothing
+}
+
+/// What a change to the box becomes. `ours`: the change is what a list rule, a held paste or sending itself just wrote, so
+/// nothing more is done with it (a renumbered list is a long stretch changed at once, and is no paste). Then a long paste
+/// is taken out; else the list rules, unless dictation or a keyboard still composing (Japanese, Chinese) wrote it.
+public func boxChange(
+    old: String, new: String, ours: Bool, focused: Bool, terminal: Bool, listening: Bool, dictated: Bool, composing: @autoclosure () -> Bool, caret: Int?
+) -> BoxChange {
+    guard !ours, focused else { return .nothing }
+    if !terminal, !listening, let part = pastedPart(old, new) { return .held(pasted: part.pasted, rest: part.rest) }
+    guard !dictated, !composing(), let edit = listTyping(old: old, new: new, caret: caret) else { return .nothing }
+    return .list(edit)
 }

@@ -1,6 +1,19 @@
 @testable import LanternView
 import Testing
 
+/// A bullet as the box holds one it wrote (see markerSpace).
+private let dot = "•\u{2004}"
+/// The same text with the box's marker spaces shown as plain ones.
+private func plain(_ text: String) -> String { text.replacingOccurrences(of: "\u{2004}", with: " ") }
+/// Box text: a "• " at a line's start is one the box wrote.
+private func box(_ text: String) -> String {
+    text.components(separatedBy: "\n").map { line in
+        let indent = line.prefix { $0 == " " }
+        let rest = line.dropFirst(indent.count)
+        return rest.hasPrefix("• ") ? indent + dot + rest.dropFirst(2) : line
+    }.joined(separator: "\n")
+}
+
 /// Text with the cursor written as "|" (or a selection as "[" and "]").
 private func split(_ marked: String) -> (text: String, from: Int, to: Int) {
     var text: [Character] = []
@@ -14,11 +27,11 @@ private func split(_ marked: String) -> (text: String, from: Int, to: Int) {
         }
     }
     if from < 0 { (from, to) = (text.count, text.count) }
-    return (String(text), from, to)
+    return (box(String(text)), from, to)
 }
 
 private func marked(_ text: String, _ from: Int, _ to: Int) -> String {
-    var chars = Array(text)
+    var chars = Array(plain(text))
     if from == to {
         chars.insert("|", at: from)
     } else {
@@ -91,10 +104,16 @@ private func toggle(_ kind: ListKind, _ before: String) -> (String, ListAnnounce
         #expect(typed("\n", into: "2026. a good year|") == "2026. a good year\n|")
     }
 
-    @Test func aPastedListShowsAsOne() {
-        #expect(typed("- a\n- b", into: "|") == "• a\n• b|")
-        #expect(typed("* a\n  * b", into: "|") == "• a\n  • b|")
-        #expect(typed("1. a\n1. b\n1. c", into: "|") == "1. a\n2. b\n3. c|")
+    @Test func pastedTextStaysAsPasted() {
+        for pasted in [" * Copyright (c) 2026\n * All rights reserved", "  * p = 1;", "- a\n- b", "* a\n  * b", "1. a\n1. b\n1. c", "• from a page\n• and another", "- "] {
+            #expect(listTyping(old: "", new: pasted, caret: pasted.count) == nil, "\(pasted)")
+            #expect(listTyping(old: "see:\n", new: "see:\n" + pasted, caret: 5 + pasted.count) == nil, "\(pasted)")
+        }
+        #expect(sentList(" * Copyright\n  * p = 1;\n• kept\n- kept") == " * Copyright\n  * p = 1;\n• kept\n- kept")
+    }
+
+    @Test func aSpaceThatReplacesSomethingIsNotATypedMarker() {
+        #expect(listTyping(old: "-ab", new: "- ", caret: 2) == nil)
     }
 
     @Test func textAlreadyThereIsLeftAlone() {
@@ -255,16 +274,16 @@ private func toggle(_ kind: ListKind, _ before: String) -> (String, ListAnnounce
 
 @Suite struct ListSending {
     @Test func bulletsGoOutAsMarkdown() {
-        #expect(sentList("• a\n  • b\n1. c") == "- a\n  - b\n1. c")
+        #expect(sentList(box("• a\n  • b\n1. c")) == "- a\n  - b\n1. c")
         #expect(sentList("words • not a marker") == "words • not a marker")
         #expect(sentList("-") == "-")
         #expect(sentList("```\n• kept\n```") == "```\n• kept\n```")
     }
 
     @Test func emptyItemsAtTheEndAreLeftOut() {
-        #expect(sentList("• a\n• ") == "- a")
-        #expect(sentList("1. a\n2. \n") == "1. a")
-        #expect(sentList("• ") == "")
+        #expect(sentList(box("• a\n• ")) == "- a")
+        #expect(sentList("1. a\n2.\u{2004}\n") == "1. a")
+        #expect(sentList(dot) == "")
     }
 
     @Test func aCommandOrTerminalLineIsNotTouched() {
@@ -319,5 +338,145 @@ struct ListBubbleTests {
         #expect(isLongMessage("- " + String(repeating: "x", count: 1500)))
         #expect(isLongMessage((1 ... 12).map { "line \($0)" }.joined(separator: "\n")))
         #expect(!isLongMessage("a short one"))
+    }
+}
+
+@Suite("The box's own markers")
+struct ListOwnMarkers {
+    @Test func whatTheRulesWriteIsMarkedAsTheirs() {
+        #expect(listTyping(old: "-", new: "- ", caret: 2)?.text == dot)
+        #expect(listTyping(old: dot + "a", new: dot + "a\n", caret: 4)?.text == dot + "a\n" + dot)
+        #expect(listTyping(old: "1. a", new: "1. a\n", caret: 5)?.text == "1. a\n2.\u{2004}")
+        #expect(listToggle(text: "a", from: 1, to: 1, kind: .bullet).text == dot + "a")
+        #expect(listToggle(text: "a", from: 1, to: 1, kind: .number).text == "1.\u{2004}a")
+    }
+
+    @Test func theyGoOutAsPlainMarkdown() {
+        #expect(sentList(dot + "a\n  " + dot + "b\n1.\u{2004}c\n-\u{2004}d") == "- a\n  - b\n1. c\n- d")
+    }
+
+    @Test func aPastedBulletListContinuedStaysAsPasted() {
+        #expect(listTyping(old: "• a", new: "• a\n", caret: 4)?.text == "• a\n• ")
+        #expect(sentList("• a\n• ") == "• a")
+    }
+
+    @Test func onlyEmptyItemsTheBoxWroteAreLeftOut() {
+        #expect(sentList(dot + "a\n" + dot) == "- a")
+        #expect(sentList("1. a\n2.\u{2004}\n") == "1. a")
+        #expect(sentList(dot) == "")
+        #expect(sentList("@@ -1 +1 @@\n- ") == "@@ -1 +1 @@\n- ")
+        #expect(sentList("1. ") == "1. ")
+    }
+
+    @Test func backspaceTakesTheBoxsMarkerToo() {
+        let edit = listTyping(old: dot, new: "•", caret: 1)
+        #expect(edit?.text == "")
+        #expect(edit?.announce == .ended)
+    }
+}
+
+@Suite("Only the list being edited is renumbered")
+struct ListRenumberingScope {
+    private let skips = "1. open the app\n5. tap Save"
+
+    @Test func typingElsewhereChangesNoNumbers() {
+        #expect(typed("x", into: skips + "\nthen|") == skips + "\nthenx|")
+        #expect(typed("x", into: "1. a\n1. b\n\nwords|") == "1. a\n1. b\n\nwordsx|")
+        // Another list, edited: the first one keeps its numbers.
+        #expect(typed("\n", into: "1. a\n5. b\n\n1. c|") == "1. a\n5. b\n\n1. c\n2. |")
+    }
+
+    @Test func aListThatSkippedNumbersKeepsThem() {
+        #expect(typed("\n", into: skips + "|") == skips + "\n6. |")
+        #expect(typed("x", into: "1. open the app|\n5. tap Save") == "1. open the appx|\n5. tap Save")
+        #expect(typed("\n", into: "1. a|\n1. b") == "1. a\n2. |\n1. b")
+    }
+
+    @Test func changingANumberByHandIsLeftAlone() {
+        #expect(typed("5", into: "1. a\n[2]. b\n3. c") == "1. a\n5|. b\n3. c")
+    }
+
+    @Test func anIdenticalLineElsewhereIsNotTouched() {
+        // "3. c" stands both in the edited list and in a note further down.
+        #expect(typed("", into: "1. a\n[2. b\n]3. c\n\nsee\n3. c") == "1. a\n|2. c\n\nsee\n3. c")
+    }
+}
+
+@Suite("Code is left alone")
+struct ListCodeLines {
+    private let blocks = [
+        "~~~\n- a\n~~~", "````\n```\n- a\n```\n````", "~~~~\n~~~\n- a\n~~~~", "```\n~~~\n- a\n```", "words\n\n    - a\n    * b", "words\n\n\t- a",
+    ]
+
+    @Test func noBubbleList() {
+        for text in blocks { #expect(bubbleLines(text) == nil, "\(text)") }
+    }
+
+    @Test func nothingIsRewrittenOnTheWayOut() {
+        for text in ["~~~\n" + dot + "a\n~~~", "````\n```\n" + dot + "a\n```\n````", "words\n\n    " + dot + "a"] {
+            #expect(sentList(text) == text, "\(text)")
+        }
+    }
+
+    @Test func nothingIsTypedIntoAList() {
+        for before in ["~~~\n-", "````\n```\n-", "    -", "words\n\t-"] {
+            #expect(listTyping(old: before, new: before + " ", caret: before.count + 1) == nil, "\(before)")
+        }
+    }
+
+    @Test func aClosedFenceEndsAndAListItemsIndentIsNotCode() {
+        #expect(typed(" ", into: "~~~\nx\n~~~\n-|") == "~~~\nx\n~~~\n• |")
+        #expect(typed("\n", into: "• a\n    • b|") == "• a\n    • b\n    • |")
+        #expect(bubbleLines("- a\n\n    - b")?.count == 3)
+        #expect(typed(" ", into: "```x``` is inline\n-|") == "```x``` is inline\n• |")
+    }
+}
+
+@Suite("Lists in your own bubble that start above 1")
+struct ListBubbleRuns {
+    @Test func aSequentialRunOfTwoOrMoreIsAList() {
+        let out = bubbleLines("8. eight\n9. nine\n10. ten")
+        #expect(out == ["8.", "9.", "10."].enumerated().map { i, m in .item(marker: m, words: ["eight", "nine", "ten"][i], indent: "", typed: m, depth: 0) })
+        #expect(bubbleLines("3. c\n   - sub\n4. d")?.count == 3)
+    }
+
+    @Test func oneAloneOrOutOfOrderStaysText() {
+        for text in ["3. third of nothing", "2024. was a year", "3. a\n7. b", "5. a\n\n9. b"] { #expect(bubbleLines(text) == nil, "\(text)") }
+    }
+}
+
+@Suite("What a change to the box becomes")
+struct ListBoxChange {
+    private func change(_ old: String, _ new: String, ours: Bool = false) -> BoxChange {
+        boxChange(old: old, new: new, ours: ours, focused: true, terminal: false, listening: false, dictated: false, composing: false, caret: nil)
+    }
+
+    private let twelve = (1 ... 12).map { "\($0). x" }
+
+    @Test func theRulesOwnRewriteIsNeverAPaste() {
+        var rows = twelve
+        rows.insert("2.\u{2004}", at: 1)
+        let returned = (["1. x", ""] + twelve.dropFirst()).joined(separator: "\n")
+        let renumbered = (["1. x", "2.\u{2004}"] + (3 ... 13).map { "\($0). x" }).joined(separator: "\n")
+        // The rewrite itself looks like a long paste: only knowing it is ours keeps it in the box.
+        #expect(pastedPart(returned, renumbered) != nil)
+        #expect(change(returned, renumbered, ours: true) == .nothing)
+        let words = (1 ... 12).map { "item \($0)" }.joined(separator: "\n")
+        let listed = listToggle(text: words, from: 0, to: words.count, kind: .bullet).text
+        #expect(change(words, listed, ours: true) == .nothing)
+    }
+
+    @Test func aLongPasteIsStillHeldAndAShortOneRuled() {
+        let long = twelve.joined(separator: "\n")
+        #expect(change("see ", "see " + long) == .held(pasted: long, rest: "see "))
+        #expect(change("-", "- ") == .list(ListEdit(text: dot, from: 2, to: 2, announce: .bulleted)))
+        #expect(change("a", "ab") == .nothing)
+    }
+
+    @Test func aCursorFromBeforeTheChangeIsNotBelieved() {
+        let cases = [("1. a\n2. b", "1. a\n7. new\n2. b", 5), ("-", "- ", 1), ("• a", "• a\n", 3), ("1. a\n2. b\n3. c", "1. a\n3. c", 10)]
+        for (old, new, stale) in cases {
+            #expect(listTyping(old: old, new: new, caret: stale) == listTyping(old: old, new: new, caret: nil), "\(new)")
+        }
     }
 }

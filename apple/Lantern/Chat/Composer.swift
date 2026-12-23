@@ -83,23 +83,24 @@ struct Composer: View {
                 .presentationDetents([.large])
         }
         .animation(.snappy(duration: 0.22), value: dictation.listening)
-        // A long paste is taken out of the box and held as a card. Only a real paste counts: the field focused (a draft
-        // put back is not a paste), not a terminal, and not dictation. Typing by hand ends dictation; so does a "!".
+        // What a change to the box becomes (see boxChange): a long paste held as a card, a list rule, or nothing. Only the
+        // person's own change counts, with the field focused: a draft put back is neither a paste nor typed. Typing by hand
+        // ends dictation; so does a "!".
         .onChange(of: text) { old, now in
-            if focused, !terminal, !dictation.listening, let part = pastedPart(old, now) {
-                held.append(part.pasted)
-                text = part.rest
+            let ours = now == listWrote
+            listWrote = nil
+            let change = boxChange(
+                old: old, new: now, ours: ours, focused: focused, terminal: terminal, listening: dictation.listening,
+                dictated: now == dictation.lastWritten, composing: composing, caret: cursor(in: now)?.from
+            )
+            if case let .held(pasted, rest) = change {
+                held.append(pasted)
+                listWrote = rest
+                text = rest
                 return
             }
             if dictation.listening, now != dictation.lastWritten || terminal { dictation.cancel() }
-            // Lists, after the long paste: only what the person typed, pasted or deleted here, never dictation's words, a draft
-            // put back, the rules' own change or the text of a keyboard still composing (Japanese, Chinese).
-            let ruled = now == listWrote
-            listWrote = nil
-            if !ruled, focused, !dictation.listening, now != dictation.lastWritten, !composing,
-                      let edit = listTyping(old: old, new: now, caret: cursor(in: now)?.from) {
-                apply(edit)
-            }
+            if case let .list(edit) = change { apply(edit) }
         }
         .onDisappear { dictation.cancel() }
         .photosPicker(isPresented: $library, selection: $picked, maxSelectionCount: photoRoom(attached: attached.count), selectionBehavior: .ordered, matching: .images)
