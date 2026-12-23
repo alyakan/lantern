@@ -1560,6 +1560,17 @@ export default function App() {
   useEffect(() => {
     if (composerEpoch > 0) document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
   }, [composerEpoch]);
+  // Chats whose sent pictures are being read back, to go into the box or out again: one of each at a time.
+  const rereading = useRef(new Set<string>());
+  /** `then` with `text` and its pictures as `withSent` has them; a second click while they're read does nothing. */
+  const reread = (click: "edit" | "send", slot: string, sent: SentWith, text: string, draft: string | undefined, then: (again: Awaited<ReturnType<typeof withSent>>) => void, not: () => void) => {
+    const key = `${click} ${slot}`;
+    if (rereading.current.has(key)) return;
+    rereading.current.add(key);
+    withSent(slot, sent, text, draft)
+      .then(then, not)
+      .finally(() => rereading.current.delete(key));
+  };
   // Edit: the message goes back in the box to send as a new one, in front of anything typed. Nothing is sent or removed.
   const editInBox = (draft: string, sent?: SentWith) => {
     const slot = active;
@@ -1568,7 +1579,12 @@ export default function App() {
       setComposerEpoch((e) => e + 1);
     };
     if (!sent) return put(draft);
-    withSent(slot, sent, draft).then(
+    reread(
+      "edit",
+      slot,
+      sent,
+      draft,
+      undefined,
       (again) => {
         draftImages.current[slot] = { ...draftImages.current[slot], ...again.pictures };
         put(again.text);
@@ -3097,14 +3113,28 @@ export default function App() {
   const streamHandlers = useMemo(() => ({ ...steadyHandlers, testRunFor }), [steadyHandlers, testRunFor]);
   // Edit, Retry and Regenerate: only in a chat that's idle (not mid-turn, not ended) and not Step by step, whose pages
   // have their own flow.
+  // As this render has it, for a message that goes once its pictures have been read.
+  const sendNow = useRef(sendIn);
+  sendNow.current = sendIn;
   const resendSteady = useSteady({
     onEdit: editInBox,
     onResend: (p: { text: string; draft?: string; click?: boolean; pictures?: SentWith }) => {
       if (p.click) return clickIn(active, p.text);
       if (!p.pictures) return sendIn(active, p.text, p.draft);
       const slot = active;
-      withSent(slot, p.pictures, p.text, p.draft).then(
-        (again) => sendIn(slot, again.text, again.draft, false, undefined, again.pictures),
+      reread(
+        "send",
+        slot,
+        p.pictures,
+        p.text,
+        p.draft,
+        (again) => {
+          // The chat as it is now: something else may have gone meanwhile, or the chat itself.
+          const now = latestChats.current.slots[slot];
+          if (!now) return;
+          if (now.status !== "idle") return to(slot)({ type: "notice", text: "Not sent again: the chat was busy by the time its pictures were read." });
+          sendNow.current(slot, again.text, again.draft, false, undefined, again.pictures);
+        },
         () => to(slot)({ type: "failed", text: "The message's pictures couldn't be read back, so nothing was sent." }),
       );
     },

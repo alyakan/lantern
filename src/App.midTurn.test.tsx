@@ -167,6 +167,54 @@ describe("sending from the Mac while Claude works", () => {
     expect(second.record).not.toBe(first.record);
   });
 
+  /** A picture message answered and idle again, its pictures let go by the window: reading them back waits for `give`. */
+  async function slowRegenerate() {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    await typeWithPicture("what is this");
+    await waitFor(() => expect(of(calls, "send_message")).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }, { timeout: 5000 }));
+    const regenerate = await within(chat()).findByRole("button", { name: "Regenerate" }, { timeout: 5000 });
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    let resolve!: (pictures: unknown[]) => void;
+    internals.invoke = (cmd, args, options) => (cmd === "message_pictures" ? new Promise((done) => (resolve = done)) : answer(cmd, args, options));
+    (await import("./lib/sentPictures")).forgetSent();
+    const give = () => act(async () => resolve([{ media_type: "image/png", data: "iVBORw0KGgo=" }]));
+    return { calls, regenerate, give };
+  }
+
+  it("sends once however often Regenerate is clicked while the pictures are being read", async () => {
+    const { calls, regenerate, give } = await slowRegenerate();
+    fireEvent.click(regenerate);
+    fireEvent.click(regenerate);
+    await give();
+    await waitFor(() => expect(of(calls, "send_message")).toHaveLength(2));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(of(calls, "send_message")).toHaveLength(2);
+  });
+
+  it("puts a message back in the box once however often Edit is clicked while its pictures are being read", async () => {
+    const { give } = await slowRegenerate();
+    const edit = within(chat()).getByRole("button", { name: "Edit" });
+    fireEvent.click(edit);
+    fireEvent.click(edit);
+    await give();
+    await waitFor(() => expect((box() as HTMLTextAreaElement).value).toContain("what is this"));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect((box() as HTMLTextAreaElement).value.match(/what is this/g)).toHaveLength(1);
+  });
+
+  it("doesn't send a Regenerate into a turn that started while its pictures were being read, and says so", async () => {
+    const { calls, regenerate, give } = await slowRegenerate();
+    fireEvent.click(regenerate);
+    type("keep going until done");
+    await waitFor(() => expect(sent(calls)).toHaveLength(2));
+    await give();
+    expect(await screen.findByText("Not sent again: the chat was busy by the time its pictures were read.")).toBeTruthy();
+    expect(sent(calls)).toEqual([expect.stringContaining("what is this"), "keep going until done"]);
+  });
+
   it("sends at once, draws it once, and Stop and send on its row has Claude take it up next", async () => {
     const calls = await launch();
     await startWorking(calls);
