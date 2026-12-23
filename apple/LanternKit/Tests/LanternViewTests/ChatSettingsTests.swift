@@ -270,6 +270,22 @@ struct ModelWordsTests {
         #expect(modelWords("claude-opus-5-5", controls: c, provider: "claude") == "Opus 5.5")
     }
 
+    @Test func keepsTheMinorVersionOfASuffixedOrDatedId() {
+        #expect(modelWords("claude-opus-5-6[1m]", controls: nil, provider: "claude") == "Opus 5.6 [1m]")
+        #expect(modelWords("claude-opus-5-6-20261201", controls: nil, provider: "claude") == "Opus 5.6")
+        #expect(modelWords("claude-opus-5-6-20261201[1m]", controls: nil, provider: "claude") == "Opus 5.6 [1m]")
+    }
+
+    @Test func tellsAModelFromItsLongContextSelf() {
+        let choices = modelChoices(["claude-opus-5-6", "claude-opus-5-6[1m]"], controls: nil, provider: "claude")
+        #expect(choices.map(\.label) == ["Opus 5.6", "Opus 5.6 [1m]"])
+    }
+
+    @Test func doesNotTakeTheWindowsSizeForAVersion() {
+        let c = listing([RemoteModel(effortLevels: [], name: "Opus (1M context)", value: "claude-opus-5-6[1m]")])
+        #expect(modelWords("claude-opus-5-6[1m]", controls: c, provider: "claude") == "Opus 5.6 [1m]")
+    }
+
     @Test func leavesAnotherProvidersNameAlone() {
         #expect(modelWords("gpt-6.1-sol", controls: nil, provider: "codex") == "gpt-6.1-sol")
         #expect(modelWords("opus", controls: nil, provider: nil) == "opus")

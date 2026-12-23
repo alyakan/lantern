@@ -236,14 +236,15 @@
             return renderer.uiImage
         }
 
-        /// `-at bare-models`: a Mac whose CLI names models by family alone ("Opus"), as older CLIs do.
+        /// `-at bare-models`: a Mac whose CLI names models by family alone ("Opus", "Opus (1M context)"), as older CLIs do.
         static var bareNames: Bool { at == "bare-models" }
 
         /// What the made-up Mac lets a phone choose.
         static var controls = Controls(
             accounts: [RemoteAccount(id: "work", name: "Work")], allowAuto: true,
             models: [
-                RemoteModels(models: bareNames ? [RemoteModel(effortLevels: ["low", "medium", "high", "xhigh", "max"], name: "Opus", value: "claude-opus-5-6"),
+                RemoteModels(models: bareNames ? [RemoteModel(effortLevels: ["low", "medium", "high", "xhigh", "max"], name: "Opus (1M context)", value: "claude-opus-5-6[1m]"),
+                                                  RemoteModel(effortLevels: ["low", "medium", "high", "xhigh", "max"], name: "Opus", value: "claude-opus-5-6"),
                                                   RemoteModel(effortLevels: ["low", "medium", "high", "xhigh", "max"], name: "Opus", value: "claude-opus-5-5"),
                                                   RemoteModel(effortLevels: ["low", "medium", "high"], name: "Sonnet", value: "claude-sonnet-5-5")] : [RemoteModel(effortLevels: ["low", "medium", "high", "xhigh", "max"], name: "Opus 5.5", value: "claude-opus-5-5"),
                                       RemoteModel(effortLevels: ["low", "medium", "high"], name: "Sonnet 5.5", value: "claude-sonnet-5-5"),
@@ -259,8 +260,8 @@
         static var configuration: ConversationConfiguration { ConversationConfiguration(
             capabilities: Capabilities(canLeadTeam: true, modelSwitchable: true, phoneApprovals: true, reportsCostUsd: true, supportsAdvisor: true, supportsAutoMode: true,
                                        supportsClear: true, supportsCompact: true, supportsEffort: true, supportsImages: true, supportsLanternTools: true, supportsSkills: true),
-            effort: "high", effortLevels: ["low", "medium", "high", "xhigh", "max"], model: bareNames ? "claude-opus-5-6" : "claude-opus-5-5",
-            models: (bareNames ? ["claude-opus-5-6"] : []) + ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"], provider: "claude"
+            effort: "high", effortLevels: ["low", "medium", "high", "xhigh", "max"], model: bareNames ? "claude-opus-5-6[1m]" : "claude-opus-5-5",
+            models: (bareNames ? ["claude-opus-5-6[1m]", "claude-opus-5-6"] : []) + ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"], provider: "claude"
         ) }
 
         /// What the made-up Mac lists as changed, in each view.

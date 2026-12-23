@@ -68,12 +68,15 @@ func storyAgo(_ ms: Int, now: Int) -> String {
     return "\(hours / 24) d ago"
 }
 
-/// "claude-sonnet-5-5" as "Sonnet 5.5"; a name it doesn't know stays as it is.
+/// "claude-sonnet-5-5" as "Sonnet 5.5"; a name it doesn't know stays as it is. A date in the id is left out, and a bracketed
+/// suffix stays after the name ("claude-opus-5-6[1m]" is "Opus 5.6 [1m]"), as the Mac's `modelLabel` writes it.
 public func modelName(_ id: String) -> String {
-    let parts = id.split(separator: "-").map(String.init)
+    let bracket = id.hasSuffix("]") ? id.lastIndex(of: "[") : nil
+    let parts = id[..<(bracket ?? id.endIndex)].split(separator: "-").map(String.init)
     guard parts.count >= 2, parts[0] == "claude", let family = parts.dropFirst().first(where: { ["fable", "opus", "sonnet", "haiku"].contains($0) }) else { return id }
     let digits = parts.filter { $0.allSatisfy(\.isNumber) && $0.count <= 2 }
-    return "\(family.capitalized) \(digits.joined(separator: "."))".trimmingCharacters(in: .whitespaces)
+    let name = "\(family.capitalized) \(digits.joined(separator: "."))".trimmingCharacters(in: .whitespaces)
+    return bracket.map { "\(name) \(id[$0...])" } ?? name
 }
 
 /// A run's counts, or nil for a run that counted nothing (no tests ran yet: "swift 0 passed" says nothing).

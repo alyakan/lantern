@@ -36,6 +36,10 @@ describe("optionName", () => {
     expect(optionName(opt("opus", "Opus", "", "Most capable"))).toBe("Opus");
   });
 
+  it("doesn't take the context window's size for a version", () => {
+    expect(optionName(opt("opus[1m]", "Opus (1M context)", "claude-opus-5-6[1m]"))).toBe("Opus 5.6 [1m]");
+  });
+
   it("leaves another provider's names alone", () => {
     expect(optionName(opt("gpt-6.1-sol", "GPT-6.1-Sol", "gpt-6.1-sol"))).toBe("GPT-6.1-Sol");
   });

@@ -136,7 +136,8 @@ public struct ChatSettingsSheet: Equatable, Sendable {
 /// made readable ("claude-opus-5-6" is "Opus 5.6"), else what it is called ("opus", a Codex model).
 public func modelWords(_ value: String, controls: Controls?, provider: String?) -> String {
     let listed = controls?.models?.first { $0.provider == (provider ?? "claude") }?.models.first { $0.value == value }?.name
-    if let listed, listed.contains(where: \.isNumber) { return listed }
+    // A digit in brackets ("Opus (1M context)") is the window's size, not the model's version.
+    if let listed, listed.replacing(/\([^)]*\)|\[[^\]]*\]/, with: "").contains(where: \.isNumber) { return listed }
     let named = modelName(value)
     return named != value ? named : (listed ?? value)
 }

@@ -36,7 +36,8 @@ export function modelLabel(id: string): string {
  */
 export function optionName(o: Pick<ModelOption, "value" | "display_name" | "resolved_model"> & { description?: string }): string {
   const shown = (o.display_name ?? "").trim();
-  if (/\d/.test(shown)) return shown;
+  // A digit in brackets ("Opus (1M context)") is the window's size, not the model's version.
+  if (/\d/.test(shown.replace(/\([^)]*\)|\[[^\]]*\]/g, ""))) return shown;
   for (const id of [o.resolved_model, o.value]) {
     const named = id ? modelLabel(id) : "";
     if (named && named !== id) return named;
