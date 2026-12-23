@@ -429,7 +429,7 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 .collapsible-toggle { display: block; margin-top: 4px; font-size: calc(12px * var(--font-scale)); white-space: normal; }
 /* Code you sent is drawn as a reply's code is, inside your bubble; the words around it stay words. */
 .msg-parts { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.msg-parts .code-block { margin: 0; white-space: normal; }
+.msg-parts .code-block { margin: 0; background: var(--bg); white-space: normal; }
 .msg-parts .code-block pre { margin: 0; max-height: 240px; overflow: auto; padding: 8px 12px; background: none; color: var(--md-pre-text); font-family: var(--mono); font-size: calc(12px * var(--font-scale)); line-height: 1.55; }
 .msg-code-from { margin-bottom: 4px; font-family: var(--mono); font-size: calc(11px * var(--font-scale)); color: var(--muted-text); white-space: normal; }
 .msg.assistant { overflow-wrap: anywhere; }
