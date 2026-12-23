@@ -497,7 +497,8 @@ private struct Chevron: View {
         .accessibilityLabel(label)
     }
 
-    struct Mark: Shape {
+    // nonisolated: the app's types are main-actor by default, and Shape's path(in:) is called off it (Xcode 27.2 refuses otherwise).
+    nonisolated struct Mark: Shape {
         let forward: Bool
 
         func path(in rect: CGRect) -> Path {
