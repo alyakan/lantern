@@ -33,4 +33,22 @@ describe("what you sent", () => {
     expect(container.querySelector("strong, h1, .msg-parts")).toBeNull();
     expect(container.textContent).toBe("**not bold**  and\n# not a heading");
   });
+
+  it("shows a list as a list, keeping every character as typed", () => {
+    const text = "Please:\n- milk\n  * oat\n\n1. then\n2. this";
+    const { container } = render(<UserText text={text} />);
+    const items = container.querySelectorAll("li");
+    expect(items).toHaveLength(4);
+    expect([...items].map((li) => li.querySelector(".msg-mark")?.getAttribute("data-mark"))).toEqual(["•", "◦", "1.", "2."]);
+    expect([...items].map((li) => li.querySelector(".msg-item-words")?.textContent)).toEqual(["milk", "oat", "then", "this"]);
+    // Line by line (a copy takes each block as a line), the text is what was typed.
+    const lines = [...container.querySelectorAll(".msg-lines > div, .msg-lines li")].map((el) => el.textContent?.replace(/\n$/, ""));
+    expect(lines.join("\n")).toBe(text);
+  });
+
+  it("shows a list around a block of code", () => {
+    const { container } = render(<UserText text={"- a\n\n```sh\n- not an item\n```"} />);
+    expect(container.querySelectorAll("li")).toHaveLength(1);
+    expect(container.querySelector("pre")?.textContent).toContain("- not an item");
+  });
 });

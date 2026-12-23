@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { messageParts } from "./messageParts";
+import { bubbleLines, messageParts } from "./messageParts";
 
 const swift = 'func something() {\n  print("testing")\n}';
 const prose = (text: string) => ({ kind: "prose", text });
@@ -46,5 +46,32 @@ describe("a message of yours, as its words and its code", () => {
 
   it("leaves an empty fence as text", () => {
     expect(messageParts("```\n\n```")).toEqual([prose("```\n\n```")]);
+  });
+});
+
+describe("the lists in your own bubble", () => {
+  const item = (marker: string, words: string, typed = marker, indent = "", depth = 0) => ({ kind: "item", marker, words, indent, typed, depth });
+  const words = (text: string) => ({ kind: "words", text });
+
+  it("finds a list in the middle of prose", () => {
+    expect(bubbleLines("Please:\n- milk\n* eggs\n\nThanks")).toEqual([words("Please:"), item("•", "milk", "-"), item("•", "eggs", "*"), words(""), words("Thanks")]);
+  });
+
+  it("numbers a list that starts at 1 or goes on", () => {
+    expect(bubbleLines("1. one\n2) two\nwhy:\n3. three\n\n1. again")).toEqual([item("1.", "one"), item("2)", "two"), words("why:"), item("3.", "three"), words(""), item("1.", "again")]);
+  });
+
+  it("leaves what only looks like a list as typed", () => {
+    for (const text of ["a - b - c", "-", "- ", "1. ", "-5 degrees", "+ added line", "* * *", "- - -", "2026. A year", "3. third of nothing", "12345. no", "```\n- not an item\n1. nor this", "no list at all"]) {
+      expect(bubbleLines(text), text).toBeNull();
+    }
+  });
+
+  it("sits an indented item deeper", () => {
+    expect(bubbleLines("- a\n  - b\n    1. c")).toEqual([item("•", "a", "-"), item("◦", "b", "-", "  ", 1), item("1.", "c", "1.", "    ", 2)]);
+  });
+
+  it("takes bullets already drawn and Windows line breaks", () => {
+    expect(bubbleLines("• a 🍎\r\n• b")).toEqual([item("•", "a 🍎"), item("•", "b")]);
   });
 });

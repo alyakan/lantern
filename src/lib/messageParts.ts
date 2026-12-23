@@ -60,3 +60,42 @@ export function messageParts(text: string): MessagePart[] {
   endWords();
   return parts;
 }
+
+/** A line of a message you sent, as your bubble draws it: words as typed, or an item of a list. `marker` is drawn; `indent`
+ * and `typed` are what was written before the item's words, so copying gives them back. */
+export type BubbleLine = { kind: "words"; text: string } | { kind: "item"; marker: string; words: string; indent: string; typed: string; depth: number };
+
+/** A list marker at the start of a line: the phone's rules (ListEditing.swift). Three digits at most: "2026. " is a year. */
+const MARKER = /^([ \t]*)([•*-]|[0-9]{1,3}[.)]) /;
+const BULLETS = ["•", "◦", "▪"];
+
+/** The lines of a message that holds a list; null when it holds none (and is shown as plain words). */
+export function bubbleLines(text: string): BubbleLine[] | null {
+  /** The number each depth of numbered list is at, so one that goes on after some words is still a list. */
+  const at = new Map<number, number>();
+  let inCode = false;
+  let found = false;
+  const lines = text.replace(/\r\n/g, "\n").split("\n").map((line): BubbleLine => {
+    const words: BubbleLine = { kind: "words", text: line };
+    if (/^ *```/.test(line)) {
+      inCode = !inCode;
+      return words;
+    }
+    const marker = inCode ? null : MARKER.exec(line);
+    // "* * *" and "- - -" are a line across, not an item.
+    if (!marker || /^\s*([-*])(\s*\1){2,}\s*$/.test(line)) return words;
+    const [start, indent, typed] = marker;
+    const content = line.slice(start.length);
+    if (!content.trim()) return words;
+    const number = /^[0-9]/.test(typed) ? parseInt(typed, 10) : null;
+    if (number !== null) {
+      const last = at.get(indent.length);
+      if (number !== 1 && (last === undefined || number !== last + 1)) return words;
+      at.set(indent.length, number);
+    }
+    found = true;
+    const depth = Math.min(Math.floor(indent.length / 2), 3);
+    return { kind: "item", marker: number === null ? BULLETS[Math.min(depth, BULLETS.length - 1)] : typed, words: content, indent, typed, depth };
+  });
+  return found ? lines : null;
+}
