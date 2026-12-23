@@ -56,15 +56,18 @@ describe("ChatView", () => {
     Object.defineProperty(chat, "clientHeight", { value: 500, configurable: true });
     let top = 0;
     Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
-    chat.scrollTo = ((opts: ScrollToOptions) => (top = opts.top ?? top)) as typeof chat.scrollTo;
 
     top = 1500;
     byHand(chat);
     expect(screen.queryByRole("button", { name: /Latest/ })).toBeNull();
     top = 600;
     byHand(chat);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
     fireEvent.click(screen.getByRole("button", { name: /Latest/ }));
-    expect(top).toBe(2000);
+    vi.advanceTimersByTime(500);
+    vi.useRealTimers();
+    // There, by the glide (ChatView.glide.test.tsx).
+    expect(top).toBe(1500);
     byHand(chat);
     expect(screen.queryByRole("button", { name: /Latest/ })).toBeNull();
   });
@@ -340,7 +343,10 @@ describe("ChatView", () => {
     Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
     top = 600;
     byHand(chat);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
     rerender(<ChatView state={{ ...initialState, status: "running", folder: "/p", items: [...items, { type: "user", id: "u2", text: "Also this" }] }} {...props} />);
-    expect(top).toBe(2000);
+    vi.advanceTimersByTime(500);
+    vi.useRealTimers();
+    expect(top).toBe(1500);
   });
 });

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { CollapsibleText } from "./CollapsibleText";
 import { Md } from "./Md";
 import { AWAY_FROM_END, JumpToLatest } from "./JumpToLatest";
+import { isGliding, useGlide } from "../lib/glide";
 import { useSlot } from "../lib/slot";
 import { FLAVOUR_LABEL, FLAVOURS, flavourName, type Flavour } from "../lib/flavour";
 import { FlavourBadge } from "./FlavourBadge";
@@ -259,10 +260,18 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
   // (switching back to this chat): then each page is where you left it.
   // On the page on screen: scrolled into it and away from its end (a long step, a long discussion).
   const [pageAway, setPageAway] = useState(false);
-  useEffect(() => setPageAway(false), [at]);
+  const glide = useGlide();
+  useEffect(() => {
+    setPageAway(false);
+    glide.stop();
+  }, [at]);
   const jumpToEnd = () => {
     const el = viewport.current?.querySelectorAll<HTMLElement>(".step-page")[at];
-    el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    if (!el) return;
+    const place = `${slot}:${el.dataset.key}`;
+    // The end is the place from now, though the glide there takes a moment; their hand on it keeps where it stopped.
+    rememberScroll(place, el.scrollHeight);
+    glide.to(el, () => rememberScroll(place, el.scrollTop));
   };
   const shownAt = useRef(at);
   useEffect(() => {
@@ -526,7 +535,7 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
               inert={i !== at}
               onScroll={(e) => {
                 const el = e.currentTarget;
-                rememberScroll(`${slot}:${p.key}`, el.scrollTop);
+                if (!isGliding(el)) rememberScroll(`${slot}:${p.key}`, el.scrollTop);
                 if (i === at) setPageAway(el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight > AWAY_FROM_END);
               }}
             >
@@ -788,14 +797,14 @@ function Page({ page, unread, first, live, teach, review, frame = null, onUnit, 
   }, []);
   useEffect(() => {
     const el = root.current?.closest(".step-page");
-    if (!el || !live || turnCount < 2 || !nearEnd.current) return;
+    if (!el || !live || turnCount < 2 || !nearEnd.current || isGliding(el)) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
   });
   // And once the answer is done, what comes under it (Update the step with this) is followed too.
   const wasLive = useRef(live);
   useEffect(() => {
     const el = root.current?.closest(".step-page");
-    if (wasLive.current && !live && el && turnCount > 1 && nearEnd.current && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
+    if (wasLive.current && !live && el && turnCount > 1 && nearEnd.current && !isGliding(el) && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
     wasLive.current = live;
   }, [live]);
   // Something new sent in the discussion: show it, and follow its reply from here. (Not when the page is first drawn:
@@ -805,7 +814,7 @@ function Page({ page, unread, first, live, teach, review, frame = null, onUnit, 
     const el = root.current?.closest(".step-page");
     if (el && turnCount > counted.current) {
       nearEnd.current = true;
-      el.scrollTop = el.scrollHeight;
+      if (!isGliding(el)) el.scrollTop = el.scrollHeight;
     }
     counted.current = turnCount;
   }, [turnCount]);
