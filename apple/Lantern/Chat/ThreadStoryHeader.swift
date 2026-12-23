@@ -64,7 +64,7 @@ struct ThreadStoryHeader: View {
         .sheet(isPresented: $mergeSheet) {
             ReadyToMergeSheet(slot: slot).themed()
                 .environment(model)
-                .presentationDetents([.medium, .large])
+                .halfOrFullSheet()
                 .presentationDragIndicator(.visible)
         }
         #if DEBUG

@@ -47,6 +47,17 @@ struct LanternApp: App {
                                 (scene as? UIWindowScene)?.windows.forEach { $0.layer.speed = speed }
                             }
                         }
+                        // `-heartbeat`: the main thread stamps a file each half second, so a script can tell a screen that hangs in
+                        // layout (the stamp stops) from one that is only slow. See apple/scripts/check-fixtures-respond.sh.
+                        if CommandLine.arguments.contains("-heartbeat") {
+                            let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("heartbeat")
+                            Task { @MainActor in
+                                while !Task.isCancelled {
+                                    try? "\(Date().timeIntervalSince1970)".write(to: file, atomically: true, encoding: .utf8)
+                                    try? await Task.sleep(for: .milliseconds(500))
+                                }
+                            }
+                        }
                         if Fixture.requested == .live { LiveCenter.shared.showSample() }
                         if Fixture.requested != nil { return }
                     #endif

@@ -21,11 +21,11 @@ struct ThreadsButton: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Half height to start with; a fixture may start it tall (`-at threads-five-large`).
+    /// Half height to start with on a phone (an iPad's card opens whole); a fixture may start it tall (`-at threads-five-large`).
     #if DEBUG
-        @State private var detent: PresentationDetent = Fixture.at?.hasSuffix("-large") == true ? .large : .medium
+        @State private var detent: PresentationDetent = Fixture.at?.hasSuffix("-large") == true || UIDevice.current.userInterfaceIdiom == .pad ? .large : .medium
     #else
-        @State private var detent: PresentationDetent = .medium
+        @State private var detent: PresentationDetent = UIDevice.current.userInterfaceIdiom == .pad ? .large : .medium
     #endif
     #if DEBUG
         @State private var open = Fixture.at == "threads-open" || Fixture.at?.hasPrefix("coordinator-") == true
@@ -55,7 +55,9 @@ struct ThreadsButton: View {
                     }
                     .themed()
                     .environment(model)
-                    .presentationDetents([.medium, .large], selection: $detent)
+                    .presentationDetents(UIDevice.current.userInterfaceIdiom == .pad ? [.large] : [.medium, .large], selection: $detent)
+                    // An iPad draws a sheet as a card; a tall one, so the list shows more than five rows.
+                    .presentationSizing(TallCard())
                     .modifier(ZoomOutOfButton(id: "threads", namespace: zoom, reduced: reduceMotion))
                 }
                 #if DEBUG

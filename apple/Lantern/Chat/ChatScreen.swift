@@ -167,7 +167,6 @@ struct ChatScreen: View {
         }
         .modifier(PanelBeside(wide: widthClass == .regular, shown: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) {
             panelView
-                .inspectorColumnWidth(min: 340, ideal: 400, max: 520)
                 .themed()
         })
         .onChange(of: panel != nil) { _, open in panelOpened(open) }
@@ -906,10 +905,12 @@ struct WakeBar: View {
 
 /// The panel beside the chat, on a window wide enough to have room for one.
 ///
-/// Not an `.inspector` on a phone: there it only ever becomes a sheet (the phone opens Changes in its own sheet, never this
-/// panel), but its mere presence puts the whole chat inside a second split view controller, in the navigation stack,
-/// in the tab bar controller, and on a first launch that stack of containers could keep laying each other out for good.
+/// Not an `.inspector`, on a phone or on an iPad: its mere presence puts the whole chat inside a second split view controller,
+/// in the navigation stack, in the split view's detail column, in the tab bar controller, and those containers keep laying each
+/// other out for good: on an iPad every chat opened to a white screen with the main thread spinning in layout. A plain stack
+/// beside the chat has no such container. (A phone never shows this panel: it opens Changes in its own sheet.)
 private struct PanelBeside<Panel: View>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let wide: Bool
     @Binding var shown: Bool
     let panel: () -> Panel
@@ -923,7 +924,17 @@ private struct PanelBeside<Panel: View>: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if wide {
-            content.inspector(isPresented: $shown, content: panel)
+            // The chat is always the first child, so opening the panel doesn't rebuild it (its scroll place, its box).
+            HStack(spacing: 0) {
+                content
+                if shown {
+                    Divider()
+                    panel()
+                        .frame(width: 400)
+                        .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: shown)
         } else {
             content
         }
