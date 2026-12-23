@@ -180,7 +180,7 @@ describe("sending from the Mac while Claude works", () => {
     let resolve!: (pictures: unknown[]) => void;
     internals.invoke = (cmd, args, options) => (cmd === "message_pictures" ? new Promise((done) => (resolve = done)) : answer(cmd, args, options));
     (await import("./lib/sentPictures")).forgetSent();
-    const give = () => act(async () => resolve([{ media_type: "image/png", data: "iVBORw0KGgo=" }]));
+    const give = (pictures: unknown[] = [{ media_type: "image/png", data: "iVBORw0KGgo=" }]) => act(async () => resolve(pictures));
     return { calls, regenerate, give };
   }
 
@@ -203,6 +203,25 @@ describe("sending from the Mac while Claude works", () => {
     await waitFor(() => expect((box() as HTMLTextAreaElement).value).toContain("what is this"));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect((box() as HTMLTextAreaElement).value.match(/what is this/g)).toHaveLength(1);
+  });
+
+  it("doesn't send a Regenerate without a picture that can't be read back, and says so", async () => {
+    const { calls, regenerate } = await slowRegenerate();
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    internals.invoke = (cmd, args, options) => (cmd === "message_pictures" ? Promise.resolve([null]) : answer(cmd, args, options));
+    fireEvent.click(regenerate);
+    expect(await screen.findByText("Not sent again: its picture can't be read back.")).toBeTruthy();
+    expect(of(calls, "send_message")).toHaveLength(1);
+  });
+
+  it("puts the words back on Edit and says which pictures were left out", async () => {
+    const { give } = await slowRegenerate();
+    fireEvent.click(within(chat()).getByRole("button", { name: "Edit" }));
+    await give([null]);
+    await waitFor(() => expect((box() as HTMLTextAreaElement).value).toContain("what is this"));
+    expect(screen.getByText("Its picture couldn't be read back, so it was left out.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open picture 1" })).toBeNull();
   });
 
   it("doesn't send a Regenerate into a turn that started while its pictures were being read, and says so", async () => {

@@ -23,7 +23,8 @@ type UserRow = Extract<ChatItem, { type: "user" }>;
 
 /** A sent message's words, and whether its pictures can be drawn (older ones, and other providers', only counted). */
 const wordsIn = (row: UserRow) => (row.images ? wordsOf(row.text) : row.text);
-const sentWith = (row: UserRow): SentWith | undefined => (row.record && row.images ? { record: row.record, count: row.images } : undefined);
+/** What Edit and Regenerate take of its pictures; `record` is empty when nothing names them, so they can say so. */
+const sentWith = (row: UserRow): SentWith | undefined => (row.images ? { record: row.record ?? "", count: row.images } : undefined);
 const drawn = (row: UserRow) => (row.images && row.record ? <SentPictures record={row.record} count={row.images} windowOnly={row.windowOnly} /> : null);
 
 /** A line of a note from the agents: two lines of it, and Show more for the rest. */

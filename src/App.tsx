@@ -1563,12 +1563,12 @@ export default function App() {
   // Chats whose sent pictures are being read back, to go into the box or out again: one of each at a time.
   const rereading = useRef(new Set<string>());
   /** `then` with `text` and its pictures as `withSent` has them; a second click while they're read does nothing. */
-  const reread = (click: "edit" | "send", slot: string, sent: SentWith, text: string, draft: string | undefined, then: (again: Awaited<ReturnType<typeof withSent>>) => void, not: () => void) => {
+  const reread = (click: "edit" | "send", slot: string, sent: SentWith, text: string, draft: string | undefined, then: (again: Awaited<ReturnType<typeof withSent>>) => void) => {
     const key = `${click} ${slot}`;
     if (rereading.current.has(key)) return;
     rereading.current.add(key);
     withSent(slot, sent, text, draft)
-      .then(then, not)
+      .then(then)
       .finally(() => rereading.current.delete(key));
   };
   // Edit: the message goes back in the box to send as a new one, in front of anything typed. Nothing is sent or removed.
@@ -1588,9 +1588,9 @@ export default function App() {
       (again) => {
         draftImages.current[slot] = { ...draftImages.current[slot], ...again.pictures };
         put(again.text);
+        const { missing, which } = again;
+        if (missing > 0) to(slot)({ type: "notice", text: `${which[0].toUpperCase()}${which.slice(1)} couldn't be read back, so ${missing === 1 ? "it was" : "they were"} left out.` });
       },
-      // The words alone: the box says their pictures aren't there.
-      () => put(draft),
     );
   };
 
@@ -1909,10 +1909,13 @@ export default function App() {
 
   /** `text` and its draft naming again the pictures a sent message took (see lib/images.ts `renumbered`). */
   const withSent = async (slot: string, sent: SentWith, text: string, draft?: string) => {
-    const images = (await fetchSent(slot, sent.record)).slice(-sent.count).flatMap((p) => (p ? [{ media_type: p.media_type, data: p.data }] : []));
+    const fetched = sent.record ? await fetchSent(slot, sent.record).catch(() => []) : [];
+    const images = fetched.slice(-sent.count).flatMap((p) => (p ? [{ media_type: p.media_type, data: p.data }] : []));
     const from = nextImage(drafts.current[slot] ?? "", { ...chats.slots[slot]?.pictures, ...draftImages.current[slot] });
     const again = renumbered(text, images, from);
-    return { ...again, draft: draft && renumbered(draft, images, from).text };
+    const missing = sent.count - images.length;
+    const which = sent.count === 1 ? "its picture" : missing === sent.count ? "its pictures" : `${missing} of its ${sent.count} pictures`;
+    return { ...again, draft: draft && renumbered(draft, images, from).text, missing, which };
   };
 
   // "!command" in the chat box: run in the chat's folder, its output streaming into the conversation.
@@ -3129,13 +3132,14 @@ export default function App() {
         p.text,
         p.draft,
         (again) => {
+          // Never without a picture it went with.
+          if (again.missing > 0) return to(slot)({ type: "failed", text: `Not sent again: ${again.which} can't be read back.` });
           // The chat as it is now: something else may have gone meanwhile, or the chat itself.
           const now = latestChats.current.slots[slot];
           if (!now) return;
           if (now.status !== "idle") return to(slot)({ type: "notice", text: "Not sent again: the chat was busy by the time its pictures were read." });
           sendNow.current(slot, again.text, again.draft, false, undefined, again.pictures);
         },
-        () => to(slot)({ type: "failed", text: "The message's pictures couldn't be read back, so nothing was sent." }),
       );
     },
   });

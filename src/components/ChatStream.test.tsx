@@ -279,4 +279,17 @@ describe("a sent message with pictures", () => {
     expect(screen.getByText("1 picture sent with it")).toBeTruthy();
     expect(container.querySelector(".msg.user")?.textContent).toBe("see");
   });
+
+  it("says on Edit and Regenerate that it had pictures even when nothing names them, so they aren't dropped unsaid", () => {
+    const resend = { onEdit: vi.fn(), onResend: vi.fn() };
+    const items: ChatItem[] = [
+      { type: "user", id: "p4", text: "see [Image #1]", images: 1 },
+      { type: "assistant", id: "a4", text: "Seen." },
+    ];
+    render(<ChatStream items={items} folder={null} resend={resend} {...handlers} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(resend.onEdit).toHaveBeenCalledWith("see [Image #1]", { record: "", count: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    expect(resend.onResend).toHaveBeenCalledWith(expect.objectContaining({ pictures: { record: "", count: 1 } }));
+  });
 });
