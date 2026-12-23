@@ -54,6 +54,20 @@ describe("the pictures of a sent message", () => {
     expect(screen.getByRole("group").querySelectorAll("img")).toHaveLength(2);
   });
 
+  it("say quietly that one was sent when the transcript has no such message: claude joined it into a later one", async () => {
+    vi.useFakeTimers();
+    vi.mocked(api.messagePictures).mockResolvedValue(null);
+    render(tiles("r14", 1));
+    // Claude may only be about to write it: asked again for a while first.
+    await act(async () => void (await vi.advanceTimersByTimeAsync(500)));
+    expect(screen.queryByRole("note")).toBeNull();
+    for (let i = 0; i < 6; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    expect(vi.mocked(api.messagePictures).mock.calls.length).toBeGreaterThan(1);
+    expect(screen.getByRole("note").textContent).toBe("1 picture sent with it");
+    expect(screen.queryByText("Couldn’t load")).toBeNull();
+    expect(screen.queryByRole("group")).toBeNull();
+  });
+
   it("show a plain tile for one that isn't fit to show", async () => {
     vi.mocked(api.messagePictures).mockResolvedValue([null]);
     render(tiles("r4", 1));

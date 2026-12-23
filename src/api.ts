@@ -158,7 +158,8 @@ export const api = {
   /** `byUser`: an `auto` message a person sent with a click; every other `auto` one is an automatic turn (see auto_turns.rs). */
   sendMessage: (slot: string, text: string, auto?: boolean, images?: PastedImage[], notes?: boolean, byUser?: boolean, record?: string) => invoke<number>("send_message", { slot, text, ...(auto ? { auto } : {}), ...(images?.length ? { images } : {}), ...(notes ? { notes } : {}), ...(byUser ? { byUser } : {}), ...(record ? { record } : {}) }),
   /** The pictures of a sent message, read from the chat's transcript (null: one that isn't fit to show). */
-  messagePictures: (slot: string, record: string) => invoke<(PastedImage | null)[]>("message_pictures", { slot, record }),
+  // Null: the chat's transcript has no such message.
+  messagePictures: (slot: string, record: string) => invoke<(PastedImage | null)[] | null>("message_pictures", { slot, record }),
   /** The pictures among the files just dropped on the window: the backend reads the drop itself, and no path goes to it. */
   takeDroppedPictures: () => invoke<DroppedFile[]>("take_dropped_pictures"),
   /** Asks where to save a picture, and writes it there. Null: the user cancelled. */

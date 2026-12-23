@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { fetchSent, holdSent, peekSent, type SentPicture } from "../lib/sentPictures";
+import { fetchSent, holdSent, NotThere, peekSent, type SentPicture } from "../lib/sentPictures";
 import { useSlot } from "../lib/slot";
 import { PictureMenu, type MenuAt } from "./PictureMenu";
 import { PictureViewer } from "./PictureViewer";
@@ -41,7 +41,7 @@ function useSent(record: string, near: boolean, windowOnly: boolean) {
   const [pictures, setPictures] = useState<SentPicture[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [asked, setAsked] = useState(0);
-  // Only the window had them, and it has let them go.
+  // There is nothing to draw and never will be: only the window had them, or the transcript has no such message.
   const [dropped, setDropped] = useState(false);
   useEffect(() => {
     if (!near) {
@@ -58,9 +58,9 @@ function useSent(record: string, near: boolean, windowOnly: boolean) {
       if (windowOnly) return setDropped(true);
       fetchSent(slot, record).then(
         (got) => !stopped && setPictures(got),
-        () => {
+        (error) => {
           if (stopped) return;
-          if (tries >= AGAIN.length) setFailed(true);
+          if (tries >= AGAIN.length) (error instanceof NotThere ? setDropped : setFailed)(true);
           else timer = window.setTimeout(() => read(tries + 1), AGAIN[tries]);
         },
       );

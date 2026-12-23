@@ -3,10 +3,14 @@
 use crate::remote::protocol::{kind_of, RemoteImage, IMAGES_MAX};
 use crate::shape_images::{header_size, PIXELS_MAX, SOURCE_MAX};
 use base64::Engine;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Read};
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::SystemTime;
 
 /// The largest picture that is shown, decoded: what Claude itself takes.
 pub const SHOWN_BYTES_MAX: usize = 5 << 20;
@@ -31,26 +35,135 @@ pub fn is_id(id: &str) -> bool {
     id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
 }
 
+/// The most transcripts whose places are remembered.
+const REMEMBERED: usize = 64;
+
+/// Where the records with pictures are in one transcript: a long chat's is a hundred megabytes and more, so it is looked
+/// through once, and after that only what has been written since.
+#[derive(Default)]
+struct Index {
+    /// The file as it was when last looked through: which one, how long, and when it was written.
+    seen: Option<(u64, u64, SystemTime)>,
+    /// How far into it the whole lines have been looked through.
+    upto: u64,
+    /// The line each message's record starts at, by the ids it is asked for by.
+    at: HashMap<String, u64>,
+}
+
+static INDEXES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<Index>>>>> = LazyLock::new(Default::default);
+
+/// What says whose a record is, and nothing of what it holds.
+#[derive(Deserialize)]
+struct Head {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    uuid: Option<String>,
+    attachment: Option<Attached>,
+}
+
+#[derive(Deserialize)]
+struct Attached {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    source_uuid: Option<String>,
+}
+
+impl Head {
+    /// A message typed at rest is a user record; one claude read mid-turn is an attachment holding it (see history.rs).
+    fn ids(self) -> impl Iterator<Item = String> {
+        let ids = match (self.kind.as_deref(), self.attachment) {
+            (Some("user"), _) => [self.uuid, None],
+            (Some("attachment"), Some(a)) if a.kind.as_deref() == Some("queued_command") => [a.source_uuid, self.uuid],
+            _ => [None, None],
+        };
+        ids.into_iter().flatten()
+    }
+}
+
+impl Index {
+    /// Looks through what of `file` hasn't been: all of it when it isn't the file seen before with more written after.
+    fn catch_up(&mut self, file: &mut std::fs::File) -> Option<()> {
+        let meta = file.metadata().ok()?;
+        let now = (meta.ino(), meta.len(), meta.modified().ok()?);
+        match self.seen {
+            Some(then) if then == now => return Some(()),
+            Some((which, len, _)) if which == now.0 && now.1 > len => {}
+            _ => *self = Index::default(),
+        }
+        file.seek(SeekFrom::Start(self.upto)).ok()?;
+        let mut reader = BufReader::new(file);
+        let (mut line, mut at) = (Vec::new(), self.upto);
+        loop {
+            line.clear();
+            let read = reader.read_until(b'\n', &mut line).ok()?;
+            if read == 0 {
+                break;
+            }
+            // Only a line that holds a picture is read as JSON: the rest of a long transcript is passed over.
+            let head = std::str::from_utf8(&line).ok().filter(|l| l.contains("\"image\"")).and_then(|l| serde_json::from_str::<Head>(l).ok());
+            for id in head.into_iter().flat_map(Head::ids) {
+                self.at.entry(id).or_insert(at);
+            }
+            at += read as u64;
+            // A line still being written is looked through again once it's whole.
+            if line.ends_with(b"\n") {
+                self.upto = at;
+            }
+        }
+        self.seen = Some(now);
+        Some(())
+    }
+}
+
+/// The pictures of the message `id` in the record that starts at `at`; None when that isn't its record.
+fn record_at(file: &mut std::fs::File, at: u64, id: &str) -> Option<Vec<Option<RemoteImage>>> {
+    file.seek(SeekFrom::Start(at)).ok()?;
+    let mut line = Vec::new();
+    BufReader::new(file).read_until(b'\n', &mut line).ok()?;
+    let r: Value = serde_json::from_slice(&line).ok()?;
+    let content = match r["type"].as_str() {
+        Some("user") if r["uuid"] == id => &r["message"]["content"],
+        Some("attachment") if r["attachment"]["type"] == "queued_command" && (r["attachment"]["source_uuid"] == id || r["uuid"] == id) => &r["attachment"]["prompt"],
+        _ => return None,
+    };
+    Some(content.as_array().into_iter().flatten().filter(|b| b["type"] == "image").take(IN_ONE_RECORD).map(shown).collect())
+}
+
 /// The pictures of the message `id` in `transcript`, in the order it carried them; one that isn't fit to show is None.
 /// None at all: that file has no such message.
 pub fn read(transcript: &Path, id: &str) -> Option<Vec<Option<RemoteImage>>> {
-    // Lines are looked through before they are read as JSON: a transcript with pictures is mostly their bytes.
-    for line in BufReader::new(std::fs::File::open(transcript).ok()?).split(b'\n') {
-        let line = line.ok()?;
-        let Ok(line) = std::str::from_utf8(&line) else { continue };
-        if !line.contains(id) {
-            continue;
+    let index = {
+        let mut all = INDEXES.lock().unwrap_or_else(|e| e.into_inner());
+        if all.len() >= REMEMBERED && !all.contains_key(transcript) {
+            all.clear();
         }
-        let Ok(r) = serde_json::from_str::<Value>(line) else { continue };
-        // A message typed at rest is a user record; one claude read mid-turn is an attachment holding it (see history.rs).
-        let content = match r["type"].as_str() {
-            Some("user") if r["uuid"] == id => &r["message"]["content"],
-            Some("attachment") if r["attachment"]["type"] == "queued_command" && (r["attachment"]["source_uuid"] == id || r["uuid"] == id) => &r["attachment"]["prompt"],
-            _ => continue,
-        };
-        return Some(content.as_array().into_iter().flatten().filter(|b| b["type"] == "image").take(IN_ONE_RECORD).map(shown).collect());
+        all.entry(transcript.to_path_buf()).or_default().clone()
+    };
+    // One look through a file at a time: the others asking for it wait, and find it done.
+    let mut index = index.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file = std::fs::File::open(transcript).ok()?;
+    index.catch_up(&mut file)?;
+    let at = *index.at.get(id)?;
+    record_at(&mut file, at, id).or_else(|| {
+        // Written over in a way its length and time didn't tell: looked through again.
+        *index = Index::default();
+        index.catch_up(&mut file)?;
+        record_at(&mut file, *index.at.get(id)?, id)
+    })
+}
+
+/// The pictures of the message `id` in the first of `files` that has it. Ok(None): there is a transcript and it has no
+/// such message (not written yet, or joined by claude into a later one). Err: there is no transcript to look in.
+pub fn find(files: &[PathBuf], id: &str) -> Result<Option<Vec<Option<RemoteImage>>>, String> {
+    let mut looked = HashSet::new();
+    let mut there = false;
+    for file in files.iter().filter(|f| looked.insert(f.as_path())) {
+        if let Some(found) = read(file, id) {
+            return Ok(Some(found));
+        }
+        there |= file.is_file();
     }
-    None
+    there.then_some(None).ok_or_else(|| "Those pictures aren't in this chat's transcript.".into())
 }
 
 /// One image block, if it is fit to show: its bytes are here (never a URL), not too many, a JPEG, PNG, WebP or GIF by
@@ -112,6 +225,56 @@ fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
     })
 }
 
+/// The size ImageIO reads from a picture's properties, for the kinds `header_size` doesn't read (HEIC, AVIF, TIFF): no pixel
+/// of it is decoded.
+fn imageio_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    use std::ffi::c_void;
+    type Ref = *const c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFDataCreate(allocator: Ref, bytes: *const u8, length: isize) -> Ref;
+        fn CFDictionaryGetValue(dictionary: Ref, key: Ref) -> Ref;
+        fn CFNumberGetValue(number: Ref, kind: isize, value: *mut c_void) -> u8;
+        fn CFRelease(object: Ref);
+    }
+    #[link(name = "ImageIO", kind = "framework")]
+    extern "C" {
+        static kCGImagePropertyPixelWidth: Ref;
+        static kCGImagePropertyPixelHeight: Ref;
+        fn CGImageSourceCreateWithData(data: Ref, options: Ref) -> Ref;
+        fn CGImageSourceGetPrimaryImageIndex(source: Ref) -> usize;
+        fn CGImageSourceCopyPropertiesAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
+    }
+    /// kCFNumberSInt64Type.
+    const INT64: isize = 4;
+    // SAFETY: each object made here is checked for null before use and released once; the data is a copy of `bytes`; the
+    // dictionary and the numbers in it are only borrowed while the dictionary lives.
+    unsafe {
+        let data = CFDataCreate(std::ptr::null(), bytes.as_ptr(), isize::try_from(bytes.len()).ok()?);
+        if data.is_null() {
+            return None;
+        }
+        let source = CGImageSourceCreateWithData(data, std::ptr::null());
+        CFRelease(data);
+        if source.is_null() {
+            return None;
+        }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), std::ptr::null());
+        CFRelease(source);
+        if properties.is_null() {
+            return None;
+        }
+        let side = |key: Ref| {
+            let number = CFDictionaryGetValue(properties, key);
+            let mut value = 0i64;
+            (!number.is_null() && CFNumberGetValue(number, INT64, std::ptr::from_mut(&mut value).cast()) != 0).then(|| u32::try_from(value).ok()).flatten().filter(|side| *side > 0)
+        };
+        let size = side(kCGImagePropertyPixelWidth).zip(side(kCGImagePropertyPixelHeight));
+        CFRelease(properties);
+        size
+    }
+}
+
 /// Whether a file of this name is meant as a picture, so one that can't be read is named rather than put in as a path.
 fn meant_as_picture(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "avif" | "tif" | "tiff"))
@@ -138,8 +301,9 @@ fn look(path: &Path, full: bool) -> What {
     if meta.len() > SOURCE_MAX || (&mut file).take(SOURCE_MAX).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > SOURCE_MAX {
         return What::Unreadable;
     }
-    // A header that names a size is held to it: the window is the one that decodes it.
-    if header_size(&bytes).is_some_and(|(w, h)| u64::from(w) * u64::from(h) > PIXELS_MAX) {
+    // Its size has to be readable, and fit: the window is the one that decodes it.
+    let size = if matches!(media_type, "image/heic" | "image/avif" | "image/tiff") { imageio_size(&bytes) } else { header_size(&bytes) };
+    if size.is_none_or(|(w, h)| u64::from(w) * u64::from(h) > PIXELS_MAX) {
         return What::Unreadable;
     }
     What::Picture { media_type: media_type.into(), data: base64::engine::general_purpose::STANDARD.encode(bytes) }
@@ -258,6 +422,64 @@ mod tests {
         assert_eq!(read(Path::new("/nonexistent/s.jsonl"), AT_REST), None);
     }
 
+    fn append(path: &Path, text: &str) {
+        use std::io::Write;
+        std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(text.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn what_is_written_after_a_look_is_found_and_a_line_half_written_is_found_once_whole() {
+        let (_dir, path) = transcript(&[user(AT_REST, json!([block("image/png", &png(1))]))]);
+        append(&path, "\n");
+        assert_eq!(read(&path, MID_TURN), None);
+        let line = user(MID_TURN, json!([block("image/png", &png(2))])).to_string();
+        let (first, rest) = line.split_at(line.len() / 2);
+        append(&path, first);
+        assert_eq!(read(&path, MID_TURN), None);
+        append(&path, rest);
+        append(&path, "\n");
+        assert_eq!(read(&path, MID_TURN).unwrap()[0].as_ref().unwrap().data, png(2));
+        assert_eq!(read(&path, AT_REST).unwrap()[0].as_ref().unwrap().data, png(1));
+    }
+
+    #[test]
+    fn a_file_written_over_is_looked_through_again() {
+        let (_dir, path) = transcript(&[json!({"type": "summary", "summary": "x".repeat(400)}), user(AT_REST, json!([block("image/png", &png(1))]))]);
+        assert!(read(&path, AT_REST).is_some());
+        // Longer, with the message somewhere else in it.
+        let moved = [user(MID_TURN, json!([block("image/png", &png(3))])).to_string(), user(AT_REST, json!([block("image/png", &png(2))])).to_string(), "x".repeat(2000)].join("\n");
+        std::fs::write(&path, moved).unwrap();
+        assert_eq!(read(&path, AT_REST).unwrap()[0].as_ref().unwrap().data, png(2));
+        assert_eq!(read(&path, MID_TURN).unwrap()[0].as_ref().unwrap().data, png(3));
+        // Shorter.
+        std::fs::write(&path, user(AT_REST, json!([block("image/png", &png(4))])).to_string()).unwrap();
+        assert_eq!(read(&path, AT_REST).unwrap()[0].as_ref().unwrap().data, png(4));
+        assert_eq!(read(&path, MID_TURN), None);
+    }
+
+    #[test]
+    fn a_miss_is_remembered_until_the_file_changes() {
+        let (_dir, path) = transcript(&[user(AT_REST, json!([block("image/png", &png(1))]))]);
+        assert_eq!(read(&path, MID_TURN), None);
+        // The same length and time: not looked through again.
+        let at = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, user(MID_TURN, json!([block("image/png", &png(1))])).to_string()).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+        assert_eq!(read(&path, MID_TURN), None);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(at + std::time::Duration::from_secs(1)).unwrap();
+        assert!(read(&path, MID_TURN).is_some());
+    }
+
+    #[test]
+    fn a_message_no_transcript_has_is_told_apart_from_no_transcript_at_all() {
+        let (dir, path) = transcript(&[user(AT_REST, json!([block("image/png", &png(1))]))]);
+        let gone = dir.path().join("gone.jsonl");
+        assert_eq!(find(&[gone.clone(), path.clone()], AT_REST).unwrap().unwrap().len(), 1);
+        assert_eq!(find(&[gone.clone(), path], MID_TURN), Ok(None));
+        assert!(find(&[gone], AT_REST).is_err());
+        assert!(find(&[], AT_REST).is_err());
+    }
+
     fn put(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
@@ -268,13 +490,57 @@ mod tests {
         base64::engine::general_purpose::STANDARD.decode(data).unwrap()
     }
 
+    /// A picture of 24×16 as `sips` writes one in HEIC.
+    const HEIC: &str = "AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAGAAAABAAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAiwziHuRZVNwICBgCogABAAlEAcBhcshEU2QAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAAA9AAAAAW1kYXQAAAAAAAAATQAAADkoAa+i9kaBfP/9mY//8K/svT1/Vf/qyfI9W9L+tc90yyZ/oCD5wjnaH3DUWL93MIvYV+CtwhJsiuA=";
+
+    /// A TIFF's header and the two sides it names: what is read of it.
+    fn tiff(width: u32, height: u32) -> Vec<u8> {
+        let entries: [(u16, u16, u32); 8] = [(256, 4, width), (257, 4, height), (258, 3, 8), (259, 3, 1), (262, 3, 1), (273, 4, 110), (278, 4, height), (279, 4, 1)];
+        let mut out = b"II*\0\x08\0\0\0".to_vec();
+        out.extend((entries.len() as u16).to_le_bytes());
+        for (tag, kind, value) in entries {
+            out.extend(tag.to_le_bytes());
+            out.extend(kind.to_le_bytes());
+            out.extend(1u32.to_le_bytes());
+            out.extend(value.to_le_bytes());
+        }
+        out.extend([0u8; 5]);
+        out
+    }
+
+    #[test]
+    fn a_dropped_picture_is_taken_only_when_its_size_can_be_read_and_fits() {
+        let dir = tempfile::tempdir().unwrap();
+        let kind = |name: &str, content: &[u8]| dropped(vec![put(dir.path(), name, content)]).remove(0).what;
+        for (name, content) in [
+            ("a.png", b"\x89PNG\r\n\x1a\n".as_slice()),
+            ("a.jpg", b"\xff\xd8\xff\xe0\0\x10JFIF".as_slice()),
+            ("a.gif", b"GIF89a".as_slice()),
+            ("a.webp", b"RIFF\0\0\0\0WEBPXXXX".as_slice()),
+            ("a.heic", b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".as_slice()),
+            ("a.avif", b"\0\0\0\x18ftypavif\0\0\0\0mif1avif".as_slice()),
+            ("a.tiff", b"II*\0\x08\0\0\0".as_slice()),
+        ] {
+            assert_eq!(kind(name, content), What::Unreadable, "{name}");
+        }
+        let heic = bytes(HEIC);
+        assert!(matches!(kind("b.heic", &heic), What::Picture { media_type, .. } if media_type == "image/heic"));
+        assert!(matches!(kind("b.tiff", &tiff(24, 16)), What::Picture { media_type, .. } if media_type == "image/tiff"));
+        assert_eq!(kind("huge.tiff", &tiff(20_000, 20_000)), What::Unreadable);
+        // The same HEIC claiming 20000 × 20000.
+        let mut huge = heic.clone();
+        let at = huge.windows(4).position(|w| w == b"ispe").unwrap() + 8;
+        huge[at..at + 8].copy_from_slice(&[0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20]);
+        assert_eq!(kind("huge.heic", &huge), What::Unreadable);
+    }
+
     #[test]
     fn a_dropped_picture_comes_with_its_bytes_and_anything_else_as_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let shot = put(dir.path(), "shot.png", &bytes(&png(2)));
         // What a file is comes from its bytes: a picture under another name is still a picture.
         let misnamed = put(dir.path(), "notes.txt", &bytes(&png(3)));
-        let photo = put(dir.path(), "photo.heic", b"\0\0\0\x18ftypheic\0\0\0\0mif1heic");
+        let photo = put(dir.path(), "photo.heic", &bytes(HEIC));
         let source = put(dir.path(), "main.rs", b"fn main() {}");
         let folder = dir.path().to_path_buf();
         let got = dropped(vec![shot.clone(), misnamed, photo, source, folder]);

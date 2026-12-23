@@ -4271,24 +4271,29 @@ fn record_for(provider: Option<ProviderId>, pictured: bool, offered: Option<Stri
 /// The pictures of a message of chat `slot`, by the id its event carries, read from the transcript Claude Code keeps of
 /// that chat (see pictures.rs): Lantern keeps no copies. The window names no file.
 #[tauri::command]
-async fn message_pictures(state: State<'_, AppState>, slot: String, record: String) -> Result<Vec<Option<remote::protocol::RemoteImage>>, String> {
+async fn message_pictures(app: AppHandle, state: State<'_, AppState>, slot: String, record: String) -> Result<Option<Vec<Option<remote::protocol::RemoteImage>>>, String> {
     if !pictures::is_id(&record) {
         return Err("Not a message id.".into());
     }
     let s = state.slots.get(&slot)?;
-    let mut files: Vec<std::path::PathBuf> = s.read_from.lock().unwrap().iter().cloned().collect();
-    if let Ok(folder) = s.folder() {
-        let running = s.session.lock().await.as_ref().and_then(|claude| claude.session_id());
-        let resumed = s.config.lock().unwrap().as_ref().and_then(|c| c.resume.clone());
-        // This chat's own: the session it is on, and those it was on before a Continue fresh or a /clear.
-        let ids: Vec<String> = [running, resumed, state.conversations.native_id_in(&slot)].into_iter().flatten().chain(state.conversations.past_ids_in(&slot)).collect();
-        let (root, aliases) = (projects_root()?, aliases_for(&state, &folder.to_string_lossy()));
-        files.extend(ids.iter().filter_map(|id| history::transcript_path_with_aliases(&root, &folder, &aliases, id).ok()));
-    }
-    files.dedup();
-    tauri::async_runtime::spawn_blocking(move || files.iter().find_map(|file| pictures::read(file, &record)).ok_or_else(|| "Those pictures aren't in this chat's transcript.".into()))
-        .await
-        .map_err(|e| e.to_string())?
+    let running = s.session.lock().await.as_ref().and_then(|claude| claude.session_id());
+    // Finding the transcripts and reading them both touch the disk: off the thread that answers the window.
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut files: Vec<std::path::PathBuf> = s.read_from.lock().unwrap().iter().cloned().collect();
+        if let Ok(folder) = s.folder() {
+            let resumed = s.config.lock().unwrap().as_ref().and_then(|c| c.resume.clone());
+            // This chat's own: the session it is on, and those it was on before a Continue fresh or a /clear, latest first.
+            let mut ids: Vec<String> = [running, resumed, state.conversations.native_id_in(&slot)].into_iter().flatten().chain(state.conversations.past_ids_in(&slot).into_iter().rev()).collect();
+            let mut looked = std::collections::HashSet::new();
+            ids.retain(|id| looked.insert(id.clone()));
+            let (root, aliases) = (projects_root()?, aliases_for(&state, &folder.to_string_lossy()));
+            files.extend(ids.iter().filter_map(|id| history::transcript_path_with_aliases(&root, &folder, &aliases, id).ok()));
+        }
+        pictures::find(&files, &record)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// A saved chat's events, those with pictures given the ids they are asked for by when they were saved without one.

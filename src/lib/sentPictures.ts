@@ -12,7 +12,10 @@ export type SentPicture = (PastedImage & { url: string }) | null;
 /** The most that is held, in base64 characters (about 36 MB of picture files). */
 export const BUDGET = 48 * 1024 * 1024;
 
-type Get = (slot: string, record: string) => Promise<(PastedImage | null)[]>;
+type Get = (slot: string, record: string) => Promise<(PastedImage | null)[] | null>;
+
+/** The transcript was read and has no such message (not yet written, or joined into a later one). */
+export class NotThere extends Error {}
 
 /** By message id, the least recently used first. */
 const kept = new Map<string, SentPicture[]>();
@@ -89,7 +92,10 @@ export function fetchSent(slot: string, record: string, get: Get = api.messagePi
   let pending = reading.get(record);
   if (!pending) {
     pending = get(slot, record)
-      .then((images) => put(record, images))
+      .then((images) => {
+        if (!images) throw new NotThere();
+        return put(record, images);
+      })
       .finally(() => reading.delete(record));
     reading.set(record, pending);
   }
