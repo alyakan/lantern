@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "../lib/canvasContext";
 import { threadsOf } from "../lib/threads";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
@@ -6,7 +7,7 @@ import { MessageInput } from "../components/MessageInput";
 import { ThreadsBar } from "../components/ThreadsBar";
 
 /**
- * Dev only (`/?threadsline=working1|working4|ask1|ask2|failed|none`, `&checklist`, `&theme=dark`): the line over a
+ * Dev only (`/?threadsline=working1|working4|ask1|ask2|failed|none`, `&checklist`, `&open=plan|threads`, `&theme=dark`): the line over a
  * chat's box in each state it can be in, drawn with the real components over made-up threads, to design and photograph it.
  */
 const base: State = { ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/p", orchestrator: true };
@@ -62,6 +63,13 @@ export function ThreadsLinePreview({ state, checklist }: { state: string; checkl
       ]
     : [];
   const view = state === "none" ? null : threadsOf(chats, "s1");
+  // `&open=plan|threads` presses the line's button once drawn, to photograph the panel open.
+  useEffect(() => {
+    const which = new URLSearchParams(location.search).get("open");
+    if (!which) return;
+    const t = setTimeout(() => document.querySelector<HTMLButtonElement>(`${which === "plan" ? ".agent-plan button" : ".threads-handle"}[aria-expanded]`)?.click(), 300);
+    return () => clearTimeout(t);
+  }, []);
   return (
     <div style={{ width: "min(720px, calc(100% - 32px))", margin: "24px auto", padding: "16px 0 12px", background: "var(--pane)", border: "1px solid var(--line)", borderRadius: "var(--radius-card)" }}>
       <ChatStoreContext.Provider value={store}>
@@ -71,7 +79,7 @@ export function ThreadsLinePreview({ state, checklist }: { state: string; checkl
             todos={view ? [] : todos}
             onSend={() => {}}
             onStop={() => {}}
-            above={<ThreadsBar slot="s1" view={view} parent={null} canStart onOpen={() => {}} newOpen={false} onNewOpen={() => {}} onResolve={() => {}} onShowPane={state === "none" ? undefined : () => {}} onAnswer={() => {}} todos={todos} />}
+            above={<ThreadsBar slot="s1" view={view} parent={null} canStart onOpen={() => {}} newOpen={false} onNewOpen={() => {}} onResolve={() => {}} onShowPane={state === "none" || new URLSearchParams(location.search).has("inline") ? undefined : () => {}} onAnswer={() => {}} todos={todos} />}
           />
         </NodeActionsContext.Provider>
       </ChatStoreContext.Provider>
