@@ -282,6 +282,12 @@ struct TurnTests {
         #expect(texts(s) == ["long job", "tidy the docs"])
     }
 
+    // A post-hook is Lantern's own message, sent while the turn's end is held: the Mac draws it as a note and keeps it.
+    @Test func aPostHookStaysWhereItIs() {
+        let s = run(live([user("long job", at: 1, by: mac), step, user("Save what you learned.", at: 2, by: "lantern"), gone]))
+        #expect(texts(s) == ["long job", "Save what you learned."])
+    }
+
     @Test func whatWasTakenUpAsATurnStays() {
         let s = run(live([user("long job", at: 1, by: mac), reply, user("and this", at: 2, by: mac), done(), started, gone]))
         #expect(texts(s) == ["long job", "and this"])

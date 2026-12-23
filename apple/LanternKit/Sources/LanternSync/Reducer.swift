@@ -72,10 +72,11 @@ private func atWork(_ v: inout ChatView) {
 }
 
 /// The chat's claude is gone, and with it the turn, a stop of it, and what it hadn't read. Those leave the chat, as on the Mac:
-/// what it sends again comes as a new message, and what it puts back in its box was never sent. Web Claude's text stays.
+/// what it sends again comes as a new message, and what it puts back in its box was never sent. Web Claude's text and a
+/// post-hook (sent by "lantern") stay there, and here.
 private func claudeWent(_ v: inout ChatView) {
     let unread = v.unread
-    v.items.removeAll { if case let .user(u) = $0 { unread.contains(u.id) && u.sentBy != "web-claude" } else { false } }
+    v.items.removeAll { if case let .user(u) = $0 { unread.contains(u.id) && u.sentBy != "web-claude" && u.sentBy != "lantern" } else { false } }
     v.unread = []
     (v.running, v.stopping, v.thinking) = (false, false, false)
 }
