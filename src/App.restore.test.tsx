@@ -14,6 +14,16 @@ configure({ asyncUtilTimeout: 20_000 });
 vi.mock("./monaco", () => ({ LIGHT_THEME: "lantern-light", DARK_THEME: "lantern-dark" }));
 vi.mock("@monaco-editor/react", () => ({ default: () => null, DiffEditor: () => null, loader: { config: () => {} } }));
 
+// What was kept of the unsent pictures (IndexedDB in the app, which jsdom hasn't).
+const stored: { current: Record<string, unknown> } = { current: {} };
+vi.mock("./lib/draftPictures", async (actual) => ({
+  ...(await actual<typeof import("./lib/draftPictures")>()),
+  loadKeptPictures: async () => stored.current,
+  saveKeptPictures: async (next: Record<string, unknown>) => {
+    stored.current = next;
+  },
+}));
+
 const FOLDER = "/Users/you/projects/acme-api";
 const OTHER = "/Users/you/projects/web-dashboard";
 const lastTime: SavedChat[] = [
@@ -647,5 +657,30 @@ describe("restoring several chats with threads at launch", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("unsent pictures across a restart", () => {
+  const shot = { media_type: "image/png", data: "iVBORw0KGgo=" };
+  beforeEach(() => {
+    vi.resetModules();
+    clearMocks();
+    localStorage.clear();
+    localStorage.setItem("settings.lastFolder", JSON.stringify(FOLDER));
+    localStorage.setItem("session.openChats", JSON.stringify([{ sessionId: "3f1c2a", folder: OTHER, title: "Fix the login redirect", draft: "like this [Image #1]", active: true }]));
+    stored.current = { "3f1c2a": { 1: shot } };
+  });
+
+  it("come back with the text, and go with it", async () => {
+    const calls = await launch();
+    fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("like this [Image #1]"));
+    await waitFor(() => expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Ask Claude…"));
+    // Still kept while unsent.
+    expect(stored.current).toEqual({ "3f1c2a": { 1: shot } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await waitFor(() => expect(calls.filter(([c]) => c === "send_message")).toHaveLength(1));
+    expect(calls.find(([c]) => c === "send_message")?.[1]?.images).toEqual([shot]);
+    await waitFor(() => expect(stored.current).toEqual({}));
   });
 });

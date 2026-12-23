@@ -117,6 +117,7 @@ import { usePeek } from "./lib/peek";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
 import { batchOf, imagesIn, picturesIn, type PastedImage } from "./lib/images";
+import { draftKey, loadKeptPictures, picturesSignature, picturesToKeep, saveKeptPictures, type KeptPictures } from "./lib/draftPictures";
 import { describeInput, docksInPlaceOfBox, PermissionCard } from "./components/PermissionCard";
 import { DockedPrompt } from "./components/QuestionCard";
 import { ReviewPanel } from "./components/ReviewPanel";
@@ -341,6 +342,9 @@ export default function App() {
   const drafts = useRef<Record<string, string>>({});
   // And the pictures pasted into it, by their `[Image #n]`: in memory only (a draft saved for a restart keeps its text).
   const draftImages = useRef<Record<string, Record<number, PastedImage>>>({});
+  // Those of unsent text as they were kept for this launch (see lib/draftPictures.ts); null until they are read.
+  const keptPictures = useRef<KeptPictures | null>(null);
+  const [keptLoad] = useState(() => loadKeptPictures().then((kept) => (keptPictures.current = kept)));
   // How to start a chat again when its start failed: claude never got far enough to be restarted (see the banner).
   const relaunch = useRef<Record<string, () => void>>({});
   // Counts each chat's starts, so one that was cancelled can tell its late answer is stale.
@@ -1573,12 +1577,25 @@ export default function App() {
     }
   }, [chats.slots]);
 
+  // Its unsent text back in the box, and the pictures that text names with it.
+  const restoreDraft = (slot: string, c: SavedChat) => {
+    if (!c.draft) return;
+    drafts.current[slot] = c.draft;
+    void keptLoad.then((kept) => {
+      const pictures = picturesIn(c.draft, kept[draftKey(c)] ?? {});
+      const held = draftImages.current[slot] ?? {};
+      if (Object.keys(pictures).every((n) => held[Number(n)])) return;
+      draftImages.current[slot] = { ...pictures, ...held };
+      setComposerEpoch((e) => e + 1);
+    });
+  };
+
   // A chat from last time, into `slot`: its conversation continued, or (typed but never sent) a new one in its folder;
   // either way with its unsent text back in the box. A chat that was part of an orchestra comes back as part of it: a worker
   // finds its main agent among the open chats (or, when that is being restored too, in `opened`, by its session).
   // Resolves to whether it opened.
   const restoreInto = (slot: string, c: SavedChat, opened: Record<string, { slot: string; ready: Promise<boolean> }> = {}): Promise<boolean> => {
-    if (c.draft) drafts.current[slot] = c.draft;
+    restoreDraft(slot, c);
     const o = c.orchestra;
     let team: TeamRole | undefined;
     if (o?.role === "main") team = { role: "main", review: o.review ? readReview(o.review) : undefined, coordinator: !!o.coordinator };
@@ -1657,7 +1674,7 @@ export default function App() {
         slot = i === 0 ? takeSlot() : `s${++slotSeq.current}`;
         if (i !== 0) dispatchChats({ type: "add", slot });
         if (i !== 0 && lazy(c) && c.sessionId) {
-          if (c.draft) drafts.current[slot] = c.draft;
+          restoreDraft(slot, c);
           const o = c.orchestra;
           if (o?.role === "main") {
             to(slot)({ type: "orchestrator_set", on: true });
@@ -2823,7 +2840,27 @@ export default function App() {
 
   // Saved as they change, so a crash or force-quit leaves them to restore too.
   // A chat still open in a folder that has since moved is saved where the folder is now.
-  const saveOpen = () => save(toCurrentFolders(withOffered(chatsToSave(chats.slots, active, drafts.current, titles, chats.agents), offer), moves ?? []));
+  const saveOpen = () => {
+    save(toCurrentFolders(withOffered(chatsToSave(chats.slots, active, drafts.current, titles, chats.agents), offer), moves ?? []));
+    savePictures();
+  };
+  // The pictures the saved text names, written only when they change; not before the last ones are read, which they'd replace.
+  const savePictures = () => {
+    const kept = keptPictures.current;
+    if (!kept) return;
+    const nothing = Object.keys(kept).length === 0 && Object.values(draftImages.current).every((p) => Object.keys(p).length === 0) && Object.values(chats.slots).every((s) => Object.keys(s.pictures).length === 0);
+    if (nothing) return;
+    const known = (slot: string, saved: SavedChat) => ({ ...kept[draftKey(saved)], ...chats.slots[slot].pictures, ...draftImages.current[slot] });
+    const openNow = Object.keys(chats.slots).flatMap((slot) => {
+      const saved = savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents);
+      return saved ? [{ saved, known: known(slot, saved) }] : [];
+    });
+    // Those still on offer keep theirs.
+    const next = picturesToKeep([...offer.map((saved) => ({ saved, known: kept[draftKey(saved)] ?? {} })), ...openNow]);
+    if (picturesSignature(next) === picturesSignature(kept)) return;
+    keptPictures.current = next;
+    void saveKeptPictures(next);
+  };
   useEffect(saveOpen, [chats.slots, chats.agents, active, titles, offer, moves]);
 
   // A chat that has sat idle off screen for the time in Settings goes to sleep: its claude is stopped and its messages are

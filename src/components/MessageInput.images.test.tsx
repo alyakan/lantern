@@ -115,6 +115,11 @@ describe("a picture pasted into the box", () => {
     expect(images).toEqual({});
   });
 
+  it("says so when the text names a picture that isn't there, as after a restart that lost it", () => {
+    render(box({ draft: { initial: "look [Image #1]", save: () => {} } }));
+    expect(screen.getByRole("status").textContent).toBe("The picture for [Image #1] wasn't kept. Add it again.");
+  });
+
   it("is left to the page for a provider that can't take pictures", async () => {
     render(box({ provider: { id: "codex", capabilities: { supports_images: false } } as Parameters<typeof MessageInput>[0]["provider"] }));
     await pasteScreenshot();

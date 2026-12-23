@@ -172,6 +172,8 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   };
   const attached = terminal ? [] : imagesIn(text, images.current);
   const canSend = canType && shown.trim() !== "" && attached.length <= IMAGES_MAX;
+  // Named in the text but not here: a restart couldn't keep it, or the words were recalled from a message sent before.
+  const missing = terminal ? [] : [...new Set(text.match(/\[Image #\d+\]/g) ?? [])].filter((token) => imagesIn(token, images.current).length === 0);
   // Kept for a picture that is still being shrunk: its number must be none of those waiting to be sent or read.
   const waitingPictures = useRef(keptPictures);
   waitingPictures.current = keptPictures;
@@ -679,9 +681,9 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
           />
         </div>
         <div className="composer-footer">
-          {attached.length > IMAGES_MAX && (
+          {(attached.length > IMAGES_MAX || missing.length > 0) && (
             <span className="terminal-hint" role="status">
-              A message carries {IMAGES_MAX} pictures at most
+              {attached.length > IMAGES_MAX ? `A message carries ${IMAGES_MAX} pictures at most` : `The picture for ${missing.join(" and ")} wasn't kept. Add it again.`}
             </span>
           )}
           {!terminal && providers && providers.options.length > 1 && <ProviderPicker options={providers.options} chosen={providers.chosen} onChoose={providers.onChoose} disabled={busy} />}

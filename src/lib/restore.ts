@@ -1,3 +1,4 @@
+import { draftOf, prependDraft } from "./paste";
 import { chatTitle, type AgentMeta } from "../sessions";
 import type { ReviewSetting } from "./reviewChain";
 import type { State } from "../store";
@@ -46,13 +47,23 @@ function withoutTeam(saved: SavedChat): SavedChat {
 }
 
 /**
+ * The box's text with the user's own messages Claude never read put in front of it: queued ones, and ones sent mid-turn
+ * that are still unread. Quitting loses the claude that had them and the queue with the window, so they come back as text.
+ */
+function withUnread(s: State, draft: string): string {
+  const unread = s.items.flatMap((it) => (it.type === "user" && s.unheard.includes(it.id) && !it.auto && !it.click && !it.web ? [it.draft ?? draftOf(it.text)] : []));
+  const queued = s.queued.filter((q) => !s.clicks.includes(q)).map(draftOf);
+  return [...unread, ...queued].reduceRight((box, text) => prependDraft(box, text), draft);
+}
+
+/**
  * One open chat as it is saved for the next launch, or null when it isn't worth bringing back: it has no conversation and
  * nothing typed, or it is an agent that can't come back inside its team.
  */
 export function savedChatOf(slot: string, slots: Record<string, State>, active: string, drafts: Record<string, string>, titles: Record<string, string>, agents: Record<string, AgentMeta> = {}): SavedChat | null {
   const s = slots[slot];
   if (!s) return null;
-  const draft = drafts[slot]?.trim() ? drafts[slot] : "";
+  const draft = withUnread(s, drafts[slot]?.trim() ? drafts[slot] : "");
   // A chat with no messages in memory that went to sleep is saved as it was then (a team member keeps its part in the team):
   // asleep, waking (its history is on its way), or one that failed to wake.
   if (s.asleepSaved && s.items.length === 0 && s.sessionId) {
