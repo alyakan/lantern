@@ -24,7 +24,7 @@ type UserRow = Extract<ChatItem, { type: "user" }>;
 /** A sent message's words, and whether its pictures can be drawn (older ones, and other providers', only counted). */
 const wordsIn = (row: UserRow) => (row.images ? wordsOf(row.text) : row.text);
 /** What Edit and Regenerate take of its pictures; `record` is empty when nothing names them, so they can say so. */
-const sentWith = (row: UserRow): SentWith | undefined => (row.images ? { record: row.record ?? "", count: row.images } : undefined);
+const sentWith = (row: UserRow): SentWith | undefined => (row.images ? { id: row.id, record: row.record ?? "", count: row.images } : undefined);
 const drawn = (row: UserRow, waiting: boolean) => (row.images && row.record ? <SentPictures record={row.record} count={row.images} windowOnly={row.windowOnly} waiting={waiting} /> : null);
 
 /** A line of a note from the agents: two lines of it, and Show more for the rest. */
@@ -123,6 +123,8 @@ function HookCard({ row, render }: { row: HookRow; render: (row: Row) => ReactNo
 
 /** The pictures a sent message took with it: they go with it again (see lib/sentPictures.ts). */
 export interface SentWith {
+  /** The message's own id: while its pictures are read, the chat can come to hold another conversation. */
+  id: string;
   record: string;
   count: number;
 }

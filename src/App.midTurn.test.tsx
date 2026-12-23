@@ -234,6 +234,33 @@ describe("sending from the Mac while Claude works", () => {
     expect(sent(calls)).toEqual([expect.stringContaining("what is this"), "keep going until done"]);
   });
 
+  /** `/clear`, and its conversation gone from the chat. */
+  async function cleared(calls: Call[]) {
+    type("/clear");
+    await waitFor(() => expect(sent(calls)).toContain("/clear"));
+    await waitFor(() => expect(document.querySelector(".chat")?.textContent ?? "").not.toContain("what is this"));
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+  }
+
+  it("doesn't send a Regenerate into another conversation when the chat was cleared while its pictures were read", async () => {
+    const { calls, regenerate, give } = await slowRegenerate();
+    fireEvent.click(regenerate);
+    await cleared(calls);
+    await give();
+    expect(await screen.findByText("Not sent again: this chat holds another conversation now.")).toBeTruthy();
+    expect(sent(calls)).toHaveLength(2);
+  });
+
+  it("doesn't put an Edit in another conversation's box when the chat was cleared while its pictures were read", async () => {
+    const { calls, give } = await slowRegenerate();
+    fireEvent.click(within(chat()).getByRole("button", { name: "Edit" }));
+    await cleared(calls);
+    await give();
+    expect(await screen.findByText("Not put back in the box: this chat holds another conversation now.")).toBeTruthy();
+    expect((box() as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByRole("button", { name: "Open picture 1" })).toBeNull();
+  });
+
   it("sends at once, draws it once, and Stop and send on its row has Claude take it up next", async () => {
     const calls = await launch();
     await startWorking(calls);

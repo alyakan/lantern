@@ -289,9 +289,9 @@ describe("a sent message with pictures", () => {
     ];
     render(<ChatStream items={items} folder={null} resend={resend} {...handlers} />);
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(resend.onEdit).toHaveBeenCalledWith("see [Image #1]", { record: "", count: 1 });
+    expect(resend.onEdit).toHaveBeenCalledWith("see [Image #1]", { id: "p4", record: "", count: 1 });
     fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
-    expect(resend.onResend).toHaveBeenCalledWith(expect.objectContaining({ pictures: { record: "", count: 1 } }));
+    expect(resend.onResend).toHaveBeenCalledWith(expect.objectContaining({ pictures: { id: "p4", record: "", count: 1 } }));
   });
 
   it("asks on for the pictures of a message in the turn that's running, and not for one in a finished turn", async () => {

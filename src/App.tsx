@@ -1568,7 +1568,13 @@ export default function App() {
     if (rereading.current.has(key)) return;
     rereading.current.add(key);
     withSent(slot, sent, text, draft)
-      .then(then)
+      .then((again) => {
+        const now = latestChats.current.slots[slot];
+        if (!now) return;
+        // Cleared, or given another conversation, meanwhile: the message isn't this one's to have.
+        if (!now.items.some((it) => it.id === sent.id)) return to(slot)({ type: "notice", text: `${click === "send" ? "Not sent again" : "Not put back in the box"}: this chat holds another conversation now.` });
+        then(again);
+      })
       .finally(() => rereading.current.delete(key));
   };
   // Edit: the message goes back in the box to send as a new one, in front of anything typed. Nothing is sent or removed.
@@ -3134,10 +3140,8 @@ export default function App() {
         (again) => {
           // Never without a picture it went with.
           if (again.missing > 0) return to(slot)({ type: "failed", text: `Not sent again: ${again.which} can't be read back.` });
-          // The chat as it is now: something else may have gone meanwhile, or the chat itself.
-          const now = latestChats.current.slots[slot];
-          if (!now) return;
-          if (now.status !== "idle") return to(slot)({ type: "notice", text: "Not sent again: the chat was busy by the time its pictures were read." });
+          // The chat as it is now: something else may have gone meanwhile.
+          if (latestChats.current.slots[slot].status !== "idle") return to(slot)({ type: "notice", text: "Not sent again: the chat was busy by the time its pictures were read." });
           sendNow.current(slot, again.text, again.draft, false, undefined, again.pictures);
         },
       );
