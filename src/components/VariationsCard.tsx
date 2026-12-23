@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useSlot } from "../lib/slot";
+import { useRequestCopy } from "./CardCopy";
 import { answerWords, tapPoint, variationsAnswer, variationsOf, type TapPoint } from "../lib/shape";
 import type { ChatItem } from "../store";
 
@@ -23,6 +24,7 @@ export function VariationsCard({ item, onDecide }: { item: PermissionItem; onDec
   // Per picture: one that fails says so for itself and can be asked for again; the others carry on.
   const [failed, setFailed] = useState<boolean[]>([]);
   const noteBox = useRef<HTMLTextAreaElement>(null);
+  const copy = useRequestCopy(item);
   const open = item.decision === null;
   const count = view?.variations.length ?? 0;
 
@@ -57,9 +59,12 @@ export function VariationsCard({ item, onDecide }: { item: PermissionItem; onDec
   const labels = view.variations.map((v) => v.label);
   if (!open) {
     return (
-      <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`}>
-        <span className="decision">{item.withdrawn ? "Not answered:" : `${item.decision === "allowed" ? answerWords(item.note, labels) : "You closed it"}:`}</span> <span>{view.title}</span>
-      </div>
+      <>
+        <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`} {...copy.handlers}>
+          <span className="decision">{item.withdrawn ? "Not answered:" : `${item.decision === "allowed" ? answerWords(item.note, labels) : "You closed it"}:`}</span> <span>{view.title}</span>
+        </div>
+        {copy.node}
+      </>
     );
   }
   const label = view.variations[shown]?.label ?? "";
@@ -80,8 +85,12 @@ export function VariationsCard({ item, onDecide }: { item: PermissionItem; onDec
   const many = count > 1;
   const go = (to: number) => setShown((to + count) % count);
   return (
-    <div className="permission plan-card variations-card" style={{ "--n": count } as React.CSSProperties}>
-      <div className="permission-title">Pick a version</div>
+    <>
+    <div className="permission plan-card variations-card" style={{ "--n": count } as React.CSSProperties} {...copy.handlers}>
+      <div className="card-head">
+        <div className="permission-title">Pick a version</div>
+        {copy.button}
+      </div>
       <div className="approval-action">{view.title}</div>
       <div className="va-strip" role="listbox" aria-label="Versions" onKeyDown={(e) => { if (e.key === "ArrowRight") go(shown + 1); else if (e.key === "ArrowLeft") go(shown - 1); }}>
         {view.variations.map((v, i) => {
@@ -157,5 +166,7 @@ export function VariationsCard({ item, onDecide }: { item: PermissionItem; onDec
         <button onClick={() => answer("none")}>Not these</button>
       </div>
     </div>
+    {copy.node}
+    </>
   );
 }

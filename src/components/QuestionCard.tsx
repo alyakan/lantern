@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { ChatItem } from "../store";
-import { RECOMMENDED, answerText, answersLine, readQuestions, withAnswers, type Answer, type Question } from "../lib/questions";
+import { QUESTION_TOOL, RECOMMENDED, answerText, answersLine, readQuestions, withAnswers, type Answer, type Question } from "../lib/questions";
 import { moveFocus } from "./useMenuKeys";
 import { AgentText } from "./AgentText";
+import { CopyButton, useCardMenu } from "./CardCopy";
+import { cardText } from "../lib/cardText";
 import { CLAUDE, providerName } from "../lib/provider";
 
 type PermissionItem = Extract<ChatItem, { type: "permission" }>;
@@ -85,6 +87,14 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
   const glide = useGlideHeight();
   // The number keys, for the question shown now (kept fresh each render for the window's listener).
   const digit = useRef<(n: number) => void>(() => {});
+  // Copy: the whole card, or the option right-clicked. It only reads: nothing here picks or sends.
+  const copyText = () => cardText(QUESTION_TOOL, item.input);
+  const copyLabel = questions.length > 1 ? "Copy questions" : "Copy question";
+  const copy = useCardMenu("Question", (on) => {
+    const option = on.closest("[data-copy]")?.getAttribute("data-copy");
+    const all: [string, () => string] = [copyLabel, copyText];
+    return option ? [["Copy option", () => option], all] : [all];
+  });
   const stop = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -118,10 +128,13 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
 
   if (item.decision !== null) {
     return (
-      <div className={`permission-done ${item.decision}`}>
-        <span className="decision">{item.decision === "allowed" ? "✓ Answered" : "✕ Skipped"}</span>
-        {item.decision === "allowed" && item.note && <span className="permission-done-detail"> · {item.note}</span>}
-      </div>
+      <>
+        <div className={`permission-done ${item.decision}`} {...(questions.length > 0 ? copy.handlers : {})}>
+          <span className="decision">{item.decision === "allowed" ? "✓ Answered" : "✕ Skipped"}</span>
+          {item.decision === "allowed" && item.note && <span className="permission-done-detail"> · {item.note}</span>}
+        </div>
+        {copy.node}
+      </>
     );
   }
   // The agent the chat runs on, by name: Claude, or another one that asked (Antigravity); a thread asking in its lead's chat, by
@@ -209,6 +222,7 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
           Open thread
         </button>
       )}
+      <CopyButton text={copyText} label={copyLabel} />
       {many && (
         <div className="question-pager" role="group" aria-label="Questions">
           <button className="question-arrow" aria-label="Previous question" title="Previous question" disabled={at === 0} onClick={() => go(at - 1)}>
@@ -224,15 +238,19 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
       )}
     </div>
   );
+  // The menu sits beside the card, not in it: a key pressed in the menu must not reach the card's number keys.
   const card = (body: ReactNode, foot: ReactNode) => (
-    <div ref={root} className={cardClass} role="group" aria-label={`${who}'s question`} onKeyDown={onKeyDown}>
-      {top}
-      {/* The card's height glides from one question to the next, instead of jumping to it. */}
-      <div className="question-glide" style={glide.height === undefined ? undefined : { height: glide.height }}>
-        <div ref={glide.inner}>{body}</div>
+    <>
+      <div ref={root} className={cardClass} role="group" aria-label={`${who}'s question`} onKeyDown={onKeyDown} {...copy.handlers}>
+        {top}
+        {/* The card's height glides from one question to the next, instead of jumping to it. */}
+        <div className="question-glide" style={glide.height === undefined ? undefined : { height: glide.height }}>
+          <div ref={glide.inner}>{body}</div>
+        </div>
+        {foot}
       </div>
-      {foot}
-    </div>
+      {copy.node}
+    </>
   );
 
   if (recap) {
@@ -326,7 +344,7 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
           // One radio is in the tab order: the picked one, or the first while none is.
           const tabbable = q.multiSelect || (anyPicked ? on : i === 0);
           return (
-            <button key={o.label} className={`question-option${on ? " on" : ""}`} role={q.multiSelect ? "checkbox" : "radio"} aria-checked={on} tabIndex={tabbable ? undefined : -1} onClick={() => pick(o.label, true)}>
+            <button key={o.label} data-copy={o.description ? `${o.label}: ${o.description}` : o.label} className={`question-option${on ? " on" : ""}`} role={q.multiSelect ? "checkbox" : "radio"} aria-checked={on} tabIndex={tabbable ? undefined : -1} onClick={() => pick(o.label, true)}>
               <span className="question-num" aria-hidden>
                 {i + 1}
               </span>

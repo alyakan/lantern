@@ -4404,3 +4404,15 @@ button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px s
 .rel-cmd { font: calc(12px * var(--font-scale)) var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
 .rel-toggle { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 0; border: none; background: none; color: var(--text-2); font: inherit; cursor: pointer; }
 .rel-toggle:hover:not(:disabled) { background: none; color: var(--text); }
+
+/* Question and approval cards: their words can be selected and copied; their controls can't, so a drag over an option
+   selects nothing and a click still picks it. The quiet Copy sits in the card's head; right-click has the same. */
+.permission, .question-card, .permission-done, .plan-card.done, .question-pointer, .asks .ask-text { user-select: text; -webkit-user-select: text; cursor: auto; }
+.permission button, .question-card button, .permission-done button, .plan-card.done button, .va-strip, .kn-screen { user-select: none; -webkit-user-select: none; }
+.card-head { display: flex; align-items: center; gap: 8px; }
+.card-head > .permission-title { flex: 1; min-width: 0; }
+button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px -3px 0; }
+.question-top > button.msg-action.card-copy { margin: -3px 0 -3px auto; }
+.canvas-menu.card-menu { position: fixed; z-index: 50; width: 180px; }
+.canvas-menu.card-menu button { padding: 5px 10px; }
+.canvas-menu.card-menu .menu-label { font-weight: 400; }
