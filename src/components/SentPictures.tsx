@@ -105,7 +105,7 @@ export function SentPictures({ record, count, windowOnly = false, waiting = fals
   const many = count > 1;
   if (dropped)
     return (
-      <div ref={root}>
+      <div ref={root} className="picture-gone">
         <SentNote count={count} />
       </div>
     );
