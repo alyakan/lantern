@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { SentPicture } from "../lib/sentPictures";
+import { swipeReader } from "../lib/swipe";
 import { PictureMenu, type MenuAt } from "./PictureMenu";
 
 interface View {
@@ -20,10 +21,11 @@ function onto(from: DOMRect, to: DOMRect): string {
 }
 
 /**
- * A message's pictures, large over the window: the arrows move between them, pinch, ⌘+/⌘− and a double click zoom, and
- * Escape, a click outside or Close shuts it. It grows out of the thumbnail it was opened from and shrinks back into it.
+ * Pictures of a message or a thread, large over the window: the arrows and a sideways swipe move between them, pinch,
+ * ⌘+/⌘− and a double click zoom, and Escape, a click outside or Close shuts it. It grows out of the thumbnail it was opened
+ * from and shrinks back into it. A picture still coming is left undefined; `gone` is what is said of one that can't be shown.
  */
-export function PictureViewer({ pictures, start, origin, onClose }: { pictures: SentPicture[]; start: number; origin: (index: number) => HTMLElement | null; onClose: () => void }) {
+export function PictureViewer({ pictures, names, gone = "Can’t show this picture", start, origin, onShow, onClose }: { pictures: (SentPicture | undefined)[]; names?: string[]; gone?: string; start: number; origin: (index: number) => HTMLElement | null; onShow?: (index: number) => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const [index, setIndex] = useState(start);
@@ -36,6 +38,8 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
   current.current = view;
   const picture = pictures[index];
   const count = pictures.length;
+  const name = names?.[index];
+  useEffect(() => onShow?.(index), [index]);
 
   useLayoutEffect(() => {
     const el = dialog.current;
@@ -80,6 +84,8 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
 
   const go = (to: number) => {
     if (to < 0 || to >= count) return;
+    // The arrow that brought you to an end goes out of use: the keyboard stays with the viewer, not with the page behind.
+    if (to === 0 || to === count - 1) dialog.current?.focus();
     setIndex(to);
     setView(FIT);
     setMenu(null);
@@ -99,14 +105,22 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
     return [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2] as const;
   };
 
+  // Kept for the wheel listener, which is set up once.
+  const step = useRef((_: number) => {});
+  step.current = (way) => go(index + way);
+  const swipe = useRef(swipeReader());
+
   // Native listeners: React's can't stop the page's own zoom. WebKit sends a pinch as gestures, others as ⌃-wheel.
   useEffect(() => {
     const el = dialog.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey) zoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.004)), ...fromCentre(e));
-      else if (current.current.zoom > 1) setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+      if (e.ctrlKey || e.metaKey) return zoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.004)), ...fromCentre(e));
+      // Read even while zoomed, so the momentum of a pan isn't taken for a swipe once it is zoomed out.
+      const way = swipe.current(e.deltaX, e.deltaY, performance.now());
+      if (current.current.zoom > 1) setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+      else if (way) step.current(way);
     };
     let last = 1;
     const began = (e: Event) => {
@@ -162,6 +176,7 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
       ref={dialog}
       className={`picture-viewer${closing ? " closing" : ""}`}
       aria-label={`Picture ${index + 1} of ${count}`}
+      aria-describedby={name ? "picture-name" : undefined}
       tabIndex={-1}
       onKeyDown={onKeyDown}
       // Escape reaches a modal dialog as "cancel" too: it closes by the same way.
@@ -181,7 +196,7 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
             key={index}
             ref={image}
             src={picture.url}
-            alt={`Picture ${index + 1} of ${count}`}
+            alt={name ?? `Picture ${index + 1} of ${count}`}
             draggable={false}
             className={view.zoom > 1 ? "zoomed" : undefined}
             style={{ transform: view.zoom === 1 ? undefined : `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
@@ -196,10 +211,17 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
               setMenu({ x: e.clientX, y: e.clientY, picture });
             }}
           />
+        ) : picture === null ? (
+          <span className="picture-none">{gone}</span>
         ) : (
-          <span className="picture-none">Can’t show this picture</span>
+          <span className="picture-coming" role="status" aria-label="Loading picture" />
         )}
       </div>
+      {name && (
+        <span className="picture-name" id="picture-name">
+          {name}
+        </span>
+      )}
       <button className="picture-close" aria-label="Close" title="Close (Esc)" onClick={close}>
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
           <path d="M2 2l8 8M10 2l-8 8" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
