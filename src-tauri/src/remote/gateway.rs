@@ -2525,8 +2525,9 @@ pub(crate) mod tests {
         }
         fn tweak_preview(&self, _: &str, request_id: &str, replay: bool, video: bool) -> BoxFut<Result<crate::tweaks::Look, String>> {
             self.looks.lock().unwrap().push((replay, video));
-            let answer = if request_id == "k1" {
-                let clip = (replay && video).then(|| crate::tweaks::Video { data: "AAAA".into(), width: 414, height: 900, duration_ms: 1200 });
+            let answer = if request_id == "k1" || request_id == "biggest" {
+                let data = if request_id == "biggest" { "A".repeat(crate::clip::BYTES_MAX.div_ceil(3) * 4) } else { "AAAA".into() };
+                let clip = (replay && video).then_some(crate::tweaks::Video { data, width: 414, height: 900, duration_ms: 1200 });
                 let n = if replay && !video { 3 } else { 1 };
                 Ok(crate::tweaks::Look { frames: (0..n).map(|i| crate::tweaks::Frame { data: "/9j/4AAQSkZJRg==".into(), at_ms: i * 80 }).collect(), video: clip })
             } else {
@@ -3475,6 +3476,10 @@ pub(crate) mod tests {
         assert_eq!(*r.host.looks.lock().unwrap(), vec![(true, false), (true, true)]);
         // Pictures are sent as they always were: no `video` at all, so an older phone reads them.
         assert!(!serde_json::to_string(&film).unwrap().contains("video"));
+        // The largest recording the Mac accepts from an app gets through to the phone whole.
+        let biggest = Request::TweakPreview { slot: "a".into(), request_id: "biggest".into(), replay: true };
+        let big: protocol::RemoteTweakPreview = serde_json::from_value(new.ask(biggest).await.0.unwrap()).unwrap();
+        assert_eq!(big.video.unwrap().data.len(), crate::clip::BYTES_MAX.div_ceil(3) * 4);
     }
 
     #[tokio::test]
