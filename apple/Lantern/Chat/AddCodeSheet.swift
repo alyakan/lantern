@@ -21,6 +21,7 @@ struct AddCodeSheet: View {
     @State var source: Source
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
+    @Environment(\.verticalSizeClass) private var heightClass
 
     @State private var code = ""
     /// The language picked, or nil while it is guessed from the code.
@@ -32,7 +33,11 @@ struct AddCodeSheet: View {
     @State private var pick: LinePick?
     @State private var problem: String?
     @FocusState private var typing: Bool
+    /// The language row's height at this text size: the code card gets the rest.
+    @State private var languagesHeight: CGFloat = 0
 
+    /// A phone on its side: too short for the button's bar under the code, so it goes up beside Close.
+    private var short: Bool { heightClass == .compact }
     private var lang: String { picked ?? guessLang(code) }
     private var lines: [String] { text?.components(separatedBy: "\n") ?? [] }
     private var ready: Bool { source == .paste ? !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : path != nil && text != nil && pick != nil }
@@ -45,7 +50,8 @@ struct AddCodeSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 14) {
-                if files != nil {
+                // Short and typing, the switch makes way for the code.
+                if files != nil, !(short && typing && source == .paste) {
                     Segmented(title: "Where the code comes from", options: [(Source.paste, "Paste"), (Source.file, "From a file")],
                               selection: $source)
                         .padding(.horizontal, 16)
@@ -56,22 +62,24 @@ struct AddCodeSheet: View {
             // The button is a system bar: what scrolls under it is lifted clear of it at the end of the scroll and softened by the
             // scroll edge effect, never cut by a drawn fade. What fits sits above it and never goes under it.
             .safeAreaBar(edge: .bottom) {
-                Button {
-                    finish()
-                } label: {
-                    Text(words)
-                        .font(.lantern(.body).weight(.semibold))
-                        .monospacedDigit()
-                        .frame(maxWidth: .infinity, minHeight: 34)
+                if !short {
+                    Button {
+                        finish()
+                    } label: {
+                        Text(words)
+                            .font(.lantern(.body).weight(.semibold))
+                            .monospacedDigit()
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                    }
+                    .buttonStyle(.glassProminent)
+                    // Until there is something to add it is a quiet pill whose words still read (a dimmed saffron one vanished in Dark).
+                    .tint(ready ? theme.accent : theme.raised)
+                    .foregroundStyle(ready ? theme.onAccent : theme.muted)
+                    .disabled(!ready)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
                 }
-                .buttonStyle(.glassProminent)
-                // Until there is something to add it is a quiet pill whose words still read (a dimmed saffron one vanished in Dark).
-                .tint(ready ? theme.accent : theme.raised)
-                .foregroundStyle(ready ? theme.onAccent : theme.muted)
-                .disabled(!ready)
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
             }
             .navigationTitle("Add code")
             .navigationBarTitleDisplayMode(.inline)
@@ -79,26 +87,30 @@ struct AddCodeSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close", systemImage: "xmark") { dismiss() }
                 }
+                if short {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(words) { finish() }.disabled(!ready)
+                    }
+                }
             }
         }
         .task(id: query) { await search() }
     }
 
     /// The Paste page lays itself out to the room it has (the keyboard takes half the sheet): the code card takes what the
-    /// language row leaves, so neither is cut and nothing sits under the button. Only when even the smallest card won't fit
-    /// (a phone on its side with the keyboard up) does it scroll, and then the button's bar lifts the end clear of it.
+    /// language row leaves, so neither is cut and nothing sits under the button, and it scrolls only when even the smallest
+    /// card won't fit. One editor whatever the height: only its frame changes, so the caret and the keyboard stay through a
+    /// rotation (two editors, one for each way of laying out, lost them and left the app spinning).
     private var paste: some View {
-        ViewThatFits(in: .vertical) {
-            VStack(alignment: .leading, spacing: 14) {
-                codeCard.frame(minHeight: 120, maxHeight: .infinity)
-                languages
-            }
+        GeometryReader { room in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    codeCard.frame(height: 200)
-                    languages
+                    // Short, the card has all the room and the languages are a scroll away.
+                    codeCard.frame(height: short ? max(80, room.size.height) : max(120, room.size.height - languagesHeight - 14))
+                    languages.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { languagesHeight = $0 }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
         }
         .onAppear { typing = true }
