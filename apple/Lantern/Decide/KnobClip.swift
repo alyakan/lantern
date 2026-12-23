@@ -31,7 +31,9 @@ final class KnobClipPlayer {
             return false
         }
         clear()
-        let player = AVPlayer(url: next)
+        // Nothing the file points to elsewhere is ever followed: its pictures are all inside it, or it doesn't play.
+        let asset = AVURLAsset(url: next, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
+        let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         player.isMuted = true
         player.actionAtItemEnd = .pause
         player.allowsExternalPlayback = false

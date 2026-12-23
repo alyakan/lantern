@@ -1,6 +1,7 @@
 //! A recording of an app's screen, as an app sent it: looked at before it goes to a window or a phone, which play it. The app
 //! is not trusted about it. What it is, how long it is and how large are read from the file's own boxes (ISO base media), and
-//! only the one shape Lantern's recorder writes is taken: an mp4 with a single H.264 picture track, not fragmented.
+//! only the one shape Lantern's recorder writes is taken: an mp4 with a single H.264 picture track, not fragmented, whose media is
+//! all inside the file. A box the recorder doesn't write refuses the whole file, so nothing a player might act on goes unread.
 //!
 //! The pixel size is what the container says (the track and its sample entry). The H.264 stream inside is not decoded here; the
 //! player's decoder is the one that reads it.
@@ -14,6 +15,10 @@ pub const SIDE_MAX: u32 = 960;
 const SIDE_MIN: u32 = 16;
 /// The most boxes looked at, so a file of nothing but tiny ones is not walked for long.
 const BOXES_MAX: usize = 256;
+/// The most pictures: 4 seconds at 60 a second is about 240.
+const SAMPLES_MAX: u64 = 300;
+/// The kinds of file taken. The recorder writes "mp42"; "qt  " (QuickTime, which can point at media elsewhere) is never one.
+const BRANDS: [&[u8]; 3] = [b"mp42", b"isom", b"mp41"];
 
 /// What a recording is, as its own boxes say.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,6 +66,14 @@ fn one<'a>(boxes: &[Atom<'a>], kind: &[u8; 4]) -> Result<&'a [u8], String> {
         return Err(BAD.into());
     }
     Ok(first.1)
+}
+
+/// Refuses a level holding anything but these, and plain padding.
+fn only(boxes: &[Atom], allowed: &[&[u8; 4]]) -> Result<(), String> {
+    if boxes.iter().any(|(k, _)| !matches!(k, b"free" | b"wide" | b"skip") && !allowed.contains(&k)) {
+        return Err(BAD.into());
+    }
+    Ok(())
 }
 
 fn be16(data: &[u8], at: usize) -> Result<u16, String> {
@@ -117,17 +130,22 @@ pub fn check(data: &[u8]) -> Result<Info, String> {
     }
     let mut seen = 0;
     let top = boxes(data, &mut seen)?;
-    if top.iter().any(|(k, _)| !matches!(k, b"ftyp" | b"moov" | b"mdat" | b"free" | b"wide" | b"skip" | b"uuid")) || !top.iter().any(|(k, _)| k == b"mdat") {
+    only(&top, &[b"ftyp", b"moov", b"mdat"])?;
+    let ftyp = one(&top, b"ftyp")?;
+    // The major brand, a version, then the other kinds the file says it also is.
+    let major = ftyp.get(0..4).ok_or(BAD)?;
+    let also = ftyp.get(8..).ok_or(BAD)?;
+    if !BRANDS.contains(&major) || also.chunks(4).any(|brand| brand == b"qt  ") || !top.iter().any(|(k, _)| k == b"mdat") {
         return Err(BAD.into());
     }
     let moov = boxes(one(&top, b"moov")?, &mut seen)?;
-    // `mvex` would mean more of the film comes in fragments, which these lengths say nothing about.
-    if moov.iter().any(|(k, _)| k == b"mvex") {
-        return Err(BAD.into());
-    }
+    // Among what is not here: `mvex` (more of the film in fragments, which these lengths say nothing about) and `rmra` (media
+    // kept somewhere else).
+    only(&moov, &[b"mvhd", b"trak"])?;
     let (movie_scale, movie_ms) = length_ms(one(&moov, b"mvhd")?)?;
     within_length(movie_ms)?;
     let trak = boxes(one(&moov, b"trak")?, &mut seen)?;
+    only(&trak, &[b"tkhd", b"edts", b"mdia"])?;
 
     let tkhd = one(&trak, b"tkhd")?;
     let (length_at, size_at) = match tkhd.first() {
@@ -143,7 +161,9 @@ pub fn check(data: &[u8]) -> Result<Info, String> {
 
     // An edit list plays parts of the track again: each part is held to the same length, and there are only a couple.
     for (_, edts) in trak.iter().filter(|(k, _)| k == b"edts") {
-        for (_, elst) in boxes(edts, &mut seen)?.iter().filter(|(k, _)| k == b"elst") {
+        let edits = boxes(edts, &mut seen)?;
+        only(&edits, &[b"elst"])?;
+        for (_, elst) in edits.iter().filter(|(k, _)| k == b"elst") {
             let version = *elst.first().ok_or(BAD)?;
             let count = be32(elst, 4)? as usize;
             if count > 2 || version > 1 {
@@ -161,13 +181,28 @@ pub fn check(data: &[u8]) -> Result<Info, String> {
     }
 
     let mdia = boxes(one(&trak, b"mdia")?, &mut seen)?;
+    only(&mdia, &[b"mdhd", b"hdlr", b"minf"])?;
     let (media_scale, media_ms) = length_ms(one(&mdia, b"mdhd")?)?;
     within_length(media_ms)?;
     if one(&mdia, b"hdlr")?.get(8..12) != Some(b"vide".as_slice()) {
         return Err(BAD.into());
     }
     let minf = boxes(one(&mdia, b"minf")?, &mut seen)?;
+    only(&minf, &[b"vmhd", b"dinf", b"stbl"])?;
+    // Where the samples are: one entry saying "in this file", with no address at all.
+    let dinf = boxes(one(&minf, b"dinf")?, &mut seen)?;
+    only(&dinf, &[b"dref"])?;
+    let dref = one(&dinf, b"dref")?;
+    if be32(dref, 4)? != 1 {
+        return Err(BAD.into());
+    }
+    let references = boxes(dref.get(8..).ok_or(BAD)?, &mut seen)?;
+    let [(reference, flags)] = references.as_slice() else { return Err(BAD.into()) };
+    if reference != b"url " || *flags != [0, 0, 0, 1] {
+        return Err(BAD.into());
+    }
     let stbl = boxes(one(&minf, b"stbl")?, &mut seen)?;
+    only(&stbl, &[b"stsd", b"stts", b"stss", b"sdtp", b"stsc", b"stsz", b"stco", b"co64", b"ctts", b"sgpd", b"sbgp"])?;
 
     let stsd = one(&stbl, b"stsd")?;
     if be32(stsd, 4)? != 1 {
@@ -175,9 +210,13 @@ pub fn check(data: &[u8]) -> Result<Info, String> {
     }
     let entries = boxes(stsd.get(8..).ok_or(BAD)?, &mut seen)?;
     let [(kind, entry)] = entries.as_slice() else { return Err(BAD.into()) };
-    if kind != b"avc1" {
+    // Its data is the one reference above.
+    if kind != b"avc1" || be16(entry, 6)? != 1 {
         return Err(BAD.into());
     }
+    let beside = boxes(entry.get(78..).ok_or(BAD)?, &mut seen)?;
+    only(&beside, &[b"avcC", b"colr", b"pasp", b"fiel", b"chrm", b"btrt", b"clap"])?;
+    one(&beside, b"avcC")?;
     let (width, height) = (u32::from(be16(entry, 24)?), u32::from(be16(entry, 26)?));
     within_size(width, height)?;
 
@@ -187,12 +226,23 @@ pub fn check(data: &[u8]) -> Result<Info, String> {
     if count > (stts.len().saturating_sub(8)) / 8 {
         return Err(BAD.into());
     }
-    let mut units = 0u64;
+    let (mut units, mut total) = (0u64, 0u64);
     for i in 0..count {
         let (samples, delta) = (be32(stts, 8 + i * 8)?, be32(stts, 12 + i * 8)?);
+        // A sample that takes no time costs nothing by the clock, however many there are.
+        if samples == 0 || delta == 0 {
+            return Err(BAD.into());
+        }
+        total = total.checked_add(u64::from(samples)).filter(|t| *t <= SAMPLES_MAX).ok_or(BAD)?;
         units = units.checked_add(u64::from(samples) * u64::from(delta)).ok_or(BAD)?;
     }
     within_length(ms(units, media_scale)?)?;
+    // The sizes' table speaks of the same samples: one size for all of them, or one each.
+    let stsz = one(&stbl, b"stsz")?;
+    let each = if be32(stsz, 4)? == 0 { 4 } else { 0 };
+    if u64::from(be32(stsz, 8)?) != total || stsz.len() as u64 != 12 + each * total {
+        return Err(BAD.into());
+    }
 
     Ok(Info { width, height, duration_ms: movie_ms as u32 })
 }
@@ -216,6 +266,16 @@ pub(crate) mod tests {
     #[derive(Clone)]
     pub(crate) struct Made {
         pub brand: [u8; 4],
+        pub also: [u8; 4],
+        /// The data reference's one entry, box and all.
+        pub reference: Vec<u8>,
+        /// How many samples the times and the sizes table say there are, each `samples_ms` long.
+        pub samples: u32,
+        pub sizes: u32,
+        pub extra_mdia: Vec<u8>,
+        pub extra_minf: Vec<u8>,
+        pub extra_stbl: Vec<u8>,
+        pub extra_entry: Vec<u8>,
         pub movie_ms: u32,
         pub track_ms: u32,
         pub media_ms: u32,
@@ -233,7 +293,7 @@ pub(crate) mod tests {
 
     impl Default for Made {
         fn default() -> Self {
-            Made { brand: *b"isom", movie_ms: 1200, track_ms: 1200, media_ms: 1200, samples_ms: 1200, width: 414, height: 900, coded: (414, 900), codec: *b"avc1", handler: *b"vide", extra_top: Vec::new(), extra_moov: Vec::new(), extra_trak: Vec::new(), mdat: 16 }
+            Made { brand: *b"isom", movie_ms: 1200, track_ms: 1200, media_ms: 1200, samples_ms: 1200, width: 414, height: 900, coded: (414, 900), codec: *b"avc1", handler: *b"vide", extra_top: Vec::new(), extra_moov: Vec::new(), extra_trak: Vec::new(), mdat: 16, also: *b"mp41", reference: boxed(b"url ", &words(&[1])), samples: 1, sizes: 1, extra_mdia: Vec::new(), extra_minf: Vec::new(), extra_stbl: Vec::new(), extra_entry: Vec::new() }
         }
     }
 
@@ -251,13 +311,21 @@ pub(crate) mod tests {
             let mut entry = vec![0; 78];
             entry[24..26].copy_from_slice(&self.coded.0.to_be_bytes());
             entry[26..28].copy_from_slice(&self.coded.1.to_be_bytes());
+            entry[6..8].copy_from_slice(&1u16.to_be_bytes());
+            entry.extend(boxed(b"avcC", &[1, 100, 0, 31]));
+            entry.extend(self.extra_entry.clone());
             let mut stsd = words(&[0, 1]);
             stsd.extend(boxed(&self.codec, &entry));
-            let stbl = [boxed(b"stsd", &stsd), boxed(b"stts", &words(&[0, 1, 1, self.samples_ms]))].concat();
-            let mdia = [mdhd, boxed(b"hdlr", &hdlr), boxed(b"minf", &boxed(b"stbl", &stbl))].concat();
+            let mut stsz = words(&[0, 0, self.sizes]);
+            stsz.extend(words(&vec![1; self.sizes as usize]));
+            let stbl = [boxed(b"stsd", &stsd), boxed(b"stts", &words(&[0, 1, self.samples, self.samples_ms])), boxed(b"stsz", &stsz), self.extra_stbl.clone()].concat();
+            let mut dref = words(&[0, 1]);
+            dref.extend(self.reference.clone());
+            let minf = [boxed(b"dinf", &boxed(b"dref", &dref)), boxed(b"stbl", &stbl), self.extra_minf.clone()].concat();
+            let mdia = [mdhd, boxed(b"hdlr", &hdlr), boxed(b"minf", &minf), self.extra_mdia.clone()].concat();
             let trak = [boxed(b"tkhd", &tkhd), boxed(b"mdia", &mdia), self.extra_trak.clone()].concat();
             let moov = [mvhd, boxed(b"trak", &trak), self.extra_moov.clone()].concat();
-            let ftyp = [self.brand.to_vec(), words(&[0])].concat();
+            let ftyp = [self.brand.to_vec(), words(&[0]), self.also.to_vec()].concat();
             [boxed(b"ftyp", &ftyp), boxed(b"moov", &moov), boxed(b"mdat", &vec![0; self.mdat]), self.extra_top.clone()].concat()
         }
     }
@@ -299,6 +367,60 @@ pub(crate) mod tests {
         assert!(check(&[]).is_err());
         assert!(check(b"\xff\xd8\xff\xe0 a picture").is_err());
         assert!(check(&whole[8..]).is_err(), "it must start by saying what it is");
+    }
+
+    /// A clip the recorder's own writer made (12 pictures, 64 by 128): what the checker must go on taking.
+    #[test]
+    fn a_real_file_from_the_apps_writer_is_taken() {
+        assert_eq!(check(include_bytes!("clip_fixture.mp4")), Ok(Info { width: 64, height: 128, duration_ms: 250 }));
+    }
+
+    #[test]
+    fn media_kept_anywhere_but_in_the_file_is_refused() {
+        let url = |flags: u32, rest: &[u8]| boxed(b"url ", &[words(&[flags]), rest.to_vec()].concat());
+        for reference in [url(0, b"http://example.com/more.mp4\0"), url(1, b"file:///etc/passwd\0"), boxed(b"urn ", &words(&[1])), boxed(b"alis", &words(&[1])), [url(1, b""), url(1, b"")].concat(), Vec::new()] {
+            refused(Made { reference, ..Made::default() });
+        }
+    }
+
+    #[test]
+    fn a_box_the_recorder_never_writes_is_refused_wherever_it_hides() {
+        let odd = || boxed(b"rmra", b"elsewhere");
+        for made in [
+            Made { extra_moov: odd(), ..Made::default() },
+            Made { extra_trak: boxed(b"tref", b""), ..Made::default() },
+            Made { extra_mdia: boxed(b"meta", b""), ..Made::default() },
+            Made { extra_minf: boxed(b"hdlr", &[0; 24]), ..Made::default() },
+            Made { extra_stbl: boxed(b"stz2", &[0; 12]), ..Made::default() },
+            Made { extra_entry: odd(), ..Made::default() },
+            Made { extra_top: boxed(b"uuid", &[0; 16]), ..Made::default() },
+        ] {
+            refused(made);
+        }
+        // What it does write beside the picture is taken.
+        for kind in [b"colr", b"pasp", b"fiel", b"chrm"] {
+            assert!(check(&Made { extra_entry: boxed(kind, &[0; 4]), ..Made::default() }.bytes()).is_ok());
+        }
+        for kind in [b"stss", b"sdtp", b"stsc", b"stco"] {
+            assert!(check(&Made { extra_stbl: boxed(kind, &[0; 8]), ..Made::default() }.bytes()).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_quicktime_file_is_refused() {
+        refused(Made { brand: *b"qt  ", ..Made::default() });
+        refused(Made { also: *b"qt  ", ..Made::default() });
+        refused(Made { brand: *b"3gp5", ..Made::default() });
+    }
+
+    #[test]
+    fn samples_are_few_each_takes_time_and_both_tables_agree() {
+        assert!(check(&Made { samples: 300, sizes: 300, samples_ms: 4, ..Made::default() }.bytes()).is_ok());
+        refused(Made { samples: 301, sizes: 301, samples_ms: 4, ..Made::default() });
+        // A million samples of no length cost nothing by the clock and everything to a player.
+        refused(Made { samples: 1_000_000, samples_ms: 0, sizes: 1, ..Made::default() });
+        refused(Made { samples: 2, sizes: 2, samples_ms: 0, ..Made::default() });
+        refused(Made { samples: 4, sizes: 3, samples_ms: 300, ..Made::default() });
     }
 
     #[test]
