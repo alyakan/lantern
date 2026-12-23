@@ -311,8 +311,8 @@ export interface PullChat {
 export type PullTarget = { kind: "chat"; slot: string; title: string; queued: boolean } | { kind: "new"; folder: string };
 
 /**
- * Where a step goes: a chat working in a checkout of one of its branches (an idle one first, else one in a turn, where it waits
- * its turn), else a new chat in the project's folder, which works on the branch in a worktree of its own.
+ * Where a step goes: a chat working in a checkout of one of its branches (an idle one first, else one in a turn, which reads
+ * it mid-turn), else a new chat in the project's folder, which works on the branch in a worktree of its own.
  */
 export function pullTarget(act: PullAct, data: ProjectPulls, chats: PullChat[], folder: string): PullTarget {
   const paths = data.checkouts.filter((c) => c.branch && act.branches.includes(c.branch)).map((c) => c.path);

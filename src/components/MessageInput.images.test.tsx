@@ -40,13 +40,23 @@ describe("a picture pasted into the box", () => {
     expect(onSend).toHaveBeenCalledWith("never mind", expect.anything());
   });
 
-  it("waits in the box while Claude works, since the queue carries text only", async () => {
+  it("waits in the box while messages are held, since the queue carries text only", async () => {
     const onSend = vi.fn();
-    render(box({ onSend, status: "running" }));
+    render(box({ onSend, status: "running", holds: true }));
     await pasteScreenshot();
     fireEvent.keyDown(area(), { key: "Enter" });
     expect(onSend).not.toHaveBeenCalled();
     expect(screen.getByRole("status").textContent).toBe("Pictures go once Claude is done");
+  });
+
+  it("goes to Claude mid-turn with a message sent while it works", async () => {
+    const onSend = vi.fn();
+    render(box({ onSend, status: "running" }));
+    fireEvent.change(area(), { target: { value: "and this " } });
+    await pasteScreenshot();
+    fireEvent.keyDown(area(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("and this [Image #1]", expect.anything(), [shot]);
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("is still there after switching to another chat and back", async () => {

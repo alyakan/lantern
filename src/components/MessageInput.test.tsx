@@ -62,9 +62,9 @@ describe("MessageInput", () => {
     fireEvent.keyDown(box, { key: "Enter" });
   };
 
-  it("queues messages while running instead of sending them", () => {
+  it("queues messages it holds while running instead of sending them", () => {
     const onSend = vi.fn();
-    render(<MessageInput status="running" onSend={onSend} onStop={() => {}} />);
+    render(<MessageInput status="running" holds onSend={onSend} onStop={() => {}} />);
     const box = screen.getByPlaceholderText("Queue a message…");
     type(box, " then add tests ");
     type(box, "and update the docs");
@@ -77,7 +77,7 @@ describe("MessageInput", () => {
 
   it("uses the chat's queue when given one", () => {
     const set = vi.fn();
-    render(<MessageInput status="running" onSend={() => {}} onStop={() => {}} queue={{ items: ["first"], set }} />);
+    render(<MessageInput status="running" holds onSend={() => {}} onStop={() => {}} queue={{ items: ["first"], set }} />);
     expect(screen.getByText("first")).toBeInTheDocument();
     type(screen.getByPlaceholderText("Queue a message…"), "second");
     expect(set).toHaveBeenCalledWith(["first", "second"]);
@@ -86,7 +86,7 @@ describe("MessageInput", () => {
   it("puts the queue back into the box on Stop instead of sending it", () => {
     const onSend = vi.fn();
     const onStop = vi.fn();
-    const { rerender } = render(<MessageInput status="running" onSend={onSend} onStop={onStop} />);
+    const { rerender } = render(<MessageInput status="running" holds onSend={onSend} onStop={onStop} />);
     const box = screen.getByPlaceholderText("Queue a message…");
     type(box, "first");
     fireEvent.change(box, { target: { value: "half-typed" } });
@@ -291,10 +291,10 @@ describe("MessageInput", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send & next" }));
     expect(sendAndNext).toHaveBeenLastCalledWith("and this");
   });
-  it("⌘Enter while Claude works queues the message, as Enter does, instead of dropping it", () => {
+  it("⌘Enter while Claude works queues a held message, as Enter does, instead of dropping it", () => {
     const set = vi.fn();
     const sendAndNext = vi.fn();
-    render(<MessageInput status="running" onSend={() => {}} onStop={() => {}} sendAndNext={sendAndNext} queue={{ items: [], set }} />);
+    render(<MessageInput status="running" holds onSend={() => {}} onStop={() => {}} sendAndNext={sendAndNext} queue={{ items: [], set }} />);
     const box = screen.getByPlaceholderText("Queue a message…");
     fireEvent.change(box, { target: { value: "rename it" } });
     fireEvent.keyDown(box, { key: "Enter", metaKey: true });
@@ -308,7 +308,7 @@ describe("MessageInput", () => {
       const onRun = vi.fn();
       const onSend = vi.fn();
       const { container } = render(<MessageInput status="running" onSend={onSend} onStop={() => {}} onRun={onRun} folder="/Users/you/app" />);
-      const box = screen.getByPlaceholderText("Queue a message…");
+      const box = screen.getByPlaceholderText("Add a message…");
       fireEvent.change(box, { target: { value: "!" } });
       expect(container.querySelector(".composer-box")).toHaveClass("terminal");
       expect(box).toHaveValue("");
@@ -407,7 +407,7 @@ describe("MessageInput", () => {
 
     it("is queued in full while Claude works", () => {
       const set = vi.fn();
-      render(<MessageInput status="running" onSend={() => {}} onStop={() => {}} queue={{ items: [], set }} />);
+      render(<MessageInput status="running" holds onSend={() => {}} onStop={() => {}} queue={{ items: [], set }} />);
       const queueBox = screen.getByPlaceholderText("Queue a message…");
       paste(queueBox, lines(10));
       fireEvent.keyDown(queueBox, { key: "Enter" });
@@ -417,7 +417,7 @@ describe("MessageInput", () => {
     it("is queued as its placeholder, and Stop puts the placeholder back, still sent in full", () => {
       const onSend = vi.fn();
       const onStop = vi.fn();
-      const { rerender } = render(<MessageInput status="running" onSend={onSend} onStop={onStop} />);
+      const { rerender } = render(<MessageInput status="running" holds onSend={onSend} onStop={onStop} />);
       const queueBox = screen.getByPlaceholderText("Queue a message…") as HTMLTextAreaElement;
       paste(queueBox, lines(10));
       fireEvent.keyDown(queueBox, { key: "Enter" });
@@ -550,17 +550,17 @@ describe("recalling earlier prompts", () => {
 describe("the queue", () => {
   it("takes a queued message back into the box to edit, out of the queue", () => {
     const set = vi.fn();
-    render(<MessageInput status="running" onSend={() => {}} onStop={() => {}} queue={{ items: ["first", "second"], set }} />);
+    render(<MessageInput status="running" holds onSend={() => {}} onStop={() => {}} queue={{ items: ["first", "second"], set }} />);
     fireEvent.click(screen.getByRole("button", { name: "second" }));
     expect(set).toHaveBeenCalledWith(["first"]);
     expect(screen.getByRole("textbox", { name: "Message to Claude" })).toHaveValue("second");
   });
 
-  it("sends a queued message now: it goes first, and the turn is stopped rather than the queue emptied", () => {
+  it("stops and sends a queued message: it goes first, and the turn is stopped rather than the queue emptied", () => {
     const set = vi.fn();
     const onStop = vi.fn();
-    render(<MessageInput status="running" onSend={() => {}} onStop={onStop} queue={{ items: ["first", "second"], set }} />);
-    fireEvent.click(screen.getAllByRole("button", { name: "Send now" })[1]);
+    render(<MessageInput status="running" holds onSend={() => {}} onStop={onStop} queue={{ items: ["first", "second"], set }} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Stop and send" })[1]);
     expect(set).toHaveBeenCalledWith(["second", "first"]);
     expect(onStop).toHaveBeenCalledTimes(1);
   });

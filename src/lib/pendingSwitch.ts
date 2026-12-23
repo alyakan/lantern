@@ -33,6 +33,8 @@ export interface Pending {
   phase: "waiting" | "applying" | "continuing";
   /** The stop cut a turn short: once applied, the agent is told to carry on. */
   stopped?: boolean;
+  /** A "now" switch stopped a second time: the turn that took up a message sent meanwhile. */
+  again?: boolean;
   /** A step is being checked before it is applied (Auto from a phone): nothing else is done meanwhile. */
   inFlight?: boolean;
   /** What to tell the user once it is all done (part of the change was refused when it came to be applied). */

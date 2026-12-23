@@ -389,7 +389,7 @@ exports[`single provider: the chat box > what the box says in each state 1`] = `
     "Message to Claude",
   ],
   [
-    "Queue a message…",
+    "Add a message…",
     "Message to Claude",
   ],
   [

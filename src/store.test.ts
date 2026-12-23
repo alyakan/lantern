@@ -589,9 +589,16 @@ describe("reducer", () => {
     });
 
     it("the next message, from either side, is a new turn", () => {
-      const stopped = stopping(running);
+      const stopped = turnDone(stopping(running));
       expect(ev(stopped, { kind: "user_text", text: "carry on", sent_by: "phone", at: 1 }).stopRequested).toBe(false);
       expect(ev(stopped, { kind: "user_text", text: "go on", at: 1 }).stopRequested).toBe(false);
+    });
+
+    it("one sent before the stopped turn has ended leaves that turn stopped", () => {
+      let s = ev(stopping(running), { kind: "user_text", text: "do this instead", sent_by: "phone", at: 1 });
+      expect(s.stopRequested).toBe(true);
+      s = turnDone(s);
+      expect(s.items.find((it) => it.type === "turn")).toMatchObject({ stopped: true, isError: false });
     });
   });
 

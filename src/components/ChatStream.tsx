@@ -155,6 +155,8 @@ interface Props extends StreamHandlers {
   /** Edit, Retry and Regenerate, where the chat can send again (not while a turn runs, not in Step by step). */
   resend?: ResendHandlers;
   restore?: RestoreHandlers;
+  /** A message sent while the turn runs that the agent hasn't read: its row offers to stop the turn for it. */
+  stopFor?: { id: string; onStop: () => void };
   /** The chat's own stream (not a page's or a step's): a deck Claude writes in it is drawn as a deck and answered here. */
   decks?: ChatDecks;
 }
@@ -163,7 +165,7 @@ interface Props extends StreamHandlers {
 const RESTORE_TITLE = "Put the project's files back to how they were just before this message";
 const REGENERATE_TITLE = "Sends the last prompt again. Files it changes and commands it runs happen again.";
 
-export function ChatStream({ items, folder, sections, live = false, resend, restore, decks, ...handlers }: Props) {
+export function ChatStream({ items, folder, sections, live = false, resend, restore, stopFor, decks, ...handlers }: Props) {
   const turns = useRef<TurnCache>(new WeakMap());
   const rows = groupTurns(items, live, turns.current);
   // Each turn's word ("Pondering…") comes from its prompt, so the live line and the thinking line agree.
@@ -213,7 +215,7 @@ export function ChatStream({ items, folder, sections, live = false, resend, rest
   const deckOpen = (id: string) => !!decks?.idle && id === newestDeck && !closedDecks.has(id) && id !== streaming;
   // Each row gets what it shows, not closures made here, so one that hasn't changed isn't drawn again while another streams.
   const render = (row: Row): ReactNode => (
-    <RowView key={row.id} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} {...(decks && deckSent.has(row.id) ? { deckSent: deckSent.get(row.id) ?? null, deckOpen: deckOpen(row.id), onSendDeck: decks.onSend } : {})} {...handlers} />
+    <RowView key={row.id} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} onStopAndSend={stopFor?.id === row.id ? stopFor.onStop : undefined} {...(decks && deckSent.has(row.id) ? { deckSent: deckSent.get(row.id) ?? null, deckOpen: deckOpen(row.id), onSendDeck: decks.onSend } : {})} {...handlers} />
   );
 
   if (!sections) return <>{rows.map(render)}</>;
@@ -250,6 +252,7 @@ interface RowProps extends StreamHandlers {
   answers?: UserRow | null;
   resend?: ResendHandlers;
   restore?: RestoreHandlers;
+  onStopAndSend?: () => void;
   /** A deck in the chat's own stream: the answers that sent it (null: not sent), whether it can be marked, how it is sent. */
   deckSent?: string | null;
   deckOpen?: boolean;
@@ -273,7 +276,7 @@ function CompactLine({ state }: { state: "running" | "done" | "ended" }) {
 }
 
 /** One row of the stream. A message streaming in redraws its own row; the hundreds before it stay as they are. */
-const RowView = memo(function RowView({ row, folder, verb, latest, streaming = false, answers, resend, restore, deckSent, deckOpen = false, onSendDeck, ...handlers }: RowProps) {
+const RowView = memo(function RowView({ row, folder, verb, latest, streaming = false, answers, resend, restore, onStopAndSend, deckSent, deckOpen = false, onSendDeck, ...handlers }: RowProps) {
   const resendOf = (p: UserRow | null | undefined) => (resend && p ? () => resend.onResend({ text: p.text, draft: p.draft }) : undefined);
   switch (row.type) {
     case "user": {
@@ -307,6 +310,13 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
           {!!row.images && (
             <div className="msg-note" role="note">
               {row.images === 1 ? "1 picture sent with it" : `${row.images} pictures sent with it`}
+            </div>
+          )}
+          {onStopAndSend && (
+            <div className="msg-note">
+              <button className="link-button" title="Stops the current work, so this is read now" onClick={onStopAndSend}>
+                Stop and send
+              </button>
             </div>
           )}
           <MessageActions text={row.text} align="end" actions={actions} />

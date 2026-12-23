@@ -1174,6 +1174,25 @@ async function playLongTurn(slot: string) {
   await new Promise<void>((resolve) => (pendingInterrupt[slot] = resolve));
   await send({ kind: "tool_finished", parent: null, tool_use_id: "long-1", is_error: true, output: "interrupted" });
   await send({ kind: "turn_done", is_error: true, result: null, cost_usd: 0, duration_ms: 1000, auth_hint: false, denied: 0, context_window: 200_000 });
+  await takeUp(slot);
+}
+
+/** What was sent while a turn ran: like claude, it takes it up as a turn of its own once that one ends, unless it was
+ * restarted first. ?slowinit leaves time for that restart. */
+const mockWaiting: Record<string, string[]> = {};
+
+async function takeUp(slot: string) {
+  const send = sendTo(slot);
+  if (new URLSearchParams(location.search).has("slowinit")) await sleep(400);
+  if (!mockWaiting[slot]?.length) return;
+  delete mockWaiting[slot];
+  await send({ kind: "session_started", session_id: `mock-${slot}`, model: modelOf(slot), cwd: FOLDER, permission_mode: "acceptEdits", claude_version: "2.1.284" });
+  await send({ kind: "thinking", parent: null });
+  const stopped = await Promise.race([sleep(900).then(() => false), new Promise<boolean>((resolve) => (pendingInterrupt[slot] = () => resolve(true)))]);
+  delete pendingInterrupt[slot];
+  if (!stopped) await streamText(send, `up-${Date.now()}:0`, "Got it: I'll cover that too.");
+  await send({ kind: "turn_done", is_error: stopped, result: stopped ? null : "ok", cost_usd: 0, duration_ms: 1000, auth_hint: false, denied: 0, context_window: 200_000 });
+  await takeUp(slot);
 }
 
 async function playTurn(slot: string) {
@@ -2247,6 +2266,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           // Like the backend, it says which provider the chat is on and what that can do (null for Claude Code, as before).
           return slotProvider[String(a.slot)] === "claude" ? null : providerInfo(slotProvider[String(a.slot)]);
         case "restart_session": {
+          delete mockWaiting[String(a.slot)];
           const slot = String(a.slot);
           slotMode[slot] = String(a.mode);
           // Chat can start threads; Step by step can't (the real backend refuses while the chat has threads).
@@ -2528,6 +2548,12 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           if (MOCK_WORKERS.some((w) => w.id === slot)) {
             mockBusy.add(slot);
             void playWorkerReply(slot).finally(() => mockBusy.delete(slot));
+            turnCount[slot] = (turnCount[slot] ?? -1) + 1;
+            return turnCount[slot];
+          }
+          // A turn that is still going (a long one) gets it when it ends.
+          if (pendingInterrupt[slot]) {
+            (mockWaiting[slot] ??= []).push(String(a.text));
             turnCount[slot] = (turnCount[slot] ?? -1) + 1;
             return turnCount[slot];
           }

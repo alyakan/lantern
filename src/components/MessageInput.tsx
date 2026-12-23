@@ -7,6 +7,7 @@ import { basename } from "../lib/diff";
 import { useShortcut } from "../lib/shortcuts";
 import { matchCommands } from "../lib/slash";
 import { listKey } from "../lib/listKey";
+import { waitsForTurnEnd } from "../lib/midTurn";
 import { insertPaths, onFileDrop } from "../lib/drop";
 import { IMAGES_MAX, imagesIn, imageToken, nextImage, shrinkImage, type PastedImage } from "../lib/images";
 import { decodeDraft, encodeDraft, expandPastes, inUse, isBigPaste, nextNumber, placeholder as pasteToken, tokenBefore, type Pastes } from "../lib/paste";
@@ -72,6 +73,8 @@ interface Props {
   pendingSwitch?: { text: string; when: "now" | "finished"; onNow: () => void; onCancel: () => void } | null;
   /** The chat's queued messages; without it the box keeps its own queue. */
   queue?: { items: string[]; set: (next: string[]) => void };
+  /** A message typed while the agent works is queued for the end of its turn, not sent at once (see lib/midTurn.ts). */
+  holds?: boolean;
   /** Context use and timing for the footer meter. */
   usage?: { used: number | null; window: number | null; lastTurnMs: number | null; actions?: { onCompact: () => void; onClear: () => void; onFresh?: () => void }; session?: { cost: number | null; tokens: number } };
   /** The Model chip: the model the user chose (null = default) and how to change it. */
@@ -111,7 +114,7 @@ interface Props {
   accounts?: { list: Account[]; chosen: string; onChoose: (id: string) => void; /** The chat has been going: moving it restarts it on the same conversation. */ started?: boolean; /** Its threads, which go with it. */ threads?: number; /** They are on their way to the account chosen last. */ moving?: boolean };
 }
 
-export function MessageInput({ todos = [], status, waiting = false, idlePlaceholder, sendAndNext, onSend, onStop, onCancelStart, onRun, permissions, workflow, flavour = null, onPermissionsChange, onWorkflowChange, holdsAgents, model, branch, hero, folder, onOpenFolder, sessions, folders, models, usage, queue, commands: allCommands = [], skillIndex: allSkills, findFiles, mcpIssues: allIssues, onOpenSettings, draft, effort: allEffort, preset: allPreset, update, history, provider, providers, accounts, pendingSwitch, above }: Props) {
+export function MessageInput({ todos = [], status, waiting = false, idlePlaceholder, sendAndNext, onSend, onStop, onCancelStart, onRun, permissions, workflow, flavour = null, onPermissionsChange, onWorkflowChange, holdsAgents, model, branch, hero, folder, onOpenFolder, sessions, folders, models, usage, queue, commands: allCommands = [], skillIndex: allSkills, findFiles, mcpIssues: allIssues, onOpenSettings, draft, effort: allEffort, preset: allPreset, update, history, provider, providers, accounts, pendingSwitch, above, holds = false }: Props) {
   const caps = capabilitiesOf(provider);
   const agent = agentName(provider);
   // What the provider hasn't got isn't offered: its box has no effort, preset or "/" menu to show.
@@ -134,7 +137,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   };
   // What goes out: each placeholder replaced by the text it stands for.
   const expand = (t: string) => expandPastes(t, pastes.current);
-  // Messages typed while Claude is working, sent together when the turn ends (like the CLI's queue).
+  // Messages held while Claude works, sent together when the turn ends: the rest go at once (see lib/midTurn.ts).
   // The queue belongs to the chat (App sends it when the turn ends, even in the background); a local one otherwise.
   const [ownQueue, setOwnQueue] = useState<string[]>([]);
   const queued = queue?.items ?? ownQueue;
@@ -153,8 +156,8 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     draft?.saveImages?.(next);
   };
   const attached = terminal ? [] : imagesIn(text, images.current);
-  // A message with pictures goes when Claude is free: the queue carries text only.
-  const waitsForImages = running && attached.length > 0;
+  // A held message with pictures goes when Claude is free: the queue carries text only.
+  const waitsForImages = running && (holds || waitsForTurnEnd(shown.trim())) && attached.length > 0;
   const canSend = canType && shown.trim() !== "" && !waitsForImages && attached.length <= IMAGES_MAX;
   const placeholder =
     status === "no_folder"
@@ -166,7 +169,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
           : terminal
             ? `Run a command in ${folder ? basename(folder) : "the folder"}…`
             : running
-              ? "Queue a message…"
+              ? holds ? "Queue a message…" : "Add a message…"
               : (idlePlaceholder ?? `Ask ${agent}…`);
 
   // A queued message goes out in full (the queue holds the text), but it's remembered as it was in the box: its
@@ -186,7 +189,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     setQueued(queued.filter((_, j) => j !== i));
     area.current?.focus();
   };
-  // Send now: that message goes next. Claude's turn is stopped (App's stop, not the one below, which would empty the
+  // Stop and send (Send now once it is free): that message goes next. Claude's turn is stopped (App's stop, not the one below, which would empty the
   // queue into the box); the queue goes out when the turn ends, with this message first.
   const sendNow = (i: number) => {
     const full = queued[i];
@@ -252,11 +255,11 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const modelOption = models?.options?.find((o) => (models.chosen === null ? o.value === "default" : o.value === models.chosen));
   const effortLevels = models?.options?.length ? (modelOption?.effort_levels ?? [...EFFORT_LEVELS]) : [...EFFORT_LEVELS];
 
-  // While Claude works, a message waits in the queue instead of going out.
+  // While Claude works a message goes to it at once, unless it is held, or is a command, which waits for the turn to end.
   const sendText = (t: string) => {
     const full = expand(t);
     remember(t);
-    if (running) {
+    if (running && (holds || waitsForTurnEnd(full))) {
       queuedBox.current.set(full, { box: t, pastes: inUse(t, pastes.current) });
       setQueued([...queued, full]);
     } else {
@@ -488,9 +491,12 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
               <button className="queue-text" title="Edit: takes it back to the box" onClick={() => editQueued(i)}>
                 {queuedBox.current.get(q)?.box ?? q}
               </button>
-              <button className="link-button queue-now" title={`Stops ${agent}'s turn and sends this next (anything queued after it goes with it)`} onClick={() => sendNow(i)}>
-                Send now
-              </button>
+              {/* Once Claude is free there is nothing to stop; gone, there is nothing to send to. */}
+              {(running || status === "idle") && (
+                <button className="link-button queue-now" title={running ? `Stops ${agent}'s turn and sends this next (anything queued after it goes with it)` : undefined} onClick={() => sendNow(i)}>
+                  {running ? "Stop and send" : "Send now"}
+                </button>
+              )}
               <button className="icon queue-remove" aria-label="Remove queued message" title="Remove" onClick={() => setQueued(queued.filter((_, j) => j !== i))}>
                 ×
               </button>
@@ -636,7 +642,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
               // grey inline predictions also mark the key as composing; Enter doesn't take them (Tab or → does).
               if (e.key === "Enter" && !e.shiftKey && !composingKey(e)) {
                 e.preventDefault();
-                // While Claude works, ⌘Enter queues like Enter (the step can't be approved until it's done).
+                // While Claude works, ⌘Enter sends like Enter (the step can't be approved until it's done).
                 if ((e.metaKey || e.ctrlKey) && sendAndNext && !terminal && !running) submitAndNext();
                 else submit();
               }

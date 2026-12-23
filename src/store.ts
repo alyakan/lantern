@@ -217,6 +217,10 @@ export interface State {
   tokenBase: number;
   /** Messages typed while Claude works, sent together when the turn ends. Per chat, so a background chat keeps its own. */
   queued: string[];
+  /** The messages (by item id) sent while a turn ran that the agent isn't seen to have read yet. */
+  unheard: string[];
+  /** What it hadn't read when it was restarted, which took them with it: a waiting switch sends them again. */
+  missed: string[];
   claudePath: string | null;
   setupError: string | null;
   folder: string | null;
@@ -367,6 +371,8 @@ export const initialState: State = {
   costSeen: 0,
   tokenBase: 0,
   queued: [],
+  unheard: [],
+  missed: [],
   claudePath: null,
   setupError: null,
   folder: null,
@@ -498,6 +504,7 @@ export type Action =
   | { type: "stop_failed"; text: string }
   | { type: "dismiss_banner" }
   | { type: "queue_set"; items: string[] }
+  | { type: "send_held"; text: string }
   | { type: "shell_started"; id: string; command: string }
   /** The Run button was pressed: the run starts (its output arrives as shell events with this id). */
   | { type: "run_started"; id: string; command: string }
@@ -604,7 +611,7 @@ function withoutTimes(items: ChatItem[]): ChatItem[] {
 
 // An empty conversation for `folder`, as after opening it.
 function freshSession(state: State, folder: string | null): State {
-  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, threadParked: false, asleepCapped: false, earlierTurns: 0 };
+  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], unheard: [], missed: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, threadParked: false, asleepCapped: false, earlierTurns: 0 };
 }
 
 // Claude replying with no prompt from here (a background task ended and it reports back) is a turn like any other,
@@ -612,10 +619,22 @@ function freshSession(state: State, folder: string | null): State {
 // would leave the chat running with no turn to end, which nothing could stop or clear.
 function wake(state: State, parent: string | null): State {
   if (state.status !== "idle" || parent !== null) return state;
+  if (state.unheard.length > 0) return takeUp(state);
   const seq = state.seq + 1;
   const text = state.lastEndedTask ? `After ${state.lastEndedTask} ended` : `${agentName(state.provider)} followed up on its own`;
   return { ...state, status: "running", seq, lastEndedTask: null, items: [...state.items, { type: "user", id: `u${seq}`, text, at: Date.now(), auto: true }] };
 }
+
+/** The agent takes up what was sent while its last turn ran, as a turn of its own: the messages move below that turn's end
+ * (where a reopened chat shows them), and the chat is working again. */
+function takeUp(state: State): State {
+  if (state.status !== "idle" || state.unheard.length === 0) return state;
+  const mine = (it: ChatItem) => it.type === "user" && state.unheard.includes(it.id);
+  return { ...state, status: "running", thinking: true, stopRequested: false, lastEndedTask: null, unheard: [], items: [...state.items.filter((it) => !mine(it)), ...state.items.filter(mine)] };
+}
+
+/** The words of those messages, for when a restart takes them before they were read. */
+const unheardTexts = (state: State): string[] => state.items.flatMap((it) => (it.type === "user" && state.unheard.includes(it.id) ? [it.text] : []));
 
 /** The ids of the shells the Run button starts (the backend only runs those with this start as the project's Run command). */
 export const RUN_PREFIX = "run-";
@@ -635,8 +654,9 @@ function applyEvent(state: State, ev: UiEvent): State {
     case "provider_changed":
       return reducer(state, { type: "provider_set", provider: { ...ev.provider, id: ev.key } });
     case "session_started":
-      // A claude that has started is awake, whatever said it was asleep before.
-      return { ...state, model: ev.model, sessionId: ev.session_id, status: state.status === "starting" ? "idle" : state.status, agentAsleep: false };
+      // A claude that has started is awake, whatever said it was asleep before. Claude Code says this at the start of every
+      // turn: one that follows a turn's end, with messages unread, is the turn that answers them.
+      return takeUp({ ...state, model: ev.model, sessionId: ev.session_id, status: state.status === "starting" ? "idle" : state.status, agentAsleep: false });
     case "user_text": {
       const seq = state.seq + 1;
       // A post-hook is Lantern's own message, sent once Claude has answered (see lib/chatHooks.ts): a note, not a prompt.
@@ -651,9 +671,12 @@ function applyEvent(state: State, ev: UiEvent): State {
       // Commands alone (Claude Code's own `!` mode writes them so): no prompt to show after them.
       if (shells.length > 0 && !text.trim() && !ev.images) return { ...state, seq, items: [...state.items, ...shells] };
       // Sent live from a paired phone (the window's own messages never come back as events): Claude is working on it now.
-      // A new message is a new turn, whoever sent it: a stop asked for earlier no longer ends this one.
+      // A new message is a new turn, whoever sent it: a stop asked for earlier no longer ends this one. One sent while a
+      // turn runs joins that turn (see lib/midTurn.ts), so a stop asked for is still that turn's.
       const live = ev.sent_by ? { status: "running" as const, thinking: true } : {};
-      return { ...state, ...live, stopRequested: false, seq, items: [...state.items, ...shells, { type: "user", id: `u${seq}`, text, at: ev.at, ...(ev.images ? { images: ev.images } : {}), ...(flavour ? { switchedTo: flavour, ...(explain ? { explained: true } : {}) } : {}) }] };
+      const midTurn = !!ev.sent_by && state.status === "running";
+      const unheard = midTurn ? [...state.unheard, `u${seq}`] : ev.sent_by ? [] : state.unheard;
+      return { ...state, ...live, unheard, stopRequested: midTurn && state.stopRequested, seq, items: [...state.items, ...shells, { type: "user", id: `u${seq}`, text, at: ev.at, ...(ev.images ? { images: ev.images } : {}), ...(flavour ? { switchedTo: flavour, ...(explain ? { explained: true } : {}) } : {}) }] };
     }
     case "shell_started":
       // A command started from a paired phone: this window didn't start it, so its block is added here. One it already has
@@ -711,8 +734,12 @@ function applyEvent(state: State, ev: UiEvent): State {
     // A step claude was in the middle of when the person stopped the turn ends with an error result: that is the stop's doing,
     // not the work failing, so it reads as stopped. So does one a permission, a hook or the tool's own guard turned away: a
     // routine refusal that never ran, never red.
-    case "tool_finished":
-      return { ...state, items: mapTools(state.items, ev.tool_use_id, (t) => ({ ...t, status: ev.is_error ? (state.stopRequested || isRefusal(ev.output, t.name) ? "stopped" : "error") : "done", output: ev.output, endedAt: Date.now() })) };
+    case "tool_finished": {
+      // Claude reads what was sent mid-turn along with the result of its own step (a helper's are its own), unless the step
+      // is one a Stop cut off.
+      const read = !state.stopRequested && state.items.some((it) => it.type === "tool" && it.id === ev.tool_use_id);
+      return { ...state, unheard: read ? [] : state.unheard, items: mapTools(state.items, ev.tool_use_id, (t) => ({ ...t, status: ev.is_error ? (state.stopRequested || isRefusal(ev.output, t.name) ? "stopped" : "error") : "done", output: ev.output, endedAt: Date.now() })) };
+    }
     case "agent_started":
       return { ...state, items: mapTools(state.items, ev.tool_use_id, (t) => ({ ...t, agent: { ...t.agent, type: ev.subagent_type, description: ev.description, requested: ev.model } })) };
     case "agent_model":
@@ -778,7 +805,7 @@ function applyEvent(state: State, ev: UiEvent): State {
       return { ...state, seq, items: [...state.items, { type: "compact", id: `c${seq}`, state: "done" }] };
     }
     case "conversation_reset":
-      return { ...state, items: [], todos: [], sessionId: null, contextUsed: null, firstCall: null, thinking: false, cleared: true, reviewTarget: null, earlierTurns: 0, status: state.status === "running" ? "idle" : state.status, stopRequested: false };
+      return { ...state, items: [], unheard: [], todos: [], sessionId: null, contextUsed: null, firstCall: null, thinking: false, cleared: true, reviewTarget: null, earlierTurns: 0, status: state.status === "running" ? "idle" : state.status, stopRequested: false };
     case "turn_done": {
       const banner: Banner | null = ev.auth_hint
         ? { kind: "auth", text: signInText(state.provider), action: null }
@@ -856,6 +883,7 @@ function applyEvent(state: State, ev: UiEvent): State {
         ...state,
         status: "ended",
         thinking: false,
+        unheard: [],
         backgroundTasks: [],
         items: denyPending(failRunning(state.items, state.stopRequested)),
         banner: state.stopRequested ? state.banner : { kind: "error", text, action: "restart" },
@@ -889,6 +917,7 @@ function applyEvent(state: State, ev: UiEvent): State {
         ...state,
         status: "ended",
         thinking: false,
+        unheard: [],
         stopRequested: false,
         leadStopped: true,
         items: denyPending(failRunning(state.items, true)),
@@ -974,7 +1003,7 @@ export function reducer(state: State, action: Action): State {
       // nothing waiting on it any more: no claude of the run that asked it is left to take an answer.
       // The replayed wakes were notes already sent (the Mac cleared them from its waiting list when they went): they wait
       // for nothing, and only a note the Mac still keeps comes back, with waits_restored after this.
-      return { ...replayed, wakes: [], status: "starting", thinking: false, items: denyPending(settleRunning(withoutTimes(items))), movedFrom: action.movedFrom ?? null, earlierTurns: action.earlier ?? 0, asleepTitle: first ? null : name };
+      return { ...replayed, missed: state.missed, wakes: [], status: "starting", thinking: false, items: denyPending(settleRunning(withoutTimes(items))), movedFrom: action.movedFrom ?? null, earlierTurns: action.earlier ?? 0, asleepTitle: first ? null : name };
     }
     case "earlier_loaded": {
       // A page for a chat that has moved on (another session, or loaded further since) is let go.
@@ -1008,6 +1037,8 @@ export function reducer(state: State, action: Action): State {
     case "user_sent": {
       const seq = state.seq + 1;
       const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(action.images ? { images: action.images } : {}), ...(action.auto ? { auto: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
+      // Sent while a turn runs, it joins that turn: a Stop already asked for is still that turn's.
+      const midTurn = state.status === "running";
       // A picked flavour went with this message.
       // The commands run since the last message went with this one (unless it's a slash command).
       const sent = takesShellContext(action.text) ? state.items.map((it): ChatItem => (it.type === "shell" && !it.shared ? { ...it, shared: true } : it)) : state.items;
@@ -1017,7 +1048,7 @@ export function reducer(state: State, action: Action): State {
       const movedFrom = takesShellContext(action.text) ? null : state.movedFrom;
       // Anything the user sends ends a run of automatic turns; the guard counts only the unattended ones.
       // A new message is a new turn: a /clear before it (which no turn ended) no longer hides its end.
-      return { ...state, status: "running", thinking: true, stopRequested: false, cleared: false, seq, flavourPick: action.switchedTo ? null : state.flavourPick, explainPick: action.switchedTo ? false : state.explainPick, items: [...sent, item], revertUndo: null, restoreUndo: null, revertNotes: noted, movedFrom };
+      return { ...state, status: "running", thinking: true, stopRequested: midTurn && state.stopRequested, unheard: midTurn ? [...state.unheard, item.id] : [], missed: [], cleared: false, seq, flavourPick: action.switchedTo ? null : state.flavourPick, explainPick: action.switchedTo ? false : state.explainPick, items: [...sent, item], revertUndo: null, restoreUndo: null, revertNotes: noted, movedFrom };
     }
     case "wakes_taken":
       return { ...state, wakes: [] };
@@ -1069,6 +1100,8 @@ export function reducer(state: State, action: Action): State {
         ...state,
         status: "starting",
         banner: null,
+        unheard: [],
+        missed: [...state.missed, ...unheardTexts(state)],
         stopRequested: false,
         leadStopped: false,
         costBase: state.costBase + state.costSeen,
@@ -1092,7 +1125,7 @@ export function reducer(state: State, action: Action): State {
       };
     // As for "restarting": the new claude counts from nothing.
     case "claude_replaced":
-      return { ...state, costBase: state.costBase + state.costSeen, costSeen: 0, tokenBase: state.tokenBase + state.sessionTokens, sessionTokens: 0 };
+      return { ...state, unheard: [], missed: [...state.missed, ...unheardTexts(state)], costBase: state.costBase + state.costSeen, costSeen: 0, tokenBase: state.tokenBase + state.sessionTokens, sessionTokens: 0 };
     case "select_file":
       return { ...state, selectedFile: action.path, follow: false };
     case "follow_latest":
@@ -1104,7 +1137,7 @@ export function reducer(state: State, action: Action): State {
       return { ...state, banner: { kind: "error", text: action.text, action: null } };
     // A message or an answer that didn't reach claude: the turn can't go on from here, so the chat ends and a restart resumes it.
     case "turn_failed":
-      return { ...state, status: "ended", thinking: false, items: denyPending(failRunning(state.items)), banner: { kind: "error", text: action.text, action: "restart" } };
+      return { ...state, status: "ended", thinking: false, unheard: [], items: denyPending(failRunning(state.items)), banner: { kind: "error", text: action.text, action: "restart" } };
     // Stop didn't reach claude: the turn runs on, so it isn't recorded as stopped.
     case "stop_failed":
       return { ...state, stopRequested: false, banner: { kind: "error", text: action.text, action: null } };
@@ -1112,6 +1145,13 @@ export function reducer(state: State, action: Action): State {
       return { ...state, banner: null };
     case "queue_set":
       return { ...state, queued: action.items };
+    // A message sent mid-turn that never reached the agent: its bubble goes, and it waits with what is held.
+    case "send_held": {
+      const at = state.items.map((it) => it.type === "user" && it.turn === undefined && it.text === action.text).lastIndexOf(true);
+      if (at < 0) return state;
+      const gone = state.items[at] as Extract<ChatItem, { type: "user" }>;
+      return { ...state, items: state.items.filter((_, i) => i !== at), unheard: state.unheard.filter((id) => id !== gone.id), queued: [...state.queued, action.text] };
+    }
     case "run_started":
       return { ...state, run: { id: action.id, command: action.command, status: "running", code: null, output: "", url: null, startedAt: Date.now() } };
     case "run_closed":

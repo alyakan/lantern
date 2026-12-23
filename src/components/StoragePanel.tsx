@@ -15,8 +15,8 @@ interface Props {
   view: StorageView | null;
   /** Asks Claude, in the chat on screen, to scan and suggest; null when there's no chat to ask. */
   onAsk: (() => void) | null;
-  /** Claude is in the middle of a turn in that chat: a request sent meanwhile waits until it ends. */
-  busy?: boolean;
+  /** That chat was asked already and is still working: asking again would only say it twice. */
+  asked?: boolean;
 }
 
 /**
@@ -25,7 +25,7 @@ interface Props {
  * Memory (how the RAM is used, by which apps and programs, and a way to quit them); the one last used is the one it opens on. Expand makes it nearly as big as the
  * window, and it stays that way until it is shrunk again.
  */
-export function StoragePanel({ open, onClose, view, onAsk, busy }: Props) {
+export function StoragePanel({ open, onClose, view, onAsk, asked }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState(lastStorageTab);
   const [big, setBig] = useState(lastStorageBig);
@@ -90,7 +90,7 @@ export function StoragePanel({ open, onClose, view, onAsk, busy }: Props) {
             </div>
           </div>
           <div id="storage-tabpanel" className="storage-tabpanel" role="tabpanel" aria-labelledby={`storage-tab-${tab}`}>
-            {tab === "memory" ? <MemoryTab /> : <StorageTab view={view} onAsk={onAsk} busy={busy} />}
+            {tab === "memory" ? <MemoryTab /> : <StorageTab view={view} onAsk={onAsk} asked={asked} />}
           </div>
         </div>
       )}

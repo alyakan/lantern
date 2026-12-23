@@ -43,7 +43,7 @@ export type LoadEarlier = () => Promise<void>;
  * `front`: the chat in front of the window (not a card on the canvas): Escape answers its waiting card. `onSendDeck`: how a
  * deck Claude wrote in this chat is answered (its marks, a question about a card); without it a deck stays markdown.
  */
-export function ChatView({ state, resend, restore, loadEarlier, front = false, onSendDeck, top, foldRaw = false, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; loadEarlier?: LoadEarlier; front?: boolean; onSendDeck?: (text: string) => void; top?: ReactNode; foldRaw?: boolean } & StreamHandlers) {
+export function ChatView({ state, resend, restore, stopFor, loadEarlier, front = false, onSendDeck, top, foldRaw = false, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; stopFor?: { id: string; onStop: () => void }; loadEarlier?: LoadEarlier; front?: boolean; onSendDeck?: (text: string) => void; top?: ReactNode; foldRaw?: boolean } & StreamHandlers) {
   const scroller = useRef<HTMLDivElement>(null);
   // Back in this chat: where you left it; at the end if you were there (or it's new). Kept as a place in the chat, not
   // pixels, since the same chat shows at other widths (its card on the canvas, the chat itself, a resized pane).
@@ -311,7 +311,7 @@ export function ChatView({ state, resend, restore, loadEarlier, front = false, o
           </button>
         )}
         {state.items.length === 0 && !state.thinking && <div className="empty">{`What should ${agentName(state.provider)} work on?`}</div>}
-        <ChatStream items={state.items} folder={state.folder} sections live={state.status === "running"} resend={resend} restore={restoreRows} decks={decks} {...handlers} />
+        <ChatStream items={state.items} folder={state.folder} sections live={state.status === "running"} resend={resend} restore={restoreRows} stopFor={stopFor} decks={decks} {...handlers} />
         {waiting ? (
           <div className="activity waiting-line" role="status">
             <span className="activity-line">

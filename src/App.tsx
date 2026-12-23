@@ -39,6 +39,7 @@ import { attentionFor } from "./lib/attention";
 import { basename } from "./lib/diff";
 import { isTyping } from "./lib/typing";
 import { withShellContext } from "./lib/shell";
+import { heldMidTurn, steers } from "./lib/midTurn";
 import { prependDraft } from "./lib/paste";
 import { withPrompt } from "./lib/promptHistory";
 import { latestTurnOf, sinceLabel, withRevertNote, type RevertRequest } from "./lib/revert";
@@ -1748,12 +1749,17 @@ export default function App() {
     const explain = pick !== null && canExplain(pick) && (switchTo ? switchTo.explain : !!chats.slots[slot]?.explainPick);
     const chat = chats.slots[slot];
     // Claude's last reply looked like a page Lantern couldn't read: it hears so with this message, and the headings.
-    const unread = chat && chat.mode === "steps" && !pick ? pageNote(chat.items, chatFlavour(chat), guides) : null;
+    // (A message sent mid-turn says nothing of either: the reply it would judge is still being written.)
+    const whole = chat && chat.status !== "running";
+    const unread = whole && chat.mode === "steps" && !pick ? pageNote(chat.items, chatFlavour(chat), guides) : null;
     // The latest Architecture Overview's map doesn't read, so the Plan tab can't draw it: said once for each Overview.
-    const map = chat && chat.mode === "steps" ? architectureMap(pagesOf(chat.items)) : null;
+    const map = whole && chat.mode === "steps" ? architectureMap(pagesOf(chat.items)) : null;
     const broken = map?.kind === "broken" && mapNoted.current[slot] !== map.page ? mapNote(map) : null;
     if (map?.kind === "broken" && broken) mapNoted.current[slot] = map.page;
     to(slot)({ type: "user_sent", text, ...(images?.length ? { images: images.length } : {}), ...(auto ? { auto } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
+    // The user's own words, sent mid-turn, that don't reach the agent wait with what is held. (The queue carries text only, and
+    // goes as typed: not Lantern's own messages.)
+    const holdBack = chat?.status === "running" && !auto && !images?.length;
     // Commands run since the last message go first, so Claude sees what they printed; skills named mid-message get
     // a note so Claude uses them.
     const items = chats.slots[slot]?.items ?? [];
@@ -1768,6 +1774,7 @@ export default function App() {
       // Notes that failed otherwise (its agent was down) wait again too, as the Mac keeps them, for when the chat runs again.
       (e) => {
         if ((notes || (auto && !byUser)) && errText(e) === PAUSED_REFUSAL) return to(slot)({ type: "notes_refused", text });
+        if (holdBack) to(slot)({ type: "send_held", text });
         to(slot)({ type: "turn_failed", text: errText(e) });
         if (notes) to(slot)({ type: "notes_returned", text });
       },
@@ -1824,6 +1831,11 @@ export default function App() {
       return slot;
     },
   });
+
+  // A message for a working chat goes to it at once, unless it must wait for the turn to end (see lib/midTurn.ts).
+  const holdsMessages = (slot: string) => heldMidTurn({ switching: !!switches[slot], planPaused: guards.heldSlots.includes(slot), provider: providerIdOf(chats.slots[slot]?.provider) });
+  // What a click sends the chat on screen (review comments, Free up space, Summarize), as what is typed in its box goes.
+  const sendOrHold = (text: string) => (state.status === "running" && holdsMessages(active) ? dispatch({ type: "queue_set", items: [...state.queued, text] }) : sendIn(active, text));
 
   // A chat's queued messages go out when its turn ends normally, whether or not it's on screen.
   const prevStatus = useRef<Record<string, Status>>({});
@@ -2085,12 +2097,20 @@ export default function App() {
       if (p.phase === "continuing") {
         if (s.status === "ended") endSwitch(slot, p);
         if (s.status !== "idle") continue;
-        // What the user queued behind the stopped turn is theirs: it goes as their message, with Lantern's note in front.
-        if (s.queued.length) {
+        // What the user queued behind the stopped turn is theirs: it goes as their message, with Lantern's note in front. So
+        // does what they sent that the restart took before Claude read it.
+        const theirs = [...s.missed, ...s.queued];
+        if (theirs.length) {
           to(slot)({ type: "queue_set", items: [] });
-          sendIn(slot, `${CONTINUE_TEXT}\n\n${s.queued.join("\n\n")}`);
+          sendIn(slot, `${CONTINUE_TEXT}\n\n${theirs.join("\n\n")}`);
         } else sendIn(slot, CONTINUE_TEXT, undefined, true);
         endSwitch(slot, p);
+        continue;
+      }
+      // Stopped to switch, Claude took up a message sent meanwhile: that turn is stopped too.
+      if (p.phase === "waiting" && p.when === "now" && !p.again && s.status === "running" && !s.stopRequested && !hasPendingPrompt(s.items)) {
+        putSwitch(slot, { ...p, again: true });
+        stopIn(slot, false, true);
         continue;
       }
       if (p.phase === "waiting" ? !switchReady(s, p) : s.status !== "idle" && s.status !== "ended") continue;
@@ -2098,7 +2118,10 @@ export default function App() {
       const next = nextStep(p.change);
       if (!next) {
         if (stopped) putSwitch(slot, { ...p, phase: "continuing", stopped });
-        else endSwitch(slot, p);
+        else {
+          if (s.missed.length && s.status === "idle") sendIn(slot, s.missed.join("\n\n"));
+          endSwitch(slot, p);
+        }
         continue;
       }
       // A claude the stop made exit is started again first, so the provider's settings meet a running chat.
@@ -2378,7 +2401,7 @@ export default function App() {
       const now = change(was);
       return now === was ? all : { ...all, [active]: now };
     });
-  const sendComments = state.status === "idle" || state.status === "running" ? (text: string) => (state.status === "running" ? dispatch({ type: "queue_set", items: [...state.queued, text] }) : sendIn(active, text)) : undefined;
+  const sendComments = state.status === "idle" || state.status === "running" ? sendOrHold : undefined;
   const prPicked = useRef<string | null>(null);
   useEffect(() => {
     if (!reviewing) return;
@@ -2913,6 +2936,10 @@ export default function App() {
   // have their own flow.
   const resendSteady = useSteady({ onEdit: editInBox, onResend: (p: { text: string; draft?: string }) => sendIn(active, p.text, p.draft) });
   const resendHandlers = state.status === "idle" && !stepsMode ? resendSteady : undefined;
+  // The newest of the messages sent mid-turn that Claude hasn't read: stopping its turn has it read them all now.
+  const notReadId = state.status === "running" && !state.stopRequested && steers(providerIdOf(state.provider)) ? state.items.filter((it) => it.type === "user" && !it.auto && state.unheard.includes(it.id)).map((it) => it.id).pop() : undefined;
+  const stopSteady = useSteady({ onStop: () => stop() });
+  const stopFor = notReadId ? { id: notReadId, onStop: stopSteady.onStop } : undefined;
   // "Restore files to here" on a sent message: what it did is said in the chat and told to Claude with the next message.
   const restoreEvents = state.folder && !stepsMode
     ? {
@@ -2995,8 +3022,10 @@ export default function App() {
   // Insights: a panel like Storage, from the title bar's chart button or the palette.
   const [insightsOpen, setInsightsOpen] = useState(false);
   const storage = useStorageView();
-  // Sent now when Claude is free, queued behind the turn when it's working.
-  const askStorage = state.status === "idle" || state.status === "running" ? () => (state.status === "running" ? dispatch({ type: "queue_set", items: [...state.queued, FREE_UP_SPACE_REQUEST] }) : sendIn(active, FREE_UP_SPACE_REQUEST)) : null;
+  const askStorage = state.status === "idle" || state.status === "running" ? () => sendOrHold(FREE_UP_SPACE_REQUEST) : null;
+  // Asked in the turn that is running (sent, or held for after it): the button says so rather than asking twice.
+  const lastTyped = state.items.filter((it) => it.type === "user" && !it.auto).pop();
+  const askedStorage = state.status === "running" && (state.queued.includes(FREE_UP_SPACE_REQUEST) || (lastTyped?.type === "user" && lastTyped.text === FREE_UP_SPACE_REQUEST));
   // ⇧⌘P: every action that can run, and the things that aren't shortcuts: switching Permissions, Workflow or Models, and each Settings
   // page. Listed as they are when the palette opens.
   const [palette, setPalette] = useState<PaletteEntry[] | null>(null);
@@ -3400,8 +3429,8 @@ export default function App() {
       unlistenRefresh.then((f) => f?.());
     };
   }, []);
-  // The Pull requests tab's buttons: the step goes to a chat working on its branch (an idle one, else queued behind a working
-  // one's turn), else to a new chat in this project, which works on the branch in a worktree of its own. Only numbers and branch
+  // The Pull requests tab's buttons: the step goes to a chat working on its branch (an idle one, else a working one, which
+  // reads it mid-turn), else to a new chat in this project, which works on the branch in a worktree of its own. Only numbers and branch
   // names GitHub gave go into the message, never a title.
   const pullAct = (act: PullAct, data: ProjectPulls, folder: string | null = state.folder): string => {
     if (!folder) return "Open a chat in this project first.";
@@ -3409,9 +3438,10 @@ export default function App() {
     const target = pullTarget(act, data, list, folder);
     const text = pullMessage(act, target);
     // Sent by Lantern from a click, not typed: never the typed go-ahead a merge, push or force push needs (each step asks for
-    // it with request_approval). A queued message would go as typed, so a working chat isn't given one.
+    // it with request_approval). A queued message would go as typed, so a chat that would have to queue it isn't given one.
     if (target.kind === "chat") {
-      if (chats.slots[target.slot]?.status !== "idle") return `"${target.title}" is working. Send it again once its turn ends.`;
+      const status = chats.slots[target.slot]?.status;
+      if (status !== "idle" && (status !== "running" || holdsMessages(target.slot))) return `"${target.title}" is working. Send it again once its turn ends.`;
       sendIn(target.slot, text, undefined, true, undefined, undefined, false, true);
       return `Sent to "${target.title}".`;
     }
@@ -3582,6 +3612,7 @@ export default function App() {
         sendIn(active, text, draft, false, undefined, images);
       }}
       onStop={stop}
+      holds={holdsMessages(active)}
       onCancelStart={() => cancelStart(active)}
       onRun={(command) => {
         if (hero) setOffer([]);
@@ -3781,6 +3812,7 @@ export default function App() {
                           {...streamHandlers}
                           resend={resendHandlers}
                           restore={restoreEvents}
+                          stopFor={stopFor}
                           loadEarlier={() => loadEarlier(active)}
                           onSendDeck={(text) => sendIn(active, text)}
                           // A thread opens on its story: what it is for and how far it has got, with the raw work below.
@@ -3856,12 +3888,7 @@ export default function App() {
                 lastEdit={{ slot: active, path: state.lastEdited, count: state.claudeEdits }}
                 todos={{ chats: todoChatList, onStart: agentReady && state.folder ? (todo) => startTodo(state.folder!, todo) : undefined, onOpenChat: switchTo, openKey: todosOpenKey || undefined }}
                 onSaved={() => syncChanges(active)}
-                // Sent now when Claude is free, queued behind the turn when it's working.
-                onSummarizeRequest={
-                  state.status === "idle" || state.status === "running"
-                    ? (item) => (state.status === "running" ? dispatch({ type: "queue_set", items: [...state.queued, summarizeRequest(item)] }) : sendIn(active, summarizeRequest(item)))
-                    : undefined
-                }
+                onSummarizeRequest={state.status === "idle" || state.status === "running" ? (item) => sendOrHold(summarizeRequest(item)) : undefined}
                 // An artifact's Refresh data: asks Claude, when it is free.
                 onRefreshArtifact={state.status === "idle" ? (name) => sendIn(active, refreshArtifact(name)) : undefined}
                 comments={
@@ -3869,7 +3896,7 @@ export default function App() {
                     ? {
                         items: diffComments[active] ?? [],
                         update: updateComments,
-                        // One message for all of them: sent now when Claude is free, queued behind the turn when it's working.
+                        // One message for all of them.
                         send: sendComments,
                         // A Review keeps them for its summary, and each can go to Claude at once to be fixed.
                         review: reviewSteps ? { fixNow: sendComments && ((c) => sendComments(fixNowMessage(c, state.folder))) } : undefined,
@@ -3989,7 +4016,7 @@ export default function App() {
           }}
         />
         <InsightsPanel open={insightsOpen} onClose={() => setInsightsOpen(false)} />
-        <StoragePanel open={storageOpen} onClose={() => setStorageOpen(false)} view={storage} onAsk={askStorage} busy={state.status === "running"} />
+        <StoragePanel open={storageOpen} onClose={() => setStorageOpen(false)} view={storage} onAsk={askStorage} asked={askedStorage} />
         {installing && <UpdatingOverlay state={updates.state} version={update?.version ?? null} />}
         {palette && <CommandPalette entries={palette} onClose={() => setPalette(null)} />}
         {prDialog && (

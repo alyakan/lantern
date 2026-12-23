@@ -58,11 +58,11 @@ interface Props {
   view: StorageView | null;
   /** Asks Claude, in this chat, to scan and suggest; null when there's no chat to ask. */
   onAsk: (() => void) | null;
-  /** Claude is in the middle of a turn in this chat: a request sent meanwhile waits until it ends. */
-  busy?: boolean;
+  /** This chat was asked already and is still working: asking again would only say it twice. */
+  asked?: boolean;
 }
 
-export function StorageTab({ view, onAsk, busy = false }: Props) {
+export function StorageTab({ view, onAsk, asked = false }: Props) {
   // What the user ticked or unticked, by item id: it beats what the scan or Claude ticked, and outlives a rescan.
   const [touched, setTouched] = useState<Map<string, boolean>>(new Map());
   // Groups showing all their rows (past SHOWN), groups folded shut, and groups whose blocked rows are unfolded.
@@ -170,7 +170,7 @@ export function StorageTab({ view, onAsk, busy = false }: Props) {
             Scan this Mac
           </button>{" "}
           {onAsk && (
-            <button onClick={onAsk} disabled={busy} title={busy ? "Claude is working: this is sent when it's done" : undefined}>
+            <button onClick={onAsk} disabled={asked} title={asked ? "You've asked: Claude is working" : undefined}>
               Ask Claude to scan and suggest
             </button>
           )}
@@ -188,7 +188,7 @@ export function StorageTab({ view, onAsk, busy = false }: Props) {
         </span>
         <div className="spacer" />
         {onAsk && (
-          <button className="ghost" onClick={onAsk} disabled={busy || view.scanning} title="Claude scans, then ticks what it thinks is safe and says why">
+          <button className="ghost" onClick={onAsk} disabled={asked || view.scanning} title={asked ? "You've asked: Claude is working" : "Claude scans, then ticks what it thinks is safe and says why"}>
             Ask Claude
           </button>
         )}

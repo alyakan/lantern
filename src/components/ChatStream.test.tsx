@@ -216,3 +216,22 @@ describe("Restore files to here", () => {
     expect(screen.queryByRole("button", { name: "Restore files to here" })).toBeNull();
   });
 });
+
+describe("a message sent while the turn runs, not read yet", () => {
+  const two: ChatItem[] = [{ type: "user", id: "u1", text: "Fix it" }, { type: "assistant", id: "a1", text: "Looking." }, { type: "user", id: "u2", text: "and add tests" }];
+
+  it("offers Stop and send on its own row, and no other", () => {
+    const onStop = vi.fn();
+    const { container } = render(<ChatStream items={two} folder={null} sections live stopFor={{ id: "u2", onStop }} {...handlers} />);
+    const buttons = screen.getAllByRole("button", { name: "Stop and send" });
+    expect(buttons).toHaveLength(1);
+    expect(container.querySelector("[data-turn=u2]")).toContainElement(buttons[0]);
+    fireEvent.click(buttons[0]);
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers nothing once it is read", () => {
+    render(<ChatStream items={two} folder={null} sections live {...handlers} />);
+    expect(screen.queryByRole("button", { name: "Stop and send" })).toBeNull();
+  });
+});

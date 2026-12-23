@@ -153,13 +153,13 @@ describe("StorageTab", () => {
     expect(screen.getByRole("checkbox", { name: "Delete a" })).not.toBeChecked();
   });
 
-  it("explains local snapshots, and Ask Claude waits while a turn is running", () => {
+  it("explains local snapshots, and Ask Claude isn't asked twice", () => {
     const onAsk = vi.fn();
     const { rerender } = render(<StorageTab view={view({ snapshots: 2, items: [item("a")] })} onAsk={onAsk} />);
     expect(screen.getByText(/2 local Time Machine snapshots exist/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Ask Claude" }));
     expect(onAsk).toHaveBeenCalled();
-    rerender(<StorageTab view={view({ items: [item("a")] })} onAsk={onAsk} busy />);
+    rerender(<StorageTab view={view({ items: [item("a")] })} onAsk={onAsk} asked />);
     expect(screen.getByRole("button", { name: "Ask Claude" })).toBeDisabled();
   });
 
