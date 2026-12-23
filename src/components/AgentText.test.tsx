@@ -1,8 +1,8 @@
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { askCardsOf, type ThreadRow, type ThreadsView } from "../lib/threads";
 import { AgentText } from "./AgentText";
-import { QuestionCard } from "./QuestionCard";
+import { LEAVE_MS, PICK_BEAT_MS, QuestionCard } from "./QuestionCard";
 import { ThreadAsks } from "./ThreadAsks";
 
 afterEach(cleanup);
@@ -56,5 +56,17 @@ describe("the chat's cards about threads", () => {
     expect(container.querySelector(".question-text")?.textContent).toBe("Should it say Sign in or Log in?");
     expect([...container.querySelectorAll(".question-label")].map((l) => l.textContent)).toEqual(["Use Sign in", "> 5 words"]);
     expect(container.querySelector(".question-desc")?.textContent).toBe("As the App Store does");
+  });
+
+  it("shows an answer the person typed exactly as typed, on the recap", () => {
+    vi.useFakeTimers();
+    const item = { type: "permission" as const, id: "q1", toolName: "AskUserQuestion", summary: "", decision: null, input: { questions: [{ question, header: "h", multiSelect: false, options: [{ label: "Sign in", description: "" }] }] } };
+    const { container } = render(<QuestionCard item={item as never} onDecide={vi.fn()} />);
+    const typed = "Keep __init__ and *all* of `my_var`";
+    fireEvent.change(container.querySelector(".question-own input, .question-own textarea")!, { target: { value: typed } });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    act(() => void vi.advanceTimersByTime(PICK_BEAT_MS + LEAVE_MS + 1));
+    expect(container.querySelector(".question-recap .question-label")?.textContent).toBe(typed);
+    vi.useRealTimers();
   });
 });

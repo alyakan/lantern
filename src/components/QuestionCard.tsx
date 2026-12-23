@@ -248,6 +248,8 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
         <div className="question-options question-recap" role="list" aria-labelledby={`${item.id}-recap`}>
           {questions.map((x, i) => {
             const text = answerText(answers[x.question]);
+            // The person's own words stay as they typed them; only an option's label, which the agent wrote, is formatted.
+            const typed = !!answers[x.question]?.other.trim();
             return (
               <button key={x.question} role="listitem" className="question-option question-recap-row" aria-label={`${x.question}: ${text || "no answer yet"}. Change it`} title="Change this answer" onClick={() => go(i)}>
                 <span className="question-num" aria-hidden>
@@ -257,7 +259,7 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
                   <span className="question-desc">
                     <AgentText>{x.question}</AgentText>
                   </span>
-                  <span className={`question-label${text ? "" : " missing"}`}>{text ? <span><AgentText>{text.replace(RECOMMENDED, "")}</AgentText></span> : "No answer yet"}</span>
+                  <span className={`question-label${text ? "" : " missing"}`}>{!text ? "No answer yet" : typed ? text : <span><AgentText>{text.replace(RECOMMENDED, "")}</AgentText></span>}</span>
                 </span>
                 <span className="question-recap-change" aria-hidden>
                   Change
