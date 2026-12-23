@@ -4324,6 +4324,8 @@ button.composer-picture-remove:hover:not(:disabled) { background: var(--field); 
 .msg-pictures.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; width: 260px; }
 .msg-pictures.grid.of-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 318px; }
 .turn-section > .msg-pictures { flex: none; margin-top: 14px; }
+/* What is said of them sits under their side. */
+.msg-note.picture-note { text-align: right; }
 /* The pinned words sit close under their pictures. */
 .turn-section > .msg-pictures + .turn-head { margin-top: -20px; }
 button.msg-picture { display: block; padding: 0; border: none; border-radius: 0; background: var(--bg-user); line-height: 0; overflow: hidden; }

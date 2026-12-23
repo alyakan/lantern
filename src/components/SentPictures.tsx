@@ -28,7 +28,7 @@ function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
 /** The line about pictures there is nothing to draw of. */
 export function SentNote({ count }: { count: number }) {
   return (
-    <div className="msg-note" role="note">
+    <div className="msg-note picture-note" role="note">
       {count === 1 ? "1 picture sent with it" : `${count} pictures sent with it`}
     </div>
   );
@@ -166,7 +166,7 @@ export function SentPictures({ record, count, windowOnly = false, waiting = fals
       {/* Outside the grid, which clips what is in it. */}
       {open !== null && own && createPortal(<PictureViewer pictures={own} start={open} origin={(i) => root.current?.querySelectorAll<HTMLElement>(".msg-picture")[i] ?? null} onClose={() => setOpen(null)} />, document.body)}
       {said && (
-        <div className="msg-note" role="alert">
+        <div className="msg-note picture-note" role="alert">
           {said}
         </div>
       )}
