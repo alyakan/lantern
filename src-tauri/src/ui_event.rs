@@ -288,20 +288,21 @@ pub enum UiEvent {
 /// they are told apart from a step that really failed: calm words, never red.
 pub fn is_refusal(output: &str) -> bool {
     let lower = output.to_lowercase();
-    const SIGNS: [&str; 11] = [
+    // The harness's own words for a step it turned away; a failing command's output ("push was blocked", "request blocked by
+    // firewall", "permission denied") is not among them.
+    const SIGNS: [&str; 9] = [
         "doesn't want to proceed",
         "doesn't want to take this action",
         "tool use was rejected",
         "haven't granted it yet",
-        "has been denied",
         "permission denied by",
         "hook error",
-        "blocked by",
-        "was blocked",
+        "denied by the user",
         "has not been read yet",
         "has been modified since read",
     ];
-    lower.trim_start().starts_with("blocked:") || SIGNS.iter().any(|s| lower.contains(s))
+    let denied = lower.contains("permission to use") && lower.contains("has been denied") || lower.contains("permission for this action has been denied");
+    denied || lower.trim_start().starts_with("blocked:") || SIGNS.iter().any(|s| lower.contains(s))
 }
 
 #[cfg(test)]
@@ -320,7 +321,16 @@ mod tests {
         ] {
             assert!(is_refusal(refused), "{refused}");
         }
-        for failed in ["error[E0308]: mismatched types", "Exit code 101\nthread 'main' panicked", "No such file or directory", ""] {
+        for failed in [
+            "error[E0308]: mismatched types",
+            "Exit code 101\nthread 'main' panicked",
+            "No such file or directory",
+            "remote: error: push was blocked by a branch rule",
+            "curl: (7) request blocked by firewall",
+            "git: permission denied (publickey)",
+            "Your session has been denied access",
+            "",
+        ] {
             assert!(!is_refusal(failed), "{failed}");
         }
     }

@@ -8,16 +8,16 @@ const SIGNS = [
   "doesn't want to take this action",
   "tool use was rejected",
   "haven't granted it yet",
-  "has been denied",
   "permission denied by",
   "hook error",
-  "blocked by",
-  "was blocked",
+  "denied by the user",
   "has not been read yet",
   "has been modified since read",
 ];
 
 export function isRefusal(output: string): boolean {
   const lower = output.toLowerCase();
-  return lower.trimStart().startsWith("blocked:") || SIGNS.some((s) => lower.includes(s));
+  // "Permission to use Edit has been denied." — but not a failing command's own "denied" or "blocked by firewall".
+  const denied = (lower.includes("permission to use") && lower.includes("has been denied")) || lower.includes("permission for this action has been denied");
+  return denied || lower.trimStart().startsWith("blocked:") || SIGNS.some((s) => lower.includes(s));
 }
