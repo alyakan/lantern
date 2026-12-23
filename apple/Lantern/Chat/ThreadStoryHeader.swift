@@ -231,37 +231,27 @@ struct ThreadStoryHeader: View {
     }
 }
 
-/// One of a thread's pictures, full size.
+/// One of a thread's pictures, full size: opens whole, pinches and double-taps, and when it didn't load says so with Retry.
 struct PictureSheet: View {
     let slot: String
     let id: String
     @Environment(AppModel.self) private var model
-    @Environment(\.theme) private var theme
-    @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
-    @State private var failed = false
+    @State private var loader = PictureLoader(count: 1)
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let image {
-                    ScrollView([.horizontal, .vertical]) { Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity) }
-                } else if failed {
-                    ContentUnavailableView("Couldn't load it", systemImage: "photo")
-                } else {
-                    ProgressView()
+        PictureViewer(items: [PictureItem(id: 0, label: "")], loader: loader)
+            .retriesWhenConnected(loader)
+            .task {
+                loader.fetch = { _ in
+                    guard let picture = await loadPicture(model, slot, id) else { throw PictureLoadError.failed }
+                    return picture
                 }
+                await loader.loadAll()
             }
-            .background(theme.ground)
-            .navigationTitle("Picture")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .task {
-            if let loaded = await loadPicture(model, slot, id) { image = loaded } else { failed = true }
-        }
     }
 }
+
+private enum PictureLoadError: Error { case failed }
 
 /// Chips and thumbnails that run onto the next line when the width runs out.
 struct FlowLayout: Layout {

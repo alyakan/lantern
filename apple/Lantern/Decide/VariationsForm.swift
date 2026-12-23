@@ -17,8 +17,9 @@ struct VariationsForm: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draft: VariationsDraft
-    @State private var pictures: [Int: UIImage] = [:]
-    @State private var failed = false
+    @State private var loader: PictureLoader
+    /// The picture open full size (its place in the card), when one is.
+    @State private var viewing: Int?
     @FocusState private var noteFocused: Bool
 
     init(slot: String, requestId: String, view: VariationsView, sending: Bool, send: @escaping (String, String) -> Void) {
@@ -33,6 +34,25 @@ struct VariationsForm: View {
             if Fixture.at == "v1-point" { start.tap(version: 0, container: CGSize(width: 390, height: 520), image: CGSize(width: 390, height: 520), at: CGPoint(x: 250, y: 330)) }
         #endif
         _draft = State(initialValue: start)
+        _loader = State(initialValue: PictureLoader(count: view.versions.count))
+        #if DEBUG
+            // `-at v1-viewer` (or `v1-viewer-2`): the full-size viewer already open, for its screenshot.
+            if let at = Fixture.at, at.contains("viewer") { _viewing = State(initialValue: Fixture.viewerStart) }
+        #endif
+    }
+
+    /// What the viewer shows of each version: its name and note, and the shape its placeholder has before its picture comes.
+    private var items: [PictureItem] {
+        view.versions.enumerated().map { PictureItem(id: $0.offset, label: $0.element.label, note: $0.element.note, size: $0.element.size) }
+    }
+
+    private var viewer: some View {
+        PictureViewer(items: items, loader: loader, start: viewing ?? draft.shown, pick: { index in
+            viewing = nil
+            draft.show(index)
+            go(.use)
+        }, picking: sending, onPage: { draft.show($0) })
+            .themed()
     }
 
     var body: some View {
@@ -44,7 +64,7 @@ struct VariationsForm: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             // A page style keeps what it first drew: a picture that lands in its first frame would be missed, so it is rebuilt as they arrive (the shown page is the draft's, so it stays).
-            .id(pictures.count)
+            .id(loader.images.count)
             .indexViewStyle(.page(backgroundDisplayMode: .never))
             .frame(height: 440)
             .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: draft.shown)
@@ -103,16 +123,18 @@ struct VariationsForm: View {
             }
         }
         .task(id: requestId) { await load() }
+        .retriesWhenConnected(loader)
+        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) { viewer }
     }
 
     /// One version: its picture fitted whole into the page, a tap on it points, and the pin shows where.
     private func page(_ index: Int, _ version: Version) -> some View {
         GeometryReader { geo in
             ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(theme.surface)
-                if let image = pictures[index] {
+                if let image = loader.images[index] {
                     let size = version.width > 0 && version.height > 0 ? version.size : image.size
                     let frame = fittedRect(container: geo.size, image: size)
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(theme.surface)
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
@@ -136,10 +158,21 @@ struct VariationsForm: View {
                             .allowsHitTesting(false)
                             .accessibilityLabel("The spot you pointed at")
                     }
-                } else if failed {
-                    Text("This picture didn't load.").font(.lantern(.callout)).foregroundStyle(theme.muted)
+                    Button { viewing = index } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(theme.ink)
+                            .frame(width: 44, height: 44)
+                            .glassEffect(.regular.interactive(), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(6)
+                    .accessibilityLabel("Open \(version.label) full size")
                 } else {
-                    ProgressView().tint(theme.muted)
+                    // Its own shape, quiet; a failure says so and offers Retry.
+                    PicturePlaceholder(aspect: pictureAspect(version.size), state: loader.loads[index]) { loader.retry(index) }
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
         }
@@ -154,23 +187,16 @@ struct VariationsForm: View {
     }
 
     private func load() async {
-        for index in view.versions.indices where pictures[index] == nil {
-            do {
-                #if DEBUG
-                    if Fixture.requested != nil {
-                        if let picture = Fixture.variationPicture(index) { pictures[index] = picture } else { failed = true }
-                        continue
-                    }
-                #endif
-                let image = try await model.sync.variationImage(slot, requestId: requestId, index: index)
-                if let data = Data(base64Encoded: image.data), let picture = UIImage(data: data) {
-                    pictures[index] = picture
-                } else {
-                    failed = true
-                }
-            } catch {
-                failed = true
-            }
+        loader.fetch = { index in
+            #if DEBUG
+                if Fixture.requested != nil { return try await Fixture.variationFetch(index) }
+            #endif
+            let image = try await model.sync.variationImage(slot, requestId: requestId, index: index)
+            guard let data = Data(base64Encoded: image.data), let picture = UIImage(data: data) else { throw PictureError.unreadable }
+            return picture
         }
+        await loader.loadAll()
     }
 }
+
+private enum PictureError: Error { case unreadable }

@@ -206,11 +206,11 @@
 
         /// The card Claude shows in `-fixture review -at v1` (waiting in the sheet) and `-fixture approval -at variations` (in the chat).
         static let variationsInput: JSONValue = .object([
-            "title": .string("Readiness card"),
+            "title": .string("The chat list"),
             "variations": .array([
-                .object(["label": .string("Round ring"), "note": .string("The ring from the mockup"), "width": .number(390), "height": .number(520)]),
-                .object(["label": .string("Flat bar"), "note": .string("Quieter, one line"), "width": .number(390), "height": .number(520)]),
-                .object(["label": .string("Tiles"), "width": .number(390), "height": .number(520)]),
+                .object(["label": .string("Grouped by project"), "note": .string("Chats sit under their project, with a saffron dot on the ones waiting for you. Easiest to scan when several projects are busy at once."), "width": .number(1170), "height": .number(2532)]),
+                .object(["label": .string("Newest first"), "note": .string("One list, newest on top, with the project as a small tag on each row."), "width": .number(1170), "height": .number(2532)]),
+                .object(["label": .string("Compact rows"), "width": .number(1170), "height": .number(2532)]),
             ]),
         ])
 
@@ -231,13 +231,34 @@
         /// A version's picture: a real SwiftUI readiness card, drawn into an image the way a simulator screenshot would arrive.
         @MainActor
         static func variationPicture(_ index: Int) -> UIImage? {
-            let renderer = ImageRenderer(content: SampleReadiness(style: index).frame(width: 390, height: 520))
-            renderer.scale = 2
-            return renderer.uiImage
+            // A whole phone screen at 3x, sent and read back as the Mac's JPEG-or-PNG would be (a decoded picture has scale 1).
+            let renderer = ImageRenderer(content: SampleChats(style: index).frame(width: 390, height: 844))
+            renderer.scale = 3
+            guard let data = renderer.uiImage?.pngData() else { return nil }
+            return UIImage(data: data)
         }
 
         /// `-at bare-models`: a Mac whose CLI names models by family alone ("Opus", "Opus (1M context)"), as older CLIs do.
         static var bareNames: Bool { at == "bare-models" }
+
+        /// How each version's picture arrives. `-at v1-states`: the first is there, the second is still coming, the third failed.
+        /// `v1-loading`: none arrive. `v1-failed`: the second fails. Otherwise all arrive.
+        static func variationFetch(_ index: Int) async throws -> UIImage {
+            let mode = at ?? ""
+            let wait = { try await Task.sleep(for: .seconds(3600)) }
+            if mode.hasPrefix("v1-loading") || (mode.hasPrefix("v1-states") && index == 1) {
+                try await wait()
+            }
+            if (mode.hasPrefix("v1-failed") && index == 1) || (mode.hasPrefix("v1-states") && index == 2) {
+                try await Task.sleep(for: .milliseconds(300))
+                throw SyncError("Not connected to your Mac.")
+            }
+            guard let picture = variationPicture(index) else { throw SyncError("no picture") }
+            return picture
+        }
+
+        /// `-at v1-viewer[-2]`: the viewer already open, on the first version or the second.
+        static var viewerStart: Int { (at ?? "").hasSuffix("-2") ? 1 : 0 }
 
         /// What the made-up Mac lets a phone choose.
         static var controls = Controls(
@@ -933,53 +954,91 @@
         func delete(_ key: String) throws { values[key] = nil }
     }
 
-    /// A small readiness screen in three styles, for the Variations fixture's pictures.
-    struct SampleReadiness: View {
+    /// Lantern's own chat list in three layouts, for the Variations fixture's pictures (drawn into an image the way a simulator
+    /// screenshot would arrive).
+    struct SampleChats: View {
         let style: Int
-        private let tint = [Color(red: 0.83, green: 0.53, blue: 0.11), Color(red: 0.25, green: 0.44, blue: 0.35), Color(red: 0.42, green: 0.36, blue: 0.71)]
+        private static let ink = Color(red: 0.12, green: 0.10, blue: 0.08)
+        private static let muted = Color(red: 0.48, green: 0.44, blue: 0.38)
+        private static let saffron = Color(red: 0.91, green: 0.64, blue: 0.09)
+        private static let working = Color(red: 0.23, green: 0.51, blue: 0.77)
+        private static let done = Color(red: 0.25, green: 0.56, blue: 0.38)
+        private let chats: [(String, String, Color, String)] = [
+            ("Shape it live: the picture viewer", "Needs you · 2 min", saffron, "lantern"),
+            ("Release notes for 0.1.191", "Working · 5 min", working, "lantern"),
+            ("Review: the knobs card", "Done · 12 min", done, "lantern"),
+            ("Dark mode pass on Settings", "Working · 18 min", working, "ios-app"),
+            ("Why did the build go red?", "Done · 1 h", done, "ios-app"),
+        ]
 
         var body: some View {
-            let color = tint[style % tint.count]
-            VStack(alignment: .leading, spacing: 22) {
-                Text("Today").font(.system(size: 30, weight: .bold, design: .rounded))
-                Text("Readiness").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("9:41").font(.system(size: 15, weight: .semibold)).padding(.top, 14).padding(.leading, 24)
+                Text("Chats").font(.system(size: 32, weight: .heavy)).padding(.top, 36).padding(.horizontal, 24)
+                Text("Search chats").font(.system(size: 14)).foregroundStyle(Self.muted)
+                    .padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                    .background(Color(red: 0.92, green: 0.89, blue: 0.81), in: Capsule()).padding(.horizontal, 16).padding(.top, 8)
                 switch style {
-                case 0:
-                    ZStack {
-                        Circle().stroke(color.opacity(0.18), lineWidth: 26)
-                        Circle().trim(from: 0, to: 0.72).stroke(color, style: StrokeStyle(lineWidth: 26, lineCap: .round)).rotationEffect(.degrees(-90))
-                        Text("72").font(.system(size: 58, weight: .bold, design: .rounded))
-                    }
-                    .frame(width: 220, height: 220)
-                    .frame(maxWidth: .infinity)
-                case 1:
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("72%").font(.system(size: 58, weight: .bold, design: .rounded))
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(color.opacity(0.18))
-                            Capsule().fill(color).frame(width: 334 * 0.72)
-                        }
-                        .frame(width: 334, height: 18)
-                    }
-                default:
-                    VStack(spacing: 12) {
-                        ForEach(0 ..< 2, id: \.self) { row in
-                            HStack(spacing: 12) {
-                                ForEach(0 ..< 2, id: \.self) { col in
-                                    let n = row * 2 + col
-                                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(n < 3 ? color : color.opacity(0.18)).frame(height: 120)
-                                        .overlay(Text(["Sleep", "Load", "Mood", "Rest"][n]).font(.system(size: 16, weight: .semibold)).foregroundStyle(n < 3 ? .white : color))
-                                }
-                            }
-                        }
+                case 0: grouped
+                case 1: newest
+                default: compact
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(red: 0.965, green: 0.94, blue: 0.886))
+            .foregroundStyle(Self.ink)
+        }
+
+        private func card(_ chat: (String, String, Color, String), tag: Bool) -> some View {
+            HStack(alignment: .top, spacing: 12) {
+                Circle().fill(chat.2).frame(width: 12, height: 12).padding(.top, 5)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(chat.0).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                    Text(chat.1).font(.system(size: 13)).foregroundStyle(Self.muted)
+                    if tag {
+                        Text(chat.3).font(.system(size: 11, weight: .semibold)).foregroundStyle(Self.muted)
+                            .padding(.horizontal, 7).padding(.vertical, 2).background(Color(red: 0.95, green: 0.91, blue: 0.83), in: Capsule())
                     }
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
-            .padding(28)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(red: 0.98, green: 0.96, blue: 0.92))
-            .foregroundStyle(Color(red: 0.16, green: 0.13, blue: 0.09))
+            .padding(14)
+            .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
+        }
+
+        private var grouped: some View {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(["lantern", "ios-app"], id: \.self) { project in
+                    Text(project.uppercased()).font(.system(size: 13, weight: .bold)).foregroundStyle(Self.muted).padding(.horizontal, 24).padding(.top, 8)
+                    ForEach(chats.filter { $0.3 == project }, id: \.0) { card($0, tag: false) }
+                }
+            }
+            .padding(.top, 12)
+        }
+
+        private var newest: some View {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(chats, id: \.0) { card($0, tag: true) }
+            }
+            .padding(.top, 20)
+        }
+
+        private var compact: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(chats, id: \.0) { chat in
+                    HStack(spacing: 12) {
+                        Circle().fill(chat.2).frame(width: 10, height: 10)
+                        Text(chat.0).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(chat.3).font(.system(size: 12, weight: .medium)).foregroundStyle(Self.muted)
+                    }
+                    .padding(.horizontal, 24).frame(height: 46)
+                    Divider().padding(.leading, 46)
+                }
+            }
+            .padding(.top, 16)
         }
     }
 #endif
