@@ -3,6 +3,7 @@ import { hasPendingPrompt, initialState, reducer, type Action, type State, type 
 import type { UiEvent } from "./types";
 import { postText } from "./lib/chatHooks";
 import { waitsForTurnEnd } from "./lib/midTurn";
+import { batchOf } from "./lib/images";
 
 /** A worker agent: whose it is and where it works (told by the main agent's `agent_spawned`). */
 export interface AgentMeta {
@@ -245,7 +246,9 @@ export function queuesToSend(prev: Record<string, Status>, slots: Record<string,
     if (!due.length || (s.unheard.length && waitsForTurnEnd(due[0]))) return [];
     const click = s.clicks.includes(due[0]);
     const other = waitsForTurnEnd(due[0]) ? 1 : due.findIndex((q) => s.clicks.includes(q) !== click || waitsForTurnEnd(q));
-    const sent = other < 0 ? due : due.slice(0, other);
+    // One message carries only so many pictures: the rest of the queue goes when that turn ends.
+    const alike = other < 0 ? due : due.slice(0, other);
+    const sent = alike.slice(0, batchOf(alike, s.pictures));
     const rest = [...s.queued];
     for (const q of sent) rest.splice(rest.indexOf(q), 1);
     return [{ slot, text: sent.join("\n\n"), click, rest }];

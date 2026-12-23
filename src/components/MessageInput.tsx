@@ -9,7 +9,7 @@ import { matchCommands } from "../lib/slash";
 import { listKey } from "../lib/listKey";
 import { waitsForTurnEnd } from "../lib/midTurn";
 import { insertPaths, onFileDrop } from "../lib/drop";
-import { IMAGES_MAX, imagesIn, imageToken, nextImage, shrinkImage, type PastedImage } from "../lib/images";
+import { IMAGES_MAX, imagesIn, imageToken, nextImage, picturesIn, shrinkImage, type PastedImage } from "../lib/images";
 import { decodeDraft, encodeDraft, expandPastes, inUse, isBigPaste, nextNumber, placeholder as pasteToken, tokenBefore, type Pastes } from "../lib/paste";
 import { describeCommands, replaceTrigger, sections as menuSections, triggerAt, type MenuCommand } from "../lib/complete";
 import { CompletionMenu, type McpIssue } from "./CompletionMenu";
@@ -42,9 +42,9 @@ interface Props {
   idlePlaceholder?: string;
   /** On a Step-by-step page: ⌘Enter (or the button) sends the message and approves the step, moving on. */
   sendAndNext?: (text: string) => void;
-  /** `draft`: the box as typed, encoded (see lib/paste.ts), so the message keeps its paste placeholders. `images`: the pictures
-   * pasted into it, in order (see lib/images.ts). */
-  onSend: (text: string, draft?: string, images?: PastedImage[]) => void;
+  /** `draft`: the box as typed, encoded (see lib/paste.ts), so the message keeps its paste placeholders. `pictures`: those
+   * pasted into it, by the `[Image #n]` that names each in `text` (see lib/images.ts). */
+  onSend: (text: string, draft?: string, pictures?: Record<number, PastedImage>) => void;
   onStop: () => void;
   /** While Claude starts, a way out: Cancel stops the start. */
   onCancelStart?: () => void;
@@ -75,7 +75,9 @@ interface Props {
   /** `clicks`: the ones Lantern wrote for a click, which `sendClick` sends as such. They are never put in the box, where
    * sending them would make them the user's own words. `resend`: the ones claude never read, which go once the chat can take
    * them rather than at the end of a turn. `heldUntil`: when they all go instead, while App holds the queue back. */
-  queue?: { items: string[]; set: (next: string[]) => void; clicks?: string[]; sendClick?: (text: string) => void; resend?: string[]; heldUntil?: string };
+  /** `pictures`: those of the chat's messages that wait (queued, or unread), by their `[Image #n]`. `set` takes those of a
+   * message it adds. */
+  queue?: { items: string[]; set: (next: string[], pictures?: Record<number, PastedImage>) => void; pictures?: Record<number, PastedImage>; clicks?: string[]; sendClick?: (text: string) => void; resend?: string[]; heldUntil?: string };
   /** A message typed while the agent works is queued for the end of its turn, not sent at once (see lib/midTurn.ts). */
   holds?: boolean;
   /** Context use and timing for the footer meter. */
@@ -144,7 +146,13 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   // The queue belongs to the chat (App sends it when the turn ends, even in the background); a local one otherwise.
   const [ownQueue, setOwnQueue] = useState<string[]>([]);
   const queued = queue?.items ?? ownQueue;
-  const setQueued = queue?.set ?? setOwnQueue;
+  const ownPictures = useRef<Record<number, PastedImage>>({});
+  const keptPictures = queue ? (queue.pictures ?? {}) : ownPictures.current;
+  const setQueued = (next: string[], pictures?: Record<number, PastedImage>) => {
+    if (queue) return pictures ? queue.set(next, pictures) : queue.set(next);
+    ownPictures.current = { ...ownPictures.current, ...pictures };
+    setOwnQueue(next);
+  };
   const clicked = (q: string) => !!queue?.clicks?.includes(q);
   // Those a restart sends by itself. The rest go when a turn ends, crashed chat or not (see queuesToSend).
   const awaitsRestart = (q: string) => (status === "ended" || status === "starting") && !!queue?.resend?.includes(q);
@@ -163,9 +171,12 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     draft?.saveImages?.(next);
   };
   const attached = terminal ? [] : imagesIn(text, images.current);
-  // A held message with pictures goes when Claude is free: the queue carries text only.
-  const waitsForImages = running && (holds || waitsForTurnEnd(shown.trim())) && attached.length > 0;
-  const canSend = canType && shown.trim() !== "" && !waitsForImages && attached.length <= IMAGES_MAX;
+  const canSend = canType && shown.trim() !== "" && attached.length <= IMAGES_MAX;
+  // Kept for a picture that is still being shrunk: its number must be none of those waiting to be sent or read.
+  const waitingPictures = useRef(keptPictures);
+  waitingPictures.current = keptPictures;
+  // Messages back in the box bring their pictures with them.
+  const takeBack = (texts: string[]) => keepImages({ ...images.current, ...picturesIn(texts.join("\n"), waitingPictures.current) });
   const placeholder =
     status === "no_folder"
       ? "Open a folder to start"
@@ -192,6 +203,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     const full = queued[i];
     const kept = queuedBox.current.get(full);
     if (kept) pastes.current = { ...pastes.current, ...kept.pastes };
+    takeBack([full]);
     setText([kept?.box ?? full, text].filter((t) => t.trim()).join("\n\n"));
     setQueued(queued.filter((_, j) => j !== i));
     area.current?.focus();
@@ -205,8 +217,10 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
       setQueued([full, ...rest]);
       onStop();
     } else {
+      const pictures = picturesIn(full, waitingPictures.current);
       setQueued(rest);
       if (clicked(full)) queue?.sendClick?.(full);
+      else if (Object.keys(pictures).length > 0) onSend(full, undefined, pictures);
       else onSend(full);
     }
   };
@@ -215,6 +229,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   // (its button is there to press again).
   const stop = () => {
     if (queued.length > 0) {
+      takeBack(queued.filter((full) => !clicked(full)));
       const back = queued.filter((full) => !clicked(full)).map((full) => {
         const kept = queuedBox.current.get(full);
         if (!kept) return full;
@@ -268,16 +283,17 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const sendText = (t: string) => {
     const full = expand(t);
     remember(t);
+    const pictures = picturesIn(t, images.current);
+    const sent = Object.keys(pictures).length > 0 ? pictures : undefined;
     if (running && (holds || waitsForTurnEnd(full))) {
       queuedBox.current.set(full, { box: t, pastes: inUse(t, pastes.current) });
-      setQueued([...queued, full]);
+      setQueued([...queued, full], sent);
     } else {
-      const sent = imagesIn(t, images.current);
       const draft = encodeDraft(t, inUse(t, pastes.current));
-      if (sent.length > 0) onSend(full, draft, sent);
+      if (sent) onSend(full, draft, sent);
       else onSend(full, draft);
-      keepImages({});
     }
+    keepImages({});
   };
 
   // A sent prompt joins the folder's history, kept as its draft so ↑ brings the paste placeholders back too.
@@ -572,7 +588,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
                 void shrinkImage(picture).then((image) => {
                   if (!image) return;
                   const box = latestText.current;
-                  const n = nextImage(box, images.current);
+                  const n = nextImage(box, { ...waitingPictures.current, ...images.current });
                   keepImages({ ...images.current, [n]: image });
                   const token = imageToken(n);
                   const at = Math.min(from, box.length);
@@ -663,9 +679,9 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
           />
         </div>
         <div className="composer-footer">
-          {(waitsForImages || attached.length > IMAGES_MAX) && (
+          {attached.length > IMAGES_MAX && (
             <span className="terminal-hint" role="status">
-              {attached.length > IMAGES_MAX ? `A message carries ${IMAGES_MAX} pictures at most` : `Pictures go once ${agent} is done`}
+              A message carries {IMAGES_MAX} pictures at most
             </span>
           )}
           {!terminal && providers && providers.options.length > 1 && <ProviderPicker options={providers.options} chosen={providers.chosen} onChoose={providers.onChoose} disabled={busy} />}

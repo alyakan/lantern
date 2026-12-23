@@ -15,8 +15,9 @@ export interface PastedImage {
 export const IMAGES_MAX = 4;
 /** The longest side a picture is sent at: Claude scales anything bigger down to about this anyway. */
 export const LONG_SIDE = 1568;
-/** Kept under the backend's 3 MB a picture, in base64 characters. */
-const DATA_MAX = Math.floor(((3 << 20) * 4) / 3) - 1024;
+/** Kept under a quarter of the backend's 5 MB a message (which is also under its 3 MB a picture), in base64 characters:
+ * a message of IMAGES_MAX pictures is never refused as too big together. */
+const DATA_MAX = Math.floor((((5 << 20) / IMAGES_MAX) * 4) / 3) - 1024;
 
 /** What a picture shows as in the box: `[Image #2]`. */
 export const imageToken = (n: number) => `[Image #${n}]`;
@@ -39,6 +40,28 @@ export function imagesIn(text: string, kept: Record<number, PastedImage>): Paste
     }
   }
   return out;
+}
+
+/** The kept pictures `text` names, by their number: what a message that waits takes with it. */
+export function picturesIn(text: string, kept: Record<number, PastedImage>): Record<number, PastedImage> {
+  const out: Record<number, PastedImage> = {};
+  for (const m of text.matchAll(/\[Image #(\d+)\]/g)) {
+    const n = Number(m[1]);
+    if (kept[n]) out[n] = kept[n];
+  }
+  return out;
+}
+
+/** How many of `texts`, from the first, can be joined into one message: as many as their pictures allow, and at least one. */
+export function batchOf(texts: string[], kept: Record<number, PastedImage>): number {
+  let count = 0;
+  let pictures = 0;
+  for (const text of texts) {
+    pictures += imagesIn(text, kept).length;
+    if (count > 0 && pictures > IMAGES_MAX) break;
+    count += 1;
+  }
+  return count;
 }
 
 /** The size a picture is drawn at: as it is, or scaled so its long side is `LONG_SIDE`. */

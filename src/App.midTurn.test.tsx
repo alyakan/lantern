@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { CONTINUE_TEXT } from "./lib/pendingSwitch";
 
@@ -10,6 +10,9 @@ configure({ asyncUtilTimeout: 20_000 });
 
 // The editor isn't needed here, and doesn't load in jsdom.
 vi.mock("./monaco", () => ({ LIGHT_THEME: "lantern-light", DARK_THEME: "lantern-dark" }));
+// jsdom can't draw, so a pasted picture is "shrunk" to this one.
+const SHOT = { media_type: "image/png", data: "iVBORw0KGgo=" };
+vi.mock("./lib/images", async (actual) => ({ ...(await actual<typeof import("./lib/images")>()), shrinkImage: async () => ({ media_type: "image/png", data: "iVBORw0KGgo=" }) }));
 vi.mock("@monaco-editor/react", () => ({ default: () => null, DiffEditor: () => null, loader: { config: () => {} } }));
 
 const FOLDER = "/Users/you/projects/acme-api";
@@ -41,6 +44,16 @@ const box = () => screen.getByRole("textbox", { name: "Message to Claude" });
 
 function type(text: string) {
   fireEvent.change(box(), { target: { value: text } });
+  fireEvent.keyDown(box(), { key: "Enter" });
+}
+
+/** `text` typed, a screenshot pasted after it, and sent. */
+async function typeWithPicture(text: string) {
+  fireEvent.change(box(), { target: { value: `${text} ` } });
+  const file = new File(["png"], "image.png", { type: "image/png" });
+  await act(async () => {
+    fireEvent.paste(box(), { clipboardData: { files: [file], getData: () => "" } });
+  });
   fireEvent.keyDown(box(), { key: "Enter" });
 }
 
@@ -362,6 +375,60 @@ describe("sending from the Mac while Claude works", () => {
     await waitFor(() => expect(sends(calls)).toHaveLength(3));
     expect(sent(calls)[2]).toBe("/clear");
     expect(screen.queryByLabelText("Queued messages")).toBeNull();
+  });
+
+  const pictured = (calls: Call[]) => sends(calls).filter((a) => String(a.text).includes("like this"));
+
+  it("sends a picture at once while Claude works", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await typeWithPicture("like this");
+    await waitFor(() => expect(pictured(calls)).toHaveLength(1));
+    expect(pictured(calls)[0].images).toEqual([SHOT]);
+  });
+
+  it("queues a picture with its message while a change of settings waits, and sends both when the turn ends", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await holdForSwitch();
+    await typeWithPicture("like this");
+    await screen.findByLabelText("Queued messages");
+    expect(pictured(calls)).toHaveLength(0);
+    await endTurn();
+    await waitFor(() => expect(pictured(calls)).toHaveLength(1), { timeout: 20_000 });
+    expect(pictured(calls)[0].images).toEqual([SHOT]);
+  });
+
+  it("puts an unread picture message back in the box after a Stop, with its picture", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const calls = await launch();
+    await startWorking(calls);
+    await typeWithPicture("like this");
+    await waitFor(() => expect(pictured(calls)).toHaveLength(1));
+    await fromClaude({ kind: "turn_stopping" });
+    await fromClaude({ kind: "session_ended", code: 143, stderr_tail: "" });
+    await waitFor(() => expect(of(calls, "restart_session")).toHaveLength(1));
+    await waitFor(() => expect(box()).toHaveValue("like this [Image #1]"));
+    await new Promise((r) => setTimeout(r, 500));
+    expect(pictured(calls)).toHaveLength(1);
+    expect(screen.queryByText(/attach the picture again/)).toBeNull();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() => expect(pictured(calls)).toHaveLength(2));
+    expect(pictured(calls)[1].images).toEqual([SHOT]);
+  });
+
+  it("sends an unread picture message again, once, after claude is restarted", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await typeWithPicture("like this");
+    await waitFor(() => expect(pictured(calls)).toHaveLength(1));
+    await fromClaude({ kind: "session_ended", code: 1, stderr_tail: "" });
+    await screen.findByLabelText("Queued messages");
+    fireEvent.click(screen.getByRole("button", { name: "Restart chat" }));
+    await waitFor(() => expect(pictured(calls)).toHaveLength(2));
+    expect(pictured(calls)[1].images).toEqual([SHOT]);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(pictured(calls)).toHaveLength(2);
   });
 
   // Last: the turn the flush starts runs on in the mock, into whatever test came after.

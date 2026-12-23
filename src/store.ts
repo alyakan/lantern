@@ -12,6 +12,7 @@ import { localUrlIn } from "./lib/localUrl";
 import { readSkillNote } from "./lib/skillNote";
 import { NO_REVIEW, type ReviewSetting } from "./lib/reviewChain";
 import type { SavedChat } from "./lib/restore";
+import { imagesIn, picturesIn, type PastedImage } from "./lib/images";
 
 export interface EditInfo {
   path: string;
@@ -223,6 +224,9 @@ export interface State {
   tokenBase: number;
   /** Messages typed while Claude works, sent together when the turn ends. Per chat, so a background chat keeps its own. */
   queued: string[];
+  /** The pictures of the messages that are queued, unread or on their way back to the box, by the `[Image #n]` in their words
+   * (see lib/images.ts). The rest are let go: see `reducer`. */
+  pictures: Record<number, PastedImage>;
   /** Those of `queued` that Lantern wrote for a click: each goes as one, and never joined to what the user typed. */
   clicks: string[];
   /** The messages (by item id) sent while a turn ran that the agent isn't seen to have read yet. */
@@ -384,6 +388,7 @@ export const initialState: State = {
   costSeen: 0,
   tokenBase: 0,
   queued: [],
+  pictures: {},
   clicks: [],
   unheard: [],
   resend: [],
@@ -496,7 +501,7 @@ export type Action =
   /** The chat runs on this provider (chosen, or told by the backend): what it can't do is hidden from now on. */
   | { type: "provider_set"; provider: ProviderInfo }
   /** `auto`: sent by Lantern from agents' notes, not typed by the user. */
-  | { type: "user_sent"; text: string; switchedTo?: Flavour; explained?: boolean; draft?: string; auto?: boolean; images?: number; click?: boolean }
+  | { type: "user_sent"; text: string; switchedTo?: Flavour; explained?: boolean; draft?: string; auto?: boolean; pictures?: Record<number, PastedImage>; click?: boolean }
   | { type: "wakes_taken" }
   /** It reopened (a reload, a restart, a wake from sleep) paused, or with notes that hadn't been sent: the backend kept them. */
   | { type: "waits_restored"; paused: boolean; notes: string[] }
@@ -518,7 +523,8 @@ export type Action =
   | { type: "turn_failed"; text: string }
   | { type: "stop_failed"; text: string }
   | { type: "dismiss_banner" }
-  | { type: "queue_set"; items: string[] }
+  /** `pictures`: those of the messages just queued, by their `[Image #n]`. */
+  | { type: "queue_set"; items: string[]; pictures?: Record<number, PastedImage> }
   | { type: "click_queued"; text: string }
   | { type: "returned_taken" }
   | { type: "send_held"; text: string }
@@ -628,7 +634,7 @@ function withoutTimes(items: ChatItem[]): ChatItem[] {
 
 // An empty conversation for `folder`, as after opening it.
 function freshSession(state: State, folder: string | null): State {
-  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], clicks: [], unheard: [], resend: [], returned: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, threadParked: false, asleepCapped: false, earlierTurns: 0 };
+  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], pictures: {}, clicks: [], unheard: [], resend: [], returned: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, threadParked: false, asleepCapped: false, earlierTurns: 0 };
 }
 
 // Claude replying with no prompt from here (a background task ended and it reports back) is a turn like any other,
@@ -657,14 +663,16 @@ type Returned = State["returned"][number];
  * What the agent never read, when the claude that had it is gone: its bubble goes. With `again` (it crashed, or was moved under
  * the chat: nothing the user asked for), it goes by itself once the chat can take it (see queuesToSend); otherwise it waits in
  * the queue, ahead of what was queued since. After the user's Stop nothing of theirs goes without them: it goes back to the box,
- * and a click's words are dropped, which from the box would go as typed. A picture isn't kept to send again, so that message
- * goes back to the box too. Lantern's own automatic notes stay as they are: the Mac keeps those.
+ * and a click's words are dropped, which from the box would go as typed. A message's pictures go with it either way; one
+ * whose pictures this window never had (a phone sent them) goes back to the box, to have them attached again. Lantern's own
+ * automatic notes stay as they are: the Mac keeps those.
  */
 function keepUnread(state: State, again: boolean): State {
   const lost = state.items.filter((it): it is Extract<ChatItem, { type: "user" }> => it.type === "user" && state.unheard.includes(it.id) && !it.web && (!it.auto || !!it.click));
   if (!lost.length) return { ...state, unheard: [] };
-  const held = state.stopRequested ? [] : lost.filter((it) => !it.images);
-  const boxed = lost.filter((it) => !it.click && !held.includes(it)).map((it): Returned => ({ text: it.text, draft: it.draft, why: it.images ? "picture" : "stopped" }));
+  const whole = (it: Extract<ChatItem, { type: "user" }>) => !it.images || imagesIn(it.text, state.pictures).length >= it.images;
+  const held = state.stopRequested ? [] : lost.filter(whole);
+  const boxed = lost.filter((it) => !it.click && !held.includes(it)).map((it): Returned => ({ text: it.text, draft: it.draft, why: whole(it) ? "stopped" : "picture" }));
   const texts = held.map((it) => it.text);
   const flavoured = lost.find((it) => it.switchedTo && (held.includes(it) || !it.click));
   return {
@@ -1020,7 +1028,21 @@ function applyEvent(state: State, ev: UiEvent): State {
   }
 }
 
+/** A message's pictures are kept only while it may have to be sent again: queued, unread, or on its way back to the box. */
+function letGo(state: State): State {
+  const kept = Object.keys(state.pictures).length;
+  if (kept === 0) return state;
+  const unread = state.items.flatMap((it) => (it.type === "user" && state.unheard.includes(it.id) ? [it.text] : []));
+  const pictures = picturesIn([...state.queued, ...unread, ...state.returned.map((r) => r.text)].join("\n"), state.pictures);
+  return Object.keys(pictures).length === kept ? state : { ...state, pictures };
+}
+
 export function reducer(state: State, action: Action): State {
+  const next = reduce(state, action);
+  return next === state ? state : letGo(next);
+}
+
+function reduce(state: State, action: Action): State {
   switch (action.type) {
     case "ui_event": {
       // Nothing is running behind an asleep chat: whatever arrives late (its process ending) is not its news. Only its
@@ -1069,7 +1091,7 @@ export function reducer(state: State, action: Action): State {
       const left = keepUnread(state, false);
       // Only for the conversation it was written to: one that had none yet (cleared, or never started) isn't this one.
       const same = !!state.sessionId && state.sessionId === action.sessionId;
-      const held = same ? { queued: left.queued, clicks: left.clicks, resend: left.resend, returned: left.returned } : unqueued(left, "moved");
+      const held = { pictures: left.pictures, ...(same ? { queued: left.queued, clicks: left.clicks, resend: left.resend, returned: left.returned } : unqueued(left, "moved")) };
       return { ...replayed, ...held, wakes: [], status: "starting", thinking: false, items: denyPending(settleRunning(withoutTimes(items))), movedFrom: action.movedFrom ?? null, earlierTurns: action.earlier ?? 0, asleepTitle: first ? null : name };
     }
     case "earlier_loaded": {
@@ -1108,7 +1130,9 @@ export function reducer(state: State, action: Action): State {
       const seq = state.seq + 1;
       // Sent while a turn runs, it joins that turn: a Stop already asked for is still that turn's.
       const midTurn = state.status === "running";
-      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(action.images ? { images: action.images } : {}), ...(action.auto ? { auto: true } : {}), ...(action.click ? { click: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
+      const pictured = imagesIn(action.text, action.pictures ?? {}).length;
+      const pictures = pictured ? { ...state.pictures, ...action.pictures } : state.pictures;
+      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(pictured ? { images: pictured } : {}), ...(action.auto ? { auto: true } : {}), ...(action.click ? { click: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
       // A picked flavour went with this message.
       // The commands run since the last message went with this one (unless it's a slash command).
       const sent = takesShellContext(action.text) ? state.items.map((it): ChatItem => (it.type === "shell" && !it.shared ? { ...it, shared: true } : it)) : state.items;
@@ -1118,7 +1142,7 @@ export function reducer(state: State, action: Action): State {
       const movedFrom = takesShellContext(action.text) ? null : state.movedFrom;
       // Anything the user sends ends a run of automatic turns; the guard counts only the unattended ones.
       // A new message is a new turn: a /clear before it (which no turn ended) no longer hides its end.
-      return { ...state, status: "running", thinking: true, stopRequested: midTurn && state.stopRequested, unheard: midTurn ? [...state.unheard, item.id] : [], cleared: false, seq, flavourPick: action.switchedTo ? null : state.flavourPick, explainPick: action.switchedTo ? false : state.explainPick, items: [...sent, item], revertUndo: null, restoreUndo: null, revertNotes: noted, movedFrom };
+      return { ...state, status: "running", thinking: true, stopRequested: midTurn && state.stopRequested, unheard: midTurn ? [...state.unheard, item.id] : [], cleared: false, seq, flavourPick: action.switchedTo ? null : state.flavourPick, explainPick: action.switchedTo ? false : state.explainPick, pictures, items: [...sent, item], revertUndo: null, restoreUndo: null, revertNotes: noted, movedFrom };
     }
     case "wakes_taken":
       return { ...state, wakes: [] };
@@ -1215,7 +1239,7 @@ export function reducer(state: State, action: Action): State {
     case "dismiss_banner":
       return { ...state, banner: null };
     case "queue_set":
-      return { ...state, queued: action.items, clicks: state.clicks.filter((c) => action.items.includes(c)), resend: state.resend.filter((r) => action.items.includes(r)) };
+      return { ...state, queued: action.items, pictures: action.pictures ? { ...state.pictures, ...action.pictures } : state.pictures, clicks: state.clicks.filter((c) => action.items.includes(c)), resend: state.resend.filter((r) => action.items.includes(r)) };
     case "returned_taken":
       return { ...state, returned: [] };
     case "click_queued":

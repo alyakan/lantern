@@ -92,6 +92,14 @@ describe("queuesToSend", () => {
     expect(at(["summarize it", "and docs"])).toEqual({ slot: "s1", text: "summarize it", click: true, rest: ["and docs"] });
   });
 
+  it("joins messages with pictures only as far as one message can carry them", () => {
+    const pictures = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, { media_type: "image/png", data: "AAA" }]));
+    const queued = ["a [Image #1] [Image #2]", "b [Image #3] [Image #4]", "c [Image #5]", "d"];
+    const [due] = queuesToSend({ s1: "running" }, { s1: { ...ready, queued, pictures } });
+    expect(due.text).toBe("a [Image #1] [Image #2]\n\nb [Image #3] [Image #4]");
+    expect(due.rest).toEqual(["c [Image #5]", "d"]);
+  });
+
   it("keeps the queue when claude ended unexpectedly or restarted", () => {
     expect(queuesToSend({ s1: "ended" }, { s1: { ...ready, queued: ["next"] } })).toEqual([]);
     expect(queuesToSend({ s1: "starting" }, { s1: { ...ready, queued: ["next"] } })).toEqual([]);

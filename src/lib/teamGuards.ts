@@ -1,3 +1,4 @@
+import { batchOf } from "./images";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { providerIdOf } from "./provider";
 import type { Chats } from "../sessions";
@@ -108,9 +109,14 @@ function useProviderGuard(chats: Chats, actions: GuardActions, provider: string,
         // What was queued for it while it was stopped goes along, so nothing waits behind a stopped agent. What the user
         // typed goes as theirs, so a queued click stays queued rather than join it.
         const typed = s.queued.filter((q) => !s.clicks.includes(q));
-        const along = typed.length ? typed : s.queued;
+        const fits = typed.length ? typed : s.queued;
+        // (Only as much as one message can carry pictures for: the rest goes when this turn ends.)
+        const along = fits.slice(0, batchOf(fits, s.pictures));
         act.send(slot, [CONTINUE_MESSAGE, ...along].join("\n\n"), !typed.length);
-        if (s.queued.length > 0) act.queue(slot, typed.length ? s.queued.filter((q) => s.clicks.includes(q)) : []);
+        // What goes leaves the queue, one for one.
+        const rest = [...s.queued];
+        for (const q of along) rest.splice(rest.indexOf(q), 1);
+        if (s.queued.length > 0) act.queue(slot, rest);
       } else if (s.status === "running" && s.stopRequested) {
         // Its interrupt hasn't landed yet: the message goes out when its turn ends.
         act.queueClick(slot, CONTINUE_MESSAGE);
