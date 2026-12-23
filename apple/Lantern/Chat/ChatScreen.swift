@@ -23,6 +23,8 @@ struct ChatScreen: View {
         @State private var running: RunRequest?
     #endif
     @State private var activity: StepsRow?
+    /// Which screen of this chat this is, so Sync counts it apart from another showing the same chat.
+    @State private var screen = UUID().uuidString
     /// The thread whose question the user pressed Answer on: it docks where the box is until it is answered.
     @State private var answering: String?
     /// The request id of the question that was docked from a card: a later question of the same thread waits for its own Answer.
@@ -206,7 +208,7 @@ struct ChatScreen: View {
                     }
                 }
             #endif
-            model.sync.follow(slot)
+            model.sync.follow(slot, screen: screen)
             // What was typed here (or on its start's page) and not sent is back in the box, with the photos attached
             // and the pastes held above it.
             if draft.isEmpty { draft = model.drafts.load(slot) }
@@ -214,7 +216,7 @@ struct ChatScreen: View {
             if held.isEmpty { held = model.drafts.held(slot) }
             if let chat { model.seen.markSeen(slot, at: chat.activeAt) }
         }
-        .onDisappear { model.sync.unfollow(slot) }
+        .onDisappear { model.sync.unfollow(slot, screen: screen) }
         .onChange(of: draft) { _, now in model.drafts.save(slot, now) }
         .onChange(of: photos) { _, now in model.drafts.setPhotos(slot, now) }
         .onChange(of: held) { _, now in model.drafts.setHeld(slot, now) }

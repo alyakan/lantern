@@ -134,6 +134,21 @@ struct SyncTests {
         #expect(s.asked.contains(.unsubscribe(.init(slot: "a"))))
     }
 
+    @Test func aScreenThatSaysItLeftTwiceDoesntTakeAnothersChatWithIt() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7)
+        r.sync.onSession(s)
+        r.sync.follow("a", screen: "under")
+        r.sync.follow("a", screen: "seen")
+        r.sync.unfollow("a", screen: "under")
+        r.sync.unfollow("a", screen: "under")
+        await settle()
+        #expect(!s.asked.contains(.unsubscribe(.init(slot: "a"))))
+        r.sync.unfollow("a", screen: "seen")
+        await settle()
+        #expect(s.asked.contains(.unsubscribe(.init(slot: "a"))))
+    }
+
     @Test func aHeartbeatQuietlyFollowsAgainFromWhereItWasAndAsksWhatWaits() async {
         let r = Rig()
         let s = FakeSession(epoch: 7, answers: ["list_waiting": .array([])])
@@ -156,17 +171,79 @@ struct SyncTests {
         #expect(s.asked.count == then)
     }
 
-    /// A chat whose history hasn't come isn't asked for whole again on every beat.
-    @Test func aHeartbeatLeavesAChatThatHasntLoadedAlone() async {
+    /// A chat whose history is still coming isn't asked for whole again on every beat.
+    @Test func aHeartbeatLeavesAChatStillLoadingAlone() async {
         let r = Rig()
         let s = FakeSession(epoch: 7)
+        s.gated = ["subscribe"]
         r.sync.onSession(s)
         r.sync.follow("a")
         await settle()
-        let before = s.asked.filter { $0 == subscribe("a", after: 0, epoch: 7) }.count
         r.sync.onHeartbeat(s)
         await settle()
-        #expect(s.asked.filter { $0 == subscribe("a", after: 0, epoch: 7) }.count == before)
+        #expect(s.ops("subscribe") == [subscribe("a", after: 0, epoch: 7)])
+        s.letGo()
+    }
+
+    /// Lantern restarting lists the chats it restores a moment after the phone is back, so a follow asked before that is
+    /// refused. The chat still shows what it had, and nothing would be pushed about it until it was opened again.
+    @Test func aFollowRefusedAfterTheMacRestartedIsTriedAgainOnTheNextBeat() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7))
+        r.sync.follow("a")
+        await settle()
+        r.sync.onPushed(history(seq: 40, done: true))
+        r.frame()
+        let restarted = FakeSession(epoch: 8, answers: ["list_waiting": .array([])])
+        restarted.failOnce = ["subscribe": LinkError.mac("That chat isn't open on your Mac.")]
+        r.sync.onSession(restarted)
+        await settle()
+        r.frame()
+        #expect(restarted.ops("subscribe").count == 1)
+        r.sync.onHeartbeat(restarted)
+        // Quietly: no "catching up" line comes and goes under a chat for it.
+        #expect(r.sync.catchingUp["a"] == nil)
+        await settle()
+        #expect(restarted.ops("subscribe") == [subscribe("a", after: 0, epoch: 8), subscribe("a", after: 0, epoch: 8)])
+    }
+
+    @Test func aChatThatCouldntLoadKeepsSayingSoUntilABeatGetsIt() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, answers: ["list_waiting": .array([])], fail: ["subscribe": "Your Mac didn't answer in time."])
+        r.sync.onSession(s)
+        r.sync.follow("a")
+        await settle()
+        r.frame()
+        r.sync.onHeartbeat(s)
+        await settle()
+        r.frame()
+        #expect(s.ops("subscribe").count == 2)
+        #expect(r.state.views["a"]?.loadError == "Your Mac didn't answer in time.")
+        s.fail = [:]
+        r.sync.onHeartbeat(s)
+        await settle()
+        r.frame()
+        #expect(s.ops("subscribe").count == 3)
+        #expect(r.state.views["a"]?.loadError == nil)
+    }
+
+    @Test func historyThatStoppedPartWayIsAskedForAgainOnceNoPageHasComeForABeat() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, answers: ["list_waiting": .array([])])
+        r.sync.onSession(s)
+        r.sync.follow("a")
+        await settle()
+        r.sync.onPushed(history(seq: 900, done: false))
+        r.sync.onHeartbeat(s)
+        await settle()
+        #expect(s.ops("subscribe").count == 1, "a page just came: the rest may be on its way")
+        r.sync.onHeartbeat(s)
+        await settle()
+        #expect(s.ops("subscribe") == [subscribe("a", after: 0, epoch: 7), subscribe("a", after: 0, epoch: 7)])
+    }
+
+    private func history(seq: Int, done: Bool) -> ServerMessage {
+        .reset(.init(done: done, events: [.userText(.init(at: 1, sentBy: "desktop", text: "first"))], hidden: 0, page: 0, seq: seq, slot: "a"))
     }
 
     @Test func keepsTheLastFewClosedChatsAndLetsOlderOnesGo() async {
