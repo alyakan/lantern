@@ -50,6 +50,7 @@ struct ShipSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var ship: ShipModel?
     @State private var confirming: RemoteShipOffer?
     /// A publish link opens its confirm once, when the card has the offer.
@@ -88,7 +89,8 @@ struct ShipSheet: View {
                 }
                 .themed()
                 .environment(app)
-                .halfOrFullSheet()
+                // At larger text the half sheet sliced the Publish button, which stays after the commands it runs.
+                .halfOrFullSheet(full: textSize > .large)
             }
         }
     }
@@ -332,6 +334,8 @@ struct ShipConfirm: View {
                 }
                 .padding(20)
             }
+            // What scrolls up stops at Cancel instead of running under it.
+            .scrollEdgeEffectStyle(.hard, for: .top)
             .background(theme.ground)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
