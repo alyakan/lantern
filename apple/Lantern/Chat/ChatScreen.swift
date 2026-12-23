@@ -36,7 +36,12 @@ struct ChatScreen: View {
         @State private var deck: DeckRequest?
     #endif
     /// On an iPad, what stands beside the chat instead of a sheet: its Changes, or a deck. One at a time.
-    @State private var panel: ChatPanel?
+    #if DEBUG
+        /// `-fixture chat -at panel`: the Changes panel is open beside the chat from the start (on an iPad).
+        @State private var panel: ChatPanel? = Fixture.at == "panel" ? .changes(focus: nil) : nil
+    #else
+        @State private var panel: ChatPanel?
+    #endif
     @State private var problem: String?
     /// A thread's raw work is folded behind "Show the raw work" until asked for.
     @State private var rawShown = false
@@ -911,6 +916,7 @@ struct WakeBar: View {
 /// beside the chat has no such container. (A phone never shows this panel: it opens Changes in its own sheet.)
 private struct PanelBeside<Panel: View>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static var panelWidth: CGFloat { 400 }
     let wide: Bool
     @Binding var shown: Bool
     let panel: () -> Panel
@@ -921,20 +927,35 @@ private struct PanelBeside<Panel: View>: ViewModifier {
         self.panel = panel
     }
 
+    /// How wide the chat's own column is, measured outside the panel's inset (0 until measured).
+    @State private var room: CGFloat = 0
+    /// The panel stands beside the chat only where the chat keeps a readable column; narrower (a portrait iPad with its sidebar
+    /// open, Split View) it opens in a sheet, as the inspector did by itself.
+    private var beside: Bool { room == 0 || room >= Self.panelWidth + Self.chatMinimum }
+    private static var chatMinimum: CGFloat { 480 }
+
     @ViewBuilder
     func body(content: Content) -> some View {
         if wide {
-            // The chat is always the first child, so opening the panel doesn't rebuild it (its scroll place, its box).
-            HStack(spacing: 0) {
-                content
-                if shown {
-                    Divider()
-                    panel()
-                        .frame(width: 400)
+            // The chat keeps its identity and is handed one fixed width (a stack beside it would ask it for its ideal size
+            // several times over, and a long chat laid out that way never finished): it is inset, and the panel lies in the room left.
+            content
+                .padding(.trailing, shown && beside ? Self.panelWidth + 1 : 0)
+                .overlay(alignment: .trailing) {
+                    if shown && beside {
+                        HStack(spacing: 0) {
+                            Divider()
+                            panel().frame(width: Self.panelWidth)
+                        }
+                        .frame(maxHeight: .infinity)
                         .transition(.move(edge: .trailing))
+                    }
                 }
-            }
-            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: shown)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: shown)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
+                .sheet(isPresented: Binding(get: { shown && !beside }, set: { if !$0 { shown = false } })) {
+                    panel().presentationDetents([.large])
+                }
         } else {
             content
         }

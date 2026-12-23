@@ -20,6 +20,7 @@ cases=(
   "chat:failedstep"
   "chat:threads-five"
   "chat:coordinator"
+  "chat:panel"
   "approval:"
   "changes:"
   "files:"
