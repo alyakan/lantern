@@ -22,6 +22,7 @@ struct DecisionDock: View {
     @State private var note = ""
     @State private var sent: Bool?
     @State private var tries = 0
+    @State private var cardHeight: CGFloat = 0
     @FocusState private var noteFocused: Bool
 
     var body: some View {
@@ -52,18 +53,17 @@ struct DecisionDock: View {
         .animation(.smooth(duration: 0.3), value: replying)
         .animation(.smooth(duration: 0.3), value: sent)
         // Whole when it fits; when it doesn't (a tall question, a big keyboard, a small or sideways phone, large type) it scrolls
-        // inside itself, so no part of it is ever under the bar or out of reach.
-        if dynamicTypeSize.isAccessibilitySize {
-            ScrollView { card }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: limit)
-        } else {
-            ViewThatFits(in: .vertical) {
-                card
-                ScrollView { card }.scrollBounceBehavior(.basedOnSize)
-            }
-            .frame(maxHeight: limit)
+        // inside itself, so no part of it is ever under the bar or out of reach. The card's own height is measured and the scroll
+        // view is as tall as it, up to the limit (a ViewThatFits would build the card twice and never settle).
+        ScrollView {
+            card.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollClipDisabled()
+        .frame(height: cardHeight > 0 ? min(cardHeight, limit ?? .infinity) : nil)
+        // Until it is measured the scroll view would take all the height it is offered, for a frame.
+        .opacity(cardHeight > 0 ? 1 : 0)
+        .animation(.smooth(duration: 0.3), value: cardHeight)
     }
 
     @ViewBuilder

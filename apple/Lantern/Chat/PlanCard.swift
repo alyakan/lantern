@@ -64,10 +64,12 @@ struct PlanCard: View {
     private func line(_ p: PlanProgress) -> some View {
         HStack(spacing: 10) {
             bars(p)
-            Text(p.current ?? "Plan")
+            // Open, the card lists the step under way in bold, so the line only names the card (as on the Mac).
+            Text(open ? "Plan" : (p.current ?? "Plan"))
                 .font(.lantern(.footnote))
                 .foregroundStyle(theme.ink2)
                 .lineLimit(1)
+                .contentTransition(.opacity)
             Spacer(minLength: 6)
             Text(p.count)
                 .font(.lantern(.footnote).monospacedDigit())
