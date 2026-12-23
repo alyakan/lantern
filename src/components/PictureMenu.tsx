@@ -58,10 +58,10 @@ export function PictureMenu({ at, onClose }: { at: MenuAt; onClose: () => void }
       }}
     >
       {/* The clipboard only takes a picture asked for in the click itself, so its bytes are promised. */}
-      <button role="menuitem" onClick={run(() => void navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(at.picture) })]).catch(() => {}))}>
+      <button role="menuitem" className="menu-row" onClick={run(() => void navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(at.picture) })]).catch(() => {}))}>
         Copy Image
       </button>
-      <button role="menuitem" onClick={run(() => void api.savePicture({ media_type: at.picture.media_type, data: at.picture.data }).catch(() => {}))}>
+      <button role="menuitem" className="menu-row" onClick={run(() => void api.savePicture({ media_type: at.picture.media_type, data: at.picture.data }).catch(() => {}))}>
         Save Image As…
       </button>
     </div>

@@ -681,7 +681,8 @@ describe("unsent pictures across a restart", () => {
   it("go when their chat is closed", async () => {
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("like this [Image #1]"));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("like this"));
+    expect(await screen.findByRole("button", { name: "Open picture 1" })).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Ask Claude…"));
     // The mock's history names the chat; it is the one on screen. Closing it discards its unsent text, so it asks first.
     fireEvent.click(await screen.findByRole("button", { name: /^Close Add retries/ }));
@@ -722,7 +723,8 @@ describe("unsent pictures across a restart", () => {
   it("come back with the text, and go with it", async () => {
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("like this [Image #1]"));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue("like this"));
+    expect(await screen.findByRole("button", { name: "Open picture 1" })).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Ask Claude…"));
     // Still kept while unsent.
     expect(stored.current).toEqual({ "3f1c2a": { 1: shot } });

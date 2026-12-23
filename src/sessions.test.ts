@@ -192,3 +192,14 @@ describe("displayTitles (a coordinator keeps its name)", () => {
     expect(displayTitles({ s2: plain }, { plain: "A" }, { x: "B" })).toEqual({ plain: "A", x: "B" });
   });
 });
+
+describe("a chat that begins with a picture", () => {
+  const begins = (text: string, images?: number) => chatTitle({ ...initialState, items: [{ type: "user", id: "u1", text, ...(images ? { images } : {}) }] });
+
+  it("is named by its words, never by [Image #1]", () => {
+    expect(begins("what is this [Image #1]", 1)).toBe("what is this");
+    expect(begins("[Image #1]", 1)).toBe("Picture");
+    // Typed words that only look like one are the user\x27s own.
+    expect(begins("what is [Image #1]")).toBe("what is [Image #1]");
+  });
+});

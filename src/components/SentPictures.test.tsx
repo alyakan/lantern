@@ -77,6 +77,15 @@ describe("the pictures of a sent message", () => {
     expect(viewer()).toBeNull();
   });
 
+  it("give the keyboard back to the picture it closed on", () => {
+    keepSent("r8", [png("AAAA"), png("BBBB")]);
+    render(tiles("r8", 2));
+    fireEvent.click(screen.getByRole("button", { name: "Open picture 1 of 2" }));
+    fireEvent.keyDown(viewer()!, { key: "ArrowRight" });
+    fireEvent.keyDown(viewer()!, { key: "Escape" });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Open picture 2 of 2");
+  });
+
   it("zoom with ⌘+, ⌘− and a double click, and close from outside or the button", () => {
     keepSent("r6", [png("AAAA")]);
     render(tiles("r6", 1));

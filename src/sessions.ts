@@ -4,6 +4,7 @@ import type { UiEvent } from "./types";
 import { postText } from "./lib/chatHooks";
 import { waitsForTurnEnd } from "./lib/midTurn";
 import { batchOf } from "./lib/images";
+import { wordsOf } from "./lib/images";
 
 /** A worker agent: whose it is and where it works (told by the main agent's `agent_spawned`). */
 export interface AgentMeta {
@@ -208,7 +209,9 @@ export function chatState(s: State, draft = ""): "running" | "waiting" | "draft"
 /** The prompt a chat's title is made from: its first message. */
 export function firstPrompt(s: State): string | null {
   const first = s.items.find((it) => it.type === "user" && !it.auto);
-  return first?.type === "user" ? first.text : null;
+  if (first?.type !== "user") return null;
+  // Its pictures are never named as `[Image #n]`.
+  return first.images ? wordsOf(first.text) || "Picture" : first.text;
 }
 
 /**

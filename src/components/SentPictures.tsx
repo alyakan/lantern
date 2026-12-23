@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { fetchSent, holdSent, peekSent, type SentPicture } from "../lib/sentPictures";
 import { useSlot } from "../lib/slot";
 import { PictureMenu, type MenuAt } from "./PictureMenu";
@@ -74,59 +75,62 @@ export function SentPictures({ record, count }: { record: string; count: number 
   const own = pictures?.slice(-count);
   const many = count > 1;
   return (
-    <div ref={root} className={`msg-pictures${many ? ` grid of-${Math.min(count, 4)}` : ""}`} role="group" aria-label={many ? `${count} pictures you sent` : "1 picture you sent"}>
-      {Array.from({ length: count }, (_, i) => {
-        const size = many ? undefined : sizes.get(record);
-        const picture = own?.[i];
-        const style = size ? { width: size.width, aspectRatio: `${size.width} / ${size.height}` } : undefined;
-        if (picture)
-          return (
-            <button
-              key={i}
-              type="button"
-              className="msg-picture"
-              style={style}
-              aria-label={`Open picture ${i + 1} of ${count}`}
-              onClick={() => setOpen(i)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setMenu({ x: e.clientX, y: e.clientY, picture });
-              }}
-            >
-              <img
-                src={picture.url}
-                alt=""
-                draggable={false}
-                decoding="async"
-                onLoad={(e) => {
-                  const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
-                  if (many || !w || !h || sizes.has(record)) return;
-                  const scale = Math.min(1, 260 / Math.max(w, h));
-                  sizes.set(record, { width: Math.round(w * scale), height: Math.round(h * scale) });
-                  measured((n) => n + 1);
+    <>
+      <div ref={root} className={`msg-pictures${many ? ` grid of-${Math.min(count, 4)}` : ""}`} role="group" aria-label={many ? `${count} pictures you sent` : "1 picture you sent"}>
+        {Array.from({ length: count }, (_, i) => {
+          const size = many ? undefined : sizes.get(record);
+          const picture = own?.[i];
+          const style = size ? { width: size.width, aspectRatio: `${size.width} / ${size.height}` } : undefined;
+          if (picture)
+            return (
+              <button
+                key={i}
+                type="button"
+                className="msg-picture"
+                style={style}
+                aria-label={`Open picture ${i + 1} of ${count}`}
+                onClick={() => setOpen(i)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setMenu({ x: e.clientX, y: e.clientY, picture });
                 }}
-              />
-            </button>
+              >
+                <img
+                  src={picture.url}
+                  alt=""
+                  draggable={false}
+                  decoding="async"
+                  onLoad={(e) => {
+                    const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+                    if (many || !w || !h || sizes.has(record)) return;
+                    const scale = Math.min(1, 260 / Math.max(w, h));
+                    sizes.set(record, { width: Math.round(w * scale), height: Math.round(h * scale) });
+                    measured((n) => n + 1);
+                  }}
+                />
+              </button>
+            );
+          // Not there yet, not fit to show, or not to be had.
+          const gone = own && picture === null;
+          return (
+            <div key={i} className={`msg-picture tile${gone || failed ? " said" : ""}`} style={style} {...(!gone && !failed ? { role: "img", "aria-label": `Picture ${i + 1} of ${count}, loading` } : {})}>
+              {gone ? (
+                <span>Can’t show this picture</span>
+              ) : failed ? (
+                <>
+                  <span>Couldn’t load</span>
+                  <button type="button" className="link-button" onClick={retry}>
+                    Try again
+                  </button>
+                </>
+              ) : null}
+            </div>
           );
-        // Not there yet, not fit to show, or not to be had.
-        const gone = own && picture === null;
-        return (
-          <div key={i} className={`msg-picture tile${gone || failed ? " said" : ""}`} style={style} {...(!gone && !failed ? { role: "img", "aria-label": `Picture ${i + 1} of ${count}, loading` } : {})}>
-            {gone ? (
-              <span>Can’t show this picture</span>
-            ) : failed ? (
-              <>
-                <span>Couldn’t load</span>
-                <button type="button" className="link-button" onClick={retry}>
-                  Try again
-                </button>
-              </>
-            ) : null}
-          </div>
-        );
-      })}
-      {open !== null && own && <PictureViewer pictures={own} start={open} origin={(i) => root.current?.querySelectorAll<HTMLElement>(".msg-picture")[i] ?? null} onClose={() => setOpen(null)} />}
-      {menu && <PictureMenu at={menu} onClose={() => setMenu(null)} />}
-    </div>
+        })}
+      </div>
+      {/* Outside the grid, which clips what is in it. */}
+      {open !== null && own && createPortal(<PictureViewer pictures={own} start={open} origin={(i) => root.current?.querySelectorAll<HTMLElement>(".msg-picture")[i] ?? null} onClose={() => setOpen(null)} />, document.body)}
+      {menu && createPortal(<PictureMenu at={menu} onClose={() => setMenu(null)} />, document.body)}
+    </>
   );
 }

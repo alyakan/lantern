@@ -36,6 +36,22 @@ export function renumbered(text: string, images: PastedImage[], from: number): {
   return { text: named, pictures };
 }
 
+/**
+ * `text` without the tokens whose pictures are `held`, as the box shows it: those are drawn as pictures. A token with no
+ * picture here stays, so the box can say the picture is missing.
+ */
+export function unpictured(text: string, held: Record<number, PastedImage>): string {
+  const left = text.replace(/[ \t]?\[Image #(\d+)\]/g, (token, n) => (held[Number(n)] ? "" : token));
+  return left === text ? text : left.replace(/^[ \t\n]+|[ \t\n]+$/g, "");
+}
+
+/** `text` naming every picture `held` that it doesn't name yet, after its words: as it is sent, and saved as a draft. */
+export function withTokens(text: string, held: Record<number, PastedImage>): string {
+  const unnamed = Object.keys(held).map(Number).filter((n) => !text.includes(imageToken(n))).map(imageToken);
+  if (unnamed.length === 0) return text;
+  return `${text}${text && !/\s$/.test(text) ? " " : ""}${unnamed.join(" ")}`;
+}
+
 /** A message's words, without the `[Image #n]` that stand for pictures drawn beside them. */
 export const wordsOf = (text: string) => text.replace(/[ \t]?\[Image #\d+\]/g, "").trim();
 

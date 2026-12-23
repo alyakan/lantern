@@ -22,6 +22,9 @@ export function insertPaths(text: string, from: number, to: number, paths: strin
   return { text: before + inserted + after, caret: before.length + inserted.length };
 }
 
+/** Whether a dropped path is meant as a picture, by its name: the backend then reads it (see src-tauri/src/pictures.rs). */
+export const isPicturePath = (path: string) => /\.(png|jpe?g|gif|webp|heic|heif|avif|tiff?)$/i.test(path);
+
 /** A dropped file the backend looked at: a picture (its bytes, as they are), one it couldn't read, or any other file. */
 export type DroppedFile = { path: string; name: string } & ({ kind: "picture"; media_type: string; data: string } | { kind: "unreadable" } | { kind: "file" } | { kind: "over_limit" });
 

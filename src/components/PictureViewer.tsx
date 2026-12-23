@@ -54,18 +54,26 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
     el.animate([{ transform: onto(from, el.getBoundingClientRect()) }, { transform: "none" }], GROW);
   };
 
+  // Closed, the keyboard goes back to the thumbnail of the picture that was on screen. A modal dialog keeps the rest of
+  // the page out of reach until it is shut.
+  const shut = () => {
+    dialog.current?.close?.();
+    origin(index)?.focus({ preventScroll: true });
+    onClose();
+  };
+
   const close = () => {
     const el = image.current;
     const to = origin(index)?.getBoundingClientRect();
     if (closing) return;
-    if (!el?.animate || !to?.width || still()) return onClose();
+    if (!el?.animate || !to?.width || still()) return shut();
     setClosing(true);
     setView(FIT);
     // From where it is now, back into the thumbnail.
     const now = el.style.transform;
     el.style.transform = "none";
     const back = onto(to, el.getBoundingClientRect());
-    el.animate([{ transform: now || "none" }, { transform: back }], { ...GROW, fill: "forwards" }).onfinish = onClose;
+    el.animate([{ transform: now || "none" }, { transform: back }], { ...GROW, fill: "forwards" }).onfinish = shut;
   };
 
   const go = (to: number) => {

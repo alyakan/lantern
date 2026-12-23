@@ -435,7 +435,8 @@ describe("sending from the Mac while Claude works", () => {
     await fromClaude({ kind: "turn_stopping" });
     await fromClaude({ kind: "session_ended", code: 143, stderr_tail: "" });
     await waitFor(() => expect(of(calls, "restart_session")).toHaveLength(1));
-    await waitFor(() => expect(box()).toHaveValue("like this [Image #1]"));
+    await waitFor(() => expect(box()).toHaveValue("like this"));
+    expect(screen.getByRole("button", { name: "Open picture 1" })).toBeTruthy();
     await new Promise((r) => setTimeout(r, 500));
     expect(pictured(calls)).toHaveLength(1);
     expect(screen.queryByText(/attach the picture again/)).toBeNull();

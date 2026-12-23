@@ -200,8 +200,30 @@ const INJECTED_TAGS: &[&str] = &[
     "<task-notification>",
 ];
 
+/// `prompt` without the `[Image #n]` that stand for its pictures.
+fn without_pictures(prompt: &str) -> String {
+    let mut out = String::with_capacity(prompt.len());
+    let mut rest = prompt;
+    while let Some(at) = rest.find("[Image #") {
+        let after = &rest[at + "[Image #".len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && after[digits..].starts_with(']') {
+            out.push_str(rest[..at].trim_end_matches([' ', '\t']));
+            rest = &after[digits + 1..];
+        } else {
+            out.push_str(&rest[..at + 1]);
+            rest = &rest[at + 1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(crate) fn title_of(prompt: &str) -> String {
-    let line = prompt.lines().next().unwrap_or("").trim();
+    let words = without_pictures(prompt);
+    let line = words.lines().next().unwrap_or("").trim();
+    // A message of pictures alone.
+    let line = if line.is_empty() && words.len() < prompt.len() { "Picture" } else { line };
     if line.chars().count() <= TITLE_MAX {
         line.to_string()
     } else {
@@ -1029,6 +1051,15 @@ mod tests {
         let sessions = list_sessions(root.path(), Path::new(FOLDER), &HashMap::new(), &HashMap::new());
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].prompts, 3);
+    }
+
+    #[test]
+    fn a_prompt_with_pictures_names_its_chat_by_its_words() {
+        assert_eq!(title_of("what is this [Image #1]"), "what is this");
+        assert_eq!(title_of("[Image #1] against [Image #12]"), "against");
+        assert_eq!(title_of("[Image #1] [Image #2]"), "Picture");
+        // Anything else in brackets is the user's own.
+        assert_eq!(title_of("fix [Image #x] and [1]"), "fix [Image #x] and [1]");
     }
 
     #[test]
