@@ -779,3 +779,97 @@ struct WorkingSinceTests {
         #expect(s.workingSince == ["a": 700])
     }
 }
+
+/// What a chat's rows say, to compare the order of two views of one conversation.
+private func rows(_ s: SyncState, _ slot: String = "a") -> [String] {
+    items(s, slot).map {
+        switch $0 {
+        case let .user(u): u.text
+        case let .assistant(a): "> \(a.text)"
+        case let .step(step): "step \(step.id)"
+        case .turn: "end"
+        case .hook: "hook"
+        case .prompt: "prompt"
+        default: "\($0.kind)"
+        }
+    }
+}
+
+@Suite("A phone that hears the Mac late")
+struct LateTests {
+    /// Three messages from the phone, each answered in a turn of its own, the first turn followed by a post-hook.
+    private let told: [RemoteEvent] = [
+        user("one", at: 1, by: "phone-1:m-1"),
+        .sessionStarted(.init(sessionId: "s")),
+        .toolStarted(.init(name: "Bash", summary: "ls", toolUseId: "t1")),
+        .toolFinished(.init(isError: false, toolUseId: "t1")),
+        .assistantText(.init(blockId: "a1", text: "Answer one.")),
+        .hookTurn(.init(text: "Save what you learned.")),
+        .sessionStarted(.init(sessionId: "s")),
+        .assistantText(.init(blockId: "h1", text: "Saved.")),
+        done(10),
+        user("two", at: 2, by: "phone-1:m-2"),
+        .sessionStarted(.init(sessionId: "s")),
+        .assistantText(.init(blockId: "a2", text: "Answer two.")),
+        done(20),
+        user("three", at: 3, by: "phone-1:m-3"),
+    ]
+
+    private func sent(_ n: Int, _ text: String) -> [SyncAction] {
+        [.sending(slot: "a", clientId: "m-\(n)", text: text, at: n), .sent(slot: "a", clientId: "m-\(n)", since: 0)]
+    }
+
+    /// The order after the phone has been told the first `count` events: what was told as a chat opened afresh shows it,
+    /// then what the Mac hasn't told of yet, in the order it was sent.
+    private func expected(_ count: Int, of mine: [String]) -> [String] {
+        let reopened = rows(run([reset("a", count, Array(told.prefix(count)))]))
+        return reopened + mine.filter { !reopened.contains($0) }
+    }
+
+    @Test func showsTheChatInTheOrderItHappenedOnceItCatchesUp() {
+        // The phone sends all three and hears nothing until then.
+        var s = run(sent(1, "one") + sent(2, "two") + sent(3, "three"))
+        #expect(rows(s) == ["one", "two", "three"])
+        for (i, e) in told.enumerated() {
+            s = reduce(s, event("a", i + 1, e))
+            #expect(rows(s) == expected(i + 1, of: ["one", "two", "three"]), "after event \(i + 1)")
+        }
+        #expect(rows(s) == ["one", "step t1", "> Answer one.", "hook", "> Saved.", "end", "two", "> Answer two.", "end", "three"])
+        #expect(items(s).map(\.id) == items(run([reset("a", told.count, told)])).map(\.id))
+    }
+
+    @Test func showsTheSameOrderWhenItHeardEachTurnAsItRan() {
+        var s = run(sent(1, "one"))
+        for (i, e) in told.enumerated() {
+            if i == 9 { s = run(sent(2, "two"), from: s) }
+            if i == 13 { s = run(sent(3, "three"), from: s) }
+            s = reduce(s, event("a", i + 1, e))
+        }
+        #expect(rows(s) == rows(run([reset("a", told.count, told)])))
+    }
+
+    @Test func showsTheSameOrderWhenTheMacSendsTheChatAfreshBeforeAnyWasAnswered() {
+        var s = run([.sending(slot: "a", clientId: "m-1", text: "one", at: 1), .sending(slot: "a", clientId: "m-2", text: "two", at: 2), .sending(slot: "a", clientId: "m-3", text: "three", at: 3)])
+        s = reduce(s, reset("a", told.count, told))
+        #expect(rows(s) == rows(run([reset("a", told.count, told)])))
+    }
+
+    @Test func keepsAMessageTheMacNeverGotUnderWhatTheMacTells() {
+        var s = run([.sending(slot: "a", clientId: "m-9", text: "lost", at: 1), .sendFailed(slot: "a", clientId: "m-9", error: "Your Mac didn't answer in time.")])
+        s = run(live(Array(told.prefix(5))), from: s)
+        #expect(rows(s) == ["one", "step t1", "> Answer one.", "lost"])
+    }
+
+    @Test func dropsTheClearThatClearedTheChatSinceTheMacTellsOfNoCopyOfIt() {
+        var s = run([event("a", 1, told[0]), .sending(slot: "a", clientId: "m-8", text: "/clear", at: 8)])
+        s = reduce(s, event("a", 2, .conversationReset))
+        s = reduce(s, .sent(slot: "a", clientId: "m-8", since: 0))
+        #expect(items(s).isEmpty)
+    }
+
+    @Test func asksWhatWaitsAboveAMessageTheMacHasntGot() {
+        var s = run([reset("a", 1, [told[0]]), .held(slot: "a", clientId: "m-9", text: "later", at: 9)])
+        s = reduce(s, .waiting([Waiting(at: 2, requestId: "p1", slot: "a", toolName: "Bash")], observed: [:]))
+        #expect(rows(s) == ["one", "prompt", "later"])
+    }
+}

@@ -1,3 +1,4 @@
+import Foundation
 import LanternProtocol
 
 /// How much of a terminal command's output is kept (its end).
@@ -86,8 +87,37 @@ private func wasSent(_ v: inout ChatView, _ id: String) {
     if v.running { v.unread.append(id) } else { (v.running, v.unread) = (true, []) }
 }
 
-/// One event, applied to a chat's view.
+private func isClear(_ item: Item) -> Bool {
+    if case let .user(u) = item { u.failed == nil && u.text.trimmingCharacters(in: .whitespacesAndNewlines) == "/clear" } else { false }
+}
+
+/// A message of this phone's that the Mac hasn't told of. It stays under everything the Mac does tell: the Mac hadn't
+/// taken it when it said that. (A new chat's first message is at the top, where it already is.)
+private func untold(_ item: Item) -> Bool {
+    if case let .user(u) = item { u.id.hasPrefix("local-") && u.sentBy == nil && !u.opening } else { false }
+}
+
+/// One event, applied to a chat's view. What the phone has heard late lands where it happened, above what the phone sent
+/// meanwhile, so the chat reads as it does opened afresh.
 public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
+    var waiting = view.items.filter(untold)
+    if waiting.isEmpty { return applyTold(view, event) }
+    var heard = view
+    heard.items.removeAll(where: untold)
+    // The Mac's copy of one of them: it is told of now, so this is its place.
+    if case let .userText(e) = event, let cid = clientId(of: e.sentBy), let i = waiting.firstIndex(where: { $0.id == "local-\(cid)" }) {
+        heard.items.append(waiting.remove(at: i))
+    }
+    var next = applyTold(heard, event)
+    // Cleared: what was sent and taken goes with the conversation, what the Mac never got stays. A /clear sent from here is
+    // what cleared it: the Mac tells of no copy of that one.
+    if case .conversationReset = event { waiting = waiting.filter { unsent($0) && !isClear($0) } }
+    next.items += waiting
+    return next
+}
+
+/// An event applied to what the Mac has told of the chat.
+private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     var v = view
     let items = view.items
     switch event {
@@ -348,7 +378,7 @@ public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
             if view.items.contains(where: { if case let .prompt(p) = $0 { p.id == w.requestId } else { false } }) {
                 view.items = mapPrompt(view.items, w.requestId) { if $0.state == .withdrawn { $0.state = .open } }
             } else {
-                view.items.append(.prompt(PromptItem(id: w.requestId, toolName: w.toolName, input: w.input, state: .open, by: nil)))
+                view.items.insert(.prompt(PromptItem(id: w.requestId, toolName: w.toolName, input: w.input, state: .open, by: nil)), at: view.items.firstIndex(where: untold) ?? view.items.endIndex)
             }
             s.views[w.slot] = view
         }
