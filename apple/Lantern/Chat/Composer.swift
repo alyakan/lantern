@@ -36,6 +36,13 @@ struct Composer: View {
     @State private var preparing = false
     @State private var photoProblem: String?
     @State private var dictation = Dictation()
+    /// Where the cursor is, for the list rules and the "+" menu.
+    @State private var selection: TextSelection?
+    /// The text a list rule (or sending) last put in the box, so that change is not ruled on again.
+    @State private var listWrote: String?
+    /// A hardware Return just started a list item. The field leaves itself on that key anyway: this is the field and where its
+    /// cursor belongs, to take both back (SwiftUI's own focusing would put the cursor at the end).
+    @State private var listReturned: (field: UITextView?, at: NSRange)?
     #if DEBUG
         // `-fixture chat -at addcode` (or `addcode-file`): the Add code sheet already open, for its screenshots.
         @State private var addingCode: AddCodeSheet.Source? = Fixture.requested == .chat
@@ -48,7 +55,7 @@ struct Composer: View {
     private var attached: [PickedImage] { photos?.wrappedValue ?? [] }
     private var ready: Bool {
         guard !preparing else { return false }
-        return !(terminal ? commandOf(text) : text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !held.isEmpty))
+        return !(terminal ? commandOf(text) : sentList(text)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !held.isEmpty))
     }
 
     /// The height of every shape in the bar (the circles, and the field when it holds one line).
@@ -85,6 +92,14 @@ struct Composer: View {
                 return
             }
             if dictation.listening, now != dictation.lastWritten || terminal { dictation.cancel() }
+            // Lists, after the long paste: only what the person typed, pasted or deleted here, never dictation's words, a draft
+            // put back, the rules' own change or the text of a keyboard still composing (Japanese, Chinese).
+            let ruled = now == listWrote
+            listWrote = nil
+            if !ruled, focused, !dictation.listening, now != dictation.lastWritten, !composing,
+                      let edit = listTyping(old: old, new: now, caret: cursor(in: now)?.from) {
+                apply(edit)
+            }
         }
         .onDisappear { dictation.cancel() }
         .photosPicker(isPresented: $library, selection: $picked, maxSelectionCount: photoRoom(attached: attached.count), selectionBehavior: .ordered, matching: .images)
@@ -159,6 +174,12 @@ struct Composer: View {
             if files != nil {
                 Button("Lines from a file", systemImage: "doc.text") { addingCode = .file }
             }
+            Section {
+                Button("Bulleted list", systemImage: "list.bullet") { toggleList(.bullet) }
+                Button("Numbered list", systemImage: "list.number") { toggleList(.number) }
+            }
+            // A slash command's words are not prose.
+            .disabled(text.hasPrefix("/"))
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 20, weight: .medium))
@@ -167,7 +188,65 @@ struct Composer: View {
                 .glassEffect(theme.overChat.interactive(), in: Circle())
                 .contentShape(Circle())
         }
-        .accessibilityLabel("Add photos or code")
+        // Top to bottom as written, whichever way the menu opens.
+        .menuOrder(.fixed)
+        .accessibilityLabel("Add photos, code or a list")
+    }
+
+    /// The cursor or selection, counted in characters; nil when the field has none, or one from before the text changed.
+    private func cursor(in text: String) -> (from: Int, to: Int)? {
+        guard let selection, case let .selection(range) = selection.indices, range.upperBound <= text.endIndex else { return nil }
+        return (text.distance(from: text.startIndex, to: range.lowerBound), text.distance(from: text.startIndex, to: range.upperBound))
+    }
+
+    /// An input method has letters not yet made into words: editing the text now would break them.
+    private var composing: Bool { (UIResponder.firstNow() as? UITextInput)?.markedTextRange != nil }
+
+    /// Puts what a list rule worked out into the box, and says so to VoiceOver when a list starts or ends.
+    private func apply(_ edit: ListEdit) {
+        if edit.text != text {
+            listWrote = edit.text
+            text = edit.text
+        }
+        let from = edit.text.index(edit.text.startIndex, offsetBy: edit.from, limitedBy: edit.text.endIndex) ?? edit.text.endIndex
+        let to = edit.text.index(edit.text.startIndex, offsetBy: edit.to, limitedBy: edit.text.endIndex) ?? edit.text.endIndex
+        selection = from == to ? TextSelection(insertionPoint: from) : TextSelection(range: from ..< to)
+        if let announce = edit.announce {
+            AccessibilityNotification.Announcement(announce == .bulleted ? "Bulleted list" : announce == .numbered ? "Numbered list" : "List ended").post()
+        }
+    }
+
+    private func toggleList(_ kind: ListKind) {
+        dictation.cancel()
+        let at = cursor(in: text) ?? (text.count, text.count)
+        focused = true
+        apply(listToggle(text: text, from: at.from, to: at.to, kind: kind))
+    }
+
+    /// A hardware keyboard's Return leaves the field; on a list line it starts the next item instead, as the on-screen key does.
+    private func returnInList() -> KeyPress.Result {
+        guard !terminal, !composing, let at = cursor(in: text) else { return .ignored }
+        var next = text
+        let from = next.index(next.startIndex, offsetBy: at.from), to = next.index(next.startIndex, offsetBy: at.to)
+        next.replaceSubrange(from ..< to, with: "\n")
+        guard let edit = listTyping(old: text, new: next, caret: at.from + 1) else { return .ignored }
+        let field = UIResponder.firstNow() as? UITextView
+        apply(edit)
+        let caret = edit.text.index(edit.text.startIndex, offsetBy: edit.from, limitedBy: edit.text.endIndex) ?? edit.text.endIndex
+        listReturned = (field, NSRange(caret ..< caret, in: edit.text))
+        return .handled
+    }
+
+    private func takeBackAfterReturn() {
+        guard let back = listReturned else { return }
+        listReturned = nil
+        Task {
+            guard let field = back.field, field.becomeFirstResponder() else {
+                focused = true
+                return
+            }
+            if NSMaxRange(back.at) <= field.text.utf16.count { field.selectedRange = back.at }
+        }
     }
 
     private func take(_ items: [PhotosPickerItem]) async {
@@ -196,8 +275,11 @@ struct Composer: View {
     private func sendAll() {
         dictation.cancel()
         let asCommand = terminal
-        if !held.isEmpty, !asCommand {
-            text = messageWith(held: held, text: text)
+        if !asCommand {
+            // The bullets go out as markdown's; what is held above the words is left as it is.
+            let words = sentList(text)
+            listWrote = held.isEmpty ? words : messageWith(held: held, text: words)
+            text = listWrote ?? words
             held = []
         }
         send(asCommand)
@@ -211,7 +293,7 @@ struct Composer: View {
 
     /// Anything to send, whether or not it can go yet (photos still being prepared make it wait, not turn back into a mic).
     private var hasContent: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty || !held.isEmpty
+        !sentList(text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty || !held.isEmpty
     }
 
     private var mode: Action {
@@ -321,7 +403,7 @@ struct Composer: View {
                 // The placeholder is drawn here, not by the field, so it can stay away while a message flies out of the box: the box is
                 // empty the moment the bubble lifts, and the words come back only once the bubble has gone.
                 let flying = flights?.inAir == true
-                TextField("", text: $text, axis: .vertical)
+                TextField("", text: $text, selection: $selection, axis: .vertical)
                     .accessibilityLabel(prompt)
                     .overlay(alignment: .topLeading) {
                         if text.isEmpty {
@@ -343,6 +425,10 @@ struct Composer: View {
                     .padding(.leading, 16)
                     .padding(.vertical, 13)
                     .submitLabel(.return)
+                    .onSubmit(takeBackAfterReturn)
+                    .onKeyPress(keys: [.return], phases: .down) { press in
+                        press.modifiers.isDisjoint(with: [.command, .shift, .option, .control]) ? returnInList() : .ignored
+                    }
                 if dictation.listening, mode != .listening {
                     listeningButton
                 }
@@ -383,4 +469,17 @@ struct CameraPicker: UIViewControllerRepresentable {
 
         func imagePickerControllerDidCancel(_: UIImagePickerController) { done(nil) }
     }
+}
+
+extension UIResponder {
+    private static weak var found: UIResponder?
+
+    /// Who has the keyboard now.
+    static func firstNow() -> UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(reportFirst), to: nil, from: nil, for: nil)
+        return found
+    }
+
+    @objc private func reportFirst() { UIResponder.found = self }
 }
