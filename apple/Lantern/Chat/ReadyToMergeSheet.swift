@@ -44,10 +44,12 @@ struct ReadyToMergeSheet: View {
                 }
             }
             .background(theme.surface)
-            .safeAreaInset(edge: .bottom) {
-                // The buttons stay in view however long the sheet's story is, and at the half-height sheet too.
+            .scrollEdgeEffectStyle(.hard, for: .bottom)
+            // The buttons stay in view however long the sheet's story is, and at the half-height sheet too. A system bar: what
+            // scrolls under it is softened by the scroll edge effect and lifted clear of it at the end, never sliced by a flat panel.
+            .safeAreaBar(edge: .bottom) {
                 if let story, let sheet = mergeSheetOf(story) {
-                    actions(sheet).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).background(theme.surface)
+                    actions(sheet).padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
                 }
             }
             .navigationTitle("Ready to merge")
