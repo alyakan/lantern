@@ -30,6 +30,8 @@ public extension TimelineRow {
         case let .prompt(p): ["open": 0, "allowed": 1, "denied": 2, "withdrawn": 3][p.state.rawValue] ?? 0
         case let .steps(s): s.chips.contains { $0.running } ? 1 : 0
         case let .hook(h): h.going ? 1 : 0
+        // A page's buttons leave with it being answered: its card changes height.
+        case let .page(p): p.live ? 1 : 0
         default: 0
         }
     }
@@ -46,6 +48,9 @@ public struct ArrivalPlan: Equatable, Sendable {
     public var added: [String] = []
     /// Your own message, sent from this phone, is among them.
     public var own = false
+    /// How many of the new rows a reader would call a message (their own, Claude's replies): what "N new" counts. Steps, cards, turns,
+    /// days and notes arrive too, but they are not something to jump down for.
+    public var news = 0
 
     public init() {}
 }
@@ -83,6 +88,8 @@ public struct Arrivals: Sendable {
         out.added = added
         out.animate = !ids.isEmpty && added.count <= Self.few && gone.count <= Self.few
         out.own = added.contains { $0.hasPrefix("u-local-") }
+        let fresh = Set(added)
+        out.news = rows.filter { fresh.contains($0.id) && ($0.arrival == .own || $0.arrival == .reply) }.count
         ids = next
         signature = now
         plan = out
@@ -100,4 +107,116 @@ public enum Foot {
     /// The chat goes to the foot of what arrived when it was already there, or when the arrival is the reader's own message (they
     /// just wrote it, so they want to see it go). Never otherwise: someone reading further up is not pulled away.
     public static func follows(pinned: Bool, own: Bool) -> Bool { pinned || own }
+}
+
+
+/// Whether the reader is at the foot of the chat, and how much arrived while they were not: the decision behind the "jump to latest"
+/// button and the chat's following, free of the views so it can be tested.
+///
+/// The reader leaves the foot by moving: the bottom of what is visible goes up, and further than the slack. Content growing under
+/// them (a reply streaming in, a code block landing), or the chat getting shorter, moves nothing of theirs, so it never counts. That
+/// is what tells a finger resting at the foot from one that dragged away, and a scroll the chat did not start (the status-bar tap to
+/// the top) from the chat's own scroll to the foot (the visible bottom only ever goes down in that).
+public struct FootState: Sendable, Equatable {
+    /// Where the scroll view is: the bottom of what is visible, and the end of the chat (its content and what sits under the box),
+    /// both in the content's own coordinates.
+    public struct Sample: Sendable, Equatable {
+        public var maxY: Double
+        public var end: Double
+        public init(maxY: Double, end: Double) {
+            self.maxY = maxY
+            self.end = end
+        }
+    }
+
+    /// What a new row asks of the screen.
+    public enum Follow: Sendable, Equatable {
+        /// Nothing: it stays where it is, or stays pinned on its own as the chat grows.
+        case none
+        /// Scroll to the foot, in the arrival's own motion.
+        case glide
+    }
+
+    /// At the foot (within Foot.slack), or following it.
+    public private(set) var pinned = true
+    /// Messages that came while the reader was reading further up.
+    public private(set) var unseen = 0
+    private var last: Sample?
+    /// Where the visible bottom was when the reader was last at the foot, kept up with the chat as it follows (and lowered as the chat
+    /// gets shorter): how far they have gone from it is how far they moved, whatever the content did.
+    private var anchor: Double?
+
+    /// How far from where they were at the foot the visible bottom must go up to count as the reader moving: more than the layout
+    /// settling by a point or two as a tall row lands, less than a few frames of a finger.
+    public static let leaveBy = 12.0
+
+    public init() {}
+
+    /// `byChat`: the chat is scrolling itself to the foot (its glide), whose first frame starts from where the chat was: those moves are
+    /// the chat's, and the reader has not left by them.
+    public mutating func scrolled(to sample: Sample, byChat: Bool = false) {
+        defer {
+            last = sample
+            if pinned { unseen = 0 }
+        }
+        if Foot.pinned(distance: sample.end - sample.maxY) {
+            pinned = true
+            anchor = sample.maxY
+            return
+        }
+        guard pinned, !byChat else { return }
+        guard var held = anchor else {
+            anchor = sample.maxY
+            return
+        }
+        // The visible bottom going up by as much as the chat got shorter is the chat moving, not the reader.
+        if let last { held -= max(0, last.end - sample.end) }
+        // The chat catching up with what grew (its own scroll to the foot) only ever raises it.
+        held = max(held, sample.maxY)
+        anchor = held
+        if held - sample.maxY > Self.leaveBy { pinned = false }
+    }
+
+    /// The motion demo (Debug builds) stands in for a finger that scrolled the reader away from the foot.
+    public mutating func readerLeft() { pinned = false }
+
+    /// Rows arrived. A new row (or the reader's own message) carries the chat to the foot; a change of shape only keeps a pinned
+    /// reader pinned, and the chat's growth does that.
+    public mutating func arrived(_ plan: ArrivalPlan) -> Follow {
+        guard plan.animate else { return .none }
+        if Foot.follows(pinned: pinned, own: plan.own) {
+            unseen = 0
+            pinned = true
+            return plan.added.isEmpty ? .none : .glide
+        }
+        unseen += plan.news
+        return .none
+    }
+}
+
+public extension Foot {
+    /// The chat keeps the foot in view as it grows under a reader who is at it, also while a finger rests there; not while a finger
+    /// drags or a fling carries on (that would fight it).
+    static func followsGrowth(pinned: Bool, fingerMoving: Bool) -> Bool { pinned && !fingerMoving }
+
+    /// The scroll view's moves are the chat's own (its glide to the foot, which starts from where the chat was) only while no finger is
+    /// on them: a finger that drags during the glide is the reader leaving, and is theirs to keep.
+    static func chatScrolling(gliding: Bool, fingerMoving: Bool) -> Bool { gliding && !fingerMoving }
+}
+
+/// Watches the row a sent message is flying to, so the copy in the air goes the moment there is nothing to land on: the local message
+/// was taken away again, or its send failed. A row that has not come yet is waited for (the flight's own timeout covers one that never does).
+public struct FlightWatch: Sendable, Equatable {
+    public let row: String
+    private var seen = false
+
+    public init(row: String) { self.row = row }
+
+    /// True when the flight should end now, given the rows drawn.
+    public mutating func ended(by rows: [TimelineRow]) -> Bool {
+        guard let found = rows.first(where: { $0.id == row }) else { return seen }
+        seen = true
+        guard case let .user(item, _) = found else { return true }
+        return item.failed != nil
+    }
 }

@@ -106,3 +106,195 @@ struct ArrivalsTests {
         #expect(Foot.follows(pinned: false, own: true))
     }
 }
+
+/// A scroll sample: where the bottom of what is visible is, and where the end of the chat is (its content and what sits under the box).
+private func at(_ maxY: Double, of end: Double = 2000) -> FootState.Sample { .init(maxY: maxY, end: end) }
+
+@Suite("Whether the reader is at the foot of the chat")
+struct FootStateTests {
+    /// A chat that opens at its foot, with the reader there.
+    private func atTheFoot() -> FootState {
+        var foot = FootState()
+        foot.scrolled(to: at(2000))
+        return foot
+    }
+
+    /// A scroll that is not the reader's finger and not the chat's own (the status-bar tap to the top) is still the reader leaving.
+    @Test func aScrollToTheTopFromAnythingLeavesTheFoot() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(1500))
+        foot.scrolled(to: at(700))
+        foot.scrolled(to: at(100))
+        #expect(!foot.pinned)
+    }
+
+    /// A reply that grows under a reader at rest (or under a finger resting on the screen) is not the reader moving: they stay pinned.
+    @Test func contentGrowingUnderAStillReaderKeepsThemPinned() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(2000, of: 2300))
+        foot.scrolled(to: at(2000, of: 2900))
+        #expect(foot.pinned)
+    }
+
+    /// The chat following the growth (its own scroll toward the foot) never unpins.
+    @Test func theChatsOwnScrollToTheFootKeepsThemPinned() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(2000, of: 2400))
+        foot.scrolled(to: at(2200, of: 2400))
+        foot.scrolled(to: at(2400, of: 2400))
+        #expect(foot.pinned)
+    }
+
+    /// Found in the simulator: as a tall card lands, the visible bottom settles by a point or two while the chat grows by hundreds.
+    /// That is the layout, not the reader, and must not bring up the jump button.
+    @Test func layoutSettlingWhileTheChatGrowsIsNotTheReaderLeaving() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(1998.8, of: 2230))
+        foot.scrolled(to: at(1998.8, of: 2230))
+        #expect(foot.pinned)
+        // A slow drag away, a point or two a frame, does leave once it has gone a little way.
+        for step in 1 ... 20 { foot.scrolled(to: at(1998.8 - Double(step) * 1.5, of: 2230)) }
+        #expect(!foot.pinned)
+    }
+
+    /// Found in the simulator: a glide to the foot starts from where the chat was, so its first sample is the visible bottom jumping back
+    /// by the height of what just arrived. That is the chat's own scroll and never the reader leaving.
+    @Test func theChatsOwnGlideStartingBackIsNotTheReaderLeaving() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(2000, of: 2230))
+        foot.scrolled(to: at(2230, of: 2230))
+        foot.scrolled(to: at(2000, of: 2230), byChat: true)
+        foot.scrolled(to: at(2100, of: 2230), byChat: true)
+        #expect(foot.pinned)
+        foot.scrolled(to: at(2230, of: 2230), byChat: true)
+        #expect(foot.pinned)
+        // Once the glide is over a finger leaving counts again.
+        foot.scrolled(to: at(2100, of: 2230))
+        #expect(!foot.pinned)
+    }
+
+    /// A finger that drags up during the chat's glide is the reader leaving: the glide's allowance is only for moves nobody's finger made.
+    @Test func aFingerDuringAGlideIsTheReadersNotTheChats() {
+        #expect(Foot.chatScrolling(gliding: true, fingerMoving: false))
+        #expect(!Foot.chatScrolling(gliding: true, fingerMoving: true))
+        #expect(!Foot.chatScrolling(gliding: false, fingerMoving: false))
+        var foot = atTheFoot()
+        foot.scrolled(to: at(2000, of: 2230), byChat: Foot.chatScrolling(gliding: true, fingerMoving: false))
+        foot.scrolled(to: at(1700, of: 2230), byChat: Foot.chatScrolling(gliding: true, fingerMoving: true))
+        #expect(!foot.pinned)
+    }
+
+    /// The chat getting shorter (a card collapsing) lowers the visible bottom with it: that is the content moving, not the reader.
+    @Test func theChatGettingShorterIsNotTheReaderLeaving() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(1700, of: 1700))
+        #expect(foot.pinned)
+    }
+
+    /// Dragging up from the foot leaves it once they are past the slack; dragging back (or the chat bringing them) returns.
+    @Test func leavingAndComingBack() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(1960))
+        #expect(foot.pinned)
+        foot.scrolled(to: at(1800))
+        #expect(!foot.pinned)
+        foot.scrolled(to: at(1800, of: 2600))
+        #expect(!foot.pinned)
+        foot.scrolled(to: at(2600, of: 2600))
+        #expect(foot.pinned)
+    }
+
+    /// Someone who left stays left while the chat grows under them.
+    @Test func aReaderWhoLeftIsNotPulledBackByGrowth() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(900))
+        foot.scrolled(to: at(900, of: 2500))
+        #expect(!foot.pinned)
+        #expect(!Foot.followsGrowth(pinned: foot.pinned, fingerMoving: false))
+    }
+
+    /// Growth is followed while the reader is at the foot, also with a finger resting there; not while a finger drags or flings.
+    @Test func growthIsFollowedUnlessAFingerIsMoving() {
+        #expect(Foot.followsGrowth(pinned: true, fingerMoving: false))
+        #expect(!Foot.followsGrowth(pinned: true, fingerMoving: true))
+        #expect(!Foot.followsGrowth(pinned: false, fingerMoving: false))
+    }
+
+    /// "N new" counts what a reader would call a message: their own and Claude's replies, not steps, cards, turns or days.
+    @Test func onlyMessagesCountAsNew() {
+        var arrivals = Arrivals()
+        _ = arrivals.plan([you("a")])
+        let plan = arrivals.plan([you("a"), .day(key: "d", label: "Today"), prompt("p1", .open), said("b")])
+        #expect(plan.added.count == 3)
+        #expect(plan.news == 1)
+
+        var foot = atTheFoot()
+        foot.scrolled(to: at(100))
+        let follow = foot.arrived(plan)
+        #expect(follow == .none)
+        #expect(foot.unseen == 1)
+    }
+
+    /// A reader at the foot is carried along by a new row; their own message carries them from anywhere; a change of shape
+    /// (a reply growing chips) is followed by staying pinned, not by a scroll of its own.
+    @Test func whatGlidesAndWhatJustStaysPinned() {
+        var arrivals = Arrivals()
+        _ = arrivals.plan([you("a"), said("b")])
+        let added = arrivals.plan([you("a"), said("b"), said("c")])
+
+        var foot = atTheFoot()
+        let carried = foot.arrived(added)
+        #expect(carried == .glide)
+
+        var shapeOnly = Arrivals()
+        _ = shapeOnly.plan([said("b"), prompt("p1", .open)])
+        let answered = shapeOnly.plan([said("b"), prompt("p1", .allowed)])
+        var pinned = atTheFoot()
+        let stayed = pinned.arrived(answered)
+        #expect(stayed == .none)
+
+        var away = atTheFoot()
+        away.scrolled(to: at(100))
+        var own = Arrivals()
+        _ = own.plan([said("b")])
+        let fromAfar = away.arrived(own.plan([said("b"), you("local-m-1", sending: true)]))
+        #expect(fromAfar == .glide)
+        #expect(away.pinned)
+    }
+}
+
+@Suite("When a message's flight ends")
+struct FlightWatchTests {
+    /// Its row never came (the send was abandoned before it was drawn): the flight keeps waiting, and the timeout ends it.
+    @Test func aRowNotYetThereWaits() {
+        var watch = FlightWatch(row: "u-local-m-1")
+        let ended = watch.ended(by: [said("b")])
+        #expect(!ended)
+    }
+
+    @Test func aRowThatLandsKeepsFlying() {
+        var watch = FlightWatch(row: "u-local-m-1")
+        let landing = watch.ended(by: [said("b"), you("local-m-1", sending: true)])
+        let landed = watch.ended(by: [said("b"), you("local-m-1")])
+        #expect(!landing)
+        #expect(!landed)
+    }
+
+    /// The local message was taken away again: there is nothing to land on, so the copy goes at once.
+    @Test func aRowRemovedEndsIt() {
+        var watch = FlightWatch(row: "u-local-m-1")
+        _ = watch.ended(by: [said("b"), you("local-m-1", sending: true)])
+        let gone = watch.ended(by: [said("b")])
+        #expect(gone)
+    }
+
+    /// The send failed: its row turns into a failed one in place, and the copy goes at once.
+    @Test func aRowThatFailedEndsIt() {
+        var watch = FlightWatch(row: "u-local-m-1")
+        _ = watch.ended(by: [said("b"), you("local-m-1", sending: true)])
+        var failed = UserItem(id: "local-m-1", text: "x", at: nil, sentBy: nil)
+        failed.failed = "no Mac"
+        let ended = watch.ended(by: [said("b"), .user(failed, showTime: false)])
+        #expect(ended)
+    }
+}

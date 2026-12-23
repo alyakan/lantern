@@ -45,11 +45,6 @@ enum Motion {
         reduce ? nil : .spring(duration: 0.45 * slow, bounce: 0)
     }
 
-    /// The chat keeping the foot in view while a reply grows under the reader.
-    static func following(reduce: Bool) -> Animation? {
-        reduce ? nil : .easeOut(duration: 0.14 * slow)
-    }
-
     /// A message flying from the box into the chat: a touch of give where it lands, no more.
     static var flight: Animation { .spring(duration: 0.5 * slow, bounce: 0.08) }
 
@@ -133,11 +128,13 @@ final class SendFlights {
     /// The box's field, kept up to date by the Composer. Only read at the moment of a send, so nothing redraws for it.
     @ObservationIgnored var field: CGRect = .zero
     @ObservationIgnored private var timeout: Task<Void, Never>?
+    @ObservationIgnored private var watch: FlightWatch?
 
     /// A send. When the message is plain and short enough to fly, it starts to; false if it won't (it then comes in as its row does).
     func begin(row: String, text: String, flies: Bool, reduce: Bool) -> Bool {
         guard flies, !reduce, flight == nil, field.width > 0 else { return false }
         flyingRow = row
+        watch = FlightWatch(row: row)
         flight = Flight(row: row, text: text, start: field)
         // If the row never says where it is (it was folded away, or the screen changed), the copy doesn't hang over the chat.
         timeout?.cancel()
@@ -149,6 +146,17 @@ final class SendFlights {
     }
 
     func flies(_ row: String) -> Bool { flyingRow == row }
+
+    /// Whether a copy is in the air (the box keeps its placeholder away until it has gone).
+    var inAir: Bool { flyingRow != nil }
+
+    /// The rows changed: if the one flown to was taken away again, or its send failed, the copy goes at once, not at the timeout.
+    func rowsChanged(_ rows: [TimelineRow]) {
+        guard flyingRow != nil, var watching = watch else { return }
+        let over = watching.ended(by: rows)
+        watch = watching
+        if over { finish() }
+    }
 
     /// The row is laid out: it says where it is. The first time, the flight starts; after that (the chat scrolls, rows shift) it is
     /// only told the place it is flying to has moved.
@@ -169,6 +177,7 @@ final class SendFlights {
         timeout?.cancel()
         flight = nil
         flyingRow = nil
+        watch = nil
     }
 }
 
@@ -240,6 +249,11 @@ extension View {
             .overlay { FlightLayer(flights: flights) }
     }
 
+    /// Ends a message's flight at once when its row is taken away again or its send fails.
+    func flightWatch(_ flights: SendFlights, plan: ArrivalPlan, rows: [TimelineRow]) -> some View {
+        onChange(of: plan.token) { flights.rowsChanged(rows) }
+    }
+
     /// Reports where this message bubble is so the flight knows where to land (only while it is the one flying).
     func flightTarget(_ flights: SendFlights?, row: String, flying: Bool, dim: Double) -> some View {
         onGeometryChange(for: CGRect.self) { proxy in
@@ -264,45 +278,57 @@ extension View {
 
 // MARK: Following the foot
 
-/// Whether the reader is at the foot of the chat, and how much arrived while they were not.
+/// Whether the reader is at the foot of the chat, and how much arrived while they were not (the decision is FootState, in LanternView,
+/// where it is tested; this holds it for the views to watch).
 @Observable
 @MainActor
 final class FootTracker {
     /// At the foot (within Foot.slack), or following it.
     private(set) var pinned = true
-    /// Rows that came while the reader was reading further up.
+    /// Messages that came while the reader was reading further up.
     private(set) var unseen = 0
     /// The height of what sits over the message box, so the jump button rests above it.
     private(set) var inset: CGFloat = 0
     @ObservationIgnored var phase: ScrollPhase = .idle
+    /// The chat is scrolling itself to the foot in the arrival's motion (the growth that comes with the row must not cut it short).
+    @ObservationIgnored var gliding = false
+    @ObservationIgnored private var state = FootState()
+    /// The last plan the chat has been told of (so growth that comes with a row, not yet told of, is left to that row's glide).
+    @ObservationIgnored var handled = 0
 
-    /// The scroll view says whether it is within reach of the foot. Content growing under a reader at rest says nothing about where
-    /// they are; only a finger (or the chat's own scroll arriving at the foot) does.
-    func moved(atFoot: Bool) {
-        switch phase {
-        case .tracking, .interacting, .decelerating: pinned = atFoot
-        case .idle, .animating: if atFoot { pinned = true }
-        @unknown default: break
-        }
-        if pinned { unseen = 0 }
+    /// A new row has just made the chat grow and its glide to the foot is about to start: the growth must not scroll first, or the glide
+    /// would begin from where the chat was and pull it back.
+    func glideComing(_ plan: ArrivalPlan) -> Bool {
+        plan.token != handled && plan.animate && !plan.added.isEmpty && Foot.follows(pinned: pinned, own: plan.own)
+    }
+
+    /// A finger dragging, or a fling still running: following would fight it. A finger resting at the foot does not.
+    var fingerMoving: Bool { phase == .interacting || phase == .decelerating }
+
+    func scrolled(_ sample: FootState.Sample) {
+        state.scrolled(to: sample, byChat: Foot.chatScrolling(gliding: gliding, fingerMoving: fingerMoving))
+        mirror()
     }
 
     /// The motion demo (Debug builds) stands in for a finger that scrolled the reader away from the foot.
-    func readerLeft() { pinned = false }
+    func readerLeft() {
+        state.readerLeft()
+        mirror()
+    }
 
     func measured(_ height: CGFloat) {
         if abs(height - inset) > 0.5 { inset = height }
     }
 
-    func arrived(_ plan: ArrivalPlan) -> Bool {
-        guard plan.animate else { return false }
-        if Foot.follows(pinned: pinned, own: plan.own) {
-            unseen = 0
-            pinned = true
-            return true
-        }
-        unseen += plan.added.count
-        return false
+    func arrived(_ plan: ArrivalPlan) -> FootState.Follow {
+        let follow = state.arrived(plan)
+        mirror()
+        return follow
+    }
+
+    private func mirror() {
+        if pinned != state.pinned { pinned = state.pinned }
+        if unseen != state.unseen { unseen = state.unseen }
     }
 }
 
@@ -315,24 +341,43 @@ private struct FootFollowing: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onScrollPhaseChange { _, new in tracker.phase = new }
-            .onScrollGeometryChange(for: Bool.self) { geo in
-                let toFoot = geo.contentSize.height + geo.contentInsets.bottom - geo.visibleRect.maxY
-                return Foot.pinned(distance: toFoot)
-            } action: { _, atFoot in
-                tracker.moved(atFoot: atFoot)
+            .onScrollGeometryChange(for: FootState.Sample.self) { geo in
+                FootState.Sample(maxY: geo.visibleRect.maxY, end: geo.contentSize.height + geo.contentInsets.bottom)
+            } action: { _, new in
+                tracker.scrolled(new)
             }
-            // A reply that grows under a reader at the foot (a new paragraph, a code block) keeps the foot in view: the tail of what
-            // streams in never sits under the message box. A reader who has scrolled away (or has a finger down) is left alone.
+            // What grows under a reader at the foot (a reply streaming in, a code block landing) is kept in view at once: the newest
+            // line is never, for a single frame, under the message box. Not an animation that trails behind it. A reader who has
+            // scrolled away (or has a finger dragging) is left alone, and so is a glide to the foot that a new row asked for, which
+            // carries the growth with it. Only the content's own height counts: the box or the keyboard moving is not a reply growing.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
-                guard new > old, tracker.pinned, tracker.phase == .idle || tracker.phase == .animating else { return }
-                // A short ease, not the arrival spring: growth is steady, and a spring would trail behind the text it follows.
-                withAnimation(Motion.following(reduce: Motion.reduced(reduceSetting))) { position.scrollTo(edge: .bottom) }
+                guard new > old + 0.5, !tracker.gliding, !tracker.glideComing(plan),
+                      Foot.followsGrowth(pinned: tracker.pinned, fingerMoving: tracker.fingerMoving) else { return }
+                scrollToFootAtOnce()
             }
             .onChange(of: plan.token) {
-                if tracker.arrived(plan) {
-                    withAnimation(Motion.scrolling(reduce: Motion.reduced(reduceSetting))) { position.scrollTo(edge: .bottom) }
+                defer { tracker.handled = plan.token }
+                guard tracker.arrived(plan) == .glide else { return }
+                let reduce = Motion.reduced(reduceSetting)
+                if reduce {
+                    position.scrollTo(edge: .bottom)
+                    return
+                }
+                tracker.gliding = true
+                withAnimation(Motion.scrolling(reduce: reduce)) {
+                    position.scrollTo(edge: .bottom)
+                } completion: {
+                    // The glide is over: land exactly on the foot, whatever grew in the meantime (unless a finger has taken over).
+                    tracker.gliding = false
+                    if Foot.followsGrowth(pinned: tracker.pinned, fingerMoving: tracker.fingerMoving) { scrollToFootAtOnce() }
                 }
             }
+    }
+
+    private func scrollToFootAtOnce() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { position.scrollTo(edge: .bottom) }
     }
 }
 
@@ -375,13 +420,17 @@ private struct JumpToLatest: ViewModifier {
                     .foregroundStyle(theme.ink)
                     .padding(.horizontal, tracker.unseen > 0 ? 14 : 0)
                     .frame(minWidth: 38, minHeight: 38)
-                    .glassEffect(.regular.interactive(), in: Capsule())
+                    // Its own place, as Messages' pill has: a material of its own (so what it floats over never reads through it), a
+                    // hairline and a soft shadow, resting above the box.
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(theme.line, lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tracker.unseen > 0 ? "Jump to the latest, \(tracker.unseen) new" : "Jump to the latest")
                 // Rests just above whatever sits over the box (the box, its cards, the checklist).
-                .padding(.bottom, tracker.inset + 10)
+                .padding(.bottom, tracker.inset + 12)
                 .transition(reduce ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
             }
         }

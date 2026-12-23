@@ -454,6 +454,7 @@ struct ChatScreen: View {
         // A tap anywhere in the chat puts the keyboard away (what the tap lands on still gets it).
         .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
         .followsFoot($position, tracker: foot, plan: plan)
+        .flightWatch(flights, plan: plan, rows: rows)
         .safeAreaInset(edge: .bottom, spacing: 0) { overTheBox().measuring(foot) }
         // The room the chat has, measured outside the inset (so the dock's own height never shrinks it): a docked card may take
         // all of it but a strip of the chat.
