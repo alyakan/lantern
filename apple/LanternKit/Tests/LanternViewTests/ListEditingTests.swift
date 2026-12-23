@@ -1,4 +1,5 @@
 @testable import LanternView
+import Foundation
 import Testing
 
 /// A bullet as the box holds one it wrote (see markerSpace).
@@ -414,7 +415,7 @@ struct ListCodeLines {
 
     @Test func nothingIsRewrittenOnTheWayOut() {
         for text in ["~~~\n" + dot + "a\n~~~", "````\n```\n" + dot + "a\n```\n````", "words\n\n    " + dot + "a"] {
-            #expect(sentList(text) == text, "\(text)")
+            #expect(sentList(text) == plain(text), "\(text)")
         }
     }
 
@@ -478,5 +479,57 @@ struct ListBoxChange {
         for (old, new, stale) in cases {
             #expect(listTyping(old: old, new: new, caret: stale) == listTyping(old: old, new: new, caret: nil), "\(new)")
         }
+    }
+}
+
+@Suite("The field's cursor, and what goes into it")
+struct ListFieldPlaces {
+    private func at(_ location: Int, _ length: Int = 0, in text: String) -> [Int]? {
+        characterRange(NSRange(location: location, length: length), in: text).map { [$0.from, $0.to] }
+    }
+
+    /// The field counts in UTF-16 units; a place kept from a longer text must be refused, never trusted (it crashed the box).
+    @Test func aPlaceFromAnotherTextIsNoPlace() {
+        let text = "1.\u{2004}a\n2.\u{2004}b"
+        #expect(at(text.utf16.count, in: text) == [text.count, text.count])
+        #expect(at(text.utf16.count + 1, in: text) == nil)
+        #expect(at(2, 40, in: text) == nil)
+        #expect(at(NSNotFound, in: text) == nil)
+        #expect(at(1, in: "") == nil)
+    }
+
+    @Test func emojiAreOneCharacterAndAHalfOfOneDoesNotCrash() {
+        #expect(at(2, 3, in: "a 🍎x") == [2, 4])
+        #expect((at(3, in: "a 🍎x")?[0] ?? 0) <= 3)
+        let family = "👨‍👩‍👧 " + dot + "b"
+        #expect(at(family.utf16.count, in: family) == [family.count, family.count])
+        for n in 0 ... family.utf16.count { #expect((at(n, in: family)?[0] ?? 0) <= family.count) }
+    }
+
+    @Test func andBack() {
+        let text = "👍\n" + dot + "a"
+        #expect(fieldRange(from: 2, to: 5, in: text) == NSRange(location: 3, length: 3))
+        #expect(fieldRange(from: 99, to: 99, in: text) == NSRange(location: text.utf16.count, length: 0))
+    }
+
+    /// The one stretch to put into the field so it reads as the rules want, whole characters only.
+    @Test func theStretchThatChanged() {
+        func check(_ old: String, _ new: String) {
+            let change = fieldChange(from: old, to: new)
+            #expect((old as NSString).replacingCharacters(in: change.range, with: change.text) == new, "\(old) → \(new)")
+            #expect(Range(change.range, in: old) != nil)
+        }
+        check("- ", dot)
+        check("1. a\n2. b", "1. a\n2.\u{2004}\n3. b")
+        check("👍 a", "👎 a")
+        check("", "x")
+        check("abc", "abc")
+        #expect(fieldChange(from: "1. a\n2. b", to: "1. a\n\n2. b").range.length == 0)
+    }
+
+    @Test func theBoxsSpaceNeverGoesOut() {
+        #expect(sentList("/note\n" + dot + "a") == "/note\n• a")
+        #expect(sentList("!echo\n1.\u{2004}a") == "!echo\n1. a")
+        #expect(sentList("```\n" + dot + "a\n```") == "```\n• a\n```")
     }
 }

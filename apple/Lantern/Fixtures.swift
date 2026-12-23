@@ -552,7 +552,7 @@
             case .chat where Fixture.at == "listdraft":
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
-                m.drafts.save("a", "• milk\n• eggs")
+                m.drafts.save("a", "•\u{2004}milk\n•\u{2004}eggs")
             case .chat where Fixture.at == "photos":
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)

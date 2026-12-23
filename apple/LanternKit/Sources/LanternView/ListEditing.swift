@@ -1,3 +1,5 @@
+import Foundation
+
 /// The message box's lists, kept as Apple Notes keeps them: text in, text out, nothing about views.
 ///
 /// The box holds "• " for a bullet and "1. " for a number; `sentList` turns the bullets back into markdown's on the way out.
@@ -341,14 +343,15 @@ public func listToggle(text: String, from: Int, to: Int, kind: ListKind) -> List
 }
 
 /// The box's words as they are sent: the markers it wrote as markdown's, and none of its empty items left at the end.
-/// What was typed or pasted goes out as it is.
+/// What was typed or pasted goes out as it is. The box's own space never goes out: not from code, a command or a
+/// terminal line either, where its bullet stays a bullet.
 public func sentList(_ text: String) -> String {
-    guard !isCommand(text) else { return text }
     var lines = linesOf(Array(text))
+    let command = isCommand(text)
     let code = codeLines(lines)
     var end = lines.count
     var dropped = false
-    while end > 0, !code[end - 1] {
+    while !command, end > 0, !code[end - 1] {
         let line = lines[end - 1]
         if let marker = markerOf(line), line.dropFirst(marker.length).allSatisfy(\.isWhitespace), wrote(marker, at: end - 1, in: lines) {
             dropped = true
@@ -357,9 +360,9 @@ public func sentList(_ text: String) -> String {
         }
         end -= 1
     }
-    for i in lines.indices where !code[i] {
+    for i in lines.indices {
         guard let marker = markerOf(lines[i]), marker.space == markerSpace else { continue }
-        if marker.sign == "•" { lines[i][marker.indent] = "-" }
+        if marker.sign == "•", !command, !code[i] { lines[i][marker.indent] = "-" }
         lines[i][marker.length - 1] = " "
     }
     return joined(Array(lines.prefix(dropped ? end : lines.count)))
@@ -447,4 +450,30 @@ public func boxChange(
     if !terminal, !listening, let part = pastedPart(old, new) { return .held(pasted: part.pasted, rest: part.rest) }
     guard !dictated, !composing(), let edit = listTyping(old: old, new: new, caret: caret) else { return .nothing }
     return .list(edit)
+}
+
+// MARK: - The field
+
+/// A selection as the field counts it (UTF-16 units), in characters; nil when it isn't a place in `text`. The box reads its
+/// cursor this way only: a `String.Index` kept from an earlier text traps when it is measured against this one.
+public func characterRange(_ range: NSRange, in text: String) -> (from: Int, to: Int)? {
+    guard range.location != NSNotFound, let found = Range(range, in: text) else { return nil }
+    return (text.distance(from: text.startIndex, to: found.lowerBound), text.distance(from: text.startIndex, to: found.upperBound))
+}
+
+/// Characters `from` to `to` of `text`, as the field counts them.
+public func fieldRange(from: Int, to: Int, in text: String) -> NSRange {
+    let start = text.index(text.startIndex, offsetBy: max(0, from), limitedBy: text.endIndex) ?? text.endIndex
+    let end = text.index(text.startIndex, offsetBy: max(0, to), limitedBy: text.endIndex) ?? text.endIndex
+    return NSRange(start ..< max(start, end), in: text)
+}
+
+/// The one stretch to put into a field holding `old` so that it holds `new` (put in as typing is, it can be undone).
+public func fieldChange(from old: String, to new: String) -> (range: NSRange, text: String) {
+    let a = Array(old), b = Array(new)
+    var start = 0
+    while start < a.count, start < b.count, a[start] == b[start] { start += 1 }
+    var end = 0
+    while end < a.count - start, end < b.count - start, a[a.count - 1 - end] == b[b.count - 1 - end] { end += 1 }
+    return (fieldRange(from: start, to: a.count - end, in: old), String(b[start ..< b.count - end]))
 }

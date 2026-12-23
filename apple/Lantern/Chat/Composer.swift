@@ -36,8 +36,8 @@ struct Composer: View {
     @State private var preparing = false
     @State private var photoProblem: String?
     @State private var dictation = Dictation()
-    /// Where the cursor is, for the list rules and the "+" menu.
-    @State private var selection: TextSelection?
+    /// The box's own text view, for the list rules and the "+" menu (see `textView`).
+    @State private var box = FieldSeen()
     /// The text a list rule (or sending) last put in the box, so that change is not ruled on again.
     @State private var listWrote: String?
     /// A hardware Return just started a list item. The field leaves itself on that key anyway: this is the field and where its
@@ -100,7 +100,11 @@ struct Composer: View {
                 return
             }
             if dictation.listening, now != dictation.lastWritten || terminal { dictation.cancel() }
-            if case let .list(edit) = change { apply(edit) }
+            if case let .list(edit) = change { apply(edit, from: now) }
+        }
+        // Seen once it has the keyboard, so the "+" menu still knows the cursor's line after the keyboard has gone.
+        .onChange(of: focused) { _, has in
+            if has { Task { _ = textView } }
         }
         .onDisappear { dictation.cancel() }
         .photosPicker(isPresented: $library, selection: $picked, maxSelectionCount: photoRoom(attached: attached.count), selectionBehavior: .ordered, matching: .images)
@@ -194,24 +198,42 @@ struct Composer: View {
         .accessibilityLabel("Add photos, code or a list")
     }
 
-    /// The cursor or selection, counted in characters; nil when the field has none, or one from before the text changed.
+    /// The box's text view: the one being typed into, else the one last seen. The cursor is read and written here, not
+    /// through SwiftUI's selection, which can be from an earlier text (and measuring it against this one crashed).
+    private var textView: UITextView? {
+        if focused, let view = UIResponder.firstNow() as? UITextView, view.isEditable { box.view = view }
+        guard let view = box.view, view.window != nil else { return nil }
+        return view
+    }
+
+    /// The cursor or selection in `text`, counted in characters; nil when the field has none, or holds other words.
     private func cursor(in text: String) -> (from: Int, to: Int)? {
-        guard let selection, case let .selection(range) = selection.indices, range.upperBound <= text.endIndex else { return nil }
-        return (text.distance(from: text.startIndex, to: range.lowerBound), text.distance(from: text.startIndex, to: range.upperBound))
+        guard let view = textView, view.text == text else { return nil }
+        return characterRange(view.selectedRange, in: text)
     }
 
     /// An input method has letters not yet made into words: editing the text now would break them.
     private var composing: Bool { (UIResponder.firstNow() as? UITextInput)?.markedTextRange != nil }
 
-    /// Puts what a list rule worked out into the box, and says so to VoiceOver when a list starts or ends.
-    private func apply(_ edit: ListEdit) {
+    /// Puts what a list rule worked out from `source` into the box, and says so to VoiceOver when a list starts or ends.
+    /// It goes into the text view itself, at once and as typing does: the next key then lands in the new text, and Undo
+    /// can take it back. A field that has moved on since `source` is left alone, so no typed word is ever written over.
+    private func apply(_ edit: ListEdit, from source: String) {
+        let view = textView
+        if let view, view.text != source { return }
+        if let view, view.text != edit.text {
+            listWrote = edit.text
+            let change = fieldChange(from: view.text, to: edit.text)
+            if let start = view.position(from: view.beginningOfDocument, offset: change.range.location),
+               let end = view.position(from: start, offset: change.range.length), let range = view.textRange(from: start, to: end) {
+                view.replace(range, withText: change.text)
+            }
+        }
         if edit.text != text {
             listWrote = edit.text
             text = edit.text
         }
-        let from = edit.text.index(edit.text.startIndex, offsetBy: edit.from, limitedBy: edit.text.endIndex) ?? edit.text.endIndex
-        let to = edit.text.index(edit.text.startIndex, offsetBy: edit.to, limitedBy: edit.text.endIndex) ?? edit.text.endIndex
-        selection = from == to ? TextSelection(insertionPoint: from) : TextSelection(range: from ..< to)
+        view?.selectedRange = fieldRange(from: edit.from, to: edit.to, in: edit.text)
         if let announce = edit.announce {
             AccessibilityNotification.Announcement(announce == .bulleted ? "Bulleted list" : announce == .numbered ? "Numbered list" : "List ended").post()
         }
@@ -219,26 +241,26 @@ struct Composer: View {
 
     private func toggleList(_ kind: ListKind) {
         dictation.cancel()
-        var at = cursor(in: text) ?? (text.count, text.count)
-        // A box not yet tapped says its cursor is at the start; the line meant is the last.
-        if !focused, at == (0, 0) { at = (text.count, text.count) }
+        // A box never tapped has no cursor: the line meant is the last.
+        let view = textView
+        let was = view?.text ?? text
+        let at = view.flatMap { characterRange($0.selectedRange, in: was) } ?? (was.count, was.count)
         focused = true
-        apply(listToggle(text: text, from: at.from, to: at.to, kind: kind))
+        apply(listToggle(text: was, from: at.0, to: at.1, kind: kind), from: was)
     }
 
     /// A hardware keyboard's Return leaves the field; on a list line it starts the next item instead, as the on-screen key does.
     private func returnInList() -> KeyPress.Result {
         // One left from an earlier key must never move the cursor on a later one.
         listReturned = nil
-        guard !terminal, !composing, let at = cursor(in: text) else { return .ignored }
-        var next = text
+        guard !terminal, !composing, let view = textView, let was = view.text,
+              let at = characterRange(view.selectedRange, in: was) else { return .ignored }
+        var next = was
         let from = next.index(next.startIndex, offsetBy: at.from), to = next.index(next.startIndex, offsetBy: at.to)
         next.replaceSubrange(from ..< to, with: "\n")
-        guard let edit = listTyping(old: text, new: next, caret: at.from + 1) else { return .ignored }
-        let field = UIResponder.firstNow() as? UITextView
-        apply(edit)
-        let caret = edit.text.index(edit.text.startIndex, offsetBy: edit.from, limitedBy: edit.text.endIndex) ?? edit.text.endIndex
-        listReturned = (field, NSRange(caret ..< caret, in: edit.text))
+        guard let edit = listTyping(old: was, new: next, caret: at.from + 1) else { return .ignored }
+        apply(edit, from: was)
+        listReturned = (view, fieldRange(from: edit.from, to: edit.to, in: edit.text))
         return .handled
     }
 
@@ -280,13 +302,12 @@ struct Composer: View {
     private func sendAll() {
         dictation.cancel()
         let asCommand = terminal
-        if !asCommand {
-            // The bullets go out as markdown's; what is held above the words is left as it is.
-            let words = sentList(text)
-            listWrote = held.isEmpty ? words : messageWith(held: held, text: words)
-            text = listWrote ?? words
-            held = []
-        }
+        // The box's markers go out as markdown's, in the words and in anything cut from them into a card.
+        let words = sentList(text)
+        let whole = asCommand || held.isEmpty ? words : messageWith(held: held.map(sentList), text: words)
+        listWrote = whole
+        text = whole
+        if !asCommand { held = [] }
         send(asCommand)
     }
 
@@ -408,7 +429,7 @@ struct Composer: View {
                 // The placeholder is drawn here, not by the field, so it can stay away while a message flies out of the box: the box is
                 // empty the moment the bubble lifts, and the words come back only once the bubble has gone.
                 let flying = flights?.inAir == true
-                TextField("", text: $text, selection: $selection, axis: .vertical)
+                TextField("", text: $text, axis: .vertical)
                     .accessibilityLabel(prompt)
                     .overlay(alignment: .topLeading) {
                         if text.isEmpty {
@@ -474,6 +495,11 @@ struct CameraPicker: UIViewControllerRepresentable {
 
         func imagePickerControllerDidCancel(_: UIImagePickerController) { done(nil) }
     }
+}
+
+/// The composer's text view, once seen; not held on to.
+@MainActor private final class FieldSeen {
+    weak var view: UITextView?
 }
 
 extension UIResponder {
