@@ -28,6 +28,9 @@ public enum Request: Codable, Sendable, Hashable {
     case tweakSet(TweakSet)
     /// Plays the waiting Knobs card's animation again in the running app. Only with "shapeitlive".
     case tweakReplay(TweakReplay)
+    /// What the running app looks like, for a Knobs card whose input says `preview`: one picture of its screen, or with `replay`
+    /// the animation played again and filmed. Answers with a `RemoteTweakPreview`. Only with "shapeitlive".
+    case tweakPreview(TweakPreview)
     /// Closes a chat on the Mac, as closing it in the window's sidebar does (its conversation stays in History). Refused while
     /// the chat is working or waiting on someone (stop it first), and for a team's Lead or agent (the window decides that).
     /// Only sent to a Mac whose Welcome lists "close" in `features`: an older Mac ends the connection at a request it doesn't know.
@@ -537,6 +540,38 @@ public enum Request: Codable, Sendable, Hashable {
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(requestId, forKey: .requestId)
+            try c.encode(slot, forKey: .slot)
+        }
+    }
+
+    public struct TweakPreview: Codable, Sendable, Hashable {
+        public var replay: Bool
+        public var requestId: String
+        public var slot: String
+
+        public init(replay: Bool, requestId: String, slot: String) {
+            self.replay = replay
+            self.requestId = requestId
+            self.slot = slot
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case replay
+            case requestId = "request_id"
+            case slot
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            replay = try c.decode(Bool.self, forKey: .replay)
+            requestId = try c.decode(String.self, forKey: .requestId)
+            slot = try c.decode(String.self, forKey: .slot)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(replay, forKey: .replay)
             try c.encode(requestId, forKey: .requestId)
             try c.encode(slot, forKey: .slot)
         }
@@ -2084,6 +2119,7 @@ public enum Request: Codable, Sendable, Hashable {
         case "permission_image": self = .permissionImage(try PermissionImage(from: decoder))
         case "tweak_set": self = .tweakSet(try TweakSet(from: decoder))
         case "tweak_replay": self = .tweakReplay(try TweakReplay(from: decoder))
+        case "tweak_preview": self = .tweakPreview(try TweakPreview(from: decoder))
         case "close": self = .close(try Close(from: decoder))
         case "close_check": self = .closeCheck(try CloseCheck(from: decoder))
         case "rename": self = .rename(try Rename(from: decoder))
@@ -2187,6 +2223,9 @@ public enum Request: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .tweakReplay(payload):
             try c.encode("tweak_replay", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .tweakPreview(payload):
+            try c.encode("tweak_preview", forKey: .tag)
             try payload.encode(to: encoder)
         case let .close(payload):
             try c.encode("close", forKey: .tag)

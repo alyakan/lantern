@@ -217,6 +217,10 @@ impl Host for FixtureHost {
         Box::pin(async { Ok(()) })
     }
 
+    fn tweak_preview(&self, _: &str, _: &str, _: bool) -> BoxFut<Result<Vec<crate::tweaks::Frame>, String>> {
+        Box::pin(async { Err("There is no app in this fixture.".to_string()) })
+    }
+
     fn wake(&self, slot: &str) -> Result<(), String> {
         self.bus.publish(slot, UiEvent::SessionStarted { session_id: format!("session-{slot}"), model: "fixture".into(), cwd: "/Users/you/dev/lantern".into(), permission_mode: "auto".into(), claude_version: "fixture".into() });
         Ok(())

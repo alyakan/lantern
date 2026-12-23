@@ -1098,6 +1098,15 @@ impl remote::gateway::Host for RemoteHost {
         Box::pin(async move { knob_link(&app.state::<AppState>(), &slot, &request_id)?.replay().await })
     }
 
+    fn tweak_preview(&self, slot: &str, request_id: &str, replay: bool) -> remote::gateway::BoxFut<Result<Vec<tweaks::Frame>, String>> {
+        let app = self.app.clone();
+        let (slot, request_id) = (slot.to_string(), request_id.to_string());
+        Box::pin(async move {
+            let link = knob_link(&app.state::<AppState>(), &slot, &request_id)?;
+            preview_of(&link, replay).await
+        })
+    }
+
     fn wake(&self, slot: &str) -> Result<(), String> {
         request_wake(&self.app, &self.app.state::<AppState>(), slot)
     }
@@ -5250,6 +5259,19 @@ async fn tweak_replay(state: State<'_, AppState>, slot: String, request_id: Stri
     knob_link(&state, &slot, &request_id)?.replay().await
 }
 
+/// What a waiting Knobs card's app looks like: its screen as it is, or its animation played again and filmed.
+async fn preview_of(link: &tweaks::KnobLink, replay: bool) -> Result<Vec<tweaks::Frame>, String> {
+    if replay { link.film().await } else { Ok(vec![link.snapshot().await?]) }
+}
+
+/// The picture(s) a Knobs card shows of the running app (the window draws them as it draws a Variations picture).
+#[tauri::command]
+async fn tweak_preview(state: State<'_, AppState>, slot: String, request_id: String, replay: bool) -> Result<remote::protocol::RemoteTweakPreview, String> {
+    let link = knob_link(&state, &slot, &request_id)?;
+    let frames = preview_of(&link, replay).await?;
+    Ok(remote::protocol::RemoteTweakPreview { frames: frames.into_iter().map(|f| remote::protocol::RemoteFrame { data: f.data, at_ms: f.at_ms }).collect() })
+}
+
 #[tauri::command]
 async fn respond_permission(state: State<'_, AppState>, slot: String, request_id: String, allow: bool, message: Option<String>, updated_input: Option<serde_json::Value>) -> Result<(), String> {
     answer_prompt(&state, &slot, &request_id, allow, message, updated_input, remote::SENT_BY_DESKTOP).await
@@ -6874,6 +6896,7 @@ pub fn run() {
             permission_image,
             tweak_set,
             tweak_replay,
+            tweak_preview,
             steps_guide,
             list_open_prs,
             pr_watch,

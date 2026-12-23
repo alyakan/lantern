@@ -164,6 +164,8 @@ pub trait Host: Send + Sync + 'static {
     fn tweak_set(&self, slot: &str, request_id: &str, id: &str, value: f64) -> BoxFut<Result<f64, String>>;
     /// Plays the waiting Knobs card's animation again.
     fn tweak_replay(&self, slot: &str, request_id: &str) -> BoxFut<Result<(), String>>;
+    /// What the running app looks like for the waiting Knobs card: one picture, or (`replay`) its animation played again and filmed.
+    fn tweak_preview(&self, slot: &str, request_id: &str, replay: bool) -> BoxFut<Result<Vec<crate::tweaks::Frame>, String>>;
     fn wake(&self, slot: &str) -> Result<(), String>;
     /// Asks the window to close a chat for a phone (the gateway has checked it is listed and idle, asleep or stopped; the window
     /// checks again, and refuses a team's Lead or agent).
@@ -1909,6 +1911,14 @@ impl<'a> Session<'a> {
                 }
                 host.tweak_replay(&slot, &request_id).await.map(|()| serde_json::Value::Null)
             }
+            Request::TweakPreview { slot, request_id, replay } => {
+                self.chat_known(&slot)?;
+                if !self.shape {
+                    return Err("Update Lantern on your phone to see this.".into());
+                }
+                let frames = host.tweak_preview(&slot, &request_id, replay).await?;
+                Ok(json(&protocol::RemoteTweakPreview { frames: frames.into_iter().map(|f| protocol::RemoteFrame { data: f.data, at_ms: f.at_ms }).collect() }))
+            }
             Request::Wake { slot } => {
                 self.chat_known(&slot)?;
                 host.wake(&slot).map(|()| serde_json::Value::Null)
@@ -2475,6 +2485,15 @@ pub(crate) mod tests {
             let answer = if request_id == "k1" {
                 self.knob_calls.lock().unwrap().push((String::new(), 0.0));
                 Ok(())
+            } else {
+                Err("That card is closed.".to_string())
+            };
+            Box::pin(async move { answer })
+        }
+        fn tweak_preview(&self, _: &str, request_id: &str, replay: bool) -> BoxFut<Result<Vec<crate::tweaks::Frame>, String>> {
+            let answer = if request_id == "k1" {
+                let n = if replay { 3 } else { 1 };
+                Ok((0..n).map(|i| crate::tweaks::Frame { data: "/9j/4AAQSkZJRg==".into(), at_ms: i * 80 }).collect())
             } else {
                 Err("That card is closed.".to_string())
             };
@@ -3381,6 +3400,23 @@ pub(crate) mod tests {
         // A card that is closed, and a chat that isn't open.
         assert!(new.ask(Request::TweakSet { slot: "a".into(), request_id: "gone".into(), id: "radius".into(), value: 1.0 }).await.1.unwrap().contains("closed"));
         assert!(new.ask(Request::TweakReplay { slot: "nope".into(), request_id: "k1".into() }).await.1.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_phone_sees_the_app_a_knobs_card_holds_as_one_picture_or_the_pictures_of_a_replay() {
+        let r = rig();
+        r.hub.opened("a", "/p");
+        let look = |replay: bool, id: &str| Request::TweakPreview { slot: "a".into(), request_id: id.into(), replay };
+        let mut old = paired_saying(&r, &[]).await;
+        assert!(old.ask(look(false, "k1")).await.1.unwrap().contains("Update Lantern"));
+        let mut new = paired_saying(&r, &[protocol::SHAPE_IT_LIVE]).await;
+        let (still, err, _) = new.ask(look(false, "k1")).await;
+        assert!(err.is_none(), "{err:?}");
+        let still: protocol::RemoteTweakPreview = serde_json::from_value(still.unwrap()).unwrap();
+        assert_eq!(still.frames.len(), 1);
+        let film: protocol::RemoteTweakPreview = serde_json::from_value(new.ask(look(true, "k1")).await.0.unwrap()).unwrap();
+        assert_eq!(film.frames.iter().map(|f| f.at_ms).collect::<Vec<_>>(), vec![0, 80, 160]);
+        assert!(new.ask(look(false, "gone")).await.1.unwrap().contains("closed"));
     }
 
     #[tokio::test]

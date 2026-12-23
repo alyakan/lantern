@@ -27,6 +27,7 @@ pub(crate) fn protocol_schemas() -> Vec<(String, Schema)> {
         root::<Controls>(),
         root::<RemoteImage>(),
         root::<RemoteKnobValue>(),
+        root::<RemoteTweakPreview>(),
         root::<RemoteCommand>(),
         root::<RemoteTodo>(),
         root::<RemoteEvent>(),

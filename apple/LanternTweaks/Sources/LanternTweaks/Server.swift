@@ -167,7 +167,7 @@ final class TweakServer: @unchecked Sendable {
                 lock.withLock { admission.failed(from: address, at: Date()) }
                 return
             }
-            let reply = await MainActor.run { [store] in TweakWire.reply(to: line, store: store) }
+            let reply = await TweakWire.answer(to: line, store: store)
             send(connection, reply)
         }
     }

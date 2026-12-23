@@ -64,7 +64,7 @@ fn every_tool() -> String {
 - todo_list, todo_add, todo_done: the user's own to-do list for this project, in the Todos tab (not your checklist). Read it when they mention their to-dos; add items when they ask (a due date makes Lantern remind them); tick one off only when its work is really done. You can't reword, reopen or delete items.
 - request_approval: ask the user to approve one named action that is hard to reverse or outward-facing (merging a pull request, pushing a tag or a branch, publishing a release, deleting something outside your own worktree). It waits for them and returns their answer, with their note. A yes covers exactly that action and nothing more; Lantern does not run it, you do.
 - show_variations: show the user 2 to 4 pictures of the same screen (real builds you photographed with `xcrun simctl io <udid> screenshot`) as a card to swipe through. They pick one, ask for a mix, or say none, and may tap a spot on a picture. It waits and returns what they chose, with their note and the spot.
-- show_knobs: show the user sliders for a RUNNING Debug app's knobs (an app that uses the LanternTweaks package and calls Tweaks.start()), on the Simulator or a device on the local network. They change the app live, press Replay to play an animation again and Keep when it feels right. It waits and returns the kept values: then write them into the code. If the app isn't running it says so at once.",
+- show_knobs: show the user a RUNNING Debug app's knobs (an app that uses the LanternTweaks package and calls Tweaks.start()), on the Simulator or a device on the local network, as plain choices per animation (Snappier, Softer) with the app's screen beside them; the raw sliders are behind Fine-tune. Describe each animation in the user's words (`animations`, `instructions`, `hints`). They change the app live and press Keep when it feels right. It waits and returns the kept values: then write them into the code. If the app isn't running it says so at once.",
     );
     text.push('\n');
     text.push_str(crate::webclaude::CHAT_INSTRUCTIONS);
@@ -163,13 +163,42 @@ fn variations_tool() -> Value {
 fn knobs_tool() -> Value {
     json!({
         "name": crate::shape::KNOBS_TOOL,
-        "description": "Show the user sliders for the knobs (corner radius, padding, spring bounce, haptic strength...) of a RUNNING Debug app that uses the LanternTweaks package and has called Tweaks.start(), on the iOS Simulator or on a device on the local network, and wait. They drag the sliders (the running app changes at once, no rebuild), press Replay to play an animation again, and press Keep when it feels right. Returns the values they kept: then write them into the code. Closing the card puts the app back as it was. The app must be running with the screen on that reads the knobs (Tweaks.number(...)); if it isn't, the result is an error saying so. For a device give `host` (an address on the local network) and `port`; leave both out for the Simulator.",
+        "description": "Show the user the knobs (corner radius, padding, spring bounce, haptic strength...) of a RUNNING Debug app that uses the LanternTweaks package and has called Tweaks.start(), on the iOS Simulator or on a device on the local network, and wait. The user may have never heard what a spring or a damping is, so write the card for them: give `instructions` (one line on what to do in the app to see the animation: \"Tap Send in the Simulator; watch the bubble travel\"), and describe each animation under `animations` with its plain name (\"How the checklist opens\"), what to watch, worded to finish the sentence \"Watch ...\" (\"how the line grows into the list\") and 2 or 3 plain `choices` that set its knobs together (\"Snappier\", \"Softer\"; the card adds \"As is\" itself). Choosing one plays the animation inside the card, next to the controls, which also show the app's screen (and replay the animation in it). The raw sliders sit behind \"Fine-tune\", where each knob's `hints` line says in a few plain words what it changes. A knob left out of `animations` is shown as a slider with its hint. They press Keep when it feels right. Returns the values they kept: then write them into the code. Closing the card puts the app back as it was. The app must be running with the screen on that reads the knobs (Tweaks.number(...)); if it isn't, the result is an error saying so. For a device give `host` (an address on the local network) and `port`; leave both out for the Simulator.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "app": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The app's bundle identifier: \"com.example.MyApp\"."},
                 "title": {"type": "string", "minLength": 1, "maxLength": 120, "description": "What is being tuned, on one line: \"Readiness card\". Defaults to the app."},
                 "tweaks": {"type": "array", "maxItems": 64, "items": {"type": "string", "maxLength": 60}, "description": "Only these knobs, by name. Leave out for all of the app's knobs."},
+                "instructions": {"type": "string", "minLength": 1, "maxLength": 200, "description": "One line on what to do in the app to see the animation: \"Tap Send in the Simulator; watch the bubble travel\"."},
+                "hints": {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 120}, "description": "A few plain words for each knob, by its name, on what it changes: {\"Spring bounce\": \"how much the bubble overshoots before it settles\"}."},
+                "animations": {
+                    "type": "array", "maxItems": 16,
+                    "description": "The knobs grouped by what the user sees move, one animation at a time.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "minLength": 1, "maxLength": 60, "description": "What it is, in the user's words: \"How the checklist opens\"."},
+                            "watch": {"type": "string", "maxLength": 140, "description": "What to watch, worded to finish the sentence \"Watch ...\": \"how the line grows into the list\"."},
+                            "knobs": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "maxLength": 60}, "description": "Which of the card's knobs make this animation, by name."},
+                            "choices": {
+                                "type": "array", "maxItems": 4,
+                                "description": "2 or 3 plain choices, each setting some of the knobs together. The card adds \"As is\" (the values the app started with).",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string", "minLength": 1, "maxLength": 24, "description": "One or two plain words: \"Snappier\", \"Softer\"."},
+                                        "values": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Knob name to the value this choice sets."}
+                                    },
+                                    "required": ["label", "values"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        },
+                        "required": ["name", "knobs"],
+                        "additionalProperties": false
+                    }
+                },
                 "host": {"type": "string", "maxLength": 253, "description": "A device's address on the local network (192.168.x.x or name.local), only if the user has listed that app at that address in Lantern's tokens.json (else it is refused and nothing is dialled). Leave out for the Simulator."},
                 "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "description": "The port the device's app listens on (printed in its console). Needed with host."}
             },

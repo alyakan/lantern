@@ -83,6 +83,23 @@ pub struct RemoteKnobValue {
     pub value: f64,
 }
 
+/// One picture of a running app's screen, for a Knobs card: a JPEG in base64, and how many milliseconds into the film it was taken.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteFrame {
+    pub data: String,
+    pub at_ms: u32,
+}
+
+/// What `TweakPreview` answers: one picture of the app (the screen as it is), or the pictures of a replay, in order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteTweakPreview {
+    pub frames: Vec<RemoteFrame>,
+}
+
 /// How many pictures one message may carry.
 pub const IMAGES_MAX: usize = 4;
 /// The largest one picture may be, and all of a message's together, in bytes once decoded. Claude takes 5 MB a picture; the
@@ -1748,6 +1765,9 @@ pub enum Request {
     TweakSet { slot: String, request_id: String, id: String, value: f64 },
     /// Plays the waiting Knobs card's animation again in the running app. Only with "shapeitlive".
     TweakReplay { slot: String, request_id: String },
+    /// What the running app looks like, for a Knobs card whose input says `preview`: one picture of its screen, or with `replay`
+    /// the animation played again and filmed. Answers with a `RemoteTweakPreview`. Only with "shapeitlive".
+    TweakPreview { slot: String, request_id: String, replay: bool },
     /// Closes a chat on the Mac, as closing it in the window's sidebar does (its conversation stays in History). Refused while
     /// the chat is working or waiting on someone (stop it first), and for a team's Lead or agent (the window decides that).
     /// Only sent to a Mac whose Welcome lists "close" in `features`: an older Mac ends the connection at a request it doesn't know.
@@ -2373,6 +2393,8 @@ mod tests {
         assert_eq!(serde_json::to_value(&set).unwrap(), serde_json::json!({"op": "tweak_set", "slot": "a", "request_id": "k1", "id": "radius", "value": 12.5}));
         let replay: Request = serde_json::from_str(r#"{"op":"tweak_replay","slot":"a","request_id":"k1"}"#).unwrap();
         assert_eq!(replay, Request::TweakReplay { slot: "a".into(), request_id: "k1".into() });
+        let look: Request = serde_json::from_str(r#"{"op":"tweak_preview","slot":"a","request_id":"k1","replay":true}"#).unwrap();
+        assert_eq!(look, Request::TweakPreview { slot: "a".into(), request_id: "k1".into(), replay: true });
         // A knob takes a number, never a word.
         assert!(serde_json::from_str::<Request>(r#"{"op":"tweak_set","slot":"a","request_id":"k1","id":"radius","value":"big"}"#).is_err());
         let now = RemoteKnobValue { value: 4.0 };

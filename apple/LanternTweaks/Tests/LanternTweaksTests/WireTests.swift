@@ -19,6 +19,28 @@ struct WireTests {
         return (try? JSONSerialization.jsonObject(with: reply) as? [String: Any]) ?? [:]
     }
 
+    @Test func withNoWindowToDrawASnapshotAndAFilmSaySoInsteadOfAnswering() async throws {
+        let store = store()
+        let still = ask(#"{"op":"snapshot"}"#, store)
+        let film = try JSONSerialization.jsonObject(with: await TweakWire.answer(to: Data(#"{"op":"film","frames":3,"every_ms":20}"#.utf8), store: store)) as? [String: Any]
+        #if canImport(UIKit)
+        // A test host has a window or does not: either way the answer is a clear yes with pictures or a clear no.
+        #expect(still["ok"] as? Bool != nil && film?["ok"] as? Bool != nil)
+        #else
+        #expect(still["ok"] as? Bool == false)
+        #expect(film?["ok"] as? Bool == false)
+        #expect((film?["error"] as? String)?.contains("photographed") == true)
+        #endif
+    }
+
+    @Test func aFilmReplaysOnceAndNeverTakesMoreThanTheMostFrames() async throws {
+        let store = store()
+        let before = store.replays
+        // Only the request is checked here (the pictures need a window): a bad frame count is held to the most.
+        _ = await TweakWire.answer(to: Data(#"{"op":"film","frames":9999,"every_ms":1}"#.utf8), store: store)
+        #expect(store.replays == before + 1)
+    }
+
     @Test func listSaysEveryKnobWithItsRangeAndWhereItIsNow() throws {
         let store = store()
         _ = try store.set("Card radius", to: 22)

@@ -65,8 +65,9 @@ enum TweakAuth {
     }
 }
 
-/// What the Mac may ask once it has proved itself: list the knobs, set one to a number, replay, and name the tagged view at a spot. Nothing else is understood, and
-/// nothing here reads a path, runs code or touches anything but the store.
+/// What the Mac may ask once it has proved itself: list the knobs, set one to a number, replay, name the tagged view at a spot, and
+/// take a picture of the app's own screen (once, or filmed while the animation replays). Nothing else is understood, and nothing
+/// here reads a path, runs code or touches anything but the store and the app's own window.
 @MainActor
 enum TweakWire {
     private struct Request: Decodable {
@@ -75,6 +76,19 @@ enum TweakWire {
         let value: Double?
         let x: Double?
         let y: Double?
+        let frames: Int?
+        let every_ms: Int?
+    }
+
+    /// Answers a line, playing and filming an animation for `film` (which takes a moment) and the rest at once.
+    static func answer(to line: Data, store: TweakStore, tags: TagRegistry = .shared) async -> Data {
+        if let request = try? JSONDecoder().decode(Request.self, from: line), request.op == "film" {
+            guard let shots = await TweakShot.film(frames: request.frames ?? 10, everyMs: request.every_ms ?? 80, replay: { store.replay() }) else {
+                return failure("The screen can't be photographed right now.")
+            }
+            return encode(["ok": true, "frames": shots])
+        }
+        return reply(to: line, store: store, tags: tags)
     }
 
     static func reply(to line: Data, store: TweakStore, tags: TagRegistry = .shared) -> Data {
@@ -95,6 +109,9 @@ enum TweakWire {
         case "replay":
             store.replay()
             return encode(["ok": true])
+        case "snapshot":
+            guard let jpeg = TweakShot.jpeg() else { return failure("The screen can't be photographed right now.") }
+            return encode(["ok": true, "image": jpeg.base64EncodedString()])
         case "hit":
             guard let x = request.x, let y = request.y, (0...1).contains(x), (0...1).contains(y) else {
                 return failure("A hit needs x and y, each from 0 to 1.")

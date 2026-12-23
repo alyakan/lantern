@@ -103,6 +103,25 @@ struct ServerTests {
         #expect(store.value("Card radius") == 18)
     }
 
+    @Test func aPictureOfTheScreenIsNeverGivenBeforeProofAndIsAnsweredAfterIt() async throws {
+        let (server, _, port) = try await start()
+        defer { server.stop() }
+        for request in [#"{"op":"snapshot"}"#, #"{"op":"film","frames":3,"every_ms":50}"#] {
+            let eager = try await LineClient(port: port)
+            _ = await eager.line()
+            eager.send(request)
+            #expect(await eager.line() == nil, "closed with no picture, no answer at all")
+        }
+        let client = try await LineClient(port: port)
+        #expect(await signIn(client))
+        client.send(#"{"op":"snapshot"}"#)
+        let still = await client.line()
+        // Without a window to draw (a test run) the app says so, and the connection stays usable.
+        #expect(still?["ok"] as? Bool == false && still?["error"] is String)
+        client.send(#"{"op":"list"}"#)
+        #expect((await client.line()?["tweaks"] as? [[String: Any]])?.count == 1)
+    }
+
     @Test func afterManyWrongProofsThatAddressIsShutOutForAWhileAndThenLetBackIn() async throws {
         var limits = Admission.Limits()
         limits.window = 1.5
