@@ -884,7 +884,7 @@ mod tests {
         assert!(bridge.knobs("perm-nope").is_none());
         let values = link.keep().await.unwrap();
         assert_eq!(values[0], ("Card radius".to_string(), 24.0));
-        let answer = crate::tweaks::keep_message(&values);
+        let answer = crate::tweaks::keep_message(&values, false);
         let answered = bridge.respond(&id, true, Some(answer.clone()), None);
         assert!(answered);
         crate::shape::card_done(Some(link), true, answered);

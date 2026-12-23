@@ -165,7 +165,7 @@ pub trait Host: Send + Sync + 'static {
     /// Plays the waiting Knobs card's animation again.
     fn tweak_replay(&self, slot: &str, request_id: &str) -> BoxFut<Result<(), String>>;
     /// What the running app looks like for the waiting Knobs card: one picture, or (`replay`) its animation played again and filmed.
-    fn tweak_preview(&self, slot: &str, request_id: &str, replay: bool) -> BoxFut<Result<Vec<crate::tweaks::Frame>, String>>;
+    fn tweak_preview(&self, slot: &str, request_id: &str, replay: bool, video: bool) -> BoxFut<Result<crate::tweaks::Look, String>>;
     fn wake(&self, slot: &str) -> Result<(), String>;
     /// Asks the window to close a chat for a phone (the gateway has checked it is listed and idle, asleep or stopped; the window
     /// checks again, and refuses a team's Lead or agent).
@@ -1043,13 +1043,13 @@ impl Gateway {
 
     /// A project's release card (Request::Ship).
     /// What the app a waiting Knobs card holds looks like (Request::TweakPreview), for a phone that says it can show it.
-    async fn tweak_preview(&self, shape: bool, slot: String, request_id: String, replay: bool) -> Result<serde_json::Value, String> {
+    async fn tweak_preview(&self, shape: bool, video: bool, slot: String, request_id: String, replay: bool) -> Result<serde_json::Value, String> {
         self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
         if !shape {
             return Err("Update Lantern on your phone to see this.".into());
         }
-        let frames = self.host.tweak_preview(&slot, &request_id, replay).await?;
-        serde_json::to_value(protocol::RemoteTweakPreview { frames: frames.into_iter().map(|f| protocol::RemoteFrame { data: f.data, at_ms: f.at_ms }).collect() }).map_err(|e| e.to_string())
+        let look = self.host.tweak_preview(&slot, &request_id, replay, video).await?;
+        serde_json::to_value(protocol::RemoteTweakPreview::from(look)).map_err(|e| e.to_string())
     }
 
     async fn ship(&self, said: bool, folder: String) -> Result<serde_json::Value, String> {
@@ -1342,6 +1342,7 @@ impl Gateway {
         let (extras, desk, single, work) = (said(protocol::PHONE_EXTRAS), said(protocol::PHONE_DESK), said(protocol::PHONE_SINGLE), said(protocol::PHONE_WORK));
         let web = said(protocol::PHONE_WEB);
         let shape = said(protocol::SHAPE_IT_LIVE);
+        let clips = said(protocol::TWEAK_VIDEO);
         let ship = said(protocol::PHONE_SHIP);
         drop(permit);
         let id = self.next.fetch_add(1, Ordering::SeqCst);
@@ -1354,7 +1355,7 @@ impl Gateway {
         }
         self.store.seen(&device, (self.now)());
         self.changed();
-        let mut session = Session { gw: &self, device: device.clone(), extras, shape, ship, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
+        let mut session = Session { gw: &self, device: device.clone(), extras, shape, clips, ship, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
         let _ = session.run(&mut link, &mut channel, &mut killed).await;
         self.conns.lock().unwrap().remove(&id);
         self.store.seen(&device, (self.now)());
@@ -1466,6 +1467,8 @@ struct Session<'a> {
     extras: bool,
     /// Whether it can read version and knob cards (protocol::SHAPE_IT_LIVE): without it they reach it as "needs the desktop".
     shape: bool,
+    /// Whether it can play a replay as a video (protocol::TWEAK_VIDEO): without it a replay reaches it as pictures.
+    clips: bool,
     /// Whether it can show a release's card (protocol::PHONE_SHIP): without it every Ship request is refused.
     ship: bool,
     provider_usage: bool,
@@ -1550,6 +1553,10 @@ impl<'a> Session<'a> {
         // connection, which stops what they were waiting on.
         let gw: &'a Gateway = self.gw;
         let mut slow: FuturesUnordered<Slow<'a>> = FuturesUnordered::new();
+        // A Knobs card's looks at its app (Request::TweakPreview): one being answered and at most one waiting. A newer one
+        // takes the waiting one's place, which is answered with nothing, so a phone tapping quickly never stacks up recordings.
+        let mut looking: Option<Slow<'a>> = None;
+        let mut next_look: Option<(u64, String, String, bool)> = None;
         self.send_chats(link, channel, true)?;
         self.send_plan(link, channel)?;
         self.send_desk(link, channel)?;
@@ -1574,11 +1581,14 @@ impl<'a> Session<'a> {
                         Request::DeskTalk { desk, text, history } => slow.push(Box::pin(async move { (id, gw.desk_talk(desk, text, history).await) })),
                         Request::DeskReply { desk, slot, text, after } => slow.push(Box::pin(async move { (id, gw.desk_reply(desk, slot, text, after).await) })),
                         Request::ReviewDiff { slot, path } => slow.push(Box::pin(async move { (id, gw.review_diff(slot, path).await) })),
-                        // A film takes seconds: a Keep or a turn sent after it is not to wait behind it. Never refused for the
-                        // others in flight (the card holds them to one at a time), so the newest look at the app always comes.
+                        // A replay takes seconds: a Keep or a turn sent after it is not to wait behind it. Never refused for the
+                        // others in flight, so the newest look at the app always comes.
                         Request::TweakPreview { slot, request_id, replay } => {
-                            let shape = self.shape;
-                            slow.push(Box::pin(async move { (id, gw.tweak_preview(shape, slot, request_id, replay).await) }));
+                            if looking.is_none() {
+                                looking = Some(self.look(id, slot, request_id, replay));
+                            } else if let Some((old, ..)) = next_look.replace((id, slot, request_id, replay)) {
+                                respond(link, channel, old, serde_json::to_value(protocol::RemoteTweakPreview { frames: Vec::new(), video: None }).map_err(|e| e.to_string()))?;
+                            }
                         }
                         Request::Diff { slot, path, scope } => slow.push(Box::pin(async move { (id, gw.file_diff(slot, path, scope).await) })),
                         Request::Changes { slot, scope } => slow.push(Box::pin(async move { (id, gw.changes(slot, scope).await) })),
@@ -1636,6 +1646,10 @@ impl<'a> Session<'a> {
                     }
                 }
                 Some((id, answer)) = slow.next(), if !slow.is_empty() => respond(link, channel, id, answer)?,
+                (id, answer) = async { looking.as_mut().expect("looking").await }, if looking.is_some() => {
+                    looking = next_look.take().map(|(id, slot, request_id, replay)| self.look(id, slot, request_id, replay));
+                    respond(link, channel, id, answer)?;
+                }
                 ev = events.recv() => match ev {
                     Ok(ev) => self.forward(link, channel, &ev)?,
                     // Fell behind the bus: each chat it follows starts over from the hub.
@@ -1659,6 +1673,12 @@ impl<'a> Session<'a> {
                 }
             }
         }
+    }
+
+    /// One look at a waiting Knobs card's app, to be answered beside the loop.
+    fn look(&self, id: u64, slot: String, request_id: String, replay: bool) -> Slow<'a> {
+        let (gw, shape, clips) = (self.gw, self.shape, self.clips);
+        Box::pin(async move { (id, gw.tweak_preview(shape, clips, slot, request_id, replay).await) })
     }
 
     fn forward(&mut self, link: &Link, channel: &mut Channel, ev: &BusEvent) -> Result<(), String> {
@@ -2253,7 +2273,7 @@ impl<'a> Session<'a> {
             Request::DeskTalk { desk, text, history } => self.gw.desk_talk(desk, text, history).await,
             Request::DeskReply { desk, slot, text, after } => self.gw.desk_reply(desk, slot, text, after).await,
             // Answered beside the loop (see `run`); here for completeness.
-            Request::TweakPreview { slot, request_id, replay } => self.gw.tweak_preview(self.shape, slot, request_id, replay).await,
+            Request::TweakPreview { slot, request_id, replay } => self.gw.tweak_preview(self.shape, self.clips, slot, request_id, replay).await,
             Request::PushToken { token } => self.gw.store.set_push_token(&self.device, &token).map(|()| serde_json::Value::Null),
             Request::PushKey { key } => self.gw.store.set_push_key(&self.device, &key).map(|()| serde_json::Value::Null),
             Request::LiveActivity { start_token, card } => {
@@ -2439,6 +2459,7 @@ pub(crate) mod tests {
         pub review_delay: Mutex<Duration>,
         /// How long the app of a Knobs card takes to show itself (a film).
         pub preview_delay: Mutex<Duration>,
+        pub looks: Mutex<Vec<(bool, bool)>>,
         /// What the Desk's router answers, and what it was shown each time (the chats and the projects); what History's search finds.
         pub desk_answer: Mutex<Option<crate::desk::Route>>,
         pub desk_shown: Mutex<Vec<(Vec<crate::desk::Candidate>, Vec<String>)>>,
@@ -2502,10 +2523,12 @@ pub(crate) mod tests {
             };
             Box::pin(async move { answer })
         }
-        fn tweak_preview(&self, _: &str, request_id: &str, replay: bool) -> BoxFut<Result<Vec<crate::tweaks::Frame>, String>> {
+        fn tweak_preview(&self, _: &str, request_id: &str, replay: bool, video: bool) -> BoxFut<Result<crate::tweaks::Look, String>> {
+            self.looks.lock().unwrap().push((replay, video));
             let answer = if request_id == "k1" {
-                let n = if replay { 3 } else { 1 };
-                Ok((0..n).map(|i| crate::tweaks::Frame { data: "/9j/4AAQSkZJRg==".into(), at_ms: i * 80 }).collect())
+                let clip = (replay && video).then(|| crate::tweaks::Video { data: "AAAA".into(), width: 414, height: 900, duration_ms: 1200 });
+                let n = if replay && !video { 3 } else { 1 };
+                Ok(crate::tweaks::Look { frames: (0..n).map(|i| crate::tweaks::Frame { data: "/9j/4AAQSkZJRg==".into(), at_ms: i * 80 }).collect(), video: clip })
             } else {
                 Err("That card is closed.".to_string())
             };
@@ -3436,24 +3459,52 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_film_being_taken_doesnt_stop_that_phone_keeping_or_turning_meanwhile() {
+    async fn a_phone_that_can_play_a_video_gets_one_and_an_older_phone_gets_pictures() {
+        let r = rig();
+        r.hub.opened("a", "/p");
+        let replay = Request::TweakPreview { slot: "a".into(), request_id: "k1".into(), replay: true };
+        let mut old = paired_saying(&r, &[protocol::SHAPE_IT_LIVE]).await;
+        let film: protocol::RemoteTweakPreview = serde_json::from_value(old.ask(replay.clone()).await.0.unwrap()).unwrap();
+        assert!(film.video.is_none());
+        assert_eq!(film.frames.len(), 3);
+        let mut new = paired_saying(&r, &[protocol::SHAPE_IT_LIVE, protocol::TWEAK_VIDEO]).await;
+        let answer = new.ask(replay).await.0.unwrap();
+        let clip: protocol::RemoteTweakPreview = serde_json::from_value(answer.clone()).unwrap();
+        assert_eq!(clip.video.unwrap().duration_ms, 1200);
+        assert_eq!(clip.frames.len(), 1);
+        assert_eq!(*r.host.looks.lock().unwrap(), vec![(true, false), (true, true)]);
+        // Pictures are sent as they always were: no `video` at all, so an older phone reads them.
+        assert!(!serde_json::to_string(&film).unwrap().contains("video"));
+    }
+
+    #[tokio::test]
+    async fn looks_at_an_app_stack_no_higher_than_one_being_taken_and_the_newest_waiting() {
         let r = rig();
         r.hub.opened("a", "/p");
         *r.host.preview_delay.lock().unwrap() = Duration::from_millis(600);
         let mut p = paired_saying(&r, &[protocol::SHAPE_IT_LIVE]).await;
         // More than SLOW_AT_ONCE: choices tapped quickly are all answered, none refused.
-        for id in 100..104 {
+        for id in 100..105 {
             p.send(&ClientMessage::Request { id, request: Request::TweakPreview { slot: "a".into(), request_id: "k1".into(), replay: true } });
         }
-        p.send(&ClientMessage::Request { id: 104, request: Request::ListChats });
-        let mut order = Vec::new();
-        while order.len() < 5 {
-            if let ServerMessage::Response { id, error, .. } = p.next().await.expect("something") {
+        p.send(&ClientMessage::Request { id: 105, request: Request::ListChats });
+        let mut answers = Vec::new();
+        while answers.len() < 6 {
+            if let ServerMessage::Response { id, ok, error } = p.next().await.expect("something") {
                 assert_eq!(error, None, "request {id}");
-                order.push(id);
+                answers.push((id, ok));
             }
         }
-        assert_eq!(order[0], 104, "a quick request is answered while the films are taken: {order:?}");
+        let order: Vec<u64> = answers.iter().map(|a| a.0).collect();
+        let frames = |id: u64| {
+            let ok = answers.iter().find(|a| a.0 == id).unwrap().1.clone().unwrap();
+            serde_json::from_value::<protocol::RemoteTweakPreview>(ok).unwrap().frames.len()
+        };
+        // The three in the middle each lost their place to a newer one, at once and with nothing; the first and the last were taken.
+        assert_eq!(&order[..4], &[101, 102, 103, 105], "{order:?}");
+        assert_eq!([frames(101), frames(102), frames(103)], [0, 0, 0]);
+        assert_eq!([frames(100), frames(104)], [3, 3]);
+        assert_eq!(r.host.looks.lock().unwrap().len(), 2, "the app was looked at twice, not five times");
     }
 
     #[tokio::test]
