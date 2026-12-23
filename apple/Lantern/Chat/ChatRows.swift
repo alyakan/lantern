@@ -340,6 +340,10 @@ private struct PageCard: View {
     @Environment(\.theme) private var theme
     /// How tall the buttons are once drawn, so they can close to nothing from that height.
     @State private var actionsHeight: CGFloat?
+    /// The buttons have faded (once answered) and their height now closes: the fade comes first, so no half-drawn button is ever
+    /// seen at the card's foot while it shrinks.
+    @State private var closed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceSetting
 
     var body: some View {
         // Spaced by hand (a stack's own spacing stays between a view that has closed to nothing and what is above it), so the gap above
@@ -385,8 +389,16 @@ private struct PageCard: View {
                 .allowsHitTesting(row.live)
                 // Answered, the closed buttons are not there for VoiceOver either.
                 .accessibilityHidden(!row.live)
-                .frame(height: row.live ? actionsHeight : 0, alignment: .top)
+                .frame(height: row.live || !closed ? actionsHeight : 0, alignment: .top)
                 .clipped()
+                .task(id: row.live) {
+                    guard !row.live else {
+                        closed = false
+                        return
+                    }
+                    try? await Task.sleep(for: .seconds(0.14 * Motion.slow))
+                    withAnimation(Motion.arrival(reduce: Motion.reduced(reduceSetting))) { closed = true }
+                }
             }
         }
         .padding(16)
