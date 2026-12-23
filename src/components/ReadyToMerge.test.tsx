@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteThreadStory } from "../../shared/protocol/generated/RemoteThreadStory";
+import { api } from "../api";
 import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
 import type { MergeProposal } from "../store";
 import { ReadyToMerge } from "./ReadyToMerge";
@@ -95,8 +96,20 @@ describe("the Ready to merge sheet", () => {
     expect(screen.getByRole("region", { name: "The reviewer" }).textContent).toContain("one nit about naming");
   });
 
-  it("merges to main through the merge approval", () => {
+  it("formats the summary and the reviewer's prose, and leaves names and paths as they are", () => {
+    const container = document.body;
+    show({ ...proposal, summary: "Adds **retries** to `fetch`.\n\nRenames __init__.py too.", verdict: "Looks *right*." }, story());
+    const summary = container.querySelector(".rtm-summary")!;
+    expect([...summary.querySelectorAll(".agent-p")].map((p) => p.textContent)).toEqual(["Adds retries to fetch.", "Renames __init__.py too."]);
+    expect(summary.querySelector("strong")?.textContent).toBe("retries");
+    expect(container.querySelector(".rtm-verdict em")?.textContent).toBe("right");
+    expect(container.querySelector(".rtm-file .agent-p, .rtm-name .agent-p, .rtm-tests .agent-p")).toBeNull();
+  });
+
+  it("merges to main through the merge approval", async () => {
+    vi.spyOn(api, "mergeTestsInfo").mockResolvedValue({ project: "/repo", detected: null, running: null, last: null });
     const { a } = show(proposal, story());
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Merge to main" }));
     expect(a.approveMerge).toHaveBeenCalledWith("w1");
   });

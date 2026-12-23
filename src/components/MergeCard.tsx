@@ -6,6 +6,7 @@ import type { CloseAgreed, CloseCheck } from "../types";
 import { testsHeadline } from "../lib/mergeTests";
 import { SlotContext } from "../lib/slot";
 import { useMergeTests } from "../lib/useMergeTests";
+import { AgentText } from "./AgentText";
 import type { MergeProposal } from "../store";
 import { MergeTestsBar } from "./MergeTestsBar";
 
@@ -17,11 +18,19 @@ const NEW_MS = 2000;
 
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "That didn't work.");
 
-type Confirming = "failed" | "running" | null;
+type Confirming = "failed" | "running" | "unread" | null;
+
+/** What is asked once more before merging, by why it is asked. */
+export const MERGE_ASK: Record<NonNullable<Confirming>, string> = {
+  failed: "Tests failed: merge anyway?",
+  running: "Tests are still running: merge anyway?",
+  unread: "The tests' result couldn't be read: merge anyway?",
+};
 
 /**
  * Approving a proposal: `approve` merges; `onApprove` first lets tests that passed, never ran, or are out of date (the branch
- * changed since) through, and asks once more (`setConfirming`) over ones still going or that failed on this very branch.
+ * changed since) through, and asks once more (`setConfirming`) over ones still going or that failed on this very branch, or
+ * whose result can't be read at all: what hasn't loaded is never taken to mean they never ran.
  * A yes is only ever to the proposal as it was on screen: one that changes takes the question with it.
  */
 function useApproval(proposal: MergeProposal, tests: ReturnType<typeof useMergeTests>, actions: ReturnType<typeof useNodeActions>) {
@@ -43,6 +52,10 @@ function useApproval(proposal: MergeProposal, tests: ReturnType<typeof useMergeT
   // Whatever came of an approval (merged, conflicts, a checkout with changes), the buttons come back to answer again.
   useEffect(() => setBusy(false), [proposal.status, proposal.problem, proposal.attempts]);
   useEffect(() => setConfirming(null), [shown]);
+  // The result turned up after all: that question is over, and the card shows what it says.
+  useEffect(() => {
+    if (confirming === "unread" && tests.info) setConfirming(null);
+  }, [confirming, tests.info]);
   const approve = () => {
     setBusy(true);
     actions.approveMerge(proposal.worker);
@@ -51,7 +64,7 @@ function useApproval(proposal: MergeProposal, tests: ReturnType<typeof useMergeT
     if (looking.current) return;
     const last = tests.info?.last;
     if (tests.going) return setConfirming("running");
-    if (!last || last.stale || last.result === "passed") return approve();
+    if (tests.info && (!last || last.stale || last.result === "passed")) return approve();
     looking.current = true;
     setChecking(true);
     // Looked at again first: a thread may have fixed the branch since the user last looked at the card.
@@ -62,8 +75,9 @@ function useApproval(proposal: MergeProposal, tests: ReturnType<typeof useMergeT
       setChecking(false);
       if (latest.current !== shown) return;
       const now = fresh ?? tests.info;
-      if (now?.running) setConfirming("running");
-      else if (now?.last && !now.last.stale && now.last.result !== "passed") setConfirming("failed");
+      if (!now) setConfirming("unread");
+      else if (now.running) setConfirming("running");
+      else if (now.last && !now.last.stale && now.last.result !== "passed") setConfirming("failed");
       else approve();
     });
   };
@@ -222,7 +236,7 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
       )}
       {proposal.summary && (
         <p className="merge-summary">
-          <span className="merge-from">The Lead says:</span> {proposal.summary}
+          <span className="merge-from">The Lead says:</span> <AgentText>{proposal.summary}</AgentText>
         </p>
       )}
       {proposal.loose.length > 0 && (
@@ -244,7 +258,7 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
         <div
           className="merge-confirm"
           role="alertdialog"
-          aria-label={confirming === "failed" ? "Tests failed: merge anyway?" : "Tests are still running: merge anyway?"}
+          aria-label={MERGE_ASK[confirming]}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.stopPropagation();
@@ -253,7 +267,7 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
           }}
         >
           <p className="merge-problem">
-            {confirming === "failed" ? "Tests failed: merge anyway?" : "The tests are still running: merge anyway?"}
+            {confirming === "running" ? "The tests are still running: merge anyway?" : MERGE_ASK[confirming]}
           </p>
           <p className="merge-note">
             {confirming === "failed" && tests.info?.last ? `${testsHeadline(tests.info.last)}. ` : ""}

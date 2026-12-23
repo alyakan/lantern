@@ -85,6 +85,10 @@ const TITLES: Record<ThreadGroupKey, string> = { waiting: "Waiting on you", read
 const ORDER: ThreadGroupKey[] = ["waiting", "ready", "working", "idle", "resolved"];
 
 /** A question or a prompt beats a merge to approve, which beats the rest; a resolved thread that still needs you isn't folded away. */
+/** A thread's dot, the same in the panel and the popover: green is only a branch waiting to be merged, and idle is quiet. */
+export const threadDot = (row: Pick<ThreadRow, "status">, group: ThreadGroupKey) =>
+  `node-dot thread-dot ${group === "resolved" ? "ended" : group === "ready" && row.status !== "failed" ? "ready" : row.status}`;
+
 const groupOf = (status: NodeStatus, readyToMerge: boolean, resolved: boolean): ThreadGroupKey => {
   if (status === "waiting") return "waiting";
   if (resolved) return "resolved";

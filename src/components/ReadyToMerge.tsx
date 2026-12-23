@@ -6,7 +6,8 @@ import { mergeSheet } from "../lib/story";
 import type { MergeProposal } from "../store";
 import type { CloseAgreed } from "../types";
 import { isOccupied } from "../lib/tidySetting";
-import { useMergeApproval } from "./MergeCard";
+import { AgentText } from "./AgentText";
+import { MERGE_ASK, useMergeApproval } from "./MergeCard";
 import { Thumbnails } from "./ThreadStory";
 
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "That didn't work.");
@@ -36,6 +37,7 @@ export function ReadyToMerge({ proposal, story, onClose }: { proposal: MergeProp
   const added = proposal.files.reduce((n, f) => n + f.added, 0);
   const removed = proposal.files.reduce((n, f) => n + f.removed, 0);
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const summary = proposal.summary || sheet?.summary;
   const verdict = proposal.verdict ?? sheet?.verdict ?? null;
   const testsFailed = sheet?.testsFailed ?? false;
   const FILES_SHOWN = 6;
@@ -78,7 +80,11 @@ export function ReadyToMerge({ proposal, story, onClose }: { proposal: MergeProp
       <div className="rtm" role="dialog" aria-modal="true" aria-labelledby={title} ref={box} tabIndex={-1}>
         <h2 id={title}>Ready to merge</h2>
         <div className="rtm-name">{proposal.name}</div>
-        {(proposal.summary || sheet?.summary) && <p className="rtm-summary">{proposal.summary || sheet?.summary}</p>}
+        {summary && (
+          <div className="rtm-summary">
+            <AgentText>{summary}</AgentText>
+          </div>
+        )}
 
         <section className="rtm-card" aria-label="What changed">
           <h3>What changed</h3>
@@ -126,7 +132,9 @@ export function ReadyToMerge({ proposal, story, onClose }: { proposal: MergeProp
         {verdict && (
           <section className="rtm-card" aria-label="The reviewer">
             <h3>The reviewer</h3>
-            <p className="rtm-verdict">{verdict}</p>
+            <div className="rtm-verdict">
+              <AgentText>{verdict}</AgentText>
+            </div>
           </section>
         )}
 
@@ -150,8 +158,8 @@ export function ReadyToMerge({ proposal, story, onClose }: { proposal: MergeProp
             </div>
           </div>
         ) : open && m.confirming ? (
-          <div className="tp-confirm" role="alertdialog" aria-label={m.confirming === "failed" ? "Tests failed: merge anyway?" : "Tests are still running: merge anyway?"}>
-            <span className="tp-problem">{m.confirming === "failed" ? "Tests failed: merge anyway?" : "Tests are still running: merge anyway?"}</span>
+          <div className="tp-confirm" role="alertdialog" aria-label={MERGE_ASK[m.confirming]}>
+            <span className="tp-problem">{MERGE_ASK[m.confirming]}</span>
             <div className="tp-actions">
               <button type="button" className="tp-quiet" autoFocus onClick={() => m.setConfirming(null)}>
                 Go back

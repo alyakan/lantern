@@ -4,11 +4,11 @@ import { api } from "../api";
 import { plainWords } from "../lib/gist";
 import { elapsed } from "../lib/time";
 import { testsHeadline } from "../lib/mergeTests";
-import type { ThreadGroupKey, ThreadRow, ThreadsView } from "../lib/threads";
+import { threadDot, type ThreadGroupKey, type ThreadRow, type ThreadsView } from "../lib/threads";
 import type { ThreadSuggestion } from "../types";
 import { AgentMenu, type AgentMenuItem } from "./AgentMenu";
 import { AgentText } from "./AgentText";
-import { useMergeApproval } from "./MergeCard";
+import { MERGE_ASK, useMergeApproval } from "./MergeCard";
 import { ReadyToMergeHost } from "./ThreadHeader";
 import { ApprovalsSwitch } from "./ApprovalsSwitch";
 import { ReviewMenu } from "./ReviewMenu";
@@ -140,9 +140,8 @@ function lineOf(row: ThreadRow, group: ThreadGroupKey, docked: boolean): { text:
 
 /** The row's mark, as the sidebar and the phone mean them. Green is only a branch waiting to be merged: idle is quiet. */
 function glyphOf(row: ThreadRow, group: ThreadGroupKey) {
-  if (group === "resolved") return <span className="node-dot ended" />;
-  if (row.status === "working" || row.status === "starting") return <span className="spinner" />;
-  return <span className={`node-dot ${group === "ready" && row.status !== "failed" ? "ready" : row.status}`} />;
+  if (group !== "resolved" && (row.status === "working" || row.status === "starting")) return <span className="spinner" />;
+  return <span className={threadDot(row, group)} />;
 }
 
 /** A thread waiting, working, idle or resolved. */
@@ -226,8 +225,8 @@ function ReadyRow({ row, group, moved, onSettled, onOpen, onResolve, onRetryAcco
             </p>
           )}
           {m.confirming && (
-            <div className="tp-confirm" role="alertdialog" aria-label={m.confirming === "failed" ? "Tests failed: merge anyway?" : "Tests are still running: merge anyway?"}>
-              <span className="tp-problem">{m.confirming === "failed" ? "Tests failed: merge anyway?" : "Tests are still running: merge anyway?"}</span>
+            <div className="tp-confirm" role="alertdialog" aria-label={MERGE_ASK[m.confirming]}>
+              <span className="tp-problem">{MERGE_ASK[m.confirming]}</span>
               <div className="tp-actions">
                 <button type="button" className="tp-quiet" autoFocus onClick={() => m.setConfirming(null)}>
                   Go back

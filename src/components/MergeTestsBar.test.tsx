@@ -290,6 +290,51 @@ describe("merging over the tests", () => {
     expect(a.approveMerge).not.toHaveBeenCalled();
   });
 
+  it("looks first when the tests' result hasn't loaded, and merges if there was never a run", async () => {
+    let answer!: (i: MergeTestsInfo) => void;
+    vi.mocked(api.mergeTestsInfo).mockReturnValue(new Promise((r) => (answer = r)));
+    const { a } = show();
+    fireEvent.click(screen.getByRole("button", { name: "Approve merge" }));
+    expect(a.approveMerge).not.toHaveBeenCalled();
+    await act(async () => answer(info()));
+    expect(a.approveMerge).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("asks about a failure the first look missed", async () => {
+    vi.mocked(api.mergeTestsInfo).mockRejectedValueOnce("busy").mockResolvedValue(failed());
+    const { a } = show();
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Approve merge" }));
+    expect(await screen.findByText("Tests failed: merge anyway?")).toBeTruthy();
+    expect(a.approveMerge).not.toHaveBeenCalled();
+  });
+
+  it("never merges silently when the result can't be read: it says so and asks once more", async () => {
+    vi.mocked(api.mergeTestsInfo).mockRejectedValue("The tests' folder is gone.");
+    const { a } = show();
+    fireEvent.click(screen.getByRole("button", { name: "Approve merge" }));
+    expect(await screen.findByRole("alertdialog", { name: "The tests' result couldn't be read: merge anyway?" })).toBeTruthy();
+    expect(a.approveMerge).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    expect(a.approveMerge).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Approve merge" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Merge anyway" }));
+    expect(a.approveMerge).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the couldn't-be-read question once the result arrives after all", async () => {
+    vi.mocked(api.mergeTestsInfo).mockRejectedValue("busy");
+    const { a } = show();
+    fireEvent.click(screen.getByRole("button", { name: "Approve merge" }));
+    await screen.findByRole("alertdialog");
+    vi.mocked(api.mergeTestsInfo).mockResolvedValue(failed());
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByText("3 tests failed")).toBeTruthy();
+    expect(a.approveMerge).not.toHaveBeenCalled();
+  });
+
   it("drops the question when the branch gets another commit under it", async () => {
     vi.mocked(api.mergeTestsInfo).mockResolvedValue(failed());
     const { a, update } = show();

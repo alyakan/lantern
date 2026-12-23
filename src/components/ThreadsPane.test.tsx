@@ -183,8 +183,9 @@ describe("a coordinator's Threads tab", () => {
     expect(onResolve).toHaveBeenCalledWith("w5", false);
   });
 
-  it("merges a ready branch from its button", () => {
+  it("merges a ready branch from its button", async () => {
     const { a } = show();
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
     expect(a.approveMerge).toHaveBeenCalledWith("w4");
     expect(screen.getByRole("button", { name: "Merging…" })).toBeDisabled();
@@ -215,10 +216,11 @@ describe("a coordinator's Threads tab", () => {
     expect(a.approveMerge).not.toHaveBeenCalled();
   });
 
-  it("says why a merge did not happen, in full, and offers to try again", () => {
+  it("says why a merge did not happen, in full, and offers to try again", async () => {
     const stuck = row("w4", "API docs", { proposal: { ...proposal, problem: "main has uncommitted changes in a.md" } });
     const { a } = show({ view: viewOf({ ready: [stuck] }) });
     expect(screen.getByRole("alert")).toHaveTextContent("main has uncommitted changes in a.md");
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(a.approveMerge).toHaveBeenCalledWith("w4");
   });

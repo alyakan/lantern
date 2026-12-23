@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { api } from "../api";
 import { useChatState } from "../lib/canvasContext";
-import { askCardsOf, mergeAskOf, threadsWords, visibleProposals, type ThreadGroup, type ThreadsView } from "../lib/threads";
+import { threadDot, askCardsOf, mergeAskOf, threadsWords, visibleProposals, type ThreadGroup, type ThreadsView } from "../lib/threads";
 import type { AgentTodo, ThreadSuggestion } from "../types";
 import { AgentText } from "./AgentText";
 import { MergeCard } from "./MergeCard";
@@ -183,7 +183,7 @@ function Rows({ group, onOpen, onResolve, onRetryAccount }: { group: ThreadGroup
       {group.rows.map((r) => (
         <li key={r.slot} className="threads-row-wrap">
           <button type="button" className="threads-row" onClick={() => onOpen(r.slot)}>
-            <span className={`node-dot ${r.status}`} aria-hidden />
+            <span className={threadDot(r, group.key)} aria-hidden />
             <span className="threads-row-text">
               <span className="threads-row-head">
                 <span className="threads-row-name">{r.name}</span>

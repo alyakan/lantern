@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api";
 import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
 import type { MergeProposal } from "../store";
 import { MergeCard } from "./MergeCard";
@@ -61,8 +62,19 @@ describe("the merge card", () => {
     expect(screen.queryByText("f0.ts")).toBeNull();
   });
 
-  it("approves, which waits for the outcome, and says no", () => {
+  it("formats what the Lead says, and leaves the branch and files as they are", () => {
+    const container = document.body;
+    show({ ...proposal, summary: "Adds **retries** to `fetch`.\n\nRenames __init__.py too." });
+    const summary = container.querySelector(".merge-summary")!;
+    expect([...summary.querySelectorAll(".agent-p")].map((p) => p.textContent)).toEqual(["Adds retries to fetch.", "Renames __init__.py too."]);
+    expect(summary.querySelector("code")?.textContent).toBe("fetch");
+    expect(container.querySelector(".merge-title .agent-p, .merge-files .agent-p")).toBeNull();
+  });
+
+  it("approves, which waits for the outcome, and says no", async () => {
+    vi.spyOn(api, "mergeTestsInfo").mockResolvedValue({ project: "/repo", detected: null, running: null, last: null });
     const { a, update } = show(proposal);
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Approve merge" }));
     expect(a.approveMerge).toHaveBeenCalledWith("w1");
     expect((screen.getByRole("button", { name: "Merging…" }) as HTMLButtonElement).disabled).toBe(true);
