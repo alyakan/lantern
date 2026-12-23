@@ -469,16 +469,20 @@ mod tests {
         assert_eq!(all.len(), REMEMBERED);
     }
 
+    /// Claude only adds to a transcript, so a longer one is taken as the one seen before with more after it. One written
+    /// over and made longer is looked through from the start only once a remembered place no longer holds its message.
     #[test]
-    fn a_file_written_over_is_looked_through_again() {
+    fn a_longer_file_is_taken_as_added_to_until_a_remembered_place_is_wrong() {
         let (_dir, path) = transcript(&[json!({"type": "summary", "summary": "x".repeat(400)}), user(AT_REST, json!([block("image/png", &png(1))]))]);
         assert!(read(&path, AT_REST).is_some());
-        // Longer, with the message somewhere else in it.
+        // Written over and longer: the message has moved, and another is where the index has already looked.
         let moved = [user(MID_TURN, json!([block("image/png", &png(3))])).to_string(), user(AT_REST, json!([block("image/png", &png(2))])).to_string(), "x".repeat(2000)].join("\n");
         std::fs::write(&path, moved).unwrap();
+        assert_eq!(read(&path, MID_TURN), None);
+        // Asking for the one whose place is now wrong looks through it all again, and then both are found.
         assert_eq!(read(&path, AT_REST).unwrap()[0].as_ref().unwrap().data, png(2));
         assert_eq!(read(&path, MID_TURN).unwrap()[0].as_ref().unwrap().data, png(3));
-        // Shorter.
+        // Shorter is never an addition.
         std::fs::write(&path, user(AT_REST, json!([block("image/png", &png(4))])).to_string()).unwrap();
         assert_eq!(read(&path, AT_REST).unwrap()[0].as_ref().unwrap().data, png(4));
         assert_eq!(read(&path, MID_TURN), None);
