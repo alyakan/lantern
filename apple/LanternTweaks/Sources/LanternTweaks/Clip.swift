@@ -23,7 +23,7 @@ struct StillJudge {
     private var moved = false
 
     /// Where the video ends: soon after the last change the eye could find (`PictureChange.seen`), though the recording went on
-    /// while anything at all still stirred, such as a spring's last shimmer of less than a pixel. Never past what was recorded,
+    /// while anything at all still stirred, such as a spring's last shimmer of up to a pixel. Never past what was recorded,
     /// nor shorter than `atLeast`.
     func end(recorded: Double, lastSeen: Double) -> Double { min(recorded, max(atLeast, lastSeen + tail)) }
 
@@ -94,11 +94,11 @@ enum PictureChange {
         return false
     }
 
-    /// Whether one picture shows something the other doesn't have within a pixel of it: a movement of a pixel or more, or a
-    /// change of shade. A shift of less than a pixel redraws the edges it crosses, by a lot where they are sharp, and is not
+    /// Whether one picture shows something the other doesn't have within a pixel of it: a movement of more than a pixel, or a
+    /// change of shade. A shift of up to a pixel redraws the edges it crosses, by a lot where they are sharp, and is not
     /// seen. Told both ways, so a hairline that goes is seen as much as one that comes.
     ///
-    /// Only the runs of bytes that differ are looked through, and only so many of them, as this too runs between two frames of
+    /// Only the runs of bytes that differ are looked through, and only so many of them, so that it keeps up with the pictures in
     /// a Debug build: more stirring than that is taken as seen, which leaves the video as long as it was recorded.
     static func seen(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer, rows: Int, used: Int, stride: Int) -> Bool {
         var off = 0, looked = 0
@@ -164,6 +164,23 @@ struct ChangeWatch {
         if moved { reference = now }
         return moved
     }
+}
+
+/// Looks for changes the eye could find while the recording goes on, off the main thread: there it would cost a busy screen
+/// pictures. It only reads what it is handed, and holds it until it has.
+final class Eye: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "lantern.tweaks.eye", qos: .userInitiated)
+    // Both are the queue's alone.
+    private var watch = ChangeWatch(seenOnly: true)
+    private var last = 0.0
+
+    func look(_ picture: CVPixelBuffer, at time: Double) {
+        nonisolated(unsafe) let picture = picture
+        queue.async { if self.watch.changed(picture) { self.last = time } }
+    }
+
+    /// When the last change that can be seen was, once everything handed over has been looked at.
+    func lastSeen() -> Double { queue.sync { last } }
 }
 
 /// Writes pictures into a short H.264 mp4 as they are taken, each at the time it was taken, so a picture that was missed never
@@ -318,9 +335,8 @@ final class TweakRecorder: NSObject {
     private var done: CheckedContinuation<Void, Never>?
     private var judge = StillJudge()
     private var watch = ChangeWatch()
-    /// Watches beside `watch` for changes the eye could find, and when the last one was.
-    private var eye = ChangeWatch(seenOnly: true)
-    private var lastSeen = 0.0
+    /// Watches beside `watch` for changes the eye could find, to end the video by.
+    private let eye = Eye()
     private var pace = CapturePace()
     private var previous: CVPixelBuffer?
     private var missed = false
@@ -408,7 +424,7 @@ final class TweakRecorder: NSObject {
         // The screen as it was, then the replay.
         guard take(at: 0), let first = previous else { writer.cancel(); return .failed }
         _ = watch.changed(first)
-        _ = eye.changed(first)
+        eye.look(first, at: 0)
         replay()
         // An app sent to the background gets no refreshes: the recording still ends.
         let patience = Task { [weak self] in
@@ -428,7 +444,7 @@ final class TweakRecorder: NSObject {
         if way == .layers, !missed { missed = !settledAsShown() }
         if missed { writer.cancel(); return .missed }
         // What stirred after the last change that can be seen is cut from the video; the still is the screen as it ended.
-        let duration = judge.end(recorded: max(end, last) + CapturePace.fastest, lastSeen: lastSeen)
+        let duration = judge.end(recorded: max(end, last) + CapturePace.fastest, lastSeen: eye.lastSeen())
         guard let video = await writer.finish(at: duration), let still = jpeg() else { return .failed }
         let stats: [String: Any] = [
             "drawn": way == .layers ? "layers" : "screen",
@@ -451,7 +467,7 @@ final class TweakRecorder: NSObject {
         guard time > last, pace.due(since: time - last) else { return }
         if way == .layers, Self.hasUndrawable(window.layer) { missed = true; stop(); return }
         guard take(at: time), let now = previous else { stop(); return }
-        if eye.changed(now) { lastSeen = time }
+        eye.look(now, at: time)
         if judge.done(at: time, changed: watch.changed(now)) { end = time; stop() }
     }
 

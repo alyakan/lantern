@@ -74,6 +74,15 @@ struct ClipTests {
         for step in 1...40 { #expect(!still.changed(try shade(writer, 100 + step % 2))) }
     }
 
+    @Test func theEyeLooksBesideTheRecordingAndSaysWhenItLastSawAChange() throws {
+        let writer = try #require(ClipWriter(width: 64, height: 128))
+        defer { writer.cancel() }
+        let eye = Eye()
+        for (time, value) in [(0.0, 40), (1.0, 40), (2.0, 200), (3.0, 200), (4.0, 201)] { eye.look(try shade(writer, value), at: time) }
+        // Asking waits for everything handed over to have been looked at.
+        #expect(eye.lastSeen() == 2)
+    }
+
     @Test func aPictureIsBlankedToOpaqueBlackBeforeItIsDrawnOn() throws {
         let writer = try #require(ClipWriter(width: 64, height: 128))
         defer { writer.cancel() }
@@ -143,10 +152,10 @@ struct ClipTests {
         a.withUnsafeBytes { left in b.withUnsafeBytes { right in PictureChange.seen(left.baseAddress!, right.baseAddress!, rows: 64, used: 64, stride: 64) } }
     }
 
-    @Test func aShiftOfLessThanAPixelIsTooSmallToSeeHoweverSharpTheEdge() {
+    @Test func aShiftOfUpToAPixelIsTooSmallToSeeHoweverSharpTheEdge() {
         // A third of a pixel on every row: 72 levels at the edge, and nothing the eye finds.
         #expect(!seen(edge(at: 8, mix: 128), edge(at: 8, mix: 200)))
-        // All but a whole pixel.
+        // A whole pixel.
         #expect(!seen(edge(at: 8, mix: 250), edge(at: 9, mix: 250)))
         // Two pixels is movement.
         #expect(seen(edge(at: 8, mix: 128), edge(at: 10, mix: 128)))
@@ -160,6 +169,15 @@ struct ClipTests {
         #expect(seen(line, plain))
         #expect(seen(plain, [UInt8](repeating: 208, count: 64 * 64)))
         #expect(!seen(plain, [UInt8](repeating: 203, count: 64 * 64)))
+    }
+
+    @Test func aChangeInTheVeryCornersIsSeen() {
+        // The neighbourhood stops at the picture's edges, so a change there is looked at like any other.
+        let plain = [UInt8](repeating: 200, count: 64 * 64)
+        var dotted = plain
+        for row in [0, 63] { for at in [0, 60] { for c in 0..<4 { dotted[row * 64 + at + c] = 40 } } }
+        #expect(seen(plain, dotted))
+        #expect(seen(dotted, plain))
     }
 
     @Test func moreStirringThanCanBeLookedThroughInTimeCountsAsSeen() {
