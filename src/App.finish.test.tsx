@@ -128,6 +128,8 @@ describe("the end of a Build", { timeout: 180_000 }, () => {
     await waitFor(() => expect(last(calls, "send_message")?.text).toMatch(/^Please ship this work/));
     expect(last(calls, "send_message")?.text).toMatch(/1\. Commit the changes[\s\S]*2\. Push the branch `feat\/slugify` to `origin`/);
     expect(last(calls, "send_message")?.text).not.toMatch(/gh pr create/);
+    // Lantern wrote it (the chat's title, the files' names): the user's click, never their typed words for an Auto judge.
+    expect(last(calls, "send_message")).toMatchObject({ auto: true, byUser: true });
     await settle();
   });
 

@@ -112,7 +112,10 @@ export function mockAutoTurnsSaved(sessionId: string, saved: { paused: boolean; 
   if (saved) mockAutoSaved[sessionId] = saved;
   else delete mockAutoSaved[sessionId];
 }
-const sendTo = (slot: string) => (event: UiEvent) => emit("ui-event", { slot, event }).catch(() => {});
+// A test installs a fresh mock over the last one, whose turns may still be running: theirs say nothing more.
+const installs = globalThis as unknown as { mockInstalls?: number };
+let installed = 0;
+const sendTo = (slot: string) => (event: UiEvent) => (installed === installs.mockInstalls ? emit("ui-event", { slot, event }).catch(() => {}) : Promise.resolve());
 type Send = ReturnType<typeof sendTo>;
 
 async function streamText(send: Send, blockId: string, text: string) {
@@ -2070,6 +2073,7 @@ function mockTodos(folder: string): import("../lib/todos").Todo[] {
 }
 
 export function installMockBackend(options: { providers?: boolean; endpoints?: boolean } = {}) {
+  installed = installs.mockInstalls = (installs.mockInstalls ?? 0) + 1;
   SECOND_PROVIDER = options.providers ?? new URLSearchParams(location.search).has("providers");
   // `&theme=light|dark`: the theme a screenshot is taken in (the setting the app reads at start).
   const wantedTheme = new URLSearchParams(location.search).get("theme");

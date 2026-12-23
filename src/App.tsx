@@ -1858,7 +1858,9 @@ export default function App() {
   // A message for a working chat goes to it at once, unless it must wait for the turn to end (see lib/midTurn.ts).
   const holdsMessages = (slot: string) => heldMidTurn({ switching: !!switches[slot], planPaused: guards.heldSlots.includes(slot), provider: providerIdOf(chats.slots[slot]?.provider) });
   // What a button sends the chat on screen goes as what is typed in its box does: at once, or held. Review comments are the
-  // user's own words (sendOrHold); Free up space and Summarize are Lantern's (clickOrHold).
+  // user's own words (sendOrHold); Free up space, Summarize and Ship are Lantern's (clickOrHold, clickIn).
+  // The Cards buttons (Next, Continue in, a deck's answers) stay the user's: each sends the words on the button with the
+  // user's own marks and notes, and their hooks run on them.
   const holding = () => state.status === "running" && holdsMessages(active);
   const sendOrHold = (text: string) => (holding() ? dispatch({ type: "queue_set", items: [...state.queued, text] }) : sendIn(active, text));
   const clickOrHold = (text: string) => (holding() ? dispatch({ type: "click_queued", text }) : clickIn(active, text));
@@ -4060,7 +4062,7 @@ export default function App() {
           />
         )}
         {shipping && state.folder && (
-          <ShipDialog folder={state.folder} title={chatTitle(state, titles)} files={state.changedFiles} running={state.status === "running"} onSend={(text) => sendIn(active, text)} onClose={() => setShipping(false)} />
+          <ShipDialog folder={state.folder} title={chatTitle(state, titles)} files={state.changedFiles} running={state.status === "running"} onSend={(text) => clickIn(active, text)} onClose={() => setShipping(false)} />
         )}
         {shortcutsOpen && <ShortcutSheet available={availableActions().map((a) => a.id)} onClose={() => setShortcutsOpen(false)} />}
         {whatsNew && <WhatsNew version={whatsNew.version} notes={whatsNew.notes} onClose={() => setWhatsNew(null)} />}

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { CONTINUE_TEXT } from "./lib/pendingSwitch";
@@ -60,9 +60,6 @@ async function pick(chip: RegExp, row: RegExp) {
     fireEvent.click(screen.getByRole("menuitemradio", { name: row }));
   });
 }
-
-// A mock turn a test started runs on after it, and its events would land in the next test's chat: let it end.
-afterEach(() => new Promise((r) => setTimeout(r, 1500)));
 
 beforeEach(() => {
   vi.resetModules();

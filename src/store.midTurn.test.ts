@@ -138,6 +138,15 @@ describe("a message claude never read, when that claude is gone", () => {
     expect(s.resend).toBe(true);
   };
 
+  it("never sends web Claude's work again, which would count as the user's click", () => {
+    const s = ev(ev(working(), { kind: "user_text", text: "tidy the docs", at: 1, sent_by: "web-claude" }), crashed);
+    expect(s.queued).toEqual([]);
+    expect(s.returned).toEqual([]);
+    expect(rows(s)).toContain("you:tidy the docs");
+    // A phone's is the user's own, and goes again.
+    expect(ev(ev(working(), { kind: "user_text", text: "tidy the docs", at: 1, sent_by: "phone-1" }), crashed).queued).toEqual(["tidy the docs"]);
+  });
+
   it("leaves the stream and waits to be sent again, after a crash, a failed send or a Lead's stop", () => {
     waits(ev(lost(), crashed));
     waits(reducer(lost(), { type: "turn_failed", text: "broken pipe" }));

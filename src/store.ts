@@ -111,6 +111,8 @@ export type ChatItem =
       midTurn?: boolean;
       /** Lantern's words, sent by a click of the user's: never theirs to an Auto judge, however often it is sent again. */
       click?: boolean;
+      /** Web Claude's work, as the backend told of it: never sent again from here (see keepUnread). */
+      web?: boolean;
       /** Step by step: sent with the flavour the user had just picked (Claude was told in a note before the text). */
       switchedTo?: Flavour;
       /** ...with Explain as you go on. */
@@ -651,7 +653,7 @@ function takeUp(state: State): State {
  * goes back to the box. Lantern's own automatic notes stay as they are: the Mac keeps those.
  */
 function keepUnread(state: State): State {
-  const lost = state.items.filter((it): it is Extract<ChatItem, { type: "user" }> => it.type === "user" && state.unheard.includes(it.id) && (!it.auto || !!it.click));
+  const lost = state.items.filter((it): it is Extract<ChatItem, { type: "user" }> => it.type === "user" && state.unheard.includes(it.id) && !it.web && (!it.auto || !!it.click));
   if (!lost.length) return { ...state, unheard: [] };
   const again = lost.filter((it) => !it.images);
   const queued = [...again.map((it) => it.text), ...state.queued];
@@ -720,8 +722,11 @@ function applyEvent(state: State, ev: UiEvent): State {
       const midTurn = !!ev.sent_by && state.status === "running";
       // Another agent's words (web Claude's), or anyone's but a phone's: if this window ever sends them again, not as the user's.
       const click = !!ev.sent_by && !ev.sent_by.startsWith("phone");
+      // Web Claude's work, which may have run with no tap: sent again it would count as the user's click and end a run of
+      // automatic turns. It isn't sent again; its bubble stays, and its card can run it.
+      const web = ev.sent_by === "web-claude";
       const unheard = midTurn ? [...state.unheard, `u${seq}`] : ev.sent_by ? [] : state.unheard;
-      return { ...state, ...live, unheard, stopRequested: midTurn && state.stopRequested, seq, items: [...state.items, ...shells, { type: "user", id: `u${seq}`, text, at: ev.at, ...(midTurn ? { midTurn } : {}), ...(click ? { click } : {}), ...(ev.images ? { images: ev.images } : {}), ...(flavour ? { switchedTo: flavour, ...(explain ? { explained: true } : {}) } : {}) }] };
+      return { ...state, ...live, unheard, stopRequested: midTurn && state.stopRequested, seq, items: [...state.items, ...shells, { type: "user", id: `u${seq}`, text, at: ev.at, ...(midTurn ? { midTurn } : {}), ...(click ? { click } : {}), ...(web ? { web } : {}), ...(ev.images ? { images: ev.images } : {}), ...(flavour ? { switchedTo: flavour, ...(explain ? { explained: true } : {}) } : {}) }] };
     }
     case "shell_started":
       // A command started from a paired phone: this window didn't start it, so its block is added here. One it already has

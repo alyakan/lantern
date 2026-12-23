@@ -191,7 +191,8 @@ struct Log {
     failed: bool,
     /// The user pressed Stop on the turn in flight (the window's `stopRequested`): the session ending next is that, not a failure.
     stopping: bool,
-    /// A message sent mid-turn that claude hasn't been seen to read (no tool step ended since): if it wasn't, claude runs it
+    /// A message sent mid-turn that claude hasn't been seen to read (no step of its own ended since, one a Stop cut off
+    /// aside: as the window counts it): if it wasn't, claude runs it
     /// as a turn of its own after this one, and says so only by starting it.
     unread: bool,
 }
@@ -366,7 +367,7 @@ impl Log {
             UiEvent::UserText { text, .. } => {
                 // A message sent mid-turn leaves a stop of that turn standing.
                 self.stopping &= self.working;
-                self.unread |= self.working;
+                self.unread = self.working;
                 self.working = true;
                 if self.first_prompt.is_none() {
                     self.first_prompt = title_from(text);
@@ -377,7 +378,7 @@ impl Log {
             UiEvent::Thinking { parent: None } | UiEvent::TextDelta { parent: None, .. } | UiEvent::ToolStarted { parent: None, .. } => self.working = true,
             // Both Claude's /compact and Codex's compaction end with a turn's end, which makes the chat free again.
             UiEvent::Compacting => self.working = true,
-            UiEvent::ToolFinished { parent: None, is_error: false, .. } => self.unread = false,
+            UiEvent::ToolFinished { parent: None, .. } => self.unread &= self.stopping,
             // Only ever set, as the window does: a Stop with no turn running is nothing, and one before it isn't undone by it.
             UiEvent::TurnStopping => self.stopping |= self.working,
             UiEvent::TurnDone { context_window, .. } => {
@@ -1442,6 +1443,10 @@ mod tests {
         assert!(working(vec![user("go"), delta("b", "Looking"), user("and this"), done(), start()]));
         // Read during its turn, or with nothing sent mid-turn, no turn follows: a start says nothing of work.
         assert!(!working(vec![user("go"), user("and this"), read(), done(), start()]));
+        // As the window counts it: a step that failed was read along with too, one a stop cut off wasn't.
+        let failed = || UiEvent::ToolFinished { parent: None, tool_use_id: "t".into(), is_error: true, output: String::new() };
+        assert!(!working(vec![user("go"), user("and this"), failed(), done(), start()]));
+        assert!(working(vec![user("go"), user("and this"), UiEvent::TurnStopping, failed(), done(), start()]));
         assert!(!working(vec![user("go"), done(), start()]));
         // Its claude gone, the message went with it: the next claude's start is no turn of it.
         for taken in [UiEvent::ProviderChanged { provider: crate::provider::ProviderId::Claude.info(), key: "claude".into() }, UiEvent::AgentStopped { reason: None }, UiEvent::AgentAsleep { asleep: true }, UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }] {

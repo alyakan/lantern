@@ -94,9 +94,10 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     let items = view.items
     switch event {
     case let .userText(e):
-        // What its claude went without reading, sent again: the old bubble goes, and this one stands for it.
+        // What its claude went without reading, sent again (which only the Mac's window does): the old bubble goes, and
+        // this one stands for it.
         var items = items
-        if e.sentBy != nil, !view.lost.isEmpty {
+        if e.sentBy == "desktop", !view.lost.isEmpty {
             let again = items.compactMap { item -> String? in
                 if case let .user(u) = item, view.lost.contains(u.id), sendsAgain(e.text, u.text) { u.id } else { nil }
             }
@@ -151,8 +152,8 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
             return .step(s)
         }
     case let .toolFinished(e):
-        // Claude reads what was sent meanwhile after a step that ran.
-        if !e.isError { v.unread = [] }
+        // Claude reads what was sent meanwhile along with a step's result, one a Stop cut off aside (as the Mac counts it).
+        if !view.stopping { v.unread = [] }
         // A step the person's Stop cut short ends with an error result: that is the stop's doing, not the work failing.
         v.items = onStep(items, e.toolUseId) {
             $0.done = true

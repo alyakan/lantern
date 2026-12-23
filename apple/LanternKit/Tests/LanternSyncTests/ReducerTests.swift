@@ -254,6 +254,21 @@ struct TurnTests {
         #expect(s.views["a"]?.thinking == false)
     }
 
+    // As the Mac's window counts it, which is what sends one again.
+    @Test func aStepThatFailedWasReadAlongWithAndOneAStopCutOffWasnt() {
+        let failed = RemoteEvent.toolFinished(.init(isError: true, toolUseId: "t1"))
+        let read = run(live([user("long job", at: 1, by: mac), step, user("and this", at: 2, by: mac), failed, done(), started]))
+        #expect(read.views["a"]?.thinking == false)
+        let cut = run(live([user("long job", at: 1, by: mac), step, user("and this", at: 2, by: mac), .turnStopping, failed, done(error: true), started]))
+        #expect(cut.views["a"]?.thinking == true)
+    }
+
+    // Only the Mac's window sends again: a phone saying the same words is another message.
+    @Test func onlyTheMacsOwnSendTakesAnUnreadOnesPlace() {
+        let s = run(live([user("long job", at: 1, by: mac), step, user("and this", at: 2, by: mac), gone, user("and this", at: 5, by: "phone-1:x")]))
+        #expect(texts(s) == ["long job", "and this", "and this"])
+    }
+
     @Test func aStartWithNothingWaitingIsNoWork() {
         let s = run(live([user("long job", at: 1, by: mac), done(), started]))
         #expect(s.views["a"]?.thinking == false)
