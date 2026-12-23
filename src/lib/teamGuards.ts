@@ -10,8 +10,11 @@ import type { State } from "../store";
 export interface GuardActions {
   /** Interrupts the chat's turn (it stays open and can be messaged). */
   stop(slot: string): void;
-  send(slot: string, text: string): void;
+  /** `click`: all of it is Lantern's words, sent by the user's click (never theirs to an Auto judge). */
+  send(slot: string, text: string, click: boolean): void;
   queue(slot: string, items: string[]): void;
+  /** Queues Lantern's words for a click behind what is queued. */
+  queueClick(slot: string, text: string): void;
   /** A heads-up that the plan is close to the limit. */
   warn(text: string): void;
   /** The teams were just paused. */
@@ -102,12 +105,15 @@ function useProviderGuard(chats: Chats, actions: GuardActions, provider: string,
       const s = now.slots[slot];
       if (!s) continue;
       if (s.status === "idle" && stoppedAtRest(s)) {
-        // What was queued for it while it was stopped goes along, so nothing waits behind a stopped agent.
-        act.send(slot, [CONTINUE_MESSAGE, ...s.queued].join("\n\n"));
-        if (s.queued.length > 0) act.queue(slot, []);
+        // What was queued for it while it was stopped goes along, so nothing waits behind a stopped agent. What the user
+        // typed goes as theirs, so a queued click stays queued rather than join it.
+        const typed = s.queued.filter((q) => !s.clicks.includes(q));
+        const along = typed.length ? typed : s.queued;
+        act.send(slot, [CONTINUE_MESSAGE, ...along].join("\n\n"), !typed.length);
+        if (s.queued.length > 0) act.queue(slot, typed.length ? s.queued.filter((q) => s.clicks.includes(q)) : []);
       } else if (s.status === "running" && s.stopRequested) {
         // Its interrupt hasn't landed yet: the message goes out when its turn ends.
-        act.queue(slot, [...s.queued, CONTINUE_MESSAGE]);
+        act.queueClick(slot, CONTINUE_MESSAGE);
       }
     }
     setPause(null);

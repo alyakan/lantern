@@ -22,7 +22,7 @@ function withStatus(c: Chats, by: Record<string, State["status"]>): Chats {
   return { ...c, slots: Object.fromEntries(Object.entries(c.slots).map(([k, s]) => [k, k in by ? { ...s, status: by[k], thinking: by[k] === "running" } : s])) };
 }
 
-const actions = (): GuardActions => ({ stop: vi.fn(), send: vi.fn(), queue: vi.fn(), warn: vi.fn(), paused: vi.fn() });
+const actions = (): GuardActions => ({ stop: vi.fn(), send: vi.fn(), queue: vi.fn(), queueClick: vi.fn(), warn: vi.fn(), paused: vi.fn() });
 
 /** When the window resets: later than now, so the text says how long. */
 const RESET = Math.floor(Date.now() / 1000) + 72 * 60;
@@ -197,8 +197,8 @@ describe("Resume", () => {
     rerender({ c: chats });
     act(() => result.current.resume());
     expect(act_.send).toHaveBeenCalledTimes(2);
-    expect(act_.send).toHaveBeenCalledWith("s1", CONTINUE_MESSAGE);
-    expect(act_.send).toHaveBeenCalledWith("w1", CONTINUE_MESSAGE);
+    expect(act_.send).toHaveBeenCalledWith("s1", CONTINUE_MESSAGE, true);
+    expect(act_.send).toHaveBeenCalledWith("w1", CONTINUE_MESSAGE, true);
     expect(result.current.pause).toBeNull();
   });
 
@@ -212,7 +212,7 @@ describe("Resume", () => {
     rerender({ c: chats });
     act(() => result.current.resume());
     expect(act_.send).toHaveBeenCalledTimes(1);
-    expect(act_.send).toHaveBeenCalledWith("s1", `${CONTINUE_MESSAGE}\n\nalso this`);
+    expect(act_.send).toHaveBeenCalledWith("s1", `${CONTINUE_MESSAGE}\n\nalso this`, false);
     expect(act_.queue).toHaveBeenCalledWith("s1", []);
   });
 
@@ -224,7 +224,21 @@ describe("Resume", () => {
     rerender({ c: { ...chats, slots: { ...chats.slots, w1: { ...chats.slots.w1, stopRequested: true } } } });
     act(() => result.current.resume());
     expect(act_.send).not.toHaveBeenCalled();
-    expect(act_.queue).toHaveBeenCalledWith("w1", [CONTINUE_MESSAGE]);
+    expect(act_.queueClick).toHaveBeenCalledWith("w1", CONTINUE_MESSAGE);
+  });
+
+  it("leaves a queued click to go by itself, never joined to what the user typed", () => {
+    const act_ = actions();
+    let chats = withStatus(team(), { s1: "running", w1: "running" });
+    const { result, rerender } = renderHook(({ c }) => useTeamGuards(c, act_), { initialProps: { c: chats } });
+    reading(96);
+    chats = { ...chats, slots: { ...chats.slots, s1: { ...stopped(chats.slots.s1), queued: ["summarize it", "also this"], clicks: ["summarize it"] }, w1: { ...stopped(chats.slots.w1), queued: ["summarize it"], clicks: ["summarize it"] } } };
+    rerender({ c: chats });
+    act(() => result.current.resume());
+    expect(act_.send).toHaveBeenCalledWith("s1", `${CONTINUE_MESSAGE}\n\nalso this`, false);
+    expect(act_.queue).toHaveBeenCalledWith("s1", ["summarize it"]);
+    // Nothing typed: Lantern's words, and the click's, go as a click.
+    expect(act_.send).toHaveBeenCalledWith("w1", `${CONTINUE_MESSAGE}\n\nsummarize it`, true);
   });
 
   it("does nothing when nothing is paused", () => {

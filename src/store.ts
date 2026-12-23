@@ -109,6 +109,8 @@ export type ChatItem =
       auto?: boolean;
       /** Sent while a turn was running (see lib/midTurn.ts): it asks for no new step of a Step by step page. */
       midTurn?: boolean;
+      /** Lantern's words, sent by a click of the user's: never theirs to an Auto judge, however often it is sent again. */
+      click?: boolean;
       /** Step by step: sent with the flavour the user had just picked (Claude was told in a note before the text). */
       switchedTo?: Flavour;
       /** ...with Explain as you go on. */
@@ -219,6 +221,8 @@ export interface State {
   tokenBase: number;
   /** Messages typed while Claude works, sent together when the turn ends. Per chat, so a background chat keeps its own. */
   queued: string[];
+  /** Those of `queued` that Lantern wrote for a click: each goes as one, and never joined to what the user typed. */
+  clicks: string[];
   /** The messages (by item id) sent while a turn ran that the agent isn't seen to have read yet. */
   unheard: string[];
   /** What it hadn't read when it was restarted, which took them with it: a waiting switch sends them again. */
@@ -373,6 +377,7 @@ export const initialState: State = {
   costSeen: 0,
   tokenBase: 0,
   queued: [],
+  clicks: [],
   unheard: [],
   missed: [],
   claudePath: null,
@@ -483,7 +488,7 @@ export type Action =
   /** The chat runs on this provider (chosen, or told by the backend): what it can't do is hidden from now on. */
   | { type: "provider_set"; provider: ProviderInfo }
   /** `auto`: sent by Lantern from agents' notes, not typed by the user. */
-  | { type: "user_sent"; text: string; switchedTo?: Flavour; explained?: boolean; draft?: string; auto?: boolean; images?: number }
+  | { type: "user_sent"; text: string; switchedTo?: Flavour; explained?: boolean; draft?: string; auto?: boolean; images?: number; click?: boolean }
   | { type: "wakes_taken" }
   /** It reopened (a reload, a restart, a wake from sleep) paused, or with notes that hadn't been sent: the backend kept them. */
   | { type: "waits_restored"; paused: boolean; notes: string[] }
@@ -506,6 +511,7 @@ export type Action =
   | { type: "stop_failed"; text: string }
   | { type: "dismiss_banner" }
   | { type: "queue_set"; items: string[] }
+  | { type: "click_queued"; text: string }
   | { type: "send_held"; text: string }
   | { type: "shell_started"; id: string; command: string }
   /** The Run button was pressed: the run starts (its output arrives as shell events with this id). */
@@ -613,7 +619,7 @@ function withoutTimes(items: ChatItem[]): ChatItem[] {
 
 // An empty conversation for `folder`, as after opening it.
 function freshSession(state: State, folder: string | null): State {
-  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], unheard: [], missed: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, threadParked: false, asleepCapped: false, earlierTurns: 0 };
+  return { ...state, folder, sessionId: null, contextUsed: null, queued: [], clicks: [], unheard: [], missed: [], status: "starting", flavourPick: null, explainPick: false, flavourStart: null, explainStart: false, items: [], todos: [], changedFiles: [], testRuns: [], editCount: 0, selectedFile: null, lastEdited: null, claudeEdits: 0, follow: true, banner: null, model: null, thinking: false, backgroundTasks: [], backgroundRuns: {}, modelUsage: [], inputSeen: 0, cacheReadSeen: 0, firstCall: null, sessionCost: null, sessionTokens: 0, lastEndedTask: null, stopRequested: false, leadStopped: false, cleared: false, revertUndo: null, restoreUndo: null, revertNotes: [], movedFrom: null, notesApplied: null, setup: null, run: null, wakes: [], autoPaused: false, proposals: [], reviewTarget: null, costBase: 0, costSeen: 0, tokenBase: 0, asleepTitle: null, asleepSaved: null, agentAsleep: false, threadParked: false, asleepCapped: false, earlierTurns: 0 };
 }
 
 // Claude replying with no prompt from here (a background task ended and it reports back) is a turn like any other,
@@ -1040,7 +1046,7 @@ export function reducer(state: State, action: Action): State {
       const seq = state.seq + 1;
       // Sent while a turn runs, it joins that turn: a Stop already asked for is still that turn's.
       const midTurn = state.status === "running";
-      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(action.images ? { images: action.images } : {}), ...(action.auto ? { auto: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
+      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(action.images ? { images: action.images } : {}), ...(action.auto ? { auto: true } : {}), ...(action.click ? { click: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
       // A picked flavour went with this message.
       // The commands run since the last message went with this one (unless it's a slash command).
       const sent = takesShellContext(action.text) ? state.items.map((it): ChatItem => (it.type === "shell" && !it.shared ? { ...it, shared: true } : it)) : state.items;
@@ -1146,13 +1152,15 @@ export function reducer(state: State, action: Action): State {
     case "dismiss_banner":
       return { ...state, banner: null };
     case "queue_set":
-      return { ...state, queued: action.items };
+      return { ...state, queued: action.items, clicks: state.clicks.filter((c) => action.items.includes(c)) };
+    case "click_queued":
+      return { ...state, queued: [...state.queued, action.text], clicks: [...state.clicks, action.text] };
     // A message sent mid-turn that never reached the agent: its bubble goes, and it waits with what is held.
     case "send_held": {
       const at = state.items.map((it) => it.type === "user" && it.turn === undefined && it.text === action.text).lastIndexOf(true);
       if (at < 0) return state;
       const gone = state.items[at] as Extract<ChatItem, { type: "user" }>;
-      return { ...state, items: state.items.filter((_, i) => i !== at), unheard: state.unheard.filter((id) => id !== gone.id), queued: [...state.queued, action.text] };
+      return { ...state, items: state.items.filter((_, i) => i !== at), unheard: state.unheard.filter((id) => id !== gone.id), queued: [...state.queued, action.text], clicks: gone.click ? [...state.clicks, action.text] : state.clicks };
     }
     case "run_started":
       return { ...state, run: { id: action.id, command: action.command, status: "running", code: null, output: "", url: null, startedAt: Date.now() } };

@@ -117,7 +117,7 @@ function HookCard({ row, render }: { row: HookRow; render: (row: Row) => ReactNo
 export interface ResendHandlers {
   /** The box's draft for the message (see lib/paste.ts), to be put in front of what's typed. */
   onEdit: (draft: string) => void;
-  onResend: (prompt: { text: string; draft?: string }) => void;
+  onResend: (prompt: { text: string; draft?: string; click?: boolean }) => void;
 }
 
 /** "Restore files to here" on a sent message: the project's files go back to how they were before it. */
@@ -277,7 +277,7 @@ function CompactLine({ state }: { state: "running" | "done" | "ended" }) {
 
 /** One row of the stream. A message streaming in redraws its own row; the hundreds before it stay as they are. */
 const RowView = memo(function RowView({ row, folder, verb, latest, streaming = false, answers, resend, restore, onStopAndSend, deckSent, deckOpen = false, onSendDeck, ...handlers }: RowProps) {
-  const resendOf = (p: UserRow | null | undefined) => (resend && p ? () => resend.onResend({ text: p.text, draft: p.draft }) : undefined);
+  const resendOf = (p: UserRow | null | undefined) => (resend && p ? () => resend.onResend({ text: p.text, draft: p.draft, click: p.click }) : undefined);
   switch (row.type) {
     case "user": {
       if (row.auto) {

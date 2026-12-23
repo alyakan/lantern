@@ -83,7 +83,13 @@ describe("chatsReducer", () => {
 describe("queuesToSend", () => {
   it("sends a chat's queue, joined, when its turn ends normally, in the background too", () => {
     const slots = { s1: { ...ready, queued: ["add tests", "bump version"] }, s2: { ...ready, queued: ["x"] }, s3: { ...ready, queued: [] } };
-    expect(queuesToSend({ s1: "running", s2: "idle", s3: "running" }, slots)).toEqual([{ slot: "s1", text: "add tests\n\nbump version" }]);
+    expect(queuesToSend({ s1: "running", s2: "idle", s3: "running" }, slots)).toEqual([{ slot: "s1", text: "add tests\n\nbump version", click: false, rest: [] }]);
+  });
+
+  it("never joins what Lantern wrote for a click to what the user typed", () => {
+    const at = (queued: string[]) => queuesToSend({ s1: "running" }, { s1: { ...ready, queued, clicks: ["summarize it"] } })[0];
+    expect(at(["add tests", "bump version", "summarize it", "and docs"])).toEqual({ slot: "s1", text: "add tests\n\nbump version", click: false, rest: ["summarize it", "and docs"] });
+    expect(at(["summarize it", "and docs"])).toEqual({ slot: "s1", text: "summarize it", click: true, rest: ["and docs"] });
   });
 
   it("keeps the queue when claude ended unexpectedly or restarted", () => {

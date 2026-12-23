@@ -105,6 +105,82 @@ describe("sending from the Mac while Claude works", () => {
     expect(screen.queryByLabelText("Queued messages")).toBeNull();
   });
 
+  // What Lantern writes for a click is never the user's own words: `auto` and `byUser` together, which the Mac sends as a
+  // person's click (no hooks, and nothing for an Auto judge to read).
+  const CLICK = { auto: true, byUser: true };
+  const sends = (calls: Call[]) => of(calls, "send_message").map(([, a]) => a!);
+  const storageAsk = () => screen.getByRole("button", { name: /^Ask Claude( to scan and suggest)?$/ });
+  const freeUpSpace = async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Storage/ }));
+    await waitFor(() => expect(storageAsk()).toBeEnabled());
+    fireEvent.click(storageAsk());
+  };
+
+  it("sends Free up space as a click, while Claude works", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await freeUpSpace();
+    await waitFor(() => expect(sends(calls)).toHaveLength(2));
+    expect(sends(calls)[1]).toMatchObject(CLICK);
+    // What was typed stays the user's.
+    expect(sends(calls)[0].auto).toBeFalsy();
+  });
+
+  it("sends Summarize as a click, while Claude works", async () => {
+    window.history.replaceState({}, "", "/?mock=ready");
+    const calls = await launch();
+    await startWorking(calls);
+    fireEvent.click(screen.getByRole("button", { name: /^More tabs/ }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "Side panel tabs" })).getByRole("menuitem", { name: /^Network/ }));
+    fireEvent.click((await screen.findAllByRole("button", { name: /^Summarize( again)?$/ }))[0]);
+    await waitFor(() => expect(sends(calls)).toHaveLength(2));
+    expect(sends(calls)[1].text).toContain("Summarize the response of network request");
+    expect(sends(calls)[1]).toMatchObject(CLICK);
+  });
+
+  it("keeps a held click a click, apart from what was typed", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await pick(/^Permissions: /, /^Auto/);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "When it finishes" }));
+    await screen.findByText(/once Claude finishes/);
+    type("and add tests");
+    await freeUpSpace();
+    const queue = await screen.findByLabelText("Queued messages");
+    await within(queue).findByText(/^Free up disk space/);
+    // Lantern's words aren't offered to the box, where sending them would make them typed ones.
+    expect(within(queue).queryByRole("button", { name: /^Free up disk space/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    // Stop gives back what was typed, and drops the click: its button is there to press again.
+    await waitFor(() => expect(box()).toHaveValue("and add tests"));
+    expect(screen.queryByText(/^Free up disk space: /, { selector: ".queue-text" })).toBeNull();
+    expect(sent(calls)).toHaveLength(1);
+  });
+
+  /** The turn ends on its own: the mock's interrupt, asked for behind the app's back, so nothing is emptied. */
+  const endTurn = async () => {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    await internals.invoke("interrupt", { slot: "s1" });
+  };
+  const holdForSwitch = async () => {
+    await pick(/^Permissions: /, /^Auto/);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "When it finishes" }));
+    await screen.findByText(/once Claude finishes/);
+  };
+
+  it("carries a held click on with Lantern's note as a click, when Apply now restarts it", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await holdForSwitch();
+    await freeUpSpace();
+    await within(await screen.findByLabelText("Queued messages")).findByText(/^Free up disk space/);
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(sends(calls)).toHaveLength(2), { timeout: 20_000 });
+    expect(sends(calls)[1].text).toContain(CONTINUE_TEXT);
+    expect(sends(calls)[1].text).toContain("Free up disk space");
+    expect(sends(calls)[1]).toMatchObject(CLICK);
+  });
+
   it("holds it while a change of settings waits for the turn to end", async () => {
     const calls = await launch();
     await startWorking(calls);
@@ -156,5 +232,61 @@ describe("sending from the Mac while Claude works", () => {
     await waitFor(() => expect(sent(calls).some((t) => t.includes(CONTINUE_TEXT))).toBe(true));
     // Claude has it already, in the turn that was stopped: not said twice.
     expect(sent(calls).filter((t) => t.includes("and add tests"))).toHaveLength(1);
+  });
+
+  const openPanelTab = (name: RegExp) => {
+    fireEvent.click(screen.getByRole("button", { name: /^More tabs/ }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "Side panel tabs" })).getByRole("menuitem", { name }));
+  };
+
+  it("sends the first message of a chat a to-do Claude added starts as a click: its words may not be the user's", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    openPanelTab(/^Todos/);
+    fireEvent.click(await screen.findByRole("button", { name: "Start a chat on “Write the release notes for 0.1.82”" }));
+    await waitFor(() => expect(sends(calls)).toHaveLength(1));
+    expect(sends(calls)[0]).toMatchObject(CLICK);
+  });
+
+  it("sends the first message of a chat a Pull requests button starts as a click", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    openPanelTab(/^Pull requests/);
+    const act = await waitFor(() => {
+      const found = document.querySelector<HTMLButtonElement>(".pulls-act");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    fireEvent.click(act);
+    await waitFor(() => expect(sends(calls)).toHaveLength(1));
+    expect(sends(calls)[0]).toMatchObject(CLICK);
+  });
+
+  it("sends a click's words as a click again on Regenerate", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    await freeUpSpace();
+    await waitFor(() => expect(sends(calls)).toHaveLength(1));
+    // The mock's turn ends once its request to run something is answered.
+    fireEvent.click(await screen.findByRole("button", { name: /^Deny/ }));
+    fireEvent.click(await within(chat()).findByRole("button", { name: /^(Regenerate|Retry)$/ }));
+    await waitFor(() => expect(sends(calls)).toHaveLength(2));
+    expect(sends(calls)[1].text).toContain("Free up disk space");
+    expect(sends(calls)[1]).toMatchObject(CLICK);
+  });
+
+  // Last: the turn the flush starts runs on in the mock, into whatever test came after.
+  it("sends a held click on its own, still a click, and what was typed after it in a message of its own", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await holdForSwitch();
+    await freeUpSpace();
+    await within(await screen.findByLabelText("Queued messages")).findByText(/^Free up disk space/);
+    type("and add tests");
+    await within(screen.getByLabelText("Queued messages")).findByText("and add tests");
+    await endTurn();
+    await waitFor(() => expect(sends(calls)).toHaveLength(2));
+    expect(sends(calls)[1]).toMatchObject(CLICK);
+    expect(sends(calls)[1].text).not.toContain("and add tests");
   });
 });

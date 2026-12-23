@@ -232,10 +232,16 @@ export function chatTitle(s: State, titles: Record<string, string> = {}): string
 
 /**
  * The queued messages to send now: for each chat whose turn just ended normally (running → idle since `prev`), its
- * queue joined into one prompt. A crash or restart doesn't count, so those queues wait for the user.
+ * queue joined into one. What Lantern wrote for a click (`click`) is never joined to what the user typed: the first run of
+ * one kind goes, and `rest` waits for the end of the turn that one starts.
  */
-export function queuesToSend(prev: Record<string, Status>, slots: Record<string, State>): { slot: string; text: string }[] {
+export function queuesToSend(prev: Record<string, Status>, slots: Record<string, State>): { slot: string; text: string; click: boolean; rest: string[] }[] {
   return Object.entries(slots)
     .filter(([slot, s]) => prev[slot] === "running" && s.status === "idle" && s.queued.length > 0)
-    .map(([slot, s]) => ({ slot, text: s.queued.join("\n\n") }));
+    .map(([slot, s]) => {
+      const click = s.clicks.includes(s.queued[0]);
+      const other = s.queued.findIndex((q) => s.clicks.includes(q) !== click);
+      const n = other < 0 ? s.queued.length : other;
+      return { slot, text: s.queued.slice(0, n).join("\n\n"), click, rest: s.queued.slice(n) };
+    });
 }

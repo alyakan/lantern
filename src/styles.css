@@ -780,6 +780,8 @@ button.slash-issue:hover:not(:disabled) { background: color-mix(in srgb, var(--w
 button.queue-text { flex: 1; min-width: 0; padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; }
 /* Text on a row, not a control: the pointer never paints it. */
 button.queue-text:hover:not(:disabled) { background: none; }
+/* What Lantern queued for a click, and a waiting change of settings: nothing to edit. */
+span.queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.link-button.queue-now { flex: none; font-size: calc(11px * var(--font-scale)); }
 button.icon.queue-remove { flex: none; width: 20px; height: 20px; font-size: calc(14px * var(--font-scale)); }
 /* Square corners: the box draws its own, and a rounded textarea (every other one is) clips the text in its corners, the

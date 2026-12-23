@@ -69,3 +69,26 @@ describe("a held message's row", () => {
     expect(screen.getByRole("button", { name: "Remove queued message" })).toBeInTheDocument();
   });
 });
+
+describe("a held click's row", () => {
+  const clicked = (status: "idle" | "running", over: Partial<NonNullable<Parameters<typeof MessageInput>[0]["queue"]>> = {}, onSend = vi.fn(), onStop = () => {}) => {
+    const queue = { items: ["summarize it", "and docs"], set: vi.fn(), clicks: ["summarize it"], sendClick: vi.fn(), ...over };
+    render(<MessageInput status={status} onSend={onSend} onStop={onStop} queue={queue} />);
+    return { queue, onSend };
+  };
+
+  it("sends as a click, not as what was typed", () => {
+    const { queue, onSend } = clicked("idle");
+    fireEvent.click(screen.getAllByRole("button", { name: "Send now" })[0]);
+    expect(queue.sendClick).toHaveBeenCalledWith("summarize it");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("isn't offered to the box, by Edit or by Stop: only what was typed is", () => {
+    const { queue } = clicked("running");
+    expect(screen.queryByRole("button", { name: "summarize it" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(screen.getByRole("textbox")).toHaveValue("and docs");
+    expect(queue.set).toHaveBeenCalledWith([]);
+  });
+});

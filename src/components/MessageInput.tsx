@@ -72,7 +72,9 @@ interface Props {
   /** A change to the chat's settings made while it works, waiting for it: in words, when, and ways to apply it at once or drop it. */
   pendingSwitch?: { text: string; when: "now" | "finished"; onNow: () => void; onCancel: () => void } | null;
   /** The chat's queued messages; without it the box keeps its own queue. */
-  queue?: { items: string[]; set: (next: string[]) => void };
+  /** `clicks`: the ones Lantern wrote for a click, which `sendClick` sends as such. They are never put in the box, where
+   * sending them would make them the user's own words. */
+  queue?: { items: string[]; set: (next: string[]) => void; clicks?: string[]; sendClick?: (text: string) => void };
   /** A message typed while the agent works is queued for the end of its turn, not sent at once (see lib/midTurn.ts). */
   holds?: boolean;
   /** Context use and timing for the footer meter. */
@@ -142,6 +144,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const [ownQueue, setOwnQueue] = useState<string[]>([]);
   const queued = queue?.items ?? ownQueue;
   const setQueued = queue?.set ?? setOwnQueue;
+  const clicked = (q: string) => !!queue?.clicks?.includes(q);
   const area = useRef<HTMLTextAreaElement>(null);
   const running = status === "running";
   const busy = running || status === "starting";
@@ -199,14 +202,16 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
       onStop();
     } else {
       setQueued(rest);
-      onSend(full);
+      if (clicked(full)) queue?.sendClick?.(full);
+      else onSend(full);
     }
   };
 
-  // Stop means "not like that": queued messages go back into the box instead of being sent.
+  // Stop means "not like that": queued messages go back into the box instead of being sent. A click's words are dropped
+  // (its button is there to press again).
   const stop = () => {
     if (queued.length > 0) {
-      const back = queued.map((full) => {
+      const back = queued.filter((full) => !clicked(full)).map((full) => {
         const kept = queuedBox.current.get(full);
         if (!kept) return full;
         pastes.current = { ...pastes.current, ...kept.pastes };
@@ -488,9 +493,13 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
               <span className="queue-label" title={status === "ended" ? `Sent once ${agent} is restarted` : undefined}>
                 {status === "ended" ? "Held until restart" : "Queued"}
               </span>
-              <button className="queue-text" title="Edit: takes it back to the box" onClick={() => editQueued(i)}>
-                {queuedBox.current.get(q)?.box ?? q}
-              </button>
+              {clicked(q) ? (
+                <span className="queue-text">{q}</span>
+              ) : (
+                <button className="queue-text" title="Edit: takes it back to the box" onClick={() => editQueued(i)}>
+                  {queuedBox.current.get(q)?.box ?? q}
+                </button>
+              )}
               {/* Once Claude is free there is nothing to stop; gone, there is nothing to send to. */}
               {(running || status === "idle") && (
                 <button className="link-button queue-now" title={running ? `Stops ${agent}'s turn and sends this next (anything queued after it goes with it)` : undefined} onClick={() => sendNow(i)}>

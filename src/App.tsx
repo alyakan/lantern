@@ -187,6 +187,9 @@ const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error 
 // A stable empty list, so a chat with no skills loaded yet doesn't hand the composer a new one each render.
 const NO_SKILLS: SkillEntry[] = [];
 
+/** A new chat's first message: what the user typed, or (`click`) words Lantern wrote or passes on, sent by their click. */
+type Opener = string | { click: string };
+
 export default function App() {
   // What older Lanterns saved per project (one mode, Step by step's own auto-approve, how a team ran) becomes the two
   // settings below, before anything reads them.
@@ -741,7 +744,7 @@ export default function App() {
   };
 
   // `quiet`: reopening the remembered project at launch; if that fails (e.g. the folder is gone), just forget it.
-  const startFresh = (folder: string, quiet = false, team = false, first?: string, review?: ReviewSetting) => {
+  const startFresh = (folder: string, quiet = false, team = false, first?: Opener, review?: ReviewSetting) => {
     if (agentReady) startIn(takeSlot(), folder, quiet, team, first, undefined, review);
   };
 
@@ -752,7 +755,8 @@ export default function App() {
   const startTodo = (folder: string, todo: Todo) => {
     if (!agentReady) return;
     const slot = takeSlot();
-    startIn(slot, folder, false, false, todoPrompt(todo));
+    // A to-do Claude added carries Claude's words (see todoPrompt): the click's, not the user's.
+    startIn(slot, folder, false, false, todo.created_by === "claude" ? { click: todoPrompt(todo) } : todoPrompt(todo));
     setTodoChats((all) => ({ ...all, [slot]: { folder, id: todo.id, asked: -1 } }));
     void api.todosEdit(folder, { op: "link", id: todo.id, chat: slot, title: todo.title }).catch(() => {});
   };
@@ -801,7 +805,7 @@ export default function App() {
    * `providerId`: the agent CLI it runs on, by default the one the project's new chats start on (a team's Lead is always Claude
    * Code's: it is the one that has Lantern's tools to start agents with).
    */
-  const startIn = (slot: string, folder: string, quiet = false, team = false, first?: string, routine?: Routine, review?: ReviewSetting, remote: { permissions: Permissions; preset: string | null; workflow: "chat" | "steps"; model?: string | null; effort?: string | null } | false = false, providerId: string = team ? CLAUDE : providerFor(folder), account?: string | null) => {
+  const startIn = (slot: string, folder: string, quiet = false, team = false, first?: Opener, routine?: Routine, review?: ReviewSetting, remote: { permissions: Permissions; preset: string | null; workflow: "chat" | "steps"; model?: string | null; effort?: string | null } | false = false, providerId: string = team ? CLAUDE : providerFor(folder), account?: string | null) => {
     if (!agentReady) return;
     // The Claude account: the one asked for (null: the default login), else the project's. Only a Claude chat has one, and a
     // phone's chat is on the default login unless it asked for one.
@@ -850,7 +854,8 @@ export default function App() {
         delete afterStart.current[slot];
         if (!routine && !remote) setLastFolder(folder);
         to(slot)({ type: "session_ready" });
-        if (first) doingRef.current.send(slot, first);
+        if (typeof first === "string") doingRef.current.send(slot, first);
+        else if (first) doingRef.current.send(slot, first.click, undefined, false, undefined, undefined, false, true);
       },
       (e) => {
         if (startGen.current[slot] !== gen) return;
@@ -1743,7 +1748,8 @@ export default function App() {
   // `switchTo`: a flavour this message switches to itself (a page's button, the badge mid-chat), over any pick.
   const mapNoted = useRef<Record<string, string>>({});
   // `auto`: Lantern sends it, not the user: an automatic turn, which counts toward the cap of them, unless `byUser` (a person's
-  // click sent it). `notes`: the notes that waited for it.
+  // click sent it). `notes`: the notes that waited for it. `byUser` without `auto` is what Lantern writes for a click and the
+  // chat shows as a message (see clickIn): the Mac gets both flags either way, so no Auto judge reads it as the user's words.
   const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, images?: PastedImage[], notes = false, byUser = false) => {
     const pick = switchTo?.flavour ?? chats.slots[slot]?.flavourPick ?? null;
     const explain = pick !== null && canExplain(pick) && (switchTo ? switchTo.explain : !!chats.slots[slot]?.explainPick);
@@ -1756,10 +1762,10 @@ export default function App() {
     const map = whole && chat.mode === "steps" ? architectureMap(pagesOf(chat.items)) : null;
     const broken = map?.kind === "broken" && mapNoted.current[slot] !== map.page ? mapNote(map) : null;
     if (map?.kind === "broken" && broken) mapNoted.current[slot] = map.page;
-    to(slot)({ type: "user_sent", text, ...(images?.length ? { images: images.length } : {}), ...(auto ? { auto } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
+    to(slot)({ type: "user_sent", text, ...(images?.length ? { images: images.length } : {}), ...(auto ? { auto } : {}), ...(byUser ? { click: true } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
     // The user's own words, sent mid-turn, that don't reach the agent wait with what is held. (The queue carries text only, and
     // goes as typed: not Lantern's own messages.)
-    const holdBack = chat?.status === "running" && !auto && !images?.length;
+    const holdBack = chat?.status === "running" && (!auto || byUser) && !images?.length;
     // Commands run since the last message go first, so Claude sees what they printed; skills named mid-message get
     // a note so Claude uses them.
     const items = chats.slots[slot]?.items ?? [];
@@ -1768,7 +1774,7 @@ export default function App() {
     const reverted = withRevertNote(withPageNote([unread, broken].filter(Boolean).join("\n\n") || null, pick ? withFlavourNote(pick, noted, { guide: guides[pick]?.text, explain, explainGuide: guides.explain?.text }) : noted), chats.slots[slot]?.revertNotes ?? []);
     // A chat opened from a place the folder moved from: Claude is told once that the paths in earlier messages are old.
     const moved = withMovedNote(reverted, chats.slots[slot]?.movedFrom ?? null, chats.slots[slot]?.folder ?? null);
-    api.sendMessage(slot, withShellContext(items, moved), auto, images, notes, byUser).then(
+    api.sendMessage(slot, withShellContext(items, moved), auto || byUser, images, notes, byUser).then(
       (turn) => typeof turn === "number" && to(slot)({ type: "turn_numbered", turn }),
       // An automatic message the Mac refused (the chat had its cap of them) waits, in front of any notes that came since.
       // Notes that failed otherwise (its agent was down) wait again too, as the Mac keeps them, for when the chat runs again.
@@ -1780,6 +1786,9 @@ export default function App() {
       },
     );
   };
+
+  /** Sends what Lantern writes for a click of the user's (see sendIn's `byUser`). */
+  const clickIn = (slot: string, text: string) => sendIn(slot, text, undefined, false, undefined, undefined, false, true);
 
   // "!command" in the chat box: run in the chat's folder, its output streaming into the conversation.
   const shellSeq = useRef(0);
@@ -1802,9 +1811,10 @@ export default function App() {
   // below starts a turn by itself).
   const guards = useTeamGuards(chats, {
     stop: (slot) => stopIn(slot),
-    // Only the Resume button sends (after the plan's limit), with what the user queued: the user's own message.
-    send: (slot, text) => sendIn(slot, text),
+    // Only the Resume button sends (after the plan's limit): the user's own message when it carries what they queued.
+    send: (slot, text, click) => (click ? clickIn(slot, text) : sendIn(slot, text)),
     queue: (slot, items) => to(slot)({ type: "queue_set", items }),
+    queueClick: (slot, text) => to(slot)({ type: "click_queued", text }),
     warn: (text) => setHud({ key: Date.now(), kind: "warning", body: text }),
     paused: (text) => {
       setHud({ key: Date.now(), kind: "warning", detail: "Paused", body: text });
@@ -1834,8 +1844,11 @@ export default function App() {
 
   // A message for a working chat goes to it at once, unless it must wait for the turn to end (see lib/midTurn.ts).
   const holdsMessages = (slot: string) => heldMidTurn({ switching: !!switches[slot], planPaused: guards.heldSlots.includes(slot), provider: providerIdOf(chats.slots[slot]?.provider) });
-  // What a click sends the chat on screen (review comments, Free up space, Summarize), as what is typed in its box goes.
-  const sendOrHold = (text: string) => (state.status === "running" && holdsMessages(active) ? dispatch({ type: "queue_set", items: [...state.queued, text] }) : sendIn(active, text));
+  // What a button sends the chat on screen goes as what is typed in its box does: at once, or held. Review comments are the
+  // user's own words (sendOrHold); Free up space and Summarize are Lantern's (clickOrHold).
+  const holding = () => state.status === "running" && holdsMessages(active);
+  const sendOrHold = (text: string) => (holding() ? dispatch({ type: "queue_set", items: [...state.queued, text] }) : sendIn(active, text));
+  const clickOrHold = (text: string) => (holding() ? dispatch({ type: "click_queued", text }) : clickIn(active, text));
 
   // A chat's queued messages go out when its turn ends normally, whether or not it's on screen.
   const prevStatus = useRef<Record<string, Status>>({});
@@ -1849,9 +1862,10 @@ export default function App() {
     if (ended.length) setFinishedAt((f) => ({ ...f, ...Object.fromEntries(ended.map(([slot]) => [slot, new Date()])) }));
     // No toast about the chat on screen: you're already looking at it (a macOS notification covers being away).
     prevStatus.current = Object.fromEntries(Object.entries(chats.slots).map(([slot, s]) => [slot, s.status]));
-    for (const { slot, text } of due) {
-      to(slot)({ type: "queue_set", items: [] });
-      sendIn(slot, text);
+    for (const { slot, text, click, rest } of due) {
+      to(slot)({ type: "queue_set", items: rest });
+      if (click) clickIn(slot, text);
+      else sendIn(slot, text);
     }
     // Notes from an orchestra's workers go to the main agent as soon as it is idle (not only when a turn ends: it is
     // usually idle when a worker finishes), joined into one message. Not to a chat that was just sent its queue above: this
@@ -2098,11 +2112,16 @@ export default function App() {
         if (s.status === "ended") endSwitch(slot, p);
         if (s.status !== "idle") continue;
         // What the user queued behind the stopped turn is theirs: it goes as their message, with Lantern's note in front. So
-        // does what they sent that the restart took before Claude read it.
+        // does what they sent that the restart took before Claude read it. A click's words go with the note only when there
+        // is nothing typed; otherwise they stay queued, for the end of this turn.
         const theirs = [...s.missed, ...s.queued];
+        const typed = theirs.filter((q) => !s.clicks.includes(q));
+        const along = typed.length ? typed : theirs;
         if (theirs.length) {
-          to(slot)({ type: "queue_set", items: [] });
-          sendIn(slot, `${CONTINUE_TEXT}\n\n${theirs.join("\n\n")}`);
+          to(slot)({ type: "queue_set", items: typed.length ? s.queued.filter((q) => s.clicks.includes(q)) : [] });
+          const text = `${CONTINUE_TEXT}\n\n${along.join("\n\n")}`;
+          if (typed.length) sendIn(slot, text);
+          else clickIn(slot, text);
         } else sendIn(slot, CONTINUE_TEXT, undefined, true);
         endSwitch(slot, p);
         continue;
@@ -2934,7 +2953,7 @@ export default function App() {
   const streamHandlers = useMemo(() => ({ ...steadyHandlers, testRunFor }), [steadyHandlers, testRunFor]);
   // Edit, Retry and Regenerate: only in a chat that's idle (not mid-turn, not ended) and not Step by step, whose pages
   // have their own flow.
-  const resendSteady = useSteady({ onEdit: editInBox, onResend: (p: { text: string; draft?: string }) => sendIn(active, p.text, p.draft) });
+  const resendSteady = useSteady({ onEdit: editInBox, onResend: (p: { text: string; draft?: string; click?: boolean }) => (p.click ? clickIn(active, p.text) : sendIn(active, p.text, p.draft)) });
   const resendHandlers = state.status === "idle" && !stepsMode ? resendSteady : undefined;
   // The newest of the messages sent mid-turn that Claude hasn't read: stopping its turn has it read them all now.
   const notReadId = state.status === "running" && !state.stopRequested && steers(providerIdOf(state.provider)) ? state.items.filter((it) => it.type === "user" && !it.auto && state.unheard.includes(it.id)).map((it) => it.id).pop() : undefined;
@@ -3022,7 +3041,7 @@ export default function App() {
   // Insights: a panel like Storage, from the title bar's chart button or the palette.
   const [insightsOpen, setInsightsOpen] = useState(false);
   const storage = useStorageView();
-  const askStorage = state.status === "idle" || state.status === "running" ? () => sendOrHold(FREE_UP_SPACE_REQUEST) : null;
+  const askStorage = state.status === "idle" || state.status === "running" ? () => clickOrHold(FREE_UP_SPACE_REQUEST) : null;
   // Asked in the turn that is running (sent, or held for after it): the button says so rather than asking twice.
   const lastTyped = state.items.filter((it) => it.type === "user" && !it.auto).pop();
   const askedStorage = state.status === "running" && (state.queued.includes(FREE_UP_SPACE_REQUEST) || (lastTyped?.type === "user" && lastTyped.text === FREE_UP_SPACE_REQUEST));
@@ -3333,7 +3352,7 @@ export default function App() {
       const slot = `s${++slotSeq.current}`;
       dispatchChats({ type: "add", slot });
       // Its first message is CI's output, which is untrusted: it runs on Ask, like a chat a phone step starts.
-      startIn(slot, folder, false, false, text, undefined, undefined, { permissions: "ask", preset: null, workflow: "chat" });
+      startIn(slot, folder, false, false, { click: text }, undefined, undefined, { permissions: "ask", preset: null, workflow: "chat" });
       return slot;
     },
     onFailed: (folder, slot, snap) => {
@@ -3412,7 +3431,7 @@ export default function App() {
     dispatchChats({ type: "add", slot });
     const own = providerFor(target.folder);
     const providerId = capabilitiesOf(infoOf(own)).phone_approvals ? own : CLAUDE;
-    startIn(slot, target.folder, false, false, text, undefined, undefined, { permissions: "ask", preset: null, workflow: "chat" }, providerId);
+    startIn(slot, target.folder, false, false, { click: text }, undefined, undefined, { permissions: "ask", preset: null, workflow: "chat" }, providerId);
     markStepSent(item.key, item.sig, "a new chat");
     void api.remoteWorkStepDone(r.id, "started", item.name, null).catch(() => {});
   };
@@ -3446,7 +3465,7 @@ export default function App() {
       return `Sent to "${target.title}".`;
     }
     if (!agentReady) return "No agent provider is set up yet.";
-    startFresh(folder, false, false, text);
+    startFresh(folder, false, false, { click: text });
     return "Started a new chat for it.";
   };
   // A phone's Pull requests (see pulls.ts phonePulls): the chat's project's list laid out here, or a step done as this window's own
@@ -3645,7 +3664,7 @@ export default function App() {
       effort={{ chosen: settingsFor(active).effort, onChoose: changeEffort }}
       preset={state.folder ? { presets, chosen: presetOf(active).id, onChoose: (id) => switchPreset(findPreset(presets, id)), onEdit: () => setSettingsAt("preset") } : undefined}
       usage={{ used: state.contextUsed, window: contextWindow, lastTurnMs, session: { cost: state.sessionCost, tokens: state.sessionTokens }, actions: state.folder && !stepsMode ? { onCompact: () => void api.conversationAction(active, "compact").catch((e) => dispatch({ type: "failed", text: errText(e) })), onClear: () => clearChat(active), ...(holdsAgents(active) ? {} : { onFresh: () => continueFresh(active) }) } : undefined }}
-      queue={{ items: state.queued, set: (items) => dispatch({ type: "queue_set", items }) }}
+      queue={{ items: state.queued, set: (items) => dispatch({ type: "queue_set", items }), clicks: state.clicks, sendClick: (text) => clickIn(active, text) }}
       pendingSwitch={
         switches[active] && switches[active].phase === "waiting"
           ? { text: describeChange(switches[active].change, presetLabel), when: switches[active].when, onNow: () => queueSwitch(active, {}, "now"), onCancel: () => putSwitch(active, null) }
@@ -3857,7 +3876,7 @@ export default function App() {
               <ReviewPanel
                 onReveal={() => reviewCollapsed && setReviewCollapsed(false)}
                 chat={{ slot: active, session: state.sessionId }}
-                architecture={archMap ? { map: archMap, current: shownCovers, pageNames: archPageNames, onOpenPage: openPageIn(active), openKey: archOpenKey, box: archBox, onUpdate: state.status === "idle" ? () => sendIn(active, UPDATE_MAP) : undefined } : undefined}
+                architecture={archMap ? { map: archMap, current: shownCovers, pageNames: archPageNames, onOpenPage: openPageIn(active), openKey: archOpenKey, box: archBox, onUpdate: state.status === "idle" ? () => clickIn(active, UPDATE_MAP) : undefined } : undefined}
                 summary={stepsSummary ? { slot: active, data: stepsSummary, changed: state.changedFiles, running: state.status === "running", onOpenPage: openPageIn(active), doc: { pages: stepPages ?? [], title: chatTitle(state, titles), folder: state.folder } } : undefined}
                 folder={state.folder}
                 ready={state.status !== "starting"}
@@ -3888,9 +3907,9 @@ export default function App() {
                 lastEdit={{ slot: active, path: state.lastEdited, count: state.claudeEdits }}
                 todos={{ chats: todoChatList, onStart: agentReady && state.folder ? (todo) => startTodo(state.folder!, todo) : undefined, onOpenChat: switchTo, openKey: todosOpenKey || undefined }}
                 onSaved={() => syncChanges(active)}
-                onSummarizeRequest={state.status === "idle" || state.status === "running" ? (item) => sendOrHold(summarizeRequest(item)) : undefined}
+                onSummarizeRequest={state.status === "idle" || state.status === "running" ? (item) => clickOrHold(summarizeRequest(item)) : undefined}
                 // An artifact's Refresh data: asks Claude, when it is free.
-                onRefreshArtifact={state.status === "idle" ? (name) => sendIn(active, refreshArtifact(name)) : undefined}
+                onRefreshArtifact={state.status === "idle" ? (name) => clickIn(active, refreshArtifact(name)) : undefined}
                 comments={
                   state.folder
                     ? {
