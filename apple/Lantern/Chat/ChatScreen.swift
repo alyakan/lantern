@@ -136,12 +136,12 @@ struct ChatScreen: View {
         }
         .sheet(item: $activity) { row in
             ActivitySheet(row: row, load: loadDiff).themed()
-                .halfOrFullSheet()
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $settings) {
             ChatSettingsView(slot: slot) { dismiss() }
                 .themed()
-                .halfOrFullSheet()
+                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: Binding(get: { decide != nil }, set: { if !$0 { decide = nil } })) {
             if let current = decide {
@@ -338,7 +338,7 @@ struct ChatScreen: View {
             ReadyToMergeSheet(slot: thread.id)
                 .themed()
                 .environment(model)
-                .halfOrFullSheet()
+                .presentationDetents([.medium, .large])
         }
     }
 

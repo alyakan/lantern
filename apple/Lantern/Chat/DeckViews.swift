@@ -198,7 +198,7 @@ struct DeckScreen: View {
                 mark(row, card, .change(note), advance: true)
             }
             .themed()
-            .halfOrFullSheet()
+            .presentationDetents([.medium, .large])
         }
         .onChange(of: at) { flipped = nil }
         .onAppear {
