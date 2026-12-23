@@ -506,6 +506,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   };
   dropInto.current = (paths) => {
     if (!canType) return;
+    setNote(null);
     // Pictures go in as pictures; any other file as its path.
     if (terminal || caps.supports_images === false || !paths.some(isPicturePath)) return insert.current(paths);
     // Their places are taken before the Mac has looked at them, so a message can't leave without them.
@@ -763,11 +764,13 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
             disabled={!canType}
             placeholder={placeholder}
             onChange={(e) => {
+              setNote(null);
               setText(terminal ? `!${e.target.value}` : e.target.value);
               setCaret(e.target.selectionStart ?? e.target.value.length);
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onPaste={(e) => {
+              setNote(null);
               // A big paste goes in as a placeholder (its text is kept for sending); a small one as usual.
               if (terminal) return;
               // A picture goes above the text, once it's been shrunk to send.

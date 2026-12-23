@@ -59,6 +59,23 @@ describe("files dropped on the window", () => {
     expect(said()).toBe("A message carries 4 pictures at most. The first 4 were added.");
   });
 
+  it("drop the line about one that couldn't be read at the next keystroke, paste or drop", async () => {
+    render(box());
+    const complain = async () => {
+      await drop([file("broken.png", { kind: "unreadable" })]);
+      expect(said()).toBe("Couldn’t read broken.png.");
+    };
+    await complain();
+    fireEvent.change(area(), { target: { value: "a" } });
+    expect(screen.queryByText("Couldn’t read broken.png.")).toBeNull();
+    await complain();
+    fireEvent.paste(area(), { clipboardData: { files: [], getData: () => "b" } });
+    expect(screen.queryByText("Couldn’t read broken.png.")).toBeNull();
+    await complain();
+    await act(async () => dropper().drop(["/Users/r/plan.pdf"]));
+    expect(screen.queryByText("Couldn’t read broken.png.")).toBeNull();
+  });
+
   it("stay paths for a provider that can't take pictures, and when the Mac can't look", async () => {
     const view = render(box({ provider: { id: "codex", capabilities: { supports_images: false } } as Parameters<typeof MessageInput>[0]["provider"] }));
     act(() => dropper().drop(["/Users/r/shot.png"]));
