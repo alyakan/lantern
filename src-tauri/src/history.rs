@@ -153,6 +153,15 @@ fn replayed_prompt(r: &Value) -> Option<(String, u32)> {
     alone.then(|| (String::new(), images))
 }
 
+/// A message claude read in the middle of a turn, as the user record it would else have been. It writes one that it reads
+/// along with a step's result as an attachment (`queued_command`), with the message as its prompt; only the user's own are
+/// taken, not a background task's news, another session's message or injected content.
+fn mid_turn_prompt(r: &Value) -> Option<Value> {
+    let a = &r["attachment"];
+    let theirs = r["type"] == "attachment" && a["type"] == "queued_command" && a["commandMode"] == "prompt" && a["isMeta"] != true && (a["origin"].is_null() || a["origin"]["kind"] == "human");
+    theirs.then(|| json!({"type": "user", "message": {"content": a["prompt"]}}))
+}
+
 /// The notes Lantern puts in front of a message it sends (a revert's, a moved folder's): each is a block, then a blank line,
 /// then what the user typed. They aren't part of the prompt, so a replayed chat doesn't show them.
 /// The settings note (see args::settings_note) has blank lines of its own, so it runs to its end mark.
@@ -584,7 +593,7 @@ pub fn replay(path: &Path) -> Replay {
             events.push(UiEvent::Compacted);
             continue;
         }
-        if let Some((text, images)) = replayed_prompt(&r) {
+        if let Some((text, images)) = replayed_prompt(mid_turn_prompt(&r).as_ref().unwrap_or(&r)) {
             events.push(UiEvent::UserText { text, at: r["timestamp"].as_str().and_then(iso_ms), sent_by: None, images });
             continue;
         }
@@ -1120,6 +1129,43 @@ mod tests {
         let order: Vec<&str> = events.iter().filter_map(|e| match e { UiEvent::UserText { .. } => Some("user"), UiEvent::AssistantText { .. } => Some("assistant"), _ => None }).collect();
         assert_eq!(order, vec!["user", "assistant", "user", "assistant", "user", "assistant"]);
         assert_eq!(page(events, None, 2).hidden, 1);
+    }
+
+    #[test]
+    fn a_message_claude_read_mid_turn_is_replayed_where_it_read_it() {
+        let assistant = |id: &str, text: &str| rec(json!({"type": "assistant", "uuid": id, "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}));
+        // As claude 2.1 writes a message it read with a step's result: an attachment, not a user record.
+        let queued = |a: Value| {
+            let mut a = a;
+            a["type"] = json!("queued_command");
+            rec(json!({"type": "attachment", "cwd": FOLDER, "entrypoint": "sdk-cli", "isSidechain": false, "timestamp": "2026-12-23T07:26:11.127Z", "attachment": a}))
+        };
+        let img = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
+        let body = [
+            rec(json!({"type": "user", "cwd": FOLDER, "entrypoint": "sdk-cli", "message": {"role": "user", "content": "add retries"}})),
+            assistant("a1", "Looking."),
+            queued(json!({"commandMode": "prompt", "prompt": [{"type": "text", "text": "and add tests"}, img]})),
+            queued(json!({"commandMode": "prompt", "prompt": "[Lantern note: files were put back]\n\nthen ship it", "origin": {"kind": "human"}})),
+            // Not the user's: a background task's news, another session's message, and injected content.
+            queued(json!({"commandMode": "task-notification", "prompt": "<task-notification>done</task-notification>", "origin": {"kind": "task-notification"}})),
+            queued(json!({"commandMode": "prompt", "prompt": "from a peer", "origin": {"kind": "peer"}})),
+            queued(json!({"commandMode": "prompt", "prompt": "injected", "isMeta": true})),
+            assistant("a2", "Done."),
+        ]
+        .join("\n");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("s.jsonl");
+        std::fs::write(&path, body).unwrap();
+        let order: Vec<String> = replay(&path)
+            .events
+            .into_iter()
+            .filter_map(|e| match e {
+                UiEvent::UserText { text, images, at, .. } => Some(format!("user: {text} [{images}]{}", if at.is_some() { "" } else { " no time" })),
+                UiEvent::AssistantText { text, .. } => Some(format!("assistant: {text}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, ["user: add retries [0] no time", "assistant: Looking.", "user: and add tests [1]", "user: then ship it [0]", "assistant: Done."]);
     }
 
     #[test]
