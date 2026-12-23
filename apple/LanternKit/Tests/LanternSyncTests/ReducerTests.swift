@@ -873,3 +873,100 @@ struct LateTests {
         #expect(rows(s) == ["one", "prompt", "later"])
     }
 }
+
+/// What is pushed while a chat is open includes a reply's pieces as they stream; what is saved, and read when the chat is
+/// opened again, has each reply whole and where it began. Both must give the same rows in the same order: the Mac's, where a
+/// message claude didn't read in the turn it was sent in sits under that turn's end.
+@Suite("A chat reads the same open as opened again")
+struct ParityTests {
+    private static let started = RemoteEvent.sessionStarted(.init(sessionId: "s"))
+    private static func piece(_ id: String, _ text: String) -> RemoteEvent { .textDelta(.init(blockId: id, text: text)) }
+    private static func said(_ id: String, _ text: String) -> RemoteEvent { .assistantText(.init(blockId: id, text: text)) }
+    private static let step = RemoteEvent.toolStarted(.init(name: "Bash", summary: "ls", toolUseId: "t1"))
+    private static let stepDone = RemoteEvent.toolFinished(.init(isError: false, toolUseId: "t1"))
+    private static func mine(_ n: Int, _ text: String) -> RemoteEvent { user(text, at: n, by: "phone-1:m-\(n)") }
+
+    private func open(_ events: [RemoteEvent], from: SyncState = SyncState(), after: Int = 0) -> SyncState {
+        run(events.enumerated().map { event("a", after + $0.offset + 1, $0.element) }, from: from)
+    }
+
+    /// `pushed` as the Mac pushes it, `saved` as it keeps it: both read as `expected`, and so does opening the chat at any point
+    /// and hearing the rest live.
+    private func same(_ pushed: [RemoteEvent], _ saved: [RemoteEvent], _ expected: [String], sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(rows(open(pushed)) == expected, "heard live", sourceLocation: sourceLocation)
+        #expect(rows(run([reset("a", saved.count, saved)])) == expected, "opened again", sourceLocation: sourceLocation)
+        for k in 1 ..< saved.count {
+            let joined = open(Array(saved.dropFirst(k)), from: run([reset("a", k, Array(saved.prefix(k)))]), after: k)
+            #expect(rows(joined) == expected, "opened after \(k) events", sourceLocation: sourceLocation)
+        }
+    }
+
+    @Test func aMessageSentDuringAReplyGoesUnderThatTurn() {
+        let one = Self.mine(1, "one"), two = Self.mine(2, "two")
+        same(
+            [one, Self.started, Self.piece("a1", "Answer "), two, Self.piece("a1", "one."), Self.said("a1", "Answer one."), done(10), Self.started, Self.said("a2", "Answer two."), done(20)],
+            [one, Self.started, Self.said("a1", "Answer one."), two, done(10), Self.started, Self.said("a2", "Answer two."), done(20)],
+            ["one", "> Answer one.", "end", "two", "> Answer two.", "end"]
+        )
+    }
+
+    @Test func severalSentDuringAReplyGoUnderItTogetherInTheirOrder() {
+        let one = Self.mine(1, "one"), two = Self.mine(2, "two"), three = user("three", at: 3, by: "desktop")
+        same(
+            [one, Self.started, Self.piece("a1", "Answer "), two, three, Self.said("a1", "Answer one."), done(10), Self.started, Self.said("a2", "Both."), done(20)],
+            [one, Self.started, Self.said("a1", "Answer one."), two, three, done(10), Self.started, Self.said("a2", "Both."), done(20)],
+            ["one", "> Answer one.", "end", "two", "three", "> Both.", "end"]
+        )
+    }
+
+    @Test func aMessageReadWithAStepStaysWhereItWasRead() {
+        let one = Self.mine(1, "one"), two = Self.mine(2, "two")
+        let events = [one, Self.started, Self.step, two, Self.stepDone, Self.said("a1", "Both."), done(10)]
+        same(events, events, ["one", "step t1", "two", "> Both.", "end"])
+    }
+
+    /// The Mac tells of the post-hook before the turn it held ends, so what waited goes above the hook's line.
+    @Test func aMessageWaitingWhenAPostHookRunsGoesAboveIt() {
+        let one = Self.mine(1, "one"), two = Self.mine(2, "two")
+        let events = [one, Self.started, Self.step, two, Self.said("a1", "Answer one."), .hookTurn(.init(text: "Save.")), Self.started, Self.said("h1", "Saved."), done(10)]
+        same(events, events, ["one", "step t1", "> Answer one.", "two", "hook", "> Saved.", "end"])
+    }
+
+    @Test func aMessageSentAsATurnWasStoppedGoesUnderIt() {
+        let one = Self.mine(1, "one"), two = Self.mine(2, "two")
+        same(
+            [one, Self.started, Self.piece("a1", "Half"), two, .turnStopping, Self.said("a1", "Half"), done(10, error: true), Self.started, Self.said("a2", "Two."), done(20)],
+            [one, Self.started, Self.said("a1", "Half"), two, .turnStopping, done(10, error: true), Self.started, Self.said("a2", "Two."), done(20)],
+            ["one", "> Half", "end", "two", "> Two.", "end"]
+        )
+    }
+
+    /// Sent after a turn ended and before the next one started: the one that waited goes first.
+    @Test func aMessageSentBetweenTurnsKeepsItsPlaceBehindOneThatWaited() {
+        let one = Self.mine(1, "one"), two = Self.mine(2, "two"), three = Self.mine(3, "three")
+        let events = [one, Self.started, Self.step, two, done(10), three, Self.started, Self.said("a2", "Both."), done(20)]
+        same(events, events, ["one", "step t1", "end", "two", "three", "> Both.", "end"])
+    }
+
+    /// The chat is put to sleep with a message claude never read: it leaves the chat, as on the Mac.
+    @Test func aChatPutToSleepAndWokenReadsTheSame() {
+        let one = Self.mine(1, "one"), two = Self.mine(2, "two"), three = Self.mine(3, "three")
+        let events = [one, Self.started, Self.step, two, .asleep(.init(asleep: true)), .asleep(.init(asleep: false)), three, Self.started, Self.said("a3", "Three."), done(30)]
+        same(events, events, ["one", "step t1", "three", "> Three.", "end"])
+    }
+
+    @Test func aChatClearedMidTurnReadsTheSame() {
+        let one = Self.mine(1, "one"), two = Self.mine(2, "two"), three = Self.mine(3, "three")
+        let events = [one, Self.started, Self.step, two, .conversationReset, three, Self.started, Self.said("a3", "Three."), done(30)]
+        same(events, events, ["three", "> Three.", "end"])
+    }
+
+    /// This phone's own message, still on its way while the turn it was written during goes on and ends.
+    @Test func thisPhonesMessageLandsInTheSamePlaceWhenItsEchoComes() {
+        let one = Self.mine(1, "one")
+        var s = open([one, Self.started, Self.piece("a1", "Answer ")])
+        s = run([.sending(slot: "a", clientId: "m-2", text: "two", at: 2)], from: s)
+        s = open([Self.piece("a1", "one."), Self.mine(2, "two"), Self.said("a1", "Answer one."), done(10), Self.started], from: s, after: 3)
+        #expect(rows(s) == ["one", "> Answer one.", "end", "two"])
+    }
+}

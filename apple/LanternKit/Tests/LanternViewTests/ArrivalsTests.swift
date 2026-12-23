@@ -26,6 +26,16 @@ struct ArrivalsTests {
         #expect(plan.added.count == 3)
     }
 
+    /// A waiting message moving under its turn's end eases there: the same rows in another order are a change to animate,
+    /// with nothing new to count or follow.
+    @Test func aRowThatMovesIsAnimatedAndIsNotNews() {
+        var arrivals = Arrivals()
+        let first = arrivals.plan([you("a"), you("two"), said("b")])
+        let moved = arrivals.plan([you("a"), said("b"), you("two")])
+        #expect(moved.animate && moved.token == first.token + 1)
+        #expect(moved.added.isEmpty && moved.news == 0 && !moved.own)
+    }
+
     /// A row or two at the foot of a chat already drawn comes in with motion.
     @Test func aRowAtTheFootIsAnimated() {
         var arrivals = Arrivals()

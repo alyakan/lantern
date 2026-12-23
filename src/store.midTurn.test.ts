@@ -105,6 +105,38 @@ describe("a message sent while a turn runs", () => {
   });
 });
 
+describe("where a waiting message sits", () => {
+  const from = (t: string, by = "desktop"): UiEvent => ({ kind: "user_text", text: t, sent_by: by });
+  const said = (t: string, block: string): UiEvent => ({ kind: "assistant_text", parent: null, block_id: block, text: t });
+
+  it("is under the reply it waited through, above the post-hook that follows", () => {
+    let s = send(working(), "and add tests");
+    s = ev(s, text("Done.", "b2"));
+    s = ev(s, from("[Lantern post-hook]\nSave.", "lantern"));
+    expect(rows(s)).toEqual(["you:add retries", "agent:Looking", "agent:Done.", "you:and add tests", "hook"]);
+    expect(s.unheard).toEqual([]);
+  });
+
+  it("stays ahead of one sent after the turn ended, from here or a phone", () => {
+    const waited = ev(send(working(), "two"), done);
+    const want = ["you:add retries", "agent:Looking", "turn", "you:two", "you:three"];
+    expect(rows(send(waited, "three"))).toEqual(want);
+    expect(rows(ev(waited, from("three", "phone:1")))).toEqual(want);
+  });
+
+  it("reads the same opened again as it did live", () => {
+    // What the Mac saves: each reply whole, where it began (see conversations.rs).
+    const saved: UiEvent[] = [from("add retries"), init, said("Looking at it.", "b1"), from("and add tests"), done, init, said("Adding tests.", "b2"), done];
+    let live = ev(ev(send({ ...initialState, folder: "/p", status: "idle" }, "add retries"), init), text("Looking ", "b1"));
+    live = ev(send(live, "and add tests"), text("at it.", "b1"));
+    live = [said("Looking at it.", "b1"), done, init, said("Adding tests.", "b2"), done].reduce(ev, live);
+    const reopened = reducer({ ...initialState, folder: "/p", status: "idle" }, { type: "history_loaded", sessionId: "s1", events: saved });
+    const want = ["you:add retries", "agent:Looking at it.", "turn", "you:and add tests", "agent:Adding tests.", "turn"];
+    expect(rows(live)).toEqual(want);
+    expect(rows(reopened)).toEqual(want);
+  });
+});
+
 describe("a message sent while a deck is being written", () => {
   const deck = "# Plan deck — retries\n\n## Card 1 — back off\nFiles: a.ts\n---\nWhy.";
 
