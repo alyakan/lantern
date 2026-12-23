@@ -200,8 +200,8 @@ describe("a message claude never read, when that claude is gone", () => {
   it("stays a click when it was one, or came from anything but a phone or this window", () => {
     const click = ev(reducer(working(), { type: "user_sent", text: "summarize it", click: true }), crashed);
     expect(click.clicks).toEqual(["summarize it"]);
-    const web = ev(ev(working(), { kind: "user_text", text: "web says", sent_by: "web-claude" }), crashed);
-    expect(web.clicks).toEqual(["web says"]);
+    const other = ev(ev(working(), { kind: "user_text", text: "lantern says", sent_by: "desktop" }), crashed);
+    expect(other.clicks).toEqual(["lantern says"]);
     const phone = ev(ev(working(), { kind: "user_text", text: "phone says", sent_by: "phone-abc" }), crashed);
     expect(phone.queued).toEqual(["phone says"]);
     expect(phone.clicks).toEqual([]);

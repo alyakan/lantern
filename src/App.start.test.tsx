@@ -135,6 +135,8 @@ describe("Review a PR", () => {
     await waitFor(() => expect(last(calls, "restart_session")).toMatchObject({ mode: "steps" }));
     await waitFor(() => expect(last(calls, "send_message")?.text).toContain("Review PR #128"));
     expect(last(calls, "send_message")?.text).toContain("switched to Review");
+    // Lantern wrote it for the pick: the user's click, never their typed words for an Auto judge.
+    expect(last(calls, "send_message")).toMatchObject({ auto: true, byUser: true });
     await settle();
   });
 

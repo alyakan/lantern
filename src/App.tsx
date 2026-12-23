@@ -1859,8 +1859,9 @@ export default function App() {
   const holdsMessages = (slot: string) => heldMidTurn({ switching: !!switches[slot], planPaused: guards.heldSlots.includes(slot), provider: providerIdOf(chats.slots[slot]?.provider) });
   // What a button sends the chat on screen goes as what is typed in its box does: at once, or held. Review comments are the
   // user's own words (sendOrHold); Free up space, Summarize and Ship are Lantern's (clickOrHold, clickIn).
-  // The Cards buttons (Next, Continue in, a deck's answers) stay the user's: each sends the words on the button with the
-  // user's own marks and notes, and their hooks run on them.
+  // The Cards buttons (Next, Continue in, a deck's answers, a card's question) stay the user's: the user's hooks run on them.
+  // Beside what was pressed or typed, a deck's answers name the deck and a card's question carries the card's title, both
+  // Claude's words, which an Auto judge therefore reads as the user's (as it reads the diff lines review comments quote).
   const holding = () => state.status === "running" && holdsMessages(active);
   const sendOrHold = (text: string) => (holding() ? dispatch({ type: "queue_set", items: [...state.queued, text] }) : sendIn(active, text));
   const clickOrHold = (text: string) => (holding() ? dispatch({ type: "click_queued", text }) : clickIn(active, text));
@@ -3103,7 +3104,7 @@ export default function App() {
     if (Date.now() - pending.at > 60_000) pendingPrompt.current = null;
     else if (s.mode === "steps" && s.status === "idle" && chatFlavour(s) === "review") {
       pendingPrompt.current = null;
-      sendIn(pending.slot, pending.text);
+      clickIn(pending.slot, pending.text);
     }
   }, [chats.slots]);
   useAction("work-build", () => pickFlavour("build"), workReady);
