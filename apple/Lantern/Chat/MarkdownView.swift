@@ -475,6 +475,8 @@ struct CodeBlockView: View {
     var hug = false
     /// What is shown of a block that is cut (Copy still copies all of it), and the way to the rest.
     var preview: String?
+    /// How much code there is, when the caller already knows.
+    var lines: String?
     var showAll: (() -> Void)?
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
@@ -494,7 +496,8 @@ struct CodeBlockView: View {
                 Text(header)
                     .font(.lantern(.caption).monospaced())
                     .foregroundStyle(theme.muted)
-                    .lineLimit(1)
+                    // A fence line kept whole (words, not a file) is all shown.
+                    .lineLimit(hug && code.title?.contains(" ") == true ? nil : 1)
                     .truncationMode(.head)
                 Spacer(minLength: 8)
                 Button {
@@ -534,7 +537,7 @@ struct CodeBlockView: View {
             if let showAll {
                 Rectangle().fill(theme.line).frame(height: 1)
                 Button(action: showAll) {
-                    Text("Show all \(sizeOf(code.text))")
+                    Text("Show all \(lines ?? sizeOf(code.text))")
                         .font(.lantern(.footnote).weight(.semibold))
                         .foregroundStyle(theme.accentInk)
                         .frame(maxWidth: .infinity, minHeight: 36)

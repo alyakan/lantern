@@ -122,11 +122,11 @@ struct UserBubble: View {
                 .accessibilityLabel(photosLabel(item.thumbs.count))
             }
             if !item.text.isEmpty {
-                let parts = messageParts(item.text)
-                if case .prose = parts.first, parts.count == 1 {
-                    plain
+                let sent = sentMessages(item.text)
+                if sent.plain {
+                    plain(sent.pieces[0])
                 } else {
-                    withCode(parts)
+                    withCode(sent.pieces)
                 }
             }
             if let failed = item.failed {
@@ -162,11 +162,11 @@ struct UserBubble: View {
     private var faint: Bool { item.sending || item.held }
 
     /// A message of words alone.
-    private var plain: some View {
+    private func plain(_ piece: SentMessage.Piece) -> some View {
         HStack {
             Spacer(minLength: 48)
-            if isLongMessage(item.text) {
-                longBubble(item.text)
+            if piece.long {
+                longBubble(item.text, piece)
             } else {
                 // Selectable where it is, as a reply is (see SelectableText).
                 PlainBubble(text: item.text)
@@ -177,33 +177,21 @@ struct UserBubble: View {
         }
     }
 
-    /// A long message's first lines, its list markers drawn as they are in a short one.
-    private func firstLines(_ words: String) -> String {
-        let first = previewOf(words, lines: 5)
-        guard let lines = bubbleLines(first) else { return first }
-        return lines.map { line in
-            switch line {
-            case let .words(words): words
-            case let .item(marker, words, _, _, _): "\(marker) \(words)"
-            }
-        }.joined(separator: "\n")
-    }
-
     /// A message with code in it: the words in bubbles as ever, each block of code in a card of its own, all on the right.
     /// It doesn't fly from the box (see ChatScreen.send): it comes in as its row does.
-    private func withCode(_ parts: [MessagePart]) -> some View {
+    private func withCode(_ pieces: [SentMessage.Piece]) -> some View {
         VStack(alignment: .trailing, spacing: 6) {
-            ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-                switch part {
+            ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+                switch piece.part {
                 case let .prose(words):
-                    if isLongMessage(words) {
-                        longBubble(words)
+                    if piece.long {
+                        longBubble(words, piece)
                     } else {
                         PlainBubble(text: words, message: item.text)
                             .opacity(faint ? 0.6 : 1)
                     }
                 case let .code(code):
-                    codeCard(code)
+                    codeCard(code, piece)
                         .opacity(faint ? 0.6 : 1)
                 }
             }
@@ -214,33 +202,33 @@ struct UserBubble: View {
     }
 
     /// A block of code you sent, drawn as a reply's is, as wide as its code. A long one shows its start and opens whole.
-    private func codeCard(_ code: CodeBlock) -> some View {
-        let preview = codePreview(code.text)
+    private func codeCard(_ code: CodeBlock, _ piece: SentMessage.Piece) -> some View {
+        let preview = piece.preview ?? CodePreview(text: code.text, cut: false)
         let language = codeLangs.first { !$0.id.isEmpty && $0.id == code.lang }?.label ?? code.lang
         let name = code.title.map { nameAndDir($0).name }
         return CodeBlockView(
-            code: code, message: item.text, hug: true, preview: preview.cut ? preview.text : nil,
+            code: code, message: item.text, hug: true, preview: preview.cut ? preview.text : nil, lines: piece.size,
             showAll: preview.cut ? { reading = PastedRead(text: code.text, title: name ?? (language.isEmpty ? "Code" : language)) } : nil
         )
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(language.isEmpty ? "Code" : "\(language) code"), \(sizeOf(code.text))")
+        .accessibilityLabel("\(language.isEmpty ? "Code" : "\(language) code"), \(piece.size)")
     }
 
     /// A message too long for the chat: its first lines in the bubble, a line saying what it is, and a tap that opens all of it.
     /// A long press copies the whole message, as a short one's selection does. (With code in it, `words` is the long stretch of
     /// words, which the tap opens.)
-    private func longBubble(_ words: String) -> some View {
+    private func longBubble(_ words: String, _ piece: SentMessage.Piece) -> some View {
         Button {
             reading = PastedRead(text: words)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(firstLines(words))
+                Text(piece.firstLines)
                     .font(.lantern(.body))
                     .foregroundStyle(theme.ink)
                     .lineLimit(5)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Pasted text · \(sizeOf(words))")
+                Text("Pasted text · \(piece.size)")
                     .font(.lantern(.caption))
                     .foregroundStyle(theme.muted)
             }
@@ -255,7 +243,7 @@ struct UserBubble: View {
             }
         }
         .opacity(faint ? 0.6 : 1)
-        .accessibilityLabel("Long message, \(sizeOf(words))")
+        .accessibilityLabel("Long message, \(piece.size)")
         .accessibilityHint("Opens all of it")
     }
 }

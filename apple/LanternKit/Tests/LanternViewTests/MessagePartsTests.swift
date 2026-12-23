@@ -63,4 +63,48 @@ struct MessagePartsTests {
         let minified = String(repeating: "x", count: 9000)
         #expect(codePreview(minified) == CodePreview(text: String(repeating: "x", count: 2000), cut: true))
     }
+
+    @Test func aFenceLineOfWordsIsKeptWhole() {
+        for info in ["npm install", "to fix, run:", "sh # install it", "see below."] {
+            #expect(messageParts("```\(info)\nx\n```") == [code("", "x", title: info)], "\(info)")
+        }
+    }
+
+    @Test func aFenceLineThatNamesAFileIsLanguageAndFile() {
+        #expect(messageParts("```py main.py\nx\n```") == [code("py", "x", title: "main.py")])
+        #expect(messageParts("```sh .zshrc\nx\n```") == [code("sh", "x", title: ".zshrc")])
+        // Add code's own, for a file with no dot and one with a space in its path.
+        #expect(messageParts(fenced("x", lang: "", from: CodeFrom(path: "Makefile", start: 3, end: 9))) == [code("text", "x", title: "Makefile", start: 3, end: 9)])
+        #expect(messageParts("```swift My App/a.swift:3-9\nx\n```") == [code("swift", "x", title: "My App/a.swift", start: 3, end: 9)])
+        #expect(messageParts("```rust title=\"lib.rs\"\nx\n```") == [code("rust", "x", title: "lib.rs")])
+        #expect(messageParts("```src/a.ts\nx\n```") == [code("", "x", title: "src/a.ts")])
+    }
+}
+
+@Suite("Your message, worked out once")
+struct SentMessageTests {
+    @MainActor @Test func eachMessageIsMadeOnce() {
+        var made: [String] = []
+        let memo = Memo<Int>(limit: 10) { made.append($0); return $0.count }
+        #expect(memo("abc") == 3)
+        #expect(memo("abc") == 3)
+        #expect(memo("de") == 2)
+        #expect(made == ["abc", "de"])
+    }
+
+    @Test func whatTheBubbleNeeds() {
+        let plain = sentMessage("hello")
+        #expect(plain.plain)
+        #expect(plain.pieces.map(\.long) == [false])
+        let long = sentMessage((1 ... 12).map { "line \($0)" }.joined(separator: "\n"))
+        #expect(long.pieces.map(\.long) == [true])
+        #expect(long.pieces[0].size == "12 lines")
+        #expect(long.pieces[0].firstLines == "line 1\nline 2\nline 3\nline 4\nline 5")
+        let code = (1 ... 20).map { "x\($0)" }.joined(separator: "\n")
+        let both = sentMessage("look\n```sh\n\(code)\n```")
+        #expect(!both.plain)
+        #expect(both.pieces[1].size == "20 lines")
+        #expect(both.pieces[1].preview == codePreview(code))
+        #expect(sentMessage("- a\n- b\n" + String(repeating: "x", count: 1500)).pieces[0].firstLines.hasPrefix("• a\n• b"))
+    }
 }

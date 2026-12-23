@@ -25,12 +25,41 @@ private func fenceLine(_ line: String) -> (indent: Int, ticks: Int, info: String
     return (indent, ticks, line.dropFirst(indent + ticks).trimmingCharacters(in: .whitespaces))
 }
 
-/// The fence's language, and the file and lines it names ("ts src/a.ts:3-9").
+/// "path:3" or "path:3-9", as the path and its lines.
+private func lineRange(_ rest: String) -> (path: String, start: Int, end: Int?)? {
+    guard let colon = rest.lastIndex(of: ":"), colon != rest.startIndex else { return nil }
+    let numbers = rest[rest.index(after: colon)...].split(separator: "-", omittingEmptySubsequences: false)
+    guard (1 ... 2).contains(numbers.count), numbers.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }),
+          let start = Int(numbers[0]) else { return nil }
+    let path = String(rest[..<colon])
+    // Words that happen to end in a number ("npm run build:2") are not a file.
+    guard !path.contains(where: \.isWhitespace) || path.contains("/") || path.contains(".") else { return nil }
+    return (path, start, numbers.count == 2 ? Int(numbers[1]) : nil)
+}
+
+/// One word with a folder or an extension in it, or a dot file.
+private func isFileName(_ word: String) -> Bool {
+    guard !word.contains(where: \.isWhitespace) else { return false }
+    if word.contains("/") || word.hasPrefix(".") { return true }
+    let ext = word.split(separator: ".", omittingEmptySubsequences: false)
+    return ext.count > 1 && !ext[0].isEmpty && (1 ... 8).contains(ext[ext.count - 1].count) && ext[ext.count - 1].allSatisfy { $0.isLetter || $0.isNumber }
+}
+
+/// The fence's language, and the file and lines it names ("ts src/a.ts:3-9"). A fence line that says more than that (words
+/// typed after the backticks) is kept whole, as the card's header: none of it goes unseen.
 private func codeBlock(_ info: String, _ text: String) -> CodeBlock {
-    let lang = info.prefix { $0.isLetter || $0.isNumber || "_+-#.".contains($0) }
-    let rest = info.dropFirst(lang.count).drop { $0 == ":" || $0.isWhitespace }
-    let t = fenceTitle(String(rest))
-    return CodeBlock(lang: String(lang), text: text, title: t.title, start: t.start, end: t.end)
+    let word = info.prefix { $0.isLetter || $0.isNumber || "_+-#.".contains($0) }
+    let after = info.dropFirst(word.count)
+    let lang = after.isEmpty || after.first == ":" || after.first?.isWhitespace == true ? String(word) : ""
+    let rest = String(info.dropFirst(lang.count).drop { $0 == ":" || $0.isWhitespace })
+    if rest.isEmpty { return CodeBlock(lang: lang, text: text) }
+    if rest.hasPrefix("title=") {
+        let t = fenceTitle(rest)
+        return CodeBlock(lang: lang, text: text, title: t.title, start: t.start, end: t.end)
+    }
+    if let at = lineRange(rest) { return CodeBlock(lang: lang, text: text, title: at.path, start: at.start, end: at.end) }
+    if isFileName(rest) { return CodeBlock(lang: lang, text: text, title: rest) }
+    return CodeBlock(lang: "", text: text, title: info)
 }
 
 /// A message you sent, as its words and its fenced blocks of code. Only a closed fence is code; anything else stays as the
