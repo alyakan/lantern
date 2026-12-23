@@ -38,6 +38,21 @@ describe("VariationsCard", () => {
     expect(said(onDecide.mock.calls[0])).toEqual({ choice: "use", index: 1, point: { variation: 1, x: 0.25, y: 0.25 } });
   });
 
+  it("a picture that fails says so for itself with a Retry, and the others carry on", async () => {
+    let tries = 0;
+    vi.spyOn(api, "permissionImage").mockImplementation(async (_slot, _id, i) => {
+      if (i === 1 && tries++ === 0) throw new Error("not connected");
+      return { media_type: "image/jpeg", data: `pic${i}` };
+    });
+    render(<VariationsCard item={open} onDecide={vi.fn()} />);
+    expect(await screen.findByAltText("Ring")).toBeInTheDocument();
+    expect(await screen.findByText("This picture didn’t load.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByAltText("Bar: Flat")).toHaveAttribute("src", "data:image/jpeg;base64,pic1");
+    // Only the failed one was asked for again.
+    expect(api.permissionImage).toHaveBeenCalledTimes(3);
+  });
+
   it("a mix needs words, and goes with them", async () => {
     const onDecide = vi.fn();
     render(<VariationsCard item={open} onDecide={onDecide} />);

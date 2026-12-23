@@ -20,24 +20,31 @@ export function VariationsCard({ item, onDecide }: { item: PermissionItem; onDec
   const [note, setNote] = useState("");
   const [hint, setHint] = useState("");
   const [pictures, setPictures] = useState<(string | null)[]>([]);
-  const [broken, setBroken] = useState(false);
+  // Per picture: one that fails says so for itself and can be asked for again; the others carry on.
+  const [failed, setFailed] = useState<boolean[]>([]);
   const noteBox = useRef<HTMLTextAreaElement>(null);
   const open = item.decision === null;
   const count = view?.variations.length ?? 0;
 
+  // One picture, asked for on its own: a failure marks only that one, and Retry asks again for just it.
+  const alive = useRef(false);
+  const fetchOne = (i: number) => {
+    setFailed((now) => now.map((x, j) => (j === i ? false : x)));
+    api
+      .permissionImage(slot, item.id, i)
+      .then((p) => alive.current && setPictures((now) => now.map((x, j) => (j === i ? `data:${p.media_type};base64,${p.data}` : x))))
+      .catch(() => alive.current && setFailed((now) => now.map((x, j) => (j === i ? true : x))));
+  };
   useEffect(() => {
     if (!open || count === 0) return;
-    let live = true;
+    alive.current = true;
     setPictures(Array(count).fill(null));
-    for (let i = 0; i < count; i++) {
-      api
-        .permissionImage(slot, item.id, i)
-        .then((p) => live && setPictures((now) => now.map((x, j) => (j === i ? `data:${p.media_type};base64,${p.data}` : x))))
-        .catch(() => live && setBroken(true));
-    }
+    setFailed(Array(count).fill(false));
+    for (let i = 0; i < count; i++) fetchOne(i);
     return () => {
-      live = false;
+      alive.current = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, count, slot, item.id]);
 
   if (!view) {
@@ -69,35 +76,63 @@ export function VariationsCard({ item, onDecide }: { item: PermissionItem; onDec
     const spot = tapPoint(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
     if (spot) setPoint({ variation: i, ...spot });
   };
+  const at = view.variations[shown];
+  const many = count > 1;
+  const go = (to: number) => setShown((to + count) % count);
   return (
-    <div className="permission plan-card variations-card">
+    <div className="permission plan-card variations-card" style={{ "--n": count } as React.CSSProperties}>
       <div className="permission-title">Pick a version</div>
       <div className="approval-action">{view.title}</div>
-      <div className="variations-row" role="listbox" aria-label="Versions">
-        {view.variations.map((v, i) => (
-          <figure key={i} className={`variation${i === shown ? " on" : ""}`} role="option" aria-selected={i === shown}>
-            <div className="variation-frame">
-              {pictures[i] ? (
-                <img src={pictures[i] as string} alt={`${v.label}${v.note ? `: ${v.note}` : ""}`} draggable={false} onClick={(e) => tap(i, e)} style={v.width && v.height ? { aspectRatio: `${v.width} / ${v.height}` } : undefined} />
-              ) : (
-                <div className="variation-wait" style={v.width && v.height ? { aspectRatio: `${v.width} / ${v.height}` } : undefined}>{broken ? "Couldn't load" : "Loading…"}</div>
-              )}
-              {point?.variation === i && <span className="variation-pin" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} aria-label="The spot you pointed at" />}
-            </div>
-            <figcaption>
-              <b>{v.label}</b>
-              {v.note && <span> · {v.note}</span>}
-            </figcaption>
-          </figure>
-        ))}
+      <div className="va-strip" role="listbox" aria-label="Versions" onKeyDown={(e) => { if (e.key === "ArrowRight") go(shown + 1); else if (e.key === "ArrowLeft") go(shown - 1); }}>
+        {view.variations.map((v, i) => {
+          const ratio = v.width && v.height ? v.width / v.height : 0.46;
+          return (
+            <figure key={i} className={`va${i === shown ? " on" : ""}`} role="option" aria-selected={i === shown} tabIndex={i === shown ? 0 : -1} onClick={() => setShown(i)}>
+              <div className="va-frame">
+                <div className="va-pic" style={{ "--ar": ratio } as React.CSSProperties}>
+                  {pictures[i] ? (
+                    <img src={pictures[i] as string} alt={`${v.label}${v.note ? `: ${v.note}` : ""}`} draggable={false} onClick={(e) => tap(i, e)} />
+                  ) : (
+                    <div className={`va-wait${failed[i] ? " failed" : ""}`}>
+                      {failed[i] ? (
+                        <>
+                          <span>This picture didn’t load.</span>
+                          <button className="va-retry" onClick={(e) => { e.stopPropagation(); fetchOne(i); }}>Retry</button>
+                        </>
+                      ) : (
+                        <span className="sr-only">Loading</span>
+                      )}
+                    </div>
+                  )}
+                  {point?.variation === i && <span className="variation-pin" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} aria-label="The spot you pointed at" />}
+                </div>
+              </div>
+              <figcaption>
+                <b>{v.label}</b>
+                {v.note && <span>{v.note}</span>}
+              </figcaption>
+            </figure>
+          );
+        })}
       </div>
+      {many && (
+        <div className="va-nav">
+          <button className="va-step" aria-label="Previous version" onClick={() => go(shown - 1)}>
+            <svg width="8" height="13" viewBox="0 0 8 13" aria-hidden="true"><path d="M6.5 1.5 2 6.5l4.5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+          <span className="va-count">{shown + 1} of {count}</span>
+          <button className="va-step" aria-label="Next version" onClick={() => go(shown + 1)}>
+            <svg width="8" height="13" viewBox="0 0 8 13" aria-hidden="true"><path d="M1.5 1.5 6 6.5l-4.5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+        </div>
+      )}
       <div className="variations-help">
         {point ? (
           <>
             You pointed at {labels[point.variation]}. <button className="link" onClick={() => setPoint(null)}>Clear the spot</button>
           </>
         ) : (
-          "Tap a spot on a picture to point at it."
+          "Click a spot on a picture to point at it."
         )}
       </div>
       <textarea
@@ -116,7 +151,7 @@ export function VariationsCard({ item, onDecide }: { item: PermissionItem; onDec
       {hint && <div className="variations-hint">{hint}</div>}
       <div className="permission-actions">
         <button className="primary" onClick={() => answer("use")}>
-          Use {label}
+          Use {at?.label ?? label}
         </button>
         <button onClick={() => answer("mix")}>Mix…</button>
         <button onClick={() => answer("none")}>Not these</button>

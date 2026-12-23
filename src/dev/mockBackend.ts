@@ -682,17 +682,52 @@ async function playApprovalTurn(slot: string) {
   await send({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.01, tokens: 12_000, session_cost_usd: 0.01, session_tokens: 12_000, duration_ms: 3000, auth_hint: false, denied: 0, context_window: 1_000_000 });
 }
 
-/** Three versions of a readiness card, drawn as pictures (what show_variations would be sent from the simulator). */
-const VARIATION_LABELS = ["Round ring", "Flat bar", "Tiles"];
+/** Three versions of Lantern's own chat list, drawn as pictures (what show_variations would be sent from the simulator). */
+const VARIATION_LABELS = ["Grouped by project", "Newest first", "Compact rows"];
+const VARIATION_NOTES = [
+  "Chats sit under their project, with a saffron dot on the ones waiting for you. Easiest to scan when several projects are busy at once.",
+  "One list, newest on top, with the project as a small tag on each row.",
+  "",
+];
+const MOCK_CHATS: [string, string, string, string][] = [
+  ["Shape it live: the picture viewer", "Needs you · 2 min", "#e8a317", "lantern"],
+  ["Release notes for 0.1.191", "Working · 5 min", "#3b82c4", "lantern"],
+  ["Review: the knobs card", "Done · 12 min", "#3f8f62", "lantern"],
+  ["Dark mode pass on Settings", "Working · 18 min", "#3b82c4", "ios-app"],
+  ["Why did the build go red?", "Done · 1 h", "#3f8f62", "ios-app"],
+];
 function variationPicture(i: number): { media_type: string; data: string } {
-  const accent = ["#d4881c", "#3f6f5a", "#6b5bb5"][i] ?? "#d4881c";
-  const body = [
-    `<circle cx="150" cy="170" r="64" fill="none" stroke="#efe6d6" stroke-width="22"/><circle cx="150" cy="170" r="64" fill="none" stroke="${accent}" stroke-width="22" stroke-linecap="round" stroke-dasharray="290 402" transform="rotate(-90 150 170)"/><text x="150" y="180" font-size="30" font-weight="700" text-anchor="middle" fill="#2a2118">72</text>`,
-    `<rect x="40" y="150" width="220" height="26" rx="6" fill="#efe6d6"/><rect x="40" y="150" width="158" height="26" rx="6" fill="${accent}"/><text x="40" y="210" font-size="20" font-weight="700" fill="#2a2118">Ready 72%</text>`,
-    [0, 1, 2, 3].map((n) => `<rect x="${52 + (n % 2) * 100}" y="${120 + Math.floor(n / 2) * 76}" width="88" height="64" rx="14" fill="${n < 3 ? accent : "#efe6d6"}"/>`).join(""),
-  ][i] ?? "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420"><rect width="300" height="420" rx="28" fill="#fbf6ec"/><text x="28" y="56" font-size="22" font-weight="700" fill="#2a2118">Today</text>${body}</svg>`;
-  return { media_type: "image/svg+xml", data: btoa(svg) };
+  const ink = "#1f1a14";
+  const muted = "#7a7060";
+  const t = (x: number, y: number, size: number, weight: number, fill: string, text: string, anchor = "start") => `<text x="${x}" y="${y}" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${text.replace(/&/g, "&amp;")}</text>`;
+  let rows = "";
+  if (i === 0) {
+    let y = 188;
+    for (const project of ["lantern", "ios-app"]) {
+      rows += t(24, y, 13, 700, muted, project.toUpperCase());
+      y += 18;
+      for (const [title, sub, dot] of MOCK_CHATS.filter((c) => c[3] === project)) {
+        rows += `<rect x="16" y="${y}" width="358" height="68" rx="16" fill="#fff"/><circle cx="40" cy="${y + 34}" r="6" fill="${dot}"/>${t(58, y + 31, 16, 600, ink, title.length > 28 ? `${title.slice(0, 27)}…` : title)}${t(58, y + 52, 13, 400, muted, sub)}`;
+        y += 78;
+      }
+      y += 14;
+    }
+  } else if (i === 1) {
+    let y = 188;
+    for (const [title, sub, dot, project] of MOCK_CHATS) {
+      rows += `<rect x="16" y="${y}" width="358" height="82" rx="16" fill="#fff"/><circle cx="40" cy="${y + 28}" r="6" fill="${dot}"/>${t(58, y + 33, 16, 600, ink, title.length > 28 ? `${title.slice(0, 27)}…` : title)}${t(58, y + 54, 13, 400, muted, sub)}<rect x="58" y="${y + 60}" width="${project.length * 7 + 14}" height="16" rx="8" fill="#f1e8d4"/>${t(65, y + 72, 11, 600, muted, project)}`;
+      y += 92;
+    }
+  } else {
+    let y = 188;
+    for (const [title, sub, dot, project] of MOCK_CHATS) {
+      rows += `<circle cx="32" cy="${y + 22}" r="5" fill="${dot}"/>${t(50, y + 27, 15, 500, ink, title.length > 24 ? `${title.slice(0, 23)}…` : title)}${t(374, y + 27, 12, 500, muted, project, "end")}<line x1="50" y1="${y + 44}" x2="374" y2="${y + 44}" stroke="#e8dfcc"/>`;
+      y += 46;
+    }
+    void MOCK_CHATS;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844"><rect width="390" height="844" fill="#f6f0e2"/>${t(40, 34, 15, 600, ink, "9:41")}${t(24, 120, 32, 800, ink, "Chats")}<rect x="16" y="140" width="358" height="34" rx="17" fill="#ebe2cf"/>${t(36, 162, 14, 400, muted, "Search chats")}${rows}<rect x="147" y="826" width="96" height="5" rx="2.5" fill="${ink}" opacity=".85"/></svg>`;
+  return { media_type: "image/svg+xml", data: btoa(unescape(encodeURIComponent(svg))) };
 }
 
 /** Claude shows versions of a screen (sent with "variations" in the message): the show_variations card, then what it does with the pick. */
@@ -700,13 +735,13 @@ async function playVariationsTurn(slot: string) {
   const send = sendTo(slot);
   await send({ kind: "thinking", parent: null });
   await sleep(400);
-  await streamText(send, "va:0", "I built three versions of the readiness card and photographed each on the simulator.");
-  await send({ kind: "tool_started", parent: null, tool_use_id: `va1-${slot}`, name: "mcp__lantern__show_variations", summary: "Readiness card" });
+  await streamText(send, "va:0", "I built three versions of the chat list and photographed each on the simulator.");
+  await send({ kind: "tool_started", parent: null, tool_use_id: `va1-${slot}`, name: "mcp__lantern__show_variations", summary: "The chat list" });
   await send({
     kind: "permission_requested",
     request_id: `variations-${slot}`,
     tool_name: "Variations",
-    input: { title: "Readiness card", variations: VARIATION_LABELS.map((label, i) => ({ label, width: 300, height: 420, ...(i === 0 ? { note: "The ring from the mockup." } : {}) })) },
+    input: { title: "The chat list", variations: VARIATION_LABELS.map((label, i) => ({ label, width: 390, height: 844, ...(VARIATION_NOTES[i] ? { note: VARIATION_NOTES[i] } : {}) })) },
   });
   const answered = await new Promise<boolean>((resolve) => (pendingPermission[slot] = resolve));
   const said = lastNotes[slot] ?? "";
@@ -1955,6 +1990,9 @@ function mockTodos(folder: string): import("../lib/todos").Todo[] {
 
 export function installMockBackend(options: { providers?: boolean; endpoints?: boolean } = {}) {
   SECOND_PROVIDER = options.providers ?? new URLSearchParams(location.search).has("providers");
+  // `&theme=light|dark`: the theme a screenshot is taken in (the setting the app reads at start).
+  const wantedTheme = new URLSearchParams(location.search).get("theme");
+  if (wantedTheme) localStorage.setItem("settings.theme", JSON.stringify(wantedTheme));
   mockEndpoints = (options.endpoints ?? new URLSearchParams(location.search).has("endpoints")) ? [{ id: "ollama", name: "Ollama", url: "http://localhost:11434", key_env: null, models: ["qwen3:8b", "llama3"] }] : [];
   // In the browser console: `mockEmit("check-for-updates")` fires a backend event, as the app menu's item does.
   (globalThis as unknown as { mockEmit: (event: string, payload?: unknown) => Promise<void> }).mockEmit = (event, payload) => emit(event, payload);

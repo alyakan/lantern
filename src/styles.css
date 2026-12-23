@@ -4178,17 +4178,38 @@ button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px s
 @media (prefers-reduced-motion: reduce) { .story-step.current .story-step-mark { animation: none; } }
 
 /* Shape it live: the Variations card. */
-.variations-card .variations-row { display: flex; gap: 12px; overflow-x: auto; padding: 6px 2px 10px; scroll-snap-type: x proximity; }
-.variation { flex: 0 0 auto; margin: 0; scroll-snap-align: center; border: 2px solid transparent; border-radius: var(--radius-md); padding: 4px; cursor: pointer; }
-.variation.on { border-color: var(--accent); }
-.variation-frame { position: relative; line-height: 0; }
-.variation-frame img, .variation-wait { display: block; height: 340px; width: auto; max-width: 70vw; border-radius: var(--radius-inner); background: var(--field); cursor: crosshair; user-select: none; }
-.variation-wait { display: grid; place-items: center; min-width: 140px; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); line-height: 1.4; }
-.variation figcaption { margin-top: 6px; font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
-.variation-pin { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--field); box-shadow: var(--shadow); pointer-events: none; }
+/* The versions of a screen: side by side where there is room, one at a time with arrows where there isn't. A picture is drawn at
+   its own shape (so nothing jumps when it arrives), never taller than --va-max, and the card never scrolls sideways. */
+.variations-card { container-type: inline-size; --va-max: min(33vh, 360px); }
+.va-strip { display: grid; grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); gap: 12px; align-items: stretch; margin: 4px 0 2px; }
+.va { display: flex; flex-direction: column; margin: 0; padding: 8px; border-radius: var(--radius-md); cursor: pointer; background: transparent; box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
+.va.on { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.va:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.va-frame { display: flex; justify-content: center; }
+.va-pic { position: relative; width: min(100%, calc(var(--va-max) * var(--ar, 0.46))); aspect-ratio: var(--ar, 0.46); line-height: 0; }
+.va-pic img { display: block; width: 100%; height: 100%; border-radius: var(--radius-inner); background: var(--field); cursor: crosshair; user-select: none; object-fit: fill; }
+.va-wait { width: 100%; height: 100%; border-radius: var(--radius-inner); background: var(--field); display: grid; place-content: center; justify-items: center; gap: 10px; padding: 12px; text-align: center; line-height: 1.4; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
+.va-wait:not(.failed) { background: linear-gradient(100deg, var(--field) 30%, color-mix(in srgb, var(--text) 9%, var(--field)) 50%, var(--field) 70%) 0 0 / 250% 100%; animation: va-sheen 1.8s ease-in-out infinite; }
+@keyframes va-sheen { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+.va-retry { height: 26px; padding: 0 14px; border-radius: var(--radius-pill); font-size: calc(12px * var(--font-scale)); }
+.va figcaption { display: grid; gap: 2px; margin-top: 8px; font-size: calc(12px * var(--font-scale)); line-height: 1.4; color: var(--text-2); overflow-wrap: anywhere; }
+.va figcaption b { color: var(--text); font-weight: 600; }
+.va-nav { display: none; align-items: center; justify-content: center; gap: 14px; margin: 2px 0; font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
+.va-step { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; }
+.va-count { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; }
 .variations-help { margin: 2px 0 8px; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
 .variations-hint { margin: 4px 0 0; font-size: calc(12px * var(--font-scale)); color: var(--accent-text, var(--text-2)); }
-@media (prefers-reduced-motion: reduce) { .variations-card .variations-row { scroll-behavior: auto; } }
+.variations-card .permission-actions { flex-wrap: wrap; }
+/* Narrow: one version at a time, with arrows. */
+@container (max-width: 619px) {
+  .va-strip { grid-template-columns: minmax(0, 1fr); }
+  .va:not(.on) { display: none; }
+  .va.on { box-shadow: none; background: transparent; padding: 2px 0; cursor: default; }
+  .va-nav { display: flex; }
+  .variations-card .permission-actions .primary { flex: 1 0 100%; justify-content: center; height: 30px; }
+}
+@media (prefers-reduced-motion: reduce) { .va-wait:not(.failed) { animation: none; } }
+.variation-pin { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--field); box-shadow: var(--shadow); pointer-events: none; }
 .knobs-list { display: grid; gap: 10px; margin: 6px 0 12px; }
 .knob { display: grid; grid-template-columns: minmax(96px, 30%) 1fr 48px; align-items: center; gap: 12px; font-size: calc(13px * var(--font-scale)); color: var(--text-2); }
 .knob-name { color: var(--text); }
