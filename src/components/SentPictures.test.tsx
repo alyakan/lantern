@@ -144,6 +144,32 @@ describe("the pictures of a sent message", () => {
     vi.unstubAllGlobals();
   });
 
+  it("say in one line, under the picture or in the viewer, when it couldn't be saved or copied", async () => {
+    const write = vi.fn().mockRejectedValue(new Error("NotAllowedError"));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { write } });
+    vi.stubGlobal("ClipboardItem", class { constructor(public items: Record<string, unknown>) {} });
+    vi.mocked(api.savePicture).mockRejectedValue("No space left on device");
+    keepSent("r13", [png("AAAA"), png("BBBB")]);
+    render(tiles("r13", 2));
+    const tile = () => screen.getByRole("button", { name: "Open picture 1 of 2" });
+    const choose = (on: Element, item: string) => {
+      fireEvent.contextMenu(on);
+      return act(async () => void fireEvent.click(screen.getByRole("menuitem", { name: item })));
+    };
+    await choose(tile(), "Save Image As…");
+    expect(screen.getByRole("alert").textContent).toBe("Couldn’t save the picture: No space left on device");
+    await choose(tile(), "Copy Image");
+    expect(screen.getByRole("alert").textContent).toBe("Couldn’t copy the picture.");
+    fireEvent.click(tile());
+    await choose(viewer()!.querySelector("img")!, "Copy Image");
+    expect(within(viewer()!).getByRole("alert").textContent).toBe("Couldn’t copy the picture.");
+    // Gone with the next picture.
+    fireEvent.keyDown(viewer()!, { key: "ArrowRight" });
+    expect(within(viewer()!).queryByRole("alert")).toBeNull();
+    vi.mocked(api.savePicture).mockReset().mockResolvedValue(null);
+    vi.unstubAllGlobals();
+  });
+
   it("keep Escape to the viewer and the tile menu, so a waiting request isn't denied", () => {
     const heard = vi.fn((e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented);
     window.addEventListener("keydown", heard);

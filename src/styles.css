@@ -4352,6 +4352,7 @@ button.picture-close { top: 14px; right: 14px; display: grid; place-items: cente
 .picture-viewer.closing, .picture-viewer.closing::backdrop { background: transparent; transition: background var(--dur-2) var(--ease-out); }
 .picture-viewer.closing button.picture-close, .picture-viewer.closing .picture-nav { opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 .menu.picture-menu { position: fixed; z-index: 40; min-width: 170px; }
+.picture-said { position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); margin: 0; padding: 6px 12px; border: 1px solid var(--glass-line); border-radius: var(--radius-pill); background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); color: var(--text); font-size: calc(12px * var(--font-scale)); }
 @media (prefers-reduced-motion: reduce) {
   .msg-picture.tile:not(.said), div.composer-picture.adding { animation: none; }
   button.composer-picture-remove, .picture-viewer.closing, .picture-viewer.closing::backdrop, .picture-viewer.closing button.picture-close, .picture-viewer.closing .picture-nav { transition: none; }

@@ -29,6 +29,8 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
   const [index, setIndex] = useState(start);
   const [view, setView] = useState(FIT);
   const [menu, setMenu] = useState<MenuAt | null>(null);
+  // What couldn't be done with the picture on screen.
+  const [said, setSaid] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
   const current = useRef(view);
   current.current = view;
@@ -81,6 +83,7 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
     setIndex(to);
     setView(FIT);
     setMenu(null);
+    setSaid(null);
   };
 
   /** Zooms by `factor` keeping the point (`px`, `py`, from the stage's centre) where it is. */
@@ -189,6 +192,7 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
             onPointerUp={() => (drag.current = null)}
             onContextMenu={(e) => {
               e.preventDefault();
+              setSaid(null);
               setMenu({ x: e.clientX, y: e.clientY, picture });
             }}
           />
@@ -218,7 +222,12 @@ export function PictureViewer({ pictures, start, origin, onClose }: { pictures: 
           </button>
         </div>
       )}
-      {menu && <PictureMenu at={menu} onClose={() => setMenu(null)} />}
+      {said && (
+        <p className="picture-said" role="alert">
+          {said}
+        </p>
+      )}
+      {menu && <PictureMenu at={menu} onClose={() => setMenu(null)} onFail={setSaid} />}
     </dialog>
   );
 }

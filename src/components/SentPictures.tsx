@@ -84,6 +84,8 @@ export function SentPictures({ record, count, windowOnly = false }: { record: st
   const near = useNear(root) || open !== null;
   const { pictures, failed, dropped, retry } = useSent(record, near, windowOnly);
   const [menu, setMenu] = useState<MenuAt | null>(null);
+  // What couldn't be done with one of them, said under them.
+  const [said, setSaid] = useState<string | null>(null);
   const [, measured] = useState(0);
   // A record that holds more (two messages claude joined into one) has this message's last.
   const own = pictures?.slice(-count);
@@ -107,6 +109,7 @@ export function SentPictures({ record, count, windowOnly = false }: { record: st
                 onClick={() => setOpen(i)}
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  setSaid(null);
                   setMenu({ x: e.clientX, y: e.clientY, picture });
                 }}
               >
@@ -145,7 +148,12 @@ export function SentPictures({ record, count, windowOnly = false }: { record: st
       </div>
       {/* Outside the grid, which clips what is in it. */}
       {open !== null && own && createPortal(<PictureViewer pictures={own} start={open} origin={(i) => root.current?.querySelectorAll<HTMLElement>(".msg-picture")[i] ?? null} onClose={() => setOpen(null)} />, document.body)}
-      {menu && createPortal(<PictureMenu at={menu} onClose={() => setMenu(null)} />, document.body)}
+      {said && (
+        <div className="msg-note" role="alert">
+          {said}
+        </div>
+      )}
+      {menu && createPortal(<PictureMenu at={menu} onClose={() => setMenu(null)} onFail={setSaid} />, document.body)}
     </>
   );
 }

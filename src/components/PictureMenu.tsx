@@ -22,8 +22,11 @@ async function asPng(picture: NonNullable<SentPicture>): Promise<Blob> {
   return new Promise((resolve, reject) => canvas.toBlob((png) => (png ? resolve(png) : reject(new Error("The picture couldn't be copied."))), "image/png"));
 }
 
-/** Right click on a picture. The web view's own menu has no such items for a picture held in memory. */
-export function PictureMenu({ at, onClose }: { at: MenuAt; onClose: () => void }) {
+/**
+ * Right click on a picture. The web view's own menu has no such items for a picture held in memory. `onFail` takes the
+ * line to show where the person is looking when it couldn't be done: the menu has closed by then.
+ */
+export function PictureMenu({ at, onClose, onFail }: { at: MenuAt; onClose: () => void; onFail: (line: string) => void }) {
   const root = useRef<HTMLDivElement>(null);
   // What had the keyboard before the menu took it: it gets it back, so the viewer's keys go on working.
   const [before] = useState(() => document.activeElement as HTMLElement | null);
@@ -48,6 +51,22 @@ export function PictureMenu({ at, onClose }: { at: MenuAt; onClose: () => void }
     action();
     onClose();
   };
+  // The clipboard only takes a picture asked for in the click itself, so its bytes are promised.
+  const copy = async () => {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(at.picture) })]);
+    } catch {
+      onFail("Couldn’t copy the picture.");
+    }
+  };
+  const save = async () => {
+    try {
+      await api.savePicture({ media_type: at.picture.media_type, data: at.picture.data });
+    } catch (e) {
+      // The Mac's own words, where it says (a full disk, a folder that can't be written).
+      onFail(typeof e === "string" ? `Couldn’t save the picture: ${e}` : "Couldn’t save the picture.");
+    }
+  };
   return (
     <div
       ref={root}
@@ -66,11 +85,10 @@ export function PictureMenu({ at, onClose }: { at: MenuAt; onClose: () => void }
         } else keys.onKeyDown(e);
       }}
     >
-      {/* The clipboard only takes a picture asked for in the click itself, so its bytes are promised. */}
-      <button role="menuitem" className="menu-row" onClick={run(() => void navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(at.picture) })]).catch(() => {}))}>
+      <button role="menuitem" className="menu-row" onClick={run(() => void copy())}>
         Copy Image
       </button>
-      <button role="menuitem" className="menu-row" onClick={run(() => void api.savePicture({ media_type: at.picture.media_type, data: at.picture.data }).catch(() => {}))}>
+      <button role="menuitem" className="menu-row" onClick={run(() => void save())}>
         Save Image As…
       </button>
     </div>
