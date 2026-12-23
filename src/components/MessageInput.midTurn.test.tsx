@@ -73,6 +73,11 @@ describe("a held message's row", () => {
     expect(screen.getByText("Queued")).toHaveAttribute("title", "Sent when the turn ends");
   });
 
+  it("says what it waits for when that is not a turn's end", () => {
+    render(<MessageInput status="idle" onSend={() => {}} onStop={() => {}} queue={{ items: ["first"], set: () => {}, heldUntil: "Sent after you resume" }} />);
+    expect(screen.getByText("Queued")).toHaveAttribute("title", "Sent after you resume");
+  });
+
   it("is held until restart after a crash that sends it again, with nothing to send it with", () => {
     render(<MessageInput status="ended" onSend={() => {}} onStop={() => {}} queue={{ items: ["first"], set: () => {}, resend: ["first"] }} />);
     expect(screen.getByText("Held until restart")).toHaveAttribute("title", "Sent once Claude is restarted");

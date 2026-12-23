@@ -1875,11 +1875,19 @@ export default function App() {
   const sendOrHold = (text: string) => (holding() ? dispatch({ type: "queue_set", items: [...state.queued, text] }) : sendIn(active, text));
   const clickOrHold = (text: string) => (holding() ? dispatch({ type: "click_queued", text }) : clickIn(active, text));
 
+  // What holds a chat's queue back past the end of a turn, in the words its rows use: a plan pause (it goes on Resume), or a
+  // change of settings being made (it goes with the message that carries the chat on).
+  const queueWaitsFor = (slot: string) => {
+    if (guards.heldSlots.includes(slot)) return "Sent after you resume";
+    const p = switches[slot];
+    return p && !(p.phase === "waiting" && p.when === "finished") ? "Sent once the settings have switched" : undefined;
+  };
+
   // A chat's queued messages go out when its turn ends normally, whether or not it's on screen.
   const prevStatus = useRef<Record<string, Status>>({});
   useEffect(() => {
     // A chat stopped for a change keeps its queue for after the change (it goes with the carry-on message), and its notes too.
-    const held = (slot: string) => guards.heldSlots.includes(slot) || (!!switches[slot] && !(switches[slot].phase === "waiting" && switches[slot].when === "finished"));
+    const held = (slot: string) => queueWaitsFor(slot) !== undefined;
     const due = queuesToSend(prevStatus.current, chats.slots).filter(({ slot }) => !held(slot));
     // A turn that just ended may have changed files outside Claude's edits (a shell rm, git checkout): re-check them.
     const ended = Object.entries(chats.slots).filter(([slot, s]) => prevStatus.current[slot] === "running" && s.status === "idle");
@@ -3688,7 +3696,7 @@ export default function App() {
       effort={{ chosen: settingsFor(active).effort, onChoose: changeEffort }}
       preset={state.folder ? { presets, chosen: presetOf(active).id, onChoose: (id) => switchPreset(findPreset(presets, id)), onEdit: () => setSettingsAt("preset") } : undefined}
       usage={{ used: state.contextUsed, window: contextWindow, lastTurnMs, session: { cost: state.sessionCost, tokens: state.sessionTokens }, actions: state.folder && !stepsMode ? { onCompact: () => void api.conversationAction(active, "compact").catch((e) => dispatch({ type: "failed", text: errText(e) })), onClear: () => clearChat(active), ...(holdsAgents(active) ? {} : { onFresh: () => continueFresh(active) }) } : undefined }}
-      queue={{ items: state.queued, set: (items) => dispatch({ type: "queue_set", items }), clicks: state.clicks, resend: state.resend, sendClick: (text) => clickIn(active, text) }}
+      queue={{ items: state.queued, set: (items) => dispatch({ type: "queue_set", items }), clicks: state.clicks, resend: state.resend, heldUntil: queueWaitsFor(active), sendClick: (text) => clickIn(active, text) }}
       pendingSwitch={
         switches[active] && switches[active].phase === "waiting"
           ? { text: describeChange(switches[active].change, presetLabel), when: switches[active].when, onNow: () => queueSwitch(active, {}, "now"), onCancel: () => putSwitch(active, null) }
