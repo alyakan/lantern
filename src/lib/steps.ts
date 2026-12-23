@@ -266,11 +266,13 @@ export function pagesOf(items: ChatItem[]): StepPage[] {
     // A deck sent back with nothing to change moves on, even to a deck of the same name (another round of Evidence); one
     // sent back with changes comes back as the same deck, rewritten.
     const nextDeck = t.heading?.kind === "deck" && isDeckAnswers(t.prompt.text) && !/^Card\s+\d+:\s*Change:/im.test(t.prompt.text);
-    const stays = last && !nextDeck && ((key !== null && key === lastKey) || (key === null && !movesOn(t.prompt.text)));
+    // A message sent mid-turn, before the reply had its heading: that reply is still this page's, so its heading names it.
+    const joins = t.prompt.midTurn && lastKey === null && !movesOn(t.prompt.text);
+    const stays = last && !nextDeck && (joins || (key !== null && key === lastKey) || (key === null && !movesOn(t.prompt.text)));
     if (stays) {
       // A reply under the step's heading replaces the step only if it is the step, rewritten: not an answer to a
       // question, and not a reply that drops the step's plan (File / Change / Verify) for a discussion of it.
-      if (t.heading && (isQuestion(t.prompt.text) || (planShaped(stepText(last)) && !planShaped(stepText(t))))) t.answer = true;
+      if (t.heading && last.heading && (isQuestion(t.prompt.text) || (planShaped(stepText(last)) && !planShaped(stepText(t))))) t.answer = true;
       last.turns.push(t);
       if (t.heading && !t.answer) {
         last.heading = t.heading;

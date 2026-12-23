@@ -107,6 +107,8 @@ export type ChatItem =
       at?: number;
       /** Not something the user sent: Claude replied on its own (a background task ended); `text` says why. */
       auto?: boolean;
+      /** Sent while a turn was running (see lib/midTurn.ts): it asks for no new step of a Step by step page. */
+      midTurn?: boolean;
       /** Step by step: sent with the flavour the user had just picked (Claude was told in a note before the text). */
       switchedTo?: Flavour;
       /** ...with Explain as you go on. */
@@ -676,7 +678,7 @@ function applyEvent(state: State, ev: UiEvent): State {
       const live = ev.sent_by ? { status: "running" as const, thinking: true } : {};
       const midTurn = !!ev.sent_by && state.status === "running";
       const unheard = midTurn ? [...state.unheard, `u${seq}`] : ev.sent_by ? [] : state.unheard;
-      return { ...state, ...live, unheard, stopRequested: midTurn && state.stopRequested, seq, items: [...state.items, ...shells, { type: "user", id: `u${seq}`, text, at: ev.at, ...(ev.images ? { images: ev.images } : {}), ...(flavour ? { switchedTo: flavour, ...(explain ? { explained: true } : {}) } : {}) }] };
+      return { ...state, ...live, unheard, stopRequested: midTurn && state.stopRequested, seq, items: [...state.items, ...shells, { type: "user", id: `u${seq}`, text, at: ev.at, ...(midTurn ? { midTurn } : {}), ...(ev.images ? { images: ev.images } : {}), ...(flavour ? { switchedTo: flavour, ...(explain ? { explained: true } : {}) } : {}) }] };
     }
     case "shell_started":
       // A command started from a paired phone: this window didn't start it, so its block is added here. One it already has
@@ -1036,9 +1038,9 @@ export function reducer(state: State, action: Action): State {
     }
     case "user_sent": {
       const seq = state.seq + 1;
-      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(action.images ? { images: action.images } : {}), ...(action.auto ? { auto: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
       // Sent while a turn runs, it joins that turn: a Stop already asked for is still that turn's.
       const midTurn = state.status === "running";
+      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(action.images ? { images: action.images } : {}), ...(action.auto ? { auto: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
       // A picked flavour went with this message.
       // The commands run since the last message went with this one (unless it's a slash command).
       const sent = takesShellContext(action.text) ? state.items.map((it): ChatItem => (it.type === "shell" && !it.shared ? { ...it, shared: true } : it)) : state.items;

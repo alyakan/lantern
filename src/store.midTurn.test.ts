@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reducer, type ChatItem, type State } from "./store";
+import { pagesOf } from "./lib/steps";
 import type { UiEvent } from "./types";
 
 const ev = (state: State, event: UiEvent) => reducer(state, { type: "ui_event", event });
@@ -109,5 +110,28 @@ describe("a message sent while a turn runs", () => {
     expect(rows(s)).toEqual(["you:add retries", "agent:Looking"]);
     expect(s.queued).toEqual(["first", "and add tests"]);
     expect(s.unheard).toEqual([]);
+  });
+});
+
+describe("a message sent while a deck is being written", () => {
+  const deck = "# Plan deck — retries\n\n## Card 1 — back off\nFiles: a.ts\n---\nWhy.";
+
+  it("stays on the page the deck arrives on", () => {
+    let s = send({ ...initialState, folder: "/p", status: "idle" }, "Next");
+    s = ev(s, step("t1"));
+    s = send(s, "can you cover timeouts too?");
+    s = ev(ev(s, stepDone("t1")), text(deck, "d1"));
+    const pages = pagesOf(s.items);
+    expect(pages.map((p) => p.heading?.kind ?? null)).toEqual(["deck"]);
+    expect(pages[0].main).toBe(1);
+    expect(pages[0].turns[1].answer).toBeFalsy();
+  });
+
+  it("but a message of its own, after the turn ended, still has its own page", () => {
+    let s = send({ ...initialState, folder: "/p", status: "idle" }, "Next");
+    s = ev(ev(s, text("Which file?", "a1")), done);
+    s = send(s, "a.ts");
+    s = ev(s, text(deck, "d1"));
+    expect(pagesOf(s.items).map((p) => p.heading?.kind ?? null)).toEqual([null, "deck"]);
   });
 });
