@@ -40,7 +40,7 @@ import { basename } from "./lib/diff";
 import { isTyping } from "./lib/typing";
 import { takesShellContext, withShellContext } from "./lib/shell";
 import { heldMidTurn, steers } from "./lib/midTurn";
-import { draftOf, prependDraft } from "./lib/paste";
+import { decodeDraft, draftOf, encodeDraft, prependDraft } from "./lib/paste";
 import { withPrompt } from "./lib/promptHistory";
 import { latestTurnOf, sinceLabel, withRevertNote, type RevertRequest } from "./lib/revert";
 import { withSkillNote } from "./lib/skillNote";
@@ -116,7 +116,8 @@ import { PlanPaused } from "./components/PlanPaused";
 import { usePeek } from "./lib/peek";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
-import { batchOf, disown, highestImage, imagesIn, nextImage, picturesIn, renumbered, type PastedImage } from "./lib/images";
+import { batchOf, disown, highestImage, IMAGES_MAX, imagesIn, nextImage, picturesIn, renumbered, withTokens, type PastedImage } from "./lib/images";
+import { insertPaths, type LateDrop } from "./lib/drop";
 import { fetchSent, keepSent } from "./lib/sentPictures";
 import type { SentWith } from "./components/ChatStream";
 import { draftKey, loadKeptPictures, picturesSignature, picturesToKeep, saveKeptPictures, type KeptPictures } from "./lib/draftPictures";
@@ -343,6 +344,10 @@ export default function App() {
   // Each chat's unsent text, so switching away and back doesn't lose it. A ref: typing needn't re-render the app.
   const drafts = useRef<Record<string, string>>({});
   // And the pictures pasted into it, by their `[Image #n]`: in memory only (a draft saved for a restart keeps its text).
+  // How many pictures are on their way to each chat's box, and the box on screen that takes the ones an earlier box was
+  // reading.
+  const addingBy = useRef<Record<string, number>>({});
+  const boxes = useRef<Record<string, (late: LateDrop) => void>>({});
   const draftImages = useRef<Record<string, Record<number, PastedImage>>>({});
   /** What tells an unsaved chat's pictures from another's (see draftKey), by slot. */
   const draftIds = useRef<Record<string, string>>({});
@@ -1594,6 +1599,28 @@ export default function App() {
       to(slot)({ type: "returned_taken" });
     }
   }, [chats.slots]);
+
+  // Pictures (and paths) that were still on their way when their box went, with no box for that chat on screen now: into
+  // its draft, and no other's.
+  const addLate = (slot: string, late: LateDrop) => {
+    const s = latestChats.current.slots[slot];
+    if (!s) return;
+    const held = draftImages.current[slot] ?? {};
+    const box = decodeDraft(drafts.current[slot] ?? "");
+    const said = [...s.items.flatMap((it) => (it.type === "user" ? [it.text] : [])), ...s.queued];
+    let n = Math.max(nextImage(box.text, { ...s.pictures, ...held }), highestImage(said) + 1);
+    const next = { ...held };
+    for (const picture of late.pictures.slice(0, Math.max(0, IMAGES_MAX - Object.keys(held).length))) next[n++] = picture;
+    const words = late.paths.length > 0 ? insertPaths(box.text, box.text.length, box.text.length, late.paths).text : box.text;
+    const saved = encodeDraft(withTokens(words, next), box.pastes);
+    draftImages.current[slot] = next;
+    if (saved) drafts.current[slot] = saved;
+    else delete drafts.current[slot];
+    saveOpen();
+  };
+  // As this render has it: what calls it was made by an earlier one.
+  const addLateNow = useRef(addLate);
+  addLateNow.current = addLate;
 
   // Its unsent text back in the box, and the pictures that text names with it.
   const restoreDraft = (slot: string, c: SavedChat) => {
@@ -3813,6 +3840,18 @@ export default function App() {
         images: draftImages.current[active],
         saveImages: (images) => {
           draftImages.current[active] = images;
+        },
+        adding: (delta) => (addingBy.current[active] = (addingBy.current[active] ?? 0) + delta),
+        add: (late) => {
+          const box = boxes.current[active];
+          if (box) box(late);
+          else addLateNow.current(active, late);
+        },
+        listen: (take) => {
+          boxes.current[active] = take;
+          return () => {
+            if (boxes.current[active] === take) delete boxes.current[active];
+          };
         },
       }}
       update={updateOffer}

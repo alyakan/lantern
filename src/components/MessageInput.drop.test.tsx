@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
-import { onFileDrop, type DroppedFile, type FileDrop } from "../lib/drop";
+import { onFileDrop, type DroppedFile, type FileDrop, type LateDrop } from "../lib/drop";
 import { shrinkImage } from "../lib/images";
 import { MessageInput } from "./MessageInput";
 
@@ -82,5 +82,101 @@ describe("files dropped on the window", () => {
     render(box({ status: "starting" }));
     act(() => dropper().drop(["/Users/r/plan.pdf"]));
     expect(area().value).toBe("");
+  });
+
+  /** The next look at a drop, answered when the test says. */
+  const held = () => {
+    let give!: (files: DroppedFile[]) => void;
+    vi.mocked(api.takeDroppedPictures).mockReturnValue(new Promise((resolve) => (give = resolve)));
+    return (files: DroppedFile[]) => act(async () => give(files));
+  };
+  /** A chat's draft as App keeps it, outside the box. */
+  const kept = (waiting = 0) => {
+    let n = waiting;
+    return { initial: "", save: vi.fn(), saveImages: vi.fn(), add: vi.fn(), adding: (delta: number) => (n += delta) };
+  };
+
+  it("don't let the words go without them: Enter right after a drop waits", async () => {
+    const onSend = vi.fn();
+    render(box({ onSend }));
+    fireEvent.change(area(), { target: { value: "look" } });
+    const give = held();
+    await act(async () => dropper().drop(["/Users/r/a.png"]));
+    expect(screen.getByRole("img", { name: "Adding a picture" })).toBeTruthy();
+    fireEvent.keyDown(area(), { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    await give([picture("a.png")]);
+    expect(screen.queryByRole("img", { name: "Adding a picture" })).toBeNull();
+    fireEvent.keyDown(area(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("look [Image #1]", expect.anything(), { 1: expect.anything() });
+  });
+
+  it("go to their own chat's draft when the box is gone by the time they're read, writing over nothing", async () => {
+    const draft = kept();
+    const view = render(box({ draft }));
+    fireEvent.change(area(), { target: { value: "older words" } });
+    const give = held();
+    await act(async () => dropper().drop(["/Users/r/a.png", "/Users/r/plan.pdf"]));
+    view.unmount();
+    draft.save.mockClear();
+    draft.saveImages.mockClear();
+    await give([picture("a.png"), file("plan.pdf")]);
+    expect(draft.save).not.toHaveBeenCalled();
+    expect(draft.saveImages).not.toHaveBeenCalled();
+    expect(draft.add).toHaveBeenCalledWith({ paths: ["/Users/r/plan.pdf"], pictures: [{ media_type: "image/png", data: "iVBORw0KGgo=" }] });
+    expect(draft.adding(0)).toBe(0);
+  });
+
+  it("do the same for a picture still being shrunk when the box goes", async () => {
+    let shrunk!: (image: { media_type: string; data: string }) => void;
+    vi.mocked(shrinkImage).mockReturnValue(new Promise((resolve) => (shrunk = resolve)));
+    const draft = kept();
+    const view = render(box({ draft }));
+    await drop([picture("a.png")]);
+    view.unmount();
+    draft.save.mockClear();
+    await act(async () => shrunk({ media_type: "image/png", data: "iVBORw0KGgo=" }));
+    expect(draft.save).not.toHaveBeenCalled();
+    expect(draft.add).toHaveBeenCalledWith({ paths: [], pictures: [{ media_type: "image/png", data: "iVBORw0KGgo=" }] });
+  });
+
+  it("are taken by the box that is on screen by then, which stops waiting and can send", async () => {
+    const onSend = vi.fn();
+    let n = 0;
+    let receiver: ((late: LateDrop) => void) | null = null;
+    const draft = {
+      initial: "",
+      save: vi.fn(),
+      saveImages: vi.fn(),
+      adding: (delta: number) => (n += delta),
+      add: vi.fn((late: LateDrop) => receiver?.(late)),
+      listen: (take: (late: LateDrop) => void) => {
+        receiver = take;
+        return () => {
+          if (receiver === take) receiver = null;
+        };
+      },
+    };
+    // The box the drop was made on, drawn again while the drop is being read.
+    const view = render(<div key="1">{box({ onSend, draft })}</div>);
+    const give = held();
+    await act(async () => dropper().drop(["/Users/r/a.png", "/Users/r/plan.pdf"]));
+    view.rerender(<div key="2">{box({ onSend, draft: { ...draft, initial: "look" } })}</div>);
+    expect(screen.getByRole("img", { name: "Adding a picture" })).toBeTruthy();
+    fireEvent.keyDown(area(), { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    area().focus();
+    area().setSelectionRange(2, 2);
+    const typing = area();
+    await give([picture("a.png"), file("plan.pdf"), { path: "/Users/r/broken.png", name: "broken.png", kind: "unreadable" }]);
+    expect(area()).toBe(typing);
+    expect(document.activeElement).toBe(typing);
+    expect(screen.queryByRole("img", { name: "Adding a picture" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open picture 1" })).toBeTruthy();
+    expect(area().value).toContain("/Users/r/plan.pdf");
+    expect(screen.getByText("Couldn’t read broken.png.")).toBeTruthy();
+    fireEvent.keyDown(area(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0][2]).toEqual({ 1: { media_type: "image/png", data: "iVBORw0KGgo=" } });
   });
 });

@@ -94,6 +94,63 @@ describe("sending from the Mac while Claude works", () => {
     expect(of(calls, "message_pictures")).toHaveLength(0);
   });
 
+  it("keeps a dropped picture in its own chat when the user moves on before it's read", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    let give!: (files: unknown[]) => void;
+    internals.invoke = (cmd, args, options) => (cmd === "take_dropped_pictures" ? new Promise((resolve) => (give = resolve)) : answer(cmd, args, options));
+    type("first chat");
+    await waitFor(() => expect(sent(calls)).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }, { timeout: 5000 }));
+    await within(chat()).findByRole("button", { name: "Regenerate" }, { timeout: 5000 });
+    fireEvent.change(box(), { target: { value: "about this" } });
+    const drop = (window as unknown as { mockDropFiles: (files: unknown[]) => Promise<void> }).mockDropFiles;
+    await act(async () => void (await drop([{ path: "/Users/you/a.png", name: "a.png" }])));
+    await waitFor(() => expect(give).toBeTypeOf("function"));
+    fireEvent.click(screen.getByRole("button", { name: "New chat in acme-api" }));
+    await waitFor(() => expect(box()).toHaveValue(""));
+    // Back again before it's read, and typing on: the late picture mustn't undo that.
+    const first = () => fireEvent.click(screen.getByRole("button", { name: /^Retry transient fetch errors/ }));
+    first();
+    await waitFor(() => expect(box()).toHaveValue("about this"));
+    fireEvent.change(box(), { target: { value: "about this, and the rest" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(sent(calls)).toHaveLength(1);
+    await act(async () => give([{ path: "/Users/you/a.png", name: "a.png", kind: "picture", media_type: "image/png", data: "iVBORw0KGgo=" }]));
+    expect(await screen.findByRole("button", { name: "Open picture 1" })).toBeTruthy();
+    expect(box()).toHaveValue("about this, and the rest");
+    // A new chat gets none of it.
+    fireEvent.click(screen.getByRole("button", { name: "New chat in acme-api" }));
+    await waitFor(() => expect(box()).toHaveValue(""));
+    expect(screen.queryByRole("button", { name: "Open picture 1" })).toBeNull();
+  });
+
+  it("gives a dropped picture read while another chat is open to the chat it was dropped on", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    let give!: (files: unknown[]) => void;
+    internals.invoke = (cmd, args, options) => (cmd === "take_dropped_pictures" ? new Promise((resolve) => (give = resolve)) : answer(cmd, args, options));
+    type("first chat");
+    await waitFor(() => expect(sent(calls)).toHaveLength(1));
+    fireEvent.change(box(), { target: { value: "about this" } });
+    const drop = (window as unknown as { mockDropFiles: (files: unknown[]) => Promise<void> }).mockDropFiles;
+    await act(async () => void (await drop([{ path: "/Users/you/a.png", name: "a.png" }])));
+    await waitFor(() => expect(give).toBeTypeOf("function"));
+    fireEvent.click(screen.getByRole("button", { name: "New chat in acme-api" }));
+    await waitFor(() => expect(box()).toHaveValue(""));
+    await act(async () => give([{ path: "/Users/you/a.png", name: "a.png", kind: "picture", media_type: "image/png", data: "iVBORw0KGgo=" }]));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.queryByRole("button", { name: "Open picture 1" })).toBeNull();
+    expect(box()).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    expect(await screen.findByRole("button", { name: "Open picture 1" })).toBeTruthy();
+    expect(box()).toHaveValue("about this");
+  });
+
   it("sends a picture message's pictures again on Regenerate, under a new id", async () => {
     const calls = await launch();
     await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));

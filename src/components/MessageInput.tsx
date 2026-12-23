@@ -9,7 +9,7 @@ import { useShortcut } from "../lib/shortcuts";
 import { matchCommands } from "../lib/slash";
 import { listKey } from "../lib/listKey";
 import { waitsForTurnEnd } from "../lib/midTurn";
-import { insertPaths, isPicturePath, onFileDrop, type DroppedFile } from "../lib/drop";
+import { insertPaths, isPicturePath, onFileDrop, type DroppedFile, type LateDrop } from "../lib/drop";
 import { blobOf } from "../lib/sentPictures";
 import { api } from "../api";
 import { PictureViewer } from "./PictureViewer";
@@ -105,7 +105,18 @@ interface Props {
   /** `images`: the pictures pasted into the draft, by their `[Image #n]`, kept with it so switching chats doesn't lose them. */
   /** A card in the chat waits for the user's answer: Claude isn't working meanwhile, so the box doesn't look like it is. */
   waiting?: boolean;
-  draft?: { initial: string; save: (text: string) => void; images?: Record<number, PastedImage>; saveImages?: (images: Record<number, PastedImage>) => void };
+  draft?: {
+    initial: string;
+    save: (text: string) => void;
+    images?: Record<number, PastedImage>;
+    saveImages?: (images: Record<number, PastedImage>) => void;
+    /** Changes the chat's count of pictures on their way by `delta`, and returns it: kept outside the box, which can go. */
+    adding?: (delta: number) => number;
+    /** Hands what finished after this box had gone to the chat's box, or its draft when none is on screen. */
+    add?: (late: LateDrop) => void;
+    /** This box takes those while it's on screen; returns how to stop. */
+    listen?: (take: (late: LateDrop) => void) => () => void;
+  };
   /** A downloaded update of Lantern, shown under the box until it's taken or left for quitting. */
   update?: { version: string; busy: number; onRestart: () => void; onLater: () => void };
   /** Lines that sit over the box with the checklist's: the chat's threads (see ThreadsBar). */
@@ -186,9 +197,22 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   };
   // What is drawn above the text, and goes with it. A command takes none.
   const attached = terminal ? [] : Object.keys(pictures).map(Number);
-  // Pictures on their way (being shrunk): counted at once, so two pastes can't both take the last place.
-  const [adding, setAdding] = useState(0);
-  const addingNow = useRef(0);
+  // Pictures on their way (being read or shrunk): counted at once, so nothing is sent without them and two pastes can't
+  // both take the last place. The chat keeps the count, so a box that comes back while they're on their way has it too.
+  const addingNow = useRef(draft?.adding?.(0) ?? 0);
+  const [adding, setAdding] = useState(addingNow.current);
+  const countAdding = (delta: number) => {
+    addingNow.current = draft?.adding ? draft.adding(delta) : addingNow.current + delta;
+    setAdding(addingNow.current);
+  };
+  // Whether this box is still on screen for work that finishes later.
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   // What couldn't be added, in a line under the text.
   const [note, setNote] = useState<string | null>(null);
   const canSend = canType && adding === 0 && (shown.trim() !== "" || attached.length > 0) && attached.length <= IMAGES_MAX;
@@ -206,21 +230,27 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const takeBack = (texts: string[]) => keepImages({ ...images.current, ...picturesIn(texts.join("\n"), waitingPictures.current) });
 
   /** Adds pictures from a paste or a drop, shrunk to send; past what a message carries, the first ones. */
-  const addPictures = async (found: { name: string; blob: () => Blob }[], also: { unreadable: string[]; over: boolean } = { unreadable: [], over: false }) => {
+  const addPictures = async (found: { name: string; blob: () => Blob }[], also: { unreadable: string[]; over: boolean; paths: string[] } = { unreadable: [], over: false, paths: [] }) => {
     const room = Math.max(0, IMAGES_MAX - Object.keys(images.current).length - addingNow.current);
     const taken = found.slice(0, room);
-    addingNow.current += taken.length;
-    setAdding(addingNow.current);
+    countAdding(taken.length);
     const ready = await Promise.all(taken.map(async (f) => shrinkImage(f.blob()).catch(() => null)));
-    addingNow.current -= taken.length;
-    setAdding(addingNow.current);
-    let next = images.current;
-    let n = Math.max(nextImage(latestText.current, { ...waitingPictures.current, ...next }), (lastPicture.current?.() ?? 0) + 1);
-    for (const image of ready) if (image) next = { ...next, [n++]: image };
-    if (next !== images.current) keepImages(next);
+    countAdding(-taken.length);
     const unreadable = [...also.unreadable, ...taken.filter((_, i) => !ready[i]).map((f) => f.name)];
     const over = also.over || found.length > taken.length;
-    setNote([unreadable.length > 0 ? `Couldn’t read ${unreadable.join(" and ")}.` : "", over ? `A message carries ${IMAGES_MAX} pictures at most. The first ${IMAGES_MAX} were added.` : ""].filter(Boolean).join(" ") || null);
+    const said = [unreadable.length > 0 ? `Couldn’t read ${unreadable.join(" and ")}.` : "", over ? `A message carries ${IMAGES_MAX} pictures at most. The first ${IMAGES_MAX} were added.` : ""].filter(Boolean).join(" ");
+    const shrunk = ready.filter((image): image is PastedImage => !!image);
+    // The box went meanwhile (another chat, or this one drawn again): it writes nothing, and its own chat takes them.
+    if (!mounted.current) return draft?.add?.({ paths: also.paths, pictures: shrunk, ...(said ? { note: said } : {}) });
+    number(shrunk);
+    setNote(said || null);
+  };
+  /** Puts shrunk pictures in the box, under numbers no other picture has, as many as there is room for. */
+  const number = (shrunk: PastedImage[]) => {
+    let next = images.current;
+    let n = Math.max(nextImage(latestText.current, { ...waitingPictures.current, ...next }), (lastPicture.current?.() ?? 0) + 1);
+    for (const image of shrunk.slice(0, Math.max(0, IMAGES_MAX - Object.keys(next).length))) next = { ...next, [n++]: image };
+    if (next !== images.current) keepImages(next);
   };
   const removePicture = (n: number) => {
     const { [n]: _gone, ...rest } = images.current;
@@ -466,24 +496,47 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   };
   const addDropped = (files: DroppedFile[]) => {
     const others = files.filter((f) => f.kind === "file").map((f) => f.path);
-    if (others.length > 0) insert.current(others);
+    // A box that has gone writes nothing: the paths go with the pictures.
+    const here = mounted.current;
+    if (here && others.length > 0) insert.current(others);
     void addPictures(
       files.flatMap((f) => (f.kind === "picture" ? [{ name: f.name, blob: () => blobOf(f) }] : [])),
-      { unreadable: files.filter((f) => f.kind === "unreadable").map((f) => f.name), over: files.some((f) => f.kind === "over_limit") },
+      { unreadable: files.filter((f) => f.kind === "unreadable").map((f) => f.name), over: files.some((f) => f.kind === "over_limit"), paths: here ? [] : others },
     );
   };
   dropInto.current = (paths) => {
     if (!canType) return;
     // Pictures go in as pictures; any other file as its path.
     if (terminal || caps.supports_images === false || !paths.some(isPicturePath)) return insert.current(paths);
+    // Their places are taken before the Mac has looked at them, so a message can't leave without them.
+    const room = IMAGES_MAX - Object.keys(images.current).length - addingNow.current;
+    const taken = Math.max(1, Math.min(paths.filter(isPicturePath).length, room));
+    countAdding(taken);
+    const asPaths = () => (mounted.current ? insert.current(paths) : draft?.add?.({ paths, pictures: [] }));
     void Promise.resolve()
       .then(() => api.takeDroppedPictures())
       .then(
-        (files) => (files.length > 0 ? addDropped(files) : insert.current(paths)),
-        () => insert.current(paths),
+        (files) => {
+          countAdding(-taken);
+          if (files.length > 0) addDropped(files);
+          else asPaths();
+        },
+        () => {
+          countAdding(-taken);
+          asPaths();
+        },
       );
   };
   useEffect(() => onFileDrop({ over: setDropping, drop: (paths) => dropInto.current(paths) }), []);
+  // What a box that has since gone was still reading for this chat: taken by this one, which keeps its cursor.
+  const receive = useRef<(late: LateDrop) => void>(() => {});
+  receive.current = (late) => {
+    countAdding(0);
+    number(late.pictures);
+    if (late.paths.length > 0) insert.current(late.paths);
+    if (late.note) setNote(late.note);
+  };
+  useLayoutEffect(() => draft?.listen?.((late) => receive.current(late)), []);
   useLayoutEffect(() => {
     if (caretTo.current === null || !area.current) return;
     area.current.setSelectionRange(caretTo.current, caretTo.current);
