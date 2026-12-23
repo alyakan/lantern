@@ -462,8 +462,8 @@ mod tests {
         assert!(Arc::ptr_eq(&index_of(&mut all, &path(0)), &first[0]));
         index_of(&mut all, &path(REMEMBERED));
         assert!(Arc::ptr_eq(&index_of(&mut all, &path(0)), &first[0]));
-        for n in 2..REMEMBERED {
-            assert!(Arc::ptr_eq(&index_of(&mut all, &path(n)), &first[n]), "{n} was forgotten");
+        for (n, was) in first.iter().enumerate().skip(2) {
+            assert!(Arc::ptr_eq(&index_of(&mut all, &path(n)), was), "{n} was forgotten");
         }
         assert!(!Arc::ptr_eq(&index_of(&mut all, &path(1)), &first[1]));
         assert_eq!(all.len(), REMEMBERED);
