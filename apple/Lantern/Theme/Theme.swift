@@ -32,6 +32,12 @@ struct Theme: Equatable {
     var sheetCard: Color { palette == .dark ? raised : ground }
 }
 
+extension Theme {
+    /// The glass of what sits over the chat (the message box and its neighbours): mostly the surface's colour, so the words
+    /// passing under a shape don't show through its own.
+    var overChat: Glass { .regular.tint(surface.opacity(0.7)) }
+}
+
 private struct ThemeReader: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 

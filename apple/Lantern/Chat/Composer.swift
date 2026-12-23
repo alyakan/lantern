@@ -164,7 +164,7 @@ struct Composer: View {
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(theme.ink)
                 .frame(width: Self.height, height: Self.height)
-                .glassEffect(.regular.interactive(), in: Circle())
+                .glassEffect(theme.overChat.interactive(), in: Circle())
                 .contentShape(Circle())
         }
         .accessibilityLabel("Add photos or code")
@@ -351,7 +351,7 @@ struct Composer: View {
             .frame(minHeight: Self.height)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(dictation.listening ? theme.del.opacity(0.22) : nil), in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
+        .glassEffect(dictation.listening ? .regular.tint(theme.del.opacity(0.22)) : theme.overChat, in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous).strokeBorder(terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
         // Where the field is, for a sent message to fly from (kept in a plain property: nothing redraws for it).
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flights?.field = $0 }

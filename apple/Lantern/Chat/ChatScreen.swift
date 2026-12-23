@@ -455,7 +455,15 @@ struct ChatScreen: View {
         .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
         .followsFoot($position, tracker: foot, plan: plan)
         .flightWatch(flights, plan: plan, rows: rows)
-        .safeAreaInset(edge: .bottom, spacing: 0) { overTheBox().measuring(foot) }
+        // A system bar, so the words passing under the box and under what is over it are softly blurred, as under iOS's own bars.
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            // The bar takes the side panel's width change at once: animated, iOS leaves the checklist line drawn where it started,
+            // behind the box.
+            overTheBox()
+                .transaction(value: panel != nil) { $0.animation = nil }
+                .measuring(foot)
+        }
         // The room the chat has, measured outside the inset (so the dock's own height never shrinks it): a docked card may take
         // all of it but a strip of the chat.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
@@ -896,7 +904,7 @@ struct AutoPausedBar: View {
             .disabled(going)
         }
         .padding(12)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .glassEffect(theme.overChat, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }
@@ -936,7 +944,7 @@ struct WakeBar: View {
                 .sensoryFeedback(.impact(weight: .light), trigger: since)
             }
             .padding(12)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .glassEffect(theme.overChat, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
         }

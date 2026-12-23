@@ -150,7 +150,7 @@ struct ThreadAskStack: View {
             .background {
                 if e > 0.01 { RoundedRectangle(cornerRadius: 26, style: .continuous).fill(theme.surface).overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(theme.line, lineWidth: 0.5)) }
             }
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .glassEffect(theme.overChat, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
     private func kicker(_ ask: ThreadAsk, at: Int, ink: Color) -> some View {
