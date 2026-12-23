@@ -1,5 +1,4 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CollapsibleText } from "./CollapsibleText";
 import { MdStream } from "./Md";
 import { MessageActions, type MessageAction } from "./MessageActions";
 import type { ChatItem, TestRunItem } from "../store";
@@ -15,6 +14,7 @@ import { ShellBlock } from "./ShellBlock";
 import { TurnNote } from "./TurnNote";
 import { ChatDeck, isDeckMessage, type ChatDecks } from "./ChatDeck";
 import { askedAbout, isDeckAnswers } from "../lib/deck";
+import { UserText } from "./UserText";
 import { parseHeading } from "../lib/steps";
 
 type UserRow = Extract<ChatItem, { type: "user" }>;
@@ -304,7 +304,7 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
       return (
         <>
           <div className="msg user">
-            <CollapsibleText>{row.text}</CollapsibleText>
+            <UserText text={row.text} />
           </div>
           {/* The pictures (pasted into the box, or from a phone) went to Claude and not here: only that they were sent is known. */}
           {!!row.images && (
