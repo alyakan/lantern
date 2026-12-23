@@ -54,6 +54,29 @@
         }
 
         /// What the Mac would say of thread `slot`'s story (`-at thread-story`, `thread-merge`, `thread-merged`).
+        /// What the Mac does about a suggested thread, for `-at coordinatorpress-…`: its list drops it (and has the new thread)
+        /// before it replies. `-fail` refuses.
+        @MainActor
+        static func answerSuggestion(_ m: AppModel, _ slot: String, _ id: String, start: Bool) async throws {
+            try await Task.sleep(for: .milliseconds(600))
+            if at?.hasSuffix("-fail") == true { throw Refused() }
+            var chats = m.sync.state.chats
+            guard let i = chats.firstIndex(where: { $0.slot == slot }), let picked = chats[i].suggestions?.first(where: { $0.id == id }) else { return }
+            chats[i].suggestions?.removeAll { $0.id == id }
+            if start {
+                var thread = chats[i]
+                (thread.slot, thread.title, thread.lead, thread.coordinator, thread.suggestions) = ("new-\(id)", picked.name, slot, nil, nil)
+                (thread.status, thread.preview) = (.working, "Starting")
+                chats.append(thread)
+            }
+            m.sync.apply(.pushed(.chats(.init(chats: chats))))
+            try await Task.sleep(for: .milliseconds(200))
+        }
+
+        struct Refused: LocalizedError {
+            var errorDescription: String? { "No room for another thread. Close one first." }
+        }
+
         static func story(_ slot: String) -> RemoteThreadStory {
             let now = Int(Date().timeIntervalSince1970 * 1000)
             let ready = slot == "t3"
@@ -689,10 +712,13 @@
             var coordinator = chat("b", coordinating ? "Coordinator" : "Native app: chats list", "lantern", coordinating || lining ? .idle : .working, ago: 14 * min, color: "#e0a100", preview: coordinating ? "Drafts offline is going; the docs audit is ready." : "Writing HomeView.swift")
             if coordinating {
                 coordinator.coordinator = true
-                if !five { coordinator.suggestions = [
+                // `-at coordinatorpress-start` (`-dismiss`, `-fail`) presses the only suggestion after a moment; `-two` starts the
+                // first of two; `-arrive` has one arrive after a moment.
+                let pressing = Fixture.at?.hasPrefix("coordinatorpress") == true
+                if !five { coordinator.suggestions = Fixture.at == "coordinatorpress-arrive" ? [] : Array([
                     RemoteThreadSuggestion(id: "s1", name: "Fix the flaky test", why: "Longer wait, or run it serially"),
                     RemoteThreadSuggestion(id: "s2", name: "Fixture for offline drafts", why: "Once Drafts offline lands"),
-                ] }
+                ].prefix(pressing && Fixture.at != "coordinatorpress-two" ? 1 : 2)) }
             }
             // `-fixture chat -at paused`: coordinator "b" paused after its 30 automatic turns, with its bar over the box.
             // `-fixture chat -at paused-inbox`: chat "d" paused, Continue on its row in the inbox sheet that opens.
@@ -717,6 +743,14 @@
             m.sync.apply(.pushed(.plan(.init(accounts: [RemoteAccountPlan(id: "work", name: "Work", resetsAt: secs + 3 * 3600, used: 0.22, weekResetsAt: secs + 5 * 86400, weekUsed: 0.31)],
                                              resetsAt: secs + 130 * 60, status: "allowed", updatedAt: secs, used: 0.42, weekResetsAt: secs + 2 * 86400, weekUsed: 0.86))))
             m.sync.apply(.pushed(.chats(.init(chats: chats))))
+            if Fixture.at == "coordinatorpress-arrive" {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(3))
+                    var next = m.sync.state.chats
+                    if let i = next.firstIndex(where: { $0.slot == "b" }) { next[i].suggestions = [RemoteThreadSuggestion(id: "s1", name: "Fix the flaky test", why: "Longer wait, or run it serially")] }
+                    m.sync.apply(.pushed(.chats(.init(chats: next))))
+                }
+            }
             let waiting = [
                 Waiting(at: now - 2 * min, chatTitle: "Phone reconnect after sleep", input: .object(["command": .string("npm test -- --runInBand mobile/src/net"), "description": .string("Run the phone's network tests")]), requestId: "p1", slot: "a", toolName: "Bash"),
                 Waiting(at: now - min, chatTitle: "Meal plan sync", input: .object([

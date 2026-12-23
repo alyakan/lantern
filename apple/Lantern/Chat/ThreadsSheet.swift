@@ -157,7 +157,7 @@ struct ThreadsSheet: View {
     /// The Resolved group is folded away until it is asked for.
     #if DEBUG
         @State private var showResolved = Fixture.at == "coordinator-resolved"
-        @State private var tab: Tab = Fixture.at == "coordinator-suggested" ? .suggested : .threads
+        @State private var tab: Tab = Fixture.at?.hasPrefix("coordinator-suggested") == true ? .suggested : .threads
     #else
         @State private var showResolved = false
         @State private var tab: Tab = .threads
@@ -167,6 +167,9 @@ struct ThreadsSheet: View {
     @State private var approvalsAsked: Bool?
     /// The full note of the approvals switch is folded away until the user asks for it.
     @State private var showApprovalsNote = false
+
+    /// The suggested rows as drawn (see `SuggestionShelf`): the Suggested tab stays while its last one leaves.
+    @State private var shelf: SuggestionShelf?
 
     enum Tab: Hashable { case threads, suggested }
 
@@ -201,22 +204,31 @@ struct ThreadsSheet: View {
         let others = otherChatsOf(s.chats, coordinator: slot, now: now, workingSince: s.workingSince)
         let suggested = suggestionsOf(s.chats, lead: slot)
         let approvals = approvalsSwitchOf(s.chats, slot: slot, macHas: macHasApprovals)
-        let showing = tab == .suggested && !suggested.isEmpty
+        let leaving = shelf?.rows.contains { $0.phase != .resting } == true
+        let showing = tab == .suggested && (!suggested.isEmpty || leaving)
         Group {
             if showing {
                 ScrollView {
-                    SuggestedCard(slot: slot, inSheet: true)
+                    SuggestedCard(slot: slot, inSheet: true, held: $shelf)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 24)
                 }
-                .safeAreaInset(edge: .top, spacing: 0) { tabs(suggested: suggested.count) }
+                .safeAreaInset(edge: .top, spacing: 0) { tabs(suggested: max(suggested.count, shelf?.rows.count ?? 0)) }
+                .transition(.opacity)
             } else if threads != nil || !others.isEmpty || approvals != nil {
                 list(threads: threads, others: others, approvals: approvals, tabs: suggested.isEmpty ? nil : suggested.count)
+                    .transition(.opacity)
             } else {
                 ContentUnavailableView("No threads yet", systemImage: "square.stack",
                                        description: Text("Ask for work in the chat. The coordinator hands each area of it to a thread of its own."))
+                    .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.25), value: showing)
+        // Off the tab, its rows are forgotten: it opens next on what the Mac lists then.
+        .onChange(of: tab) { shelf = nil }
+        // The iPad's column outlives its project: the next one's rows are its own.
+        .onChange(of: slot) { shelf = nil }
         .onChange(of: s.chats.first { $0.slot == slot }?.answersApprovals) { approvalsAsked = nil }
     }
 
@@ -310,6 +322,8 @@ struct ThreadsSheet: View {
             Text("Suggested · \(suggested)").tag(Tab.suggested)
         }
         .pickerStyle(.segmented)
+        // The count changes as a row leaves; animated with it, the segmented control smears its labels across itself.
+        .animation(nil, value: suggested)
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
     }
