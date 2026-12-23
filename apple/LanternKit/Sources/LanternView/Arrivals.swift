@@ -88,8 +88,11 @@ public struct Arrivals: Sendable {
         out.added = added
         out.animate = !ids.isEmpty && added.count <= Self.few && gone.count <= Self.few
         out.own = added.contains { $0.hasPrefix("u-local-") }
-        let fresh = Set(added)
-        out.news = rows.filter { fresh.contains($0.id) && ($0.arrival == .own || $0.arrival == .reply) }.count
+        // News is what came after the newest row the reader already had (older rows paged in above are not), and only messages: their
+        // own and Claude's replies. Counted also for a catch-up too big to animate.
+        if !before.isEmpty, let known = rows.lastIndex(where: { before.contains($0.id) }) {
+            out.news = rows[(known + 1)...].filter { $0.arrival == .own || $0.arrival == .reply }.count
+        }
         ids = next
         signature = now
         plan = out
@@ -154,28 +157,38 @@ public struct FootState: Sendable, Equatable {
 
     /// `byChat`: the chat is scrolling itself to the foot (its glide), whose first frame starts from where the chat was: those moves are
     /// the chat's, and the reader has not left by them.
+    ///
+    /// The reader leaves by moving up more than `leaveBy`, also inside the slack (a flick up to re-read a line is leaving, and the next
+    /// streamed line must not snap them back). The slack only decides coming back: at the foot itself, or moving down within it.
     public mutating func scrolled(to sample: Sample, byChat: Bool = false) {
         defer {
             last = sample
             if pinned { unseen = 0 }
         }
-        if Foot.pinned(distance: sample.end - sample.maxY) {
-            pinned = true
-            anchor = sample.maxY
+        let distance = sample.end - sample.maxY
+        if !pinned {
+            let movingDown = last.map { sample.maxY > $0.maxY } ?? false
+            if distance <= Self.atTheFoot || (Foot.pinned(distance: distance) && movingDown) {
+                pinned = true
+                anchor = sample.maxY
+            }
             return
         }
-        guard pinned, !byChat else { return }
         guard var held = anchor else {
             anchor = sample.maxY
             return
         }
         // The visible bottom going up by as much as the chat got shorter is the chat moving, not the reader.
         if let last { held -= max(0, last.end - sample.end) }
-        // The chat catching up with what grew (its own scroll to the foot) only ever raises it.
-        held = max(held, sample.maxY)
+        // The chat catching up with what grew (its own scroll to the foot) only ever raises it; and it is never past the end, so a
+        // rubber band that pulled beyond it and springs back is not a move up.
+        held = min(max(held, sample.maxY), sample.end)
         anchor = held
-        if held - sample.maxY > Self.leaveBy { pinned = false }
+        if !byChat, held - sample.maxY > Self.leaveBy { pinned = false }
     }
+
+    /// How close to the end (points) counts as being at it, whatever the reader was doing: the foot itself, and the rubber band past it.
+    public static let atTheFoot = 1.0
 
     /// The motion demo (Debug builds) stands in for a finger that scrolled the reader away from the foot.
     public mutating func readerLeft() { pinned = false }
@@ -183,11 +196,19 @@ public struct FootState: Sendable, Equatable {
     /// Rows arrived. A new row (or the reader's own message) carries the chat to the foot; a change of shape only keeps a pinned
     /// reader pinned, and the chat's growth does that.
     public mutating func arrived(_ plan: ArrivalPlan) -> Follow {
-        guard plan.animate else { return .none }
+        // A catch-up too big to animate is not carried by a glide, but a reader away still has the messages counted.
+        guard plan.animate else {
+            if !pinned { unseen += plan.news }
+            return .none
+        }
         if Foot.follows(pinned: pinned, own: plan.own) {
             unseen = 0
             pinned = true
-            return plan.added.isEmpty ? .none : .glide
+            guard !plan.added.isEmpty else { return .none }
+            // Where they were at the foot long ago is no anchor for the scroll that is about to come (with Reduce Motion nothing marks
+            // it as the chat's): the next sample starts one.
+            anchor = nil
+            return .glide
         }
         unseen += plan.news
         return .none
@@ -202,6 +223,30 @@ public extension Foot {
     /// The scroll view's moves are the chat's own (its glide to the foot, which starts from where the chat was) only while no finger is
     /// on them: a finger that drags during the glide is the reader leaving, and is theirs to keep.
     static func chatScrolling(gliding: Bool, fingerMoving: Bool) -> Bool { gliding && !fingerMoving }
+}
+
+/// Growth that came while a finger was moving (dragging, or a fling still running) cannot be followed then, or it would fight the
+/// finger; it is followed once when the chat comes to rest, if the reader is still at the foot.
+public struct GrowthFollow: Sendable, Equatable {
+    private var deferred = false
+
+    public init() {}
+
+    /// The chat grew. True: follow it now. Otherwise it is left (and kept for when the chat rests, if it was a finger that stopped it).
+    public mutating func grew(pinned: Bool, fingerMoving: Bool) -> Bool {
+        guard pinned else { return false }
+        if fingerMoving {
+            deferred = true
+            return false
+        }
+        return true
+    }
+
+    /// The chat came to rest. True: it grew meanwhile and the reader is still at the foot, so follow it once.
+    public mutating func rested(pinned: Bool) -> Bool {
+        defer { deferred = false }
+        return deferred && pinned
+    }
 }
 
 /// Watches the row a sent message is flying to, so the copy in the air goes the moment there is nothing to land on: the local message

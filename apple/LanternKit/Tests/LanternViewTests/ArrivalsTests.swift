@@ -191,17 +191,113 @@ struct FootStateTests {
         #expect(foot.pinned)
     }
 
-    /// Dragging up from the foot leaves it once they are past the slack; dragging back (or the chat bringing them) returns.
+    /// Dragging up from the foot leaves it; dragging back down to it (or the chat bringing them) returns.
     @Test func leavingAndComingBack() {
         var foot = atTheFoot()
-        foot.scrolled(to: at(1960))
-        #expect(foot.pinned)
         foot.scrolled(to: at(1800))
         #expect(!foot.pinned)
         foot.scrolled(to: at(1800, of: 2600))
         #expect(!foot.pinned)
         foot.scrolled(to: at(2600, of: 2600))
         #expect(foot.pinned)
+    }
+
+    /// Found in review: a reader who flicks up a little to re-read, still inside the slack, has left: the next streamed line must not
+    /// snap them back down.
+    @Test func aSmallFlickUpInsideTheSlackLeavesTheFoot() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(1990))
+        #expect(foot.pinned)
+        foot.scrolled(to: at(1950))
+        #expect(!foot.pinned)
+    }
+
+    /// Having left inside the slack, they stay left while still, and while the reply grows under them; only coming back down re-pins.
+    @Test func theSlackOnlyDecidesComingBackDown() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(1950))
+        foot.scrolled(to: at(1950))
+        foot.scrolled(to: at(1950, of: 2030))
+        #expect(!foot.pinned)
+        foot.scrolled(to: at(1940, of: 2030))
+        #expect(!foot.pinned)
+        foot.scrolled(to: at(1975, of: 2030))
+        #expect(foot.pinned)
+    }
+
+    /// The rubber band: pulled past the end and springing back is not leaving it.
+    @Test func theRubberBandAtTheFootIsNotLeaving() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(2040))
+        foot.scrolled(to: at(2015))
+        foot.scrolled(to: at(2000))
+        #expect(foot.pinned)
+    }
+
+    /// Found in review: the reader away from the foot sends a message with Reduce Motion on (no glide to mark the scroll as the chat's):
+    /// where they were at the foot long ago is no anchor for the instant jump.
+    @Test func anOwnSendFromAfarLeavesNoStaleAnchor() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(100))
+        var arrivals = Arrivals()
+        _ = arrivals.plan([said("b")])
+        let follow = foot.arrived(arrivals.plan([said("b"), you("local-m-1", sending: true)]))
+        #expect(follow == .glide)
+        // The instant jump is seen first still at the old place, and must not read as the reader moving up from the old anchor.
+        foot.scrolled(to: at(100, of: 2300))
+        #expect(foot.pinned)
+        foot.scrolled(to: at(2300, of: 2300))
+        #expect(foot.pinned)
+    }
+
+    /// Found in review: a big catch-up (more rows than glide in) is not animated but its messages are still counted for a reader away.
+    @Test func aBigCatchUpStillCountsTheMessagesForAReaderAway() {
+        var arrivals = Arrivals()
+        _ = arrivals.plan([you("a")])
+        let plan = arrivals.plan([you("a"), said("b"), said("c"), said("d"), said("e"), said("f"), said("g")])
+        #expect(!plan.animate)
+        #expect(plan.news == 6)
+        var foot = atTheFoot()
+        foot.scrolled(to: at(100))
+        let follow = foot.arrived(plan)
+        #expect(follow == .none)
+        #expect(foot.unseen == 6)
+    }
+
+    /// Older rows paged in above are not news; only what came after the newest row the reader already had.
+    @Test func olderRowsPagedInAboveAreNotNew() {
+        var arrivals = Arrivals()
+        _ = arrivals.plan([said("c")])
+        let plan = arrivals.plan([said("a"), said("b"), said("c"), said("d")])
+        #expect(plan.news == 1)
+    }
+
+    /// Growth that came while a finger was moving is followed once, when it lets go and the chat rests, if the reader is still pinned.
+    @Test func growthDuringAFlingIsFollowedWhenItRests() {
+        var growth = GrowthFollow()
+        let still = growth.grew(pinned: true, fingerMoving: false)
+        let flinging = growth.grew(pinned: true, fingerMoving: true)
+        let restedOnce = growth.rested(pinned: true)
+        let restedAgain = growth.rested(pinned: true)
+        #expect(still)
+        #expect(!flinging)
+        #expect(restedOnce)
+        #expect(!restedAgain)
+
+        // They left before it rested: nothing to follow, and nothing kept for later.
+        var left = GrowthFollow()
+        _ = left.grew(pinned: true, fingerMoving: true)
+        let leftAtRest = left.rested(pinned: false)
+        let backAtRest = left.rested(pinned: true)
+        #expect(!leftAtRest)
+        #expect(!backAtRest)
+
+        // Growth under someone not pinned is never kept for later.
+        var away = GrowthFollow()
+        let followedAway = away.grew(pinned: false, fingerMoving: false)
+        let restedAway = away.rested(pinned: true)
+        #expect(!followedAway)
+        #expect(!restedAway)
     }
 
     /// Someone who left stays left while the chat grows under them.
