@@ -37,11 +37,23 @@ export function ThreadsTab({ lead, view, docked, onOpen, onResolve, onRetryAccou
   const [resolvedOpen, setResolvedOpen] = useState(false);
   // Where each row was last drawn, to tell which one has changed group.
   const places = useRef(new Map<string, { group: ThreadGroupKey; moved: boolean }>());
+  // At the foot with threads or without: an approvals switch left on must stay in sight.
+  const settings = (
+    <div className="tp-foot" role="group" aria-label="Thread settings">
+      <ReviewMenu main={lead} />
+      <ApprovalsSwitch main={lead} />
+    </div>
+  );
   if (!view)
     return (
-      <div className="tp-empty">
-        <p className="tp-empty-title">No threads yet</p>
-        <p>Ask for work in the chat. The coordinator hands each area of it to a thread of its own, and answers quick questions itself.</p>
+      <div className="tp">
+        <div className="tp-list">
+          <div className="tp-empty">
+            <p className="tp-empty-title">No threads yet</p>
+            <p>Ask for work in the chat. The coordinator hands each area of it to a thread of its own, and answers quick questions itself.</p>
+          </div>
+        </div>
+        {settings}
       </div>
     );
   for (const g of view.groups)
@@ -101,10 +113,7 @@ export function ThreadsTab({ lead, view, docked, onOpen, onResolve, onRetryAccou
           </section>
         )}
       </div>
-      <div className="tp-foot" role="group" aria-label="Thread settings">
-        <ReviewMenu main={lead} />
-        <ApprovalsSwitch main={lead} />
-      </div>
+      {settings}
     </div>
   );
 }

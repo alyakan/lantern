@@ -4019,7 +4019,8 @@ button.permission-quiet { color: var(--text-2); }
 .tp-actions { display: flex; align-items: center; gap: 6px; padding-top: 2px; }
 .tp-primary, .tp-quiet { height: 30px; padding: 0 14px; border-radius: var(--radius-pill); font-size: calc(13px * var(--font-scale)); white-space: nowrap; cursor: pointer; }
 .tp-row .tp-primary, .tp-row .tp-quiet { flex: none; height: calc(24px * var(--font-scale)); padding: 0 12px; font-size: calc(12px * var(--font-scale)); }
-.tp-sub > .tp-primary { margin-left: auto; }
+/* A button mustn't make its row looser than the others: it reaches past the line it sits on. */
+.tp-sub > .tp-primary { height: calc(22px * var(--font-scale)); margin: -2px 0 -2px auto; }
 .tp-primary { border: 0.5px solid var(--accent-edge); background: var(--accent); color: var(--accent-text); font-weight: 600; }
 .tp-primary:hover:not(:disabled) { filter: brightness(1.06); }
 .tp-quiet { border: none; background: var(--fill-tertiary); color: var(--text); }
@@ -4045,7 +4046,7 @@ button.permission-quiet { color: var(--text-2); }
 .tp-confirm { display: flex; flex-direction: column; gap: 6px; }
 .tp-main .tp-confirm { margin-top: 4px; }
 .tp-list > .tp-problem { padding: 8px 16px 0; }
-.tp-empty { display: flex; flex-direction: column; gap: 6px; padding: 28px 24px; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); line-height: 1.5; }
+.tp-empty { display: flex; flex-direction: column; gap: 6px; padding: 28px 16px; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); line-height: 1.5; }
 .tp-empty p { margin: 0; }
 .tp-empty-title { color: var(--text); font-weight: 600; font-size: calc(14px * var(--font-scale)); }
 
@@ -4098,7 +4099,8 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .tp-foot [aria-haspopup]::after { content: ""; flex: none; width: 5px; height: 5px; margin: 3px 3px 0 -2px; border: solid var(--muted-text); border-width: 1.5px 0 0 1.5px; transform: rotate(45deg); }
 .tp-foot [role="switch"]::after { content: ""; flex: none; width: 28px; height: 16px; border-radius: var(--radius-pill); background: radial-gradient(circle at 8px 50%, var(--on-color) 6px, transparent 6.5px) var(--fill-hover); }
 .tp-foot [role="switch"][aria-checked="true"]::after { background: radial-gradient(circle at 20px 50%, var(--on-color) 6px, transparent 6.5px) var(--add); }
-.tp-foot .team-line { padding: 0 8px 4px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
+.tp-foot .canvas-team-list .team-line { -webkit-line-clamp: unset; }
+.tp-foot .canvas-team > .team-line { padding: 0 8px 4px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 
 /* The Suggested card in the chat, as the coordinator design draws it: a dashed saffron edge, an eyebrow, quiet Start pills. */
 .threads-suggested { padding: 14px 16px; border: 1px dashed var(--attn); border-radius: var(--radius-float); background: var(--field); }

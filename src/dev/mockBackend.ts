@@ -2271,7 +2271,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           // &panel: the coordinator gets a day's worth of threads, for the side panel's own pictures (see panelScene.ts).
           if (PANEL !== null && (a.settings as { coordinator?: boolean } | undefined)?.coordinator) {
             const main = String(a.slot);
-            setTimeout(() => void import("./panelScene").then((m) => m.seedPanelScene(main, sendTo, FOLDER, PANEL === "edge")), 300);
+            setTimeout(() => void import("./panelScene").then((m) => m.seedPanelScene(main, sendTo, FOLDER, PANEL)), 300);
           }
           setTimeout(() => {
             // Codex has no skills or slash commands, and models of its own.

@@ -249,8 +249,10 @@ describe("a coordinator's Threads tab", () => {
   });
 
   it("says how a coordinator hands out work before it has a thread", () => {
-    render(<ThreadsTab lead="lead" view={null} docked={null} onOpen={vi.fn()} onResolve={vi.fn()} />);
+    show({ view: null });
     expect(screen.getByText("No threads yet")).toBeInTheDocument();
+    // The settings stay with no thread open: an approvals switch left on must be in sight.
+    expect(screen.getByRole("group", { name: "Thread settings" })).toBeInTheDocument();
   });
 });
 

@@ -4,7 +4,8 @@ import type { UiEvent } from "../types";
  * Dev only (`?mock=demo&panel`): a project's coordinator with a day's worth of threads, to design and photograph the side
  * panel. Idle threads that reported in long markdown, one asleep with no turns, one working, one waiting on a question, one
  * ready to merge, two resolved, two suggestions and 37 changed files. `&panel=edge` adds a failed thread, a very long name
- * and enough more to make twelve.
+ * a merge that hit conflicts
+ * and enough more to make over twelve. `&panel=one` has one thread alone, `&panel=empty` none.
  */
 
 type Send = (slot: string) => (event: UiEvent) => Promise<unknown>;
@@ -43,7 +44,7 @@ interface Thread {
   id: string;
   name: string;
   minutes: number;
-  state: "idle" | "asleep-empty" | "working" | "waiting" | "ready" | "resolved" | "failed";
+  state: "idle" | "asleep-empty" | "working" | "waiting" | "ready" | "resolved" | "failed" | "stuck";
   said?: string;
 }
 
@@ -64,11 +65,12 @@ const EDGE: Thread[] = [
   { id: "w11", name: "Release notes", minutes: 45, state: "failed", said: "I was drafting the notes." },
   { id: "w12", name: "Accessibility sweep", minutes: 75, state: "idle", said: "Every control now has a name VoiceOver can read." },
   { id: "w13", name: "Flaky test sweep", minutes: 130, state: "idle", said: "Three tests were racing a timer; they now wait for the event." },
-  { id: "w14", name: "Changelog", minutes: 200, state: "idle", said: "Updated for the next release." },
+  { id: "w14", name: "Changelog", minutes: 200, state: "stuck" },
 ];
 
-export async function seedPanelScene(main: string, send: Send, folder: string, edge: boolean): Promise<void> {
-  const threads = edge ? [...BASE, ...EDGE] : BASE;
+export async function seedPanelScene(main: string, send: Send, folder: string, scene: string): Promise<void> {
+  if (scene === "empty") return;
+  const threads = scene === "edge" ? [...BASE, ...EDGE] : scene === "one" ? BASE.slice(0, 1) : BASE;
   const to = send(main);
   const merged: string[] = [];
   for (const t of threads) {
@@ -100,12 +102,14 @@ export async function seedPanelScene(main: string, send: Send, folder: string, e
       continue;
     }
     await w({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
-    if (t.state === "ready" || t.state === "resolved") {
+    if (t.state === "ready" || t.state === "resolved" || t.state === "stuck") {
       await to({ kind: "merge_proposed", worker: t.id, name: t.name, branch: `lantern/${t.id}`, into: "main", summary: "Splits settings into tabs.", verdict: null, commits: 3, files: [{ path: "src/settings.tsx", added: 147, removed: 12 }], uncommitted: 0, loose: [] });
       if (t.state === "resolved") merged.push(t.id);
+      if (t.state === "stuck") await to({ kind: "merge_resolved", worker: t.id, outcome: "conflicts", detail: "src/settings.tsx and src/App.tsx" });
     }
   }
   for (const worker of merged) await to({ kind: "merge_resolved", worker, outcome: "merged", detail: "main" });
+  if (scene === "one") return;
   await to({
     kind: "thread_suggestions",
     suggestions: [

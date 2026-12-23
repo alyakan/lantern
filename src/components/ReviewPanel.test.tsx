@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
 import { ReviewPanel, migrateTab } from "./ReviewPanel";
 import { forgetChatTabs } from "../lib/reviewTabs";
 import { api } from "../api";
@@ -75,7 +76,12 @@ describe("ReviewPanel's header", () => {
     });
     const room = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(220);
     try {
-      render(<ReviewPanel {...base} {...props} coordinator={{ lead: "lead", view: null, suggestions: [], docked: null, onOpen: () => {}, onResolve: () => {} }} />);
+      // A coordinator's Threads tab has the chat's thread settings, which act through these.
+      render(
+        <NodeActionsContext.Provider value={{} as NodeActions}>
+          <ReviewPanel {...base} {...props} coordinator={{ lead: "lead", view: null, suggestions: [], docked: null, onOpen: () => {}, onResolve: () => {} }} />
+        </NodeActionsContext.Provider>,
+      );
       const away = () => [...screen.getByRole("tablist").querySelectorAll(".overflowed")].map((t) => t.textContent);
       // Room for two: the coordinator opens on Threads, and Suggested stays beside it.
       expect(away()).toEqual(["Changes2", "Pull requests"]);
