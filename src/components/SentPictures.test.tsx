@@ -62,6 +62,20 @@ describe("the pictures of a sent message", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("that only this window holds are never asked for: once let go, it says quietly that one was sent", async () => {
+    keepSent("w1", [png("AAAA")]);
+    const view = render(<SentPictures record="w1" count={1} windowOnly />);
+    expect(screen.getByRole("button", { name: "Open picture 1 of 1" })).toBeTruthy();
+    view.unmount();
+    render(<SentPictures record="w2" count={1} windowOnly />);
+    expect(screen.getByRole("note").textContent).toBe("1 picture sent with it");
+    expect(screen.queryByRole("group")).toBeNull();
+    render(<SentPictures record="w3" count={2} windowOnly />);
+    expect(screen.getAllByRole("note")[1].textContent).toBe("2 pictures sent with it");
+    await settle();
+    expect(api.messagePictures).not.toHaveBeenCalled();
+  });
+
   it("open large on a click, move with the arrows, and close with Escape", () => {
     keepSent("r5", [png("AAAA"), png("BBBB")]);
     render(tiles("r5", 2));

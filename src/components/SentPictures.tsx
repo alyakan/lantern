@@ -25,13 +25,24 @@ function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
   return near;
 }
 
+/** The line about pictures there is nothing to draw of. */
+export function SentNote({ count }: { count: number }) {
+  return (
+    <div className="msg-note" role="note">
+      {count === 1 ? "1 picture sent with it" : `${count} pictures sent with it`}
+    </div>
+  );
+}
+
 /** The pictures of the message `record`, read while `near`, held while drawn. */
-function useSent(record: string, near: boolean) {
+function useSent(record: string, near: boolean, windowOnly: boolean) {
   // The chat on screen: they are read from its transcript.
   const slot = useSlot();
   const [pictures, setPictures] = useState<SentPicture[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [asked, setAsked] = useState(0);
+  // Only the window had them, and it has let them go.
+  const [dropped, setDropped] = useState(false);
   useEffect(() => {
     if (!near) {
       // Off screen: the pictures are let go of, so the web view can free them.
@@ -44,6 +55,7 @@ function useSent(record: string, near: boolean) {
     const read = (tries: number) => {
       const here = peekSent(record);
       if (here) return setPictures(here);
+      if (windowOnly) return setDropped(true);
       fetchSent(slot, record).then(
         (got) => !stopped && setPictures(got),
         () => {
@@ -60,21 +72,22 @@ function useSent(record: string, near: boolean) {
       window.clearTimeout(timer);
       release();
     };
-  }, [slot, record, near, asked]);
-  return { pictures, failed, retry: useCallback(() => setAsked((n) => n + 1), []) };
+  }, [slot, record, near, asked, windowOnly]);
+  return { pictures, failed, dropped: dropped || (windowOnly && !pictures && !peekSent(record)), retry: useCallback(() => setAsked((n) => n + 1), []) };
 }
 
 /** A sent message's pictures, above its words: one as it is, more as an even grid. A click opens one large. */
-export function SentPictures({ record, count }: { record: string; count: number }) {
+export function SentPictures({ record, count, windowOnly = false }: { record: string; count: number; windowOnly?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const near = useNear(root);
-  const { pictures, failed, retry } = useSent(record, near);
+  const { pictures, failed, dropped, retry } = useSent(record, near, windowOnly);
   const [open, setOpen] = useState<number | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const [, measured] = useState(0);
   // A record that holds more (two messages claude joined into one) has this message's last.
   const own = pictures?.slice(-count);
   const many = count > 1;
+  if (dropped) return <SentNote count={count} />;
   return (
     <>
       <div ref={root} className={`msg-pictures${many ? ` grid of-${Math.min(count, 4)}` : ""}`} role="group" aria-label={many ? `${count} pictures you sent` : "1 picture you sent"}>

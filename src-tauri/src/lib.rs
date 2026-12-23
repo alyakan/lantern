@@ -4261,6 +4261,13 @@ async fn send_message(app: AppHandle, state: State<'_, AppState>, slot: String, 
     send_user_message(&app, &state, &slot, &text, remote::SENT_BY_DESKTOP, &images, sender, record).await
 }
 
+/// The id a message goes under when its pictures can be read back later: the window's own, else a new one. Only Claude
+/// Code (a gateway runs on it too) keeps a transcript Lantern reads, so no other agent's message gets one.
+fn record_for(provider: Option<ProviderId>, pictured: bool, offered: Option<String>) -> Option<String> {
+    let kept = pictured && matches!(provider, None | Some(ProviderId::Claude | ProviderId::Gateway));
+    kept.then(|| offered.filter(|id| pictures::is_id(id)).unwrap_or_else(pictures::new_id))
+}
+
 /// The pictures of a message of chat `slot`, by the id its event carries, read from the transcript Claude Code keeps of
 /// that chat (see pictures.rs): Lantern keeps no copies. The window names no file.
 #[tauri::command]
@@ -4286,7 +4293,7 @@ async fn message_pictures(state: State<'_, AppState>, slot: String, record: Stri
 /// A saved chat's events, those with pictures given the ids they are asked for by when they were saved without one.
 async fn replayed_with_ids(state: &AppState, chat: &conversations::Conversation) -> Vec<ui_event::UiEvent> {
     let mut events = chat.replay();
-    let wanting = chat.provider == ProviderId::Claude && events.iter().any(|e| matches!(e, ui_event::UiEvent::UserText { images, record: None, .. } if *images > 0));
+    let wanting = matches!(chat.provider, ProviderId::Claude | ProviderId::Gateway) && events.iter().any(|e| matches!(e, ui_event::UiEvent::UserText { images, record: None, .. } if *images > 0));
     let Ok(root) = projects_root() else { return events };
     if !wanting {
         return events;
@@ -4413,7 +4420,7 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
     // A message with pictures goes under an id of its own, which the window asks for them by later.
-    let record = (!images.is_empty()).then(|| record.filter(|id| pictures::is_id(id)).unwrap_or_else(pictures::new_id));
+    let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), !images.is_empty(), record);
     publish(app, slot, ui_event::UiEvent::UserText { text: text.to_string(), at: now_ms(), sent_by: Some(sent_by.to_string()), images: images.len() as u32, record: record.clone() });
     // The user's own words, for a provider's own Auto to read (see permission/judge.rs): typed on the Mac or a paired phone.
     // Never what Lantern sends in their place, nor web Claude's work, which is another agent's words and could ask for anything.
@@ -7307,6 +7314,19 @@ mod hooks_flow_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_claude_message_goes_under_an_id_its_pictures_are_read_back_by() {
+        let id = pictures::new_id();
+        for provider in [None, Some(ProviderId::Claude), Some(ProviderId::Gateway)] {
+            assert_eq!(record_for(provider, true, Some(id.clone())), Some(id.clone()));
+            assert!(record_for(provider, true, None).is_some_and(|made| pictures::is_id(&made)));
+            assert_eq!(record_for(provider, false, Some(id.clone())), None);
+        }
+        for provider in [ProviderId::Codex, ProviderId::Gemini, ProviderId::Antigravity] {
+            assert_eq!(record_for(Some(provider), true, Some(id.clone())), None);
+        }
+    }
 
     #[test]
     fn a_thread_starts_on_its_coordinators_account_when_both_are_on_claude() {

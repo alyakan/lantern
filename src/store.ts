@@ -1,7 +1,7 @@
 import type { RevertOutcome } from "./api";
 import { isRefusal } from "./lib/refusal";
 import type { AgentTodo, Hunk, ModelCost, ModelOption, Mode, ProviderInfo, Rule, RuleScope, SlashCommand, ThreadSuggestion, UiEvent, TestRun } from "./types";
-import { agentName, isGateway, providerIdOf, reportsUsd } from "./lib/provider";
+import { agentName, isGateway, keepsPictures, providerIdOf, reportsUsd } from "./lib/provider";
 import { countChanges } from "./lib/diff";
 import { readFlavourNote, readSettingsNote, type Flavour } from "./lib/flavour";
 import { readPageNote } from "./lib/pageNote";
@@ -128,6 +128,8 @@ export type ChatItem =
       pictured?: boolean;
       /** The id claude records a message with pictures under: they are read back by it (see lib/sentPictures.ts). */
       record?: string;
+      /** Its agent keeps no transcript Lantern reads: the pictures are only what this window still holds of them. */
+      windowOnly?: boolean;
     }
   | { type: "assistant"; id: string; text: string }
   /** The post-hook (see lib/chatHooks.ts) was sent: what follows it, up to the turn's end, is Claude doing it. `text` is the hook's words. */
@@ -1137,7 +1139,7 @@ function reduce(state: State, action: Action): State {
       const midTurn = state.status === "running";
       const pictured = imagesIn(action.text, action.pictures ?? {}).length;
       const pictures = pictured ? { ...state.pictures, ...action.pictures } : state.pictures;
-      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(pictured ? { images: pictured, pictured: true, ...(action.record ? { record: action.record } : {}) } : {}), ...(action.auto ? { auto: true } : {}), ...(action.click ? { click: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
+      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(pictured ? { images: pictured, pictured: true, ...(action.record ? { record: action.record, ...(keepsPictures(providerIdOf(state.provider)) ? {} : { windowOnly: true }) } : {}) } : {}), ...(action.auto ? { auto: true } : {}), ...(action.click ? { click: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
       // A picked flavour went with this message.
       // The commands run since the last message went with this one (unless it's a slash command).
       const sent = takesShellContext(action.text) ? state.items.map((it): ChatItem => (it.type === "shell" && !it.shared ? { ...it, shared: true } : it)) : state.items;

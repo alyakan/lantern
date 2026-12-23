@@ -17,14 +17,14 @@ import { ChatDeck, isDeckMessage, type ChatDecks } from "./ChatDeck";
 import { askedAbout, isDeckAnswers } from "../lib/deck";
 import { parseHeading } from "../lib/steps";
 import { wordsOf } from "../lib/images";
-import { SentPictures } from "./SentPictures";
+import { SentNote, SentPictures } from "./SentPictures";
 
 type UserRow = Extract<ChatItem, { type: "user" }>;
 
 /** A sent message's words, and whether its pictures can be drawn (older ones, and other providers', only counted). */
 const wordsIn = (row: UserRow) => (row.images ? wordsOf(row.text) : row.text);
 const sentWith = (row: UserRow): SentWith | undefined => (row.record && row.images ? { record: row.record, count: row.images } : undefined);
-const drawn = (row: UserRow) => (row.images && row.record ? <SentPictures record={row.record} count={row.images} /> : null);
+const drawn = (row: UserRow) => (row.images && row.record ? <SentPictures record={row.record} count={row.images} windowOnly={row.windowOnly} /> : null);
 
 /** A line of a note from the agents: two lines of it, and Show more for the rest. */
 function NoteLine({ text }: { text: string }) {
@@ -336,11 +336,7 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
             </div>
           )}
           {/* Nothing names these pictures (an older message, or another provider's): only that they were sent is known. */}
-          {!!row.images && !row.record && (
-            <div className="msg-note" role="note">
-              {row.images === 1 ? "1 picture sent with it" : `${row.images} pictures sent with it`}
-            </div>
-          )}
+          {!!row.images && !row.record && <SentNote count={row.images} />}
           {onStopAndSend && (
             <div className="msg-note">
               <button className="link-button" title="Stops the current work, so this is read now" onClick={onStopAndSend}>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { answerFailed, hasPendingPrompt, initialState, NOT_PENDING, reducer, totalCost, type State, type ToolItem } from "./store";
 import { chatState, firstPrompt, isBusy } from "./sessions";
+import { PLAIN } from "./testProviders";
 import type { UiEvent } from "./types";
 
 const ev = (state: State, event: UiEvent) => reducer(state, { type: "ui_event", event });
@@ -26,6 +27,14 @@ describe("reducer", () => {
     expect(reducer(s, { type: "ui_event", event: { kind: "offstream", tool_use_id: "x" } as unknown as UiEvent })).toBe(s);
   });
 
+
+  it("marks a picture message only the window holds: another agent keeps no transcript Lantern reads", () => {
+    const send = { type: "user_sent", text: "look [Image #1]", record: "r", pictures: { 1: { media_type: "image/png", data: "AAAA" } } } as const;
+    const last = (provider: State["provider"]) => reducer({ ...initialState, status: "idle", provider }, send).items.at(-1);
+    expect(last(PLAIN)).toMatchObject({ record: "r", windowOnly: true });
+    expect(last(null)).not.toHaveProperty("windowOnly");
+    expect(last({ ...PLAIN, id: "gateway" })).not.toHaveProperty("windowOnly");
+  });
 
   it("user_sent adds a user item, stamped with when, and marks running", () => {
     const before = Date.now();
