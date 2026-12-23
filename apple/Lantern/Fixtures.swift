@@ -1139,6 +1139,20 @@
             return RemoteFrame(atMs: at, data: data.base64EncodedString())
         }
 
+        /// What the card is given. With `FIXTURE_KNOB_CLIP` naming a folder holding a real recording (`clip.mp4` and the
+        /// picture it ends on, `settled.jpg`), a replay is that video; `FIXTURE_KNOB_FAILS` gives no picture at all.
+        static func preview(replay: Bool) async throws -> RemoteTweakPreview {
+            let env = ProcessInfo.processInfo.environment
+            if env["FIXTURE_KNOB_FAILS"] != nil { throw CocoaError(.fileNoSuchFile) }
+            guard let folder = env["FIXTURE_KNOB_CLIP"].map(URL.init(fileURLWithPath:)),
+                  let still = try? Data(contentsOf: folder.appendingPathComponent("settled.jpg")),
+                  let clip = try? Data(contentsOf: folder.appendingPathComponent("clip.mp4")) else {
+                return RemoteTweakPreview(frames: frames(replay: replay))
+            }
+            let frame = RemoteFrame(atMs: 0, data: still.base64EncodedString())
+            return RemoteTweakPreview(frames: [frame], video: replay ? RemoteClip(data: clip.base64EncodedString(), durationMs: 2600, height: 900, width: 414) : nil)
+        }
+
         static func frames(replay: Bool) -> [RemoteFrame] {
             if !replay { return [frame(1, at: 0)].compactMap { $0 } }
             return (0 ..< 10).compactMap { frame(opened(Double($0) * 0.08), at: $0 * 80) }

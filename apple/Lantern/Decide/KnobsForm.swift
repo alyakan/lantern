@@ -8,7 +8,9 @@ import SwiftUI
 /// As is, Softer) that play as you pick them. The raw sliders sit behind Fine-tune. A picture of the app, taken after each change
 /// and filmed on each Replay, shows what the change did. Keep says what it will do ("Use these 3 changes"); Put it back closes the
 /// card with the app as it was. What Keep returns is asked of the app by the Mac, never taken from this card (see
-/// src-tauri/src/tweaks.rs). With Reduce Motion on, numbers change without the rolling effect and a film shows its last picture.
+/// src-tauri/src/tweaks.rs). A replay plays as a video in the picture's place, at 1× or ¼×; Replay starts it again at once
+/// while the knobs haven't changed. An app that can't show its screen is said to where its picture would be. With Reduce
+/// Motion on, numbers change without the rolling effect and a replay shows its last picture.
 struct KnobsForm: View {
     let slot: String
     let requestId: String
@@ -29,6 +31,18 @@ struct KnobsForm: View {
     @State private var screen = Screen()
     @State private var settle: Task<Void, Never>?
     @State private var playing: Task<Void, Never>?
+    @State private var clip = KnobClipPlayer()
+    @State private var speed: Float = 1
+    /// What the recording on show ends on: it takes the still picture's place once the video covers it.
+    @State private var settled: UIImage?
+    /// The pictures of a replay an app without recording sent, to play again.
+    @State private var reel: [(at: Int, picture: UIImage)] = []
+    @State private var reeling: Task<Void, Never>?
+    /// Whether the replay on hand is of the knobs as they are now.
+    @State private var fresh = false
+    /// Which look at the app is the newest: an older one's answer is let go.
+    @State private var looks = 0
+    @State private var turns = 0
 
     init(slot: String, requestId: String, view: KnobsView, sending: Bool, send: @escaping (String, String) -> Void, putBack: @escaping () -> Void) {
         self.slot = slot
@@ -40,12 +54,12 @@ struct KnobsForm: View {
         _draft = State(initialValue: KnobsDraft(view: view))
     }
 
-    /// What the card shows of the app: nothing yet, the picture on its way, a picture, or why none came.
+    /// What the card shows of the app: nothing yet, the picture on its way, a picture, or that none came.
     struct Screen: Equatable {
-        enum Phase: Equatable { case none, loading, ready, failed(String) }
+        enum Phase: Equatable { case none, loading, ready, failed }
         var phase: Phase = .none
         var picture: UIImage?
-        var playingFilm = false
+        var recording = false
     }
 
     private var steps: [KnobAnimation] { view.steps }
@@ -56,7 +70,7 @@ struct KnobsForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if !view.instructions.isEmpty { instructions }
-            if wide && view.preview {
+            if wide {
                 HStack(alignment: .top, spacing: 22) {
                     appPicture.frame(maxWidth: 190)
                     VStack(alignment: .leading, spacing: 16) {
@@ -69,7 +83,7 @@ struct KnobsForm: View {
                 }
             } else {
                 header
-                if view.preview { appPicture }
+                appPicture
                 controls
                 problem
                 actions
@@ -90,6 +104,18 @@ struct KnobsForm: View {
         .onDisappear {
             settle?.cancel()
             playing?.cancel()
+            reeling?.cancel()
+            clip.clear()
+            fresh = false
+        }
+        .onChange(of: clip.ready) { _, ready in
+            if ready, let settled { screen.picture = settled }
+        }
+        .onChange(of: clip.failed) { _, failed in
+            guard failed else { return }
+            if let settled { screen.picture = settled }
+            clip.clear()
+            fresh = false
         }
     }
 
@@ -110,42 +136,63 @@ struct KnobsForm: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The app's screen as it is now, in a frame that keeps the phone's own shape; a quiet sheen while it comes, a line if it didn't.
+    /// The app's screen, in a frame that keeps the phone's own shape, with its replay playing over it; a quiet sheen while the
+    /// first picture comes, and a line in its place when the app can't show it.
     private var appPicture: some View {
         let aspect = screen.picture.map { $0.size.width / max(1, $0.size.height) } ?? 0.46
         return ZStack {
-            if let picture = screen.picture {
+            if view.preview, let picture = screen.picture {
                 Image(uiImage: picture)
                     .resizable()
                     .interpolation(.medium)
                     .aspectRatio(contentMode: .fit)
+                    .overlay {
+                        if let player = clip.player {
+                            KnobClipView(player: player) { clip.shown(player) }
+                                .opacity(clip.ready ? 1 : 0)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if screen.recording { RecordingLine().padding(.bottom, 10) }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.line, lineWidth: 0.5))
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel("The app's screen")
-            } else if case let .failed(words) = screen.phase {
-                VStack(spacing: 10) {
-                    Image(systemName: "iphone.slash").font(.title2).foregroundStyle(theme.muted)
-                    Text(words).font(.lantern(.callout)).foregroundStyle(theme.ink2).multilineTextAlignment(.center)
-                    Button { look() } label: {
-                        Label("Try again", systemImage: "arrow.clockwise")
-                            .font(.lantern(.callout).weight(.semibold))
-                            .foregroundStyle(theme.accentInk)
-                            .padding(.horizontal, 18).frame(minHeight: 44)
-                            .background(theme.accentSoft, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity)
-                .aspectRatio(1.2, contentMode: .fit)
-                .background(theme.sheetCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityValue(screen.recording ? "Recording the replay" : "")
+                    .accessibilityAddTraits(.isImage)
+            } else if !view.preview || screen.phase == .failed {
+                noPicture
             } else {
                 PicturePlaceholder(aspect: aspect, state: .loading, corner: 14) {}
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(maxHeight: wide ? 380 : 230)
+        .frame(maxHeight: wide ? 420 : 300)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: screen.picture == nil)
+    }
+
+    private var noPicture: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "iphone.slash").font(.title2).foregroundStyle(theme.muted).accessibilityHidden(true)
+            Text(knobNoPicture(device: view.device))
+                .font(.lantern(.callout)).foregroundStyle(theme.ink2).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            // It may only have failed just now.
+            if view.preview {
+                Button { look() } label: {
+                    Label("Try again", systemImage: "arrow.clockwise")
+                        .font(.lantern(.callout).weight(.semibold))
+                        .foregroundStyle(theme.accentInk)
+                        .padding(.horizontal, 18).frame(minHeight: 44)
+                        .background(theme.accentSoft, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .background(theme.palette == .dark ? Color.white.opacity(0.06) : theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     // MARK: Controls
@@ -214,7 +261,7 @@ struct KnobsForm: View {
         if !hasChoices {
             VStack(spacing: 16) {
                 ForEach(knobs, id: \.id) { row($0) }
-                HStack { Spacer(minLength: 0); replayButton }
+                HStack(spacing: 10) { Spacer(minLength: 0); speedControl; replayButton }
             }
         } else {
             let open = fineOpen.contains(step) || custom
@@ -237,7 +284,8 @@ struct KnobsForm: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityValue(open ? "Open" : "Closed")
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 8)
+                    speedControl
                     replayButton
                 }
                 if open {
@@ -277,13 +325,44 @@ struct KnobsForm: View {
                 Text("Replay").font(.lantern(.callout).weight(.semibold))
             }
             .foregroundStyle(theme.accentInk)
-            .padding(.horizontal, 18).frame(minHeight: 44)
+            .padding(.horizontal, 16).frame(minHeight: 44)
             .background(theme.accentSoft, in: Capsule())
+            .fixedSize()
         }
         .buttonStyle(.plain)
-        .disabled(sending || keeping || screen.playingFilm)
-        .opacity(sending || screen.playingFilm ? 0.5 : 1)
+        .disabled(sending || keeping || screen.recording)
+        .opacity(sending || screen.recording ? 0.5 : 1)
         .accessibilityHint(view.preview ? "Plays the animation again and shows it here" : "Plays the animation again in the app")
+    }
+
+    /// 1× or ¼×: a slow look is how a spring is judged. Quiet, beside Replay; not there when nothing plays here.
+    @ViewBuilder
+    private var speedControl: some View {
+        if view.preview && !reduceMotion && screen.phase != .failed {
+            HStack(spacing: 0) {
+                ForEach([(Float(1), "1×", "Normal speed"), (Float(0.25), "¼×", "Quarter speed")], id: \.1) { rate, label, name in
+                    let on = speed == rate
+                    Button {
+                        speed = rate
+                        restart()
+                    } label: {
+                        Text(label)
+                            .font(.lantern(.footnote).weight(on ? .semibold : .medium)).monospacedDigit()
+                            .foregroundStyle(on ? theme.ink : theme.muted)
+                            .frame(minWidth: 40, minHeight: 38)
+                            .background { if on { Capsule().fill(theme.palette == .dark ? Color.white.opacity(0.15) : Color.white) } }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(name)
+                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                }
+            }
+            .padding(3)
+            .background(Capsule().fill(theme.palette == .dark ? Color.white.opacity(0.06) : theme.surface))
+            .overlay(Capsule().stroke(theme.line, lineWidth: 0.5))
+            .fixedSize()
+        }
     }
 
     private var actions: some View {
@@ -312,6 +391,8 @@ struct KnobsForm: View {
 
     private func turn(_ id: String, _ value: Double, look again: Bool = true) {
         guard let held = draft.turn(id, to: value) else { return }
+        fresh = false
+        turns += 1
         pump?.turn(id, to: held)
         if again && view.preview { lookSoon() }
     }
@@ -333,7 +414,7 @@ struct KnobsForm: View {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
             await pump?.landed()
-            guard !Task.isCancelled, !screen.playingFilm else { return }
+            guard !Task.isCancelled, !screen.recording else { return }
             await look(replay: false)
         }
     }
@@ -343,6 +424,12 @@ struct KnobsForm: View {
     }
 
     private func replay() {
+        // Nothing turned since it was recorded: it starts again from here, at once, and plays in the app beside it.
+        if fresh && !screen.recording && !reduceMotion && (clip.player != nil || reel.count > 1) {
+            restart()
+            Task { await plain() }
+            return
+        }
         playing?.cancel()
         settle?.cancel()
         playing = Task {
@@ -356,7 +443,28 @@ struct KnobsForm: View {
         }
     }
 
-    /// The app has no way to show itself: Replay just plays the animation there.
+    /// The replay on hand, from its start, at the speed chosen.
+    private func restart() {
+        if clip.player != nil { clip.restart(rate: speed) } else { playReel() }
+    }
+
+    /// Plays the pictures of a replay, as far apart as they were taken (further, slowed down).
+    private func playReel() {
+        reeling?.cancel()
+        guard reel.count > 1 else { return }
+        let frames = reel, rate = Double(speed)
+        reeling = Task {
+            let began = ContinuousClock.now
+            for frame in frames {
+                let wait = Duration.milliseconds(Int(Double(frame.at) / rate)) - (ContinuousClock.now - began)
+                if wait > .zero { try? await Task.sleep(for: wait) }
+                guard !Task.isCancelled else { return }
+                screen.picture = frame.picture
+            }
+        }
+    }
+
+    /// Replay just plays the animation in the app.
     private func plain() async {
         #if DEBUG
             if Fixture.requested != nil { return }
@@ -369,44 +477,52 @@ struct KnobsForm: View {
         }
     }
 
-    private func frames(replay: Bool) async throws -> [RemoteFrame] {
+    private func answer(replay: Bool) async throws -> RemoteTweakPreview {
         #if DEBUG
-            if Fixture.requested != nil { return FixtureKnobs.frames(replay: replay) }
+            if Fixture.requested != nil { return try await FixtureKnobs.preview(replay: replay) }
         #endif
         return try await model.sync.tweakPreview(slot, requestId: requestId, replay: replay)
     }
 
-    /// Asks the Mac for the app's screen: one picture, or the pictures of a replay, played in the frame by their own times.
+    /// Asks the Mac for the app's screen: one picture, or a replay, played in the frame (a video, or pictures by their own
+    /// times). The last picture stays until the new one is whole.
     private func look(replay: Bool) async {
+        looks += 1
+        let mine = looks, turned = turns
         if screen.picture == nil { screen.phase = .loading }
-        if replay { screen.playingFilm = true }
-        defer { screen.playingFilm = false }
+        screen.recording = replay
+        defer { if mine == looks { screen.recording = false } }
         do {
-            let taken = try await frames(replay: replay).compactMap { frame -> (Int, UIImage)? in
+            let said = try await answer(replay: replay)
+            guard mine == looks, !Task.isCancelled else { return }
+            let taken = said.frames.compactMap { frame -> (at: Int, picture: UIImage)? in
                 guard let data = Data(base64Encoded: frame.data), let picture = UIImage(data: data) else { return nil }
                 return (frame.atMs, picture)
-            }.sorted { $0.0 < $1.0 }
-            guard !Task.isCancelled else { return }
+            }.sorted { $0.at < $1.at }
+            // Nothing at all: a newer look from this phone took its place.
             guard let last = taken.last else {
-                screen.phase = screen.picture == nil ? .failed("The app's screen didn't come.") : .ready
+                screen.phase = screen.picture == nil ? .failed : .ready
                 return
             }
             error = nil
-            if replay && taken.count > 1 && !reduceMotion {
-                let began = ContinuousClock.now
-                for (at, picture) in taken {
-                    let wait = Duration.milliseconds(at) - (ContinuousClock.now - began)
-                    if wait > .zero { try? await Task.sleep(for: wait) }
-                    guard !Task.isCancelled else { return }
-                    screen.picture = picture
-                }
-            }
-            screen.picture = last.1
             screen.phase = .ready
+            reeling?.cancel()
+            if replay && !reduceMotion, let video = said.video, let data = knobClipData(video.data), clip.load(data, rate: speed) {
+                reel = []
+                settled = last.picture
+                if screen.picture == nil { screen.picture = last.picture }
+                fresh = turned == turns
+                return
+            }
+            clip.clear()
+            reel = replay && !reduceMotion && said.video == nil ? taken : []
+            fresh = replay && turned == turns
+            if reel.count > 1 { playReel() } else { screen.picture = last.picture }
         } catch is CancellationError {
             // Another change took over.
         } catch {
-            screen.phase = screen.picture == nil ? .failed(error.localizedDescription) : .ready
+            guard mine == looks else { return }
+            screen.phase = screen.picture == nil ? .failed : .ready
             if screen.picture != nil { self.error = error.localizedDescription }
         }
     }
@@ -424,6 +540,25 @@ struct KnobsForm: View {
 }
 
 // MARK: Parts
+
+/// The quiet sign that the next replay is being recorded: a short line that breathes at the picture's foot.
+private struct RecordingLine: View {
+    @State private var dim = false
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Capsule()
+            .fill(theme.accent)
+            .frame(width: 36, height: 4)
+            .opacity(dim ? 0.3 : 1)
+            .scaleEffect(x: dim ? 0.6 : 1)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) { dim = true }
+            }
+    }
+}
 
 /// The choices of an animation, side by side as a segmented control when there are up to four and in a row you can scroll when
 /// there are more. The one the knobs are on is marked; when they are somewhere between, none is.

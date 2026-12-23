@@ -187,6 +187,9 @@ enum Delivery {
 public final class Sync {
     /// How long the Mac has to make a new chat: its window opens it (a few seconds), and a slow Mac or a busy window takes longer.
     public static let newChatWait: Duration = .seconds(60)
+    /// How long a Knobs card waits for a replay: the app records it (perhaps after one already being recorded), and it is a few
+    /// hundred kilobytes over what may be a mobile connection.
+    public static let replayWait: Duration = .seconds(45)
     /// How long a chat's first message may take: the Mac holds it until the chat's agent is up, which it gives a minute and a half.
     public static let firstSendWait: Duration = .seconds(120)
     /// How long the Mac has for what a small model on it works out (where a step goes, a web card's run).
@@ -1545,11 +1548,11 @@ public final class Sync {
     }
 
     /// What the running app looks like, for a Knobs card that says it can show it: one picture of its screen, or with `replay` the
-    /// animation played again and filmed (the pictures in order, each with how far into the film it was taken). A frame's `data` is
-    /// a JPEG in base64.
-    public func tweakPreview(_ slot: String, requestId: String, replay: Bool) async throws -> [RemoteFrame] {
+    /// animation played again, as a video (with the picture it ends on as the one frame) or, from an app or a Mac that can't
+    /// record one, as pictures in order, each with how far into the replay it was taken. A frame's `data` is a JPEG in base64.
+    public func tweakPreview(_ slot: String, requestId: String, replay: Bool) async throws -> RemoteTweakPreview {
         try need("shapeitlive", "Update Lantern on your Mac to see this.")
-        return try await ask(.tweakPreview(.init(replay: replay, requestId: requestId, slot: slot)), as: RemoteTweakPreview.self).frames
+        return try await ask(.tweakPreview(.init(replay: replay, requestId: requestId, slot: slot)), as: RemoteTweakPreview.self, within: replay ? Self.replayWait : nil)
     }
 
     // MARK: Terminal

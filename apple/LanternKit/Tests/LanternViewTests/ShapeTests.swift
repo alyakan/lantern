@@ -211,6 +211,27 @@ struct KnobsInputTests {
     }
 }
 
+@Suite("A Knobs card's picture of the app")
+struct KnobsPictureTests {
+    @Test func aCardSaysWhetherItsAppIsOnADeviceAndWhatToSayWithNoPicture() throws {
+        #expect(try #require(knobsOf(knobsCard())).device == false)
+        guard case var .object(input) = knobsCard() else { return }
+        input["device"] = .bool(true)
+        #expect(try #require(knobsOf(.object(input))).device)
+        #expect(knobNoPicture(device: false) == "This app can't show its screen here. Watch it in the Simulator on your Mac.")
+        #expect(knobNoPicture(device: true) == "This app can't show its screen here. Watch it on the device running it.")
+    }
+
+    @Test func onlyAnMp4OfASaneSizeIsPlayed() {
+        let mp4 = Data([0, 0, 0, 24]) + Data("ftypisom".utf8) + Data(count: 40)
+        #expect(knobClipData(mp4.base64EncodedString()) == mp4)
+        #expect(knobClipData(Data([0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0]).base64EncodedString()) == nil)
+        #expect(knobClipData("not base64 !") == nil)
+        #expect(knobClipData("") == nil)
+        #expect(knobClipData((mp4 + Data(count: knobClipBytesMax)).base64EncodedString()) == nil)
+    }
+}
+
 @Suite("Turning knobs")
 struct KnobsDraftTests {
     private func draft() throws -> KnobsDraft { try KnobsDraft(view: #require(knobsOf(knobsCard()))) }

@@ -200,8 +200,10 @@ public struct KnobsView: Equatable, Sendable {
     public var animations: [KnobAnimation]
     /// Whether the card can show the app's screen (the app's package answers a picture request).
     public var preview: Bool
+    /// The app runs on a device, not on a Simulator: where to watch it when the card can't show it.
+    public var device: Bool
 
-    public init(title: String, app: String, knobs: [Knob], instructions: String = "", hints: [String: String] = [:], animations: [KnobAnimation] = [], preview: Bool = false) {
+    public init(title: String, app: String, knobs: [Knob], instructions: String = "", hints: [String: String] = [:], animations: [KnobAnimation] = [], preview: Bool = false, device: Bool = false) {
         self.title = title
         self.app = app
         self.knobs = knobs
@@ -209,6 +211,7 @@ public struct KnobsView: Equatable, Sendable {
         self.hints = hints
         self.animations = animations
         self.preview = preview
+        self.device = device
     }
 
     /// The steps the card goes through: each animation, then the knobs no animation owns as one step of sliders. With no animations
@@ -251,7 +254,23 @@ public func knobsOf(_ input: JSONValue?) -> KnobsView? {
         }
         animations.append(KnobAnimation(name: clean(item["name"].string), watch: clean(item["watch"].string), knobs: ids, choices: choices))
     }
-    return KnobsView(title: title, app: app, knobs: knobs, instructions: clean(input["instructions"].string), hints: hints, animations: animations, preview: input["preview"] == .bool(true))
+    return KnobsView(title: title, app: app, knobs: knobs, instructions: clean(input["instructions"].string), hints: hints, animations: animations, preview: input["preview"] == .bool(true), device: input["device"] == .bool(true))
+}
+
+/// What a Knobs card says where the app's picture would be, when it can't show it.
+public func knobNoPicture(device: Bool) -> String {
+    "This app can't show its screen here. Watch it \(device ? "on the device running it" : "in the Simulator on your Mac")."
+}
+
+/// The most bytes a replay's video may be (the Mac holds it to this before sending it).
+public let knobClipBytesMax = 1_500_000
+
+/// A replay's video, if it is one to play: an mp4 by its first bytes and of a sane size. It is handed to a decoder, so it is
+/// looked at first even though the Mac has checked it.
+public func knobClipData(_ base64: String) -> Data? {
+    guard base64.utf8.count <= (knobClipBytesMax + 2) / 3 * 4, let data = Data(base64Encoded: base64), data.count <= knobClipBytesMax,
+          data.count > 12, data.dropFirst(4).prefix(4) == Data("ftyp".utf8) else { return nil }
+    return data
 }
 
 /// The choices an animation offers with "As is" (what the app had when the card opened) first; each says every knob's value.
