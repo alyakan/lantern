@@ -29,6 +29,28 @@ export function modelLabel(id: string): string {
   return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}${suffix ? ` ${suffix}` : ""}`;
 }
 
+/**
+ * What a model the CLI lists is called in a picker, with its version: "Opus 5.6", never a bare "Opus" (which can't tell two Opus
+ * apart). The CLI's own display name when it carries a version; else the id the entry resolves to (or is), turned into a name;
+ * else the version its description opens with ("Opus 4.5 · Most capable"); else whatever name it has.
+ */
+export function optionName(o: Pick<ModelOption, "value" | "display_name" | "resolved_model"> & { description?: string }): string {
+  const shown = (o.display_name ?? "").trim();
+  if (/\d/.test(shown)) return shown;
+  for (const id of [o.resolved_model, o.value]) {
+    const named = id ? modelLabel(id) : "";
+    if (named && named !== id) return named;
+  }
+  const version = shown ? new RegExp(`^${shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} (\\d+(?:\\.\\d+)?)\\b`, "i").exec((o.description ?? "").trim())?.[1] : undefined;
+  return version ? `${shown} ${version}` : shown || modelLabel(o.value);
+}
+
+/** The names of a list of models, each told apart: two that would read the same carry their ids too ("Opus 5.5 (opus)"). */
+export function optionNames(options: Pick<ModelOption, "value" | "display_name" | "resolved_model">[]): string[] {
+  const names = options.map((o) => optionName(o));
+  return names.map((n, i) => (names.filter((m) => m === n).length > 1 ? `${n} (${options[i].value})` : n));
+}
+
 /** One choice in the model picker and the "+ Agent" form: `null` is the provider's own default. */
 export type ModelChoice = (typeof MODEL_CHOICES)[number];
 

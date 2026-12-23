@@ -5,7 +5,7 @@ import { summary, type Preset } from "./preset";
 import type { ProjectOpen } from "./sidebar";
 import { CLAUDE, CLAUDE_CAPABILITIES, capabilitiesOf } from "./provider";
 import type { CloseAgreed, ModelOption, ProviderInfo, ProviderListing } from "../types";
-import { choiceName, MODEL_CHOICES, modelLabel } from "./models";
+import { choiceName, MODEL_CHOICES, optionNames } from "./models";
 import { EFFORT_LEVELS } from "./effort";
 
 /**
@@ -144,7 +144,9 @@ export interface WindowModels {
 export function windowModels(providers: WindowProvider[], claude: ModelOption[], listed: ProviderListing[]): WindowModels[] {
   return providers.map((p) => {
     if (p.id === CLAUDE) {
-      const own = claude.filter((o) => o.value !== "default").map((o) => ({ value: o.value, name: o.display_name || modelLabel(o.value), effort_levels: [...o.effort_levels] }));
+      const listed = claude.filter((o) => o.value !== "default");
+      const names = optionNames(listed);
+      const own = listed.map((o, i) => ({ value: o.value, name: names[i], effort_levels: [...o.effort_levels] }));
       const short = MODEL_CHOICES.flatMap((c) => (c.value ? [{ value: c.value, name: choiceName(c.value, null), effort_levels: [...EFFORT_LEVELS] as string[] }] : []));
       return { provider: p.id, models: own.length ? own : short };
     }

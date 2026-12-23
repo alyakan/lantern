@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ModelOption } from "../types";
-import { choiceName, MODEL_CHOICES, modelLabel } from "../lib/models";
+import { choiceName, MODEL_CHOICES, modelLabel, optionNames } from "../lib/models";
 import { EFFORT_HINT, EFFORT_LEVELS, effortLabel } from "../lib/effort";
 import { CUSTOM_HARNESS, DEFAULT_HARNESS, summary, type Preset } from "../lib/preset";
 import { useMenuInside } from "../lib/useMenuInside";
@@ -80,11 +80,14 @@ export function ModelsPicker({ running, chosen, onChoose, defaultModel = null, i
 
   const current = presets?.find((h) => h.id === preset) ?? presets?.[0];
   const resolvedDefault = (chosen === null && running) || options.find((o) => o.value === "default")?.resolved_model || defaultModel;
+  // Default is not counted: it is said to be the model it resolves to, which another row names too.
+  const own = options.filter((o) => o.value !== "default");
+  const optionLabels = optionNames(own);
   const rows: Row[] = options.length
     ? options.map((o) =>
         o.value === "default"
           ? { value: null, name: choiceName(null, resolvedDefault), hint: `${agent === "Claude" ? "Claude Code" : agent}'s setting` }
-          : { value: o.value, name: o.display_name || modelLabel(o.value), hint: o.description },
+          : { value: o.value, name: optionLabels[own.indexOf(o)], hint: o.description },
       )
     : MODEL_CHOICES.map((c) => ({ value: c.value, name: choiceName(c.value, resolvedDefault, ids), hint: c.hint }));
 

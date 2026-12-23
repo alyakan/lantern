@@ -269,6 +269,12 @@ describe("the models a phone may start a chat on", () => {
     expect(short[0]).toMatchObject({ name: "Opus 5.5", effort_levels: ["low", "medium", "high", "xhigh", "max"] });
   });
 
+  it("carry the version when the CLI's display name is a bare family, and two Opus are told apart", () => {
+    const bare = (value: string, resolved: string) => ({ value, resolved_model: resolved, display_name: "Opus", description: "", effort_levels: [] as string[] });
+    const names = windowModels([claude], [bare("opus", "claude-opus-5-6"), bare("claude-opus-5-5", "claude-opus-5-5")], [])[0].models.map((m) => m.name);
+    expect(names).toEqual(["Opus 5.6", "Opus 5.5"]);
+  });
+
   it("are checked against where the chat runs: a listed model, an effort it takes, and never with a preset", () => {
     const list = { provider: "claude", models: [{ value: "opus", name: "Opus", effort_levels: ["low", "max"] }, { value: "haiku", name: "Haiku", effort_levels: [] }] };
     expect(checkRemoteModel(null, null, "balanced", list)).toBeNull();
