@@ -14,7 +14,7 @@ In a Debug build, `Tweaks.start()` opens one TCP listener. Nothing else.
 - **On a device** it listens on the local network and advertises a Bonjour service `_lantern-tweaks._tcp` (its text holds only the app id, never the token). The token is printed to the console once at launch. You give Lantern the token yourself (see below). The Mac does not browse Bonjour yet: you give Claude the device's address and port.
 - **Who may talk to it.** A connection must prove it knows the token: the app sends a one-time random nonce and the client answers with HMAC-SHA256 of it. The token never crosses the network. A connection that hasn't proved itself within 8 seconds is closed. Five wrong proofs from one address within a minute turn that address away until they age out; other addresses are not affected. At most four connections, and when it is full the oldest one that hasn't signed in is dropped to make room, so a silent connection can't keep the Mac out. A line may not be longer than 16 KiB. A token you choose yourself (`LANTERN_TWEAKS_TOKEN`) must be real hex of at least 32 characters, or base64 that decodes to at least 16 bytes, with at least 8 different characters (so one repeated character is refused); anything else is ignored and a fresh one is made. A client is told apart by its address: an IPv4 address mapped into IPv6 counts as that IPv4 address, and an IPv6 address counts as its whole /64, so changing the last half of it doesn't get a new allowance.
 - **Trusted networks only.** The connection is plain TCP and only the Mac proves itself. Someone sitting in the path on the same network could relay a proof they watched and turn knobs. Use a device on your own Wi-Fi, never a shared or public one. Lantern itself only dials this Mac or a private address, and checks the address a name resolves to.
-- **What it can do.** Only four things: list the knobs your code declared, set one of them to a number (held inside the range you declared), replay, and say which tagged view is at a spot on the screen. It never runs code from the network, never reads files, and never sends your app's data anywhere.
+- **What it can do.** List the knobs your code declared, set one of them to a number (held inside the range you declared), replay, say which tagged view is at a spot on the screen, and show your app's own window to the Mac: one picture, or a short video (at most 4 seconds, no sound) of a replay. It never runs code from the network, never reads your files, and sends your app's data nowhere else. The recording is written to the app's temporary folder and deleted as soon as it is sent.
 - **What it says.** Your app's bundle id and name, the knobs (their names, ranges and values), and, for a tapped spot, the name you gave a view with `lanternTag` and the file and line where you wrote it. It says nothing about views you did not tag.
 
 On a device, iOS asks for local network access the first time. Add these to the Debug app's Info.plist:
@@ -59,6 +59,12 @@ For a device, tell Lantern once which device that app is on. Put this in `~/Libr
 ```
 
 `port` is required, so edit it when the app's port changes. Lantern connects to a device only at the host and port listed for that app (a host in brackets like `[::1]` is read as `::1`), and says the same thing whether the file is missing, can be read by others, or isn't valid JSON, has no entry, another address or port, or the app doesn't answer, so a call can't be used to feel out your network. It also checks that the app that answers is the app it asked for before it sends any proof.
+
+## Replays as video
+
+Lantern shows a replay as a video at up to 60 frames a second, recorded until the screen has been still for a quarter of a second (at least 0.6 s, at most 4 s), so a spring is seen settling. Play the animation from its start in `.onTweakReplay`: that is what gets recorded.
+
+The recording draws your window's layers, which costs about a millisecond a frame, so your animation keeps its pace. Layers drawn that way leave out masks, filters, blur and glass, and 3D turns; a screen with any of those is drawn whole instead (`drawHierarchy`), smaller, so it still keeps up. An effect the check can't tell (a shader, say) may look different in the card than on the device.
 
 ## Name a view, so a tap on a screenshot says what it is
 
