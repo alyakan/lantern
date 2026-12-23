@@ -1,0 +1,122 @@
+import type { UiEvent } from "../types";
+
+/**
+ * Dev only (`?mock=demo&panel`): a project's coordinator with a day's worth of threads, to design and photograph the side
+ * panel. Idle threads that reported in long markdown, one asleep with no turns, one working, one waiting on a question, one
+ * ready to merge, two resolved, two suggestions and 37 changed files. `&panel=edge` adds a failed thread, a very long name
+ * and enough more to make twelve.
+ */
+
+type Send = (slot: string) => (event: UiEvent) => Promise<unknown>;
+
+const REPORTS = {
+  login: `## Report: login form
+
+**Done.** The login form now validates inline, keeps what you typed after a failed attempt and says which field is wrong.
+
+### What changed
+- \`src/auth/LoginForm.tsx\` — field errors and the submit state
+- \`src/auth/LoginForm.test.tsx\` — 6 new tests
+
+\`\`\`sh
+npx vitest run src/auth
+\`\`\`
+
+Committed as \`c19656fd\` on \`lantern/login-form\`. Nothing is pushed.`,
+  signup: `# Signup validation
+
+Signup now rejects **bad emails**, weak passwords and duplicate accounts, with a test for each. Run \`npm test -- signup\` to check it.
+
+| Check | Status |
+| --- | --- |
+| Email | done |
+| Password | done |`,
+  docs: `### Audit
+
+I found [four endpoints](docs/api.md) with no documentation: signup, login, sessions and webhooks. Nothing was changed.
+
+1. \`POST /api/signup\`
+2. \`POST /api/login\``,
+};
+
+interface Thread {
+  id: string;
+  name: string;
+  minutes: number;
+  state: "idle" | "asleep-empty" | "working" | "waiting" | "ready" | "resolved" | "failed";
+  said?: string;
+}
+
+const BASE: Thread[] = [
+  { id: "w1", name: "Login form", minutes: 34, state: "idle", said: REPORTS.login },
+  { id: "w2", name: "Signup validation", minutes: 52, state: "idle", said: REPORTS.signup },
+  { id: "w3", name: "API docs audit", minutes: 3 * 60, state: "idle", said: REPORTS.docs },
+  { id: "w4", name: "Payments webhook retries", minutes: 26 * 60, state: "asleep-empty" },
+  { id: "w5", name: "Search ranking", minutes: 6, state: "working" },
+  { id: "w6", name: "Onboarding copy", minutes: 11, state: "waiting" },
+  { id: "w7", name: "Settings tabs", minutes: 18, state: "ready" },
+  { id: "w8", name: "Crash on launch", minutes: 2 * 24 * 60, state: "resolved", said: "Fixed: the app no longer crashes when the saved window size is zero." },
+  { id: "w9", name: "Dark mode polish", minutes: 3 * 24 * 60, state: "resolved", said: "The dark theme reads at 4.5:1 everywhere." },
+];
+
+const EDGE: Thread[] = [
+  { id: "w10", name: "Rework how the sync layer retries uploads after the app comes back online from a long flight", minutes: 8, state: "idle", said: "Uploads now back off and resume where they stopped." },
+  { id: "w11", name: "Release notes", minutes: 45, state: "failed", said: "I was drafting the notes." },
+  { id: "w12", name: "Accessibility sweep", minutes: 75, state: "idle", said: "Every control now has a name VoiceOver can read." },
+  { id: "w13", name: "Flaky test sweep", minutes: 130, state: "idle", said: "Three tests were racing a timer; they now wait for the event." },
+  { id: "w14", name: "Changelog", minutes: 200, state: "idle", said: "Updated for the next release." },
+];
+
+export async function seedPanelScene(main: string, send: Send, folder: string, edge: boolean): Promise<void> {
+  const threads = edge ? [...BASE, ...EDGE] : BASE;
+  const to = send(main);
+  const merged: string[] = [];
+  for (const t of threads) {
+    await to({ kind: "agent_spawned", worker: t.id, name: t.name, brief: `Work on ${t.name.toLowerCase()}. Commit as you go.`, folder: `${folder}/.wt/${t.id}`, branch: `lantern/${t.id}`, base: "main", isolation: "worktree", mode: "auto" });
+    const w = send(t.id);
+    await w({ kind: "session_started", session_id: `panel-${t.id}`, model: "claude-sonnet-5-5", cwd: folder, permission_mode: "auto", claude_version: "2.1.284" });
+    const asked = Date.now() - t.minutes * 60_000;
+    if (t.state === "asleep-empty") {
+      // As a chat restored asleep is: no messages at all (the brief went with the reset).
+      await w({ kind: "turn_done", is_error: false, result: null, cost_usd: 0, duration_ms: 1, auth_hint: false, denied: 0, context_window: 200_000 });
+      await w({ kind: "conversation_reset" });
+      await w({ kind: "agent_asleep", asleep: true });
+      continue;
+    }
+    await w({ kind: "user_text", text: `Do the ${t.name.toLowerCase()} work.`, at: asked });
+    if (t.said) await w({ kind: "assistant_text", parent: null, block_id: `${t.id}:said`, text: t.said });
+    if (t.state === "working") {
+      await w({ kind: "todos", parent: null, items: [{ content: "Rank exact matches first", active_form: "Ranking exact matches first", status: "in_progress" }, { content: "Add tests", active_form: "Adding tests", status: "pending" }] });
+      await w({ kind: "tool_started", parent: null, tool_use_id: `${t.id}-a`, name: "Read", summary: `${folder}/src/search.ts` });
+      await w({ kind: "tool_started", parent: null, tool_use_id: `${t.id}-b`, name: "Edit", summary: `${folder}/src/search.ts` });
+      continue;
+    }
+    if (t.state === "waiting") {
+      await w({ kind: "permission_requested", request_id: `ask-${t.id}`, tool_name: "AskUserQuestion", input: { questions: [{ question: "Should the welcome screen say **Sign in** or `Log in`?", header: "Wording", multiSelect: false, options: [{ label: "Sign in", description: "As the App Store does" }, { label: "Log in", description: "As the web app does" }] }] } });
+      continue;
+    }
+    if (t.state === "failed") {
+      await w({ kind: "session_ended", code: 1, stderr_tail: "Connection lost" });
+      continue;
+    }
+    await w({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
+    if (t.state === "ready" || t.state === "resolved") {
+      await to({ kind: "merge_proposed", worker: t.id, name: t.name, branch: `lantern/${t.id}`, into: "main", summary: "Splits settings into tabs.", verdict: null, commits: 3, files: [{ path: "src/settings.tsx", added: 147, removed: 12 }], uncommitted: 0, loose: [] });
+      if (t.state === "resolved") merged.push(t.id);
+    }
+  }
+  for (const worker of merged) await to({ kind: "merge_resolved", worker, outcome: "merged", detail: "main" });
+  await to({
+    kind: "thread_suggestions",
+    suggestions: [
+      { id: "s1", name: "Lockout tests", why: "Nothing covers locking an account after **five wrong passwords**, and the login thread touched that path.", brief: "Add tests for the lockout." },
+      { id: "s2", name: "Docs for webhooks", why: "The audit found it undocumented, and it is the one partners call.", brief: "Write the docs." },
+    ],
+  });
+  for (let i = 1; i <= 37; i++) {
+    const path = `${folder}/src/components/feature${String(i).padStart(2, "0")}.tsx`;
+    await to({ kind: "tool_started", parent: null, tool_use_id: `p-e${i}`, name: "Edit", summary: path });
+    await to({ kind: "edit_applied", parent: null, tool_use_id: `p-e${i}`, path, created: false, hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 3, lines: ["-export const value = 1;", "+export const value = 2;", "+// kept in step with the server", "+export const name = 'feature';"] }] });
+    await to({ kind: "tool_finished", parent: null, tool_use_id: `p-e${i}`, is_error: false, output: "ok" });
+  }
+}

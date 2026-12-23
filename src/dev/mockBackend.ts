@@ -55,6 +55,8 @@ const CODEX_MODEL_OPTIONS = [{ value: "default", resolved_model: "gpt-5-codex", 
 const FILE = `${FOLDER}/src/client/retry.ts`;
 // With &hot the Lead's context is well used (a 200k window at 64%) and so is a started agent's: for the Context list and Compact.
 const HOT = typeof location !== "undefined" && new URLSearchParams(location.search).has("hot");
+/** `&panel` (or `&panel=edge`): a coordinator with many threads, for the side panel (see panelScene.ts). */
+const PANEL = typeof location !== "undefined" ? new URLSearchParams(location.search).get("panel") : null;
 // With &more the demo turn also writes a test file and hits a failing typecheck, for the file tabs and failure count.
 const MORE = new URLSearchParams(location.search).has("more");
 const TEST_FILE = `${FOLDER}/src/client/retry.test.ts`;
@@ -1448,6 +1450,13 @@ function autoplay(allow: boolean, openOnly: boolean, history = false) {
       return;
     }
     if (openOnly) return;
+    if (PANEL !== null) {
+      // The project's menu, as the user opens it, then "Start a coordinator": its threads are seeded when it starts.
+      const header = await until(() => document.querySelector<HTMLElement>(".sb-header"));
+      header.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      (await until(() => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => /coordinator/i.test(b.textContent ?? "")))).click();
+      return;
+    }
     let box = await untilOr(() => document.querySelector<HTMLTextAreaElement>(".composer textarea:not(:disabled)"), 2500);
     if (!box) {
       openChat();
@@ -2259,6 +2268,11 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           if ((a.settings as { orchestrator?: boolean } | undefined)?.orchestrator) mockLeads.add(String(a.slot));
           else mockLeads.delete(String(a.slot));
           if ((a.settings as { coordinator?: boolean } | undefined)?.coordinator) mockCoordinators.add(String(a.slot));
+          // &panel: the coordinator gets a day's worth of threads, for the side panel's own pictures (see panelScene.ts).
+          if (PANEL !== null && (a.settings as { coordinator?: boolean } | undefined)?.coordinator) {
+            const main = String(a.slot);
+            setTimeout(() => void import("./panelScene").then((m) => m.seedPanelScene(main, sendTo, FOLDER, PANEL === "edge")), 300);
+          }
           setTimeout(() => {
             // Codex has no skills or slash commands, and models of its own.
             const codex = slotProvider[String(a.slot)] === "codex";
