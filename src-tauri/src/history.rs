@@ -600,34 +600,54 @@ fn picture_id(r: &Value) -> Option<String> {
     r["attachment"]["source_uuid"].as_str().or_else(|| r["uuid"].as_str()).map(String::from)
 }
 
-/// Gives the events of a saved chat that have pictures but no id (saved before there were ids) theirs from `transcript`.
-/// Matched from the newest back, while the transcript's messages agree with the saved ones.
+/// How long after a message was sent claude may have dated it, and how much before (one clock wrote both), in milliseconds.
+const DATED_WITHIN: u64 = 120_000;
+const DATED_BEFORE: u64 = 1_000;
+
+/// Gives the events of a saved chat that have pictures but no id (saved before there were ids) theirs from `transcript`,
+/// newest first and in order. A message takes one only when the words, the number of pictures and the time all agree:
+/// showing nothing is better than showing another message's picture.
 pub fn fill_records(events: &mut [UiEvent], transcript: &Path) {
     if !events.iter().any(|e| matches!(e, UiEvent::UserText { images, record: None, .. } if *images > 0)) {
         return;
     }
-    let written: Vec<(String, u32, Option<String>)> = records(transcript)
+    let written: Vec<(String, u32, Option<String>, Option<u64>)> = records(transcript)
         .filter(in_conversation)
         .filter_map(|r| {
             let (text, images) = replayed_prompt(mid_turn_prompt(&r).as_ref().unwrap_or(&r))?;
-            (images > 0).then(|| (text, images, picture_id(&r)))
+            (images > 0).then(|| (text, images, picture_id(&r), r["timestamp"].as_str().and_then(iso_ms)))
         })
         .collect();
-    let mut written = written.iter().rev();
+    // Only what was written before the last one taken is left to take.
+    let mut upto = written.len();
     for event in events.iter_mut().rev() {
-        let UiEvent::UserText { text, images, record, .. } = event else { continue };
+        let UiEvent::UserText { text, images, record, at, .. } = event else { continue };
         if *images == 0 {
             continue;
         }
-        let Some((said, count, id)) = written.next() else { return };
-        // What claude was sent may hold more than what was saved (a note, a hook's words), never something else.
-        let (saved, said) = (without_lantern_note(text).trim(), said.trim());
-        let alike = saved == said || (!saved.is_empty() && !said.is_empty() && (said.contains(saved) || saved.contains(said)));
-        if count != images || !alike {
-            return;
+        if record.is_some() {
+            if let Some(own) = written[..upto].iter().rposition(|w| w.2 == *record) {
+                upto = own;
+            }
+            continue;
         }
-        if record.is_none() {
-            record.clone_from(id);
+        // What claude was sent may hold more than what was saved (a note, a hook's words), never something else.
+        let saved = without_lantern_note(text).trim();
+        let mut alike = written[..upto].iter().enumerate().filter(|(_, (said, count, ..))| {
+            let said = said.trim();
+            count == images && (saved == said || (!saved.is_empty() && !said.is_empty() && (said.contains(saved) || saved.contains(said))))
+        });
+        let chosen = match *at {
+            Some(sent) => alike.filter_map(|(i, w)| w.3.filter(|dated| dated + DATED_BEFORE >= sent && *dated <= sent + DATED_WITHIN).map(|dated| (dated.abs_diff(sent), i))).min().map(|(_, i)| i),
+            // No time to go by: only when nothing else could be meant.
+            None => match (alike.next(), alike.next()) {
+                (Some((i, _)), None) => Some(i),
+                _ => None,
+            },
+        };
+        if let Some(i) = chosen {
+            record.clone_from(&written[i].2);
+            upto = i;
         }
     }
 }
@@ -1225,6 +1245,32 @@ mod tests {
         let mut other = vec![said("two of them", 2)];
         fill_records(&mut other, &path);
         assert!(matches!(&other[0], UiEvent::UserText { record: None, .. }));
+    }
+
+    #[test]
+    fn an_old_saved_message_takes_only_the_pictures_written_when_it_was_sent() {
+        let img = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
+        // Messages that are only a picture, as a phone sends them: nothing but their time tells them apart.
+        let written = |uuid: &str, time: &str| rec(json!({"type": "user", "uuid": uuid, "timestamp": time, "cwd": FOLDER, "entrypoint": "cli", "message": {"role": "user", "content": [img]}}));
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("s.jsonl");
+        std::fs::write(&path, [written("ten", "2026-12-23T10:00:00.100Z"), written("eleven", "2026-12-23T11:00:00.100Z")].join("\n")).unwrap();
+        let ten = iso_ms("2026-12-23T10:00:00Z").unwrap();
+        let hour = 3_600_000;
+        let said = |at: u64, record: Option<&str>| UiEvent::UserText { text: String::new(), at: Some(at), sent_by: None, images: 1, record: record.map(Into::into) };
+        let ids = |mut saved: Vec<UiEvent>| {
+            fill_records(&mut saved, &path);
+            saved.into_iter().map(|e| if let UiEvent::UserText { record, .. } = e { record } else { None }).collect::<Vec<_>>()
+        };
+        let owned = |ids: &[Option<&str>]| ids.iter().map(|id| id.map(String::from)).collect::<Vec<_>>();
+        assert_eq!(ids(vec![said(ten, None), said(ten + hour, None)]), owned(&[Some("ten"), Some("eleven")]));
+        // Neither of one the transcript doesn't have: sent an hour before anything in it, or between the two.
+        assert_eq!(ids(vec![said(ten - hour, None)]), owned(&[None]));
+        assert_eq!(ids(vec![said(ten + hour / 2, None)]), owned(&[None]));
+        // Sent seconds before the one that was written: that is the later one's.
+        assert_eq!(ids(vec![said(ten - 3000, None), said(ten, None)]), owned(&[None, Some("ten")]));
+        // One that has its id already keeps it, and takes none of the others' places.
+        assert_eq!(ids(vec![said(ten + hour, None), said(ten + hour + 5000, Some("joined"))]), owned(&[Some("eleven"), Some("joined")]));
     }
 
     #[test]
