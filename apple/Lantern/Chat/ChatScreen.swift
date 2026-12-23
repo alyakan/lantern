@@ -431,6 +431,8 @@ struct ChatScreen: View {
             .animation(drawn.arrives(rows.count) ? .smooth(duration: 0.3) : nil, value: rows.last?.id)
         }
         .scrollPosition($position)
+        // The transcript passes under the bar's title: a hard edge hides it there, so words never run through the chat's name.
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
@@ -508,7 +510,7 @@ struct ChatScreen: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 4) {
                         if chat.coordinator == true { HubMark(size: 14).padding(.trailing, 2) }
-                        Text(chat.title ?? "Chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
+                        Text(chat.title ?? "Chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1).minimumScaleFactor(0.8)
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.faint)
                     }
                     if !under.isEmpty {
