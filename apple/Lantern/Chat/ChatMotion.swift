@@ -305,6 +305,9 @@ final class FootTracker {
     /// The chat is scrolling itself to the foot in the arrival's motion (the growth that comes with the row must not cut it short).
     @ObservationIgnored private(set) var gliding = false
     @ObservationIgnored private var glideSerial = 0
+    /// The glide that was running when the scroll last started animating: the one a scroll coming to rest may end (a previous scroll's
+    /// tail reaching rest must not end a newer glide).
+    @ObservationIgnored private var animatingGlide: Int?
     /// Growth that came while a finger was moving, to follow when the chat rests.
     @ObservationIgnored var growth = GrowthFollow()
     @ObservationIgnored private var state = FootState()
@@ -319,28 +322,40 @@ final class FootTracker {
 
     /// A glide starts. It also ends by itself after a while, if its completion never comes (the chat was already at the foot, or the
     /// animation was replaced): a flag stuck on would stop the chat following growth and miscount a scroll the reader made as its own.
-    func beginGlide() -> Int {
+    /// `timedOut` runs when it ended that way, to catch up with the growth that was skipped meanwhile.
+    func beginGlide(timedOut: @escaping () -> Void) -> Int {
         gliding = true
         glideSerial += 1
         let mine = glideSerial
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5 + Motion.slow))
-            self?.endGlide(mine)
+            guard let self, gliding, glideSerial == mine else { return }
+            endGlide(mine)
+            timedOut()
         }
         return mine
     }
 
-    /// A glide is over: that one (its completion), or whichever is running when nil (the scroll came to rest).
-    func endGlide(_ id: Int? = nil) {
-        guard id == nil || id == glideSerial else { return }
+    /// A glide is over: only that one (its completion).
+    func endGlide(_ id: Int) {
+        guard id == glideSerial else { return }
         gliding = false
+    }
+
+    /// The scroll started animating: whichever glide is running is the one its coming to rest ends.
+    func scrollAnimating() { animatingGlide = gliding ? glideSerial : nil }
+
+    /// The scroll came to rest after animating: it ends the glide that was running when it started, not a newer one.
+    func scrollRested() {
+        if let id = animatingGlide { endGlide(id) }
+        animatingGlide = nil
     }
 
     /// A finger dragging, or a fling still running: following would fight it. A finger resting at the foot does not.
     var fingerMoving: Bool { phase == .interacting || phase == .decelerating }
 
     func scrolled(_ sample: FootState.Sample) {
-        state.scrolled(to: sample, byChat: Foot.chatScrolling(gliding: gliding, fingerMoving: fingerMoving))
+        state.scrolled(to: sample, byChat: Foot.chatScrolling(gliding: gliding, fingerMoving: fingerMoving), byReader: fingerMoving)
         mirror()
     }
 
@@ -376,11 +391,14 @@ private struct FootFollowing: ViewModifier {
         content
             .onScrollPhaseChange { old, new in
                 tracker.phase = new
+                if new == .animating { tracker.scrollAnimating() }
                 guard new == .idle else { return }
                 // A programmatic scroll that has come to rest is over, whether or not its completion came.
-                if old == .animating { tracker.endGlide() }
-                // A reply that grew under a fling is followed once the fling has stopped, if the reader is still at the foot.
-                if !tracker.gliding, tracker.growth.rested(pinned: tracker.pinned) { scrollToFootAtOnce() }
+                if old == .animating { tracker.scrollRested() }
+                // A reply that grew under a fling is followed once the fling has stopped, if the reader is still at the foot. Asked
+                // every time, so that a rest during a glide does not leave the deferral set for a later, unrelated one.
+                let follow = tracker.growth.rested(pinned: tracker.pinned)
+                if follow, !tracker.gliding { scrollToFootAtOnce() }
             }
             #if DEBUG
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, new in tracker.offsetY = new }
@@ -406,15 +424,20 @@ private struct FootFollowing: ViewModifier {
                     position.scrollTo(edge: .bottom)
                     return
                 }
-                let glide = tracker.beginGlide()
+                let glide = tracker.beginGlide(timedOut: catchUp)
                 withAnimation(Motion.scrolling(reduce: reduce)) {
                     position.scrollTo(edge: .bottom)
                 } completion: {
                     // The glide is over: land exactly on the foot, whatever grew in the meantime (unless a finger has taken over).
                     tracker.endGlide(glide)
-                    if Foot.followsGrowth(pinned: tracker.pinned, fingerMoving: tracker.fingerMoving) { scrollToFootAtOnce() }
+                    catchUp()
                 }
             }
+    }
+
+    /// A glide is over (it finished, or timed out): land exactly on the foot, whatever grew in the meantime (unless a finger has taken over).
+    private func catchUp() {
+        if Foot.followsGrowth(pinned: tracker.pinned, fingerMoving: tracker.fingerMoving) { scrollToFootAtOnce() }
     }
 
     private func scrollToFootAtOnce() {

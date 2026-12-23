@@ -225,6 +225,22 @@ struct FootStateTests {
         #expect(foot.pinned)
     }
 
+    /// Found in review: after a flick up, the layout settling by a fraction of a point (or any scroll the reader's finger did not make)
+    /// is not the reader coming back; only a real move down of theirs is.
+    @Test func aDownwardJitterInsideTheSlackDoesNotRePin() {
+        var foot = atTheFoot()
+        foot.scrolled(to: at(1950))
+        foot.scrolled(to: at(1950.5))
+        #expect(!foot.pinned)
+        foot.scrolled(to: at(1951.5))
+        #expect(!foot.pinned)
+        // A move of 2 pt or more that is not the reader's (the chat settling) does not count either.
+        foot.scrolled(to: at(1975), byReader: false)
+        #expect(!foot.pinned)
+        foot.scrolled(to: at(1985))
+        #expect(foot.pinned)
+    }
+
     /// The rubber band: pulled past the end and springing back is not leaving it.
     @Test func theRubberBandAtTheFootIsNotLeaving() {
         var foot = atTheFoot()

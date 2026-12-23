@@ -160,14 +160,17 @@ public struct FootState: Sendable, Equatable {
     ///
     /// The reader leaves by moving up more than `leaveBy`, also inside the slack (a flick up to re-read a line is leaving, and the next
     /// streamed line must not snap them back). The slack only decides coming back: at the foot itself, or moving down within it.
-    public mutating func scrolled(to sample: Sample, byChat: Bool = false) {
+    ///
+    /// `byReader`: the reader's own finger moved it (dragging, or a fling); coming back down inside the slack counts only then, and
+    /// only by a real move (`comeBackBy`), not the layout settling by a fraction of a point.
+    public mutating func scrolled(to sample: Sample, byChat: Bool = false, byReader: Bool = true) {
         defer {
             last = sample
             if pinned { unseen = 0 }
         }
         let distance = sample.end - sample.maxY
         if !pinned {
-            let movingDown = last.map { sample.maxY > $0.maxY } ?? false
+            let movingDown = byReader && (last.map { sample.maxY - $0.maxY >= Self.comeBackBy } ?? false)
             if distance <= Self.atTheFoot || (Foot.pinned(distance: distance) && movingDown) {
                 pinned = true
                 anchor = sample.maxY
@@ -186,6 +189,9 @@ public struct FootState: Sendable, Equatable {
         anchor = held
         if !byChat, held - sample.maxY > Self.leaveBy { pinned = false }
     }
+
+    /// How far down (points) the reader's own scroll must move within the slack to count as coming back.
+    public static let comeBackBy = 2.0
 
     /// How close to the end (points) counts as being at it, whatever the reader was doing: the foot itself, and the rubber band past it.
     public static let atTheFoot = 1.0
