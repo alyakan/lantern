@@ -1,6 +1,8 @@
 import type { Chats } from "../sessions";
 import type { ChatItem, MergeProposal, ToolItem } from "../store";
 import { stepLabel } from "./activity";
+import { gist } from "./gist";
+import { outsideHooks } from "./hookItems";
 import { QUESTION_TOOL } from "./questions";
 import type { AccountLine } from "./threadAccounts";
 import { nodeStatus, statusLabel, summaryLine, type NodeStatus } from "./orchestraView";
@@ -38,6 +40,8 @@ export interface ThreadRow {
   label: string;
   /** At work: its checklist's step. Else its latest words, else its step said in words (never a command or a path), else its task. */
   line: string;
+  /** Its latest message as one plain line (no Markdown, command or path), for the Threads list; "" when it has none. */
+  said?: string;
   branch: string | null;
   /** The user marked it resolved (done): it sits under Resolved until they reopen it. */
   resolved: boolean;
@@ -123,6 +127,7 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
       pill: pillText({ status, ready, parked, label, asks, progress }),
       label,
       line: ((status === "working" || status === "starting") && plainStep(progress?.current)) || summaryLine(s, 160, { toolLine: toolVerb, wordsOk: isPlainLine }),
+      said: latestWords(s.items),
       branch: meta.branch,
       resolved,
       since: lastAsked(s.items),
@@ -138,6 +143,21 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
   const count = (key: ThreadGroupKey) => rows.get(key)!.length;
   const counts = { waiting: count("waiting"), ready: count("ready"), working: count("working"), resolved: count("resolved") };
   return { lead, groups, counts: { total: counts.waiting + counts.ready + counts.working + count("idle"), ...counts } };
+}
+
+/** Each message is read once, however often the list is made again. */
+const gists = new WeakMap<ChatItem, string>();
+
+function latestWords(items: ChatItem[]): string {
+  const top = outsideHooks(items);
+  for (let i = top.length - 1; i >= 0; i--) {
+    const it = top[i];
+    if (it.type !== "assistant" || !it.text.trim()) continue;
+    let said = gists.get(it);
+    if (said === undefined) gists.set(it, (said = gist(it.text)));
+    return said;
+  }
+  return "";
 }
 
 /** A checklist's progress: steps done, in all, and the one in progress. Null when it has no steps. */

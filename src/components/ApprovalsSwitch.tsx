@@ -14,8 +14,10 @@ export function ApprovalsSwitch({ main }: { main: string }) {
   const on = !!review.answers;
   return (
     <div className="canvas-team">
-      <button className="canvas-fit" role="switch" aria-checked={on} title={APPROVALS_LINE} onClick={() => actions.setReview(main, { ...review, answers: !on })}>
-        Let it answer its threads' approvals: {on ? "On" : "Off"}
+      <button className="canvas-fit" role="switch" aria-checked={on} title={APPROVALS_LINE} aria-label={`Let it answer its threads' approvals: ${on ? "On" : "Off"}`} onClick={() => actions.setReview(main, { ...review, answers: !on })}>
+        <span className="setting-label">Let it answer its threads' approvals</span>
+        <span className="setting-sep">: </span>
+        <span className="setting-value">{on ? "On" : "Off"}</span>
       </button>
       {on && permissionsOf(lead) !== "auto" && <span className="team-line">Works only while this chat's Permissions are Auto.</span>}
     </div>

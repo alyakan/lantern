@@ -3957,7 +3957,7 @@ export default function App() {
                 findings={reviewSteps && pageFindings?.slot === active ? pageFindings.findings : null}
                 coordinator={
                   coordinator
-                    ? { lead: active, view: threads, suggestions: state.suggestions ?? [], docked: threadAsk?.slot ?? null, onOpen: switchTo, onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, openKey: threadsKey || undefined }
+                    ? { lead: active, view: threads, suggestions: state.suggestions ?? [], docked: threadAsk?.slot ?? null, onOpen: switchTo, onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, onAnswer: docked ? undefined : answer, openKey: threadsKey || undefined }
                     : undefined
                 }
                 revert={{

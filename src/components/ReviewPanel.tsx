@@ -137,7 +137,7 @@ interface Props {
    * with Changes and Pull requests after them. `docked`: the thread whose question waits in the coordinator's box; `openKey`
    * changes to bring Threads up (the threads line over the box was clicked).
    */
-  coordinator?: { lead: string; view: ThreadsView | null; suggestions: ThreadSuggestion[]; docked: string | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; openKey?: number };
+  coordinator?: { lead: string; view: ThreadsView | null; suggestions: ThreadSuggestion[]; docked: string | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void; openKey?: number };
   selected: string | null;
   follow: boolean;
   refreshKey: number;
@@ -375,7 +375,7 @@ export function ReviewPanel(props: Props) {
       )}
       {coord && coordTab === "threads" && (
         <div className="tab-body" role="tabpanel" aria-labelledby="review-threads-tab">
-          <ThreadsTab lead={coord.lead} view={coord.view} docked={coord.docked} onOpen={coord.onOpen} onResolve={coord.onResolve} onRetryAccount={coord.onRetryAccount} />
+          <ThreadsTab lead={coord.lead} view={coord.view} docked={coord.docked} onOpen={coord.onOpen} onResolve={coord.onResolve} onRetryAccount={coord.onRetryAccount} onAnswer={coord.onAnswer} />
         </div>
       )}
       {coord && coordTab === "suggested" && (
