@@ -13,6 +13,8 @@ public struct PageHold: Sendable {
     /// The pages as they last came, and when they did.
     private var pages: [Item]?
     private var pagesAt = 0
+    /// A live event has come since the pages began: this reset no longer holds anything back.
+    private var live = false
     public private(set) var holding = false
 
     public init() {}
@@ -22,6 +24,15 @@ public struct PageHold: Sendable {
         guard view.resetting else {
             holding = false
             pages = nil
+            live = false
+            settled = view.items
+            return settled
+        }
+        // An event that came live after the pages' own number is what the person is watching: the hold ends for this reset, however
+        // many pages are still to come (a reset cut between pages must not hide the reply, and live events keep the stall from firing).
+        if let cut = view.resetSeq, view.seq > cut { live = true }
+        if live {
+            holding = false
             settled = view.items
             return settled
         }

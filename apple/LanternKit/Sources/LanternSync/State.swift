@@ -64,6 +64,8 @@ public struct ChatView: Equatable, Sendable, Codable {
     public var thinking = false
     /// A Reset in progress: pages after the first add to it.
     public var resetting = false
+    /// While `resetting`: the number the Mac's pages were cut at. A live event above it came after the pages, so it is not theirs to hold back.
+    public var resetSeq: Int?
     /// How many events a catch-up covered when this phone had followed the chat before (0: none, or the first time).
     public var caughtUp = 0
     /// Whether the Mac has sent the chat's history yet (what tells an empty chat from one still loading).

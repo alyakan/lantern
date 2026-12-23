@@ -364,9 +364,9 @@ struct HookTests {
         if case let .hook(h) = timeline(items, working: false).last { #expect(!h.going) } else { Issue.record("no hook") }
     }
 
-    @Test func isNotEndedByAMessageStillSending() {
+    @Test func isEndedByAMessageStillSending() {
         let rows = timeline([you("u1", "go"), said("a1", "Done."), hook, you("local-1", "also", sending: true), said("h1", "Updated.")], working: true)
-        #expect(kinds(rows) == ["user", "assistant", "user", "hook"])
+        #expect(kinds(rows) == ["user", "assistant", "hook", "user", "assistant"])
     }
 }
 

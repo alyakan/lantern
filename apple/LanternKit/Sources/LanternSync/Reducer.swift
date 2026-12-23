@@ -457,6 +457,7 @@ private func pushed(_ state: SyncState, _ msg: ServerMessage) -> SyncState {
         next.seq = m.seq
         next.hidden = m.hidden
         next.resetting = !m.done
+        next.resetSeq = m.done ? nil : m.seq
         // A chat this phone already followed, started over because it was away too long: say how much it missed.
         next.caughtUp = m.page == 0 ? (view.seq > 0 && m.seq > view.seq ? m.seq - view.seq : 0) : view.caughtUp
         next.loaded = true
