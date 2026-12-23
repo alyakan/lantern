@@ -52,6 +52,7 @@ struct ThreadAskStack: View {
             // Going through the deck, and cards coming and going, each with its own spring.
             .animation(ThreadsMotion.stack(reduced: reduceMotion), value: at)
             .animation(ThreadsMotion.card(reduced: reduceMotion), value: asks.map(\.id))
+            .onChange(of: asks.map(\.id)) { _, ids in heights = keepingCards(heights, ids: ids) }
         }
     }
 
@@ -93,7 +94,10 @@ struct ThreadAskStack: View {
         let isFront = i == at
         card(ask, at: i, e: e)
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[ask.id] = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                // A card on its way out may still be measured: only one that is still asked is kept.
+                if asks.contains(where: { $0.id == ask.id }) { heights[ask.id] = height }
+            }
             // The ones behind are cut to the front card's height, so a taller one doesn't show its edge below.
             .frame(height: isFront ? nil : front, alignment: .top)
             .scaleEffect(p.scale, anchor: .bottom)

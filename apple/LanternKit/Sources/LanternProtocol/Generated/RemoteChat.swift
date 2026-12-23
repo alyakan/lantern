@@ -30,6 +30,9 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// One short line for the chat's row: the tool it is in while it works, else the last thing it said (None until it has done
     /// either, and from a Mac that doesn't say).
     public var preview: String?
+    /// The name of the tool when `preview` is that tool's step ("Bash", "mcp__x__y"), never its arguments: the phone then says what
+    /// the tool does in words and shows none of the step. None when the preview is the chat's own words, and from a Mac that doesn't say.
+    public var previewTool: String?
     /// For a thread, from a Mac whose Welcome lists "threadexperience": how far its own checklist has got and what it waits on.
     public var progress: RemoteThreadProgress?
     /// The project's folder name (not its whole path).
@@ -57,7 +60,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// Chat, Step by step or Team, as the Mac's window says (None until it has, or from a Mac that doesn't).
     public var workflow: RemoteWorkflow?
 
-    public init(account: String? = nil, activeAt: Int, answersApprovals: Bool? = nil, autoPaused: Bool? = nil, coordinator: Bool? = nil, failed: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, progress: RemoteThreadProgress? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, readyToMerge: Bool? = nil, resolved: Bool? = nil, role: String? = nil, session: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
+    public init(account: String? = nil, activeAt: Int, answersApprovals: Bool? = nil, autoPaused: Bool? = nil, coordinator: Bool? = nil, failed: Bool? = nil, lastSeq: Int, lead: String? = nil, pending: RemotePending? = nil, permissions: RemotePermissions? = nil, preset: String? = nil, preview: String? = nil, previewTool: String? = nil, progress: RemoteThreadProgress? = nil, project: String? = nil, projectColor: String? = nil, provider: String? = nil, readyToMerge: Bool? = nil, resolved: Bool? = nil, role: String? = nil, session: String? = nil, slot: String, status: ChatStatus, suggestions: [RemoteThreadSuggestion]? = nil, title: String? = nil, workflow: RemoteWorkflow? = nil) {
         self.account = account
         self.activeAt = activeAt
         self.answersApprovals = answersApprovals
@@ -70,6 +73,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         self.permissions = permissions
         self.preset = preset
         self.preview = preview
+        self.previewTool = previewTool
         self.progress = progress
         self.project = project
         self.projectColor = projectColor
@@ -98,6 +102,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         case permissions
         case preset
         case preview
+        case previewTool = "preview_tool"
         case progress
         case project
         case projectColor = "project_color"
@@ -127,6 +132,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         permissions = try c.decodeIfPresent(RemotePermissions.self, forKey: .permissions)
         preset = try c.decodeIfPresent(String.self, forKey: .preset)
         preview = try c.decodeIfPresent(String.self, forKey: .preview)
+        previewTool = try c.decodeIfPresent(String.self, forKey: .previewTool)
         progress = try c.decodeIfPresent(RemoteThreadProgress.self, forKey: .progress)
         project = try c.decodeIfPresent(String.self, forKey: .project)
         projectColor = try c.decodeIfPresent(String.self, forKey: .projectColor)
@@ -156,6 +162,7 @@ public struct RemoteChat: Codable, Sendable, Hashable {
         try c.encodeIfPresent(permissions, forKey: .permissions)
         try c.encodeIfPresent(preset, forKey: .preset)
         try c.encodeIfPresent(preview, forKey: .preview)
+        try c.encodeIfPresent(previewTool, forKey: .previewTool)
         try c.encodeIfPresent(progress, forKey: .progress)
         try c.encodeIfPresent(project, forKey: .project)
         try c.encodeIfPresent(projectColor, forKey: .projectColor)

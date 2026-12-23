@@ -83,3 +83,10 @@ public func stackIndex(ids: [String], current: String?, was: Int) -> Int {
     if let current, let at = ids.firstIndex(of: current) { return at }
     return max(0, min(was, ids.count - 1))
 }
+
+/// What a stack remembers of each card (its height) keeps only the cards that are still there: one answered or gone leaves nothing
+/// behind, so the table never grows past the asks it has.
+public func keepingCards<V>(_ remembered: [String: V], ids: [String]) -> [String: V] {
+    let live = Set(ids)
+    return remembered.filter { live.contains($0.key) }
+}

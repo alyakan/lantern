@@ -46,6 +46,11 @@ account?: string | null,
  */
 preview?: string | null, 
 /**
+ * The name of the tool when `preview` is that tool's step ("Bash", "mcp__x__y"), never its arguments: the phone then says what
+ * the tool does in words and shows none of the step. None when the preview is the chat's own words, and from a Mac that doesn't say.
+ */
+preview_tool?: string, 
+/**
  * A change to its settings that waits for it (made while it worked): None when there is none, and from a Mac that doesn't say.
  */
 pending?: RemotePending | null, 

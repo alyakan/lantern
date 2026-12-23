@@ -64,6 +64,8 @@ struct DecisionDock: View {
         .frame(height: cardHeight > 0 ? min(cardHeight, limit ?? .infinity) : nil)
         // Until it is measured the scroll view would take all the height it is offered, for a frame.
         .opacity(cardHeight > 0 ? 1 : 0)
+        // ...and, unseen, it takes no taps either.
+        .allowsHitTesting(cardHeight > 0)
         .animation(.smooth(duration: 0.3), value: cardHeight)
     }
 

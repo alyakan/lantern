@@ -28,27 +28,47 @@ private let toolVerbs: [String: String] = [
     "TodoWrite": "Planning", "Skill": "Using a skill", "advisor": "Asking the advisor",
 ]
 
-/// A tool step in the shape the hub's row line has it ("Bash cargo test", "Read /Users/…", "mcp__lantern__todo_add …"): the plain
-/// words for it, else nil.
-private func toolStepVerb(_ line: String) -> String? {
-    let first = line.split(separator: " ", maxSplits: 1).first.map(String.init) ?? line
+/// What a tool is said to do when all that is known is its name: its verb, else "Using a tool". Never what it was given.
+private func toolVerb(named name: String) -> String {
+    if let verb = toolVerbs[name] { return verb }
+    return "Using a tool"
+}
+
+/// From a Mac that doesn't name the tool: a line in the shape the hub's row has for a tool's step ("Bash cargo test", "Read /Users/…",
+/// "mcp__x__y {…}", "ToolSearch select:…") is the tool's, and says its verb. A tool's name is one word of letters, digits and
+/// underscores that begins in a capital and has another inside ("ToolSearch", "TaskOutput") or has "mcp__" in front; a plain
+/// capitalised word ("Thinking") is not.
+private func legacyToolStepVerb(_ line: String) -> String? {
+    let first = line.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? line
     if let verb = toolVerbs[first] { return verb }
     if first.hasPrefix("mcp__") { return "Using a tool" }
+    let word = first.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+    if word, first.first?.isUppercase == true, first.dropFirst().contains(where: \.isUppercase), first.contains(where: \.isLowercase) { return "Using a tool" }
     return nil
 }
 
-/// Whether a line reads as words. A command, a path or an environment assignment doesn't: "cargo clippy --manifest-path
-/// src-tauri/Cargo.toml", "PATH=/Users/…/bin npx vitest", "/private/tmp/x.sh", "ls | wc -l".
+/// Words a command begins with, which a sentence in lower case never does at its start.
+private let commandWords: Set<String> = [
+    "git", "echo", "npm", "npx", "yarn", "pnpm", "cargo", "cd", "ls", "cat", "curl", "wget", "ssh", "scp", "rm", "mv", "cp", "sudo",
+    "docker", "kubectl", "python", "python3", "node", "swift", "xcodebuild", "xcrun", "xcodegen", "brew", "sed", "awk", "grep", "rg",
+    "bash", "sh", "zsh", "export", "chmod", "mkdir", "tar", "gh", "pip", "printf", "osascript", "sleep", "pkill", "killall", "tee",
+    "xargs", "tail", "mysql", "psql", "redis-cli", "openssl", "security",
+]
+
+/// Whether a line reads as words. A command, a path, a flag or an assignment doesn't: "cargo clippy --manifest-path
+/// src-tauri/Cargo.toml", "PATH=/Users/…/bin npx vitest", "/private/tmp/x.sh", "ls | wc -l", "git push origin main", "-pSECRET",
+/// "token=abc".
 func isPlainLine(_ line: String) -> Bool {
     let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return false }
     if text.contains("&&") || text.contains("||") || text.contains(" | ") || text.contains("$(") || text.contains("`") { return false }
-    for raw in text.split(whereSeparator: \.isWhitespace) {
-        let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\"'()[],;:"))
-        if token.hasPrefix("--") && token.count > 2 { return false }
-        if token.hasPrefix("-") && token.count == 2, token.last?.isLetter == true { return false }
-        // NAME=value
-        if let eq = token.firstIndex(of: "="), eq != token.startIndex, token[..<eq].allSatisfy({ $0.isUppercase || $0 == "_" || $0.isNumber }) { return false }
+    let tokens = text.split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"'()[],;:")) }
+    if let head = tokens.first, head.first?.isLowercase == true, commandWords.contains(head) { return false }
+    for token in tokens {
+        // A flag: "--manifest-path", "-n", "-pSECRET". A dash and a digit or symbol ("-5", "- item") is not one.
+        if token.hasPrefix("-"), token.count > 1, let second = token.dropFirst().first, second.isLetter || second == "-" { return false }
+        // name=value, whatever the case of the name.
+        if let eq = token.firstIndex(of: "="), eq != token.startIndex { return false }
         if token.contains("/") {
             if token.hasPrefix("/") || token.hasPrefix("~") || token.hasPrefix(".") || token.hasPrefix("$") { return false }
             // src/store.ts, mobile/src/net: a path has two slashes or a file's dot; "and/or" and "yes/no" are words.
@@ -59,21 +79,20 @@ func isPlainLine(_ line: String) -> Bool {
     return true
 }
 
-/// What a thread is doing, as one plain line: its checklist's step, else what it waits on in words, else the tool it is in as a
-/// verb, else what it last said when that reads as words. Nil when it says none (the card then says its state).
+/// What a thread is doing, as one plain line, and only ever words that are the thread's own or Lantern's: its checklist's step as it
+/// wrote it, else "Waiting on a background job" when it is parked, else the tool it is in as a verb, else what it last said when that
+/// reads as words. What a tool was given and what a job is called are never shown. Nil when it says none (the card then says its state).
 public func plainStatus(_ c: RemoteChat) -> String? {
     func clean(_ s: String?) -> String? {
         guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
         return t
     }
     if let p = c.progress {
-        if p.parked == true {
-            if let on = clean(p.waitingOn), isPlainLine(on) { return "Waiting on \(on)" }
-            return "Waiting on a background job"
-        }
+        if p.parked == true { return "Waiting on a background job" }
         if let step = clean(p.step), isPlainLine(step) { return step }
     }
     guard let line = clean(c.preview) else { return nil }
-    if let verb = toolStepVerb(line) { return verb }
+    if let tool = clean(c.previewTool) { return toolVerb(named: tool) }
+    if let verb = legacyToolStepVerb(line) { return verb }
     return isPlainLine(line) ? line : nil
 }

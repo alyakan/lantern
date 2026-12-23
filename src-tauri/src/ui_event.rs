@@ -286,23 +286,39 @@ pub enum UiEvent {
 /// Whether a step's error output is a routine refusal and not the work failing: the person declined it, a permission or a hook
 /// blocked it, or the tool's own guard turned it away (a file edited before it was read). Claude reads these and carries on, so
 /// they are told apart from a step that really failed: calm words, never red.
+///
+/// Only the Claude CLI's own shapes count, and only at the very start of the result, where the CLI writes them: a failing command
+/// that prints "Permission denied by server" or "tool use was rejected" somewhere in its output is the command failing. (The file
+/// tools' guards come wrapped in a `<tool_use_error>` tag, which a command's output doesn't start with; the event has no tool name.)
 pub fn is_refusal(output: &str) -> bool {
-    let lower = output.to_lowercase();
-    // The harness's own words for a step it turned away; a failing command's output ("push was blocked", "request blocked by
-    // firewall", "permission denied") is not among them.
-    const SIGNS: [&str; 9] = [
-        "doesn't want to proceed",
-        "doesn't want to take this action",
-        "tool use was rejected",
-        "haven't granted it yet",
-        "permission denied by",
-        "hook error",
-        "denied by the user",
-        "has not been read yet",
-        "has been modified since read",
-    ];
-    let denied = lower.contains("permission to use") && lower.contains("has been denied") || lower.contains("permission for this action has been denied");
-    denied || lower.trim_start().starts_with("blocked:") || SIGNS.iter().any(|s| lower.contains(s))
+    let text = output.trim_start();
+    let lower = text.to_lowercase();
+    let line = lower.lines().next().unwrap_or("");
+    if lower.starts_with("the user doesn't want to proceed") || lower.starts_with("the user doesn't want to take this action") {
+        return true;
+    }
+    if lower.starts_with("claude requested permissions to use ") && line.contains("haven't granted it yet") {
+        return true;
+    }
+    if (lower.starts_with("permission to use ") && line.contains(" has been denied")) || lower.starts_with("permission for this action has been denied") {
+        return true;
+    }
+    if lower.starts_with("denied by the user") {
+        return true;
+    }
+    // "PreToolUse:Bash hook error: …": a hook's name (a colon, no spaces), then " hook error".
+    let first = text.lines().next().unwrap_or("");
+    if let Some(at) = first.find(" hook error") {
+        let head = &first[..at];
+        if at > 0 && head.contains(':') && !head.chars().any(char::is_whitespace) {
+            return true;
+        }
+    }
+    if let Some(body) = lower.strip_prefix("<tool_use_error>") {
+        let body_line = body.lines().next().unwrap_or("");
+        return body_line.starts_with("file has not been read yet") || body_line.contains("has been modified since read");
+    }
+    false
 }
 
 #[cfg(test)]
@@ -316,7 +332,9 @@ mod tests {
             "Claude requested permissions to use Bash, but you haven't granted it yet.",
             "Permission to use Edit has been denied.",
             "PreToolUse:Bash hook error: Blocked: command contains chaining operator ';'.",
-            "Blocked: no.",
+            "  \nThe user doesn't want to take this action right now.",
+            "Permission for this action has been denied. Reason: nope",
+            "<tool_use_error>File has been modified since read, either by the user or by a linter.</tool_use_error>",
             "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>",
         ] {
             assert!(is_refusal(refused), "{refused}");
@@ -330,6 +348,16 @@ mod tests {
             "git: permission denied (publickey)",
             "Your session has been denied access",
             "",
+            // A failing command that happens to use the harness's words somewhere in its output is still a failure.
+            "ssh: connect to host prod port 22: Permission denied by server",
+            "Permission denied by server (publickey)",
+            "Exit code 255\nPermission denied by server",
+            "Exit code 1\nthe build hook error was ignored, then: tool use was rejected by the proxy",
+            "curl: (22) The requested URL returned error: 403 denied by the user agent policy",
+            "git push: remote: Blocked: this branch is protected",
+            "Blocked: the port is in use",
+            "grep: File has not been read yet: no such file",
+            "Wrote notes: the user doesn't want to proceed warnings were printed",
         ] {
             assert!(!is_refusal(failed), "{failed}");
         }

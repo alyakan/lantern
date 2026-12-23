@@ -712,7 +712,7 @@ function applyEvent(state: State, ev: UiEvent): State {
     // not the work failing, so it reads as stopped. So does one a permission, a hook or the tool's own guard turned away: a
     // routine refusal that never ran, never red.
     case "tool_finished":
-      return { ...state, items: mapTools(state.items, ev.tool_use_id, (t) => ({ ...t, status: ev.is_error ? (state.stopRequested || isRefusal(ev.output) ? "stopped" : "error") : "done", output: ev.output, endedAt: Date.now() })) };
+      return { ...state, items: mapTools(state.items, ev.tool_use_id, (t) => ({ ...t, status: ev.is_error ? (state.stopRequested || isRefusal(ev.output, t.name) ? "stopped" : "error") : "done", output: ev.output, endedAt: Date.now() })) };
     case "agent_started":
       return { ...state, items: mapTools(state.items, ev.tool_use_id, (t) => ({ ...t, agent: { ...t.agent, type: ev.subagent_type, description: ev.description, requested: ev.model } })) };
     case "agent_model":

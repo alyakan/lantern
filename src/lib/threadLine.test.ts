@@ -39,6 +39,12 @@ describe("a plain line", () => {
     "Editing src/store.ts",
     "Reading mobile/src/net",
     "echo $(pwd)",
+    "git push origin main",
+    "echo hunter2",
+    "-pSECRET",
+    "token=abc",
+    "mysql -pSECRET",
+    "curl -H X-Key=abc https://x.dev",
     "",
     "   ",
   ])("does not read %j as words", (line) => expect(isPlainLine(line)).toBe(false));
@@ -97,7 +103,9 @@ describe("a thread's row says what it does in words, never the command", () => {
     expect(pill(working(raw, todos("Recording the iPhone demo")))).toBe("1 of 1 · Recording the iPhone demo");
     expect(pill(working(raw, todos(cmd)))).toBe("Working");
     const parked = (description: string): Partial<State> => ({ status: "idle", thinking: false, threadParked: true, backgroundTasks: [{ id: "b", description }] as State["backgroundTasks"], items: raw });
-    expect(pill(parked("the release build"))).toBe("waiting on the release build");
+    // What a job is called is never said, however plain it reads: the thread only waits on a background job.
+    expect(pill(parked("the release build"))).toBe("waiting on a background job");
+    expect(pill(parked("the password reset email"))).toBe("waiting on a background job");
     expect(pill(parked(cmd))).toBe("waiting on a background job");
   });
 

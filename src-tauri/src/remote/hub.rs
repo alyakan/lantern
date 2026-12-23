@@ -53,6 +53,9 @@ pub struct ChatInfo {
     pub account: Option<String>,
     /// One short line of what the chat is doing (the tool it is in) or last said, for a list row (None until it has done either).
     pub preview: Option<String>,
+    /// The name of the tool when `preview` is that tool's step ("Bash", "mcp__x__y"), never its arguments (None when the preview is
+    /// the chat's words or the hub's own: "Thinking").
+    pub preview_tool: Option<String>,
     /// A change to its settings that waits for it, as the window holds it (None when there is none).
     pub pending: Option<super::protocol::RemotePending>,
     /// For a team's agent, as the window says: the Lead's slot, its role, and the project folder the Lead is in (None otherwise).
@@ -150,6 +153,8 @@ struct Log {
     /// the second, else the first).
     said: Option<String>,
     doing: Option<String>,
+    /// The tool `doing` is the step of (its name only); meaningful only while `doing` is set.
+    doing_tool: Option<String>,
     /// The turn going now is the user's post-hook (Lantern's own message after an answer): what it says is not the chat's answer, so
     /// it never becomes the preview.
     hook_turn: bool,
@@ -296,6 +301,7 @@ impl Log {
             provider: self.provider.clone(),
             account: self.account.clone(),
             preview: self.doing.clone().or_else(|| self.said.clone()),
+            preview_tool: self.doing.as_ref().and_then(|_| self.doing_tool.clone()),
             pending: self.switch_pending.clone(),
             team: self.team.clone(),
             coordinator: self.coordinator,
@@ -335,9 +341,12 @@ impl Log {
             UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. } => (self.doing, self.hook_turn) = (None, false),
             // The hook's own steps and words: the row goes on showing the answer the user is waiting to read.
             _ if self.hook_turn => {}
-            UiEvent::Thinking { parent: None } => self.doing = Some("Thinking".into()),
-            UiEvent::Compacting => self.doing = Some("Compacting the chat".into()),
-            UiEvent::ToolStarted { parent: None, name, summary, .. } => self.doing = preview_line(&format!("{name} {summary}")),
+            UiEvent::Thinking { parent: None } => (self.doing, self.doing_tool) = (Some("Thinking".into()), None),
+            UiEvent::Compacting => (self.doing, self.doing_tool) = (Some("Compacting the chat".into()), None),
+            UiEvent::ToolStarted { parent: None, name, summary, .. } => {
+                self.doing = preview_line(&format!("{name} {summary}"));
+                self.doing_tool = Some(tool_name(name));
+            }
             UiEvent::AssistantText { parent: None, text, .. } => {
                 self.doing = None;
                 if let Some(line) = said_line(text) {
@@ -452,6 +461,12 @@ pub fn title_from(text: &str) -> Option<String> {
         title.push('…');
     }
     Some(title)
+}
+
+/// A tool's name as the phone may be told it on its own: identifier characters only, so nothing a tool's arguments hold gets in.
+fn tool_name(name: &str) -> String {
+    let clean: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')).take(80).collect();
+    if clean.is_empty() { "tool".into() } else { clean }
 }
 
 /// How long a list row's preview line is, in characters.
@@ -1505,6 +1520,21 @@ mod tests {
 
     fn started(parent: Option<&str>, name: &str, summary: &str) -> UiEvent {
         UiEvent::ToolStarted { parent: parent.map(String::from), tool_use_id: "t".into(), name: name.into(), summary: summary.into() }
+    }
+
+    #[test]
+    fn a_preview_that_is_a_tools_step_carries_the_tools_name_alone() {
+        let hub = hub();
+        feed(&hub, "a", vec![user("go"), started(None, "Bash", "echo hunter2 && git push origin main")]);
+        let c = hub.chat("a").unwrap();
+        assert_eq!((c.preview.as_deref(), c.preview_tool.as_deref()), (Some("Bash echo hunter2 && git push origin main"), Some("Bash")));
+        feed(&hub, "a", vec![started(None, "Odd tool; rm -rf /", "x")]);
+        assert_eq!(hub.chat("a").unwrap().preview_tool.as_deref(), Some("Oddtoolrm-rf"), "only identifier characters survive");
+        feed(&hub, "a", vec![UiEvent::Thinking { parent: None }]);
+        assert_eq!(hub.chat("a").unwrap().preview_tool, None, "the hub's own words are no tool");
+        feed(&hub, "a", vec![started(None, "Read", "src/a.rs"), said("All done here."), done()]);
+        let c = hub.chat("a").unwrap();
+        assert_eq!((c.preview.as_deref(), c.preview_tool), (Some("All done here."), None), "the chat's own words are no tool");
     }
 
     #[test]

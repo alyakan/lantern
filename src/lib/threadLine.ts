@@ -31,21 +31,30 @@ export function toolVerb(tool: Pick<ToolItem, "name">): string {
   return VERB[categoryOf(tool as ToolItem)];
 }
 
+/** Words a command begins with, which a sentence in lower case never does at its start. */
+const COMMAND_WORDS = new Set([
+  "git", "echo", "npm", "npx", "yarn", "pnpm", "cargo", "cd", "ls", "cat", "curl", "wget", "ssh", "scp", "rm", "mv", "cp", "sudo",
+  "docker", "kubectl", "python", "python3", "node", "swift", "xcodebuild", "xcrun", "xcodegen", "brew", "sed", "awk", "grep", "rg",
+  "bash", "sh", "zsh", "export", "chmod", "mkdir", "tar", "gh", "pip", "printf", "osascript", "sleep", "pkill", "killall", "tee",
+  "xargs", "tail", "mysql", "psql", "redis-cli", "openssl", "security",
+]);
+
 /**
- * Whether a line reads as words. A command, a path or an environment assignment doesn't: "cargo clippy --manifest-path
- * src-tauri/Cargo.toml", "PATH=/Users/…/bin npx vitest", "/private/tmp/x.sh", "ls | wc -l".
+ * Whether a line reads as words. A command, a path, a flag or an assignment doesn't: "cargo clippy --manifest-path
+ * src-tauri/Cargo.toml", "PATH=/Users/…/bin npx vitest", "/private/tmp/x.sh", "ls | wc -l", "git push origin main", "-pSECRET",
+ * "token=abc".
  */
 export function isPlainLine(line: string): boolean {
   const text = line.trim();
   if (!text) return false;
   if (text.includes("&&") || text.includes("||") || text.includes(" | ") || text.includes("$(") || text.includes("`")) return false;
-  for (const raw of text.split(/\s+/)) {
-    const token = raw.replace(/^["'()[\],;:]+|["'()[\],;:]+$/g, "");
-    if (token.startsWith("--") && token.length > 2) return false;
-    if (token.length === 2 && token.startsWith("-") && /[A-Za-z]/.test(token[1])) return false;
-    // NAME=value
-    const eq = token.indexOf("=");
-    if (eq > 0 && /^[A-Z0-9_]+$/.test(token.slice(0, eq))) return false;
+  const tokens = text.split(/\s+/).map((raw) => raw.replace(/^["'()[\],;:]+|["'()[\],;:]+$/g, ""));
+  if (/^[a-z]/.test(tokens[0]) && COMMAND_WORDS.has(tokens[0])) return false;
+  for (const token of tokens) {
+    // A flag: "--manifest-path", "-n", "-pSECRET". A dash and a digit or symbol ("-5", "- item") is not one.
+    if (/^-[A-Za-z-]/.test(token)) return false;
+    // name=value, whatever the case of the name.
+    if (token.indexOf("=") > 0) return false;
     if (token.includes("/")) {
       if (/^[/~.$]/.test(token)) return false;
       // src/store.ts, mobile/src/net: a path has two slashes or a file's dot; "and/or" and "yes/no" are words.

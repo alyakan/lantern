@@ -120,7 +120,7 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
       status,
       dot,
       progress,
-      pill: pillText({ status, ready, parked, label, asks, progress, jobs: s.backgroundTasks.map((t) => t.description).filter(Boolean) }),
+      pill: pillText({ status, ready, parked, label, asks, progress }),
       label,
       line: ((status === "working" || status === "starting") && plainStep(progress?.current)) || summaryLine(s, 160, { toolLine: toolVerb, wordsOk: isPlainLine }),
       branch: meta.branch,
@@ -148,11 +148,11 @@ export function progressOf(todos: { content: string; status: string; active_form
 }
 
 /** What a pill says under its name. A thread with no checklist says its status alone. */
-function pillText({ status, ready, parked, label, asks, progress, jobs }: { status: NodeStatus; ready: boolean; parked: boolean; label: string; asks: string | null; progress: ThreadProgress | null; jobs: string[] }): string {
+function pillText({ status, ready, parked, label, asks, progress }: { status: NodeStatus; ready: boolean; parked: boolean; label: string; asks: string | null; progress: ThreadProgress | null }): string {
   if (status === "waiting") return asks ? `Needs you · ${asks}` : "Needs you";
   if (ready) return "Ready to merge";
   const place = progress && progress.done < progress.total ? `${progress.done + 1} of ${progress.total} · ` : "";
-  if (parked) return `${place}waiting on ${plainStep(jobs[0]) ?? "a background job"}`;
+  if (parked) return `${place}waiting on a background job`;
   if (status === "working" || status === "starting") return plainStep(progress?.current) ? `${place}${plainStep(progress?.current)}` : label;
   return label;
 }

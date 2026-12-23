@@ -4,8 +4,8 @@ import LanternView
 import Testing
 
 private func chat(_ slot: String, title: String? = "A thread", status: ChatStatus = .working, lead: String? = "main", preview: String? = nil,
-                  activeAt: Int = 1000, progress: RemoteThreadProgress? = nil, resolved: Bool? = nil) -> RemoteChat {
-    RemoteChat(activeAt: activeAt, coordinator: lead == nil ? true : nil, lastSeq: 1, lead: lead, preview: preview, progress: progress, project: "lantern",
+                  activeAt: Int = 1000, progress: RemoteThreadProgress? = nil, resolved: Bool? = nil, previewTool: String? = nil) -> RemoteChat {
+    RemoteChat(activeAt: activeAt, coordinator: lead == nil ? true : nil, lastSeq: 1, lead: lead, preview: preview, previewTool: previewTool, progress: progress, project: "lantern",
                resolved: resolved, slot: slot, status: status, title: title)
 }
 
@@ -68,7 +68,8 @@ struct ThreadOrderTests {
         #expect(plainStatus(chat("w1", preview: nil)) == nil)
         #expect(plainStatus(chat("w1", preview: "  ")) == nil)
         let parked = RemoteThreadProgress(done: 1, parked: true, step: "Waiting for the build", total: 3, waitingOn: "the release build")
-        #expect(plainStatus(chat("w1", status: .idle, progress: parked)) == "Waiting on the release build")
+        // What a job is called is a command's text more often than not: it is never said, only that the thread waits.
+        #expect(plainStatus(chat("w1", status: .idle, progress: parked)) == "Waiting on a background job")
         let parkedOnACommand = RemoteThreadProgress(done: 1, parked: true, step: nil, total: 3, waitingOn: "cargo test --manifest-path src-tauri/Cargo.toml")
         #expect(plainStatus(chat("w1", status: .idle, progress: parkedOnACommand)) == "Waiting on a background job")
     }
@@ -77,12 +78,40 @@ struct ThreadOrderTests {
         let commands = [
             "cd /Users/alyyakan/dev/lantern && cargo test", "/private/tmp/claude-501/run.sh now", "~/bin/disk-sweep --dry-run", "ls | wc -l",
             "FOO=bar npm test", "npm test -- --runInBand mobile/src/net", "open src-tauri/Cargo.toml", "git log -n 5",
+            "git push origin main", "echo hunter2", "-pSECRET", "token=abc", "mysql -pSECRET", "curl -H X-Key=abc https://x.dev",
         ]
         for raw in commands {
             #expect(plainStatus(chat("w1", preview: raw)) == nil, "\(raw)")
         }
         // Words that merely contain a slash are words.
         #expect(plainStatus(chat("w1", preview: "Deciding yes/no on the retry")) == "Deciding yes/no on the retry")
+    }
+
+    @Test func aToolsStepIsNeverEchoedWhateverTheToolIsCalled() {
+        // The Mac names the tool apart from the step: the verb comes from the name, and nothing of the step is said.
+        let known: [(String, String, String)] = [
+            ("Bash", "Bash git push origin main", "Running a command"),
+            ("Bash", "Bash echo hunter2", "Running a command"),
+            ("Bash", "Bash mysql -pSECRET", "Running a command"),
+            ("Bash", "Bash export token=abc", "Running a command"),
+            ("Read", "Read /Users/alyyakan/.ssh/config", "Reading files"),
+            ("ToolSearch", "ToolSearch select:Read,Edit password", "Using a tool"),
+            ("ExitPlanMode", "ExitPlanMode Deploy to prod with key hunter2", "Using a tool"),
+            ("mcp__lantern__todo_add", "mcp__lantern__todo_add buy milk", "Using a tool"),
+            ("SomethingNew", "SomethingNew the launch code is hunter2", "Using a tool"),
+        ]
+        for (tool, raw, plain) in known {
+            #expect(plainStatus(chat("w1", preview: raw, previewTool: tool)) == plain, "\(raw)")
+        }
+        // From a Mac that doesn't name it, a line that starts like a tool name is the tool's step too.
+        for raw in ["ToolSearch select:Read,Edit password", "ExitPlanMode Deploy to prod with key hunter2", "TaskOutput hunter2", "mcp__x__y hunter2"] {
+            #expect(plainStatus(chat("w1", preview: raw)) == "Using a tool", "\(raw)")
+        }
+        // The thread's own words, with the tool name saying it is not a step, still show.
+        #expect(plainStatus(chat("w1", preview: "Built the form and ran its tests.")) == "Built the form and ran its tests.")
+        // A parked thread never says what it waits on, however plain the text reads.
+        let parked = RemoteThreadProgress(done: 0, parked: true, step: nil, total: 1, waitingOn: "the password reset email")
+        #expect(plainStatus(chat("w1", status: .idle, progress: parked)) == "Waiting on a background job")
     }
 
     @Test func theRowsSubtitleSourceIsThePlainLine() {

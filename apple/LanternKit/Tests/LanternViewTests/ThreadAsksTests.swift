@@ -110,4 +110,17 @@ struct ThreadAsksTests {
         }
         #expect(current == "c")
     }
+
+    @Test func theStackForgetsTheCardsThatWentAway() {
+        var heights: [String: Double] = ["a": 70, "b": 92, "c": 70]
+        // b is answered: only a and c are remembered.
+        heights = keepingCards(heights, ids: ["a", "c"])
+        #expect(heights == ["a": 70, "c": 70])
+        // A new card d arrives and is measured, then every card goes: nothing is left.
+        heights["d"] = 80
+        heights = keepingCards(heights, ids: ["a", "c", "d"])
+        #expect(heights.count == 3)
+        heights = keepingCards(heights, ids: [])
+        #expect(heights.isEmpty)
+    }
 }

@@ -13,4 +13,59 @@ struct ChatPanelTests {
         // No panel: the sidebar stays whatever the width.
         #expect(hidesSidebar(panelOpen: false, windowWidth: 834) == false)
     }
+
+    @Test func aPanelNeedsTheChatsMinimumBesideIt() {
+        #expect(panelFitsBeside(room: 820))
+        #expect(panelFitsBeside(room: 1180))
+        #expect(!panelFitsBeside(room: 819))
+        #expect(!panelFitsBeside(room: 0))
+    }
+
+    @Test func theSidebarOnlySlidesAwayWhereThePanelThenFits() {
+        #expect(hidesSidebar(panelOpen: true, windowWidth: 820))
+        #expect(hidesSidebar(panelOpen: true, windowWidth: 1024))
+        #expect(!hidesSidebar(panelOpen: true, windowWidth: 819))
+        #expect(!hidesSidebar(panelOpen: true, windowWidth: 700))
+        #expect(!hidesSidebar(panelOpen: true, windowWidth: 1100))
+        #expect(!hidesSidebar(panelOpen: false, windowWidth: 900))
+    }
+
+    @Test func aSidebarBroughtBackLeavesThePanelASheet() {
+        // 900 points wide, the panel open, the sidebar hidden: the chat has the window.
+        #expect(panelFitsBeside(room: panelRoom(measured: 900, window: 900, settling: false)))
+        // The user taps the sidebar button: the chat's column is 540 and the window is still 900. That is a sheet, not a chat 140 wide.
+        #expect(!panelFitsBeside(room: panelRoom(measured: 540, window: 900, settling: false)))
+        // The sidebar goes again: beside once more.
+        #expect(panelFitsBeside(room: panelRoom(measured: 900, window: 900, settling: false)))
+    }
+
+    @Test func aPanelOpeningUnderASidebarThatIsAboutToGoIsNotASheetFirst() {
+        // Opening in a 900 point window with the sidebar still there: for the moment the sidebar slides away it is beside, not a sheet that
+        // gives way a moment later.
+        #expect(panelFitsBeside(room: panelRoom(measured: 540, window: 900, settling: true)))
+        // A window with no room for a panel at all is a sheet from the start, and its sidebar stays.
+        #expect(!panelFitsBeside(room: panelRoom(measured: 560, window: 700, settling: true)))
+        // A window wide enough to keep its sidebar: its column is the room.
+        #expect(!panelFitsBeside(room: panelRoom(measured: 700, window: 1180, settling: true)))
+        #expect(panelFitsBeside(room: panelRoom(measured: 840, window: 1180, settling: true)))
+    }
+
+    @Test func aDockedCardIsNeverTallerThanWhatShows() {
+        #expect(dockLimit(visibleHeight: 0) == nil)
+        #expect(dockLimit(visibleHeight: 800) == 704)
+        // A phone on its side with the keyboard up: 160 points show. The old floor of 220 put the card under the bar.
+        #expect(dockLimit(visibleHeight: 160) == 80)
+        for visible in stride(from: 1.0, through: 1000, by: 7) {
+            let limit = dockLimit(visibleHeight: visible)!
+            #expect(limit <= visible, "\(visible)")
+            #expect(limit > 0, "\(visible)")
+        }
+        // Growing the area never shrinks the card.
+        var last = 0.0
+        for visible in stride(from: 1.0, through: 1000, by: 1) {
+            let limit = dockLimit(visibleHeight: visible)!
+            #expect(limit >= last)
+            last = limit
+        }
+    }
 }

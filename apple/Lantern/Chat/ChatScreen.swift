@@ -342,10 +342,10 @@ struct ChatScreen: View {
         }
     }
 
-    /// The tallest a docked card may be: the chat's own area less a strip of it, so the card never outgrows the screen (a tall
-    /// question, a big keyboard, a small phone, a landscape one): past that it scrolls inside itself.
+    /// The tallest a docked card may be: the chat's own area less a strip of it, and never more than the area (see `dockLimit`): past
+    /// that it scrolls inside itself.
     private var dockLimit: CGFloat? {
-        visibleHeight > 0 ? max(220, visibleHeight - 96) : nil
+        LanternView.dockLimit(visibleHeight: Double(visibleHeight)).map { CGFloat($0) }
     }
 
     /// Whether the Mac sends progress, stories and merge sheets (a fixture has no Mac, so it says yes).
@@ -920,7 +920,6 @@ struct WakeBar: View {
 /// beside the chat has no such container. (A phone never shows this panel: it opens Changes in its own sheet.)
 private struct PanelBeside<Panel: View>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static var panelWidth: CGFloat { 400 }
     let wide: Bool
     @Binding var shown: Bool
     let panel: () -> Panel
@@ -933,16 +932,17 @@ private struct PanelBeside<Panel: View>: ViewModifier {
 
     /// How wide the chat's own column is, measured outside the panel's inset (0 until measured).
     @State private var room: CGFloat = 0
-    /// The panel stands beside the chat only where the chat keeps a readable column; narrower (Lantern beside another app) it opens
-    /// in a sheet, as the inspector did by itself. A window under 1100 points slides its sidebar away when a panel opens (see
-    /// `hidesSidebar`), so the chat then has the whole window; a wider one keeps its sidebar, and the column measured here is the room.
+    /// The panel has only just opened: the sidebar that is about to slide away (see `hidesSidebar`) still takes its room.
+    @State private var settling = false
+    @State private var settle: Task<Void, Never>?
+
+    /// The panel stands beside the chat only where the chat keeps a readable column next to it: the room it has, once any sidebar that is
+    /// about to slide away has gone, less the panel is at least `PanelSize.chatMinimum`. Else (Lantern beside another app, or the
+    /// sidebar brought back over a panel) it opens in a sheet, and is beside again when the room returns.
     private var beside: Bool {
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first { $0.isKeyWindow }?.bounds.width }.first ?? 0
-        let enough = Self.panelWidth + Self.chatMinimum
-        if window > 0, window < 1100 { return window >= enough }
-        return room == 0 || room >= enough
+        return panelFitsBeside(room: panelRoom(measured: Double(room), window: Double(window), settling: settling))
     }
-    private static var chatMinimum: CGFloat { 420 }
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -950,12 +950,12 @@ private struct PanelBeside<Panel: View>: ViewModifier {
             // The chat keeps its identity and is handed one fixed width (a stack beside it would ask it for its ideal size
             // several times over, and a long chat laid out that way never finished): it is inset, and the panel lies in the room left.
             content
-                .padding(.trailing, shown && beside ? Self.panelWidth + 1 : 0)
+                .padding(.trailing, shown && beside ? PanelSize.width : 0)
                 .overlay(alignment: .trailing) {
                     if shown && beside {
                         HStack(spacing: 0) {
                             Divider()
-                            panel().frame(width: Self.panelWidth)
+                            panel().frame(width: PanelSize.width - 1)
                         }
                         .frame(maxHeight: .infinity)
                         .transition(.move(edge: .trailing))
@@ -963,6 +963,16 @@ private struct PanelBeside<Panel: View>: ViewModifier {
                 }
                 .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: shown)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
+                .onChange(of: shown) { _, open in
+                    settle?.cancel()
+                    settling = open
+                    guard open else { return }
+                    // The sidebar's slide takes about 0.3 s: after it, the column measured is the room, whatever happens to the sidebar.
+                    settle = Task {
+                        try? await Task.sleep(for: .milliseconds(600))
+                        if !Task.isCancelled { settling = false }
+                    }
+                }
                 .sheet(isPresented: Binding(get: { shown && !beside }, set: { if !$0 { shown = false } })) {
                     panel().presentationDetents([.large])
                 }
