@@ -29,6 +29,9 @@
             if requested == .chat, at == "photos" { return "a" }
             // `-at paste`: a chat with a long paste and a code block held above its box, and a long message of yours in it.
             if requested == .chat, at == "paste" { return "a" }
+            // `-at codemsg`: messages of yours with code in them (words and a block, a block alone, a long line); `-at codelong`:
+            // a long block (cut, with Show all) under a long stretch of words.
+            if requested == .chat, at == "codemsg" || at == "codelong" { return "a" }
             // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
             if requested == .chat, at == "quiet" { return "a" }
             // `-at addcode` (`addcode-file`): the same quiet chat, with its Add code sheet open on Paste (From a file).
@@ -550,6 +553,11 @@
                 fill(m)
                 m.drafts.save("a", "What's wrong with this screen?")
                 m.drafts.setPhotos("a", [Self.samplePhoto(.systemOrange), Self.samplePhoto(.systemTeal)].compactMap { $0 })
+            case .chat where Fixture.at == "codemsg" || Fixture.at == "codelong":
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                m.sync.flush()
+                m.sync.pretend(chatView(), for: "a")
             case .chat where Fixture.at == "paste":
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
@@ -811,6 +819,25 @@
                 you("u1", Fixture.samplePaste, at: now - 6 * min),
                 said("a1", "That is a lot for one message — the card keeps the chat readable. Tap it if you need all of it."),
                 .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 9_000)),
+            ]
+            return v
+        }
+        // `-at codemsg` and `-at codelong`: your own messages with code in them.
+        if Fixture.requested == .chat, Fixture.at == "codemsg" {
+            v.items = [
+                you("u1", "Why does this not build?\n\n```swift\nfunc something() {\n  print(\"testing\")\n}\n```", at: now - 9 * min),
+                said("a1", "It builds as it is. The straight quotes matter: curly ones would stop the compiler."),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 9_000)),
+                you("u2", "```swift\nlet answer = 42\n```", at: now - 4 * min),
+                you("u3", "And this one:\n\n```sh\nxcodebuild -project apple/Lantern.xcodeproj -scheme Lantern -configuration Release -destination 'generic/platform=iOS' build\n```", at: now - min),
+            ]
+            return v
+        }
+        if Fixture.requested == .chat, Fixture.at == "codelong" {
+            let words = String(repeating: "Please keep the retry loop as it is and only change how long it waits. ", count: 8)
+            let code = (1 ... 30).map { "let wait\($0) = min(cap, base * pow(2, \($0)))" }.joined(separator: "\n")
+            v.items = [
+                you("u1", words + "\n\n" + fenced(code, lang: "swift", from: CodeFrom(path: "apple/LanternKit/Sources/LanternSync/Backoff.swift", start: 1, end: 30)), at: now - 2 * min),
             ]
             return v
         }

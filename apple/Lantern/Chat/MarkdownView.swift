@@ -433,11 +433,24 @@ struct CodeBlockView: View {
     let code: CodeBlock
     /// Set in the chat: the code can be selected where it is (see MarkdownView.message).
     var message: String?
+    /// As wide as its code asks, not the whole width: a card in your own message.
+    var hug = false
+    /// What is shown of a block that is cut (Copy still copies all of it), and the way to the rest.
+    var preview: String?
+    var showAll: (() -> Void)?
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
     @State private var copied = false
 
     var body: some View {
+        if hug {
+            Hug { card }
+        } else {
+            card
+        }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(header)
@@ -470,15 +483,26 @@ struct CodeBlockView: View {
             Rectangle().fill(theme.line).frame(height: 1)
             ScrollView(.horizontal, showsIndicators: false) {
                 if let message {
-                    SelectableText(text: ProseStyle(theme: theme, size: size).code(code.text), message: message, noWrap: true)
+                    SelectableText(text: ProseStyle(theme: theme, size: size).code(preview ?? code.text), message: message, noWrap: true)
                         .padding(12)
                 } else {
-                    Text(code.text)
+                    Text(preview ?? code.text)
                         .font(.lantern(.mono))
                         .foregroundStyle(theme.ink)
                         .fixedSize(horizontal: true, vertical: true)
                         .padding(12)
                 }
+            }
+            if let showAll {
+                Rectangle().fill(theme.line).frame(height: 1)
+                Button(action: showAll) {
+                    Text("Show all \(sizeOf(code.text))")
+                        .font(.lantern(.footnote).weight(.semibold))
+                        .foregroundStyle(theme.accentInk)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
         .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -489,6 +513,20 @@ struct CodeBlockView: View {
         guard let title = code.title else { return code.lang.isEmpty ? "code" : code.lang }
         guard let start = code.start else { return title }
         return code.end.map { "\(title):\(start)–\($0)" } ?? "\(title):\(start)"
+    }
+}
+
+/// What it holds at the width that asks for, and no wider than the room. (`fixedSize` would leave the rules and the header
+/// inside at their own narrow widths.)
+private struct Hug: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let asked = view.sizeThatFits(.unspecified).width
+        return view.sizeThatFits(ProposedViewSize(width: min(asked, proposal.width ?? asked), height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 

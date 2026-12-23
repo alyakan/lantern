@@ -122,18 +122,11 @@ struct UserBubble: View {
                 .accessibilityLabel(photosLabel(item.thumbs.count))
             }
             if !item.text.isEmpty {
-                HStack {
-                    Spacer(minLength: 48)
-                    if isLong(item.text) {
-                        longBubble
-                    } else {
-                        // Selectable where it is, as a reply is (see SelectableText). Faint while it is being taken; fully there once it was.
-                        let faint = item.sending || item.held
-                        PlainBubble(text: item.text)
-                            .opacity(flying ? 0 : faint ? 0.6 : 1)
-                            .animation(.smooth(duration: 0.3), value: faint)
-                            .flightTarget(flights, row: "u-\(item.id)", flying: flying, dim: faint ? 0.6 : 1)
-                    }
+                let parts = messageParts(item.text)
+                if case .prose = parts.first, parts.count == 1 {
+                    plain
+                } else {
+                    withCode(parts)
                 }
             }
             if let failed = item.failed {
@@ -161,24 +154,81 @@ struct UserBubble: View {
         }
         .padding(.top, 8)
         .sheet(item: $reading) { read in
-            PastedSheet(text: read.text).themed()
+            PastedSheet(text: read.text, title: read.title).themed()
         }
     }
 
+    /// Faint while the message is being taken; fully there once it was.
+    private var faint: Bool { item.sending || item.held }
+
+    /// A message of words alone.
+    private var plain: some View {
+        HStack {
+            Spacer(minLength: 48)
+            if isLong(item.text) {
+                longBubble(item.text)
+            } else {
+                // Selectable where it is, as a reply is (see SelectableText).
+                PlainBubble(text: item.text)
+                    .opacity(flying ? 0 : faint ? 0.6 : 1)
+                    .animation(.smooth(duration: 0.3), value: faint)
+                    .flightTarget(flights, row: "u-\(item.id)", flying: flying, dim: faint ? 0.6 : 1)
+            }
+        }
+    }
+
+    /// A message with code in it: the words in bubbles as ever, each block of code in a card of its own, all on the right.
+    /// It doesn't fly from the box (see ChatScreen.send): it comes in as its row does.
+    private func withCode(_ parts: [MessagePart]) -> some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                switch part {
+                case let .prose(words):
+                    if isLong(words) {
+                        longBubble(words)
+                    } else {
+                        PlainBubble(text: words, message: item.text)
+                            .opacity(faint ? 0.6 : 1)
+                    }
+                case let .code(code):
+                    codeCard(code)
+                        .opacity(faint ? 0.6 : 1)
+                }
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: faint)
+        .padding(.leading, 48)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// A block of code you sent, drawn as a reply's is, as wide as its code. A long one shows its start and opens whole.
+    private func codeCard(_ code: CodeBlock) -> some View {
+        let preview = codePreview(code.text)
+        let language = codeLangs.first { !$0.id.isEmpty && $0.id == code.lang }?.label ?? code.lang
+        let name = code.title.map { nameAndDir($0).name }
+        return CodeBlockView(
+            code: code, message: item.text, hug: true, preview: preview.cut ? preview.text : nil,
+            showAll: preview.cut ? { reading = PastedRead(text: code.text, title: name ?? (language.isEmpty ? "Code" : language)) } : nil
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(language.isEmpty ? "Code" : "\(language) code"), \(sizeOf(code.text))")
+    }
+
     /// A message too long for the chat: its first lines in the bubble, a line saying what it is, and a tap that opens all of it.
-    /// A long press copies the whole message, as a short one's selection does.
-    private var longBubble: some View {
+    /// A long press copies the whole message, as a short one's selection does. (With code in it, `words` is the long stretch of
+    /// words, which the tap opens.)
+    private func longBubble(_ words: String) -> some View {
         Button {
-            reading = PastedRead(text: item.text)
+            reading = PastedRead(text: words)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(previewOf(item.text, lines: 5))
+                Text(previewOf(words, lines: 5))
                     .font(.lantern(.body))
                     .foregroundStyle(theme.ink)
                     .lineLimit(5)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Pasted text · \(sizeOf(item.text))")
+                Text("Pasted text · \(sizeOf(words))")
                     .font(.lantern(.caption))
                     .foregroundStyle(theme.muted)
             }
@@ -192,8 +242,8 @@ struct UserBubble: View {
                 UIPasteboard.general.string = item.text
             }
         }
-        .opacity(item.sending || item.held ? 0.6 : 1)
-        .accessibilityLabel("Long message, \(sizeOf(item.text))")
+        .opacity(faint ? 0.6 : 1)
+        .accessibilityLabel("Long message, \(sizeOf(words))")
         .accessibilityHint("Opens all of it")
     }
 }
@@ -201,13 +251,15 @@ struct UserBubble: View {
 /// A short message's bubble: what a message you sent is, and what flies from the box to become it.
 struct PlainBubble: View {
     let text: String
+    /// What the selection's Copy Message copies, when this is only part of a message (nil: these words).
+    var message: String?
     /// How much of the bubble's colour is there (the flight brings it in as the message leaves the box).
     var fill = 1.0
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        SelectableText(text: ProseStyle(theme: theme, size: size).plain(text), message: text, hug: true)
+        SelectableText(text: ProseStyle(theme: theme, size: size).plain(text), message: message ?? text, hug: true)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(theme.raised.opacity(fill), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
