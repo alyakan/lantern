@@ -22,25 +22,52 @@ type Confirming = "failed" | "running" | null;
 /**
  * Approving a proposal: `approve` merges; `onApprove` first lets tests that passed, never ran, or are out of date (the branch
  * changed since) through, and asks once more (`setConfirming`) over ones still going or that failed on this very branch.
+ * A yes is only ever to the proposal as it was on screen: one that changes takes the question with it.
  */
-function approvalOf(proposal: MergeProposal, tests: ReturnType<typeof useMergeTests>, actions: ReturnType<typeof useNodeActions>, setBusy: (b: boolean) => void, setConfirming: (c: Confirming) => void) {
+function useApproval(proposal: MergeProposal, tests: ReturnType<typeof useMergeTests>, actions: ReturnType<typeof useNodeActions>) {
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<Confirming>(null);
+  // The tests are being looked at again: a second press, or another answer, says nothing until that is back.
+  const [checking, setChecking] = useState(false);
+  const looking = useRef(false);
+  const alive = useRef(true);
+  const shown = JSON.stringify([proposal.status, proposal.problem, proposal.attempts, proposal.commits, proposal.files.length, proposal.uncommitted]);
+  const latest = useRef(shown);
+  latest.current = shown;
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  // Whatever came of an approval (merged, conflicts, a checkout with changes), the buttons come back to answer again.
+  useEffect(() => setBusy(false), [proposal.status, proposal.problem, proposal.attempts]);
+  useEffect(() => setConfirming(null), [shown]);
   const approve = () => {
     setBusy(true);
     actions.approveMerge(proposal.worker);
   };
   const onApprove = () => {
+    if (looking.current) return;
     const last = tests.info?.last;
     if (tests.going) return setConfirming("running");
     if (!last || last.stale || last.result === "passed") return approve();
+    looking.current = true;
+    setChecking(true);
     // Looked at again first: a thread may have fixed the branch since the user last looked at the card.
     void tests.refresh().then((fresh) => {
+      looking.current = false;
+      // Gone from the screen: nothing is merged behind the user's back.
+      if (!alive.current) return;
+      setChecking(false);
+      if (latest.current !== shown) return;
       const now = fresh ?? tests.info;
       if (now?.running) setConfirming("running");
       else if (now?.last && !now.last.stale && now.last.result !== "passed") setConfirming("failed");
       else approve();
     });
   };
-  return { approve, onApprove };
+  return { busy, checking, confirming, setConfirming, approve, onApprove };
 }
 
 /**
@@ -49,15 +76,8 @@ function approvalOf(proposal: MergeProposal, tests: ReturnType<typeof useMergeTe
  */
 export function useMergeApproval(proposal: MergeProposal) {
   const actions = useNodeActions();
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<Confirming>(null);
   const tests = useMergeTests(proposal.worker, proposal.status === "open", [proposal.commits, proposal.files.length, proposal.uncommitted, proposal.attempts, proposal.problem]);
-  useEffect(() => {
-    setBusy(false);
-    setConfirming(null);
-  }, [proposal.status, proposal.problem, proposal.attempts]);
-  const { approve, onApprove } = approvalOf(proposal, tests, actions, setBusy, setConfirming);
-  return { busy, confirming, setConfirming, approve, onApprove, tests, review: () => actions.reviewMerge(proposal.worker), decline: () => actions.declineMerge(proposal.worker) };
+  return { ...useApproval(proposal, tests, actions), tests, review: () => actions.reviewMerge(proposal.worker), decline: () => actions.declineMerge(proposal.worker) };
 }
 
 /**
@@ -66,7 +86,6 @@ export function useMergeApproval(proposal: MergeProposal) {
  */
 export function MergeCard({ proposal }: { proposal: MergeProposal }) {
   const actions = useNodeActions();
-  const [busy, setBusy] = useState(false);
   const [declining, setDeclining] = useState(false);
   // Not an old one drawn again (the canvas swapping a card for a chat and back).
   const card = useRef<HTMLDivElement>(null);
@@ -77,19 +96,14 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
   const [showFiles, setShowFiles] = useState(false);
   // The files whose changes are opened under their names.
   const [opened, setOpened] = useState<string[]>([]);
-  // Asked once more before merging over tests that failed (or are still going).
-  const [confirming, setConfirming] = useState<Confirming>(null);
   const open = proposal.status === "open";
   const tests = useMergeTests(proposal.worker, open, [proposal.commits, proposal.files.length, proposal.uncommitted, proposal.attempts, proposal.problem]);
   // "Tidy up" on a merged branch: closes its agent, worktree and branch. Asked about first only when the check finds something to lose.
   const tidyMode = useTidyMode();
   const worker = useChatState(proposal.worker);
   const [tidy, setTidy] = useState<{ step: "idle" | "checking" | "closing" | "done" } | { step: "asking"; check: CloseCheck; working: boolean } | { step: "failed"; why: string }>({ step: "idle" });
-  // Whatever came of an approval (merged, conflicts, a checkout with changes), the buttons come back to answer again.
-  useEffect(() => {
-    setBusy(false);
-    setConfirming(null);
-  }, [proposal.status, proposal.problem, proposal.attempts]);
+  // Asked once more before merging over tests that failed (or are still going).
+  const { busy, checking, confirming, setConfirming, approve, onApprove } = useApproval(proposal, tests, actions);
 
   if (proposal.status === "declined") {
     // The user's own "not yet" stays until the lead proposes again; a proposal that changed under them says why it went.
@@ -153,7 +167,6 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
     );
   }
 
-  const { approve, onApprove } = approvalOf(proposal, tests, actions, setBusy, setConfirming);
   const added = proposal.files.reduce((n, f) => n + f.added, 0);
   const removed = proposal.files.reduce((n, f) => n + f.removed, 0);
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -267,11 +280,11 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
           <button className="merge-review" onClick={() => actions.reviewMerge(proposal.worker)}>
             Review diff
           </button>
-          <button className="merge-approve" disabled={busy || declining} onClick={onApprove}>
+          <button className="merge-approve" disabled={busy || checking || declining} onClick={onApprove}>
             {busy ? "Merging…" : proposal.problem ? "Try again" : "Approve merge"}
           </button>
           <button
-            disabled={busy || declining}
+            disabled={busy || checking || declining}
             onClick={() => {
               setDeclining(true);
               Promise.resolve(actions.declineMerge(proposal.worker)).finally(() => setDeclining(false));

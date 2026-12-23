@@ -171,10 +171,10 @@ export function ReadyToMerge({ proposal, story, onClose }: { proposal: MergeProp
           </div>
         ) : open ? (
           <div className="tp-actions rtm-actions">
-            <button type="button" className="tp-primary" disabled={m.busy} onClick={m.onApprove} title={testsFailed ? "Some tests it reported failed: you will be asked once more" : undefined}>
+            <button type="button" className="tp-primary" disabled={m.busy || m.checking} onClick={m.onApprove} title={testsFailed ? "Some tests it reported failed: you will be asked once more" : undefined}>
               {m.busy ? "Merging…" : proposal.problem ? "Try again" : "Merge to main"}
             </button>
-            <button type="button" className="tp-quiet" onClick={() => setSendingBack(true)}>
+            <button type="button" className="tp-quiet" disabled={m.checking} onClick={() => setSendingBack(true)}>
               Send back…
             </button>
             <button type="button" className="tp-quiet" onClick={onClose}>
