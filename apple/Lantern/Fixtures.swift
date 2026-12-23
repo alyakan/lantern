@@ -846,6 +846,7 @@
                 .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 9_000)),
                 you("u2", "```swift\nlet answer = 42\n```", at: now - 4 * min),
                 you("u3", "And this one:\n\n```sh\nxcodebuild -project apple/Lantern.xcodeproj -scheme Lantern -configuration Release -destination 'generic/platform=iOS' build\n```", at: now - min),
+                you("u4", "```to fix, run:\nnpm ci\nnpm test\n```", at: now - min),
             ]
             return v
         }
