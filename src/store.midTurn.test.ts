@@ -296,6 +296,13 @@ describe("a message with a picture, sent while a turn runs", () => {
     expect(s.pictures).toEqual({ 1: shot });
   });
 
+  it("gives no other message its picture, even one a phone sent that names the same number", () => {
+    const sent = ev(withPicture(), { kind: "user_text", text: "and [Image #1]", sent_by: "phone-1", images: 1 });
+    const s = ev(sent, crashed);
+    expect(s.queued).toEqual([text]);
+    expect(s.returned).toEqual([{ text: "and (Image #1)", why: "picture" }]);
+  });
+
   it("goes back to the box with its picture after a Stop", () => {
     const s = ev(ev(withPicture(), { kind: "turn_stopping" }), crashed);
     expect(s.returned).toEqual([{ text, why: "stopped" }]);

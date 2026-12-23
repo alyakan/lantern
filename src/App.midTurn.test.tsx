@@ -439,6 +439,24 @@ describe("sending from the Mac while Claude works", () => {
     type("what was [Image #1] again");
     await waitFor(() => expect(sends(calls)).toHaveLength(3));
     expect(sends(calls)[2].images).toBeUndefined();
+    expect(sends(calls)[2].text).toContain("what was (Image #1) again");
+  });
+
+  it("never lends a queued message's picture to another queued after it that only names its number", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await holdForSwitch();
+    await typeWithPicture("like this");
+    type("look [Image #1]");
+    const rows = await screen.findByLabelText("Queued messages");
+    await waitFor(() => expect(within(rows).getAllByRole("button", { name: "Stop and send" })).toHaveLength(2));
+    fireEvent.click(within(rows).getAllByRole("button", { name: "Stop and send" })[1]);
+    await endTurn();
+    await waitFor(() => expect(sends(calls).length).toBeGreaterThan(1), { timeout: 20_000 });
+    const last = sends(calls)[sends(calls).length - 1];
+    expect(last.text).toContain("look (Image #1)");
+    expect(last.text).toContain("like this [Image #1]");
+    expect(last.images).toEqual([SHOT]);
   });
 
   // Last: the turn the flush starts runs on in the mock, into whatever test came after.

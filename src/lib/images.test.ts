@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { batchOf, fitted, imagesIn, imageToken, nextImage, picturesIn, shrinkImage, type PastedImage } from "./images";
+import { batchOf, disown, fitted, imagesIn, imageToken, nextImage, picturesIn, shrinkImage, type PastedImage } from "./images";
 
 const a: PastedImage = { media_type: "image/png", data: "AAA" };
 const b: PastedImage = { media_type: "image/jpeg", data: "BBB" };
@@ -52,5 +52,20 @@ describe("shrinking a picture", () => {
     const image = await shrinkImage(new Blob(["x"]));
     expect(image?.media_type).toBe("image/jpeg");
     expect((image!.data.length / 4) * 3 * 4).toBeLessThanOrEqual(5 << 20);
+  });
+});
+
+describe("a token with no picture of its own", () => {
+  const a = { media_type: "image/png", data: "AAAA" };
+  it("is reworded so it can't take a picture another message holds, and its own stays", () => {
+    expect(disown("look [Image #1] and [Image #2]", { 2: a }, { 1: a, 2: a })).toBe("look (Image #1) and [Image #2]");
+  });
+
+  it("is left as typed when no message holds a picture by that number", () => {
+    expect(disown("what is [Image #7]?", {}, { 1: a })).toBe("what is [Image #7]?");
+  });
+
+  it("is reworded whatever is held when the message can't have its pictures at all", () => {
+    expect(disown("like [Image #1]", {})).toBe("like (Image #1)");
   });
 });

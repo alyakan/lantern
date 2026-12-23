@@ -12,7 +12,7 @@ import { localUrlIn } from "./lib/localUrl";
 import { readSkillNote } from "./lib/skillNote";
 import { NO_REVIEW, type ReviewSetting } from "./lib/reviewChain";
 import type { SavedChat } from "./lib/restore";
-import { imagesIn, picturesIn, type PastedImage } from "./lib/images";
+import { disown, imagesIn, picturesIn, type PastedImage } from "./lib/images";
 
 export interface EditInfo {
   path: string;
@@ -124,6 +124,8 @@ export type ChatItem =
       from?: string;
       /** How many pictures a paired phone sent with it (only their count is ever known here; they went to Claude). */
       images?: number;
+      /** Those pictures were pasted here, so they are here to send again (a phone's never are). */
+      pictured?: boolean;
     }
   | { type: "assistant"; id: string; text: string }
   /** The post-hook (see lib/chatHooks.ts) was sent: what follows it, up to the turn's end, is Claude doing it. `text` is the hook's words. */
@@ -670,9 +672,10 @@ type Returned = State["returned"][number];
 function keepUnread(state: State, again: boolean): State {
   const lost = state.items.filter((it): it is Extract<ChatItem, { type: "user" }> => it.type === "user" && state.unheard.includes(it.id) && !it.web && (!it.auto || !!it.click));
   if (!lost.length) return { ...state, unheard: [] };
-  const whole = (it: Extract<ChatItem, { type: "user" }>) => !it.images || imagesIn(it.text, state.pictures).length >= it.images;
+  const whole = (it: Extract<ChatItem, { type: "user" }>) => !it.images || (!!it.pictured && imagesIn(it.text, state.pictures).length >= it.images);
   const held = state.stopRequested ? [] : lost.filter(whole);
-  const boxed = lost.filter((it) => !it.click && !held.includes(it)).map((it): Returned => ({ text: it.text, draft: it.draft, why: whole(it) ? "stopped" : "picture" }));
+  // Words whose pictures aren't here are kept from naming another message's.
+  const boxed = lost.filter((it) => !it.click && !held.includes(it)).map((it): Returned => (whole(it) ? { text: it.text, draft: it.draft, why: "stopped" } : { text: disown(it.text, {}), draft: it.draft && disown(it.draft, {}), why: "picture" }));
   const texts = held.map((it) => it.text);
   const flavoured = lost.find((it) => it.switchedTo && (held.includes(it) || !it.click));
   return {
@@ -1132,7 +1135,7 @@ function reduce(state: State, action: Action): State {
       const midTurn = state.status === "running";
       const pictured = imagesIn(action.text, action.pictures ?? {}).length;
       const pictures = pictured ? { ...state.pictures, ...action.pictures } : state.pictures;
-      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(pictured ? { images: pictured } : {}), ...(action.auto ? { auto: true } : {}), ...(action.click ? { click: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
+      const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(pictured ? { images: pictured, pictured: true } : {}), ...(action.auto ? { auto: true } : {}), ...(action.click ? { click: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
       // A picked flavour went with this message.
       // The commands run since the last message went with this one (unless it's a slash command).
       const sent = takesShellContext(action.text) ? state.items.map((it): ChatItem => (it.type === "shell" && !it.shared ? { ...it, shared: true } : it)) : state.items;

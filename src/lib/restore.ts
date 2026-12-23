@@ -1,3 +1,4 @@
+import { disown } from "./images";
 import { draftOf, prependDraft } from "./paste";
 import { chatTitle, type AgentMeta } from "../sessions";
 import type { ReviewSetting } from "./reviewChain";
@@ -27,6 +28,8 @@ export interface SavedChat {
   folder: string;
   title: string;
   draft: string;
+  /** For a chat with no conversation and pictures in its text: what tells its pictures from another's (see draftKey). */
+  draftId?: string;
   /** The one on screen. */
   active: boolean;
   /** Absent for a chat that was not part of an orchestra. */
@@ -51,7 +54,8 @@ function withoutTeam(saved: SavedChat): SavedChat {
  * that are still unread. Quitting loses the claude that had them and the queue with the window, so they come back as text.
  */
 function withUnread(s: State, draft: string): string {
-  const unread = s.items.flatMap((it) => (it.type === "user" && s.unheard.includes(it.id) && !it.auto && !it.click && !it.web ? [it.draft ?? draftOf(it.text)] : []));
+  // (A phone's pictures were never here: its words name none of the ones that are.)
+  const unread = s.items.flatMap((it) => (it.type === "user" && s.unheard.includes(it.id) && !it.auto && !it.click && !it.web ? [it.images && !it.pictured ? disown(it.draft ?? draftOf(it.text), {}) : (it.draft ?? draftOf(it.text))] : []));
   const queued = s.queued.filter((q) => !s.clicks.includes(q)).map(draftOf);
   return [...unread, ...queued].reduceRight((box, text) => prependDraft(box, text), draft);
 }
@@ -60,7 +64,7 @@ function withUnread(s: State, draft: string): string {
  * One open chat as it is saved for the next launch, or null when it isn't worth bringing back: it has no conversation and
  * nothing typed, or it is an agent that can't come back inside its team.
  */
-export function savedChatOf(slot: string, slots: Record<string, State>, active: string, drafts: Record<string, string>, titles: Record<string, string>, agents: Record<string, AgentMeta> = {}): SavedChat | null {
+export function savedChatOf(slot: string, slots: Record<string, State>, active: string, drafts: Record<string, string>, titles: Record<string, string>, agents: Record<string, AgentMeta> = {}, draftIds: Record<string, string> = {}): SavedChat | null {
   const s = slots[slot];
   if (!s) return null;
   const draft = withUnread(s, drafts[slot]?.trim() ? drafts[slot] : "");
@@ -89,12 +93,14 @@ export function savedChatOf(slot: string, slots: Record<string, State>, active: 
     : meta && parentSession
       ? workerRole(meta, parentSession)
       : undefined;
-  return { sessionId, folder: s.folder, title: meta?.name ?? chatTitle(s, titles), draft, active: slot === active, ...(orchestra ? { orchestra } : {}) };
+  // With no conversation to name it by, a chat with pictures gets an id of its own, the same at every save.
+  const own = !sessionId && /\[Image #\d+\]/.test(draft) ? { draftId: (draftIds[slot] ??= crypto.randomUUID()) } : {};
+  return { sessionId, folder: s.folder, title: meta?.name ?? chatTitle(s, titles), draft, ...own, active: slot === active, ...(orchestra ? { orchestra } : {}) };
 }
 
 /** The open chats worth bringing back: those with a conversation or with text typed in their box. */
-export function chatsToSave(slots: Record<string, State>, active: string, drafts: Record<string, string>, titles: Record<string, string>, agents: Record<string, AgentMeta> = {}): SavedChat[] {
-  return Object.keys(slots).flatMap((slot) => savedChatOf(slot, slots, active, drafts, titles, agents) ?? []);
+export function chatsToSave(slots: Record<string, State>, active: string, drafts: Record<string, string>, titles: Record<string, string>, agents: Record<string, AgentMeta> = {}, draftIds: Record<string, string> = {}): SavedChat[] {
+  return Object.keys(slots).flatMap((slot) => savedChatOf(slot, slots, active, drafts, titles, agents, draftIds) ?? []);
 }
 
 /**

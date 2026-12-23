@@ -9,7 +9,7 @@ import { matchCommands } from "../lib/slash";
 import { listKey } from "../lib/listKey";
 import { waitsForTurnEnd } from "../lib/midTurn";
 import { insertPaths, onFileDrop } from "../lib/drop";
-import { IMAGES_MAX, imagesIn, imageToken, nextImage, picturesIn, shrinkImage, type PastedImage } from "../lib/images";
+import { disown, IMAGES_MAX, imagesIn, imageToken, nextImage, picturesIn, shrinkImage, type PastedImage } from "../lib/images";
 import { decodeDraft, encodeDraft, expandPastes, inUse, isBigPaste, nextNumber, placeholder as pasteToken, tokenBefore, type Pastes } from "../lib/paste";
 import { describeCommands, replaceTrigger, sections as menuSections, triggerAt, type MenuCommand } from "../lib/complete";
 import { CompletionMenu, type McpIssue } from "./CompletionMenu";
@@ -290,8 +290,10 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     const pictures = picturesIn(t, images.current);
     const sent = Object.keys(pictures).length > 0 ? pictures : undefined;
     if (running && (holds || waitsForTurnEnd(full))) {
-      queuedBox.current.set(full, { box: t, pastes: inUse(t, pastes.current) });
-      setQueued([...queued, full], sent);
+      // One that waits mustn't name a picture another waiting message holds (sendIn sees to those that go now).
+      const waits = disown(full, pictures, waitingPictures.current);
+      queuedBox.current.set(waits, { box: disown(t, pictures, waitingPictures.current), pastes: inUse(t, pastes.current) });
+      setQueued([...queued, waits], sent);
     } else {
       const draft = encodeDraft(t, inUse(t, pastes.current));
       if (sent) onSend(full, draft, sent);

@@ -116,7 +116,7 @@ import { PlanPaused } from "./components/PlanPaused";
 import { usePeek } from "./lib/peek";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
-import { batchOf, highestImage, imagesIn, picturesIn, type PastedImage } from "./lib/images";
+import { batchOf, disown, highestImage, imagesIn, picturesIn, type PastedImage } from "./lib/images";
 import { draftKey, loadKeptPictures, picturesSignature, picturesToKeep, saveKeptPictures, type KeptPictures } from "./lib/draftPictures";
 import { describeInput, docksInPlaceOfBox, PermissionCard } from "./components/PermissionCard";
 import { DockedPrompt } from "./components/QuestionCard";
@@ -342,6 +342,8 @@ export default function App() {
   const drafts = useRef<Record<string, string>>({});
   // And the pictures pasted into it, by their `[Image #n]`: in memory only (a draft saved for a restart keeps its text).
   const draftImages = useRef<Record<string, Record<number, PastedImage>>>({});
+  /** What tells an unsaved chat's pictures from another's (see draftKey), by slot. */
+  const draftIds = useRef<Record<string, string>>({});
   // Those of unsent text as they were kept for this launch (see lib/draftPictures.ts); null until they are read.
   const keptPictures = useRef<KeptPictures | null>(null);
   const [keptLoad] = useState(() => loadKeptPictures().then((kept) => (keptPictures.current = kept)));
@@ -680,6 +682,7 @@ export default function App() {
     delete ownPrefs.current[slot];
     delete drafts.current[slot];
     delete draftImages.current[slot];
+    delete draftIds.current[slot];
     delete relaunch.current[slot];
     api.closeSession(slot).catch(() => {});
   };
@@ -716,6 +719,7 @@ export default function App() {
     for (const slot of slots) {
       delete drafts.current[slot];
       delete draftImages.current[slot];
+      delete draftIds.current[slot];
       delete relaunch.current[slot];
       api.closeSession(slot).catch(() => {});
     }
@@ -1292,7 +1296,7 @@ export default function App() {
     for (const slot of [lead, ...asleep.filter((m) => m !== lead)]) {
       if (!now.has(slot)) continue;
       // Where each one is in the team now (a chat moved under a coordinator while asleep has the place it was given since).
-      const saved = asleep.includes(slot) ? savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents) : null;
+      const saved = asleep.includes(slot) ? savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents, draftIds.current) : null;
       if (!saved) continue;
       waking.current.add(slot);
       const ready = restoreInto(slot, saved, opened);
@@ -1581,13 +1585,18 @@ export default function App() {
   const restoreDraft = (slot: string, c: SavedChat) => {
     if (!c.draft) return;
     drafts.current[slot] = c.draft;
-    void keptLoad.then((kept) => {
+    if (c.draftId) draftIds.current[slot] = c.draftId;
+    else delete draftIds.current[slot];
+    const put = (kept: KeptPictures) => {
       const pictures = picturesIn(c.draft, kept[draftKey(c)] ?? {});
       const held = draftImages.current[slot] ?? {};
       if (Object.keys(pictures).every((n) => held[Number(n)])) return;
       draftImages.current[slot] = { ...pictures, ...held };
       setComposerEpoch((e) => e + 1);
-    });
+    };
+    // At once when they are read already, so no save in between sees this chat without them.
+    if (keptPictures.current) put(keptPictures.current);
+    else void keptLoad.then(put);
   };
 
   // A chat from last time, into `slot`: its conversation continued, or (typed but never sent) a new one in its folder;
@@ -1806,6 +1815,9 @@ export default function App() {
     const broken = map?.kind === "broken" && mapNoted.current[slot] !== map.page ? mapNote(map) : null;
     if (map?.kind === "broken" && broken) mapNoted.current[slot] = map.page;
     const kept = auto || byUser ? {} : picturesIn(text, pictures ?? {});
+    // A token that came with no picture (recalled, typed) must not pick up one another message holds.
+    text = disown(text, kept, chat?.pictures ?? {});
+    draft = draft && disown(draft, kept, chat?.pictures ?? {});
     const images = imagesIn(text, kept);
     to(slot)({ type: "user_sent", text, ...(images.length ? { pictures: kept } : {}), ...(auto ? { auto } : {}), ...(byUser ? { click: true } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
     // The user's own words, sent mid-turn, that don't reach the agent wait with what is held. (The queue goes as typed: not
@@ -2842,7 +2854,7 @@ export default function App() {
   // Saved as they change, so a crash or force-quit leaves them to restore too.
   // A chat still open in a folder that has since moved is saved where the folder is now.
   const saveOpen = () => {
-    save(toCurrentFolders(withOffered(chatsToSave(chats.slots, active, drafts.current, titles, chats.agents), offer), moves ?? []));
+    save(toCurrentFolders(withOffered(chatsToSave(chats.slots, active, drafts.current, titles, chats.agents, draftIds.current), offer), moves ?? []));
     savePictures();
   };
   // The pictures the saved text names, written only when they change; not before the last ones are read, which they'd replace.
@@ -2853,7 +2865,7 @@ export default function App() {
     if (nothing) return;
     const known = (slot: string, saved: SavedChat) => ({ ...kept[draftKey(saved)], ...chats.slots[slot].pictures, ...draftImages.current[slot] });
     const openNow = Object.keys(chats.slots).flatMap((slot) => {
-      const saved = savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents);
+      const saved = savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents, draftIds.current);
       return saved ? [{ saved, known: known(slot, saved) }] : [];
     });
     // Those still on offer keep theirs.
@@ -2871,7 +2883,7 @@ export default function App() {
   // A team goes to sleep as one, once every member has rested: its Lead's slot stands for it in the clock.
   const sleepSlots = (slots: string[], idleMs: number) => {
     // What each one is, saved before any of them is put to sleep (an agent's is its place in the team: its Lead's session).
-    const saved = Object.fromEntries(slots.map((slot) => [slot, savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents)]));
+    const saved = Object.fromEntries(slots.map((slot) => [slot, savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents, draftIds.current)]));
     for (const slot of slots) {
       const s = chats.slots[slot];
       // What it looked like when it went (sleep.log), to tell a chat that was idle from one that was at work.

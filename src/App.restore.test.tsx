@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { SavedChat } from "./lib/restore";
 
@@ -13,6 +13,13 @@ configure({ asyncUtilTimeout: 20_000 });
 // The diff and file viewers load lazily and may still ask for its theme names before a test ends.
 vi.mock("./monaco", () => ({ LIGHT_THEME: "lantern-light", DARK_THEME: "lantern-dark" }));
 vi.mock("@monaco-editor/react", () => ({ default: () => null, DiffEditor: () => null, loader: { config: () => {} } }));
+
+// Shrinking a pasted picture takes a canvas, which jsdom hasn't.
+const shrunk: { next: number } = { next: 0 };
+vi.mock("./lib/images", async (actual) => ({
+  ...(await actual<typeof import("./lib/images")>()),
+  shrinkImage: async () => ({ media_type: "image/png", data: `picture${++shrunk.next}` }),
+}));
 
 // What was kept of the unsent pictures (IndexedDB in the app, which jsdom hasn't).
 const stored: { current: Record<string, unknown> } = { current: {} };
@@ -681,6 +688,35 @@ describe("unsent pictures across a restart", () => {
     const ask = screen.queryByRole("group", { name: /^Close Add retries/ });
     if (ask) fireEvent.click(within(ask).getAllByRole("button").find((b) => /close/i.test(b.textContent ?? ""))!);
     await waitFor(() => expect(stored.current).toEqual({}));
+  });
+
+  it("stay apart for two new chats in one folder, each with its own", async () => {
+    localStorage.setItem("session.openChats", JSON.stringify([{ sessionId: "9b7e01", folder: FOLDER, title: "Retry transient fetch errors", draft: "", active: true }]));
+    stored.current = {};
+    shrunk.next = 0;
+    await launch();
+    fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
+    const box = () => screen.getByRole("textbox", { name: "Message to Claude" });
+    const ready = () => waitFor(() => expect(box().getAttribute("placeholder")).toBe("Ask Claude…"));
+    const paste = async () => {
+      await ready();
+      const file = new File(["png"], "image.png", { type: "image/png" });
+      await act(async () => {
+        fireEvent.paste(box(), { clipboardData: { files: [file], getData: () => "" } });
+      });
+    };
+    const newChat = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "New chat in acme-api" }));
+      await waitFor(() => expect(box()).toHaveValue(""));
+    };
+    // A new chat is only a second one beside another when the one on screen has messages.
+    const past = await screen.findByRole("button", { name: /^Add retries with backoff/ });
+    await newChat();
+    await paste();
+    fireEvent.click(past);
+    await newChat();
+    await paste();
+    await waitFor(() => expect(Object.values(stored.current).map((p) => (p as Record<number, { data: string }>)[1]?.data).sort()).toEqual(["picture1", "picture2"]));
   });
 
   it("come back with the text, and go with it", async () => {

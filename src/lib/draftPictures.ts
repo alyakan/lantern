@@ -8,8 +8,9 @@ import type { SavedChat } from "./restore";
 /** By chat (see draftKey), then by the `[Image #n]` in its text. */
 export type KeptPictures = Record<string, Record<number, PastedImage>>;
 
-/** What a saved chat's pictures are kept under: its conversation, or for one that has none yet, its folder and text. */
-export const draftKey = (c: SavedChat): string => c.sessionId ?? `${c.folder}\n${c.draft}`;
+/** What a saved chat's pictures are kept under: its conversation, or for one that has none yet, the id it was saved with
+ * (one saved before there were such ids: its folder and text). */
+export const draftKey = (c: SavedChat): string => c.sessionId ?? c.draftId ?? `${c.folder}\n${c.draft}`;
 
 /** What to keep: for each chat saved with text that names pictures it has (`known`), those pictures. */
 export function picturesToKeep(chats: { saved: SavedChat; known: Record<number, PastedImage> }[]): KeptPictures {

@@ -60,6 +60,14 @@ export function picturesIn(text: string, kept: Record<number, PastedImage>): Rec
   return out;
 }
 
+/**
+ * `text` with each token that isn't one of the message's `own` pictures reworded, so it can never take a picture that
+ * another message holds (`held`; left out: whatever is held, as for a message whose pictures were never here).
+ */
+export function disown(text: string, own: Record<number, PastedImage>, held?: Record<number, PastedImage>): string {
+  return text.replace(/\[Image #(\d+)\]/g, (token, n) => (!own[Number(n)] && (!held || held[Number(n)]) ? `(Image #${n})` : token));
+}
+
 /** How many of `texts`, from the first, can be joined into one message: as many as their pictures allow, and at least one. */
 export function batchOf(texts: string[], kept: Record<number, PastedImage>): number {
   let count = 0;

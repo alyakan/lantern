@@ -20,6 +20,20 @@ describe("the pictures of unsent text, kept for the next launch", () => {
     expect(draftKey(chat({ draft: "one" }))).toBe(draftKey(chat({ draft: "two" })));
   });
 
+  it("stay apart for two new chats in one folder with the same text", () => {
+    const fresh = (draftId: string) => chat({ sessionId: null, draft: "[Image #1] ", draftId });
+    const kept = picturesToKeep([
+      { saved: fresh("one"), known: { 1: a } },
+      { saved: fresh("two"), known: { 1: b } },
+    ]);
+    expect(kept[draftKey(fresh("one"))]).toEqual({ 1: a });
+    expect(kept[draftKey(fresh("two"))]).toEqual({ 1: b });
+  });
+
+  it("are still found for a new chat saved before it had an id of its own", () => {
+    expect(draftKey(chat({ sessionId: null, draft: "one" }))).toBe("/p\none");
+  });
+
   it("are written again when a picture is replaced under the same number", () => {
     expect(picturesSignature({ s: { 1: a } })).not.toBe(picturesSignature({ s: { 1: b } }));
     expect(picturesSignature({ s: { 1: a } })).toBe(picturesSignature({ s: { 1: { ...a } } }));
