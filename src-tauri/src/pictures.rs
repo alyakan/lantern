@@ -236,6 +236,8 @@ fn imageio_size(bytes: &[u8]) -> Option<(u32, u32)> {
         fn CFDictionaryGetValue(dictionary: Ref, key: Ref) -> Ref;
         fn CFNumberGetValue(number: Ref, kind: isize, value: *mut c_void) -> u8;
         fn CFRelease(object: Ref);
+        fn CFGetTypeID(object: Ref) -> usize;
+        fn CFNumberGetTypeID() -> usize;
     }
     #[link(name = "ImageIO", kind = "framework")]
     extern "C" {
@@ -267,7 +269,7 @@ fn imageio_size(bytes: &[u8]) -> Option<(u32, u32)> {
         let side = |key: Ref| {
             let number = CFDictionaryGetValue(properties, key);
             let mut value = 0i64;
-            (!number.is_null() && CFNumberGetValue(number, INT64, std::ptr::from_mut(&mut value).cast()) != 0).then(|| u32::try_from(value).ok()).flatten().filter(|side| *side > 0)
+            (!number.is_null() && CFGetTypeID(number) == CFNumberGetTypeID() && CFNumberGetValue(number, INT64, std::ptr::from_mut(&mut value).cast()) != 0).then(|| u32::try_from(value).ok()).flatten().filter(|side| *side > 0)
         };
         let size = side(kCGImagePropertyPixelWidth).zip(side(kCGImagePropertyPixelHeight));
         CFRelease(properties);
