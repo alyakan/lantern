@@ -314,14 +314,6 @@ struct ShipConfirm: View {
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .padding(20)
-            }
-            .background(theme.ground)
-            // The button stays at the foot, so the half-height sheet and a large text size never cut it off.
-            .scrollEdgeEffectStyle(.hard, for: .bottom)
-            .safeAreaBar(edge: .bottom, spacing: 0) {
-                VStack(spacing: 8) {
                     Button {
                         Task { await confirm() }
                     } label: {
@@ -338,10 +330,9 @@ struct ShipConfirm: View {
                     .disabled(starting)
                     Text("Face ID asks next.").font(.lantern(.footnote)).foregroundStyle(theme.muted).frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+                .padding(20)
             }
+            .background(theme.ground)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
             }
