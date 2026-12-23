@@ -117,7 +117,7 @@ import { usePeek } from "./lib/peek";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
 import { batchOf, disown, highestImage, IMAGES_MAX, imagesIn, nextImage, picturesIn, renumbered, withTokens, type PastedImage } from "./lib/images";
-import { insertPaths, type LateDrop } from "./lib/drop";
+import { insertPaths, type LateDrop, lateNote } from "./lib/drop";
 import { fetchSent, keepSent } from "./lib/sentPictures";
 import type { SentWith } from "./components/ChatStream";
 import { draftKey, loadKeptPictures, picturesSignature, picturesToKeep, saveKeptPictures, type KeptPictures } from "./lib/draftPictures";
@@ -348,6 +348,8 @@ export default function App() {
   // reading.
   const addingBy = useRef<Record<string, number>>({});
   const boxes = useRef<Record<string, (late: LateDrop) => void>>({});
+  // What a drop couldn't add while its chat had no box on screen, for the next one to say.
+  const lateNotes = useRef<Record<string, string>>({});
   const draftImages = useRef<Record<string, Record<number, PastedImage>>>({});
   /** What tells an unsaved chat's pictures from another's (see draftKey), by slot. */
   const draftIds = useRef<Record<string, string>>({});
@@ -690,17 +692,18 @@ export default function App() {
     delete drafts.current[slot];
     delete draftImages.current[slot];
     delete draftIds.current[slot];
+    delete lateNotes.current[slot];
     delete relaunch.current[slot];
     api.closeSession(slot).catch(() => {});
   };
 
   /**
    * Leaving a chat keeps it open (running or not) so switching back is instant; only an empty chat with nothing typed
-   * is closed. Open chats are closed from the sidebar.
+   * is closed (one still reading a drop isn't empty yet). Open chats are closed from the sidebar.
    */
   const leave = (slot: string) => {
     const s = chats.slots[slot];
-    if (!s || s.items.length > 0 || isBusy(s) || drafts.current[slot]?.trim() || s.status === "asleep" || waking.current.has(slot)) return;
+    if (!s || s.items.length > 0 || isBusy(s) || drafts.current[slot]?.trim() || (addingBy.current[slot] ?? 0) > 0 || s.status === "asleep" || waking.current.has(slot)) return;
     // A thread, or a chat that started threads (an empty one can, from New Thread), stays: they report to each other.
     if (chats.agents[slot] || Object.values(chats.agents).some((a) => a.parent === slot)) return;
     forget(slot);
@@ -727,6 +730,7 @@ export default function App() {
       delete drafts.current[slot];
       delete draftImages.current[slot];
       delete draftIds.current[slot];
+      delete lateNotes.current[slot];
       delete relaunch.current[slot];
       api.closeSession(slot).catch(() => {});
     }
@@ -1632,7 +1636,11 @@ export default function App() {
     const said = [...s.items.flatMap((it) => (it.type === "user" ? [it.text] : [])), ...s.queued];
     let n = Math.max(nextImage(box.text, { ...s.pictures, ...held }), highestImage(said) + 1);
     const next = { ...held };
-    for (const picture of late.pictures.slice(0, Math.max(0, IMAGES_MAX - Object.keys(held).length))) next[n++] = picture;
+    const fit = late.pictures.slice(0, Math.max(0, IMAGES_MAX - Object.keys(held).length));
+    for (const picture of fit) next[n++] = picture;
+    const note = lateNote(late, late.pictures.length - fit.length);
+    const before = lateNotes.current[slot];
+    if (note) lateNotes.current[slot] = before && !before.includes(note) ? `${before} ${note}` : note;
     const words = late.paths.length > 0 ? insertPaths(box.text, box.text.length, box.text.length, late.paths).text : box.text;
     const saved = encodeDraft(withTokens(words, next), box.pastes);
     draftImages.current[slot] = next;
@@ -3879,6 +3887,8 @@ export default function App() {
         saveImages: (images) => {
           draftImages.current[active] = images;
         },
+        note: lateNotes.current[active],
+        noteShown: () => delete lateNotes.current[active],
         adding: (delta) => (addingBy.current[active] = (addingBy.current[active] ?? 0) + delta),
         add: (late) => {
           const box = boxes.current[active];

@@ -151,6 +151,78 @@ describe("sending from the Mac while Claude works", () => {
     expect(box()).toHaveValue("about this");
   });
 
+  /** Holds the Mac's look at the next drop until `give`; `drop` drops a file on the window. */
+  function heldDrop() {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    let resolve: ((files: unknown[]) => void) | undefined;
+    internals.invoke = (cmd, args, options) => (cmd === "take_dropped_pictures" ? new Promise((done) => (resolve = done)) : answer(cmd, args, options));
+    const drop = async (name: string) => {
+      await act(async () => void (await (window as unknown as { mockDropFiles: (files: unknown[]) => Promise<void> }).mockDropFiles([{ path: `/Users/you/${name}`, name }])));
+      await waitFor(() => expect(resolve).toBeTypeOf("function"));
+    };
+    const give = (files: object[]) => act(async () => resolve!(files));
+    return { drop, give };
+  }
+  const newChat = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "New chat in acme-api" }));
+    await waitFor(() => expect(box()).toHaveValue(""));
+  };
+  const previousChat = () => fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+
+  it("says in its own chat what a drop couldn't add, when it's read after the user moved on", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    type("first chat");
+    await waitFor(() => expect(sent(calls)).toHaveLength(1));
+    const { drop, give } = heldDrop();
+    await drop("broken.png");
+    await newChat();
+    await give([{ path: "/Users/you/broken.png", name: "broken.png", kind: "unreadable" }]);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.queryByText("Couldn’t read broken.png.")).toBeNull();
+    previousChat();
+    expect(await screen.findByText("Couldn’t read broken.png.")).toBeTruthy();
+    // Said once: it doesn't come back after the next keystroke and another switch.
+    fireEvent.change(box(), { target: { value: "a" } });
+    await newChat();
+    previousChat();
+    await waitFor(() => expect(box()).toHaveValue("a"));
+    expect(screen.queryByText("Couldn’t read broken.png.")).toBeNull();
+  });
+
+  it("keeps an empty chat that is still reading a drop, so the picture isn't lost when the user moves on", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    type("first chat");
+    await waitFor(() => expect(sent(calls)).toHaveLength(1));
+    await newChat();
+    const { drop, give } = heldDrop();
+    await drop("a.png");
+    fireEvent.click(screen.getByRole("button", { name: /^first chat, / }));
+    await within(chat()).findByText("first chat");
+    await give([{ path: "/Users/you/a.png", name: "a.png", kind: "picture", media_type: "image/png", data: "iVBORw0KGgo=" }]);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    previousChat();
+    expect(await screen.findByRole("button", { name: "Open picture 1" })).toBeTruthy();
+  });
+
+  it("says when a late drop had more pictures than the message still had room for", async () => {
+    const { give: read } = await slowRegenerate();
+    const { drop, give } = heldDrop();
+    await drop("a.png");
+    // A picture comes back to the box behind the drop's back: Edit, with the message's one.
+    fireEvent.click(within(chat()).getByRole("button", { name: "Edit" }));
+    await read();
+    await waitFor(() => expect((box() as HTMLTextAreaElement).value).toContain("what is this"));
+    await newChat();
+    await give(["a", "b", "c", "d"].map((n) => ({ path: `/Users/you/${n}.png`, name: `${n}.png`, kind: "picture", media_type: "image/png", data: "iVBORw0KGgo=" })));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    previousChat();
+    expect(await screen.findByText("A message carries 4 pictures at most. The first 4 were added.")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^Open picture \d+$/ })).toHaveLength(4);
+  });
+
   it("sends a picture message's pictures again on Regenerate, under a new id", async () => {
     const calls = await launch();
     await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));

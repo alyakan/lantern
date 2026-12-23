@@ -9,11 +9,11 @@ import { useShortcut } from "../lib/shortcuts";
 import { matchCommands } from "../lib/slash";
 import { listKey } from "../lib/listKey";
 import { waitsForTurnEnd } from "../lib/midTurn";
-import { insertPaths, isPicturePath, onFileDrop, type DroppedFile, type LateDrop } from "../lib/drop";
+import { insertPaths, isPicturePath, onFileDrop, type DroppedFile, type LateDrop, lateNote } from "../lib/drop";
 import { blobOf } from "../lib/sentPictures";
 import { api } from "../api";
 import { PictureViewer } from "./PictureViewer";
-import { disown, unpictured, withTokens, IMAGES_MAX, imagesIn, nextImage, picturesIn, shrinkImage, type PastedImage } from "../lib/images";
+import { disown, unpictured, withTokens, IMAGES_MAX, TOO_MANY, imagesIn, nextImage, picturesIn, shrinkImage, type PastedImage } from "../lib/images";
 import { decodeDraft, encodeDraft, expandPastes, inUse, isBigPaste, nextNumber, placeholder as pasteToken, tokenBefore, type Pastes } from "../lib/paste";
 import { describeCommands, replaceTrigger, sections as menuSections, triggerAt, type MenuCommand } from "../lib/complete";
 import { CompletionMenu, type McpIssue } from "./CompletionMenu";
@@ -116,6 +116,9 @@ interface Props {
     add?: (late: LateDrop) => void;
     /** This box takes those while it's on screen; returns how to stop. */
     listen?: (take: (late: LateDrop) => void) => () => void;
+    /** What couldn't be added while no box of this chat was on screen, for this one to say; `noteShown` once it has. */
+    note?: string;
+    noteShown?: () => void;
   };
   /** A downloaded update of Lantern, shown under the box until it's taken or left for quitting. */
   update?: { version: string; busy: number; onRestart: () => void; onLater: () => void };
@@ -214,7 +217,10 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     };
   }, []);
   // What couldn't be added, in a line under the text.
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(() => draft?.note ?? null);
+  useEffect(() => {
+    if (draft?.note) draft.noteShown?.();
+  }, []);
   const canSend = canType && adding === 0 && (shown.trim() !== "" || attached.length > 0) && attached.length <= IMAGES_MAX;
   // Named in the text but not here: a restart couldn't keep it, or the words were recalled from a message sent before.
   const missing = terminal ? [] : [...new Set(text.match(/\[Image #\d+\]/g) ?? [])].filter((token) => imagesIn(token, images.current).length === 0);
@@ -238,19 +244,21 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     countAdding(-taken.length);
     const unreadable = [...also.unreadable, ...taken.filter((_, i) => !ready[i]).map((f) => f.name)];
     const over = also.over || found.length > taken.length;
-    const said = [unreadable.length > 0 ? `Couldn’t read ${unreadable.join(" and ")}.` : "", over ? `A message carries ${IMAGES_MAX} pictures at most. The first ${IMAGES_MAX} were added.` : ""].filter(Boolean).join(" ");
+    const said = [unreadable.length > 0 ? `Couldn’t read ${unreadable.join(" and ")}.` : "", over ? TOO_MANY : ""].filter(Boolean).join(" ");
     const shrunk = ready.filter((image): image is PastedImage => !!image);
     // The box went meanwhile (another chat, or this one drawn again): it writes nothing, and its own chat takes them.
     if (!mounted.current) return draft?.add?.({ paths: also.paths, pictures: shrunk, ...(said ? { note: said } : {}) });
     number(shrunk);
     setNote(said || null);
   };
-  /** Puts shrunk pictures in the box, under numbers no other picture has, as many as there is room for. */
+  /** Puts shrunk pictures in the box, under numbers no other picture has; returns how many there was no room for. */
   const number = (shrunk: PastedImage[]) => {
     let next = images.current;
     let n = Math.max(nextImage(latestText.current, { ...waitingPictures.current, ...next }), (lastPicture.current?.() ?? 0) + 1);
-    for (const image of shrunk.slice(0, Math.max(0, IMAGES_MAX - Object.keys(next).length))) next = { ...next, [n++]: image };
+    const fit = shrunk.slice(0, Math.max(0, IMAGES_MAX - Object.keys(next).length));
+    for (const image of fit) next = { ...next, [n++]: image };
     if (next !== images.current) keepImages(next);
+    return shrunk.length - fit.length;
   };
   const removePicture = (n: number) => {
     const { [n]: _gone, ...rest } = images.current;
@@ -533,9 +541,10 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const receive = useRef<(late: LateDrop) => void>(() => {});
   receive.current = (late) => {
     countAdding(0);
-    number(late.pictures);
+    const left = number(late.pictures);
     if (late.paths.length > 0) insert.current(late.paths);
-    if (late.note) setNote(late.note);
+    const said = lateNote(late, left);
+    if (said) setNote(said);
   };
   useLayoutEffect(() => draft?.listen?.((late) => receive.current(late)), []);
   useLayoutEffect(() => {

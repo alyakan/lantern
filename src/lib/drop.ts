@@ -1,5 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import type { PastedImage } from "./images";
+import { TOO_MANY, type PastedImage } from "./images";
 
 /**
  * Files dropped on the window: their paths go into the box, as dropping them into a terminal running Claude Code does,
@@ -39,6 +39,9 @@ export interface LateDrop {
   /** The line about what couldn't be added, for a box to show. */
   note?: string;
 }
+
+/** What to say of a late drop: its own line, and that there were too many when `leftOut` of its pictures found no room. */
+export const lateNote = ({ note = "" }: LateDrop, leftOut: number): string => (leftOut > 0 && !note.includes(TOO_MANY) ? [note, TOO_MANY].filter(Boolean).join(" ") : note);
 
 export interface FileDrop {
   /** Files are being dragged over the window (true), or left it (false). */

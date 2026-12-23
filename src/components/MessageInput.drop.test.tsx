@@ -157,6 +157,16 @@ describe("files dropped on the window", () => {
     expect(draft.add).toHaveBeenCalledWith({ paths: [], pictures: [{ media_type: "image/png", data: "iVBORw0KGgo=" }] });
   });
 
+  it("say so when more arrive late than the box has room left for", async () => {
+    let receiver: ((late: LateDrop) => void) | null = null;
+    render(box({ draft: { initial: "", save: vi.fn(), listen: (take) => ((receiver = take), () => {}) } }));
+    await drop([picture("a.png")]);
+    const late = { media_type: "image/png", data: "iVBORw0KGgo=" };
+    await act(async () => receiver!({ paths: [], pictures: [late, late, late, late] }));
+    expect(thumbnails()).toHaveLength(4);
+    expect(said()).toBe("A message carries 4 pictures at most. The first 4 were added.");
+  });
+
   it("are taken by the box that is on screen by then, which stops waiting and can send", async () => {
     const onSend = vi.fn();
     let n = 0;

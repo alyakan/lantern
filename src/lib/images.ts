@@ -13,6 +13,8 @@ export interface PastedImage {
 
 /** How many pictures a message carries at most (remote::protocol::IMAGES_MAX). */
 export const IMAGES_MAX = 4;
+/** Said when more were added than that. */
+export const TOO_MANY = `A message carries ${IMAGES_MAX} pictures at most. The first ${IMAGES_MAX} were added.`;
 /** The longest side a picture is sent at: Claude scales anything bigger down to about this anyway. */
 export const LONG_SIDE = 1568;
 /** Kept under a quarter of the backend's 5 MB a message (which is also under its 3 MB a picture), in base64 characters:
