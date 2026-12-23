@@ -34,7 +34,7 @@ struct InboxButton: View {
             }
             .themed()
             .environment(model)
-            .presentationDetents([.medium, .large])
+            .halfOrFullSheet()
         }
     }
 

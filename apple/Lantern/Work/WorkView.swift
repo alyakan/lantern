@@ -83,7 +83,7 @@ struct WorkView: View {
             }
             .themed()
             .environment(model)
-            .presentationDetents([.medium, .large])
+            .halfOrFullSheet()
         }
     }
 

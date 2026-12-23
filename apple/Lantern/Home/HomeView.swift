@@ -47,11 +47,11 @@ struct HomeView: View {
 
         .sheet(isPresented: $settings) {
             SettingsView().themed().environment(model)
-                .presentationDetents([.medium, .large])
+                .halfOrFullSheet()
         }
         .sheet(isPresented: $usage) {
             UsageSheet().themed().environment(model)
-                .presentationDetents([.medium, .large])
+                .halfOrFullSheet()
         }
         // Review goes through what waits in one sheet: each answered decision gives its place to the next.
         .decideSheet($deciding)

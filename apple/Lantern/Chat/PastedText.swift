@@ -114,7 +114,7 @@ struct HeldCards: View {
         .sheet(item: $reading) { read in
             PastedSheet(text: read.text)
                 .themed()
-                .presentationDetents([.medium, .large])
+                .halfOrFullSheet()
         }
     }
 }

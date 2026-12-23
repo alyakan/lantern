@@ -88,7 +88,7 @@ struct ShipSheet: View {
                 }
                 .themed()
                 .environment(app)
-                .presentationDetents([.medium, .large])
+                .halfOrFullSheet()
             }
         }
     }
