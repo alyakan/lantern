@@ -1,6 +1,5 @@
 import LanternLink
 import LanternStore
-import LanternTweaks
 import SwiftUI
 import UIKit
 
@@ -13,8 +12,6 @@ struct LanternApp: App {
     init() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         #if DEBUG
-            // A Debug build can be tuned from Lantern while it runs (the chat's motion is knobs: ChatMotion.swift). Never in Release.
-            Tweaks.start()
             // Screenshots and previews: a made-up Mac, with nothing dialled (see Fixtures.swift).
             if let fixture = Fixture.requested {
                 _model = State(initialValue: fixture.model(appVersion: version))

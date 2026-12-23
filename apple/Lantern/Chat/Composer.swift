@@ -29,7 +29,6 @@ struct Composer: View {
     var trailing: CGFloat = 12
     @Environment(\.theme) private var theme
     @Environment(\.sendFlights) private var flights
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var library = false
     @State private var camera = false
@@ -339,14 +338,6 @@ struct Composer: View {
         .overlay(RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous).strokeBorder(terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
         // Where the field is, for a sent message to fly from (kept in a plain property: nothing redraws for it).
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flights?.field = $0 }
-        // Sending presses the box in a hair and lets it spring back: it let something go.
-        .keyframeAnimator(initialValue: 1.0, trigger: reduceMotion ? 0 : flights?.pulse ?? 0) { view, scale in
-            view.scaleEffect(scale, anchor: .bottom)
-        } keyframes: { _ in
-            let knobs = Knobs()
-            CubicKeyframe(knobs.squish, duration: 0.08 * knobs.slow)
-            SpringKeyframe(1, duration: 0.42 * knobs.slow, spring: .init(duration: 0.4 * knobs.slow, bounce: 0.3))
-        }
     }
 }
 

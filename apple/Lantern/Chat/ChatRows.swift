@@ -38,13 +38,19 @@ struct TimelineRowView: View {
         case let .user(item, showTime):
             UserBubble(item: item, showTime: showTime, now: now, flying: flying, retry: actions.retry)
         case let .assistant(item, _):
+            // A reply that finishes becomes (same id) a summary, a page or a deck: what it was and what it is must not cross-fade
+            // while the row's size changes (the words would show twice, a step apart), so each just is there.
             MarkdownView(text: item.streaming ? item.text + " ▍" : item.text, message: item.text)
+                .transition(.identity)
         case let .page(page):
             PageCard(row: page, send: actions.send)
+                .transition(.identity)
         case let .deck(deck):
             DeckCardRow(row: deck) { actions.deck(deck) }
+                .transition(.identity)
         case let .summary(summary):
             SummaryCard(row: summary, files: actions.files)
+                .transition(.identity)
         case let .steps(steps):
             StepsLine(row: steps) { actions.activity(steps) }
         case let .prompt(item):
@@ -93,6 +99,9 @@ struct UserBubble: View {
                     .font(.lantern(.caption))
                     .foregroundStyle(theme.faint)
                     .frame(maxWidth: .infinity)
+                    // What goes with the bubble (its time, its caption) comes in as the flight ends, not before.
+                    .opacity(flying ? 0 : 1)
+                    .animation(.smooth(duration: 0.25), value: flying)
             }
             // The photos this phone sent with it, above the words.
             if !item.thumbs.isEmpty {
@@ -142,6 +151,8 @@ struct UserBubble: View {
                 Label("Sends when your Mac is back", systemImage: "clock")
                     .font(.lantern(.footnote))
                     .foregroundStyle(theme.muted)
+                    .opacity(flying ? 0 : 1)
+                    .animation(.smooth(duration: 0.25), value: flying)
             } else if item.images > 0, item.thumbs.isEmpty {
                 Label(item.images == 1 ? "1 photo" : "\(item.images) photos", systemImage: "photo")
                     .font(.lantern(.footnote))

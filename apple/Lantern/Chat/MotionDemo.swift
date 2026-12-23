@@ -2,20 +2,19 @@
     import LanternProtocol
     import LanternStore
     import LanternSync
-    import LanternTweaks
     import LanternView
     import SwiftUI
 
     /// A scripted Mac, for looking at the chat's motion with no Mac: `-fixture chat -at motion` plays one turn (you send a message,
     /// Claude works through some steps, streams a reply, finishes, and asks you to approve a plan) and `-at motion-up` does the same
-    /// with the reader scrolled up. Pair it with `-motionSlow 6` to watch each animation at a sixth of its speed, and press Replay
-    /// in Lantern's knobs to play it again. Debug builds only.
+    /// with the reader scrolled up first (`-at motion-read`: the reader scrolls up while Claude works). Pair it with `-motionSlow 6` to watch each
+    /// animation at a sixth of its speed; every pause below is slowed with it, so one thing happens at a time. Debug builds only.
     @MainActor
     enum MotionDemo {
         static var requested: Bool { Fixture.requested == .chat && (Fixture.at ?? "").hasPrefix("motion") }
         private static var base: ChatView?
-        /// The replay count the script last ran for: one script per launch and per press of Replay, however often the screen is rebuilt.
-        private static var ranFor: Int?
+        /// One script per launch, however often the screen is rebuilt.
+        private static var started = false
 
         static let reply = """
         Backoff is in. `fetchJson` now retries up to three times, waiting 200 ms, then 400, then 800, with a little jitter so clients that failed together don't retry together.
@@ -35,8 +34,8 @@
         """
 
         static func run(model: AppModel, slot: String, say: @escaping (String) -> Void, scrollUp: @escaping () -> Void) async {
-            guard requested, ranFor != Tweaks.replayCount else { return }
-            ranFor = Tweaks.replayCount
+            guard requested, !started else { return }
+            started = true
             // Its own task, so the screen being rebuilt (which cancels the task it was started from) doesn't cut its pauses short.
             Task { await script(model: model, slot: slot, say: say, scrollUp: scrollUp) }
         }
@@ -58,10 +57,10 @@
                 sync.apply(.pushed(.chats(.init(chats: chats))))
                 sync.flush()
             }
-            func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+            func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s * Motion.slow)) }
             status(.idle)
             // Slowed down for a look, the old card takes longer to leave; wait for it so the send is alone on the screen.
-            await pause(1.4 + 0.5 * (Knobs().slow - 1))
+            await pause(1.4)
             if Fixture.at == "motion-up" {
                 scrollUp()
                 await pause(0.8)
@@ -114,7 +113,8 @@
                         v.items[i] = .assistant(a)
                     }
                 }
-                await pause(0.035)
+                // Not slowed: it is the Mac's speed, not an animation's.
+                try? await Task.sleep(for: .milliseconds(35))
             }
             await pause(0.4)
             edit { v in
