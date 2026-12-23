@@ -236,11 +236,16 @@
             return renderer.uiImage
         }
 
+        /// `-at bare-models`: a Mac whose CLI names models by family alone ("Opus"), as older CLIs do.
+        static var bareNames: Bool { at == "bare-models" }
+
         /// What the made-up Mac lets a phone choose.
-        static let controls = Controls(
+        static var controls = Controls(
             accounts: [RemoteAccount(id: "work", name: "Work")], allowAuto: true,
             models: [
-                RemoteModels(models: [RemoteModel(effortLevels: ["low", "medium", "high", "xhigh", "max"], name: "Opus 5.5", value: "claude-opus-5-5"),
+                RemoteModels(models: bareNames ? [RemoteModel(effortLevels: ["low", "medium", "high", "xhigh", "max"], name: "Opus", value: "claude-opus-5-6"),
+                                                  RemoteModel(effortLevels: ["low", "medium", "high", "xhigh", "max"], name: "Opus", value: "claude-opus-5-5"),
+                                                  RemoteModel(effortLevels: ["low", "medium", "high"], name: "Sonnet", value: "claude-sonnet-5-5")] : [RemoteModel(effortLevels: ["low", "medium", "high", "xhigh", "max"], name: "Opus 5.5", value: "claude-opus-5-5"),
                                       RemoteModel(effortLevels: ["low", "medium", "high"], name: "Sonnet 5.5", value: "claude-sonnet-5-5"),
                                       RemoteModel(effortLevels: [], name: "Haiku 5.5", value: "claude-haiku-5-5")], provider: "claude"),
                 RemoteModels(models: [RemoteModel(effortLevels: ["low", "medium", "high"], name: "GPT-5", value: "gpt-5")], provider: "codex"),
@@ -251,12 +256,12 @@
         )
 
         /// What the made-up chat's provider can do.
-        static let configuration = ConversationConfiguration(
+        static var configuration: ConversationConfiguration { ConversationConfiguration(
             capabilities: Capabilities(canLeadTeam: true, modelSwitchable: true, phoneApprovals: true, reportsCostUsd: true, supportsAdvisor: true, supportsAutoMode: true,
                                        supportsClear: true, supportsCompact: true, supportsEffort: true, supportsImages: true, supportsLanternTools: true, supportsSkills: true),
-            effort: "high", effortLevels: ["low", "medium", "high", "xhigh", "max"], model: "claude-opus-5-5",
-            models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"], provider: "claude"
-        )
+            effort: "high", effortLevels: ["low", "medium", "high", "xhigh", "max"], model: bareNames ? "claude-opus-5-6" : "claude-opus-5-5",
+            models: (bareNames ? ["claude-opus-5-6"] : []) + ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"], provider: "claude"
+        ) }
 
         /// What the made-up Mac lists as changed, in each view.
         static func changes(_ scope: RemoteChangeScope) -> [RemoteChangedFile] {

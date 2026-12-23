@@ -132,6 +132,23 @@ public struct ChatSettingsSheet: Equatable, Sendable {
     public var pendingNote: String?
 }
 
+/// A model's words in a picker, with its version: the name the Mac listed it under when that has one ("Opus 5.6"), else its id
+/// made readable ("claude-opus-5-6" is "Opus 5.6"), else what it is called ("opus", a Codex model).
+public func modelWords(_ value: String, controls: Controls?, provider: String?) -> String {
+    let listed = controls?.models?.first { $0.provider == (provider ?? "claude") }?.models.first { $0.value == value }?.name
+    if let listed, listed.contains(where: \.isNumber) { return listed }
+    let named = modelName(value)
+    return named != value ? named : (listed ?? value)
+}
+
+/// The choices for a provider's models, each told apart: two that would read the same carry their ids too ("Opus 5.5 (opus)").
+public func modelChoices(_ values: [String], controls: Controls?, provider: String?, off: String? = nil) -> [SettingChoice] {
+    let words = values.map { modelWords($0, controls: controls, provider: provider) }
+    return values.enumerated().map { i, value in
+        SettingChoice(value: value, label: words.filter { $0 == words[i] }.count > 1 ? "\(words[i]) (\(value))" : words[i], off: off)
+    }
+}
+
 /// What the sheet offers for a chat, given what the Mac allows (`controls`), what its provider can do (`configuration`, nil until it
 /// has said), the features this Mac has, and every chat (`chats`), which says whether this one has threads.
 public func chatSettingsSheet(chat: RemoteChat, chats: [RemoteChat] = [], controls: Controls?, configuration: ConversationConfiguration?, features: Set<String>) -> ChatSettingsSheet {
@@ -160,7 +177,7 @@ public func chatSettingsSheet(chat: RemoteChat, chats: [RemoteChat] = [], contro
     let listed = features.contains("accounts") && provider == nil ? accountsOf(controls) : []
     let accounts = listed.isEmpty ? [] : [SettingChoice(value: "", label: "Default login")] + listed.map { SettingChoice(value: $0.id, label: $0.name) }
     let models = configuration.map { c in
-        c.capabilities.modelSwitchable ? [SettingChoice(value: "", label: "Provider default", off: off)] + c.models.map { SettingChoice(value: $0, label: $0, off: off) } : []
+        c.capabilities.modelSwitchable ? [SettingChoice(value: "", label: "Provider default", off: off)] + modelChoices(c.models, controls: controls, provider: provider ?? c.provider, off: off) : []
     } ?? []
     let efforts = configuration.map { c in
         c.capabilities.supportsEffort ? c.effortLevels.map { SettingChoice(value: $0, label: effortLabel($0), off: off) } : []

@@ -174,7 +174,7 @@ struct ChatSettingsView: View {
     /// The chat's name large, what it runs on in pills under it, and a pencil to rename it.
     private func head(_ chat: RemoteChat, sheet: ChatSettingsSheet) -> some View {
         let account = chat.provider == nil ? accountName(controls, chat.account) : nil
-        let model = configuration?.model ?? chat.preset.map { presetName(controls, $0) }
+        let model = configuration?.model.map { modelWords($0, controls: controls, provider: chat.provider ?? configuration?.provider) } ?? chat.preset.map { presetName(controls, $0) }
         let facts = [chat.provider ?? "Claude", account, model].compactMap { $0 }
         return HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
@@ -229,7 +229,7 @@ struct ChatSettingsView: View {
                 }
             }
             if let configuration, !sheet.models.isEmpty {
-                let value = presetSelected.busy ? "Switching…" : [configuration.model ?? "Provider default", presetOn ? presetNow?.label : nil].compactMap { $0 }.joined(separator: " · ")
+                let value = presetSelected.busy ? "Switching…" : [configuration.model.map { m in sheet.models.first { $0.value == m }?.label ?? modelWords(m, controls: controls, provider: chat.provider ?? configuration.provider) } ?? "Provider default", presetOn ? presetNow?.label : nil].compactMap { $0 }.joined(separator: " · ")
                 MenuRow(title: "Model", value: value, detail: presetOn ? presetNow?.hint : nil, choices: Array(sheet.models.prefix(6)),
                         selected: configuration.model ?? "", disabled: sheet.off != nil || presetSelected.busy,
                         more: Array(sheet.models.dropFirst(6)),

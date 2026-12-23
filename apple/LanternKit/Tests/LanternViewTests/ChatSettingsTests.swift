@@ -251,3 +251,36 @@ struct SettingsLineTests {
         #expect(settingsLine(chat: chat(), controls: controls(), switching: SettingSwitch(kind: .mode, to: "auto")) == "Switching…")
     }
 }
+
+@Suite("A model is named with its version")
+struct ModelWordsTests {
+    private func listing(_ models: [RemoteModel]) -> Controls {
+        Controls(allowAuto: true, models: [RemoteModels(models: models, provider: "claude")], presets: presets)
+    }
+
+    @Test func usesTheNameTheMacListedWhenItCarriesAVersion() {
+        let c = listing([RemoteModel(effortLevels: [], name: "Opus 5.6", value: "opus")])
+        #expect(modelWords("opus", controls: c, provider: nil) == "Opus 5.6")
+    }
+
+    @Test func readsAnIdAsAName() {
+        #expect(modelWords("claude-opus-5-6", controls: nil, provider: "claude") == "Opus 5.6")
+        // A listed bare "Opus" gives way to the id's own version.
+        let c = listing([RemoteModel(effortLevels: [], name: "Opus", value: "claude-opus-5-5")])
+        #expect(modelWords("claude-opus-5-5", controls: c, provider: "claude") == "Opus 5.5")
+    }
+
+    @Test func leavesAnotherProvidersNameAlone() {
+        #expect(modelWords("gpt-6.1-sol", controls: nil, provider: "codex") == "gpt-6.1-sol")
+        #expect(modelWords("opus", controls: nil, provider: nil) == "opus")
+    }
+
+    @Test func tellsTwoOpusVersionsApart() {
+        let c = listing([RemoteModel(effortLevels: [], name: "Opus 5.6", value: "opus"), RemoteModel(effortLevels: [], name: "Opus 5.5", value: "claude-opus-5-5")])
+        let choices = modelChoices(["opus", "claude-opus-5-5"], controls: c, provider: "claude")
+        #expect(choices.map(\.label) == ["Opus 5.6", "Opus 5.5"])
+        // Two that would still read the same carry their ids.
+        let same = modelChoices(["opus", "claude-opus-5-6"], controls: listing([RemoteModel(effortLevels: [], name: "Opus 5.6", value: "opus")]), provider: "claude")
+        #expect(same.map(\.label) == ["Opus 5.6 (opus)", "Opus 5.6 (claude-opus-5-6)"])
+    }
+}

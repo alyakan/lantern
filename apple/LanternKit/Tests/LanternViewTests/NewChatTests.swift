@@ -173,3 +173,15 @@ struct NewChatStartTests {
         #expect(picks.effort == nil)
     }
 }
+
+@Suite("The new chat's models carry their versions")
+struct NewChatModelNameTests {
+    @Test func aBareOpusFromAnOlderMacIsReadFromItsIdAndTwoAreToldApart() {
+        let models = RemoteModels(models: [RemoteModel(effortLevels: [], name: "Opus", value: "claude-opus-5-6"),
+                                           RemoteModel(effortLevels: [], name: "Opus", value: "claude-opus-5-5"),
+                                           RemoteModel(effortLevels: [], name: "Sonnet 5.5", value: "sonnet")], provider: "claude")
+        let controls = Controls(allowAuto: true, models: [models], presets: [])
+        let names = newChatModels(controls, provider: nil, features: ["newchatmodel"]).map(\.name)
+        #expect(names == ["Opus 5.6", "Opus 5.5", "Sonnet 5.5"])
+    }
+}

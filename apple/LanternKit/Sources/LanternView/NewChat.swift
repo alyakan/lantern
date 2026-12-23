@@ -133,7 +133,14 @@ private func runsOn(_ controls: Controls?, _ provider: String?) -> String? {
 /// The models a new chat may be started on: where it runs' own, from a Mac that lists them.
 public func newChatModels(_ controls: Controls?, provider: String?, features: Set<String>) -> [RemoteModel] {
     guard features.contains("newchatmodel"), let on = runsOn(controls, provider) else { return [] }
-    return controls?.models?.first { $0.provider == on }?.models ?? []
+    let listed = controls?.models?.first { $0.provider == on }?.models ?? []
+    // Each by name with its version, and told apart: a Mac that says only "Opus" is read from the model's id when it is one.
+    let words = listed.map { modelWords($0.value, controls: controls, provider: on) }
+    return listed.enumerated().map { i, m in
+        var m = m
+        m.name = words.filter { $0 == words[i] }.count > 1 ? "\(words[i]) (\(m.value))" : words[i]
+        return m
+    }
 }
 
 /// The accounts a new chat may run on: Claude's, when it is known to run on Claude Code, on a Mac that lists them.
