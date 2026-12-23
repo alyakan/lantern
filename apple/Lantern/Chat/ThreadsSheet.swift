@@ -54,10 +54,10 @@ struct ThreadsButton: View {
                 #if DEBUG
                     // A fixture that taps it for us (a simulator can't): open after 2 s, shut after 5 s, so the move can be photographed.
                     .task {
-                        guard Fixture.at == "threads-tap" else { return }
+                        guard Fixture.at?.hasSuffix("-tap") == true else { return }
                         try? await Task.sleep(for: .seconds(2))
                         open = true
-                        try? await Task.sleep(for: .seconds(3))
+                        try? await Task.sleep(for: .seconds(CommandLine.arguments.contains("-slowmo") ? 12 : 3))
                         open = false
                     }
                 #endif

@@ -39,6 +39,14 @@ struct LanternApp: App {
                 .environment(PushCenter.shared)
                 .task {
                     #if DEBUG
+                        // `-slowmo 0.1`: every animation at a tenth of its speed, to photograph the frames in between.
+                        if let at = CommandLine.arguments.firstIndex(of: "-slowmo"), at + 1 < CommandLine.arguments.count,
+                           let speed = Float(CommandLine.arguments[at + 1]) {
+                            try? await Task.sleep(for: .milliseconds(300))
+                            for scene in UIApplication.shared.connectedScenes {
+                                (scene as? UIWindowScene)?.windows.forEach { $0.layer.speed = speed }
+                            }
+                        }
                         if Fixture.requested == .live { LiveCenter.shared.showSample() }
                         if Fixture.requested != nil { return }
                     #endif
