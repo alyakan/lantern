@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MessageInput } from "./MessageInput";
 
@@ -62,9 +62,20 @@ describe("a held message's row", () => {
     expect(onSend).toHaveBeenCalledWith("first");
   });
 
-  it("is held until restart after a crash, with nothing to send it with", () => {
+  it("says it goes when the turn ends, unless a restart sends it", () => {
+    held("idle");
+    expect(screen.getByText("Queued")).toHaveAttribute("title", "Sent when the next turn ends");
+    cleanup();
     held("ended");
-    expect(screen.getByText("Held until restart")).toBeInTheDocument();
+    expect(screen.getByText("Queued")).toHaveAttribute("title", "Sent when the next turn ends");
+    cleanup();
+    render(<MessageInput status="running" onSend={() => {}} onStop={() => {}} queue={{ items: ["first"], set: () => {} }} />);
+    expect(screen.getByText("Queued")).toHaveAttribute("title", "Sent when the turn ends");
+  });
+
+  it("is held until restart after a crash that sends it again, with nothing to send it with", () => {
+    render(<MessageInput status="ended" onSend={() => {}} onStop={() => {}} queue={{ items: ["first"], set: () => {}, resend: ["first"] }} />);
+    expect(screen.getByText("Held until restart")).toHaveAttribute("title", "Sent once Claude is restarted");
     expect(screen.queryByRole("button", { name: /^(Send now|Stop and send)$/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove queued message" })).toBeInTheDocument();
   });

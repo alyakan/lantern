@@ -2,6 +2,7 @@ import { endpointChoice } from "./lib/provider";
 import { hasPendingPrompt, initialState, reducer, type Action, type State, type Status } from "./store";
 import type { UiEvent } from "./types";
 import { postText } from "./lib/chatHooks";
+import { waitsForTurnEnd } from "./lib/midTurn";
 
 /** A worker agent: whose it is and where it works (told by the main agent's `agent_spawned`). */
 export interface AgentMeta {
@@ -233,15 +234,16 @@ export function chatTitle(s: State, titles: Record<string, string> = {}): string
 /**
  * The queued messages to send now: for each chat whose turn just ended normally (running → idle since `prev`), its queue joined
  * into one; for one that can take again what its claude never read (`resend`), only those, and the rest goes on waiting. What
- * Lantern wrote for a click (`click`) is never joined to what the user typed: the first run of one kind goes, and `rest` waits
- * for the end of the turn that one starts.
+ * Lantern wrote for a click (`click`) is never joined to what the user typed, and a command goes alone: joined, /clear would
+ * take the words behind it with it. The first run of one kind goes, and `rest` waits for the end of the turn that one starts
+ * (or, after a /clear, goes back to the box).
  */
 export function queuesToSend(prev: Record<string, Status>, slots: Record<string, State>): { slot: string; text: string; click: boolean; rest: string[] }[] {
   return Object.entries(slots).flatMap(([slot, s]) => {
     const due = s.status !== "idle" ? [] : prev[slot] === "running" ? s.queued : s.queued.filter((q) => s.resend.includes(q));
     if (!due.length) return [];
     const click = s.clicks.includes(due[0]);
-    const other = due.findIndex((q) => s.clicks.includes(q) !== click);
+    const other = waitsForTurnEnd(due[0]) ? 1 : due.findIndex((q) => s.clicks.includes(q) !== click || waitsForTurnEnd(q));
     const sent = other < 0 ? due : due.slice(0, other);
     const rest = [...s.queued];
     for (const q of sent) rest.splice(rest.indexOf(q), 1);

@@ -112,6 +112,14 @@ describe("queuesToSend", () => {
     expect(queuesToSend({ s1: "idle" }, { s1: { ...next, queued: ["held", "unread"] } })).toEqual([{ slot: "s1", text: "unread", click: false, rest: ["held"] }]);
   });
 
+  it("sends a command alone, never joined to what was typed: /clear would take those words with it", () => {
+    const due = (queued: string[]) => queuesToSend({ s1: "running" }, { s1: { ...ready, queued } });
+    expect(due(["/clear", "fix y"])).toEqual([{ slot: "s1", text: "/clear", click: false, rest: ["fix y"] }]);
+    expect(due(["fix y", "/clear"])).toEqual([{ slot: "s1", text: "fix y", click: false, rest: ["/clear"] }]);
+    // A path is not a command.
+    expect(due(["fix y", "/tmp/a.log is empty"])[0].text).toBe("fix y\n\n/tmp/a.log is empty");
+  });
+
   it("keeps the queue when a message or answer failed, since the turn didn't end normally", () => {
     const failed = reducer({ ...ready, status: "running", queued: ["next"] }, { type: "turn_failed", text: "broken pipe" });
     expect(queuesToSend({ s1: "running" }, { s1: failed })).toEqual([]);

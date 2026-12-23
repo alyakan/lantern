@@ -3688,7 +3688,7 @@ export default function App() {
       effort={{ chosen: settingsFor(active).effort, onChoose: changeEffort }}
       preset={state.folder ? { presets, chosen: presetOf(active).id, onChoose: (id) => switchPreset(findPreset(presets, id)), onEdit: () => setSettingsAt("preset") } : undefined}
       usage={{ used: state.contextUsed, window: contextWindow, lastTurnMs, session: { cost: state.sessionCost, tokens: state.sessionTokens }, actions: state.folder && !stepsMode ? { onCompact: () => void api.conversationAction(active, "compact").catch((e) => dispatch({ type: "failed", text: errText(e) })), onClear: () => clearChat(active), ...(holdsAgents(active) ? {} : { onFresh: () => continueFresh(active) }) } : undefined }}
-      queue={{ items: state.queued, set: (items) => dispatch({ type: "queue_set", items }), clicks: state.clicks, sendClick: (text) => clickIn(active, text) }}
+      queue={{ items: state.queued, set: (items) => dispatch({ type: "queue_set", items }), clicks: state.clicks, resend: state.resend, sendClick: (text) => clickIn(active, text) }}
       pendingSwitch={
         switches[active] && switches[active].phase === "waiting"
           ? { text: describeChange(switches[active].change, presetLabel), when: switches[active].when, onNow: () => queueSwitch(active, {}, "now"), onCancel: () => putSwitch(active, null) }

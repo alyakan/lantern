@@ -73,8 +73,9 @@ interface Props {
   pendingSwitch?: { text: string; when: "now" | "finished"; onNow: () => void; onCancel: () => void } | null;
   /** The chat's queued messages; without it the box keeps its own queue. */
   /** `clicks`: the ones Lantern wrote for a click, which `sendClick` sends as such. They are never put in the box, where
-   * sending them would make them the user's own words. */
-  queue?: { items: string[]; set: (next: string[]) => void; clicks?: string[]; sendClick?: (text: string) => void };
+   * sending them would make them the user's own words. `resend`: the ones claude never read, which go once the chat can take
+   * them rather than at the end of a turn. */
+  queue?: { items: string[]; set: (next: string[]) => void; clicks?: string[]; sendClick?: (text: string) => void; resend?: string[] };
   /** A message typed while the agent works is queued for the end of its turn, not sent at once (see lib/midTurn.ts). */
   holds?: boolean;
   /** Context use and timing for the footer meter. */
@@ -145,6 +146,9 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const queued = queue?.items ?? ownQueue;
   const setQueued = queue?.set ?? setOwnQueue;
   const clicked = (q: string) => !!queue?.clicks?.includes(q);
+  // Those a restart sends by itself. The rest go when a turn ends, crashed chat or not (see queuesToSend).
+  const awaitsRestart = (q: string) => (status === "ended" || status === "starting") && !!queue?.resend?.includes(q);
+  const goes = (q: string) => (awaitsRestart(q) ? `Sent once ${agent} is restarted` : status === "running" ? "Sent when the turn ends" : "Sent when the next turn ends");
   const area = useRef<HTMLTextAreaElement>(null);
   const running = status === "running";
   const busy = running || status === "starting";
@@ -489,9 +493,9 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
           )}
           {queued.map((q, i) => (
             <li key={i} className="queue-item">
-              {/* After a crash nothing is sent until the chat restarts: it says so, rather than look like it's next. */}
-              <span className="queue-label" title={status === "ended" ? `Sent once ${agent} is restarted` : undefined}>
-                {status === "ended" ? "Held until restart" : "Queued"}
+              {/* One that waits for a restart says so, rather than look like it's next. */}
+              <span className="queue-label" title={goes(q)}>
+                {status === "ended" && awaitsRestart(q) ? "Held until restart" : "Queued"}
               </span>
               {clicked(q) ? (
                 <span className="queue-text">{q}</span>

@@ -324,6 +324,23 @@ describe("sending from the Mac while Claude works", () => {
     expect(sends(calls)).toHaveLength(2);
   });
 
+  it("puts what was typed behind a queued /clear back in the box, and drops the button press", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await holdForSwitch();
+    type("/clear ");
+    await within(await screen.findByLabelText("Queued messages")).findByText("/clear");
+    type("and add tests");
+    await within(screen.getByLabelText("Queued messages")).findByText("and add tests");
+    await freeUpSpace();
+    await within(screen.getByLabelText("Queued messages")).findByText(/^Free up disk space/);
+    await endTurn();
+    await waitFor(() => expect(sent(calls)[1]).toBe("/clear"));
+    await waitFor(() => expect(box()).toHaveValue("and add tests"));
+    expect(screen.queryByLabelText("Queued messages")).toBeNull();
+    expect(sent(calls).some((t) => t.includes("Free up disk space"))).toBe(false);
+  });
+
   // Last: the turn the flush starts runs on in the mock, into whatever test came after.
   it("sends a held click on its own, still a click, and what was typed after it in a message of its own", async () => {
     const calls = await launch();
