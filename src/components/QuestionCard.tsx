@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type KeyboardEv
 import type { ChatItem } from "../store";
 import { RECOMMENDED, answerText, answersLine, readQuestions, withAnswers, type Answer, type Question } from "../lib/questions";
 import { moveFocus } from "./useMenuKeys";
+import { AgentText } from "./AgentText";
 import { CLAUDE, providerName } from "../lib/provider";
 
 type PermissionItem = Extract<ChatItem, { type: "permission" }>;
@@ -253,7 +254,9 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
                   {i + 1}
                 </span>
                 <span className="question-option-text">
-                  <span className="question-desc">{x.question}</span>
+                  <span className="question-desc">
+                    <AgentText>{x.question}</AgentText>
+                  </span>
                   <span className={`question-label${text ? "" : " missing"}`}>{text ? text.replace(RECOMMENDED, "") : "No answer yet"}</span>
                 </span>
                 <span className="question-recap-change" aria-hidden>
@@ -304,7 +307,7 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
   return card(
     <div key={q.question} className={`question question-step${back ? " back" : ""}${leaving ? " leaving" : ""}`}>
       <div className="question-text" id={`${item.id}-q`}>
-        {q.question}
+        <AgentText>{q.question}</AgentText>
       </div>
       <div
         className={`question-options${settling || leaving ? " settling" : ""}`}
@@ -327,10 +330,17 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
               </span>
               <span className="question-option-text">
                 <span className="question-label">
-                  {o.label.replace(RECOMMENDED, "")}
+                  {/* One piece, so the label's gap falls only before Recommended. */}
+                  <span>
+                    <AgentText>{o.label.replace(RECOMMENDED, "")}</AgentText>
+                  </span>
                   {RECOMMENDED.test(o.label) && <span className="question-recommended">Recommended</span>}
                 </span>
-                {o.description && <span className="question-desc">{o.description}</span>}
+                {o.description && (
+                  <span className="question-desc">
+                    <AgentText>{o.description}</AgentText>
+                  </span>
+                )}
               </span>
               {on && (
                 <span className="question-check" aria-hidden>

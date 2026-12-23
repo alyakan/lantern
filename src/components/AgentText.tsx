@@ -1,0 +1,28 @@
+import type { ReactNode } from "react";
+import Markdown from "react-markdown";
+
+/** Only what marks up words. Anything else is taken off and its words kept: a link is its text, a picture is dropped. */
+const MARKS = ["p", "strong", "em", "code", "br"];
+
+/** A paragraph is a span, so these words can sit inside a line, a button or a heading. */
+const components = { p: ({ children }: { children?: ReactNode }) => <span className="agent-p">{children}</span> };
+
+/** What Markdown makes of the start of a line. Left as typed: "> 500 ms" and "# of retries" must not lose their mark. */
+function marksOnly(this: { data(): object }) {
+  const data = this.data() as { micromarkExtensions?: object[] };
+  (data.micromarkExtensions ||= []).push({ disable: { null: ["blockQuote", "codeFenced", "codeIndented", "definition", "headingAtx", "htmlFlow", "list", "setextUnderline", "thematicBreak"] } });
+}
+const plugins = [marksOnly];
+
+/**
+ * Words an agent wrote, where they are read in full and answered (a question, its options, why a thread is suggested):
+ * bold, italics and code are drawn as such and everything else stays text. Nothing in it can be pressed or loaded, and
+ * HTML shows as typed.
+ */
+export function AgentText({ children }: { children: string }) {
+  return (
+    <Markdown remarkPlugins={plugins} allowedElements={MARKS} unwrapDisallowed components={components}>
+      {children}
+    </Markdown>
+  );
+}

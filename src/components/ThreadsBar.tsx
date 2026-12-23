@@ -3,6 +3,7 @@ import { api } from "../api";
 import { useChatState } from "../lib/canvasContext";
 import { askCardsOf, mergeAskOf, threadsWords, visibleProposals, type ThreadGroup, type ThreadsView } from "../lib/threads";
 import type { AgentTodo, ThreadSuggestion } from "../types";
+import { AgentText } from "./AgentText";
 import { MergeCard } from "./MergeCard";
 import { NewAgent } from "./NewAgent";
 import { ApprovalsSwitch } from "./ApprovalsSwitch";
@@ -232,7 +233,9 @@ function Suggested({ lead, suggestions }: { lead: string; suggestions: ThreadSug
           <li key={s.id} className="threads-suggestion">
             <span className="threads-suggestion-text">
               <span className="threads-suggestion-name">{s.name}</span>
-              <span className="threads-suggestion-why">{s.why}</span>
+              <span className="threads-suggestion-why">
+                <AgentText>{s.why}</AgentText>
+              </span>
             </span>
             <button type="button" className="threads-suggestion-start" disabled={busy !== null} onClick={() => act(s.id, () => api.startSuggested(lead, s.id))}>
               {busy === s.id ? (

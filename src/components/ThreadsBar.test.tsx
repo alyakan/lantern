@@ -144,7 +144,7 @@ describe("a coordinator's threads", () => {
   });
 
   it("offers the threads the chat suggested, with why, Start and Dismiss, even before it has threads", () => {
-    const c = set(initialChats(base), "s1", { suggestions: [{ id: "s1", name: "Tests for login", why: "Nothing covers the lockout.", brief: "b" }] });
+    const c = set(initialChats(base), "s1", { suggestions: [{ id: "s1", name: "Tests for login", why: "Nothing covers the **lockout**.", brief: "b" }] });
     mount(c, "s1");
     const card = screen.getByRole("region", { name: "Suggested threads" });
     expect(card.textContent).toContain("Tests for login");

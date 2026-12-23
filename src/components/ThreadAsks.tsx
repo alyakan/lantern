@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { stackIndex, type AskCard } from "../lib/threads";
 import type { MergeProposal } from "../store";
+import { AgentText } from "./AgentText";
 import { ReadyToMergeHost } from "./ThreadHeader";
 
 /** Who asks, in a few words: "Ship card asks", "Ship card · Ready to merge", "Ship card · Stopped". */
@@ -63,7 +64,9 @@ export function ThreadAsks({ cards, proposals = [], onAnswer, onOpen }: { cards:
         <div className="ask">
           <div className={`ask-text ${way}`} key={card.key} role="group" aria-live="polite">
             <span className="ask-kicker">{askKicker(card)}</span>
-            <span className="ask-words">{card.text}</span>
+            <span className="ask-words">
+              <AgentText>{card.text}</AgentText>
+            </span>
           </div>
           {many && (
             <span className="ask-pager" role="group" aria-label="Threads that need you">

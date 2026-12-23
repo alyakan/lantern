@@ -2463,6 +2463,10 @@ button.question-arrow:hover:not(:disabled) { background: var(--bg-hover); color:
 button.question-arrow:disabled { color: var(--faint); opacity: 1; cursor: default; }
 .question { display: flex; flex-direction: column; gap: 10px; }
 .question-text { font-size: calc(14.5px * var(--font-scale)); font-weight: 600; line-height: 1.4; color: var(--text); }
+/* An agent's words where they are read in full or answered (AgentText): code a shade apart, at the size of the words round it. */
+.agent-p code { padding: 0 3px; border-radius: var(--radius-chip); background: var(--code-bg); font-size: 0.92em; overflow-wrap: anywhere; }
+.question-text .agent-p { display: block; white-space: pre-line; }
+.question-text .agent-p + .agent-p { margin-top: 6px; }
 .question-options { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--field); overflow: hidden; }
 button.question-option, .question-own { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 0; padding: 9px 12px; border: none; border-radius: 0; border-top: 1px solid var(--line); background: none; text-align: left; transition: background-color var(--dur-1) var(--ease-out); }
 .question-options > :first-child { border-top: none; }
@@ -3997,6 +4001,9 @@ button.permission-quiet { color: var(--text-2); }
 .tp-glyph { display: flex; align-items: center; justify-content: center; height: calc(20px * var(--font-scale)); margin-top: 8px; }
 /* A dot here says its state by colour alone: in a list, nothing pulses. */
 .tp-glyph .node-dot { animation: none; }
+/* Green means a branch waits to be merged: a thread with nothing to do is as quiet as it is on the phone. */
+.tp-glyph .node-dot.idle { background: var(--faint); }
+.tp-glyph .node-dot.ready { background: var(--add); }
 .tp-hollow { width: 8px; height: 8px; box-sizing: border-box; border: 1.5px solid var(--faint); border-radius: 50%; }
 .tp-main { min-width: 0; padding: 8px 0; border-top: 1px solid transparent; }
 .tp-item + .tp-item .tp-main { border-top-color: var(--line); }
@@ -4012,18 +4019,22 @@ button.permission-quiet { color: var(--text-2); }
 .tp-more:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 0; }
 .tp-row:hover .tp-more, .tp-row:has(:focus-visible) .tp-more, .tp-row.menu-open .tp-more { opacity: 1; }
 .tp-row:hover .tp-age, .tp-row:has(:focus-visible) .tp-age, .tp-row.menu-open .tp-age { opacity: 0; }
-.tp-sub { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.tp-line { flex: 1; min-width: 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.45; color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The name and its line, with the row's one button centred beside them. */
+.tp-top { display: flex; align-items: center; gap: 12px; }
+.tp-text { flex: 1; min-width: 0; }
+.tp-line { display: block; min-width: 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.45; color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tp-line.lit { color: var(--attn-text); }
 .tp-line.bad { color: var(--del); }
-.tp-line.why { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+/* A suggestion's reason is read whole: it is what Start starts. */
+.tp-line.why { white-space: normal; overflow-wrap: anywhere; }
+.tp-row.suggested .tp-name { white-space: normal; overflow-wrap: anywhere; }
 .tp-add { color: var(--add); }
 .tp-del { color: var(--del); }
 .tp-actions { display: flex; align-items: center; gap: 6px; padding-top: 2px; }
 .tp-primary, .tp-quiet { height: 30px; padding: 0 14px; border-radius: var(--radius-pill); font-size: calc(13px * var(--font-scale)); white-space: nowrap; cursor: pointer; }
 .tp-row .tp-primary, .tp-row .tp-quiet { flex: none; height: calc(24px * var(--font-scale)); padding: 0 12px; font-size: calc(12px * var(--font-scale)); }
+.tp-top > .tp-primary { height: calc(26px * var(--font-scale)); }
 /* A button mustn't make its row looser than the others: it reaches past the line it sits on. */
-.tp-sub > .tp-primary { height: calc(22px * var(--font-scale)); margin: -2px 0 -2px auto; }
 .tp-primary { border: 0.5px solid var(--accent-edge); background: var(--accent); color: var(--accent-text); font-weight: 600; }
 .tp-primary:hover:not(:disabled) { filter: brightness(1.06); }
 .tp-quiet { border: none; background: var(--fill-tertiary); color: var(--text); }
