@@ -428,8 +428,10 @@ struct ChatScreen: View {
         .scrollDismissesKeyboard(.interactively)
         // A tap anywhere in the chat puts the keyboard away (what the tap lands on still gets it).
         .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
         .safeAreaInset(edge: .bottom, spacing: 0) { overTheBox() }
+        // The room the chat has, measured outside the inset (so the dock's own height never shrinks it): a docked card may take
+        // all of it but a strip of the chat.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
         .onChange(of: rows.last?.id) { position.scrollTo(edge: .bottom) }
         .task(id: view?.items.count) {
             // Pages that stop coming are drawn after a while (PageHold.stallMs): look again then.

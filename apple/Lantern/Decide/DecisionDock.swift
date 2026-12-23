@@ -59,7 +59,8 @@ struct DecisionDock: View {
             card.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .scrollClipDisabled()
+        // Its shadow may spill out of the scroll view, but only while nothing scrolls (clipped, it is what keeps a long card inside).
+        .scrollClipDisabled(cardHeight <= (limit ?? .infinity))
         .frame(height: cardHeight > 0 ? min(cardHeight, limit ?? .infinity) : nil)
         // Until it is measured the scroll view would take all the height it is offered, for a frame.
         .opacity(cardHeight > 0 ? 1 : 0)
