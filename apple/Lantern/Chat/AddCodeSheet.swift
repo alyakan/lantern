@@ -65,8 +65,9 @@ struct AddCodeSheet: View {
                         .frame(maxWidth: .infinity, minHeight: 34)
                 }
                 .buttonStyle(.glassProminent)
-                .tint(theme.accent)
-                .foregroundStyle(theme.onAccent)
+                // Until there is something to add it is a quiet pill whose words still read (a dimmed saffron one vanished in Dark).
+                .tint(ready ? theme.accent : theme.raised)
+                .foregroundStyle(ready ? theme.onAccent : theme.muted)
                 .disabled(!ready)
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
