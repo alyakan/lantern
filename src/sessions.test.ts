@@ -120,6 +120,16 @@ describe("queuesToSend", () => {
     expect(due(["fix y", "/tmp/a.log is empty"])[0].text).toBe("fix y\n\n/tmp/a.log is empty");
   });
 
+  it("holds a command while a message sent mid-turn is still unread: it is for after that one", () => {
+    const due = (queued: string[], unheard: string[]) => queuesToSend({ s1: "running" }, { s1: { ...ready, queued, unheard } });
+    expect(due(["/clear"], ["u2"])).toEqual([]);
+    expect(due(["/context"], ["u2"])).toEqual([]);
+    // Words go as ever, and leave the command behind them.
+    expect(due(["fix y", "/clear"], ["u2"])).toEqual([{ slot: "s1", text: "fix y", click: false, rest: ["/clear"] }]);
+    // Read, in the turn that took it up: that turn's end sends it.
+    expect(due(["/clear"], [])).toEqual([{ slot: "s1", text: "/clear", click: false, rest: [] }]);
+  });
+
   it("keeps the queue when a message or answer failed, since the turn didn't end normally", () => {
     const failed = reducer({ ...ready, status: "running", queued: ["next"] }, { type: "turn_failed", text: "broken pipe" });
     expect(queuesToSend({ s1: "running" }, { s1: failed })).toEqual([]);

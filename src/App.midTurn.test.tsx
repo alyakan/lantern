@@ -341,6 +341,29 @@ describe("sending from the Mac while Claude works", () => {
     expect(sent(calls).some((t) => t.includes("Free up disk space"))).toBe(false);
   });
 
+  it("holds a queued /clear until claude has read what was sent mid-turn, and that turn ends", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    type("and add tests");
+    await waitFor(() => expect(sends(calls)).toHaveLength(2));
+    type("/clear ");
+    await within(await screen.findByLabelText("Queued messages")).findByText("/clear");
+    const done = { kind: "turn_done", is_error: false, result: "ok", cost_usd: 0, duration_ms: 1000, auth_hint: false, denied: 0, context_window: 200_000 };
+    // The turn ends before claude reads the message: it takes it up as a turn of its own, a moment later.
+    await fromClaude(done);
+    // (Long enough for the window to draw the chat idle, and send what it would.)
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sends(calls)).toHaveLength(2);
+    await fromClaude({ kind: "session_started", session_id: "mock-s1", model: "opus", cwd: FOLDER, permission_mode: "acceptEdits", claude_version: "2.1.284" });
+    await screen.findByRole("button", { name: "Stop" });
+    expect(sends(calls)).toHaveLength(2);
+    expect(within(screen.getByLabelText("Queued messages")).getByText("/clear")).toBeInTheDocument();
+    await fromClaude(done);
+    await waitFor(() => expect(sends(calls)).toHaveLength(3));
+    expect(sent(calls)[2]).toBe("/clear");
+    expect(screen.queryByLabelText("Queued messages")).toBeNull();
+  });
+
   // Last: the turn the flush starts runs on in the mock, into whatever test came after.
   it("sends a held click on its own, still a click, and what was typed after it in a message of its own", async () => {
     const calls = await launch();

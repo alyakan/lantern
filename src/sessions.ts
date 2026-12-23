@@ -236,12 +236,13 @@ export function chatTitle(s: State, titles: Record<string, string> = {}): string
  * into one; for one that can take again what its claude never read (`resend`), only those, and the rest goes on waiting. What
  * Lantern wrote for a click (`click`) is never joined to what the user typed, and a command goes alone: joined, /clear would
  * take the words behind it with it. The first run of one kind goes, and `rest` waits for the end of the turn that one starts
- * (or, after a /clear, goes back to the box).
+ * (or, after a /clear, goes back to the box). A command also waits while a message sent mid-turn is still unread: claude takes
+ * that one up as a turn of its own, and the command is for after it, not ahead of it (nor refused, that turn having begun).
  */
 export function queuesToSend(prev: Record<string, Status>, slots: Record<string, State>): { slot: string; text: string; click: boolean; rest: string[] }[] {
   return Object.entries(slots).flatMap(([slot, s]) => {
     const due = s.status !== "idle" ? [] : prev[slot] === "running" ? s.queued : s.queued.filter((q) => s.resend.includes(q));
-    if (!due.length) return [];
+    if (!due.length || (s.unheard.length && waitsForTurnEnd(due[0]))) return [];
     const click = s.clicks.includes(due[0]);
     const other = waitsForTurnEnd(due[0]) ? 1 : due.findIndex((q) => s.clicks.includes(q) !== click || waitsForTurnEnd(q));
     const sent = other < 0 ? due : due.slice(0, other);
