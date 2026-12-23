@@ -317,7 +317,24 @@ struct Composer: View {
                     .padding(.top, 8)
             }
             HStack(alignment: .bottom, spacing: 0) {
-                TextField(dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude"), text: $text, axis: .vertical)
+                let prompt = dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude")
+                // The placeholder is drawn here, not by the field, so it can stay away while a message flies out of the box: the box is
+                // empty the moment the bubble lifts, and the words come back only once the bubble has gone.
+                let flying = flights?.inAir == true
+                TextField("", text: $text, axis: .vertical)
+                    .accessibilityLabel(prompt)
+                    .overlay(alignment: .topLeading) {
+                        if text.isEmpty {
+                            Text(prompt)
+                                .font(terminal ? .lantern(.mono) : .lantern(.body))
+                                .foregroundStyle(Color(uiColor: .placeholderText))
+                                .lineLimit(1)
+                                .opacity(flying ? 0 : 1)
+                                .animation(flying ? nil : .easeOut(duration: 0.22 * Motion.slow), value: flying)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .font(terminal ? .lantern(.mono) : .lantern(.body))
                     .textInputAutocapitalization(terminal ? .never : .sentences)
                     .autocorrectionDisabled(terminal)

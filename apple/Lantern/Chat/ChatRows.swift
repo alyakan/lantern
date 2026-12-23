@@ -338,9 +338,13 @@ private struct PageCard: View {
     let row: PageRow
     let send: (String) -> Void
     @Environment(\.theme) private var theme
+    /// How tall the buttons are once drawn, so they can close to nothing from that height.
+    @State private var actionsHeight: CGFloat?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // Spaced by hand (a stack's own spacing stays between a view that has closed to nothing and what is above it), so the gap above
+        // the buttons can close with them.
+        VStack(alignment: .leading, spacing: 0) {
             Text(row.page.kicker.uppercased())
                 .font(.lantern(.caption).weight(.bold))
                 .tracking(0.6)
@@ -348,10 +352,15 @@ private struct PageCard: View {
             Text(row.page.title)
                 .font(.lantern(.heading))
                 .foregroundStyle(theme.ink)
+                .padding(.top, 10)
             if !row.page.body.isEmpty {
                 MarkdownView(text: row.page.body, message: row.page.body)
+                    .padding(.top, 10)
             }
-            if row.live, !row.page.actions.isEmpty {
+            // The buttons leave with their card's height, in the same animation that resizes the card, and never drawn outside it:
+            // they are clipped to a frame that shrinks to nothing (the gap above them inside it), rather than faded where they were
+            // while the card around them closes.
+            if !row.page.actions.isEmpty, row.live || actionsHeight != nil {
                 HStack(spacing: 10) {
                     ForEach(row.page.actions, id: \.label) { action in
                         Button(action.label) {
@@ -367,7 +376,12 @@ private struct PageCard: View {
                         .disabled(action.reply == nil && action.go == nil)
                     }
                 }
-                .padding(.top, 4)
+                .padding(.top, 14)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if row.live, $0 > 0 { actionsHeight = $0 } }
+                .opacity(row.live ? 1 : 0)
+                .allowsHitTesting(row.live)
+                .frame(height: row.live ? actionsHeight : 0, alignment: .top)
+                .clipped()
             }
         }
         .padding(16)
