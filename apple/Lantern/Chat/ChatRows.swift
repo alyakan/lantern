@@ -165,7 +165,7 @@ struct UserBubble: View {
     private var plain: some View {
         HStack {
             Spacer(minLength: 48)
-            if isLong(item.text) {
+            if isLongMessage(item.text) {
                 longBubble(item.text)
             } else {
                 // Selectable where it is, as a reply is (see SelectableText).
@@ -177,6 +177,18 @@ struct UserBubble: View {
         }
     }
 
+    /// A long message's first lines, its list markers drawn as they are in a short one.
+    private func firstLines(_ words: String) -> String {
+        let first = previewOf(words, lines: 5)
+        guard let lines = bubbleLines(first) else { return first }
+        return lines.map { line in
+            switch line {
+            case let .words(words): words
+            case let .item(marker, words, _, _, _): "\(marker) \(words)"
+            }
+        }.joined(separator: "\n")
+    }
+
     /// A message with code in it: the words in bubbles as ever, each block of code in a card of its own, all on the right.
     /// It doesn't fly from the box (see ChatScreen.send): it comes in as its row does.
     private func withCode(_ parts: [MessagePart]) -> some View {
@@ -184,7 +196,7 @@ struct UserBubble: View {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                 switch part {
                 case let .prose(words):
-                    if isLong(words) {
+                    if isLongMessage(words) {
                         longBubble(words)
                     } else {
                         PlainBubble(text: words, message: item.text)
@@ -222,7 +234,7 @@ struct UserBubble: View {
             reading = PastedRead(text: words)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(previewOf(words, lines: 5))
+                Text(firstLines(words))
                     .font(.lantern(.body))
                     .foregroundStyle(theme.ink)
                     .lineLimit(5)
@@ -259,7 +271,7 @@ struct PlainBubble: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        SelectableText(text: ProseStyle(theme: theme, size: size).plain(text), message: message ?? text, hug: true)
+        SelectableText(text: ProseStyle(theme: theme, size: size).bubble(text), message: message ?? text, hug: true)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(theme.raised.opacity(fill), in: RoundedRectangle(cornerRadius: 20, style: .continuous))

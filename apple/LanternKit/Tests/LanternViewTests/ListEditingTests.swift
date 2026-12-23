@@ -271,3 +271,53 @@ private func toggle(_ kind: ListKind, _ before: String) -> (String, ListAnnounce
         #expect(sentList("!echo\n• a") == "!echo\n• a")
     }
 }
+
+@Suite("Lists in your own bubble")
+struct ListBubbleTests {
+    private func item(_ marker: String, _ words: String, typed: String? = nil, indent: String = "", depth: Int = 0) -> BubbleLine {
+        .item(marker: marker, words: words, indent: indent, typed: typed ?? marker, depth: depth)
+    }
+
+    @Test func aListInTheMiddleOfProse() {
+        #expect(bubbleLines("Please:\n- milk\n* eggs\n\nThanks") == [
+            .words("Please:"), item("•", "milk", typed: "-"), item("•", "eggs", typed: "*"), .words(""), .words("Thanks"),
+        ])
+    }
+
+    @Test func numbersStartingAtOneOrContinuing() {
+        #expect(bubbleLines("1. one\n2) two\nwhy:\n3. three\n\n1. again") == [
+            item("1.", "one"), item("2)", "two"), .words("why:"), item("3.", "three"), .words(""), item("1.", "again"),
+        ])
+    }
+
+    @Test func aNumberThatStartsNoListStaysAsTyped() {
+        #expect(bubbleLines("2026. A good year") == nil)
+        #expect(bubbleLines("3. third of nothing") == nil)
+        #expect(bubbleLines("12345. no") == nil)
+    }
+
+    @Test func whatOnlyLooksLikeAListStaysAsTyped() {
+        for text in ["a - b - c", "-", "- ", "1. ", "-5 degrees", "+ added line", "* * *", "- - -", "```\n- not an item\n1. nor this", "no list at all"] {
+            #expect(bubbleLines(text) == nil, "\(text)")
+        }
+    }
+
+    @Test func anIndentedItemSitsDeeper() {
+        #expect(bubbleLines("- a\n  - b\n    1. c") == [
+            item("•", "a", typed: "-"), item("◦", "b", typed: "-", indent: "  ", depth: 1), item("1.", "c", indent: "    ", depth: 2),
+        ])
+    }
+
+    @Test func bulletsAlreadyDrawnAndWindowsLineBreaks() {
+        #expect(bubbleLines("• a 🍎\r\n• b") == [item("•", "a 🍎"), item("•", "b")])
+    }
+
+    @Test func aListYouWroteShowsWholeLongerThanPlainWords() {
+        let twelve = (1 ... 12).map { "- item \($0)" }.joined(separator: "\n")
+        #expect(!isLongMessage(twelve))
+        #expect(isLongMessage((1 ... 30).map { "- item \($0)" }.joined(separator: "\n")))
+        #expect(isLongMessage("- " + String(repeating: "x", count: 1500)))
+        #expect(isLongMessage((1 ... 12).map { "line \($0)" }.joined(separator: "\n")))
+        #expect(!isLongMessage("a short one"))
+    }
+}

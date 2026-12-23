@@ -750,7 +750,7 @@ struct ChatScreen: View {
         // from the box (ChatMotion.swift); the chat goes to the foot when its row arrives. One with code comes in as its row does.
         let cid = "m-\(String(Int(Date().timeIntervalSince1970 * 1000), radix: 36))-\(UUID().uuidString.prefix(5).lowercased())"
         let reduce = Motion.reduced(reduceMotion)
-        _ = flights.begin(row: "u-local-\(cid)", text: text, flies: images.isEmpty && !isLong(text) && messageParts(text) == [.prose(text)], reduce: reduce)
+        _ = flights.begin(row: "u-local-\(cid)", text: text, flies: images.isEmpty && !isLongMessage(text) && messageParts(text) == [.prose(text)], reduce: reduce)
         withAnimation(Motion.clearing(reduce: reduce)) {
             draft = ""
             photos = []

@@ -154,6 +154,44 @@ struct ProseStyle {
         NSAttributedString(string: text, attributes: [.font: body, .foregroundColor: UIColor(theme.ink)])
     }
 
+    /// Your own message's words: as typed, with its list lines drawn as a list. Copying gives back what you typed.
+    func bubble(_ text: String) -> NSAttributedString {
+        guard let lines = bubbleLines(text) else { return plain(text) }
+        let ink = UIColor(theme.ink)
+        let digits = UIFont.monospacedDigitSystemFont(ofSize: body.pointSize, weight: .regular)
+        // One column for all the markers, as wide as the widest of them.
+        let column = lines.reduce(CGFloat(12)) { widest, line in
+            guard case let .item(marker, _, _, _, _) = line else { return widest }
+            return max(widest, ceil((marker as NSString).size(withAttributes: [.font: digits]).width))
+        }
+        let out = NSMutableAttributedString()
+        for (i, line) in lines.enumerated() {
+            let piece = NSMutableAttributedString()
+            let style = NSMutableParagraphStyle()
+            func add(_ string: String, font: UIFont = body, color: UIColor = ink, copyAs: String? = nil) {
+                var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+                if let copyAs { attributes[.copyAs] = copyAs }
+                piece.append(NSAttributedString(string: string, attributes: attributes))
+            }
+            switch line {
+            case let .words(words):
+                add(words)
+            case let .item(marker, words, indent, typed, depth):
+                let start = CGFloat(depth) * 18
+                style.tabStops = [NSTextTab(textAlignment: .right, location: start + column), NSTextTab(textAlignment: .left, location: start + column + 8)]
+                style.headIndent = start + column + 8
+                add("\t", copyAs: indent)
+                add(marker, font: digits, color: UIColor(theme.muted), copyAs: typed)
+                add("\t", copyAs: " ")
+                add(words)
+            }
+            if i < lines.count - 1 { add("\n") }
+            piece.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: piece.length))
+            out.append(piece)
+        }
+        return out
+    }
+
     /// A fenced block's code, in mono.
     func code(_ text: String) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [.font: mono, .foregroundColor: UIColor(theme.ink)])

@@ -278,3 +278,54 @@ public func sentList(_ text: String) -> String {
     }
     return joined(Array(lines.prefix(dropped ? end : lines.count)))
 }
+
+// MARK: - Your own bubble
+
+/// A line of a message you sent, as your own bubble draws it: words as typed, or an item of a list.
+public enum BubbleLine: Equatable, Sendable {
+    case words(String)
+    /// `marker` is drawn; `indent` and `typed` are what was written before the item\x27s words, so copying gives them back.
+    case item(marker: String, words: String, indent: String, typed: String, depth: Int)
+}
+
+/// The lines of a message that holds a list; nil when it holds none (and is drawn as plain words).
+public func bubbleLines(_ text: String) -> [BubbleLine]? {
+    let lines = linesOf(Array(text.replacingOccurrences(of: "\r\n", with: "\n")))
+    let code = codeLines(lines)
+    /// The number each depth of numbered list is at, so one that goes on after some words is still a list.
+    var at: [Int: Int] = [:]
+    var found = false
+    let out: [BubbleLine] = lines.enumerated().map { i, line in
+        let words = BubbleLine.words(String(line))
+        guard !code[i], let marker = markerOf(line), !isRule(line) else { return words }
+        let content = String(line.dropFirst(marker.length))
+        guard content.contains(where: { !$0.isWhitespace }) else { return words }
+        if let number = marker.number {
+            guard number == 1 || at[marker.indent].map({ number == $0 + 1 }) == true else { return words }
+            at[marker.indent] = number
+        }
+        found = true
+        let depth = min(marker.indent / 2, 3)
+        let typed = String(line[marker.indent ..< marker.length - 1])
+        return .item(
+            marker: marker.number == nil ? drawnBullets[min(depth, drawnBullets.count - 1)] : typed,
+            words: content, indent: String(line.prefix(marker.indent)), typed: typed, depth: depth
+        )
+    }
+    return found ? out : nil
+}
+
+private let drawnBullets = ["•", "◦", "▪"]
+
+/// "* * *" and "- - -" are a line across, not an item.
+private func isRule(_ line: [Character]) -> Bool {
+    let marks = line.filter { !$0.isWhitespace }
+    return marks.count >= 3 && "-*".contains(marks[0]) && marks.allSatisfy { $0 == marks[0] }
+}
+
+/// Whether a message is too long for the chat and is cut to its first lines. One holding a list is allowed to be longer,
+/// as a list you wrote in the box runs to many short lines.
+public func isLongMessage(_ text: String) -> Bool {
+    guard bubbleLines(text) != nil else { return isLong(text) }
+    return text.count >= 1500 || text.split(separator: "\n", omittingEmptySubsequences: false).count >= 30
+}

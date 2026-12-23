@@ -30,8 +30,8 @@
             // `-at paste`: a chat with a long paste and a code block held above its box, and a long message of yours in it.
             if requested == .chat, at == "paste" { return "a" }
             // `-at codemsg`: messages of yours with code in them (words and a block, a block alone, a long line); `-at codelong`:
-            // a long block (cut, with Show all) under a long stretch of words.
-            if requested == .chat, at == "codemsg" || at == "codelong" { return "a" }
+            // a long block (cut, with Show all) under a long stretch of words. `-at listmsg`: messages of yours with lists.
+            if requested == .chat, at == "codemsg" || at == "codelong" || at == "listmsg" { return "a" }
             // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
             if requested == .chat, at == "quiet" { return "a" }
             // `-at addcode` (`addcode-file`): the same quiet chat, with its Add code sheet open on Paste (From a file).
@@ -553,7 +553,7 @@
                 fill(m)
                 m.drafts.save("a", "What's wrong with this screen?")
                 m.drafts.setPhotos("a", [Self.samplePhoto(.systemOrange), Self.samplePhoto(.systemTeal)].compactMap { $0 })
-            case .chat where Fixture.at == "codemsg" || Fixture.at == "codelong":
+            case .chat where Fixture.at == "codemsg" || Fixture.at == "codelong" || Fixture.at == "listmsg":
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()
@@ -819,6 +819,17 @@
                 you("u1", Fixture.samplePaste, at: now - 6 * min),
                 said("a1", "That is a lot for one message — the card keeps the chat readable. Tap it if you need all of it."),
                 .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 9_000)),
+            ]
+            return v
+        }
+        // `-at listmsg`: your own messages with lists, among words and nested, with a marker of two digits.
+        if Fixture.requested == .chat, Fixture.at == "listmsg" {
+            v.items = [
+                you("u1", "Before the release, please:\n- run the Release build with the newer Xcode, not only the default one\n- check the chat on an iPad\n  - with the side panel\n  - and without it\n\nThen tell me what is left.", at: now - 6 * min),
+                said("a1", "Both builds pass and the iPad layout holds. Two things are left."),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 9_000)),
+                you("u2", "8. write the notes\n9. tag it\n10. upload to TestFlight", at: now - 3 * min),
+                you("u3", "1. write the notes\n2. tag it 🏷️\n3. upload to TestFlight\n4. tell the team\n5. watch for crashes\n6. answer replies\n7. tidy the branch\n8. delete the worktree\n9. update the brain\n10. rest", at: now - min),
             ]
             return v
         }
