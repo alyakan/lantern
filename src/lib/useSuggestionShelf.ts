@@ -7,7 +7,7 @@ import { answered, fold, lapse, listed, press, refused, remove, shelfOf, type Ch
 /** How long "Started" is up before the row folds away. */
 const TICK_MS = 700;
 /** How long the fold takes (`.sugg-fold` in styles.css), and a moment more. */
-const FOLD_MS = 320;
+export const FOLD_MS = 320;
 /** How long a refused row waits for the list to have it again. */
 const LAPSE_MS = 4000;
 

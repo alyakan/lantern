@@ -142,6 +142,21 @@ describe("a start the Mac refuses", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("No room for another thread.");
     expect(row("Flaky test")).not.toHaveClass("leaving");
   });
+
+  it("takes the reason's line out once it has folded, so no blank line stays behind", async () => {
+    const first = reply();
+    const second = reply();
+    vi.mocked(api.startSuggested).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    mount([flaky, docs]);
+    fireEvent.click(startOf("Flaky test"));
+    await first.no("No room for another thread.");
+    fireEvent.click(startOf("Flaky test"));
+    // Cleared by the new press: it is hidden from a reader at once, and gone once folded.
+    expect(screen.queryByRole("alert")).toBeNull();
+    await wait(400);
+    expect(card()).not.toHaveTextContent("No room for another thread.");
+    await second.yes();
+  });
 });
 
 describe("what comes in, and where the keyboard goes", () => {

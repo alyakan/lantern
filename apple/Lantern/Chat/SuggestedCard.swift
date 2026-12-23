@@ -59,7 +59,8 @@ struct SuggestedCard: View {
         #if DEBUG
             // A fixture that presses for us (a simulator can't), so the move can be filmed.
             .task {
-                let at = Fixture.at ?? ""
+                // Only under `-fixture`: on a real Mac a press would start a real thread.
+                let at = Fixture.requested == nil ? "" : Fixture.at ?? ""
                 guard at.hasPrefix("coordinatorpress") ? !inSheet : at == "coordinator-suggested-press" && inSheet, at != "coordinatorpress-arrive" else { return }
                 try? await Task.sleep(for: .seconds(3))
                 if let first = suggestionsOf(model.sync.state.chats, lead: slot).first { act(first.id, at.hasSuffix("-dismiss") ? .dismiss : .start) }

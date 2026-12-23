@@ -1,7 +1,7 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useChatState } from "../lib/canvasContext";
 import { threadDot, askCardsOf, mergeAskOf, threadsWords, visibleProposals, type ThreadGroup, type ThreadsView } from "../lib/threads";
-import { useSuggestionShelf, type SuggestionShelf } from "../lib/useSuggestionShelf";
+import { FOLD_MS, useSuggestionShelf, type SuggestionShelf } from "../lib/useSuggestionShelf";
 import type { AgentTodo } from "../types";
 import { AgentText } from "./AgentText";
 import { MergeCard } from "./MergeCard";
@@ -218,6 +218,12 @@ function Suggested({ shelf }: { shelf: SuggestionShelf }) {
   // The last reason, kept so its line can fold away after it is cleared.
   const [said, setSaid] = useState(problem);
   if (problem && problem !== said) setSaid(problem);
+  // Out once it has folded: with Reduce Motion a folded line keeps its height, and would stay as a blank one.
+  useEffect(() => {
+    if (problem || !said) return;
+    const done = window.setTimeout(() => setSaid(null), FOLD_MS);
+    return () => window.clearTimeout(done);
+  }, [problem, said]);
   return (
     <div className={`sugg-card sugg-fold${cardArrived ? " entering" : ""}${going ? " leaving" : ""}${going && rows.some((r) => r.choice === "start") ? " to-line" : ""}`}>
       <div>
