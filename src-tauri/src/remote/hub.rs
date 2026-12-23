@@ -53,8 +53,8 @@ pub struct ChatInfo {
     pub account: Option<String>,
     /// One short line of what the chat is doing (the tool it is in) or last said, for a list row (None until it has done either).
     pub preview: Option<String>,
-    /// The name of the tool when `preview` is that tool's step ("Bash", "mcp__x__y"), never its arguments (None when the preview is
-    /// the chat's words or the hub's own: "Thinking").
+    /// What `preview` is: the name of the tool when it is that tool's step ("Bash", "mcp__x__y"), never its arguments; "" when it is
+    /// the chat's words or the hub's own ("Thinking"); None when there is no preview.
     pub preview_tool: Option<String>,
     /// A change to its settings that waits for it, as the window holds it (None when there is none).
     pub pending: Option<super::protocol::RemotePending>,
@@ -301,7 +301,7 @@ impl Log {
             provider: self.provider.clone(),
             account: self.account.clone(),
             preview: self.doing.clone().or_else(|| self.said.clone()),
-            preview_tool: self.doing.as_ref().and_then(|_| self.doing_tool.clone()),
+            preview_tool: self.doing.as_ref().map(|_| self.doing_tool.clone().unwrap_or_default()).or_else(|| self.said.as_ref().map(|_| String::new())),
             pending: self.switch_pending.clone(),
             team: self.team.clone(),
             coordinator: self.coordinator,
@@ -1531,10 +1531,12 @@ mod tests {
         feed(&hub, "a", vec![started(None, "Odd tool; rm -rf /", "x")]);
         assert_eq!(hub.chat("a").unwrap().preview_tool.as_deref(), Some("Oddtoolrm-rf"), "only identifier characters survive");
         feed(&hub, "a", vec![UiEvent::Thinking { parent: None }]);
-        assert_eq!(hub.chat("a").unwrap().preview_tool, None, "the hub's own words are no tool");
+        assert_eq!(hub.chat("a").unwrap().preview_tool.as_deref(), Some(""), "the hub's own words are no tool");
         feed(&hub, "a", vec![started(None, "Read", "src/a.rs"), said("All done here."), done()]);
         let c = hub.chat("a").unwrap();
-        assert_eq!((c.preview.as_deref(), c.preview_tool), (Some("All done here."), None), "the chat's own words are no tool");
+        assert_eq!((c.preview.as_deref(), c.preview_tool.as_deref()), (Some("All done here."), Some("")), "the chat's own words are no tool");
+        feed(&hub, "b", vec![user("hi")]);
+        assert_eq!(hub.chat("b").unwrap().preview_tool, None, "no preview, nothing to say of it");
     }
 
     #[test]

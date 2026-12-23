@@ -92,7 +92,13 @@ public func plainStatus(_ c: RemoteChat) -> String? {
         if let step = clean(p.step), isPlainLine(step) { return step }
     }
     guard let line = clean(c.preview) else { return nil }
-    if let tool = clean(c.previewTool) { return toolVerb(named: tool) }
-    if let verb = legacyToolStepVerb(line) { return verb }
+    if let tool = c.previewTool {
+        // A Mac that says what the preview is: a tool's name (its step is never shown), or "" for words.
+        if let name = clean(tool) { return toolVerb(named: name) }
+        return isPlainLine(line) ? line : nil
+    }
+    // A Mac that doesn't say: a tool's step exists only while a turn goes (the hub clears it at the turn's end), so a thread that is
+    // not working has only words to show.
+    if c.status == .working, let verb = legacyToolStepVerb(line) { return verb }
     return isPlainLine(line) ? line : nil
 }

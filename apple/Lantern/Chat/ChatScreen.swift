@@ -932,8 +932,8 @@ private struct PanelBeside<Panel: View>: ViewModifier {
 
     /// How wide the chat's own column is, measured outside the panel's inset (0 until measured).
     @State private var room: CGFloat = 0
-    /// The panel has only just opened: the sidebar that is about to slide away (see `hidesSidebar`) still takes its room.
-    @State private var settling = false
+    /// The panel has been open long enough for the sidebar that was to slide away (see `hidesSidebar`) to have gone.
+    @State private var settled = false
     @State private var settle: Task<Void, Never>?
 
     /// The panel stands beside the chat only where the chat keeps a readable column next to it: the room it has, once any sidebar that is
@@ -941,7 +941,7 @@ private struct PanelBeside<Panel: View>: ViewModifier {
     /// sidebar brought back over a panel) it opens in a sheet, and is beside again when the room returns.
     private var beside: Bool {
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first { $0.isKeyWindow }?.bounds.width }.first ?? 0
-        return panelFitsBeside(room: panelRoom(measured: Double(room), window: Double(window), settling: settling))
+        return panelFitsBeside(room: panelRoom(measured: Double(room), window: Double(window), settling: shown && !settled))
     }
 
     @ViewBuilder
@@ -965,12 +965,13 @@ private struct PanelBeside<Panel: View>: ViewModifier {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
                 .onChange(of: shown) { _, open in
                     settle?.cancel()
-                    settling = open
+                    settled = false
                     guard open else { return }
                     // The sidebar's slide takes about 0.3 s: after it, the column measured is the room, whatever happens to the sidebar.
+                    // (Until then `shown && !settled` holds from the very first pass that sees the panel open.)
                     settle = Task {
                         try? await Task.sleep(for: .milliseconds(600))
-                        if !Task.isCancelled { settling = false }
+                        if !Task.isCancelled { settled = true }
                     }
                 }
                 .sheet(isPresented: Binding(get: { shown && !beside }, set: { if !$0 { shown = false } })) {

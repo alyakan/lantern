@@ -27,6 +27,13 @@ struct ThreadAskStack: View {
     private let reach: CGFloat = 240
 
     var body: some View {
+        // Outside the check for asks: it must still see the last one go.
+        Group { deck }
+            .onChange(of: asks.map(\.id)) { _, ids in heights = keepingCards(heights, ids: ids) }
+    }
+
+    @ViewBuilder
+    private var deck: some View {
         if !asks.isEmpty {
             let at = stackIndex(ids: asks.map(\.id), current: current, was: was)
             let behind = min(2, asks.count - 1 - at)
@@ -52,7 +59,6 @@ struct ThreadAskStack: View {
             // Going through the deck, and cards coming and going, each with its own spring.
             .animation(ThreadsMotion.stack(reduced: reduceMotion), value: at)
             .animation(ThreadsMotion.card(reduced: reduceMotion), value: asks.map(\.id))
-            .onChange(of: asks.map(\.id)) { _, ids in heights = keepingCards(heights, ids: ids) }
         }
     }
 

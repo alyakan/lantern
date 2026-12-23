@@ -558,8 +558,9 @@ pub struct RemoteChat {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub preview: Option<String>,
-    /// The name of the tool when `preview` is that tool's step ("Bash", "mcp__x__y"), never its arguments: the phone then says what
-    /// the tool does in words and shows none of the step. None when the preview is the chat's own words, and from a Mac that doesn't say.
+    /// What `preview` is: the name of the tool when it is that tool's step ("Bash", "mcp__x__y"), never its arguments (the phone then
+    /// says what the tool does in words and shows none of the step); "" when it is the chat's own words or the hub's ("Thinking"). None
+    /// when there is no preview, and from a Mac that doesn't say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub preview_tool: Option<String>,

@@ -105,10 +105,16 @@ struct ThreadOrderTests {
         }
         // From a Mac that doesn't name it, a line that starts like a tool name is the tool's step too.
         for raw in ["ToolSearch select:Read,Edit password", "ExitPlanMode Deploy to prod with key hunter2", "TaskOutput hunter2", "mcp__x__y hunter2"] {
-            #expect(plainStatus(chat("w1", preview: raw)) == "Using a tool", "\(raw)")
+            #expect(plainStatus(chat("w1", status: .working, preview: raw)) == "Using a tool", "\(raw)")
         }
-        // The thread's own words, with the tool name saying it is not a step, still show.
-        #expect(plainStatus(chat("w1", preview: "Built the form and ran its tests.")) == "Built the form and ran its tests.")
+        // The thread's own words, which the Mac marks as no tool's step (an empty name), show whatever word they start with.
+        for words in ["Built the form and ran its tests.", "TestFlight 145 is uploaded.", "Read the brief and started.", "Edit done, ExitPlanMode next."] {
+            #expect(plainStatus(chat("w1", preview: words, previewTool: "")) == words, "\(words)")
+        }
+        // From a Mac that says nothing, a thread that isn't working has no step, only words.
+        for words in ["TestFlight 145 is uploaded.", "Read the brief and started."] {
+            #expect(plainStatus(chat("w1", status: .idle, preview: words)) == words, "\(words)")
+        }
         // A parked thread never says what it waits on, however plain the text reads.
         let parked = RemoteThreadProgress(done: 0, parked: true, step: nil, total: 1, waitingOn: "the password reset email")
         #expect(plainStatus(chat("w1", status: .idle, progress: parked)) == "Waiting on a background job")

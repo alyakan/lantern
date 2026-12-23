@@ -30,8 +30,9 @@ public struct RemoteChat: Codable, Sendable, Hashable {
     /// One short line for the chat's row: the tool it is in while it works, else the last thing it said (None until it has done
     /// either, and from a Mac that doesn't say).
     public var preview: String?
-    /// The name of the tool when `preview` is that tool's step ("Bash", "mcp__x__y"), never its arguments: the phone then says what
-    /// the tool does in words and shows none of the step. None when the preview is the chat's own words, and from a Mac that doesn't say.
+    /// What `preview` is: the name of the tool when it is that tool's step ("Bash", "mcp__x__y"), never its arguments (the phone then
+    /// says what the tool does in words and shows none of the step); "" when it is the chat's own words or the hub's ("Thinking"). None
+    /// when there is no preview, and from a Mac that doesn't say.
     public var previewTool: String?
     /// For a thread, from a Mac whose Welcome lists "threadexperience": how far its own checklist has got and what it waits on.
     public var progress: RemoteThreadProgress?
