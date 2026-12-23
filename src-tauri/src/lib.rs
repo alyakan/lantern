@@ -3905,7 +3905,7 @@ async fn conversation_in(state: &AppState, session: &mut Option<Session>, cfg: &
         let path = history::transcript_path_with_aliases(&root, &cfg.folder, &aliases_for(state, &cfg.folder.to_string_lossy()), &native)?;
         history::replay(&path).events
     };
-    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
+    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
 }
 
 /// Continues a long chat in a fresh session of the same provider, with only the words of the conversation carried over (as a
@@ -4280,7 +4280,8 @@ async fn message_pictures(state: State<'_, AppState>, slot: String, record: Stri
     if let Ok(folder) = s.folder() {
         let running = s.session.lock().await.as_ref().and_then(|claude| claude.session_id());
         let resumed = s.config.lock().unwrap().as_ref().and_then(|c| c.resume.clone());
-        let ids: Vec<String> = [running, resumed, state.conversations.native_id_in(&slot)].into_iter().flatten().collect();
+        // This chat's own: the session it is on, and those it was on before a Continue fresh or a /clear.
+        let ids: Vec<String> = [running, resumed, state.conversations.native_id_in(&slot)].into_iter().flatten().chain(state.conversations.past_ids_in(&slot)).collect();
         let (root, aliases) = (projects_root()?, aliases_for(&state, &folder.to_string_lossy()));
         files.extend(ids.iter().filter_map(|id| history::transcript_path_with_aliases(&root, &folder, &aliases, id).ok()));
     }
@@ -6463,7 +6464,7 @@ async fn open_session(
         relocate::Ready::Resumable(path) => {
             let mut replayed = tauri::async_runtime::spawn_blocking(move || history::replay(&path)).await.map_err(|e| e.to_string())?;
             // The window gets the last turns; the change tracker below is filled from every edit of the session, shown or not.
-            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), picked: false, ran_on: carried, handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
+            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), picked: false, ran_on: carried, past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
             let page = history::page(std::mem::take(&mut replayed.events), None, history::PAGE_TURNS);
             // Registered before it starts, so its first events are seen, and unregistered if it never does.
             if let Some(w) = worker {
@@ -7750,7 +7751,7 @@ mod tests {
         keys.set_endpoint_key(&a, "made-up-key-of-a").unwrap();
         keys.set_endpoint_key(&b, "made-up-key-of-b").unwrap();
 
-        chats.attach("w1", conversations::Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        chats.attach("w1", conversations::Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         for to in [Some(&a), None, Some(&b)] {
             let mut cfg = thread_config();
             if let Some(id) = to {
@@ -7880,7 +7881,7 @@ mod tests {
         vault.locked.store(true, SeqCst);
         let keys = Arc::new(provider_keys::ProviderKeys::new(vault.clone(), None));
         let chats = conversations::Store::load(Some(dir.path().join("chats")));
-        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
+        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
         chats.attach("s1", chat("aaaa-1", "aaaa-n1", vec![]));
         chats.attach("s2", chat("bbbb-1", "bbbb-n1", vec![ids[0].clone(), "removed-before-launch".into()]));
         chats.flush();
@@ -7962,7 +7963,7 @@ mod tests {
         let ids: Vec<String> = store.replace(vec![saved("First"), saved("Second")]).unwrap().into_iter().map(|e| e.id).collect();
         store.note_seen("removed-1", "https://removed.test", None);
         let chats = conversations::Store::load(Some(dir.path().join("chats")));
-        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
+        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
         chats.attach("open", chat("aaaa-1", "aaaa-n1", vec![ids[0].clone()]));
         chats.flush();
         let chats = conversations::Store::load(Some(dir.path().join("chats")));
@@ -7997,7 +7998,7 @@ mod tests {
         let old = title_words_in(&store, &keys, &chats, "bbbb-history", false).await;
         assert_eq!(title_prompt("a message", &old).as_deref(), Some("a message"), "{:?}", old.as_ref().err());
         // A chat that ran on it is still held back by it.
-        chats.attach("s9", conversations::Conversation { id: "cccc-1".into(), native_id: "cccc-1".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec!["removed-before-launch".into()], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        chats.attach("s9", conversations::Conversation { id: "cccc-1".into(), native_id: "cccc-1".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec!["removed-before-launch".into()], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert!(title_words_in(&store, &keys, &chats, "cccc-1", false).await.is_err());
     }
 
@@ -8048,7 +8049,7 @@ mod tests {
         let c = desk::Candidate { id: "a".into(), title: name, project: "p".into(), workflow: "chat".into(), status: "idle".into(), last };
         let shown = told_candidate(&c, &words);
         assert!(!shown.title.contains("sk-ma") && !shown.last.contains("sk-ma"), "{shown:?}");
-        let past = conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": format!("{}{KEY}", "x".repeat(70))})] };
+        let past = conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": format!("{}{KEY}", "x".repeat(70))})] };
         let title = told(past.title(), &words);
         assert!(title.ends_with('…') && !title.contains("sk-ma"), "{title}");
     }
