@@ -44,6 +44,8 @@ function useProviderGuard(chats: Chats, actions: GuardActions, provider: string,
   // The effects and handlers below run later than the render that made them: they read what is current from here.
   const latest = useRef({ chats, actions, pause });
   latest.current = { chats, actions, pause };
+  // Chats stopped with a message Claude hadn't read: it takes that up as a turn after the stopped one.
+  const takingUp = useRef(new Set<string>());
 
   // Pause only this provider’s agents, once per reported window.
   useEffect(() => {
@@ -62,11 +64,26 @@ function useProviderGuard(chats: Chats, actions: GuardActions, provider: string,
     }
     done.current = { paused: key, warned: key };
     savePauseMemory(done.current, provider);
-    for (const slot of working) act.stop(slot);
+    for (const slot of working) {
+      if (now.slots[slot].unheard.length > 0) takingUp.current.add(slot);
+      act.stop(slot);
+    }
     const next: PlanPause = { provider, percent, resetsAt: plan.resetsAt, since: Date.now(), slots: working };
     setPause((was) => (was ? { ...next, since: was.since, slots: [...new Set([...was.slots, ...working])] } : next));
     act.paused(pausedLine(next));
   }, [plan, pauseAt]);
+
+  // That turn is stopped as well, or it would run on past the pause.
+  useEffect(() => {
+    for (const slot of takingUp.current) {
+      const s = chats.slots[slot];
+      if (!pause || !s) takingUp.current.delete(slot);
+      else if (s.status === "running" && !s.stopRequested && s.unheard.length === 0) {
+        takingUp.current.delete(slot);
+        latest.current.actions.stop(slot);
+      }
+    }
+  }, [chats.slots, pause]);
 
   // The limit has reset: nothing is held back any more, so the pause card has nothing left to say.
   const endsAt = pause ? pauseEndsAt(pause) : null;

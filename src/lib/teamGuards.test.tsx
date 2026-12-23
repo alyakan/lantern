@@ -154,6 +154,36 @@ describe("the end of a pause", () => {
   });
 });
 
+describe("a message Claude hadn't read when the pause stopped its chat", () => {
+  const w1 = (chats: Chats, change: Partial<State>): Chats => ({ ...chats, slots: { ...chats.slots, w1: { ...chats.slots.w1, ...change } } });
+
+  it("has its turn stopped too, once, when Claude takes it up", () => {
+    const act_ = actions();
+    const chats = w1(withStatus(team(), { w1: "running" }), { unheard: ["u9"] });
+    const { rerender } = renderHook(({ c }) => useTeamGuards(c, act_), { initialProps: { c: chats } });
+    reading(96);
+    expect(act_.stop).toHaveBeenCalledTimes(1);
+    rerender({ c: w1(chats, { stopRequested: true }) });
+    rerender({ c: w1(chats, { status: "idle", stopRequested: true }) });
+    expect(act_.stop).toHaveBeenCalledTimes(1);
+    rerender({ c: w1(chats, { status: "running", stopRequested: false, unheard: [] }) });
+    expect(act_.stop).toHaveBeenCalledTimes(2);
+    rerender({ c: w1(chats, { status: "idle", unheard: [] }) });
+    rerender({ c: w1(chats, { status: "running", unheard: [] }) });
+    expect(act_.stop).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a turn the user starts after a stop with nothing unread", () => {
+    const act_ = actions();
+    const chats = withStatus(team(), { w1: "running" });
+    const { rerender } = renderHook(({ c }) => useTeamGuards(c, act_), { initialProps: { c: chats } });
+    reading(96);
+    rerender({ c: w1(chats, { status: "idle" }) });
+    rerender({ c: w1(chats, { status: "running" }) });
+    expect(act_.stop).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("Resume", () => {
   /** A chat that was stopped by the pause: idle, its last turn stopped. */
   const stopped = (s: State): State => ({ ...s, status: "idle", thinking: false, items: [...s.items, { type: "turn", id: "t9", isError: false, stopped: true, result: null, durationMs: 1, denied: [], cost: null, tokens: null } as never] });
