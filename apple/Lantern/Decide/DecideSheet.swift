@@ -176,7 +176,7 @@ struct DecideSheet: View {
     private func knobsContent(_ asked: Waiting, others: Int) -> some View {
         let now = Int(Date().timeIntervalSince1970 * 1000)
         VStack(alignment: .leading, spacing: 6) {
-            Text("KNOBS")
+            Text("ANIMATION")
                 .font(.lantern(.caption).weight(.bold))
                 .tracking(0.6)
                 .foregroundStyle(theme.accentInk)
