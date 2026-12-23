@@ -320,12 +320,25 @@ describe("a coordinator's Suggested tab", () => {
     expect(screen.getByText("Start the ones you want; nothing runs until you do.")).toBeInTheDocument();
     expect(card("Flaky test sweep")).toHaveTextContent("Three tests failed twice this week.");
     expect(shown("Flaky test sweep")).toEqual(["Start"]);
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
-    expect(api.startSuggested).toHaveBeenCalledWith("lead", "s1");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeEnabled());
     expect(items(openMenu("Flaky test sweep"))).toEqual(["Dismiss"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Dismiss" }));
     expect(api.dismissSuggested).toHaveBeenCalledWith("lead", "s1");
+    // It folds away on the Mac's yes, and the tab says it is empty.
+    expect(await screen.findByText("Nothing suggested")).toBeInTheDocument();
+  });
+
+  it("says Started on the Mac's yes, not before, then folds the row away", async () => {
+    let yes!: () => void;
+    vi.mocked(api.startSuggested).mockReturnValueOnce(new Promise<string>((res) => (yes = () => res("w1"))));
+    const { rerender } = render(<SuggestedTab lead="lead" suggestions={[suggestion]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(api.startSuggested).toHaveBeenCalledWith("lead", "s1");
+    // The Mac's list loses it before the reply: the row is held, and says nothing it doesn't know.
+    rerender(<SuggestedTab lead="lead" suggestions={[]} />);
+    expect(shown("Flaky test sweep")).toEqual(["Starting…"]);
+    await act(async () => yes());
+    expect(shown("Flaky test sweep")).toEqual(["Started"]);
+    expect(await screen.findByText("Nothing suggested", {}, { timeout: 2000 })).toBeInTheDocument();
   });
 
   it("says what went wrong when one can't start", async () => {

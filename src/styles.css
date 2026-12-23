@@ -725,7 +725,7 @@ button.threads-fold { width: 100%; border: none; background: none; cursor: point
 .threads-suggested ul { margin: 0; padding: 0; list-style: none; }
 .threads-suggested-title { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 4px 8px 2px; font-size: calc(11px * var(--font-scale)); font-weight: 600; letter-spacing: 0.02em; color: var(--accent-ink); }
 .threads-suggestion { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius); }
-.threads-suggestion + .threads-suggestion { border-top: 1px solid var(--line); }
+.threads-suggested li + li .threads-suggestion { border-top: 1px solid var(--line); }
 .threads-suggestion-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .threads-suggestion-name { font-weight: 600; font-size: calc(12.5px * var(--font-scale)); }
 .threads-suggestion-why { color: var(--muted-text); font-size: calc(12px * var(--font-scale)); }
@@ -733,7 +733,7 @@ button.threads-fold { width: 100%; border: none; background: none; cursor: point
 .threads-suggestion-start { border: 0.5px solid var(--accent-edge); background: var(--accent); color: var(--accent-text); font-weight: 600; }
 .threads-suggestion-dismiss { border: 1px solid var(--line-strong); background: none; color: var(--text-2); }
 .threads-suggestion-dismiss:hover { color: var(--text); background: var(--bg-hover); }
-.threads-suggestion-start:disabled, .threads-suggestion-dismiss:disabled { opacity: 0.5; cursor: default; }
+.threads-suggestion-start[aria-disabled="true"], .threads-suggestion-dismiss[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .threads-suggested-problem { margin: 4px 8px 2px; color: var(--del); font-size: calc(12px * var(--font-scale)); }
 @media (prefers-reduced-motion: reduce) { .threads-details, .threads-chevron { transition: opacity 0.2s; transform: none; } }
 /* Slash commands: opens above the chat box as you type "/". */
@@ -4032,6 +4032,17 @@ button.permission-quiet { color: var(--text-2); }
 /* A suggestion's reason is read whole: it is what Start starts. */
 .tp-line.why { white-space: normal; overflow-wrap: anywhere; }
 .tp-row.suggested .tp-name { white-space: normal; overflow-wrap: anywhere; }
+/* A suggestion's button holds its width from Start to Started, and answers at full strength. */
+.tp-row.suggested .tp-primary { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: calc(84px * var(--font-scale)); }
+.tp-row.suggested .tp-primary[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+.tp-row.suggested .tp-primary.taken[aria-disabled="true"], .tp-row.suggested .tp-primary.done[aria-disabled="true"] { opacity: 1; }
+.tp-row.suggested .tp-primary.done { border-color: transparent; background: none; color: var(--add); filter: none; }
+.tp-item.sugg-fold > div { margin: 0; padding: 0; }
+.tp-row.suggested { transition: opacity var(--dur-1) var(--ease-out); }
+.tp-item.pressed .tp-row { opacity: 0.45; }
+.tp-lede { transition: opacity var(--dur-2) var(--ease-out); }
+.tp-lede.going { opacity: 0; }
+.tp-empty.settling { animation: fade-in var(--dur-2) var(--ease-out) backwards; }
 .tp-add { color: var(--add); }
 .tp-del { color: var(--del); }
 .tp-actions { display: flex; align-items: center; gap: 6px; padding-top: 2px; }
@@ -4129,7 +4140,37 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .threads-suggestion-name { font-size: calc(14px * var(--font-scale)); }
 .threads-suggestion-why { font-size: calc(12.5px * var(--font-scale)); }
 .threads-suggestion-start { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: none; background: var(--fill-tertiary); color: var(--text); font-weight: 500; font-size: calc(13px * var(--font-scale)); }
-.threads-suggestion-start:hover:not(:disabled) { background: var(--fill-hover); }
+.threads-suggestion-start:hover:not([aria-disabled="true"]) { background: var(--fill-hover); }
+/* The pressed button answers at full strength: Starting…, then a quiet tick. Its width holds, so the reason beside it
+   never rewraps. */
+.threads-suggestion-start { justify-content: center; min-width: calc(92px * var(--font-scale)); }
+.threads-suggestion-start.taken[aria-disabled="true"], .threads-suggestion-start.done[aria-disabled="true"] { opacity: 1; }
+.threads-suggestion-start.done[aria-disabled="true"] { background: none; color: var(--add); }
+.threads-suggestion-dismiss.away { visibility: hidden; }
+.threads-suggestion { transition: opacity var(--dur-1) var(--ease-out); }
+.threads-suggestion.pressed { opacity: 0.45; }
+/* A suggestion comes in and folds away by its height, so what is over and under it moves with it (useSuggestionShelf).
+   The room either side keeps a focus ring from being cut. */
+.sugg-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-3) var(--ease-out), opacity var(--dur-2) var(--ease-out); }
+.sugg-fold > div { min-width: 0; min-height: 0; margin: 0 -3px; padding: 0 3px; overflow: hidden; transform-origin: 0 100%; transition: transform var(--dur-3) var(--ease-out); }
+.sugg-fold.entering { animation: sugg-in var(--dur-3) var(--ease-out) backwards; }
+.sugg-fold.leaving { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
+/* Started: it goes down into the threads line, where the new thread shows. */
+.sugg-fold.to-line > div { transform: translateY(8px) scale(0.98); }
+@keyframes sugg-in { from { grid-template-rows: 0fr; opacity: 0; } }
+/* The bar's own margin goes and comes with a card that is all it holds. */
+.threads { transition: margin var(--dur-3) var(--ease-out); }
+.threads:has(> .sugg-card.leaving:only-child) { margin-bottom: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .sugg-fold { transition: opacity 0.2s ease; }
+  .sugg-fold.entering { animation: sugg-fade 0.2s ease-out; }
+  .sugg-fold.leaving { grid-template-rows: 1fr; }
+  .sugg-fold > div { transition: none; }
+  .sugg-fold.to-line > div { transform: none; }
+  .threads { transition: none; }
+  .threads:has(> .sugg-card.leaving:only-child) { margin-bottom: 6px; }
+  @keyframes sugg-fade { from { opacity: 0; } }
+}
 .threads-suggestion-dismiss { height: 30px; border: none; background: none; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); }
 /* The cards over the box for what needs the user: one at a time, a hint of the next behind it. */
 .asks { position: relative; margin: 0 0 8px; }

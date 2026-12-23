@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { api } from "../api";
 import { plainWords } from "../lib/gist";
 import { elapsed } from "../lib/time";
 import { testsHeadline } from "../lib/mergeTests";
 import { threadDot, type ThreadGroupKey, type ThreadRow, type ThreadsView } from "../lib/threads";
+import { useSuggestionShelf } from "../lib/useSuggestionShelf";
 import type { ThreadSuggestion } from "../types";
 import { AgentMenu, type AgentMenuItem } from "./AgentMenu";
 import { AgentText } from "./AgentText";
@@ -256,12 +256,17 @@ function ReadyRow({ row, group, moved, onSettled, onOpen, onResolve, onRetryAcco
   );
 }
 
+/** The one box inside a row that folds: what a `.sugg-fold` closes over. */
+function Folding({ fold, children }: { fold: boolean; children: ReactNode }) {
+  return fold ? <div>{children}</div> : <>{children}</>;
+}
+
 /**
  * One row of the list: a status glyph, the name and age, one line, and at most one button, centred beside them. The whole
  * row opens it (`onOpen`); the rest of what can be done is in its menu, from the "…" that shows on hover or focus, or a
  * right click.
  */
-function Row({ name, group, glyph, age, line, tone, account, action, extras, after, menu, onOpen, moved, onSettled }: { name: string; group: string; glyph: ReactNode; age?: string | null; line?: ReactNode; tone?: "lit" | "bad" | "why"; account?: ReactNode; action?: ReactNode; extras?: ReactNode; after?: ReactNode; menu: AgentMenuItem[]; onOpen?: () => void; moved?: boolean; onSettled?: () => void }) {
+function Row({ name, group, glyph, age, line, tone, account, action, extras, after, menu, onOpen, moved, onSettled, fold }: { name: string; group: string; glyph: ReactNode; age?: string | null; line?: ReactNode; tone?: "lit" | "bad" | "why"; account?: ReactNode; action?: ReactNode; extras?: ReactNode; after?: ReactNode; menu: AgentMenuItem[]; onOpen?: () => void; moved?: boolean; onSettled?: () => void; /** A suggestion's row, which comes and goes by its height. */ fold?: { id: string; going: boolean; className: string } }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const lineId = useId();
   const item = useRef<HTMLLIElement>(null);
@@ -274,68 +279,70 @@ function Row({ name, group, glyph, age, line, tone, account, action, extras, aft
     return () => document.removeEventListener("scroll", close, true);
   }, [at]);
   return (
-    <li className="tp-item" ref={item}>
-      <article
-        className={`tp-row ${group}${moved ? " moved" : ""}${at ? " menu-open" : ""}`}
-        aria-label={name}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setAt({ x: e.clientX, y: e.clientY });
-        }}
-        onAnimationEnd={(e) => e.target === e.currentTarget && onSettled?.()}
-      >
-        {onOpen && <button type="button" className="tp-row-open" aria-label={`Open ${name}`} aria-describedby={line ? lineId : undefined} title={name} onClick={onOpen} />}
-        <span className="tp-glyph" aria-hidden>
-          {glyph}
-        </span>
-        <div className="tp-main">
-          <div className="tp-top">
-            <div className="tp-text">
-              <div className="tp-title">
-            <span className="tp-name">{name}</span>
-            <span className="tp-trail">
-              {age && <span className="tp-age">{age}</span>}
-              <button
-                type="button"
-                className="tp-more"
-                aria-label={`Actions for ${name}`}
-                aria-haspopup="menu"
-                aria-expanded={!!at}
-                // A second press closes it: the press mustn't first count as one elsewhere.
-                onPointerDown={at ? (e) => e.stopPropagation() : undefined}
-                onClick={(e) => {
-                  if (at) return setAt(null);
-                  const box = e.currentTarget.getBoundingClientRect();
-                  // Over the row's button rather than just short of it.
-                  setAt({ x: box.right - MENU_WIDTH, y: box.bottom - 2 });
-                }}
-              >
-                <svg width="14" height="4" viewBox="0 0 14 4" aria-hidden="true" fill="currentColor">
-                  <circle cx="2" cy="2" r="1.5" />
-                  <circle cx="7" cy="2" r="1.5" />
-                  <circle cx="12" cy="2" r="1.5" />
-                </svg>
-              </button>
-            </span>
+    <li className={`tp-item${fold ? ` ${fold.className}` : ""}`} ref={item} data-suggestion={fold?.id} data-going={fold?.going || undefined}>
+      <Folding fold={!!fold}>
+        <article
+          className={`tp-row ${group}${moved ? " moved" : ""}${at ? " menu-open" : ""}`}
+          aria-label={name}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setAt({ x: e.clientX, y: e.clientY });
+          }}
+          onAnimationEnd={(e) => e.target === e.currentTarget && onSettled?.()}
+        >
+          {onOpen && <button type="button" className="tp-row-open" aria-label={`Open ${name}`} aria-describedby={line ? lineId : undefined} title={name} onClick={onOpen} />}
+          <span className="tp-glyph" aria-hidden>
+            {glyph}
+          </span>
+          <div className="tp-main">
+            <div className="tp-top">
+              <div className="tp-text">
+                <div className="tp-title">
+              <span className="tp-name">{name}</span>
+              <span className="tp-trail">
+                {age && <span className="tp-age">{age}</span>}
+                <button
+                  type="button"
+                  className="tp-more"
+                  aria-label={`Actions for ${name}`}
+                  aria-haspopup="menu"
+                  aria-expanded={!!at}
+                  // A second press closes it: the press mustn't first count as one elsewhere.
+                  onPointerDown={at ? (e) => e.stopPropagation() : undefined}
+                  onClick={(e) => {
+                    if (at) return setAt(null);
+                    const box = e.currentTarget.getBoundingClientRect();
+                    // Over the row's button rather than just short of it.
+                    setAt({ x: box.right - MENU_WIDTH, y: box.bottom - 2 });
+                  }}
+                >
+                  <svg width="14" height="4" viewBox="0 0 14 4" aria-hidden="true" fill="currentColor">
+                    <circle cx="2" cy="2" r="1.5" />
+                    <circle cx="7" cy="2" r="1.5" />
+                    <circle cx="12" cy="2" r="1.5" />
+                  </svg>
+                </button>
+              </span>
+                </div>
+                {line && (
+                  <span id={lineId} className={`tp-line${tone ? ` ${tone}` : ""}`}>
+                    {line}
+                  </span>
+                )}
               </div>
-              {line && (
-                <span id={lineId} className={`tp-line${tone ? ` ${tone}` : ""}`}>
-                  {line}
-                </span>
-              )}
+              {action}
             </div>
-            {action}
+            {account}
+            {extras}
           </div>
-          {account}
-          {extras}
-        </div>
-      </article>
-      {after}
-      {at &&
-        createPortal(
-          <AgentMenu name={name} className="tp-menu" fit x={at.x} y={at.y} items={menu.map((it) => ({ ...it, run: () => (setAt(null), it.run()) }))} onDismiss={() => setAt(null)} />,
-          document.body,
-        )}
+        </article>
+        {after}
+        {at &&
+          createPortal(
+            <AgentMenu name={name} className="tp-menu" fit x={at.x} y={at.y} items={menu.map((it) => ({ ...it, run: () => (setAt(null), it.run()) }))} onDismiss={() => setAt(null)} />,
+            document.body,
+          )}
+      </Folding>
     </li>
   );
 }
@@ -357,47 +364,57 @@ export function ThreadAccount({ row, onRetry }: { row: ThreadRow; onRetry?: (slo
 
 /** The threads the coordinator suggested: nothing runs until the user starts one, as a thread with the coordinator's brief. */
 export function SuggestedTab({ lead, suggestions }: { lead: string; suggestions: ThreadSuggestion[] }) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  if (!suggestions.length)
+  const { rows, problem, busy, act, root } = useSuggestionShelf(lead, suggestions);
+  // Said in place of the list: it fades in only where a list just was.
+  const had = useRef(false);
+  had.current ||= rows.length > 0;
+  if (!rows.length)
     return (
-      <div className="tp-empty">
+      <div className={`tp-empty${had.current ? " settling" : ""}`}>
         <p className="tp-empty-title">Nothing suggested</p>
         <p>When the coordinator sees work worth doing that you didn't ask for, it lists it here. Nothing runs until you start it.</p>
       </div>
     );
-  const act = (id: string, run: () => Promise<unknown>) => {
-    setBusy(id);
-    setProblem(null);
-    run().then(
-      () => setBusy(null),
-      (e) => {
-        setBusy(null);
-        setProblem(typeof e === "string" ? e : e instanceof Error ? e.message : "That didn't work.");
-      },
-    );
-  };
+  const going = rows.every((r) => r.phase === "leaving");
   return (
-    <div className="tp">
+    <div className="tp" ref={root}>
       <div className="tp-list">
-        <p className="tp-lede">Start the ones you want; nothing runs until you do.</p>
+        <p className={`tp-lede${going ? " going" : ""}`}>Start the ones you want; nothing runs until you do.</p>
         <ul className="tp-rows">
-          {suggestions.map((s) => (
-            <Row
-              key={s.id}
-              name={s.name}
-              group="suggested"
-              glyph={<span className="tp-hollow" />}
-              line={<AgentText>{s.why}</AgentText>}
-              tone="why"
-              action={
-                <button type="button" className="tp-primary" disabled={busy !== null} onClick={() => act(s.id, () => api.startSuggested(lead, s.id))}>
-                  {busy === s.id ? "Starting…" : "Start"}
-                </button>
-              }
-              menu={[{ key: "dismiss", label: "Dismiss", disabled: busy !== null, run: () => act(s.id, () => api.dismissSuggested(lead, s.id)) }]}
-            />
-          ))}
+          {rows.map(({ suggestion: s, phase, choice, arrived }) => {
+            const off = busy || phase !== "resting";
+            const starting = choice === "start" && phase === "pressed";
+            const started = choice === "start" && (phase === "started" || phase === "leaving");
+            return (
+              <Row
+                key={s.id}
+                name={s.name}
+                group="suggested"
+                glyph={<span className="tp-hollow" />}
+                line={<AgentText>{s.why}</AgentText>}
+                tone="why"
+                action={
+                  // One button from Start to Started, so the keyboard stays on it.
+                  <button type="button" data-start className={`tp-primary${starting ? " taken" : ""}${started ? " done" : ""}`} aria-disabled={off || undefined} onClick={() => act(s.id, "start")}>
+                    {starting ? (
+                      "Starting…"
+                    ) : started ? (
+                      <>
+                        <svg width="11" height="9" viewBox="0 0 12 10" aria-hidden="true">
+                          <path d="M1.5 5.5 4.5 8.5 10.5 1.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                        Started
+                      </>
+                    ) : (
+                      "Start"
+                    )}
+                  </button>
+                }
+                menu={[{ key: "dismiss", label: "Dismiss", disabled: off, run: () => act(s.id, "dismiss") }]}
+                fold={{ id: s.id, going: phase === "leaving", className: `sugg-fold${arrived ? " entering" : ""}${phase === "leaving" ? " leaving" : ""}${choice === "dismiss" ? " pressed" : ""}` }}
+              />
+            );
+          })}
         </ul>
         {problem && (
           <p className="tp-problem" role="alert">
