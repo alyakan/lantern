@@ -4,7 +4,7 @@ import { stepLabel } from "./activity";
 import { QUESTION_TOOL } from "./questions";
 import type { AccountLine } from "./threadAccounts";
 import { nodeStatus, statusLabel, summaryLine, type NodeStatus } from "./orchestraView";
-import { plainStepText, toolVerb } from "./threadLine";
+import { isPlainLine, plainStep, plainStepText, toolVerb } from "./threadLine";
 
 /**
  * A chat's threads: the chats it started to work on parts of its job in parallel (the backend's workers, `chats.agents`
@@ -36,7 +36,7 @@ export interface ThreadRow {
   progress: ThreadProgress | null;
   /** What it is doing, in a word or two: "Working", "Needs you", "Ready to merge", "Done", "Asleep"… */
   label: string;
-  /** Its latest words, else its step said in words (never a command or a path), else its task. */
+  /** At work: its checklist's step. Else its latest words, else its step said in words (never a command or a path), else its task. */
   line: string;
   branch: string | null;
   /** The user marked it resolved (done): it sits under Resolved until they reopen it. */
@@ -122,7 +122,7 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
       progress,
       pill: pillText({ status, ready, parked, label, asks, progress, jobs: s.backgroundTasks.map((t) => t.description).filter(Boolean) }),
       label,
-      line: summaryLine(s, 160, toolVerb),
+      line: ((status === "working" || status === "starting") && plainStep(progress?.current)) || summaryLine(s, 160, { toolLine: toolVerb, wordsOk: isPlainLine }),
       branch: meta.branch,
       resolved,
       since: lastAsked(s.items),
@@ -152,8 +152,8 @@ function pillText({ status, ready, parked, label, asks, progress, jobs }: { stat
   if (status === "waiting") return asks ? `Needs you · ${asks}` : "Needs you";
   if (ready) return "Ready to merge";
   const place = progress && progress.done < progress.total ? `${progress.done + 1} of ${progress.total} · ` : "";
-  if (parked) return `${place}waiting on ${jobs[0] ?? "a background job"}`;
-  if (status === "working" || status === "starting") return progress?.current ? `${place}${progress.current}` : label;
+  if (parked) return `${place}waiting on ${plainStep(jobs[0]) ?? "a background job"}`;
+  if (status === "working" || status === "starting") return plainStep(progress?.current) ? `${place}${plainStep(progress?.current)}` : label;
   return label;
 }
 

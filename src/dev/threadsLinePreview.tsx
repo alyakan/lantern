@@ -7,7 +7,7 @@ import { MessageInput } from "../components/MessageInput";
 import { ThreadsBar } from "../components/ThreadsBar";
 
 /**
- * Dev only (`/?threadsline=working1|working4|ask1|ask2|failed|none`, `&checklist`, `&open=plan|threads`, `&theme=dark`): the line over a
+ * Dev only (`/?threadsline=working1|working4|raw|ask1|ask2|failed|none`, `&checklist`, `&open=plan|threads`, `&theme=dark`): the line over a
  * chat's box in each state it can be in, drawn with the real components over made-up threads, to design and photograph it.
  */
 const base: State = { ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/p", orchestrator: true };
@@ -31,6 +31,19 @@ function chatsFor(state: string): Chats {
     case "working4":
       work(4);
       break;
+    case "raw": {
+      // Four threads at work whose last step is a raw command or a path: the rows say it in words.
+      work(4);
+      const tool = (id: string, name: string, summary: string) => ({ type: "tool", id, name, summary, status: "running", output: null, edit: null, children: [] });
+      const steps = [
+        tool("a", "Bash", 'PATH="/Users/me/.nvm/versions/node/v24.13.0/bin:$PATH" npx vitest run src/lib/threads.test.ts'),
+        tool("b", "Edit", "/wt/w3/src/components/ThreadsPane.tsx"),
+        tool("c", "Bash", "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings"),
+        tool("d", "Grep", "ThreadRow src/lib"),
+      ];
+      steps.forEach((t, i) => (c = set(c, `w${i + 2}`, { status: "running", items: [t] as State["items"], folder: `/wt/w${i + 2}`, ...(i === 0 ? { todos: [{ content: "Run the tests", status: "in_progress", active_form: "Running the tests" }] as State["todos"] } : {}) })));
+      break;
+    }
     case "ask1":
       work(3);
       c = set(c, "w1", question("Keep the old lock for hand runs?"));

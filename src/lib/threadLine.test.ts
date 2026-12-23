@@ -81,12 +81,30 @@ describe("a thread's row says what it does in words, never the command", () => {
     const todos = [{ content: "Record the demo", status: "in_progress", active_form: "Recording the iPhone demo" }] as State["todos"];
     const row = threadsOf(set(five(), "w2", working(raw, todos)), "s1")!.groups[0].rows[1];
     expect(row.step).toEqual({ text: "Recording the iPhone demo", count: 2 });
+    expect(row.line).toBe("Recording the iPhone demo");
   });
 
   it("a checklist step that is a command is not shown either", () => {
     const todos = [{ content: "Run npm test", status: "in_progress", active_form: "npm test -- --runInBand mobile/src/net" }] as State["todos"];
     const row = threadsOf(set(five(), "w2", working(raw, todos)), "s1")!.groups[0].rows[1];
     expect(row.step?.text).toBe("Running a command");
+  });
+
+  it("a pill says a plain step, and a background job by its plain name, else only its state", () => {
+    const cmd = "npm test -- --runInBand mobile/src/net";
+    const todos = (active_form: string) => [{ content: "x", status: "in_progress", active_form }] as State["todos"];
+    const pill = (over: Partial<State>, slot = "w1") => threadsOf(set(five(), slot, over), "s1")!.groups.flatMap((g) => g.rows).find((r) => r.slot === slot)!.pill;
+    expect(pill(working(raw, todos("Recording the iPhone demo")))).toBe("1 of 1 · Recording the iPhone demo");
+    expect(pill(working(raw, todos(cmd)))).toBe("Working");
+    const parked = (description: string): Partial<State> => ({ status: "idle", thinking: false, threadParked: true, backgroundTasks: [{ id: "b", description }] as State["backgroundTasks"], items: raw });
+    expect(pill(parked("the release build"))).toBe("waiting on the release build");
+    expect(pill(parked(cmd))).toBe("waiting on a background job");
+  });
+
+  it("its latest words lead its line, unless they read as a command or a path, and then the step does", () => {
+    const row = (text: string) => threadsOf(set(five(), "w1", { status: "idle", items: [tool("t", "Bash", "ls"), { type: "assistant", id: "a", text }] as State["items"] }), "s1")!.groups.flatMap((g) => g.rows).find((r) => r.slot === "w1")!;
+    expect(row("Built the sheet.").line).toBe("Built the sheet.");
+    expect(row("Edited src/lib/threads.ts and ran `npm test`").line).toBe("Running a command");
   });
 
   it("its latest words still lead its line, as before", () => {

@@ -36,12 +36,7 @@ struct ChatScreen: View {
         @State private var deck: DeckRequest?
     #endif
     /// On an iPad, what stands beside the chat instead of a sheet: its Changes, or a deck. One at a time.
-    #if DEBUG
-        /// `-fixture chat -at panel`: the Changes panel is open beside the chat from the start (on an iPad).
-        @State private var panel: ChatPanel? = Fixture.at == "panel" ? .changes(focus: nil) : nil
-    #else
-        @State private var panel: ChatPanel?
-    #endif
+    @State private var panel: ChatPanel?
     @State private var problem: String?
     /// A thread's raw work is folded behind "Show the raw work" until asked for.
     @State private var rawShown = false
@@ -196,6 +191,15 @@ struct ChatScreen: View {
             Text(problem ?? "")
         }
         .onAppear {
+            #if DEBUG
+                // `-at panel` opens the Changes panel a moment after launch, as a tap would (an iPad's sidebar slides away for it).
+                if Fixture.at == "panel" {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1))
+                        panel = .changes(focus: nil)
+                    }
+                }
+            #endif
             model.sync.follow(slot)
             // What was typed here (or on its start's page) and not sent is back in the box, with the photos attached
             // and the pastes held above it.
@@ -929,10 +933,16 @@ private struct PanelBeside<Panel: View>: ViewModifier {
 
     /// How wide the chat's own column is, measured outside the panel's inset (0 until measured).
     @State private var room: CGFloat = 0
-    /// The panel stands beside the chat only where the chat keeps a readable column; narrower (a portrait iPad with its sidebar
-    /// open, Split View) it opens in a sheet, as the inspector did by itself.
-    private var beside: Bool { room == 0 || room >= Self.panelWidth + Self.chatMinimum }
-    private static var chatMinimum: CGFloat { 480 }
+    /// The panel stands beside the chat only where the chat keeps a readable column; narrower (Lantern beside another app) it opens
+    /// in a sheet, as the inspector did by itself. A window under 1100 points slides its sidebar away when a panel opens (see
+    /// `hidesSidebar`), so the chat then has the whole window; a wider one keeps its sidebar, and the column measured here is the room.
+    private var beside: Bool {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first { $0.isKeyWindow }?.bounds.width }.first ?? 0
+        let enough = Self.panelWidth + Self.chatMinimum
+        if window > 0, window < 1100 { return window >= enough }
+        return room == 0 || room >= enough
+    }
+    private static var chatMinimum: CGFloat { 420 }
 
     @ViewBuilder
     func body(content: Content) -> some View {

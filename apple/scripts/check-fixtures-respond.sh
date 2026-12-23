@@ -30,7 +30,13 @@ for c in $cases; do
   fixture=${c%%:*}
   at=${c#*:}
   xcrun simctl terminate $udid $bundle >/dev/null 2>&1
-  file="$(xcrun simctl get_app_container $udid $bundle data)/tmp/heartbeat"
+  container="$(xcrun simctl get_app_container $udid $bundle data)"
+  if [[ -z $container ]]; then
+    echo "FAIL $c: the app isn't installed on $udid"
+    failed=1
+    continue
+  fi
+  file="$container/tmp/heartbeat"
   rm -f $file
   args=(-fixture $fixture -heartbeat)
   [[ -n $at ]] && args+=(-at $at)
