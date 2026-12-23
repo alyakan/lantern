@@ -117,7 +117,7 @@ struct ChatScreen: View {
             }
             chatList(rows: rows, now: now)
                 // `-fixture chat -at motion` (Debug builds): a scripted turn to watch the chat's motion.
-                .motionDemo(model: model, slot: slot, say: { draft = $0; send(asCommand: false) }, scrollUp: { position.scrollTo(edge: .top); foot.readerLeft() })
+                .motionDemo(model: model, slot: slot, say: demoSay, scrollUp: demoScrollUp)
         }
         .background(theme.ground)
         .chatMotion(flights)
@@ -702,6 +702,18 @@ struct ChatScreen: View {
             if Fixture.requested != nil { return true }
         #endif
         return model.sync.has("shell")
+    }
+
+    /// The motion demo (Debug builds) types a message and sends it the way the send button does.
+    private func demoSay(_ text: String) {
+        draft = text
+        send(asCommand: false)
+    }
+
+    /// The motion demo scrolls to the top as a reader who left the foot would.
+    private func demoScrollUp() {
+        position.scrollTo(edge: .top)
+        foot.readerLeft()
     }
 
     private func send(asCommand: Bool) {

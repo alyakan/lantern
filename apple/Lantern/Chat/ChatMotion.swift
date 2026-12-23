@@ -282,10 +282,8 @@ final class FootTracker {
         if pinned { unseen = 0 }
     }
 
-    #if DEBUG
-    /// The motion demo stands in for a finger that scrolled the reader away from the foot.
+    /// The motion demo (Debug builds) stands in for a finger that scrolled the reader away from the foot.
     func readerLeft() { pinned = false }
-    #endif
 
     func measured(_ height: CGFloat) {
         if abs(height - inset) > 0.5 { inset = height }
