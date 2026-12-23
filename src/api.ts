@@ -93,6 +93,8 @@ export interface ClaudeLogin {
 export type PermissionPicture = { media_type: string; data: string };
 /** What a knob has in the running app after it was turned (the app clamps to its own range). */
 export type KnobValue = { value: number };
+/** The app a Knobs card holds, as pictures: JPEGs in base64, and when (ms into a replay) each was taken. */
+export type TweakPreview = { frames: { data: string; at_ms: number }[] };
 
 /** Every chat-specific call names its slot: the chat (and claude process) it's about. */
 export const api = {
@@ -293,6 +295,8 @@ export const api = {
   tweakSet: (slot: string, requestId: string, id: string, value: number) => invoke<KnobValue>("tweak_set", { slot, requestId, id, value }),
   /** Plays the waiting Knobs card's animation again in the running app. */
   tweakReplay: (slot: string, requestId: string) => invoke<void>("tweak_replay", { slot, requestId }),
+  /** What the running app looks like: its screen as it is, or (replay) its animation played again and filmed. */
+  tweakPreview: (slot: string, requestId: string, replay: boolean) => invoke<TweakPreview>("tweak_preview", { slot, requestId, replay }),
   /** Step by step's flavours as the prompt Claude runs with has them: each one's instructions and its pages' headings. */
   stepsGuide: () => invoke<FlavourGuide[]>("steps_guide"),
   /** Where the main agent's helpers run from now on in this chat (null: ask each time again). */

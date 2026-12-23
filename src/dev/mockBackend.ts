@@ -720,7 +720,7 @@ function variationPicture(i: number): { media_type: string; data: string } {
     }
   } else {
     let y = 188;
-    for (const [title, sub, dot, project] of MOCK_CHATS) {
+    for (const [title, , dot, project] of MOCK_CHATS) {
       rows += `<circle cx="32" cy="${y + 22}" r="5" fill="${dot}"/>${t(50, y + 27, 15, 500, ink, title.length > 24 ? `${title.slice(0, 23)}…` : title)}${t(374, y + 27, 12, 500, muted, project, "end")}<line x1="50" y1="${y + 44}" x2="374" y2="${y + 44}" stroke="#e8dfcc"/>`;
       y += 46;
     }
@@ -751,25 +751,87 @@ async function playVariationsTurn(slot: string) {
 }
 
 /** Claude shows a running app's knobs (sent with "knobs" in the message): the show_knobs card, then what it does with the kept values. */
-const knobValues: Record<string, number> = { "Card radius": 18, Padding: 16, "Spring bounce": 0.25, "Haptic strength": 0.6 };
+const knobValues: Record<string, number> = { "Open speed": 0.35, "Open bounce": 0.2, "Send speed": 0.25, "Send bounce": 0.12, "Press depth": 4, "Press speed": 0.12 };
+const KNOB_RANGES: Record<string, [number, number]> = { "Open speed": [0.15, 0.8], "Open bounce": [0, 0.5], "Send speed": [0.1, 0.6], "Send bounce": [0, 0.4], "Press depth": [0, 12], "Press speed": [0.05, 0.4] };
+const KNOB_START = { ...knobValues };
+
+/** How far the checklist has opened (0 to 1) `t` seconds after it was tapped, for the speed and bounce the card has set: a damped spring. */
+function opened(t: number): number {
+  const speed = knobValues["Open speed"];
+  const bounce = knobValues["Open bounce"];
+  const k = 4.2 / speed;
+  const w = (Math.PI * 2) / (speed * 1.6);
+  const wobble = Math.cos(w * t) * Math.exp(-k * t * (1.15 - bounce));
+  return Math.min(1.25, Math.max(0, 1 - wobble * (0.25 + bounce)));
+}
+
+/** Lantern's chat screen with its checklist open `p` of the way (the app a Knobs card shows), as a JPEG. */
+function knobScreen(p: number): Promise<string> {
+  const ink = "#1f1a14";
+  const muted = "#7a7060";
+  const t = (x: number, y: number, size: number, weight: number, fill: string, text: string, anchor = "start") => `<text x="${x}" y="${y}" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${text}</text>`;
+  const items = [["Branch from main", true], ["Write the viewer", true], ["Take the screenshots", false], ["Run the checks", false]] as const;
+  const h = 56 + 176 * Math.max(0, Math.min(1.25, p));
+  const y0 = 84;
+  let list = "";
+  items.forEach(([label, done], i) => {
+    const y = y0 + 40 + i * 44;
+    if (y + 20 < y0 + h + 14) list += `<circle cx="42" cy="${y}" r="9" fill="${done ? "#3f8f62" : "none"}" stroke="${done ? "#3f8f62" : "#c9bda3"}" stroke-width="2"/>${done ? `<path d="M37.5 ${y} l3.2 3.2 l6 -6.4" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>` : ""}${t(62, y + 5, 15, 500, done ? muted : ink, label)}`;
+  });
+  const top = y0 + h + 18;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844"><rect width="390" height="844" fill="#f6f0e2"/>${t(40, 34, 15, 600, ink, "9:41")}${t(24, 62, 17, 800, ink, "Shape it live: the picture viewer")}<rect x="16" y="${y0}" width="358" height="${h}" rx="18" fill="#fff"/>${t(34, y0 + 24, 12, 700, muted, "CHECKLIST · 2 OF 4")}<rect x="296" y="${y0 + 17}" width="62" height="6" rx="3" fill="#f1e8d4"/><rect x="296" y="${y0 + 17}" width="31" height="6" rx="3" fill="#e8a317"/>${list}<rect x="16" y="${top}" width="250" height="60" rx="18" fill="#ebe2cf"/>${t(32, top + 36, 15, 400, ink, "Photos load while you wait.")}<rect x="104" y="${top + 76}" width="270" height="60" rx="18" fill="#f2b705"/>${t(120, top + 112, 15, 500, "#1a1712", "Add the retry button too.")}<rect x="16" y="770" width="290" height="44" rx="22" fill="#fff"/>${t(36, 798, 15, 400, muted, "Message")}<circle cx="344" cy="792" r="22" fill="#f2b705"/><path d="M344 804 V782 M334 791 l10 -10 l10 10" stroke="#1a1712" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = 390;
+      c.height = 844;
+      c.getContext("2d")?.drawImage(img, 0, 0);
+      resolve(c.toDataURL("image/jpeg", 0.8).split(",")[1]);
+    };
+    img.src = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
+  });
+}
+
+async function knobPreview(replay: boolean): Promise<{ frames: { data: string; at_ms: number }[] }> {
+  if (!replay) return { frames: [{ data: await knobScreen(1), at_ms: 0 }] };
+  const frames: { data: string; at_ms: number }[] = [];
+  for (let i = 0; i < 10; i++) {
+    const at = i * 80;
+    frames.push({ data: await knobScreen(opened(at / 1000)), at_ms: at });
+  }
+  return { frames };
+}
+
 async function playKnobsTurn(slot: string) {
   const send = sendTo(slot);
   await send({ kind: "thinking", parent: null });
   await sleep(400);
-  await streamText(send, "kn:0", "The example app is running on the simulator. Here are its knobs.");
-  await send({ kind: "tool_started", parent: null, tool_use_id: `kn1-${slot}`, name: "mcp__lantern__show_knobs", summary: "Readiness card" });
+  await streamText(send, "kn:0", "Lantern's phone app is running on the simulator. Here is how its animations feel now.");
+  await send({ kind: "tool_started", parent: null, tool_use_id: `kn1-${slot}`, name: "mcp__lantern__show_knobs", summary: "How the chat moves" });
+  const tweak = (id: string, kind = "number") => ({ id, kind, min: KNOB_RANGES[id][0], max: KNOB_RANGES[id][1], default: KNOB_START[id], value: knobValues[id] });
   await send({
     kind: "permission_requested",
     request_id: `knobs-${slot}`,
     tool_name: "Knobs",
     input: {
-      title: "Readiness card",
-      app: "Tweaks Example",
-      tweaks: [
-        { id: "Card radius", kind: "number", min: 4, max: 32, default: 18, value: knobValues["Card radius"] },
-        { id: "Padding", kind: "number", min: 8, max: 28, default: 16, value: knobValues.Padding },
-        { id: "Spring bounce", kind: "number", min: 0, max: 0.6, default: 0.25, value: knobValues["Spring bounce"] },
-        { id: "Haptic strength", kind: "haptic", min: 0.1, max: 1, default: 0.6, value: knobValues["Haptic strength"] },
+      title: "How the chat moves",
+      app: "Lantern",
+      instructions: "Tap Checklist at the top of a chat in the Simulator, then tap Send.",
+      preview: true,
+      tweaks: Object.keys(KNOB_RANGES).map((id) => tweak(id)),
+      hints: {
+        "Open speed": "How long the list takes to open.",
+        "Open bounce": "How far it overshoots before it settles.",
+        "Send speed": "How long a message takes to fly off.",
+        "Send bounce": "How much it wobbles on landing.",
+        "Press depth": "How far a card sinks when you press it.",
+        "Press speed": "How quickly it sinks and comes back.",
+      },
+      animations: [
+        { name: "How the checklist opens", watch: "how the line grows into the list", knobs: ["Open speed", "Open bounce"], choices: [{ label: "Snappier", values: { "Open speed": 0.2, "Open bounce": 0.1 } }, { label: "Softer", values: { "Open speed": 0.55, "Open bounce": 0.35 } }] },
+        { name: "How a message flies off", watch: "how the bubble travels up from the box", knobs: ["Send speed", "Send bounce"], choices: [{ label: "Snappier", values: { "Send speed": 0.15, "Send bounce": 0.05 } }, { label: "Softer", values: { "Send speed": 0.4, "Send bounce": 0.3 } }] },
+        { name: "How a card is pressed", watch: "how the card sinks under your finger", knobs: ["Press depth", "Press speed"], choices: [{ label: "Lighter", values: { "Press depth": 2, "Press speed": 0.08 } }, { label: "Deeper", values: { "Press depth": 9, "Press speed": 0.2 } }] },
       ],
     },
   });
@@ -2481,6 +2543,8 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return { value: (knobValues[String(a.id)] = Number(a.value)) };
         case "tweak_replay":
           return null;
+        case "tweak_preview":
+          return knobPreview(Boolean(a.replay));
         case "respond_permission":
           lastNotes[String(a.slot)] = (a.message as string | null) ?? undefined;
           lastAnswers[String(a.slot)] = (a.updatedInput as { answers?: Record<string, string> } | null)?.answers;

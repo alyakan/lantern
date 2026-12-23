@@ -4210,11 +4210,40 @@ button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px s
 }
 @media (prefers-reduced-motion: reduce) { .va-wait:not(.failed) { animation: none; } }
 .variation-pin { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--field); box-shadow: var(--shadow); pointer-events: none; }
-.knobs-list { display: grid; gap: 10px; margin: 6px 0 12px; }
-.knob { display: grid; grid-template-columns: minmax(96px, 30%) 1fr 48px; align-items: center; gap: 12px; font-size: calc(13px * var(--font-scale)); color: var(--text-2); }
-.knob-name { color: var(--text); }
-.knob input[type="range"] { width: 100%; accent-color: var(--accent); }
-.knob-value { text-align: right; font-family: var(--mono); color: var(--text); }
+/* The Knobs card: the app's own screen beside plain choices for one animation at a time, the raw sliders behind Fine-tune. */
+.knobs-card { container-type: inline-size; }
+.kn-do, .kn-watch { margin: 2px 0 10px; font-size: calc(13px * var(--font-scale)); line-height: 1.45; color: var(--text-2); }
+.kn-watch { margin: 0 0 10px; }
+.kn-do-k { display: inline-block; margin-right: 6px; font-size: calc(10.5px * var(--font-scale)); font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--accent-ink); }
+.kn-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 4px 0 8px; align-items: start; }
+.kn-shot { min-width: 0; }
+.kn-screen { display: flex; justify-content: center; align-items: center; border-radius: var(--radius-card); background: var(--field); box-shadow: inset 0 0 0 1px var(--line); padding: 8px; }
+.kn-screen img { display: block; max-width: 100%; max-height: min(30vh, 300px); width: auto; height: auto; border-radius: var(--radius-md); }
+.kn-screen.playing { box-shadow: inset 0 0 0 2px var(--accent); }
+.kn-wait { width: 100%; min-height: 160px; }
+.kn-controls { min-width: 0; display: flex; flex-direction: column; gap: 0; }
+.kn-nav { display: flex; justify-content: flex-start; margin: 0 0 6px; }
+.kn-name { margin: 0 0 2px; font: 650 calc(15px * var(--font-scale)) var(--ui); color: var(--text); }
+.kn-choices { display: flex; gap: 4px; padding: 3px; border-radius: var(--radius-pill); background: var(--field); box-shadow: inset 0 0 0 1px var(--line); }
+.kn-choice { flex: 1 1 0; min-width: 0; height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-2); font: 500 calc(13px * var(--font-scale)) var(--ui); box-shadow: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kn-choice:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.kn-choice.on { background: var(--accent); color: var(--accent-text); font-weight: 650; box-shadow: 0 0 0 1px var(--accent-edge); }
+.kn-custom { margin: 6px 2px 0; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
+.kn-fine { margin-top: 10px; }
+.kn-fine summary { cursor: pointer; width: fit-content; font-size: calc(12.5px * var(--font-scale)); font-weight: 600; color: var(--text-2); padding: 2px 0; }
+.kn-replay { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-top: 12px; padding: 0 14px; border-radius: var(--radius-pill); }
+.knobs-list { display: grid; gap: 12px; margin: 8px 0 4px; }
+.knob { display: grid; grid-template-columns: minmax(0, 1fr) 52px; grid-template-areas: "name value" "slider slider"; align-items: baseline; gap: 4px 12px; font-size: calc(13px * var(--font-scale)); color: var(--text-2); }
+.knob-name { grid-area: name; color: var(--text); display: grid; gap: 1px; }
+.knob-hint { font-size: calc(12px * var(--font-scale)); color: var(--muted-text); line-height: 1.35; }
+.knob input[type="range"] { grid-area: slider; width: 100%; accent-color: var(--accent); }
+.knob-value { grid-area: value; text-align: right; font-family: var(--mono); color: var(--text); }
+.knobs-card .permission-actions { flex-wrap: wrap; }
+@container (min-width: 440px) {
+  .kn-body.with-shot { grid-template-columns: minmax(120px, 36%) minmax(0, 1fr); gap: 18px; }
+  .kn-body.with-shot .kn-screen img { max-height: min(50vh, 440px); }
+}
+@media (prefers-reduced-motion: reduce) { .kn-screen.playing { box-shadow: inset 0 0 0 1px var(--line); } }
 
 /* MARK: - The Ship card (a project's release as one card), at the top of the Pull requests tab */
 .rel-card { flex: none; margin: 14px 16px 6px; padding: 14px 16px; border-radius: var(--radius-card); background: color-mix(in srgb, var(--text) 3%, var(--pane)); box-shadow: var(--card-shadow); font-size: calc(13px * var(--font-scale)); color: var(--text); overflow-y: auto; max-height: 70%; }

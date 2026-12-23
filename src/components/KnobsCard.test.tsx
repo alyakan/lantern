@@ -2,21 +2,40 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { KnobsCard } from "./KnobsCard";
 import { api } from "../api";
+import { changedCount, choicesFor, chosenNow, keepWords, knobsOf, looseKnobs } from "../lib/shape";
 
-const input = {
-  title: "Readiness card",
-  app: "Tweaks Example",
-  tweaks: [
-    { id: "Card radius", kind: "number", min: 4, max: 32, default: 18, value: 18 },
-    { id: "Spring bounce", kind: "number", min: 0, max: 0.6, default: 0.25, value: 0.25 },
+const tweaks = [
+  { id: "Card radius", kind: "number", min: 4, max: 32, default: 18, value: 18 },
+  { id: "Spring bounce", kind: "number", min: 0, max: 0.6, default: 0.25, value: 0.25 },
+];
+const input = { title: "Readiness card", app: "Tweaks Example", tweaks };
+const open = { type: "permission" as const, id: "k1", toolName: "Knobs", input, decision: null };
+
+/** The same card as Claude would write it for someone who has never heard of a spring. */
+const plain = {
+  ...input,
+  instructions: "Tap Send in the Simulator; watch the bubble travel",
+  preview: true,
+  hints: { "Spring bounce": "How far it overshoots before it settles." },
+  animations: [
+    {
+      name: "How the bubble travels",
+      watch: "the bubble fly up from the box",
+      knobs: ["Spring bounce"],
+      choices: [
+        { label: "Snappier", values: { "Spring bounce": 0.1 } },
+        { label: "Softer", values: { "Spring bounce": 0.5 } },
+      ],
+    },
   ],
 };
-const open = { type: "permission" as const, id: "k1", toolName: "Knobs", input, decision: null };
+const openPlain = { ...open, input: plain };
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(api, "tweakSet").mockImplementation(async (_s, _r, _id, value) => ({ value }));
   vi.spyOn(api, "tweakReplay").mockResolvedValue(undefined);
+  vi.spyOn(api, "tweakPreview").mockResolvedValue({ frames: [{ data: "AAAA", at_ms: 0 }] });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -24,9 +43,9 @@ afterEach(() => {
 });
 
 const slider = (name: string) => screen.getByRole("slider", { name });
-const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(600)));
 
-describe("KnobsCard", () => {
+describe("KnobsCard with only knobs", () => {
   it("shows a slider for each knob, with its range and where it is", () => {
     render(<KnobsCard item={open} onDecide={vi.fn()} />);
     expect(screen.getByText("Tune Tweaks Example")).toBeInTheDocument();
@@ -56,18 +75,20 @@ describe("KnobsCard", () => {
     expect(sent.length).toBeLessThanOrEqual(2);
   });
 
-  it("Replay plays the animation again", async () => {
+  it("Replay plays the animation again in the app when the card has no picture of it", async () => {
     render(<KnobsCard item={open} onDecide={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Replay" }));
     await settle();
     expect(api.tweakReplay).toHaveBeenCalledWith(expect.any(String), "k1");
+    expect(api.tweakPreview).not.toHaveBeenCalled();
   });
 
-  it("Keep sends what is pending to the app first, then says only that it keeps", async () => {
+  it("Keep says what it will do, sends what is pending to the app first, then says only that it keeps", async () => {
     const onDecide = vi.fn();
     render(<KnobsCard item={open} onDecide={onDecide} />);
+    expect(screen.getByRole("button", { name: "Keep it as it is" })).toBeInTheDocument();
     fireEvent.change(slider("Card radius"), { target: { value: "12" } });
-    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use this 1 change" }));
     await settle();
     expect(api.tweakSet).toHaveBeenCalledWith(expect.any(String), "k1", "Card radius", 12);
     expect(onDecide).toHaveBeenCalledTimes(1);
@@ -78,7 +99,7 @@ describe("KnobsCard", () => {
   it("Put it back closes the card without keeping", async () => {
     const onDecide = vi.fn();
     render(<KnobsCard item={open} onDecide={onDecide} />);
-    fireEvent.click(screen.getByRole("button", { name: "Put it back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Put it back as it was" }));
     expect(onDecide).toHaveBeenCalledWith("k1", false);
   });
 
@@ -89,7 +110,7 @@ describe("KnobsCard", () => {
     fireEvent.change(slider("Card radius"), { target: { value: "12" } });
     await settle();
     expect(screen.getByText(/The app is gone\./)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    fireEvent.click(screen.getByRole("button", { name: /Use this 1 change/ }));
     await settle();
     expect(onDecide).not.toHaveBeenCalled();
   });
@@ -103,5 +124,123 @@ describe("KnobsCard", () => {
   it("is a line when its input can't be read", () => {
     render(<KnobsCard item={{ ...open, input: { nope: 1 } }} onDecide={vi.fn()} />);
     expect(screen.getByText(/couldn't be read/)).toBeInTheDocument();
+  });
+});
+
+describe("KnobsCard in plain words", () => {
+  it("says what to do, names the animation and what to watch, and offers plain choices with As is first", () => {
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    expect(screen.getByText(/Tap Send in the Simulator; watch the bubble travel/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How the bubble travels" })).toBeInTheDocument();
+    expect(screen.getByText(/the bubble fly up from the box/)).toBeInTheDocument();
+    const radios = screen.getAllByRole("radio").map((r) => r.textContent);
+    expect(radios).toEqual(["As is", "Snappier", "Softer"]);
+    expect(screen.getByRole("radio", { name: "As is" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("keeps the sliders behind Fine-tune, with each knob's hint", () => {
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    expect(screen.getByText("Fine-tune").closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText("How far it overshoots before it settles.")).toBeInTheDocument();
+  });
+
+  it("looks at the app when it opens, and shows the picture it gets", async () => {
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    await settle();
+    expect(api.tweakPreview).toHaveBeenCalledWith(expect.any(String), "k1", false);
+    expect(screen.getByAltText(/Tweaks Example, as it looks now/)).toHaveAttribute("src", "data:image/jpeg;base64,AAAA");
+  });
+
+  it("picking a choice turns the knobs, then plays the animation in the picture", async () => {
+    vi.mocked(api.tweakPreview).mockImplementation(async (_s, _r, replay) => ({ frames: replay ? [{ data: "F1", at_ms: 0 }, { data: "F2", at_ms: 80 }] : [{ data: "AAAA", at_ms: 0 }] }));
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    await settle();
+    fireEvent.click(screen.getByRole("radio", { name: "Softer" }));
+    await settle();
+    expect(api.tweakSet).toHaveBeenCalledWith(expect.any(String), "k1", "Spring bounce", 0.5);
+    expect(api.tweakPreview).toHaveBeenCalledWith(expect.any(String), "k1", true);
+    expect(screen.getByAltText(/as it looks now/)).toHaveAttribute("src", "data:image/jpeg;base64,F2");
+    expect(screen.getByRole("radio", { name: "Softer" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("button", { name: "Use this 1 change" })).toBeInTheDocument();
+  });
+
+  it("moving a slider by hand leaves no choice picked and opens Fine-tune", async () => {
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    fireEvent.change(slider("Spring bounce"), { target: { value: "0.33" } });
+    await settle();
+    for (const r of screen.getAllByRole("radio")) expect(r).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText("Set by hand below.")).toBeInTheDocument();
+  });
+
+  it("Replay films the app, and the app is looked at again after a slider settles", async () => {
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    await settle();
+    vi.mocked(api.tweakPreview).mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    await settle();
+    expect(api.tweakPreview).toHaveBeenCalledWith(expect.any(String), "k1", true);
+    expect(api.tweakReplay).not.toHaveBeenCalled();
+    vi.mocked(api.tweakPreview).mockClear();
+    fireEvent.change(slider("Spring bounce"), { target: { value: "0.4" } });
+    await settle();
+    expect(api.tweakPreview).toHaveBeenCalledWith(expect.any(String), "k1", false);
+  });
+
+  it("says so when the app's screen doesn't come, and the choices still work", async () => {
+    vi.mocked(api.tweakPreview).mockRejectedValue("That isn't a request this app understands.");
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    await settle();
+    expect(screen.getByText("The app's screen didn't come.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Snappier" }));
+    await settle();
+    expect(api.tweakSet).toHaveBeenCalledWith(expect.any(String), "k1", "Spring bounce", 0.1);
+  });
+
+  it("steps through several animations one at a time, and the knobs no animation owns are a step of sliders", () => {
+    const two = {
+      ...plain,
+      animations: [...plain.animations, { name: "How a card is pressed", watch: "", knobs: ["Spring bounce"], choices: [] }],
+    };
+    render(<KnobsCard item={{ ...open, input: two }} onDecide={vi.fn()} />);
+    expect(screen.getByText("1 of 3")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next animation" }));
+    expect(screen.getByRole("heading", { name: "How a card is pressed" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next animation" }));
+    expect(screen.getByRole("heading", { name: "Other settings" })).toBeInTheDocument();
+    expect(slider("Card radius")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next animation" })).toBeDisabled();
+  });
+});
+
+describe("the card's words", () => {
+  it("reads instructions, hints, animations and the preview flag, and drops what names a knob the card doesn't have", () => {
+    const view = knobsOf({ ...plain, hints: { "Spring bounce": "bouncy", Nope: "dropped" }, animations: [...plain.animations, { name: "Ghost", knobs: ["Nope"], choices: [] }] });
+    expect(view?.instructions).toMatch(/Tap Send/);
+    expect(view?.preview).toBe(true);
+    expect(view?.hints).toEqual({ "Spring bounce": "bouncy" });
+    expect(view?.animations.map((a) => a.name)).toEqual(["How the bubble travels"]);
+  });
+
+  it("an older call (no words) is the knobs as sliders, with no picture", () => {
+    const view = knobsOf(input);
+    expect(view).toMatchObject({ instructions: "", preview: false, animations: [], hints: {} });
+    expect(looseKnobs(view!).map((k) => k.id)).toEqual(["Card radius", "Spring bounce"]);
+  });
+
+  it("As is is what the app had, each choice sets its own knobs on top, and the knobs say which choice they are on", () => {
+    const view = knobsOf(plain)!;
+    const choices = choicesFor(view.animations[0], view.tweaks);
+    expect(choices.map((c) => c.label)).toEqual(["As is", "Snappier", "Softer"]);
+    expect(choices[0].values).toEqual({ "Spring bounce": 0.25 });
+    expect(chosenNow(choices, { "Spring bounce": 0.1 }, view.tweaks)).toBe(1);
+    expect(chosenNow(choices, { "Spring bounce": 0.25 }, view.tweaks)).toBe(0);
+    expect(chosenNow(choices, { "Spring bounce": 0.31 }, view.tweaks)).toBe(-1);
+  });
+
+  it("Keep counts what changed", () => {
+    const view = knobsOf(plain)!;
+    expect(changedCount(view.tweaks, { "Card radius": 18, "Spring bounce": 0.25 })).toBe(0);
+    expect(changedCount(view.tweaks, { "Card radius": 30, "Spring bounce": 0.5 })).toBe(2);
+    expect([keepWords(0), keepWords(1), keepWords(3)]).toEqual(["Keep it as it is", "Use this 1 change", "Use these 3 changes"]);
   });
 });

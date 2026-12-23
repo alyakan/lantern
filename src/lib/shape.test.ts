@@ -57,7 +57,7 @@ describe("answerWords", () => {
 describe("knobsOf", () => {
   const card = { title: "Card", app: "Tweaks Example", tweaks: [{ id: "Card radius", kind: "number", min: 4, max: 32, default: 18, value: 20 }, { id: "Haptic strength", kind: "haptic", min: 0.1, max: 1, default: 0.6, value: 0.6 }] };
   it("reads the app's name and each knob with its range and where it is", () => {
-    expect(knobsOf(card)).toEqual({ title: "Card", app: "Tweaks Example", tweaks: card.tweaks });
+    expect(knobsOf(card)).toMatchObject({ title: "Card", app: "Tweaks Example", tweaks: card.tweaks, instructions: "", hints: {}, animations: [], preview: false });
   });
   it("leaves out a knob that isn't a number or has no range, and is null when none is left", () => {
     const bad = [{ id: "x", kind: "number", min: 0, max: "big", default: 0, value: 0 }, { id: "y", min: 5, max: 5, default: 5, value: 5 }, { id: "z", min: 0, max: 1, default: 0, value: NaN }];
