@@ -437,3 +437,49 @@ struct FlightWatchTests {
         #expect(ended)
     }
 }
+
+@Suite("The glide to the foot")
+struct FootGlideTests {
+    @Test func aShortWayIsGlidedWhole() {
+        let glide = FootGlide(distance: 600, screen: 800)
+        #expect(glide.remaining(after: 0) == 600)
+        #expect(glide.remaining(after: FootGlide.duration) == 0)
+        #expect(glide.remaining(after: FootGlide.duration + 1) == 0)
+    }
+
+    /// From very far up, a spring over tens of thousands of points is a blur that reads as a jump: it starts near the foot instead.
+    @Test func fromFarUpItStartsAScreenOrTwoFromTheFoot() {
+        let glide = FootGlide(distance: 37_800, screen: 800)
+        #expect(glide.remaining(after: 0) == 800 * FootGlide.reach)
+        #expect(FootGlide.reach >= 1 && FootGlide.reach <= 2)
+    }
+
+    @Test func nothingToGoIsNothingToDo() {
+        #expect(FootGlide(distance: -40, screen: 800).remaining(after: 0) == 0)
+        #expect(FootGlide(distance: 0, screen: 800).remaining(after: 0.1) == 0)
+    }
+
+    @Test func itIsQuickToStartSoftToLandAndNeverOvershoots() {
+        #expect(FootGlide.duration >= 0.35 && FootGlide.duration <= 0.45)
+        let glide = FootGlide(distance: 1000, screen: 800)
+        let frames = stride(from: 0, through: FootGlide.duration, by: 1.0 / 60).map(glide.remaining)
+        #expect(zip(frames, frames.dropFirst()).allSatisfy { $1 < $0 })
+        #expect(frames.allSatisfy { $0 >= 0 })
+        #expect(glide.remaining(after: FootGlide.duration / 4) < 500)
+        #expect(glide.remaining(after: FootGlide.duration * 0.9) < 5)
+    }
+
+    @Test func aFingerLeftMidwayLeavesTheWayBack() {
+        var foot = FootState()
+        foot.jumped()
+        foot.glideInterrupted(remaining: 500)
+        #expect(!foot.pinned)
+    }
+
+    @Test func aFingerAtTheVeryEndOfTheGlideStaysPinned() {
+        var foot = FootState()
+        foot.jumped()
+        foot.glideInterrupted(remaining: Foot.slack - 10)
+        #expect(foot.pinned)
+    }
+}

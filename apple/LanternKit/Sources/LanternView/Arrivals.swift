@@ -240,6 +240,34 @@ public extension Foot {
     static func chatScrolling(gliding: Bool, fingerMoving: Bool) -> Bool { gliding && !fingerMoving }
 }
 
+/// The glide back to the foot: how far from it the chat still is, so many seconds after setting off. The chat draws each frame
+/// that far above the foot as it is then, so it lands on the real foot of a reply that grew on the way.
+public struct FootGlide: Equatable, Sendable {
+    /// Quick to start, soft to land, no bounce.
+    public static let duration = 0.4
+    /// Screens: from further up than this it starts this far from the foot. A glide over a long chat is a blur, read as a jump.
+    public static let reach = 1.5
+    /// How far from the foot it starts.
+    private let gap: Double
+
+    public init(distance: Double, screen: Double) {
+        gap = max(0, min(distance, screen * Self.reach))
+    }
+
+    public func remaining(after seconds: Double) -> Double {
+        let left = 1 - min(max(seconds / Self.duration, 0), 1)
+        return gap * left * left * left
+    }
+}
+
+public extension FootState {
+    /// A finger took the chat over during a glide, this far short of the foot: further than the slack, the reader is not at the
+    /// foot, and the way back is offered again.
+    mutating func glideInterrupted(remaining: Double) {
+        if !Foot.pinned(distance: remaining) { readerLeft() }
+    }
+}
+
 /// Growth that came while a finger was moving (dragging, or a fling still running) cannot be followed then, or it would fight the
 /// finger; it is followed once when the chat comes to rest, if the reader is still at the foot.
 public struct GrowthFollow: Sendable, Equatable {

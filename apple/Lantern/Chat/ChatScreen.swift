@@ -438,6 +438,7 @@ struct ChatScreen: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 16)
+            .background(ScrollFinder { foot.scroll = $0 })
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
             // A row or two coming or going (or one changing shape) comes in with the arrival spring, the rows around it moving with
