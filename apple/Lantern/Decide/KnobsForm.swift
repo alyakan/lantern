@@ -110,7 +110,9 @@ struct KnobsForm: View {
             fresh = false
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { clip.finishIfStopped() }
+            // A replay you leave isn't picked up part way: it shows where it ends. (Back again, one that arrived while you
+            // were away, which iOS doesn't play, does the same.)
+            if phase == .background || (phase == .active && clip.stopped) { clip.finish() }
         }
         .onChange(of: clip.ready) { _, ready in
             if ready, let settled { screen.picture = settled }
