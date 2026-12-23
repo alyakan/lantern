@@ -45,6 +45,11 @@ enum Motion {
         reduce ? nil : .spring(duration: 0.45 * slow, bounce: 0)
     }
 
+    /// The chat keeping the foot in view while a reply grows under the reader.
+    static func following(reduce: Bool) -> Animation? {
+        reduce ? nil : .easeOut(duration: 0.14 * slow)
+    }
+
     /// A message flying from the box into the chat: a touch of give where it lands, no more.
     static var flight: Animation { .spring(duration: 0.5 * slow, bounce: 0.08) }
 
@@ -315,6 +320,13 @@ private struct FootFollowing: ViewModifier {
                 return Foot.pinned(distance: toFoot)
             } action: { _, atFoot in
                 tracker.moved(atFoot: atFoot)
+            }
+            // A reply that grows under a reader at the foot (a new paragraph, a code block) keeps the foot in view: the tail of what
+            // streams in never sits under the message box. A reader who has scrolled away (or has a finger down) is left alone.
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
+                guard new > old, tracker.pinned, tracker.phase == .idle || tracker.phase == .animating else { return }
+                // A short ease, not the arrival spring: growth is steady, and a spring would trail behind the text it follows.
+                withAnimation(Motion.following(reduce: Motion.reduced(reduceSetting))) { position.scrollTo(edge: .bottom) }
             }
             .onChange(of: plan.token) {
                 if tracker.arrived(plan) {
