@@ -215,6 +215,9 @@ function Rows({ group, onOpen, onResolve, onRetryAccount }: { group: ThreadGroup
 function Suggested({ shelf }: { shelf: SuggestionShelf }) {
   const { rows, problem, busy, act, cardArrived } = shelf;
   const going = rows.every((r) => r.phase === "leaving");
+  // The last reason, kept so its line can fold away after it is cleared.
+  const [said, setSaid] = useState(problem);
+  if (problem && problem !== said) setSaid(problem);
   return (
     <div className={`sugg-card sugg-fold${cardArrived ? " entering" : ""}${going ? " leaving" : ""}${going && rows.some((r) => r.choice === "start") ? " to-line" : ""}`}>
       <div>
@@ -267,10 +270,15 @@ function Suggested({ shelf }: { shelf: SuggestionShelf }) {
               );
             })}
           </ul>
-          {problem && (
-            <p className="threads-suggested-problem" role="alert">
-              {problem}
-            </p>
+          {/* Folds in and out as the rows do: a line that just appeared would move the chat by itself. */}
+          {said && (
+            <div className={`sugg-fold entering${problem ? "" : " leaving"}`}>
+              <div>
+                <p className="threads-suggested-problem" role={problem ? "alert" : undefined} aria-hidden={!problem || undefined}>
+                  {said}
+                </p>
+              </div>
+            </div>
           )}
         </section>
       </div>

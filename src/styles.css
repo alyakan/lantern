@@ -4147,19 +4147,25 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .threads-suggestion-start.taken[aria-disabled="true"], .threads-suggestion-start.done[aria-disabled="true"] { opacity: 1; }
 .threads-suggestion-start.done[aria-disabled="true"] { background: none; color: var(--add); }
 .threads-suggestion-dismiss.away { visibility: hidden; }
-.threads-suggestion { transition: opacity var(--dur-1) var(--ease-out); }
+.threads-suggestion { transition: opacity var(--dur-1) var(--ease-out), border-color var(--dur-3); }
+/* A first row on its way out takes the line under it along, rather than leaving it to blink off at the end. */
+.tp-item.sugg-fold .tp-main { transition: border-color var(--dur-3); }
+.threads-suggested li.leaving:first-child + li .threads-suggestion, .tp-item.sugg-fold.leaving:first-child + .tp-item .tp-main { border-top-color: transparent; }
 .threads-suggestion.pressed { opacity: 0.45; }
 /* A suggestion comes in and folds away by its height, so what is over and under it moves with it (useSuggestionShelf).
    The room either side keeps a focus ring from being cut. */
-.sugg-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-3) var(--ease-out), opacity var(--dur-2) var(--ease-out); }
-.sugg-fold > div { min-width: 0; min-height: 0; margin: 0 -3px; padding: 0 3px; overflow: hidden; transform-origin: 0 100%; transition: transform var(--dur-3) var(--ease-out); }
-.sugg-fold.entering { animation: sugg-in var(--dur-3) var(--ease-out) backwards; }
+.sugg-fold { --fold: cubic-bezier(0.4, 0, 0.2, 1); display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-3) var(--fold), opacity var(--dur-3) var(--fold); }
+.sugg-fold > div { min-width: 0; min-height: 0; margin: 0 -3px; padding: 0 3px; overflow: hidden; transform-origin: 0 100%; transition: transform var(--dur-3) var(--fold); }
+/* The card goes down into the line under it: its foot stays, and its head is what is cut. */
+.sugg-card > div { display: flex; flex-direction: column; justify-content: flex-end; }
+.sugg-card > div > * { flex: none; }
+.sugg-fold.entering { animation: sugg-in var(--dur-3) var(--fold) backwards; }
 .sugg-fold.leaving { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
 /* Started: it goes down into the threads line, where the new thread shows. */
 .sugg-fold.to-line > div { transform: translateY(8px) scale(0.98); }
 @keyframes sugg-in { from { grid-template-rows: 0fr; opacity: 0; } }
 /* The bar's own margin goes and comes with a card that is all it holds. */
-.threads { transition: margin var(--dur-3) var(--ease-out); }
+.threads { transition: margin var(--dur-3) cubic-bezier(0.4, 0, 0.2, 1); }
 .threads:has(> .sugg-card.leaving:only-child) { margin-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
   .sugg-fold { transition: opacity 0.2s ease; }

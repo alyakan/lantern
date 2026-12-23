@@ -99,6 +99,12 @@ function listDir(dir: string) {
 }
 
 const sleep =(ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Start and Dismiss on a suggested thread, for filming: `&slow=800` takes that long, `&refuse` says no. */
+async function answerSlowly() {
+  const flags = new URLSearchParams(location.search);
+  await sleep(Number(flags.get("slow") ?? 0));
+  if (flags.has("refuse")) throw "No room for another thread. Close one first.";
+}
 // Events carry their chat's slot, like the real backend's. One for a window that is already gone (a test that ended before
 // a scripted turn did, a closed browser tab) has nobody to reach and is dropped, rather than failing in the background.
 /** Each chat's automatic turns in a row, and the cap on them (src-tauri/src/auto_turns.rs). */
@@ -2271,7 +2277,15 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           // &panel: the coordinator gets a day's worth of threads, for the side panel's own pictures (see panelScene.ts).
           if (PANEL !== null && (a.settings as { coordinator?: boolean } | undefined)?.coordinator) {
             const main = String(a.slot);
-            setTimeout(() => void import("./panelScene").then((m) => m.seedPanelScene(main, sendTo, FOLDER, PANEL)), 300);
+            // What the scene suggests is the mock's to start and dismiss.
+            const seeded = (slot: string) => {
+              const send = sendTo(slot);
+              return (event: Parameters<typeof send>[0]) => {
+                if (event.kind === "thread_suggestions") mockSuggestions[slot] = event.suggestions;
+                return send(event);
+              };
+            };
+            setTimeout(() => void import("./panelScene").then((m) => m.seedPanelScene(main, seeded, FOLDER, PANEL)), 300);
           }
           setTimeout(() => {
             // Codex has no skills or slash commands, and models of its own.
@@ -2408,24 +2422,26 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "orchestra_adopt_chat":
         case "orchestra_adopt_asleep":
           return null;
-        case "orchestra_dismiss_suggested": {
-          const main = String(a.main);
-          mockSuggestions[main] = (mockSuggestions[main] ?? []).filter((x) => x.id !== a.id);
-          void sendTo(main)({ kind: "thread_suggestions", suggestions: mockSuggestions[main] });
-          return null;
-        }
-        case "orchestra_start_suggested": {
-          const main = String(a.main);
-          const picked = (mockSuggestions[main] ?? []).find((x) => x.id === a.id);
-          if (!picked) throw "That suggestion is gone.";
-          mockSuggestions[main] = mockSuggestions[main].filter((x) => x.id !== a.id);
-          void sendTo(main)({ kind: "thread_suggestions", suggestions: mockSuggestions[main] });
-          const id = `w${++mockSpawned}`;
-          slotProvider[id] = "claude";
-          void sendTo(main)({ kind: "agent_spawned", provider: providerInfo("claude"), worker: id, name: picked.name, brief: picked.brief, folder: `/Users/you/Library/Application Support/lantern/worktrees/web-app/${id}`, branch: `lantern/${id}`, base: "main", isolation: "worktree", mode: slotMode[main] === "auto" ? "auto" : "ask" });
-          void sleep(150).then(() => sendTo(id)({ kind: "thinking", parent: null }));
-          return id;
-        }
+        case "orchestra_dismiss_suggested":
+          return answerSlowly().then(() => {
+            const main = String(a.main);
+            mockSuggestions[main] = (mockSuggestions[main] ?? []).filter((x) => x.id !== a.id);
+            void sendTo(main)({ kind: "thread_suggestions", suggestions: mockSuggestions[main] });
+            return null;
+          });
+        case "orchestra_start_suggested":
+          return answerSlowly().then(() => {
+            const main = String(a.main);
+            const picked = (mockSuggestions[main] ?? []).find((x) => x.id === a.id);
+            if (!picked) throw "That suggestion is gone.";
+            mockSuggestions[main] = mockSuggestions[main].filter((x) => x.id !== a.id);
+            void sendTo(main)({ kind: "thread_suggestions", suggestions: mockSuggestions[main] });
+            const id = `w${++mockSpawned}`;
+            slotProvider[id] = "claude";
+            void sendTo(main)({ kind: "agent_spawned", provider: providerInfo("claude"), worker: id, name: picked.name, brief: picked.brief, folder: `/Users/you/Library/Application Support/lantern/worktrees/web-app/${id}`, branch: `lantern/${id}`, base: "main", isolation: "worktree", mode: slotMode[main] === "auto" ? "auto" : "ask" });
+            void sleep(150).then(() => sendTo(id)({ kind: "thinking", parent: null }));
+            return id;
+          });
         case "orchestra_spawn": {
           const id = `w${++mockSpawned}`;
           const worktree = a.isolation === "worktree";
