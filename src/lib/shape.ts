@@ -69,7 +69,7 @@ export function answerWords(saved: string | undefined, labels: string[]): string
     if (a.choice === "use" && typeof a.index === "number" && labels[a.index] !== undefined) return `You picked ${labels[a.index]}`;
     if (a.choice === "mix") return "You asked for a mix";
     if (a.choice === "none") return "You picked none of these";
-    if (a.choice === "keep") return "You kept the knobs";
+    if (a.choice === "keep") return "You kept the animation";
   } catch {
     // Not one of ours: said plainly.
   }

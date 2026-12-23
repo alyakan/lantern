@@ -261,7 +261,7 @@ struct KnobsDraftTests {
 
     @Test func keepSaysOnlyThatItKeepsSoTheValuesCanOnlyComeFromTheApp() throws {
         #expect(json(keepAnswer)["choice"] as? String == "keep" && json(keepAnswer).count == 1)
-        #expect(answerWords(keepAnswer, labels: []) == "You kept the knobs")
+        #expect(answerWords(keepAnswer, labels: []) == "You kept the animation")
     }
 
     @Test func aStepIsWholeForAWideRangeAndAHundredthForANarrowOne() {

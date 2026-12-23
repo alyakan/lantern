@@ -45,6 +45,7 @@ let blobs = 0;
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const slider = (name: string) => screen.getByRole("slider", { name });
@@ -124,13 +125,14 @@ describe("KnobsCard with only knobs", () => {
 
   it("is a line once answered", () => {
     render(<KnobsCard item={{ ...open, decision: "allowed", note: JSON.stringify({ choice: "keep" }) }} onDecide={vi.fn()} />);
-    expect(screen.getByText(/You kept the knobs/)).toBeInTheDocument();
+    expect(screen.getByText(/You kept the animation/)).toBeInTheDocument();
     expect(screen.queryByRole("slider")).toBeNull();
   });
 
   it("is a line when its input can't be read", () => {
     render(<KnobsCard item={{ ...open, input: { nope: 1 } }} onDecide={vi.fn()} />);
     expect(screen.getByText(/couldn't be read/)).toBeInTheDocument();
+    expect(screen.getByText("Animation:")).toBeInTheDocument();
   });
 });
 
@@ -193,19 +195,31 @@ describe("KnobsCard in plain words", () => {
     expect(api.tweakPreview).toHaveBeenCalledWith(expect.any(String), "k1", false);
   });
 
-  it("says so when the app's screen doesn't come, and the choices still work", async () => {
+  it("says so when the app's screen doesn't come, with Try again alone until there is a picture", async () => {
     vi.mocked(api.tweakPreview).mockRejectedValue("That isn't a request this app understands.");
     render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
     await settle();
     expect(screen.getByText("This app can't show its screen here. Watch it in the Simulator.")).toBeInTheDocument();
-    // It may only have failed just now.
-    vi.mocked(api.tweakPreview).mockClear();
+    expect(screen.queryByRole("button", { name: "Replay" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Replay speed" })).toBeNull();
+    // It may only have failed just now. Trying again also plays it in the app, which is where the card says to watch.
+    vi.mocked(api.tweakPreview).mockClear().mockResolvedValue({ frames: [{ data: "BBBB", at_ms: 0 }] });
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await settle();
     expect(api.tweakPreview).toHaveBeenCalledWith(expect.any(String), "k1", false);
+    expect(api.tweakReplay).toHaveBeenCalledWith(expect.any(String), "k1");
+    expect(screen.getByRole("button", { name: "Replay" })).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Replay speed" })).toBeInTheDocument();
+  });
+
+  it("a choice still plays in the app when its screen can't be shown", async () => {
+    vi.mocked(api.tweakPreview).mockRejectedValue("The screen can't be recorded right now.");
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    await settle();
     fireEvent.click(screen.getByRole("radio", { name: "Snappier" }));
     await settle();
     expect(api.tweakSet).toHaveBeenCalledWith(expect.any(String), "k1", "Spring bounce", 0.1);
+    expect(api.tweakReplay).toHaveBeenCalledTimes(1);
   });
 
   it("steps through several animations one at a time, and the knobs no animation owns are a step of sliders", () => {
@@ -315,6 +329,107 @@ describe("KnobsCard with a recorded replay", () => {
     render(<KnobsCard item={{ ...open, input: { ...plain, preview: false, device: true } }} onDecide={vi.fn()} />);
     expect(screen.getByText("This app can't show its screen here. Watch it on the device running it.")).toBeInTheDocument();
     expect(api.tweakPreview).not.toHaveBeenCalled();
+  });
+});
+
+describe("KnobsCard asks the app one thing at a time", () => {
+  type Said = Awaited<ReturnType<typeof api.tweakPreview>>;
+  const still: Said = { frames: [{ data: "AAAA", at_ms: 0 }] };
+  const video = { data: "AAAAGGZ0eXA=", duration_ms: 1400, width: 414, height: 900 };
+  const film: Said = { frames: [{ data: "SETTLED", at_ms: 0 }], video };
+  /** The first look answers; every replay waits to be given its answer. */
+  const held = () => {
+    const waiting: ((p: Said) => void)[] = [];
+    vi.mocked(api.tweakPreview).mockImplementation((_s, _r, replay) => (replay ? new Promise((resolve) => waiting.push(resolve)) : Promise.resolve(still)));
+    return waiting;
+  };
+  const films = () => vi.mocked(api.tweakPreview).mock.calls.filter((c) => c[2]).length;
+  const pick = async (name: string) => {
+    fireEvent.click(screen.getByRole("radio", { name }));
+    await settle();
+  };
+  const give = (resolve: (p: Said) => void, p: Said) => act(async () => resolve(p));
+
+  it("quick picks record once while one is out, then once more for the newest", async () => {
+    const waiting = held();
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    await settle();
+    await pick("Softer");
+    await pick("Snappier");
+    await pick("Softer");
+    expect(films()).toBe(1);
+    // What came back is of an earlier pick: it isn't shown.
+    await give(waiting[0], film);
+    expect(films()).toBe(2);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    await give(waiting[1], film);
+    expect(films()).toBe(2);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it("a replay of values turned since it was asked for is not played again as if it were theirs", async () => {
+    const waiting = held();
+    render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    await settle();
+    await pick("Softer");
+    fireEvent.change(screen.getByRole("slider", { name: "Spring bounce" }), { target: { value: "0.4" } });
+    // The recording comes back, and Replay is pressed, before the slider's own look has happened.
+    await give(waiting[0], film);
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    await settle();
+    expect(films()).toBe(2);
+  });
+
+  it("an answered card drops its recording and ignores what still arrives", async () => {
+    const waiting = held();
+    const { rerender } = render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    await settle();
+    await pick("Softer");
+    await pick("Snappier");
+    rerender(<KnobsCard item={{ ...openPlain, decision: "allowed", note: JSON.stringify({ choice: "keep" }) }} onDecide={vi.fn()} />);
+    await give(waiting[0], film);
+    expect(films()).toBe(1);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("an answered card lets go of the recording it had", async () => {
+    const waiting = held();
+    const { rerender } = render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+    await settle();
+    await pick("Softer");
+    await give(waiting[0], film);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    rerender(<KnobsCard item={{ ...openPlain, decision: "denied" }} onDecide={vi.fn()} />);
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  describe("with Reduce Motion", () => {
+    const reduce = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduced-motion") }));
+
+    it("shows where a choice ends up without playing it, and plays when Replay is pressed", async () => {
+      reduce();
+      const waiting = held();
+      render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+      await settle();
+      await pick("Softer");
+      await give(waiting[0], film);
+      expect(screen.getByAltText(/as it looks now/)).toHaveAttribute("src", "data:image/jpeg;base64,SETTLED");
+      expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("radio", { name: "Quarter speed" }));
+      expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+      expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows the last of an older app's pictures at once", async () => {
+      reduce();
+      const waiting = held();
+      render(<KnobsCard item={openPlain} onDecide={vi.fn()} />);
+      await settle();
+      await pick("Softer");
+      await act(async () => waiting[0]({ frames: [{ data: "F1", at_ms: 0 }, { data: "F2", at_ms: 800 }] }));
+      expect(screen.getByAltText(/as it looks now/)).toHaveAttribute("src", "data:image/jpeg;base64,F2");
+    });
   });
 });
 

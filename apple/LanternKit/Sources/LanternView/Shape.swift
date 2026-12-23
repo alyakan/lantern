@@ -136,7 +136,7 @@ public func answerWords(_ saved: String?, labels: [String]) -> String {
         if let i = object["index"] as? Int, labels.indices.contains(i) { return "You picked \(labels[i])" }
     case "mix": return "You asked for a mix"
     case "none": return "You picked none of these"
-    case "keep": return "You kept the knobs"
+    case "keep": return "You kept the animation"
     default: break
     }
     return "Answered"
