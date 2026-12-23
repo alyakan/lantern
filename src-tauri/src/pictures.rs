@@ -50,7 +50,22 @@ struct Index {
     at: HashMap<String, u64>,
 }
 
-static INDEXES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<Index>>>>> = LazyLock::new(Default::default);
+/// The transcripts' indexes, the one used longest ago first.
+type Remembered = Vec<(PathBuf, Arc<Mutex<Index>>)>;
+static INDEXES: LazyLock<Mutex<Remembered>> = LazyLock::new(Default::default);
+
+/// The index of `transcript`: the one remembered, or a new one in place of the one used longest ago.
+fn index_of(all: &mut Remembered, transcript: &Path) -> Arc<Mutex<Index>> {
+    let index = match all.iter().position(|(file, _)| file == transcript) {
+        Some(i) => all.remove(i).1,
+        None => Default::default(),
+    };
+    if all.len() >= REMEMBERED {
+        all.remove(0);
+    }
+    all.push((transcript.to_path_buf(), index.clone()));
+    index
+}
 
 /// What says whose a record is, and nothing of what it holds.
 #[derive(Deserialize)]
@@ -132,13 +147,7 @@ fn record_at(file: &mut std::fs::File, at: u64, id: &str) -> Option<Vec<Option<R
 /// The pictures of the message `id` in `transcript`, in the order it carried them; one that isn't fit to show is None.
 /// None at all: that file has no such message.
 pub fn read(transcript: &Path, id: &str) -> Option<Vec<Option<RemoteImage>>> {
-    let index = {
-        let mut all = INDEXES.lock().unwrap_or_else(|e| e.into_inner());
-        if all.len() >= REMEMBERED && !all.contains_key(transcript) {
-            all.clear();
-        }
-        all.entry(transcript.to_path_buf()).or_default().clone()
-    };
+    let index = index_of(&mut INDEXES.lock().unwrap_or_else(|e| e.into_inner()), transcript);
     // One look through a file at a time: the others asking for it wait, and find it done.
     let mut index = index.lock().unwrap_or_else(|e| e.into_inner());
     let mut file = std::fs::File::open(transcript).ok()?;
@@ -442,6 +451,22 @@ mod tests {
         append(&path, "\n");
         assert_eq!(read(&path, MID_TURN).unwrap()[0].as_ref().unwrap().data, png(2));
         assert_eq!(read(&path, AT_REST).unwrap()[0].as_ref().unwrap().data, png(1));
+    }
+
+    #[test]
+    fn past_the_most_remembered_only_the_one_used_longest_ago_is_forgotten() {
+        let path = |n: usize| PathBuf::from(format!("/t/{n}.jsonl"));
+        let mut all = Remembered::default();
+        let first: Vec<_> = (0..REMEMBERED).map(|n| index_of(&mut all, &path(n))).collect();
+        // Used again, so the next one is now the oldest.
+        assert!(Arc::ptr_eq(&index_of(&mut all, &path(0)), &first[0]));
+        index_of(&mut all, &path(REMEMBERED));
+        assert!(Arc::ptr_eq(&index_of(&mut all, &path(0)), &first[0]));
+        for n in 2..REMEMBERED {
+            assert!(Arc::ptr_eq(&index_of(&mut all, &path(n)), &first[n]), "{n} was forgotten");
+        }
+        assert!(!Arc::ptr_eq(&index_of(&mut all, &path(1)), &first[1]));
+        assert_eq!(all.len(), REMEMBERED);
     }
 
     #[test]
