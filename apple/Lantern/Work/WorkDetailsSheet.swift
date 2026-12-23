@@ -72,7 +72,9 @@ struct WorkDetailsSheet: View {
             .padding(.bottom, 24)
         }
         // Its next step stays at the foot, in reach on the half-height sheet too: what it sends, and the one big button.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // A system bar, not a bare inset: text that scrolls under it fades out instead of running through the caption.
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             if let next = item.next {
                 let named = "\(next.what) \(item.number.map { "#\($0)" } ?? item.title)"
                 VStack(spacing: 8) {
