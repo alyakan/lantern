@@ -882,9 +882,10 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 .pane-tabs-track button.active { background: var(--seg-thumb); color: var(--text); box-shadow: var(--thumb-shadow); }
 .pane-tabs-track button.active:hover { background: var(--seg-thumb); }
 /* Last turn | Session: a smaller capsule at the row's far end, only on the Changes tab. */
-/* The Changes filter: a button that opens a menu of what to show, each with what it means. It and the worktree give way
-   to an ellipsis when the toolbar is tight. */
+/* The Changes filter: a button that opens a menu of what to show, each with what it means. When the toolbar is tight
+   the worktree's name gives way to an ellipsis; the filter's few words stay whole. */
 .scope-anchor { position: relative; flex: 0 1 auto; min-width: 0; }
+.pane-toolbar .scope-anchor:not(.worktree-anchor) { flex-shrink: 0; }
 .scope-button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 26px; padding: 0 9px 0 10px; border: none; border-radius: var(--radius-pill); background: none; color: var(--text-2); font-size: calc(11.5px * var(--font-scale)); }
 .scope-button:hover:not(:disabled), .scope-button.pressed { background: var(--bg-hover); }
 .scope-label { min-width: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
