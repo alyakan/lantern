@@ -184,9 +184,10 @@ struct Composer: View {
             // A slash command's words are not prose.
             .disabled(text.hasPrefix("/"))
         } label: {
+            // Thin, in the text's colour, as the mic across the box is.
             Image(systemName: "plus")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(theme.ink2)
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(theme.ink)
                 .frame(width: Self.height, height: Self.height)
                 .contentShape(Rectangle())
         }
@@ -349,8 +350,8 @@ struct Composer: View {
             }
         } label: {
             Image(systemName: glyph)
-                .font(.system(size: mode == .stop ? 13 : mode == .send ? 15 : 17, weight: mode == .send || mode == .stop ? .bold : .semibold))
-                .foregroundStyle(mode == .mic ? theme.ink2 : mode == .send && !ready ? theme.faint : theme.onAccent)
+                .font(.system(size: mode == .stop ? 13 : mode == .send ? 15 : mode == .mic ? 18 : 17, weight: mode == .send || mode == .stop ? .bold : mode == .mic ? .regular : .semibold))
+                .foregroundStyle(mode == .mic ? theme.ink : mode == .send && !ready ? theme.faint : theme.onAccent)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.variableColor.iterative, isActive: mode == .listening)
                 .frame(width: 34, height: 34)
