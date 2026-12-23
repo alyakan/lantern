@@ -862,28 +862,35 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 /* Right pane */
 /* No overflow: hidden on the pane itself so the file picker menu can extend past it; the diff clips its own corner. */
 .review { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--pane); box-shadow: var(--pane-edge); }
-/* Changes | Files as a macOS segmented control. */
-.pane-tabs { container-type: inline-size; display: flex; align-items: center; gap: 8px; height: 48px; flex: none; padding: 0 10px; }
-/* In the narrowest the pane gets, with every tab there is, the tabs tighten and the filter keeps a few letters. */
-@container (max-width: 540px) { .pane-tabs .pane-tabs-track button { padding: 0 7px; } }
+/* The pane's head: the tabs on a line of their own, then Changes' controls on a second, quieter one, with one hairline under
+   the two of them. */
+.pane-head { flex: none; border-bottom: 1px solid var(--line); }
+.pane-tabs { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 44px; padding: 0 10px; }
+.pane-toolbar { display: flex; align-items: center; gap: 2px; height: 32px; margin-top: -2px; padding: 0 9px 4px 15px; white-space: nowrap; }
+/* The line under the head is the hairline for what follows it: no second one. */
+.pane-head ~ .tab-body > .review-bar:first-child { border-top: none; }
 /* Changes | Files | Tests: the same size as the pane's other pills (the Changes filter, Build | Learn | Review), not the
    title bar's larger capsules. */
-.pane-tabs-track { min-width: 0; overflow-x: auto; scrollbar-width: none; display: inline-flex; gap: 2px; height: 32px; align-items: center; padding: 0 3px; border-radius: var(--radius-pill); background: var(--glass); border: 0.5px solid var(--glass-line); }
-.pane-tabs-track button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: 0 1 64px; height: 26px; padding: 0 10px; border: none; border-radius: var(--radius-pill); background: none; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); white-space: nowrap; }
+.pane-tabs-track { position: relative; min-width: 0; overflow: hidden; display: inline-flex; gap: 2px; height: 32px; align-items: center; padding: 0 3px; border-radius: var(--radius-pill); background: var(--glass); border: 0.5px solid var(--glass-line); }
+.pane-tabs-track button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none; height: 26px; padding: 0 10px; border: none; border-radius: var(--radius-pill); background: none; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); white-space: nowrap; }
+/* A tab that doesn't fit is in the ⋯ menu: out of the line, still measured. */
+.pane-tabs-track button.overflowed { position: absolute; visibility: hidden; }
+/* The name keeps room for its bold self, so the picked tab is no wider than it was. */
+.tab-label { display: inline-grid; justify-items: center; }
+.tab-label::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; font-weight: 600; pointer-events: none; }
 .pane-tabs-track button:hover:not(.active) { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
 .pane-tabs-track button.active { background: var(--seg-thumb); color: var(--text); box-shadow: var(--thumb-shadow); }
 .pane-tabs-track button.active:hover { background: var(--seg-thumb); }
 /* Last turn | Session: a smaller capsule at the row's far end, only on the Changes tab. */
-/* The Changes filter: a pill that opens a menu of what to show, each with what it means. */
-/* Both give way when the row is tight (five tabs and the filter in a narrow pane): the tabs down to their labels, the
-   filter's name to an ellipsis, leaving its count. */
-.scope-anchor { position: relative; flex: none; margin-left: auto; }
-.scope-button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 26px; padding: 0 10px 0 12px; border: 0.5px solid var(--glass-line); border-radius: var(--radius-pill); background: var(--glass); color: var(--text); font-size: calc(11.5px * var(--font-scale)); }
+/* The Changes filter: a button that opens a menu of what to show, each with what it means. It and the worktree give way
+   to an ellipsis when the toolbar is tight. */
+.scope-anchor { position: relative; flex: 0 1 auto; min-width: 0; }
+.scope-button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 26px; padding: 0 9px 0 10px; border: none; border-radius: var(--radius-pill); background: none; color: var(--text-2); font-size: calc(11.5px * var(--font-scale)); }
 .scope-button:hover:not(:disabled), .scope-button.pressed { background: var(--bg-hover); }
 .scope-label { min-width: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scope-button .tab-count, .scope-chevron { flex: none; }
 .scope-chevron { width: 6px; height: 6px; margin: -3px 0 0 1px; border-right: 1.3px solid var(--muted); border-bottom: 1.3px solid var(--muted); transform: rotate(45deg); }
-.scope-menu { top: calc(100% + 6px); right: 0; width: 300px; }
+.scope-menu { top: calc(100% + 6px); left: 0; width: 300px; }
 /* The ⋯ after the pinned tabs: always there (it never shrinks), carrying a count when a tab it holds needs eyes. The menu lists every
    tab: its name opens it, the pin puts it in the strip, the arrows order the pinned ones. */
 .pane-menu-anchor { position: relative; flex: none; }
@@ -2782,7 +2789,8 @@ a.pulls-title:hover { color: var(--accent-ink); }
 .settings-subhead { margin: 0; font-size: calc(13px * var(--font-scale)); font-weight: 600; color: var(--text); }
 .settings-choices { display: flex; flex-direction: column; gap: 6px; }
 .settings-choices label { display: flex; align-items: center; gap: 8px; }
-.pane-tabs .ship-it { flex: none; margin-left: 4px; white-space: nowrap; }
+.pane-toolbar .ship-it, .pane-toolbar .revert-all { height: 26px; padding: 0 9px; border-radius: var(--radius-pill); font-size: calc(11.5px * var(--font-scale)); }
+.pane-toolbar .ship-it { flex: none; }
 /* A project's notes: the revert dialog's frame around a text box, its limit counter and Clear at the far left. */
 .notes-field { width: 100%; min-height: 140px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--field); color: var(--text); font: calc(13px * var(--font-scale))/1.5 var(--ui); resize: vertical; outline: none; box-sizing: border-box; }
 .notes-field:focus { border-color: var(--faint); }
@@ -2805,15 +2813,15 @@ a.pulls-title:hover { color: var(--accent-ink); }
 .revert-undo-note { flex: 1; color: var(--muted); font-size: calc(11.5px * var(--font-scale)); }
 .worktree-name { min-width: 0; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worktree-menu { min-width: 260px; }
-.scope-anchor.worktree-anchor { margin-left: 2px; }
-.worktree-picker { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px; font-size: calc(11.5px * var(--font-scale)); }
+.worktree-picker { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 26px; padding: 0 8px; border-radius: var(--radius-pill); font-size: calc(11.5px * var(--font-scale)); }
+.worktree-picker svg { flex: none; }
 .worktree-picker.pressed { background: var(--bg-hover); }
-.revert-all { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; white-space: nowrap; }
+.revert-all { flex: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 /* Wide, it says Revert all; narrow, it's the arrow alone (named for VoiceOver and in its tooltip). */
 .revert-all svg { display: none; }
-@container (max-width: 520px) { .pane-tabs .revert-all { padding: 0 6px; } .pane-tabs .revert-all svg { display: block; } .pane-tabs .revert-all-label { display: none; } }
+/* In a narrow pane Revert all is its icon; its name stays for VoiceOver (aria-label). */
+@container (max-width: 400px) { .pane-toolbar .revert-all { padding: 0 6px; } .pane-toolbar .revert-all svg { display: block; } .pane-toolbar .revert-all-label { display: none; } }
 /* The scope chip keeps its count and drops its word when there's no room for it. */
-@container (max-width: 460px) { .pane-tabs .scope-label { display: none; } .pane-tabs { gap: 6px; } .pane-tabs .pane-tabs-track button { padding: 0 5px; } .pane-tabs .revert-all { margin-left: 0; } }
 .summary-revert { margin-left: 4px; }
 /* The bar after "Restore files to here": in the chat's column, so it wraps (the text, then the note under it). */
 .restore-undo { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: calc(12px * var(--font-scale)); line-height: 1.4; }
@@ -3962,6 +3970,9 @@ button.permission-quiet { color: var(--text-2); }
   to merge its branch, counts and Merge.
 */
 .tab-count.attention { color: var(--attn-text); font-weight: 600; }
+/* A count on a tab weighs the same whether its tab is picked or not. */
+.pane-tabs-track .tab-count { font-weight: 400; }
+.pane-tabs-track .tab-count.attention { font-weight: 600; }
 .threads-needs { color: var(--attn-text); font-weight: 600; }
 .tp { display: flex; flex-direction: column; gap: 18px; padding: 14px 16px 20px; overflow-y: auto; min-height: 0; }
 .tp-group { display: flex; flex-direction: column; gap: 6px; }
