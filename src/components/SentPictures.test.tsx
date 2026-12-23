@@ -188,4 +188,31 @@ describe("the pictures of a sent message", () => {
     expect(made[0]?.rootMargin).toBe("800px 0px");
     vi.unstubAllGlobals();
   });
+
+  it("stay, with the one open large, when a growing reply pushes the message far off screen", async () => {
+    let scroll!: (near: boolean) => void;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(tell: (entries: { isIntersecting: boolean }[]) => void) {
+          scroll = (near) => act(() => tell([{ isIntersecting: near }]));
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    keepSent("r12", [png("AAAA")]);
+    render(tiles("r12", 1));
+    scroll(true);
+    fireEvent.click(screen.getByRole("button", { name: "Open picture 1 of 1" }));
+    scroll(false);
+    await settle();
+    expect(viewer()).toBeTruthy();
+    // Shut, it's let go of like any other off screen.
+    fireEvent.keyDown(viewer()!, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: /^Open picture/ })).toBeNull();
+    scroll(true);
+    expect(viewer()).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });

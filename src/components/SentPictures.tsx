@@ -79,9 +79,10 @@ function useSent(record: string, near: boolean, windowOnly: boolean) {
 /** A sent message's pictures, above its words: one as it is, more as an even grid. A click opens one large. */
 export function SentPictures({ record, count, windowOnly = false }: { record: string; count: number; windowOnly?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
-  const near = useNear(root);
-  const { pictures, failed, dropped, retry } = useSent(record, near, windowOnly);
   const [open, setOpen] = useState<number | null>(null);
+  // One open large stays, however far a growing reply pushes its message.
+  const near = useNear(root) || open !== null;
+  const { pictures, failed, dropped, retry } = useSent(record, near, windowOnly);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const [, measured] = useState(0);
   // A record that holds more (two messages claude joined into one) has this message's last.
