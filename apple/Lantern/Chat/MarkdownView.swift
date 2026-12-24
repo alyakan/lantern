@@ -219,9 +219,10 @@ struct ProseStyle {
                 append(spans, font: body, color: UIColor(theme.ink), to: text)
                 paragraphs.append((text, spacing(first ? 0 : 12)))
             case let .list(list):
+                let columns = markerColumns(list)
                 for (i, spans) in list.items.enumerated() {
                     let meta = list.meta[i]
-                    let (text, style) = item(spans, meta: meta, ordered: list.ordered)
+                    let (text, style) = item(spans, meta: meta, markerWidth: columns[i])
                     style.paragraphSpacingBefore = paragraphs.isEmpty ? 0 : i == 0 ? 12 : 6
                     paragraphs.append((text, style))
                 }
@@ -247,10 +248,24 @@ struct ProseStyle {
         return style
     }
 
+    private var digits: UIFont { UIFont.monospacedDigitSystemFont(ofSize: body.pointSize, weight: .regular) }
+
+    /// How wide each item's column of markers is: its kind's own. At the large text sizes, where one of them asks for more, one column
+    /// as wide as the widest: a marker far wider than its column leaves its words no place to go, and UIKit draws neither them nor
+    /// anything after them.
+    private func markerColumns(_ list: ListBlock) -> [CGFloat] {
+        let usual = list.meta.map { meta -> CGFloat in meta.checked != nil ? 20 : list.ordered ? 22 : 12 }
+        guard body.pointSize > 17 else { return usual }
+        let asked = list.meta.map { meta in
+            ceil(meta.checked != nil ? body.pointSize * 1.25 : (meta.marker as NSString).size(withAttributes: [.font: digits]).width)
+        }
+        guard zip(asked, usual).contains(where: >) else { return usual }
+        return Array(repeating: (usual + asked).max() ?? 0, count: usual.count)
+    }
+
     /// A list item: its marker right-aligned in a column of its own, the words hanging after it.
-    private func item(_ spans: [Span], meta: ListMeta, ordered: Bool) -> (NSAttributedString, NSMutableParagraphStyle) {
+    private func item(_ spans: [Span], meta: ListMeta, markerWidth: CGFloat) -> (NSAttributedString, NSMutableParagraphStyle) {
         let indent = CGFloat(meta.depth) * 18
-        let markerWidth: CGFloat = meta.checked != nil ? 20 : ordered ? 22 : 12
         let gap: CGFloat = 8
         let style = NSMutableParagraphStyle()
         style.tabStops = [
@@ -273,7 +288,7 @@ struct ProseStyle {
             }
         } else {
             out.append(NSAttributedString(string: meta.marker, attributes: [
-                .font: UIFont.monospacedDigitSystemFont(ofSize: body.pointSize, weight: .regular),
+                .font: digits,
                 .foregroundColor: UIColor(theme.muted),
             ]))
         }
