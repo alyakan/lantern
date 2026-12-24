@@ -24,6 +24,8 @@ pub struct Node {
     pub dns_name: String,
     pub funnel_allowed: bool,
     pub running: bool,
+    /// Tailscale's servers see this Mac (one that doesn't say counts as seen).
+    pub online: bool,
 }
 
 pub fn parse_status(v: &Value) -> Option<Node> {
@@ -34,7 +36,7 @@ pub fn parse_status(v: &Value) -> Option<Node> {
     }
     let caps: Vec<&str> = me["Capabilities"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let in_map = me["CapMap"].as_object().is_some_and(|m| m.contains_key("funnel"));
-    Some(Node { dns_name, funnel_allowed: caps.contains(&"funnel") || in_map, running: v["BackendState"] == "Running" })
+    Some(Node { dns_name, funnel_allowed: caps.contains(&"funnel") || in_map, running: v["BackendState"] == "Running", online: me["Online"].as_bool().unwrap_or(true) })
 }
 
 /// What port 443 of `funnel status --json` serves now.
@@ -79,9 +81,14 @@ async fn run(cli: &PathBuf, args: &[&str], secs: u64) -> Result<(bool, String), 
     }
 }
 
+/// `run`'s timeout in words: a Tailscale still starting (Lantern opened at login) doesn't answer at all.
+fn no_answer(e: String) -> String {
+    if e == "timeout" { "Tailscale didn't answer. It may still be starting.".into() } else { e }
+}
+
 pub async fn node() -> Result<Node, String> {
     let cli = cli().ok_or("Tailscale isn't installed. Install it from tailscale.com and sign in, then try again.")?;
-    let (ok, out) = run(&cli, &["status", "--json", "--peers=false"], 10).await?;
+    let (ok, out) = run(&cli, &["status", "--json", "--peers=false"], 10).await.map_err(no_answer)?;
     let v: Value = serde_json::from_str(&out).map_err(|_| if ok { "Tailscale's status couldn't be read.".to_string() } else { format!("Tailscale says: {}", out.trim()) })?;
     let node = parse_status(&v).ok_or("Tailscale isn't signed in on this Mac.")?;
     if !node.running {
@@ -91,7 +98,7 @@ pub async fn node() -> Result<Node, String> {
 }
 
 async fn port_443(cli: &PathBuf, node: &Node, local: &str) -> Result<Port443, String> {
-    let (_, out) = run(cli, &["funnel", "status", "--json"], 10).await?;
+    let (_, out) = run(cli, &["funnel", "status", "--json"], 10).await.map_err(no_answer)?;
     let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
     Ok(parse_funnel(&v, &node.dns_name, local))
 }
@@ -100,6 +107,9 @@ async fn port_443(cli: &PathBuf, node: &Node, local: &str) -> Result<Port443, St
 pub async fn open(local_port: u16) -> Result<String, String> {
     let cli = cli().ok_or("Tailscale isn't installed. Install it from tailscale.com and sign in, then try again.")?;
     let node = node().await?;
+    if !node.online {
+        return Err("Tailscale isn't connected. Check this Mac's internet connection.".into());
+    }
     let local = format!("http://127.0.0.1:{local_port}");
     let base = format!("https://{}", node.dns_name);
     match port_443(&cli, &node, &local).await? {
@@ -129,7 +139,7 @@ pub async fn close(local_port: u16) -> Result<(), String> {
     let local = format!("http://127.0.0.1:{local_port}");
     if matches!(port_443(&cli, &node, &local).await?, Port443::Ours { .. }) {
         let port = format!("--https={FUNNEL_PORT}");
-        let (ok, out) = run(&cli, &["funnel", &port, "off"], 15).await?;
+        let (ok, out) = run(&cli, &["funnel", &port, "off"], 15).await.map_err(no_answer)?;
         if !ok {
             return Err(format!("Tailscale couldn't stop Funnel: {}", out.trim()));
         }
@@ -145,9 +155,11 @@ mod tests {
     #[test]
     fn the_status_gives_the_name_without_its_dot_and_whether_funnel_is_allowed() {
         let v = json!({"BackendState": "Running", "Self": {"DNSName": "mac.tail0.ts.net.", "Capabilities": ["funnel", "https"]}});
-        assert_eq!(parse_status(&v), Some(Node { dns_name: "mac.tail0.ts.net".into(), funnel_allowed: true, running: true }));
+        assert_eq!(parse_status(&v), Some(Node { dns_name: "mac.tail0.ts.net".into(), funnel_allowed: true, running: true, online: true }));
         let off = json!({"BackendState": "Stopped", "Self": {"DNSName": "mac.tail0.ts.net.", "CapMap": {"https": null}}});
-        assert_eq!(parse_status(&off), Some(Node { dns_name: "mac.tail0.ts.net".into(), funnel_allowed: false, running: false }));
+        assert_eq!(parse_status(&off), Some(Node { dns_name: "mac.tail0.ts.net".into(), funnel_allowed: false, running: false, online: true }));
+        let offline = json!({"BackendState": "Running", "Self": {"DNSName": "mac.tail0.ts.net.", "Online": false}});
+        assert!(!parse_status(&offline).unwrap().online);
         assert_eq!(parse_status(&json!({"Self": {"DNSName": ""}})), None);
     }
 
@@ -178,6 +190,12 @@ mod tests {
         let (ok, out) = run(&cli, &["status"], 10).await.unwrap();
         assert!(ok);
         assert_eq!(out, "TERM=dumb");
+    }
+
+    #[test]
+    fn a_tailscale_that_doesnt_answer_is_said_in_words() {
+        assert_eq!(no_answer("timeout".into()), "Tailscale didn't answer. It may still be starting.");
+        assert_eq!(no_answer("Couldn't run tailscale: x".into()), "Couldn't run tailscale: x");
     }
 
     #[test]

@@ -3503,6 +3503,10 @@ nav > .sb-note { padding-left: 10px; }
 .web-project select { max-width: 220px; }
 .web-card .inbox-actions button[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .web-code-input { width: 10ch; font: 600 calc(13px * var(--font-scale)) var(--mono); letter-spacing: 0.15em; text-transform: uppercase; }
+.web-link { display: flex; align-items: flex-start; gap: 8px; font-size: calc(12.5px * var(--font-scale)); color: var(--text); }
+.web-link .node-dot { margin-top: 5px; }
+.web-link-text { flex: 1; min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.web-link button { flex: none; }
 .web-address { padding: 4px 8px; border-radius: var(--radius-inner); background: var(--bg); font: calc(12px * var(--font-scale)) var(--mono); overflow-wrap: anywhere; user-select: all; }
 .inbox-actions { flex: none; display: flex; align-items: center; gap: 4px; }
 .inbox-actions button { height: 24px; padding: 0 10px; font-size: calc(12px * var(--font-scale)); }

@@ -5,6 +5,7 @@ import type { WebClaudeView } from "../lib/webClaude";
 let view: WebClaudeView;
 const calls: unknown[] = [];
 let failOn: string | null = null;
+let afterRetry: WebClaudeView | null = null;
 vi.mock("../api", () => ({
   api: {
     webclaudeView: () => Promise.resolve(view),
@@ -12,7 +13,12 @@ vi.mock("../api", () => ({
     webclaudeSetEnabled: (on: boolean) => {
       calls.push(["enabled", on]);
       if (failOn) return Promise.reject(failOn);
-      view = { ...view, enabled: on, listening: on, address: on ? "https://mac.tail0.ts.net/mcp" : null };
+      view = { ...view, enabled: on, link: on ? "on" : "off", address: on ? "https://mac.tail0.ts.net/mcp" : null };
+      return Promise.resolve(view);
+    },
+    webclaudeRetry: () => {
+      calls.push(["retry"]);
+      if (afterRetry) view = afterRetry;
       return Promise.resolve(view);
     },
     webclaudeSetAuto: (on: boolean) => {
@@ -35,7 +41,7 @@ vi.mock("../api", () => ({
 
 const { WebClaudeSettings } = await import("./WebClaudeSettings");
 
-const off = (): WebClaudeView => ({ enabled: false, listening: false, address: null, error: null, new_chats_auto: true, auto_run: false, connections: [], links: [] });
+const off = (): WebClaudeView => ({ enabled: false, link: "off", address: null, error: null, since: null, new_chats_auto: true, auto_run: false, connections: [], links: [] });
 
 describe("Settings › Web Claude", () => {
   it("runs web Claude's work as it arrives only once turned on, and says what that lets through", async () => {
@@ -54,6 +60,7 @@ describe("Settings › Web Claude", () => {
     view = off();
     calls.length = 0;
     failOn = null;
+    afterRetry = null;
   });
 
   it("turns on and shows the address to paste in claude.ai", async () => {
@@ -89,7 +96,7 @@ describe("Settings › Web Claude", () => {
   });
 
   it("lists connections and the canvases' projects, and disconnects one", async () => {
-    view = { ...off(), enabled: true, listening: true, connections: [{ id: "g1", client: "Claude", created_at: 1, last_used: Date.now(), expires: Date.now() + 1e9 }], links: [{ canvas: "https://claude.ai/artifact/abc", title: "Rayak", folder: "/dev/rayak" }] };
+    view = { ...off(), enabled: true, link: "on", connections: [{ id: "g1", client: "Claude", created_at: 1, last_used: Date.now(), expires: Date.now() + 1e9 }], links: [{ canvas: "https://claude.ai/artifact/abc", title: "Rayak", folder: "/dev/rayak" }] };
     render(<WebClaudeSettings />);
     await act(async () => {});
     expect(screen.getByText("→ rayak", { exact: false })).toBeInTheDocument();
@@ -97,5 +104,54 @@ describe("Settings › Web Claude", () => {
     await act(async () => {});
     expect(calls).toEqual([["revoke", "g1"]]);
     expect(screen.getByText("Nothing is connected.")).toBeInTheDocument();
+  });
+
+  const on = (more: Partial<WebClaudeView>): WebClaudeView => ({ ...off(), enabled: true, link: "on", ...more });
+
+  it("says it is reachable only when it is, not because the setting is on", async () => {
+    view = on({ address: "https://mac.tail0.ts.net/mcp" });
+    const { unmount } = render(<WebClaudeSettings />);
+    await act(async () => {});
+    expect(screen.getByRole("status")).toHaveTextContent("On. Claude on claude.ai can reach Lantern.");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    unmount();
+    view = on({ link: "starting" });
+    render(<WebClaudeSettings />);
+    await act(async () => {});
+    expect(screen.getByRole("status")).toHaveTextContent("Starting…");
+    expect(screen.getByRole("status")).not.toHaveTextContent("can reach Lantern");
+  });
+
+  it("says what it waits for while it starts", async () => {
+    view = on({ link: "starting", error: "Tailscale didn't answer. It may still be starting.", since: 1 });
+    render(<WebClaudeSettings />);
+    await act(async () => {});
+    expect(screen.getByRole("status")).toHaveTextContent("Starting…");
+    expect(screen.getByRole("status")).toHaveTextContent("Tailscale didn't answer. It may still be starting.");
+  });
+
+  it("says why it is down, and Try again brings it back", async () => {
+    view = on({ link: "down", error: "Tailscale is off. Turn it on, then try again.", since: 1 });
+    afterRetry = on({ address: "https://mac.tail0.ts.net/mcp" });
+    render(<WebClaudeSettings />);
+    await act(async () => {});
+    expect(screen.getByRole("status")).toHaveTextContent("Claude can't reach Lantern.");
+    expect(screen.getByRole("status")).toHaveTextContent("Tailscale is off.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(async () => {});
+    expect(calls).toEqual([["retry"]]);
+    expect(screen.getByRole("status")).toHaveTextContent("can reach Lantern.");
+    expect(screen.getByText("https://mac.tail0.ts.net/mcp")).toBeInTheDocument();
+  });
+
+  it("off, says nothing of its state, unless Tailscale couldn't take it down", async () => {
+    const { unmount } = render(<WebClaudeSettings />);
+    await act(async () => {});
+    expect(screen.queryByRole("status")).toBeNull();
+    unmount();
+    view = { ...off(), error: "Tailscale is off." };
+    render(<WebClaudeSettings />);
+    await act(async () => {});
+    expect(screen.getByRole("status")).toHaveTextContent("Off. Lantern no longer listens, but Tailscale's Funnel couldn't be taken down: Tailscale is off.");
   });
 });

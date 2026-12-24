@@ -6,6 +6,35 @@ import { SettingsHint } from "./SettingsRow";
 
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e));
 
+/** How the connector really is, under its switch: what the backend found, never what the switch says. */
+function LinkState({ view, trying, onRetry }: { view: WebClaudeView; trying: boolean; onRetry: () => void }) {
+  if (view.link === "off") {
+    if (!view.error) return null;
+    return (
+      <div className="web-link" role="status">
+        <span className="node-dot held" aria-hidden />
+        <span className="web-link-text">Off. Lantern no longer listens, but Tailscale's Funnel couldn't be taken down: {view.error}</span>
+      </div>
+    );
+  }
+  const dot = view.link === "on" ? "idle" : view.link === "down" && !trying ? "failed" : "working";
+  return (
+    <div className="web-link" role="status">
+      <span className={`node-dot ${dot}`} aria-hidden />
+      <span className="web-link-text">
+        {view.link === "on" ? "On. Claude on claude.ai can reach Lantern." : view.link === "down" ? "Claude can't reach Lantern." : "Starting…"}
+        {view.link !== "on" && view.error && <span className="settings-muted">{view.error}</span>}
+        {view.link === "down" && <span className="settings-muted">Lantern keeps trying on its own.</span>}
+      </span>
+      {view.link === "down" && (
+        <button onClick={onRetry} disabled={trying}>
+          {trying ? "Trying…" : "Try again"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /**
  * Settings › Web Claude: a connector claude.ai adds, so web Claude (where the designs are) can send work to Lantern's chats
  * and read what they did. Off until the user turns it on; nothing it sends runs until they tap Run.
@@ -14,6 +43,7 @@ export function WebClaudeSettings({ now = Date.now }: { now?: () => number }) {
   const [view, setView] = useState<WebClaudeView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [trying, setTrying] = useState(false);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     const refresh = () => api.webclaudeView().then(setView, (e) => setError(errText(e)));
@@ -38,6 +68,14 @@ export function WebClaudeSettings({ now = Date.now }: { now?: () => number }) {
         void api.webclaudeView().then(setView, () => {});
       },
     );
+  };
+  const retry = () => {
+    setTrying(true);
+    setError(null);
+    api
+      .webclaudeRetry()
+      .then(setView, (e) => setError(errText(e)))
+      .finally(() => setTrying(false));
   };
   const copy = () => {
     if (!view?.address) return;
@@ -80,12 +118,8 @@ export function WebClaudeSettings({ now = Date.now }: { now?: () => number }) {
               <input type="checkbox" checked={view.enabled} disabled={busy} onChange={(e) => setEnabled(e.target.checked)} />
               <span>{busy ? (view.enabled ? "Turning off…" : "Turning on…") : "Let web Claude reach Lantern"}</span>
             </label>
+            {!busy && <LinkState view={view} trying={trying} onRetry={retry} />}
             <SettingsHint>On puts Lantern's connector on the internet with Tailscale Funnel, at this Mac's Tailscale name on port 443. Your other Tailscale serve and Funnel settings are left alone. Off takes it down again. It works only while this Mac is awake and Lantern is open.</SettingsHint>
-            {view.enabled && !view.listening && !busy && (
-              <p className="settings-error" role="status">
-                It's on, but the connector isn't running right now. Turn it off and on again.
-              </p>
-            )}
           </section>
           {view.address && (
             <section className="general-section" aria-labelledby="web-add">

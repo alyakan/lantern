@@ -537,6 +537,8 @@ export const api = {
   webclaudeView: () => invoke<WebClaudeView>("webclaude_view"),
   /** On starts the connector and puts it on the internet with Tailscale Funnel; rejects, in words, when it can't. */
   webclaudeSetEnabled: (on: boolean) => invoke<WebClaudeView>("webclaude_set_enabled", { on }),
+  /** Tries a connector that is on but not working now, not at its next turn. The view says how it went. */
+  webclaudeRetry: () => invoke<WebClaudeView>("webclaude_retry"),
   webclaudeCards: () => invoke<WebCard[]>("webclaude_cards"),
   /** Allow needs the code the claude.ai sign-in page shows; rejects, in words, when it doesn't match. */
   webclaudeAllow: (id: string, allow: boolean, code: string | null) => invoke<void>("webclaude_allow", { id, allow, code }),

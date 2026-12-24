@@ -38,10 +38,17 @@ export interface WebLink {
 /** Settings › Web Claude. */
 export interface WebClaudeView {
   enabled: boolean;
-  listening: boolean;
-  /** What to paste in claude.ai's Connectors, while it is on. */
+  /**
+   * How it really is, whatever the setting says: "starting" while it comes up (or is in trouble for a minute or so), "on" when it answers and
+   * Tailscale has it on the internet, "down" when it still isn't (Lantern goes on trying).
+   */
+  link: "off" | "starting" | "on" | "down";
+  /** What to paste in claude.ai's Connectors, while it is up. */
   address: string | null;
+  /** Why it isn't up (off: why Tailscale couldn't take it down). */
   error: string | null;
+  /** When the trouble began (ms); the same trouble keeps its time. */
+  since: number | null;
   /** A new chat web Claude's work starts runs on Auto (else Ask). */
   new_chats_auto: boolean;
   /** Web Claude's work runs as soon as it arrives, with no Run card (one with no project to run in still waits for a pick). */

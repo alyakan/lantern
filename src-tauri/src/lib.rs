@@ -834,14 +834,12 @@ fn start_web_claude_wiring(app: &AppHandle) {
     web.store.set_scrub(Arc::new(move |slot: &str, text: String| told(text, &slot_words_now(&scrubbing.state::<AppState>(), slot))));
     let following = web.clone();
     state.remote.bus.tap(Arc::new(move |ev: &remote::bus::BusEvent| following.store.on_event(&ev.slot, &ev.event, webclaude::server::now_ms())));
-    if web.store.enabled() {
-        let handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let web = handle.state::<AppState>().web.clone();
-            let _ = web.start(Arc::new(WebMac { app: handle.clone() }), web_claude_public()).await;
-            let _ = handle.emit("webclaude-changed", ());
-        });
-    }
+    // On whenever its setting is on, for as long as Lantern runs. The window hears of each change.
+    let handle = app.clone();
+    let changed = Arc::new(move || {
+        let _ = handle.emit("webclaude-changed", ());
+    });
+    tauri::async_runtime::spawn(web.keep(Arc::new(WebMac { app: app.clone() }), changed));
 }
 
 #[tauri::command]
@@ -854,13 +852,23 @@ fn webclaude_view(state: State<'_, AppState>) -> webclaude::View {
 async fn webclaude_set_enabled(app: AppHandle, on: bool) -> Result<webclaude::View, String> {
     let web = app.state::<AppState>().web.clone();
     if on {
-        web.start(Arc::new(WebMac { app: app.clone() }), web_claude_public()).await?;
+        let mac: Arc<dyn webclaude::mcp::Mac> = Arc::new(WebMac { app: app.clone() });
+        web.turn_on(&mac).await?;
     } else {
-        web.stop(web_claude_public()).await;
+        web.turn_off().await;
     }
-    web.store.set_enabled(on);
     let _ = app.emit("webclaude-changed", ());
     Ok(web.view())
+}
+
+/// "Try again" on a connector that is on and not working: tried now, not at its next turn. The view says how it went.
+#[tauri::command]
+async fn webclaude_retry(app: AppHandle) -> webclaude::View {
+    let web = app.state::<AppState>().web.clone();
+    let mac: Arc<dyn webclaude::mcp::Mac> = Arc::new(WebMac { app: app.clone() });
+    web.retry(&mac).await;
+    let _ = app.emit("webclaude-changed", ());
+    web.view()
 }
 
 /// What waits for the user: claude.ai sign-ins to Allow, and work to Run.
@@ -6759,7 +6767,7 @@ pub fn run() {
                     eprintln!("lantern: removed {gone} system prompt file(s) a Lantern that stopped left behind");
                 }
             });
-            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, ship_nonces: Default::default(), todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))))) });
+            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, ship_nonces: Default::default(), todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))), web_claude_public())) });
             // A chat's log made after its thread parked learns that from the orchestra.
             {
                 let (orchestra, hub) = (app.state::<AppState>().orchestra.clone(), app.state::<AppState>().remote.hub.clone());
@@ -6835,6 +6843,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             webclaude_view,
             webclaude_set_enabled,
+            webclaude_retry,
             webclaude_cards,
             webclaude_allow,
             webclaude_set_auto,

@@ -14,6 +14,9 @@ use std::sync::{Arc, Mutex};
 /// The largest request body read.
 const BODY_MAX: usize = 1 << 20;
 
+/// What `GET /` says: a browser's visitor reads it, and the keeper knows its own server by it.
+const HELLO: &str = "Lantern's connector for web Claude. Add this address with /mcp in claude.ai's Connectors.";
+
 pub struct Ctx {
     pub store: Arc<Store>,
     pub mac: Arc<dyn Mac>,
@@ -153,7 +156,7 @@ pub async fn route(ctx: &Ctx, method: &str, path: &str, query: &str, headers: &H
         }
     }
     match (method, path) {
-        ("GET", "/") => Reply { status: 200, headers: vec![("content-type", "text/plain; charset=utf-8".into())], body: b"Lantern's connector for web Claude. Add this address with /mcp in claude.ai's Connectors.".to_vec() },
+        ("GET", "/") => Reply { status: 200, headers: vec![("content-type", "text/plain; charset=utf-8".into())], body: HELLO.as_bytes().to_vec() },
         ("GET", "/.well-known/oauth-protected-resource") | ("GET", "/.well-known/oauth-protected-resource/mcp") => Reply::json(200, json!({
             "resource": format!("{base}/mcp"),
             "authorization_servers": [base],
@@ -276,12 +279,47 @@ pub async fn route(ctx: &Ctx, method: &str, path: &str, query: &str, headers: &H
     }
 }
 
-/// Serves `ctx` on `listener` until the task is aborted.
+/// Accepts in a row that may fail before the server gives up, for the keeper to start another (about six seconds).
+const ACCEPT_FAILS_MAX: u32 = 10;
+
+/// Serves `ctx` on `listener` until the task is aborted, which ends its connections too. Ends by itself when the listener
+/// keeps failing.
 pub async fn serve(listener: tokio::net::TcpListener, ctx: Arc<Ctx>) {
+    let listener = Arc::new(listener);
+    serve_from(
+        move || {
+            let listener = listener.clone();
+            async move { listener.accept().await.map(|(stream, _)| stream) }
+        },
+        ctx,
+    )
+    .await
+}
+
+async fn serve_from<A, F>(accept: A, ctx: Arc<Ctx>)
+where
+    A: Fn() -> F,
+    F: std::future::Future<Output = std::io::Result<tokio::net::TcpStream>>,
+{
+    let mut connections = tokio::task::JoinSet::new();
+    let mut fails = 0;
     loop {
-        let Ok((stream, _)) = listener.accept().await else { continue };
+        let stream = match accept().await {
+            Ok(stream) => stream,
+            // Out of file handles, say: a pause lets some go, where trying again at once would only burn the processor.
+            Err(_) => {
+                fails += 1;
+                if fails >= ACCEPT_FAILS_MAX {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis((25 << fails).min(1000))).await;
+                continue;
+            }
+        };
+        fails = 0;
+        while connections.try_join_next().is_some() {}
         let ctx = ctx.clone();
-        tokio::spawn(async move {
+        connections.spawn(async move {
             let service = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
                 let ctx = ctx.clone();
                 async move {
@@ -300,6 +338,19 @@ pub async fn serve(listener: tokio::net::TcpListener, ctx: Arc<Ctx>) {
             let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), service).await;
         });
     }
+}
+
+/// Whether Lantern's connector answers on 127.0.0.1:`port`, asked over the socket as claude.ai's calls come.
+pub async fn says_hello(port: u16) -> bool {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let ask = async {
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+        s.write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").await.ok()?;
+        let mut out = Vec::new();
+        s.take(4096).read_to_end(&mut out).await.ok()?;
+        Some(String::from_utf8_lossy(&out).ends_with(HELLO))
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(3), ask).await.ok().flatten().unwrap_or(false)
 }
 
 fn to_hyper(r: Reply) -> hyper::Response<Full<Bytes>> {
@@ -474,5 +525,52 @@ mod tests {
         s.read_to_string(&mut out).await.unwrap();
         assert!(out.starts_with("HTTP/1.1 200") && out.contains("registration_endpoint"), "{out}");
         task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_listener_that_keeps_failing_ends_the_server_after_a_while_without_spinning() {
+        let tries = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = tries.clone();
+        let began = tokio::time::Instant::now();
+        let accept = move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Err(std::io::Error::from_raw_os_error(libc::EMFILE)) }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(60), serve_from(accept, Arc::new(ctx()))).await.expect("it ends");
+        assert_eq!(tries.load(std::sync::atomic::Ordering::SeqCst), ACCEPT_FAILS_MAX);
+        assert!(began.elapsed() > std::time::Duration::from_secs(3), "{:?}", began.elapsed());
+    }
+
+    #[tokio::test]
+    async fn an_ended_server_answers_nothing_more_on_a_connection_it_had() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(serve(listener, Arc::new(ctx())));
+        assert!(says_hello(port).await);
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let ask = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+        s.write_all(ask).await.unwrap();
+        let mut buf = [0u8; 1024];
+        assert!(s.read(&mut buf).await.unwrap() > 0);
+        task.abort();
+        let _ = task.await;
+        let _ = s.write_all(ask).await;
+        assert!(matches!(s.read(&mut buf).await, Ok(0) | Err(_)), "the kept connection is closed");
+    }
+
+    #[tokio::test]
+    async fn another_apps_answer_on_the_port_isnt_lanterns() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi").await;
+            }
+        });
+        assert!(!says_hello(port).await);
     }
 }

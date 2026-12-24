@@ -203,6 +203,18 @@ function mockLinearWork() {
   };
 }
 
+function mockWebClaude() {
+  const want = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("webclaude");
+  const base = { enabled: false, link: "off", address: null, error: null, since: null, new_chats_auto: true, auto_run: false, connections: [], links: [] };
+  const why = "Tailscale didn't answer. It may still be starting.";
+  if (want === "on") return { ...base, enabled: true, link: "on", address: "https://mac.tail0.ts.net/mcp" };
+  if (want === "starting") return { ...base, enabled: true, link: "starting", error: why, since: MOCK_START };
+  if (want === "down") return { ...base, enabled: true, link: "down", error: "Tailscale is off. Turn it on, then try again.", since: MOCK_START - 240_000 };
+  if (want === "stuck") return { ...base, error: "Tailscale is off. Turn it on, then try again." };
+  return base;
+}
+const MOCK_START = Date.now();
+
 const showUsage = () => new URLSearchParams(location.search).has("usage");
 /** ?plan=95 (with ?usage): the plan reading the turns report, in percent, to try the pause at the plan's limit. */
 const planUsed = () => {
@@ -2889,15 +2901,17 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return { enabled: false, show_titles: false, rich_notifications: false, keep_awake: false, tailnet: [], allow_phone_auto: false, allow_phone_shell: false, devices: [], connected: [], listening: false, pairing: false };
         case "remote_pair":
           throw "Remote control needs the app.";
-        // Web Claude: off, with sample cards in the inbox when the page's address has ?webclaude (to look at them).
+        // Web Claude: off, with sample cards in the inbox when the page's address has ?webclaude (to look at them). With =on, =starting,
+        // =down or =stuck (off, its Funnel left behind) the connector is in that state instead, and Try again fails.
         case "webclaude_view":
+        case "webclaude_retry":
         case "webclaude_set_auto":
         case "webclaude_set_auto_run":
-          return { enabled: false, listening: false, address: null, error: null, new_chats_auto: true, auto_run: false, connections: [], links: [] };
+          return mockWebClaude();
         case "webclaude_set_enabled":
           throw "Web Claude needs the app (it starts a server and Tailscale Funnel).";
         case "webclaude_cards": {
-          const show = typeof location !== "undefined" && location.search.includes("webclaude");
+          const show = typeof location !== "undefined" && new URLSearchParams(location.search).get("webclaude") === "";
           const at = Date.now() - 90_000;
           return show
             ? [
