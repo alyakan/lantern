@@ -87,7 +87,7 @@ struct ChatScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The chat's highlights, grown out of the button in the bar.
     #if DEBUG
-        @State private var highlights = Fixture.requested == .chat && Fixture.at?.hasPrefix("highlights") == true && !["highlights-bar", "highlights-open"].contains(Fixture.at ?? "")
+        @State private var highlights = Fixture.requested == .chat && Fixture.at?.hasPrefix("highlights") == true && Fixture.at != "highlights-bar" && Fixture.at?.hasPrefix("highlights-open") != true
     #else
         @State private var highlights = false
     #endif
@@ -217,12 +217,12 @@ struct ChatScreen: View {
         }
         .onAppear {
             #if DEBUG
-                // `-turned` shows a phone on its side. `-at highlights-open` opens the highlights after a moment, as a tap would,
-                // and closes them again.
+                // `-turned` shows a phone on its side. `-at highlights-open` (`-open-going`: with Claude at work) opens the highlights after a
+                // moment, as a tap would, and closes them again.
                 if CommandLine.arguments.contains("-turned") {
                     UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
                 }
-                if Fixture.at == "highlights-open" {
+                if Fixture.at?.hasPrefix("highlights-open") == true {
                     Task { @MainActor in
                         try? await Task.sleep(for: .seconds(2))
                         highlights = true
@@ -260,13 +260,13 @@ struct ChatScreen: View {
     }
 
     private func highlightsPage(asleep: Bool) -> some View {
-        HighlightsPage(slot: slot, live: live, reply: asleep ? nil : { closeHighlights(.type) }, openFile: { closeHighlights(.file($0)) })
+        HighlightsPage(slot: slot, live: live, reply: { closeHighlights($0.map { .ask($0) } ?? .type) }, canReply: !asleep, openFile: { closeHighlights(.file($0)) })
             .themed()
             .environment(model)
             .modifier(ZoomOutOfButton(id: "highlights", namespace: zoom, reduced: Motion.reduced(reduceMotion)))
     }
 
-    private enum AfterHighlights { case type, file(String) }
+    private enum AfterHighlights { case type, ask(ThreadAsk), file(String) }
 
     private func closeHighlights(_ then: AfterHighlights) {
         afterHighlights = then
@@ -280,12 +280,26 @@ struct ChatScreen: View {
         }
     }
 
+    /// Goes to what a thread asks: its question docks in the box's place, its merge opens, or the thread itself does.
+    private func take(_ ask: ThreadAsk) {
+        let sync = model.sync.state
+        switch ask.action {
+        case .answer:
+            // Nothing to dock when its question was just answered elsewhere.
+            guard let id = threadQuestionOf(sync.chats, waiting: sync.waiting, lead: slot, only: ask.slot)?.prompt.id else { break }
+            (answering, answeringId) = (ask.slot, id)
+        case .merge: mergeFor = MergeTarget(id: ask.slot)
+        case .look: openThread(ask.slot)
+        }
+    }
+
     private func closedHighlights() {
         guard let then = afterHighlights else { return }
         afterHighlights = nil
         switch then {
         // With a question docked in the box's place there is nothing to type into: it is what the reader came for.
         case .type: typeNow += 1
+        case let .ask(ask): take(ask)
         case let .file(path): if widthClass == .regular { panel = .changes(focus: path) } else { changes = ChangesRequest(focus: path) }
         }
     }
@@ -340,16 +354,7 @@ struct ChatScreen: View {
             SuggestedCard(slot: slot)
             // The one thing that needs you, or the few, stacked: a question, a merge, a thread that stopped on an error.
             if !asks.isEmpty {
-                ThreadAskStack(asks: asks) { ask in
-                    switch ask.action {
-                    case .answer:
-                        // Nothing to dock when its question was just answered elsewhere.
-                        guard let id = threadQuestionOf(sync.chats, waiting: sync.waiting, lead: slot, only: ask.slot)?.prompt.id else { break }
-                        (answering, answeringId) = (ask.slot, id)
-                    case .merge: mergeFor = MergeTarget(id: ask.slot)
-                    case .look: openThread(ask.slot)
-                    }
-                }
+                ThreadAskStack(asks: asks) { take($0) }
                 // The deck as a whole comes up from the box and settles; goes back down into it. Reduce Motion: a cross-fade.
                 .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.97, anchor: .bottom)), removal: .move(edge: .bottom).combined(with: .opacity)))
             }

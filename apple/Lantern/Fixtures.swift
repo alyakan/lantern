@@ -811,7 +811,7 @@
             if Fixture.at == "paused-inbox" { release.autoPaused = true }
             if Fixture.at?.hasPrefix("highlights") == true {
                 coordinator.title = Fixture.at == "highlights-bar" ? "Make the watch refresh by itself" : "Watch sync"
-                coordinator.status = ["highlights-going", "highlights-lands"].contains(Fixture.at ?? "") ? .working : Fixture.at == "highlights-ask" ? .needsYou : .idle
+                coordinator.status = Fixture.at?.hasSuffix("-going") == true || Fixture.at == "highlights-lands" ? .working : Fixture.at == "highlights-ask" ? .needsYou : .idle
                 coordinator.activeAt = now - 4 * min
             }
             let chats = threads + [
@@ -930,7 +930,7 @@
             v.items += [you("u3", "Looks right on my wrist. Send it to the team.", ago: 3),
                         .prompt(PromptItem(id: "p9", toolName: "Approval", input: .object(["action": .string("send build 58 to the team"), "details": .string("All tests pass. It goes to 4 people.")]), state: .open, by: nil))]
         }
-        if at == "highlights-going" || at == "highlights-lands" {
+        if at.hasSuffix("-going") || at == "highlights-lands" {
             v.items += [you("u3", "Fix that flaky test, then get a build ready for the team", ago: 4), .step(StepItem(id: "s1", name: "Bash", summary: "swift test"))]
             v.todos = [RemoteTodo(activeForm: "Finding why it fails", content: "Find why it fails", status: "completed"),
                        RemoteTodo(activeForm: "Running it a hundred times", content: "Run it a hundred times", status: "in_progress"),

@@ -79,7 +79,7 @@ struct LanternMark: View {
     }
 }
 
-private struct Handle: Shape {
+private nonisolated struct Handle: Shape {
     func path(in r: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.maxY))
@@ -90,7 +90,7 @@ private struct Handle: Shape {
 }
 
 /// The lit glass: narrow at its top and foot, round between.
-private struct Glass: Shape {
+private nonisolated struct Glass: Shape {
     func path(in r: CGRect) -> Path {
         let c = r.width * 0.16
         var p = Path()
@@ -103,7 +103,7 @@ private struct Glass: Shape {
     }
 }
 
-private struct Flame: Shape {
+private nonisolated struct Flame: Shape {
     func path(in r: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: r.midX, y: r.minY))

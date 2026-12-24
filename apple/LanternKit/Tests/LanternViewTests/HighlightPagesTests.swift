@@ -1,6 +1,6 @@
 import LanternProtocol
 import LanternSync
-import LanternView
+@testable import LanternView
 import Testing
 
 private func you(_ id: String, _ text: String, at: Int? = nil, images: Int = 0) -> Item {
@@ -230,5 +230,42 @@ struct HighlightOpeningTests {
         view.items = [.prompt(PromptItem(id: "p", toolName: "Approval", input: .object(["action": .string("push the branch"), "details": .string("Tests\npass.")]), state: .open, by: nil))]
         #expect(highlightAsk([], slot: "a", view: view, waiting: [], now: 0) == HighlightAsk(from: nil, text: "Push the branch?", why: "Tests pass."))
         #expect(highlightAsk([], slot: "a", view: ChatView(), waiting: [], now: 0) == nil)
+    }
+}
+
+@Suite("A carded reply, and what is read again")
+struct HighlightKeptTests {
+    private func view(_ items: [Item]) -> ChatView {
+        var v = ChatView()
+        v.items = items
+        return v
+    }
+
+    private let card = Highlights(headline: "It works", lines: [], more: 0)
+
+    @Test func aCardStandsThoughAStepAndAWordFollowIt() {
+        let turn = [you("u1", "Go"), claude("a1", "It all works now.", card: card), step("s1")]
+        #expect(pages(turn + [ended]).map(\.headline) == ["It works"])
+        let out = pages(turn + [claude("a2", "Done."), ended])
+        #expect(out.map(\.id) == ["a1"])
+        #expect(out.first?.whole == "It all works now.\n\nDone.")
+    }
+
+    @Test func aSecondCardInATurnTakesTheFirstOnesPlace() {
+        let out = pages([you("u1", "Go"), claude("a1", "Half.", card: card), step("s1"), claude("a2", "All.", card: Highlights(headline: "All of it works", lines: [], more: 0)), ended])
+        #expect(out.map(\.headline) == ["All of it works"])
+        #expect(out.map(\.whole) == ["All."])
+    }
+
+    @Test func aReplyIsReadOnceWhileAnotherStreams() {
+        let memo = HighlightMemo()
+        let old = [you("u1", "One"), claude("a1", "The first answer, in full."), ended, you("u2", "Two"), claude("a2", "The second answer, in full."), ended, you("u3", "Three")]
+        for words in ["A", "A few", "A few words"] {
+            let deck = highlightDeck(view(old + [claude("a3", words, streaming: true)]), working: true, most: 20, memo: memo)
+            #expect(deck.pages.map(\.headline) == ["The first answer, in full.", "The second answer, in full."])
+        }
+        #expect(memo.reads == 2)
+        _ = highlightDeck(view([you("u1", "One"), claude("a1", "Changed its words entirely."), ended]), working: false, most: 20, memo: memo)
+        #expect(memo.reads == 3)
     }
 }

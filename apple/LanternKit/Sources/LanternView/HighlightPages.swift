@@ -45,7 +45,24 @@ public struct HighlightPage: Equatable, Sendable, Identifiable {
 /// it made before a step. Only the replies that become pages are read.
 public func highlightPages(_ view: ChatView, most: Int) -> [HighlightPage] {
     guard most > 0 else { return [] }
-    return replies(view.items).all.suffix(most).map(page)
+    return replies(view.items).all.suffix(most).map { page($0, nil) }
+}
+
+/// What replies open with, kept while the page is open: reading them all again for every word that streams in is a waste.
+public final class HighlightMemo {
+    fileprivate var openings: [String: (whole: String, said: (headline: String, next: String))] = [:]
+    /// How many replies were read (for its test).
+    private(set) var reads = 0
+
+    public init() {}
+
+    fileprivate func opening(_ id: String, _ whole: String) -> (headline: String, next: String) {
+        if let kept = openings[id], kept.whole == whole { return kept.said }
+        reads += 1
+        let said = LanternView.opening(whole)
+        openings[id] = (whole, said)
+        return said
+    }
 }
 
 /// What the highlights page shows: the replies there are to read, and, while Claude works on the next, what it was asked.
@@ -70,14 +87,14 @@ public struct HighlightDeck: Equatable, Sendable {
 
 /// `highlightPages`, held still while the chat works: what Claude says on its way may be a remark before its next step, so it is
 /// no page until the turn is over, unless Claude wrote its card.
-public func highlightDeck(_ view: ChatView, working: Bool, most: Int) -> HighlightDeck {
+public func highlightDeck(_ view: ChatView, working: Bool, most: Int, memo: HighlightMemo? = nil) -> HighlightDeck {
     var found = replies(view.items)
-    guard working, found.going else { return HighlightDeck(pages: found.all.suffix(max(0, most)).map(page), underway: nil) }
+    guard working, found.going else { return HighlightDeck(pages: found.all.suffix(max(0, most)).map { page($0, memo) }, underway: nil) }
     if let open = found.open, open.parts.contains(where: { $0.highlights != nil }) {
-        return HighlightDeck(pages: found.all.suffix(max(0, most)).map(page), underway: nil)
+        return HighlightDeck(pages: found.all.suffix(max(0, most)).map { page($0, memo) }, underway: nil)
     }
     found.open = nil
-    return HighlightDeck(pages: found.all.suffix(max(0, most)).map(page), underway: .init(asked: found.message.map(askedLine) ?? "", at: found.at))
+    return HighlightDeck(pages: found.all.suffix(max(0, most)).map { page($0, memo) }, underway: .init(asked: found.message.map(askedLine) ?? "", at: found.at))
 }
 
 private struct Found {
@@ -134,9 +151,12 @@ private func replies(_ items: [Item]) -> Found {
             hook = true
             going = true
         case .step:
-            said = []
+            // What was said before a step is a remark, unless Claude gave it a card: that is the reply, whatever it still did after.
+            said.removeAll { $0.highlights == nil }
             going = true
         case let .assistant(a):
+            // A second card in the same turn takes the first one's place.
+            if a.highlights != nil, said.contains(where: { $0.highlights != nil }) { said = [] }
             if !hook { said.append(a) }
             going = true
         case .prompt, .desktop, .shell, .compact:
@@ -150,12 +170,13 @@ private func replies(_ items: [Item]) -> Found {
 
 private func askedLine(_ message: UserItem) -> String { clip(oneLine(ownWords(message.text)), 200) }
 
-private func page(_ reply: Reply) -> HighlightPage {
+private func page(_ reply: Reply, _ memo: HighlightMemo?) -> HighlightPage {
     let card = reply.parts.lazy.compactMap(\.highlights).first
     let whole = reply.parts.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
-    let said = card == nil ? opening(whole) : (headline: "", next: "")
+    let id = reply.parts[0].id
+    let said = card != nil ? (headline: "", next: "") : memo?.opening(id, whole) ?? opening(whole)
     return HighlightPage(
-        id: reply.parts[0].id,
+        id: id,
         at: reply.at,
         asked: reply.message.map(askedLine) ?? "",
         headline: card?.headline ?? said.headline,
@@ -260,8 +281,11 @@ public struct HighlightAsk: Equatable, Sendable {
     public var text: String
     /// What Claude says about an approval, cut to a few lines; "" for anything else (its command or file is read where it is answered).
     public var why: String
+    /// The thread's card this is, for what its button does; nil for the chat's own, which is answered in the box's place.
+    public var thread: ThreadAsk?
 
-    public init(from: String?, text: String, why: String = "") {
+    public init(from: String?, text: String, why: String = "", thread: ThreadAsk? = nil) {
+        self.thread = thread
         self.from = from
         self.text = text
         self.why = why
@@ -275,5 +299,5 @@ public func highlightAsk(_ chats: [RemoteChat], slot: String, view: ChatView?, w
         // "send the build" is asked as "Send the build?".
         return HighlightAsk(from: nil, text: approval.action.prefix(1).uppercased() + approval.action.dropFirst() + "?", why: clip(oneLine(approval.why), 170))
     }
-    return threadAsksOf(chats, lead: slot, now: now, waiting: waiting).first.map { HighlightAsk(from: $0.title, text: $0.text) }
+    return threadAsksOf(chats, lead: slot, now: now, waiting: waiting).first.map { HighlightAsk(from: $0.kicker, text: $0.text, thread: $0) }
 }

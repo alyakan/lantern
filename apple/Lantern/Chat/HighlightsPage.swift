@@ -9,8 +9,10 @@ import SwiftUI
 struct HighlightsPage: View {
     let slot: String
     let live: LiveWords
-    /// Closes the page and goes to the message box, or to what waits on an answer there; nil where there is no box (a chat asleep).
-    var reply: (() -> Void)?
+    /// Closes the page and goes to the message box, or to what waits on an answer (a thread's, when it names one).
+    let reply: (ThreadAsk?) -> Void
+    /// Whether there is a box to write in: not for a chat asleep.
+    var canReply = true
     /// Closes the page and opens a file a reply names.
     let openFile: (String) -> Void
     @Environment(AppModel.self) private var model
@@ -18,12 +20,15 @@ struct HighlightsPage: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceSetting
     @Environment(\.verticalSizeClass) private var height
-    /// The card in view; nil until the reader has moved: the newest.
+    /// The card gone to.
     @State private var at: String?
+    /// The newest card is the one in view.
+    @State private var newest = true
     /// How wide the page is, for a card narrower than it to stand in its middle.
     @State private var width: CGFloat = 0
     /// The cards turned over.
     @State private var turned: Set<String> = []
+    @State private var memo = HighlightMemo()
 
     /// A card is never wider than is easy to read.
     fileprivate static let widest: CGFloat = 640
@@ -41,18 +46,27 @@ struct HighlightsPage: View {
             let chat = sync.chats.first { $0.slot == slot }
             let view = sync.views[slot]
             let mark = chatMarkOf(sync.chats, slot: slot, view: view, waiting: sync.waiting, connected: model.isConnected, now: now)
-            let deck = highlightDeck(view ?? ChatView(), working: chat?.status == .working || chat?.status == .needsYou, most: Self.most)
+            let deck = highlightDeck(view ?? ChatView(), working: chat?.status == .working || chat?.status == .needsYou, most: Self.most, memo: memo)
             let ask = mark.needsYou ? highlightAsk(sync.chats, slot: slot, view: view, waiting: sync.waiting, now: now) : nil
             VStack(spacing: 0) {
-                head(chat, mark: mark, now: now)
-                if view?.loaded != true, deck.pages.isEmpty {
+                head(chat, mark: mark, ask: ask, now: now)
+                if let why = view?.loadError, deck.pages.isEmpty {
+                    ContentUnavailableView {
+                        Label("Couldn't load this chat", systemImage: "exclamationmark.bubble")
+                    } description: {
+                        Text(why)
+                    } actions: {
+                        Button("Try again") { model.sync.retryLoad(slot) }
+                    }
+                    .frame(maxHeight: .infinity)
+                } else if view?.loaded != true, deck.pages.isEmpty, ask == nil {
                     ProgressView().tint(theme.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if deck.pages.isEmpty, deck.underway == nil, ask == nil {
                     nothing
                 } else {
                     cards(deck, ask: ask, plan: planOf(view?.todos ?? []))
                 }
-                if height != .compact { foot(needsYou: mark.needsYou) }
+                if height != .compact { foot(ask) }
             }
         }
         .background(theme.ground)
@@ -88,7 +102,7 @@ struct HighlightsPage: View {
 
     // MARK: The head
 
-    private func head(_ chat: RemoteChat?, mark: ChatMark, now: Int) -> some View {
+    private func head(_ chat: RemoteChat?, mark: ChatMark, ask: HighlightAsk?, now: Int) -> some View {
         HStack(spacing: 14) {
             LanternMark(mark: mark, size: height == .compact ? 34 : 46)
             VStack(alignment: .leading, spacing: 1) {
@@ -105,7 +119,7 @@ struct HighlightsPage: View {
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             // On its side a phone has no height for a foot.
-            if height == .compact { replyButton(needsYou: mark.needsYou, height: 44) }
+            if height == .compact { replyButton(ask, height: 44) }
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 17, weight: .semibold))
@@ -168,8 +182,9 @@ struct HighlightsPage: View {
         .defaultScrollAnchor(.trailing)
         .scrollClipDisabled()
         // A reply that comes while the newest card is in view takes its place; a reader further back stays there.
-        .onChange(of: ids) { old, new in
-            guard at == nil || at == old.last else { return }
+        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxX > $0.contentSize.width - $0.visibleRect.width / 2 } action: { _, now in newest = now }
+        .onChange(of: ids) { _, new in
+            guard newest else { return }
             withAnimation(Motion.arrival(reduce: Motion.reduced(reduceSetting))) { at = new.last }
         }
         #if DEBUG
@@ -191,10 +206,19 @@ struct HighlightsPage: View {
 
     // MARK: The foot
 
+    private static func verb(_ ask: HighlightAsk?) -> String {
+        guard let ask else { return "Reply" }
+        return switch ask.thread?.action {
+        case .answer, nil: "Answer"
+        case .merge: "Look at the merge"
+        case .look: "Open the thread"
+        }
+    }
+
     @ViewBuilder
-    private func foot(needsYou: Bool) -> some View {
-        if reply != nil {
-            replyButton(needsYou: needsYou, height: 50)
+    private func foot(_ ask: HighlightAsk?) -> some View {
+        if canReply || ask != nil {
+            replyButton(ask, height: 50)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
@@ -204,10 +228,11 @@ struct HighlightsPage: View {
     }
 
     @ViewBuilder
-    private func replyButton(needsYou: Bool, height: CGFloat) -> some View {
-        if let reply {
-            Button(action: reply) {
-                Text(needsYou ? "Answer" : "Reply")
+    private func replyButton(_ ask: HighlightAsk?, height: CGFloat) -> some View {
+        let needsYou = ask != nil
+        if canReply || needsYou {
+            Button { reply(ask?.thread) } label: {
+                Text(Self.verb(ask))
                     .font(.body.weight(.semibold))
                     .foregroundStyle(needsYou ? theme.onAccent : theme.ink)
                     .padding(.horizontal, height < 50 ? 20 : 28)

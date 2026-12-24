@@ -31,7 +31,7 @@ struct HighlightsPageTests {
         #expect(!model.highlightChats.has("e"))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: HighlightsPage(slot: "e", live: LiveWords(), reply: {}, openFile: { _ in })
+        window.rootViewController = UIHostingController(rootView: HighlightsPage(slot: "e", live: LiveWords(), reply: { _ in }, openFile: { _ in })
             .themed().environment(model))
         window.makeKeyAndVisible()
         defer {
@@ -58,7 +58,7 @@ struct HighlightsPageTests {
         model.sync.pretend(chat(5), for: "e")
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: HighlightsPage(slot: "e", live: LiveWords(), reply: {}, openFile: { _ in })
+        window.rootViewController = UIHostingController(rootView: HighlightsPage(slot: "e", live: LiveWords(), reply: { _ in }, openFile: { _ in })
             .themed().environment(model))
         window.makeKeyAndVisible()
         defer {
