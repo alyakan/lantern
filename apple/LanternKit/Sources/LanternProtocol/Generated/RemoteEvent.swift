@@ -60,14 +60,17 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
 
     public struct UserText: Codable, Sendable, Hashable {
         public var at: Int?
-        /// How many pictures went with it, when any did: only the count is ever sent, never the pictures.
+        /// How many pictures went with it, when any did: only the count goes with the message.
         public var images: Int?
+        /// The Mac's name for a message with pictures, to ask for them by (Request::MessagePicture).
+        public var record: String?
         public var sentBy: String?
         public var text: String
 
-        public init(at: Int? = nil, images: Int? = nil, sentBy: String? = nil, text: String) {
+        public init(at: Int? = nil, images: Int? = nil, record: String? = nil, sentBy: String? = nil, text: String) {
             self.at = at
             self.images = images
+            self.record = record
             self.sentBy = sentBy
             self.text = text
         }
@@ -75,6 +78,7 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
         enum CodingKeys: String, CodingKey {
             case at
             case images
+            case record
             case sentBy = "sent_by"
             case text
         }
@@ -83,6 +87,7 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             at = try c.decodeIfPresent(Int.self, forKey: .at)
             images = try c.decodeIfPresent(Int.self, forKey: .images)
+            record = try c.decodeIfPresent(String.self, forKey: .record)
             sentBy = try c.decodeIfPresent(String.self, forKey: .sentBy)
             text = try c.decode(String.self, forKey: .text)
         }
@@ -91,6 +96,7 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encodeIfPresent(at, forKey: .at)
             try c.encodeIfPresent(images, forKey: .images)
+            try c.encodeIfPresent(record, forKey: .record)
             try c.encodeIfPresent(sentBy, forKey: .sentBy)
             try c.encode(text, forKey: .text)
         }

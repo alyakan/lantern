@@ -39,8 +39,14 @@ public struct UserItem: Equatable, Hashable, Sendable, Codable {
     public var stale = false
     /// How many photos went with it.
     public var images = 0
-    /// Where this phone has them, when it sent them in this run (another time it is only the count).
+    /// The Mac's name for a message with photos, to ask it for them by (nil: an older Mac, or one not told of yet).
+    public var record: String?
+    /// Where this phone has them, when it sent them or has fetched them (else it is only the count).
     public var thumbs: [String] = []
+    /// With only some of them here: which of the message's pictures each of `thumbs` is (nil: all of them, in order).
+    public var places: [Int]?
+    /// Those the Mac answered it no longer has.
+    public var gone: [Int]?
     /// The first message of a chat this phone started: the Mac's copy carries no client id, and takes its place all the same.
     public var opening = false
 

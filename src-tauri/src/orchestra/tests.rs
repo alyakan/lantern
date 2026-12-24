@@ -1,6 +1,9 @@
 use super::*;
 use serde_json::json;
 
+/// The id the test host says a message of Lantern's went under.
+const SENT_AS: &str = "0f000000-0000-4000-8000-00000000000a";
+
 #[derive(Default)]
 struct FakeHost {
     folder: Mutex<PathBuf>,
@@ -144,14 +147,14 @@ impl Host for FakeHost {
             Ok(())
         })
     }
-    fn send_to<'a>(&'a self, slot: &'a str, text: String) -> Fut<'a, Result<(), String>> {
+    fn send_to<'a>(&'a self, slot: &'a str, text: String) -> Fut<'a, Result<Option<String>, String>> {
         Box::pin(async move {
             let gate = self.send_waits.lock().unwrap().clone();
             if let Some(gate) = gate {
                 gate.notified().await;
             }
             self.sent.lock().unwrap().push((slot.to_string(), text));
-            Ok(())
+            Ok(Some(SENT_AS.into()))
         })
     }
     fn stop<'a>(&'a self, slot: &'a str) -> Fut<'a, ()> {
@@ -1436,7 +1439,7 @@ async fn message_agent_sends_it_marked_as_from_the_main_agent_and_shows_it_in_th
     let reply = call(&o, "message_thread", json!({"id": "w1", "text": "also add a test"})).await.unwrap();
     assert!(reply.contains("Sent to w1"));
     assert_eq!(host.sent.lock().unwrap().clone(), vec![("w1".to_string(), "[From the lead] also add a test".to_string())]);
-    assert!(host.events_for("w1").iter().any(|e| matches!(e, UiEvent::AgentMessage { from, text } if from == "main agent" && text == "also add a test")));
+    assert!(host.events_for("w1").iter().any(|e| matches!(e, UiEvent::AgentMessage { from, text, record } if from == "main agent" && text == "also add a test" && record.as_deref() == Some(SENT_AS))));
     assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("— working"));
     call(&o, "stop_thread", json!({"id": "w1"})).await.unwrap();
     let err = call(&o, "message_thread", json!({"id": "w1", "text": "hello?"})).await.unwrap_err();

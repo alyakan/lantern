@@ -579,7 +579,7 @@ mod tests {
                 UiEvent::ToolFinished { parent: None, tool_use_id: "t1".into(), is_error: false, output: format!("{pad}{KEY}") },
                 UiEvent::EditApplied { parent: None, tool_use_id: "t2".into(), path: format!("notes-{KEY}.txt"), created: false, hunks: vec![Hunk { old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: vec![format!("-{ADDRESS}"), format!("+{KEY}")] }], original: None },
                 UiEvent::AgentStarted { tool_use_id: "a1".into(), subagent_type: "general".into(), description: format!("ping {ADDRESS}"), model: None },
-                UiEvent::AgentMessage { from: "helper".into(), text: format!("saw {KEY}") },
+                UiEvent::AgentMessage { from: "helper".into(), text: format!("saw {KEY}"), record: None },
                 UiEvent::ShellStarted { id: "sh".into(), command: format!("echo {KEY}") },
                 UiEvent::TurnDone { is_error: true, result: Some(format!("401 from {ADDRESS} for {KEY}")), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None },
             ])

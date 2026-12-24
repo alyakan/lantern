@@ -107,7 +107,7 @@ pub enum UiEvent {
         /// Claude and nowhere else, so the window and the phones are only told how many.
         #[serde(default, skip_serializing_if = "is_zero")]
         images: u32,
-        /// For a message with pictures: its id in the chat's transcript, which the window asks for them by (see pictures.rs).
+        /// The message's id in the chat's transcript: its pictures are asked for by it (see pictures.rs).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         record: Option<String>,
     },
@@ -244,8 +244,14 @@ pub enum UiEvent {
     /// The chat has had its cap of automatic turns in a row (`paused`): its threads' notes wait until the user says Continue or
     /// writes to it; or it counts again (not). Never kept with the conversation: the count starts afresh with the app.
     AutoPaused { paused: bool },
-    /// On a worker's slot: the main agent sent it this.
-    AgentMessage { from: String, text: String },
+    /// On a worker's slot: the main agent sent it this. `record`: the id it went under (as UserText's), when it was a
+    /// message and its agent keeps a transcript.
+    AgentMessage {
+        from: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        record: Option<String>,
+    },
     /// On a worker's slot: its claude was stopped on purpose (or never started: `reason` says why).
     AgentStopped { reason: Option<String> },
     /// On a worker's slot: its claude was stopped to save memory (`asleep`), or started again (not): the conversation is kept,

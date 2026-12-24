@@ -126,7 +126,7 @@ export type ChatItem =
       images?: number;
       /** Those pictures were pasted here, so they are here to send again (a phone's never are). */
       pictured?: boolean;
-      /** The id claude records a message with pictures under: they are read back by it (see lib/sentPictures.ts). */
+      /** The id claude records the message under: its pictures are read back by it (see lib/sentPictures.ts). */
       record?: string;
       /** Its agent keeps no transcript Lantern reads: the pictures are only what this window still holds of them. */
       windowOnly?: boolean;

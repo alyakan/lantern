@@ -42,6 +42,15 @@ struct ThreadStoryHeader: View {
     @State private var mergeSheet = false
     @State private var beat = false
 
+    /// `story`: what is shown until the Mac’s answer (the tests give one; the app has none to give).
+    init(slot: String, refresh: String, parentTitle: String?, back: @escaping () -> Void, story: RemoteThreadStory? = nil) {
+        self.slot = slot
+        self.refresh = refresh
+        self.parentTitle = parentTitle
+        self.back = back
+        _story = State(initialValue: story)
+    }
+
     /// A tapped picture, with the rest of its row to swipe through.
     struct PictureRequest: Identifiable {
         let slot: String

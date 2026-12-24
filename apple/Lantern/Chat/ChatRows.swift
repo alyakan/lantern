@@ -15,6 +15,10 @@ struct ChatActions {
     /// Opens the changes of these files.
     var files: ([String]) -> Void = { _ in }
     var retry: (String) -> Void = { _ in }
+    /// Asks the Mac for the photos of a message that has none here.
+    var photos: (String) -> Void = { _ in }
+    /// What to draw where a message's pictures go (nil: the count).
+    var tiles: (UserItem) -> [PhotoTile]? = { $0.photoTiles(canFetch: false, notHad: []) }
     var retryTurn: (() -> Void)?
     /// Opens a prompt whole, to read all of it before deciding.
     var decide: (String) -> Void = { _ in }
@@ -57,7 +61,7 @@ struct TimelineRowView: View {
     var body: some View {
         switch row {
         case let .user(item, showTime):
-            UserBubble(item: item, showTime: showTime, now: now, flying: flying, retry: actions.retry)
+            UserBubble(item: item, showTime: showTime, now: now, flying: flying, tiles: actions.tiles(item), photos: actions.photos, retry: actions.retry)
         case let .assistant(item, _):
             // A reply that finishes becomes (same id) a summary, a page or a deck: what it was and what it is must not cross-fade
             // while the row's size changes (the words would show twice, a step apart), so each just is there.
@@ -107,7 +111,13 @@ struct UserBubble: View {
     let showTime: Bool
     let now: Int
     var flying = false
+    var tiles: [PhotoTile]?
+    var photos: (String) -> Void = { _ in }
     let retry: (String) -> Void
+    /// Room was made for pictures. Should they all turn out gone while it is on screen it stays, so nothing moves.
+    @State private var madeRoom = false
+    /// The photo pressed, and the rest of the message's, in the viewer.
+    @State private var viewing: SentPhotosRequest?
     @Environment(\.theme) private var theme
     @Environment(\.sendFlights) private var flights
     /// A long message being read in full, once its bubble is tapped.
@@ -124,25 +134,27 @@ struct UserBubble: View {
                     .opacity(flying ? 0 : 1)
                     .animation(.smooth(duration: 0.25), value: flying)
             }
-            // The photos this phone sent with it, above the words.
-            if !item.thumbs.isEmpty {
-                PhotoGrid(side: item.thumbs.count == 1 ? 180 : 96) {
-                    ForEach(item.thumbs, id: \.self) { uri in
-                        // The square is the grid's; the picture fills it, and what hangs over is cut off.
-                        theme.raised
-                            .overlay {
-                                AsyncImage(url: URL(string: uri)) { image in
-                                    image.resizable().scaledToFill()
-                                } placeholder: {
-                                    Color.clear
-                                }
+            // Its photos, above the words: a tile each, there before the pictures are.
+            if let room {
+                PhotoGrid(side: room.count == 1 ? 180 : 96) {
+                    // Only a photo that is here is a button.
+                    ForEach(room.indices, id: \.self) { at in
+                        if let pressed = SentPhotosRequest(room, at: at) {
+                            Button { viewing = pressed } label: {
+                                PhotoSquare(tile: room[at]).contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Photo \(at + 1) of \(room.count)")
+                        } else {
+                            PhotoSquare(tile: room[at]).accessibilityHidden(true)
+                        }
                     }
                 }
+                .onAppear { madeRoom = true }
                 .opacity(item.sending || item.held ? 0.6 : 1)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(photosLabel(item.thumbs.count))
+                .accessibilityElement(children: room.contains { if case .picture = $0 { true } else { false } } ? .contain : .ignore)
+                .accessibilityLabel(spoken(room))
+                .sheet(item: $viewing) { SentPhotosSheet(request: $0).themed() }
                 .padding(.leading, 48)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -171,16 +183,28 @@ struct UserBubble: View {
                     .foregroundStyle(theme.muted)
                     .opacity(flying ? 0 : 1)
                     .animation(.smooth(duration: 0.25), value: flying)
-            } else if item.images > 0, item.thumbs.isEmpty {
-                Label(item.images == 1 ? "1 photo" : "\(item.images) photos", systemImage: "photo")
+            } else if room == nil, item.images > 0 {
+                Label(photosLabel(item.images), systemImage: "photo")
                     .font(.lantern(.footnote))
                     .foregroundStyle(theme.muted)
             }
         }
+        .task(id: item.record) { if item.record != nil, item.images > item.thumbs.count { photos(item.id) } }
         .padding(.top, 8)
         .sheet(item: $reading) { read in
             PastedSheet(text: read.text, title: read.title).themed()
         }
+    }
+
+    private var room: [PhotoTile]? {
+        // Pictures the message itself has are drawn whoever draws it (a chat still starting says nothing of tiles).
+        tiles ?? item.photoTiles(canFetch: false, notHad: []) ?? (madeRoom && item.images > 0 ? Array(repeating: .missing, count: item.images) : nil)
+    }
+
+    /// One count for the message, and how many of them are missing.
+    private func spoken(_ room: [PhotoTile]) -> String {
+        let missing = room.count { $0 == .missing }
+        return photosLabel(room.count) + (missing > 0 ? ", \(missing) missing" : "")
     }
 
     /// Faint while the message is being taken; fully there once it was.
@@ -306,6 +330,74 @@ private struct PhotoGrid: Layout {
             let y = bounds.minY + CGFloat(row) * (tile + spacing)
             view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: tile, height: tile))
         }
+    }
+}
+
+/// The photos of a sent message that are here, and which of them to open on.
+private struct SentPhotosRequest: Identifiable {
+    /// Each with its place in the message, from 1.
+    var photos: [(place: Int, uri: String)]
+    var start: Int
+    var id: String { photos[start].uri }
+
+    /// Nil when the tile at `at` has no photo to open.
+    init?(_ room: [PhotoTile], at: Int) {
+        photos = room.enumerated().compactMap { i, tile in if case let .picture(uri) = tile { (i + 1, uri) } else { nil } }
+        guard let start = photos.firstIndex(where: { $0.place == at + 1 }) else { return nil }
+        self.start = start
+    }
+}
+
+/// A sent message's photos full size, in the viewer a thread's pictures open in: the one pressed, and a swipe to the others.
+private struct SentPhotosSheet: View {
+    let request: SentPhotosRequest
+    @State private var loader: PictureLoader
+
+    init(request: SentPhotosRequest) {
+        self.request = request
+        _loader = State(initialValue: PictureLoader(count: request.photos.count))
+    }
+
+    var body: some View {
+        // No captions: a photo's place in its message would be a second number beside the viewer's count.
+        PictureViewer(items: request.photos.indices.map { PictureItem(id: $0, label: "Photo") }, loader: loader, start: request.start, captions: false)
+            .task {
+                loader.fetch = { index in
+                    guard let url = URL(string: request.photos[index].uri), let image = await Self.read(url) else { throw CocoaError(.fileReadUnknown) }
+                    return image
+                }
+                await loader.loadAll()
+            }
+    }
+
+    /// The copy this phone keeps, or the one just sent.
+    @concurrent private static func read(_ url: URL) async -> UIImage? {
+        (try? Data(contentsOf: url)).flatMap(UIImage.init(data:))
+    }
+}
+
+/// One of a message's photos. The square is the grid's; the picture fills it, what hangs over is cut off, and it fades in.
+private struct PhotoSquare: View {
+    let tile: PhotoTile
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        theme.raised
+            .overlay {
+                switch tile {
+                case let .picture(uri):
+                    AsyncImage(url: URL(string: uri), transaction: Transaction(animation: .easeIn(duration: 0.25))) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill().transition(.opacity) }
+                    }
+                case .coming:
+                    EmptyView()
+                case .missing:
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.system(size: 22))
+                        .foregroundStyle(theme.muted)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -715,17 +807,22 @@ private struct CompactRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Rectangle().fill(theme.line).frame(height: 1)
+            rule
             HStack(spacing: 6) {
                 if item.state == .running { ProgressView().controlSize(.mini) }
                 Text(item.state == .running ? "Compacting the conversation" : item.state == .done ? "Conversation compacted" : "Compacting stopped")
+                    .multilineTextAlignment(.center)
             }
             .font(.lantern(.caption))
             .foregroundStyle(theme.faint)
-            .fixedSize()
-            Rectangle().fill(theme.line).frame(height: 1)
+            .layoutPriority(1)
+            rule
         }
         .padding(.vertical, 6)
+    }
+
+    private var rule: some View {
+        Rectangle().fill(theme.line).frame(minWidth: 12).frame(height: 1)
     }
 }
 

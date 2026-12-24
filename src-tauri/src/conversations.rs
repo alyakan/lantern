@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(order(), ["one", "b1", "two", "three", "four", "b2", "five", "b3"]);
         // A thread hears from its coordinator while it writes too.
         see(piece("b4"));
-        see(UiEvent::AgentMessage { from: "main agent".into(), text: "six".into() });
+        see(UiEvent::AgentMessage { from: "main agent".into(), text: "six".into(), record: None });
         see(whole("b4"));
         assert_eq!(order()[8..], ["b4", "six"]);
     }
@@ -837,9 +837,9 @@ mod regression_tests {
         let store = Store::load(None);
         store.attach("w1", chat("aaaa"));
         for event in [
-            UiEvent::AgentMessage { from: "main agent".into(), text: "Build the login form.".into() },
+            UiEvent::AgentMessage { from: "main agent".into(), text: "Build the login form.".into(), record: None },
             UiEvent::UserText { text: "Use our Button.".into(), at: None, sent_by: None, images: 0, record: None },
-            UiEvent::AgentMessage { from: "main agent".into(), text: "Add a test too.".into() },
+            UiEvent::AgentMessage { from: "main agent".into(), text: "Add a test too.".into(), record: None },
         ] {
             store.observe("w1", &mut { event });
         }

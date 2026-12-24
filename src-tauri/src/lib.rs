@@ -405,13 +405,15 @@ fn route_hooks(s: &Arc<Slot>, event: ui_event::UiEvent, tell: impl Fn(ui_event::
                 hooks::TurnEnd::SendPost(message) => {
                     let s = s.clone();
                     tauri::async_runtime::spawn(async move {
+                        // Under an id too: a photo queued before it may be joined into its record.
+                        let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), None);
                         let sent = match s.session.lock().await.as_mut() {
-                            Some(claude) => claude.send(&message).await,
+                            Some(claude) => claude.send_as(&message, Vec::new(), record.as_deref()).await,
                             None => Err("No Claude session is running".into()),
                         };
                         match sent {
                             // The window shows the hook where it was sent (as a message of Lantern's own, see sent_by).
-                            Ok(()) => tell(UiEvent::UserText { text: message, at: now_ms(), sent_by: Some("lantern".into()), images: 0, record: None }),
+                            Ok(()) => tell(UiEvent::UserText { text: message, at: now_ms(), sent_by: Some("lantern".into()), images: 0, record }),
                             // Not sent: the user's turn ends now, as it would have without a post-hook.
                             Err(_) => {
                                 if let Some(held) = s.hooks.post_failed() {
@@ -1091,6 +1093,21 @@ impl remote::gateway::Host for RemoteHost {
         let (slot, request_id, by) = (slot.to_string(), request_id.to_string(), by.to_string());
         Box::pin(async move {
             answer_prompt(&app.state::<AppState>(), &slot, &request_id, allow, message, updated_input, &by).await
+        })
+    }
+
+    fn message_picture(&self, slot: String, record: String, index: usize, count: usize) -> remote::gateway::BoxFut<Result<Option<remote::protocol::RemoteImage>, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            // Before the transcripts are read: what they lack once the chat has settled, they will go on lacking.
+            let settled = app.state::<AppState>().remote.hub.settled(&slot);
+            let chat = slot.clone();
+            let found = in_transcripts(app, &slot, move |files, state| {
+                pictures::for_phone(files, || state.conversations.events_of_slot(&chat).unwrap_or_default(), settled, &record, count, index)
+            })
+            .await?;
+            let Some(picture) = found else { return Ok(None) };
+            tauri::async_runtime::spawn_blocking(move || pictures::shrunk(picture, shape_images::for_phone)).await.map_err(|e| e.to_string())?
         })
     }
 
@@ -1966,17 +1983,20 @@ impl orchestra::Host for AppHost {
             // The main agent's mode may have been lowered while this one started (the mode it was given was read before):
             // checked again now that it runs, so a restart that missed it can't leave it freer than its main agent.
             lower_worker(&self.app, &state, &req.slot, main_ceiling(&state, &parent_slot)).await;
-            send_text(&self.app, &req.slot, &s, &req.brief, Vec::new(), None).await.map(|_| ())?;
+            let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), None);
+            send_text(&self.app, &req.slot, &s, &req.brief, Vec::new(), record.as_deref()).await.map(|_| ())?;
             // Kept with its conversation, as its coordinator's later messages are: moved to another provider, the thread is handed it.
-            state.conversations.observe(&req.slot, &mut ui_event::UiEvent::AgentMessage { from: "main agent".into(), text: req.brief.clone() });
+            state.conversations.observe(&req.slot, &mut ui_event::UiEvent::AgentMessage { from: "main agent".into(), text: req.brief.clone(), record });
             Ok(())
         })
     }
 
-    fn send_to<'a>(&'a self, slot: &'a str, text: String) -> orchestra::Fut<'a, Result<(), String>> {
+    fn send_to<'a>(&'a self, slot: &'a str, text: String) -> orchestra::Fut<'a, Result<Option<String>, String>> {
         Box::pin(async move {
             let s = self.app.state::<AppState>().slots.get(slot)?;
-            send_text(&self.app, slot, &s, &text, Vec::new(), None).await.map(|_| ())
+            let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), None);
+            send_text(&self.app, slot, &s, &text, Vec::new(), record.as_deref()).await?;
+            Ok(record)
         })
     }
 
@@ -4295,23 +4315,36 @@ async fn send_message(app: AppHandle, state: State<'_, AppState>, slot: String, 
     send_user_message(&app, &state, &slot, &text, remote::SENT_BY_DESKTOP, &images, sender, record).await
 }
 
-/// The id a message goes under when its pictures can be read back later: the window's own, else a new one. Only Claude
-/// Code (a gateway runs on it too) keeps a transcript Lantern reads, so no other agent's message gets one.
-fn record_for(provider: Option<ProviderId>, pictured: bool, offered: Option<String>) -> Option<String> {
-    let kept = pictured && matches!(provider, None | Some(ProviderId::Claude | ProviderId::Gateway));
+/// The id a message goes under, so its pictures can be read back later: the window's own, else a new one. One of words
+/// only has one too: claude may join an earlier message's pictures into its record. Only Claude Code (a gateway runs on
+/// it too) keeps a transcript Lantern reads, so no other agent's message gets one.
+fn record_for(provider: Option<ProviderId>, offered: Option<String>) -> Option<String> {
+    let kept = matches!(provider, None | Some(ProviderId::Claude | ProviderId::Gateway));
     kept.then(|| offered.filter(|id| pictures::is_id(id)).unwrap_or_else(pictures::new_id))
 }
 
 /// The pictures of a message of chat `slot`, by the id its event carries, read from the transcript Claude Code keeps of
 /// that chat (see pictures.rs): Lantern keeps no copies. The window names no file.
 #[tauri::command]
-async fn message_pictures(app: AppHandle, state: State<'_, AppState>, slot: String, record: String) -> Result<Option<Vec<Option<remote::protocol::RemoteImage>>>, String> {
+async fn message_pictures(app: AppHandle, slot: String, record: String) -> Result<Option<Vec<Option<remote::protocol::RemoteImage>>>, String> {
+    pictures_of(app, &slot, record).await
+}
+
+/// The same for the window and a phone: only this chat's own transcripts are looked in.
+async fn pictures_of(app: AppHandle, slot: &str, record: String) -> Result<Option<Vec<Option<remote::protocol::RemoteImage>>>, String> {
     if !pictures::is_id(&record) {
         return Err("Not a message id.".into());
     }
-    let s = state.slots.get(&slot)?;
+    in_transcripts(app, slot, move |files, _| pictures::find(files, &record)).await
+}
+
+/// Looks in chat `slot`'s own transcripts.
+async fn in_transcripts<T: Send + 'static>(app: AppHandle, slot: &str, look: impl FnOnce(&[std::path::PathBuf], &AppState) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let state = app.state::<AppState>();
+    let s = state.slots.get(slot)?;
     let running = s.session.lock().await.as_ref().and_then(|claude| claude.session_id());
     // Finding the transcripts and reading them both touch the disk: off the thread that answers the window.
+    let (app, slot) = (app.clone(), slot.to_string());
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let mut files: Vec<std::path::PathBuf> = s.read_from.lock().unwrap().iter().cloned().collect();
@@ -4324,7 +4357,7 @@ async fn message_pictures(app: AppHandle, state: State<'_, AppState>, slot: Stri
             let (root, aliases) = (projects_root()?, aliases_for(&state, &folder.to_string_lossy()));
             files.extend(ids.iter().filter_map(|id| history::transcript_path_with_aliases(&root, &folder, &aliases, id).ok()));
         }
-        pictures::find(&files, &record)
+        look(&files, &state)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -4459,8 +4492,8 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     let _control = s.control.lock().await;
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
-    // A message with pictures goes under an id of its own, which the window asks for them by later.
-    let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), !images.is_empty(), record);
+    // It goes under an id of its own, which its pictures are asked for by later.
+    let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), record);
     publish(app, slot, ui_event::UiEvent::UserText { text: text.to_string(), at: now_ms(), sent_by: Some(sent_by.to_string()), images: images.len() as u32, record: record.clone() });
     // The user's own words, for a provider's own Auto to read (see permission/judge.rs): typed on the Mac or a paired phone.
     // Never what Lantern sends in their place, nor web Claude's work, which is another agent's words and could ask for anything.
@@ -7328,6 +7361,11 @@ mod hooks_flow_tests {
         let seen = until_turn_done(&mut rx).await;
         // The hook was sent after the user's message, and the window was told where (as a message of Lantern's own).
         assert_eq!(sent_to_claude(dir.path()), vec!["do it".to_string(), hooks::post_message("Update the brain if needed")]);
+        // It went under an id, which its event carries: a photo queued before it may be joined into its record.
+        let went: serde_json::Value = serde_json::from_str(std::fs::read_to_string(dir.path().join("stdin.txt")).unwrap().lines().nth(1).unwrap()).unwrap();
+        let carried = seen.iter().find_map(|e| if let UiEvent::UserText { record, .. } = e { record.clone() } else { None });
+        assert!(carried.as_deref().is_some_and(pictures::is_id), "{seen:?}");
+        assert_eq!(went["uuid"].as_str(), carried.as_deref());
         assert!(seen.iter().any(|e| matches!(e, UiEvent::UserText { text, sent_by: Some(by), .. } if hooks::post_text(text) == Some("Update the brain if needed") && by == "lantern")), "{seen:?}");
         // Exactly one end for both turns, and it came after the hook's own events (the fixture's turn, twice).
         assert_eq!(seen.iter().filter(|e| matches!(e, UiEvent::TurnDone { .. })).count(), 1);
@@ -7409,15 +7447,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_claude_message_goes_under_an_id_its_pictures_are_read_back_by() {
+    fn only_a_claude_message_goes_under_an_id_pictures_are_read_back_by() {
         let id = pictures::new_id();
         for provider in [None, Some(ProviderId::Claude), Some(ProviderId::Gateway)] {
-            assert_eq!(record_for(provider, true, Some(id.clone())), Some(id.clone()));
-            assert!(record_for(provider, true, None).is_some_and(|made| pictures::is_id(&made)));
-            assert_eq!(record_for(provider, false, Some(id.clone())), None);
+            assert_eq!(record_for(provider, Some(id.clone())), Some(id.clone()));
+            assert!(record_for(provider, None).is_some_and(|made| pictures::is_id(&made)));
+            assert!(record_for(provider, Some("../x".into())).is_some_and(|made| pictures::is_id(&made)));
         }
         for provider in [ProviderId::Codex, ProviderId::Gemini, ProviderId::Antigravity] {
-            assert_eq!(record_for(Some(provider), true, Some(id.clone())), None);
+            assert_eq!(record_for(Some(provider), Some(id.clone())), None);
         }
     }
 
