@@ -2,6 +2,7 @@
 //! asked for by the id of the message it came with, in a chat's own transcript; never by a path.
 use crate::remote::protocol::{kind_of, RemoteImage, IMAGES_MAX};
 use crate::shape_images::{header_size, PIXELS_MAX, SOURCE_MAX};
+use crate::ui_event::UiEvent;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -180,6 +181,65 @@ pub fn find(files: &[PathBuf], id: &str) -> Result<Option<Vec<Option<RemoteImage
 pub fn own(all: Vec<Option<RemoteImage>>, count: usize, index: usize) -> Option<RemoteImage> {
     let earlier = all.len().saturating_sub(count);
     all.into_iter().skip(earlier).take(count).nth(index).flatten()
+}
+
+/// Picture `index` of the message `record`, which had `count`, for a phone. Ok(None): the Mac will never have that picture.
+/// Err: it may still (a turn runs, or waits to, so the message may yet be written down). `said`: the chat's events as saved,
+/// read only for a message no transcript has under its own id. `settled`: nothing runs or waits to run in the chat.
+pub fn for_phone(files: &[PathBuf], said: impl FnOnce() -> Vec<UiEvent>, settled: bool, record: &str, count: usize, index: usize) -> Result<Option<RemoteImage>, String> {
+    if let Some(all) = find(files, record)? {
+        return Ok(own(all, count, index));
+    }
+    let not_yet = || "That message isn't written down on your Mac yet.".to_string();
+    if !settled {
+        return Err(not_yet());
+    }
+    let said = said();
+    let at = said.iter().position(|e| matches!(e, UiEvent::UserText { record: Some(r), .. } if r == record)).ok_or_else(not_yet)?;
+    if !said[at..].iter().any(ends_a_turn) {
+        return Err(not_yet());
+    }
+    Ok(joined(&said, at, |id| find(files, id).ok().flatten()).and_then(|theirs| theirs.into_iter().nth(index).flatten()))
+}
+
+fn ends_a_turn(event: &UiEvent) -> bool {
+    matches!(event, UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. })
+}
+
+/// The pictures of the message at `said[at]`, which has no record of its own, out of the record claude joined it into: that of
+/// a later message sent in the same turn. Only where the count proves which are whose: that record holds its own message's
+/// pictures and exactly those of every unwritten one sent before it, this one among them.
+fn joined(said: &[UiEvent], at: usize, find: impl Fn(&str) -> Option<Vec<Option<RemoteImage>>>) -> Option<Vec<Option<RemoteImage>>> {
+    let start = said[..at].iter().rposition(ends_a_turn).map_or(0, |i| i + 1);
+    // The pictures of the unwritten messages: those ahead of this one, its own, and all of them.
+    let (mut ahead, mut mine, mut unwritten) = (0, 0, 0);
+    for (i, event) in said.iter().enumerate().skip(start).take_while(|(_, e)| !ends_a_turn(e)) {
+        let UiEvent::UserText { images, record, .. } = event else { continue };
+        let images = *images as usize;
+        if images == 0 {
+            continue;
+        }
+        match record.as_deref().and_then(&find) {
+            // Written on its own: what was joined starts after it.
+            Some(_) if i < at => (ahead, unwritten) = (0, 0),
+            // The first written after it: the record the others are in, if it is in any. A full one may have been cut short.
+            Some(all) => {
+                let proven = all.len() < IN_ONE_RECORD && all.len() == unwritten + images;
+                return proven.then(|| all[ahead..ahead + mine].to_vec());
+            }
+            None => {
+                // One with no id can't be told from one written down.
+                record.as_ref()?;
+                if i < at {
+                    ahead += images;
+                } else if i == at {
+                    mine = images;
+                }
+                unwritten += images;
+            }
+        }
+    }
+    None
 }
 
 /// One image block, if it is fit to show: its bytes are here (never a URL), not too many, a JPEG, PNG, WebP or GIF by
@@ -403,6 +463,71 @@ mod tests {
         assert_eq!(data(1, 1), None);
         // A message that says it had more than the record holds gets what there is, as the window does.
         assert_eq!((data(4, 0), data(4, 2), data(4, 3)), (Some(png(1)), Some(png(3)), None));
+    }
+
+    const FIRST: &str = "0f000000-0000-4000-8000-000000000001";
+    const SECOND: &str = "0f000000-0000-4000-8000-000000000002";
+    const THIRD: &str = "0f000000-0000-4000-8000-000000000003";
+
+    fn sent(record: &str, images: u32) -> UiEvent {
+        UiEvent::UserText { text: "look".into(), at: None, sent_by: None, images, record: Some(record.into()) }
+    }
+
+    fn turn_done() -> UiEvent {
+        serde_json::from_value(json!({"kind": "turn_done", "is_error": false, "result": null, "cost_usd": null, "duration_ms": null, "auth_hint": false, "denied": 0, "session_tokens": 0})).unwrap()
+    }
+
+    /// Messages queued while a turn ran, then joined into one record under `uuid` holding these pictures, in order.
+    fn joined(uuid: &str, sides: &[u32]) -> (tempfile::TempDir, PathBuf) {
+        let mut content: Vec<Value> = sides.iter().map(|side| block("image/png", &png(*side))).collect();
+        content.push(json!({"type": "text", "text": "look"}));
+        transcript(&[user(uuid, Value::Array(content))])
+    }
+
+    /// The pictures (by their sides) a phone gets for a message of `count`, `None` for each the Mac says it will never have.
+    fn gets(file: &std::path::Path, said: &[UiEvent], settled: bool, record: &str, count: usize) -> Result<Vec<Option<String>>, String> {
+        (0..count).map(|i| for_phone(&[file.to_path_buf()], || said.to_vec(), settled, record, count, i).map(|p| p.map(|p| p.data))).collect()
+    }
+
+    fn pngs(sides: &[u32]) -> Vec<Option<String>> {
+        sides.iter().map(|side| Some(png(*side))).collect()
+    }
+
+    #[test]
+    fn the_earlier_of_joined_messages_get_their_pictures_from_the_later_ones_record() {
+        // All three were sent while a turn ran; its end, then the end of the turn that took them.
+        let (_dir, file) = joined(THIRD, &[1, 2, 3, 4]);
+        let said = [sent(FIRST, 1), sent(SECOND, 2), sent(THIRD, 1), turn_done(), turn_done()];
+        assert_eq!(gets(&file, &said, true, FIRST, 1), Ok(pngs(&[1])));
+        assert_eq!(gets(&file, &said, true, SECOND, 2), Ok(pngs(&[2, 3])));
+        assert_eq!(gets(&file, &said, true, THIRD, 1), Ok(pngs(&[4])));
+    }
+
+    #[test]
+    fn a_message_never_written_down_is_said_to_be_gone_once_its_turn_is_over() {
+        let none = |n: usize| Ok(vec![None; n]);
+        // The later record holds one picture too few to say which are the earlier message's.
+        let (_dir, file) = joined(SECOND, &[1, 3]);
+        assert_eq!(gets(&file, &[sent(FIRST, 2), sent(SECOND, 1), turn_done()], true, FIRST, 2), none(2));
+        // Or one too many: something else is in it.
+        let (_dir, file) = joined(SECOND, &[1, 2, 3]);
+        assert_eq!(gets(&file, &[sent(FIRST, 1), sent(SECOND, 1), turn_done()], true, FIRST, 1), none(1));
+        // A turn ended between the two, so they were not joined, though the count would fit.
+        assert_eq!(gets(&file, &[sent(FIRST, 2), turn_done(), sent(SECOND, 1), turn_done()], true, FIRST, 2), none(2));
+        // Nothing was joined at all: it was dropped (a Stop).
+        assert_eq!(gets(&file, &[sent(FIRST, 2), turn_done()], true, FIRST, 2), none(2));
+    }
+
+    #[test]
+    fn a_message_that_may_still_be_written_down_is_asked_for_again() {
+        let (_dir, file) = joined(SECOND, &[1, 3]);
+        let said = [sent(FIRST, 1), sent(SECOND, 1), turn_done()];
+        // A turn runs (or waits to), no turn has ended since it was sent, or the chat doesn't know it.
+        assert!(gets(&file, &said, false, FIRST, 1).is_err());
+        assert!(gets(&file, &[turn_done(), sent(FIRST, 1)], true, FIRST, 1).is_err());
+        assert!(gets(&file, &said, true, THIRD, 1).is_err());
+        // No transcript to look in.
+        assert!(gets(std::path::Path::new("/nowhere.jsonl"), &said, true, FIRST, 1).is_err());
     }
 
     #[test]

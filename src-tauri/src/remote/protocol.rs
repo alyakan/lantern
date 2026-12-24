@@ -1798,8 +1798,10 @@ pub enum Request {
     PermissionImage { slot: String, request_id: String, index: u32 },
     /// One picture of a sent message (`record`: its UserText's; `count`: how many pictures that message had; `index`, from 0),
     /// as a RemoteImage (a JPEG at most 1568 px). A record two messages were joined into holds more than `count`: the
-    /// message's own are its last. `null`: the Mac has the record but not that picture, or none it can send, and never will.
-    /// An error may pass (not written down yet, busy, the chat not open). Only the pictures in the chat's own transcript;
+    /// message's own are its last, and an earlier one (which has no record of its own) is given its own from there when the
+    /// counts show which they are. `null`: the Mac never will have that picture (the record lacks it, or it can't be sent, or
+    /// the message was never written down and nothing runs or waits to run in the chat). An error may pass (not written down
+    /// yet, busy, the chat not open). Only the pictures in the chat's own transcript;
     /// never a path. Only with "messagepictures".
     MessagePicture { slot: String, record: String, index: u32, count: u32 },
     /// Turns one knob of a waiting Knobs card in the running app, and answers with a `RemoteKnobValue` (what the app has now: it

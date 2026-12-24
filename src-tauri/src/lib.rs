@@ -1097,9 +1097,14 @@ impl remote::gateway::Host for RemoteHost {
     fn message_picture(&self, slot: String, record: String, index: usize, count: usize) -> remote::gateway::BoxFut<Result<Option<remote::protocol::RemoteImage>, String>> {
         let app = self.app.clone();
         Box::pin(async move {
-            // No record yet is an error (it may be written by the time it is asked again); a record without the picture is not.
-            let all = pictures_of(app, &slot, record).await?.ok_or("That message isn't written down on your Mac yet.")?;
-            let Some(picture) = pictures::own(all, count, index) else { return Ok(None) };
+            // Before the transcripts are read: what they lack once the chat has settled, they will go on lacking.
+            let settled = app.state::<AppState>().remote.hub.settled(&slot);
+            let chat = slot.clone();
+            let found = in_transcripts(app, &slot, move |files, state| {
+                pictures::for_phone(files, || state.conversations.events_of_slot(&chat).unwrap_or_default(), settled, &record, count, index)
+            })
+            .await?;
+            let Some(picture) = found else { return Ok(None) };
             // As small as a card's, for the link; the phone keeps a copy smaller still.
             tauri::async_runtime::spawn_blocking(move || {
                 use base64::Engine;
@@ -4333,6 +4338,11 @@ async fn pictures_of(app: AppHandle, slot: &str, record: String) -> Result<Optio
     if !pictures::is_id(&record) {
         return Err("Not a message id.".into());
     }
+    in_transcripts(app, slot, move |files, _| pictures::find(files, &record)).await
+}
+
+/// Looks in chat `slot`'s own transcripts.
+async fn in_transcripts<T: Send + 'static>(app: AppHandle, slot: &str, look: impl FnOnce(&[std::path::PathBuf], &AppState) -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let state = app.state::<AppState>();
     let s = state.slots.get(slot)?;
     let running = s.session.lock().await.as_ref().and_then(|claude| claude.session_id());
@@ -4350,7 +4360,7 @@ async fn pictures_of(app: AppHandle, slot: &str, record: String) -> Result<Optio
             let (root, aliases) = (projects_root()?, aliases_for(&state, &folder.to_string_lossy()));
             files.extend(ids.iter().filter_map(|id| history::transcript_path_with_aliases(&root, &folder, &aliases, id).ok()));
         }
-        pictures::find(&files, &record)
+        look(&files, &state)
     })
     .await
     .map_err(|e| e.to_string())?

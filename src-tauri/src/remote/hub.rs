@@ -942,6 +942,11 @@ impl SessionHub {
         all
     }
 
+    /// Nothing runs or waits to run in `slot`: every message sent there has been read by now, or never will be.
+    pub fn settled(&self, slot: &str) -> bool {
+        self.chats.lock().unwrap().get(slot).is_some_and(|c| !c.working && !c.unread && c.pending.is_empty())
+    }
+
     pub fn chat(&self, slot: &str) -> Option<ChatInfo> {
         self.chats.lock().unwrap().get(slot).map(|log| log.info(slot))
     }
@@ -1477,6 +1482,19 @@ mod tests {
         for taken in [UiEvent::ProviderChanged { provider: crate::provider::ProviderId::Claude.info(), key: "claude".into() }, UiEvent::AgentStopped { reason: None }, UiEvent::AgentAsleep { asleep: true }, UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }] {
             assert!(!working(vec![user("go"), user("and this"), taken.clone(), start()]), "{taken:?}");
         }
+    }
+
+    #[test]
+    fn a_chat_is_settled_once_no_turn_runs_or_waits_to() {
+        let hub = hub();
+        assert!(!hub.settled("a"), "a chat it doesn't know");
+        feed(&hub, "a", vec![user("one")]);
+        assert!(!hub.settled("a"));
+        // Sent while the turn ran and not read in it: claude runs it next, though no turn runs for a moment.
+        feed(&hub, "a", vec![user("two"), done()]);
+        assert!(!hub.settled("a"));
+        feed(&hub, "a", vec![UiEvent::SessionStarted { session_id: "s".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "auto".into(), claude_version: "1".into() }, done()]);
+        assert!(hub.settled("a"));
     }
 
     #[test]
