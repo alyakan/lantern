@@ -154,14 +154,10 @@ struct DockedQuestionTests {
         .environment(Fixture.chat.model(appVersion: "1")))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        // The one before it can still be fading out on a slow machine, its cursor where it was left.
-        func field(after old: UITextView? = nil) async throws -> UITextView {
-            for _ in 0 ..< 10 {
-                try await Task.sleep(for: .milliseconds(900))
-                let now = all(UITextView.self, in: window).filter(\.isEditable)
-                if now.count == 1, now[0] !== old { return now[0] }
-            }
-            return try #require(nil, "no new field came")
+        func fields() -> [UITextView] { all(UITextView.self, in: window).filter(\.isEditable) }
+        func field() async throws -> UITextView {
+            try await Task.sleep(for: .milliseconds(900))
+            return try #require(fields().first)
         }
         try await Task.sleep(for: .milliseconds(600))
         try press("Reply instead", in: window)
@@ -171,11 +167,12 @@ struct DockedQuestionTests {
         try await Task.sleep(for: .milliseconds(600))
         first.selectedRange = NSRange(location: 8, length: 0)
         try await Task.sleep(for: .milliseconds(600))
-        for label in presses {
-            try press(label, in: window)
-            try await Task.sleep(for: .milliseconds(900))
-        }
-        let again = try await field(after: first)
+        try press(presses[0], in: window)
+        // Gone, not going: opened again before that, it is the same field with its cursor where it was left, as it should be.
+        for _ in 0 ..< 50 where !fields().isEmpty { try await Task.sleep(for: .milliseconds(200)) }
+        try #require(fields().isEmpty)
+        try press(presses[1], in: window)
+        let again = try await field()
         #expect(again.becomeFirstResponder())
         try await Task.sleep(for: .milliseconds(600))
         again.insertText(" now")
