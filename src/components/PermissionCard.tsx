@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../lib/useDismiss";
 import { Md } from "./Md";
 import type { ChatItem } from "../store";
@@ -10,6 +10,7 @@ import type { NewRule } from "../types";
 import { KNOBS_TOOL, VARIATIONS_TOOL } from "../lib/shape";
 import { VariationsCard } from "./VariationsCard";
 import { KnobsCard } from "./KnobsCard";
+import { useRequestCopy } from "./CardCopy";
 
 type PermissionItem = Extract<ChatItem, { type: "permission" }>;
 
@@ -160,19 +161,31 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
     return () => window.removeEventListener("keydown", onKey);
   }, [docked, pending, replying, item.id, onDecide]);
   const detail = describeInput(item.input);
+  const copy = useRequestCopy(item);
+  /** A decided request's one line, which still gives the whole request on a right-click. */
+  const done = (kind: string, line: ReactNode) => (
+    <>
+      <div className={`permission-done ${kind}`} {...copy.handlers}>
+        {line}
+      </div>
+      {copy.node}
+    </>
+  );
   if (item.decision !== null && item.autoRule) {
-    return (
-      <div className="permission-done allowed auto">
+    return done(
+      "allowed auto",
+      <>
         <span className="decision">Allowed by your rule:</span> {describeRule(item.autoRule.rule)}
         <span className="permission-done-detail"> · {detail.split("\n")[0]}</span>
-      </div>
+      </>,
     );
   }
   // Decided by the chat's own Auto on its endpoint's model: who decided and why, then what it was.
   if (item.decision !== null && item.judged) {
     const allowed = item.decision === "allowed";
-    return (
-      <div className={`permission-done ${item.decision} auto`}>
+    return done(
+      `${item.decision} auto`,
+      <>
         <span className="decision">
           {allowed ? "Allowed" : "Denied"} by {item.judged.by}:
         </span>{" "}
@@ -181,16 +194,17 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
           {" "}
           · {item.toolName} · {detail.split("\n")[0]}
         </span>
-      </div>
+      </>,
     );
   }
   if (item.decision !== null) {
     const allowed = item.decision === "allowed";
-    return (
-      <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`}>
+    return done(
+      `${item.withdrawn ? "withdrawn" : item.decision}`,
+      <>
         <span className="decision">{item.withdrawn ? "Not answered" : allowed ? "✓ Allowed" : "✕ Denied"}</span> {item.toolName}
         <span className="permission-done-detail"> · {detail.split("\n")[0]}</span>
-      </div>
+      </>,
     );
   }
   // In the stream while the same request waits where the message box is: a line pointing to it.
@@ -212,10 +226,12 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
     if (words) onDecide(item.id, false, words);
   };
   return (
-    <div className={`permission tool-ask${item.toolName === "Bash" ? " bash" : ""}${docked ? " permission-dock" : ""}`}>
+    <>
+    <div className={`permission tool-ask${item.toolName === "Bash" ? " bash" : ""}${docked ? " permission-dock" : ""}`} {...copy.handlers}>
       <div className="permission-head">
         <span className="permission-eyebrow">Claude wants to {wants(item.toolName)}</span>
         {item.toolName === "Bash" && <span className="permission-meta">Bash</span>}
+        {copy.button}
       </div>
       <pre className="permission-detail">{detail}</pre>
       {what && <div className="permission-what">{what}</div>}
@@ -268,6 +284,8 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
       )}
       {menuOpen && <AlwaysMenu id={item.id} choices={choices} menu={menu} onDecide={onDecide} />}
     </div>
+    {copy.node}
+    </>
   );
 }
 
@@ -296,13 +314,17 @@ function ProviderCard({ item, onDecide }: { item: PermissionItem; onDecide: Deci
   const choices = RULE_PROVIDERS.includes(item.provider ?? "") ? ruleChoicesForCalls(o.rule_calls) : [];
   const main = field(o, "command") || field(o, "file_path") || field(o, "permissions");
   const action = field(o, "action");
+  const copy = useRequestCopy(item);
   if (item.decision !== null) {
     const allowed = item.decision === "allowed";
     return (
-      <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`}>
-        <span className="decision">{item.withdrawn ? "Not answered" : allowed ? "✓ Allowed" : "✕ Denied"}</span> {item.toolName}
-        <span className="permission-done-detail"> · {firstLine(main || action)}</span>
-      </div>
+      <>
+        <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`} {...copy.handlers}>
+          <span className="decision">{item.withdrawn ? "Not answered" : allowed ? "✓ Allowed" : "✕ Denied"}</span> {item.toolName}
+          <span className="permission-done-detail"> · {firstLine(main || action)}</span>
+        </div>
+        {copy.node}
+      </>
     );
   }
   const lines = main.split("\n");
@@ -313,9 +335,13 @@ function ProviderCard({ item, onDecide }: { item: PermissionItem; onDecide: Deci
   const warnings = Array.isArray(o.warnings) ? o.warnings.filter((w): w is string => typeof w === "string") : [];
   const reason = field(o, "description");
   return (
-    <div className="permission">
-      <div className="permission-title">
-        Allow <strong>{item.toolName}</strong>?
+    <>
+    <div className="permission" {...copy.handlers}>
+      <div className="card-head">
+        <div className="permission-title">
+          Allow <strong>{item.toolName}</strong>?
+        </div>
+        {copy.button}
       </div>
       {action && <div className="permission-action">{action}</div>}
       {main && <pre className="permission-detail open">{shown}</pre>}
@@ -360,6 +386,8 @@ function ProviderCard({ item, onDecide }: { item: PermissionItem; onDecide: Deci
       </div>
       {menuOpen && <AlwaysMenu id={item.id} choices={choices} menu={menu} onDecide={onDecide} />}
     </div>
+    {copy.node}
+    </>
   );
 }
 
@@ -368,6 +396,7 @@ const planOf = (input: unknown) => (input && typeof input === "object" && typeof
 // Plan mode's result: the plan, and whether to go ahead with it. Once answered it folds to one line that reopens.
 function PlanCard({ item, onDecide }: { item: PermissionItem; onDecide: Decide }) {
   const [open, setOpen] = useState(false);
+  const copy = useRequestCopy(item);
   const plan = (
     <div className="plan-body">
       <Md>
@@ -377,26 +406,35 @@ function PlanCard({ item, onDecide }: { item: PermissionItem; onDecide: Decide }
   );
   if (item.decision !== null) {
     return (
-      <div className="plan-card done">
-        <button className="activity-line" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="chev" aria-hidden />
-          <span className="activity-text">{item.decision === "allowed" ? "Plan approved" : "Kept planning"}</span>
-        </button>
-        {open && plan}
-      </div>
+      <>
+        <div className="plan-card done" {...copy.handlers}>
+          <button className="activity-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <span className="chev" aria-hidden />
+            <span className="activity-text">{item.decision === "allowed" ? "Plan approved" : "Kept planning"}</span>
+          </button>
+          {open && plan}
+        </div>
+        {copy.node}
+      </>
     );
   }
   return (
-    <div className="permission plan-card">
-      <div className="permission-title">Plan ready</div>
-      {plan}
-      <div className="permission-actions">
-        <button className="primary" onClick={() => onDecide(item.id, true)}>
-          Approve plan
-        </button>
-        <button onClick={() => onDecide(item.id, false)}>Keep planning</button>
+    <>
+      <div className="permission plan-card" {...copy.handlers}>
+        <div className="card-head">
+          <div className="permission-title">Plan ready</div>
+          {copy.button}
+        </div>
+        {plan}
+        <div className="permission-actions">
+          <button className="primary" onClick={() => onDecide(item.id, true)}>
+            Approve plan
+          </button>
+          <button onClick={() => onDecide(item.id, false)}>Keep planning</button>
+        </div>
       </div>
-    </div>
+      {copy.node}
+    </>
   );
 }
 
@@ -407,6 +445,7 @@ const stepsOf = (input: unknown) => (input && typeof input === "object" && typeo
 function ReproduceCard({ item, onDecide }: { item: PermissionItem; onDecide: Decide }) {
   const [note, setNote] = useState("");
   const [open, setOpen] = useState(false);
+  const copy = useRequestCopy(item);
   const steps = (
     <div className="plan-body">
       <Md>
@@ -416,24 +455,31 @@ function ReproduceCard({ item, onDecide }: { item: PermissionItem; onDecide: Dec
   );
   if (item.decision !== null) {
     return (
-      <div className="plan-card done">
-        <button className="activity-line" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="chev" aria-hidden />
-          <span className="activity-text">{item.decision === "allowed" ? "You reproduced it" : "Couldn't reproduce"}</span>
-        </button>
-        {open && (
-          <>
-            {steps}
-            {item.note && <pre className="permission-detail repro-note">{item.note}</pre>}
-          </>
-        )}
-      </div>
+      <>
+        <div className="plan-card done" {...copy.handlers}>
+          <button className="activity-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <span className="chev" aria-hidden />
+            <span className="activity-text">{item.decision === "allowed" ? "You reproduced it" : "Couldn't reproduce"}</span>
+          </button>
+          {open && (
+            <>
+              {steps}
+              {item.note && <pre className="permission-detail repro-note">{item.note}</pre>}
+            </>
+          )}
+        </div>
+        {copy.node}
+      </>
     );
   }
   const answer = (reproduced: boolean) => onDecide(item.id, reproduced, note.trim() || undefined);
   return (
-    <div className="permission plan-card">
-      <div className="permission-title">Reproduce the bug</div>
+    <>
+    <div className="permission plan-card" {...copy.handlers}>
+      <div className="card-head">
+        <div className="permission-title">Reproduce the bug</div>
+        {copy.button}
+      </div>
       {steps}
       <textarea
         className="repro-input"
@@ -451,6 +497,8 @@ function ReproduceCard({ item, onDecide }: { item: PermissionItem; onDecide: Dec
         <button onClick={() => answer(false)}>Couldn't reproduce</button>
       </div>
     </div>
+    {copy.node}
+    </>
   );
 }
 
@@ -463,18 +511,26 @@ function ApprovalCard({ item, onDecide }: { item: PermissionItem; onDecide: Deci
   const [note, setNote] = useState("");
   const action = textOf(item.input, "action").trim() || "(no action named)";
   const details = textOf(item.input, "details");
+  const copy = useRequestCopy(item);
   if (item.decision !== null) {
     return (
-      <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`}>
-        <span className="decision">{item.withdrawn ? "Not answered:" : item.decision === "allowed" ? "You approved:" : "You declined:"}</span> <span title={item.note ?? undefined}>{action}</span>
-        {item.note && <span className="permission-done-detail"> · {item.note.split("\n")[0]}</span>}
-      </div>
+      <>
+        <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`} {...copy.handlers}>
+          <span className="decision">{item.withdrawn ? "Not answered:" : item.decision === "allowed" ? "You approved:" : "You declined:"}</span> <span title={item.note ?? undefined}>{action}</span>
+          {item.note && <span className="permission-done-detail"> · {item.note.split("\n")[0]}</span>}
+        </div>
+        {copy.node}
+      </>
     );
   }
   const answer = (approved: boolean) => onDecide(item.id, approved, note.trim() || undefined);
   return (
-    <div className="permission plan-card approval-card">
-      <div className="permission-title">Approval needed</div>
+    <>
+    <div className="permission plan-card approval-card" {...copy.handlers}>
+      <div className="card-head">
+        <div className="permission-title">Approval needed</div>
+        {copy.button}
+      </div>
       <div className="approval-action">{action}</div>
       {details && <pre className="permission-detail approval-details">{details}</pre>}
       <textarea
@@ -493,6 +549,8 @@ function ApprovalCard({ item, onDecide }: { item: PermissionItem; onDecide: Deci
         <button onClick={() => answer(false)}>Decline</button>
       </div>
     </div>
+    {copy.node}
+    </>
   );
 }
 

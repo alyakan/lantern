@@ -166,7 +166,8 @@ describe("approval card", () => {
   it("has no Always allow, and no rule is offered", () => {
     render(<PermissionCard item={item(null)} onDecide={() => {}} />);
     expect(screen.queryByRole("button", { name: /Always allow/ })).toBeNull();
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Approve", "Decline"]);
+    // Copy only reads the card; Approve and Decline are the only answers.
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Copy", "Approve", "Decline"]);
   });
 
   it("sends the note, trimmed, with either answer", () => {

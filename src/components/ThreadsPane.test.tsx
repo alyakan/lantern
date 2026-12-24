@@ -1,94 +1,364 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api";
 import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
-import type { ThreadRow, ThreadsView } from "../lib/threads";
+import type { ThreadGroupKey, ThreadRow, ThreadsView } from "../lib/threads";
 import type { MergeProposal } from "../store";
+import type { MergeTestsInfo } from "../types";
 import { SuggestedTab, ThreadsTab } from "./ThreadsPane";
 
+vi.mock("../api", async (orig) => {
+  const real = await orig<typeof import("../api")>();
+  return { ...real, api: { ...real.api, mergeTestsInfo: vi.fn(), startSuggested: vi.fn(() => Promise.resolve()), dismissSuggested: vi.fn(() => Promise.resolve()) } };
+});
+
+const noTests: MergeTestsInfo = { project: "/p", detected: null, running: null, last: null };
+const failedTests: MergeTestsInfo = { ...noTests, last: { command: ["npm", "test"], result: "failed", passed: 3, failed: 1, skipped: 0, exit_code: 1, took_ms: 900, tail: "", stale: false } as never };
+
 const proposal: MergeProposal = { worker: "w4", name: "API docs", branch: "lantern/api-docs", into: "main", summary: "", commits: 2, files: [{ path: "a.md", added: 30, removed: 4 }], uncommitted: 0, loose: [], status: "open", problem: null, attempts: 0 };
-const row = (slot: string, name: string, over: Partial<ThreadRow> = {}): ThreadRow => ({ slot, name, status: "idle", dot: "done", pill: "Done", progress: null, label: "Done", line: "", branch: null, resolved: false, since: null, asks: null, askKind: null, step: null, proposal: null, ...over });
-const view: ThreadsView = {
+const row = (slot: string, name: string, over: Partial<ThreadRow> = {}): ThreadRow => ({ slot, name, status: "idle", dot: "done", pill: "Done", progress: null, label: "Done", line: "", said: "", branch: null, resolved: false, since: null, asks: null, askKind: null, step: null, proposal: null, ...over });
+
+const TITLES: Record<ThreadGroupKey, string> = { waiting: "Waiting on you", ready: "Ready to merge", working: "Working", idle: "Idle", resolved: "Resolved" };
+const viewOf = (groups: Partial<Record<ThreadGroupKey, ThreadRow[]>>): ThreadsView => ({
   lead: "lead",
-  groups: [
-    { key: "waiting", title: "Waiting on you", rows: [row("w1", "Login form", { status: "waiting", asks: "Remember the email?" })] },
-    { key: "ready", title: "Ready to merge", rows: [row("w4", "API docs", { proposal })] },
-    { key: "working", title: "Working", rows: [row("w2", "Sync layer", { status: "working", step: { text: "Editing store.ts", count: 3 } })] },
-    { key: "idle", title: "Idle", rows: [row("w3", "Insights tab", { line: "Built the chart." })] },
-    { key: "resolved", title: "Resolved", rows: [row("w5", "Old spike", { resolved: true })] },
-  ],
+  groups: (Object.keys(TITLES) as ThreadGroupKey[]).filter((k) => groups[k]?.length).map((k) => ({ key: k, title: TITLES[k], rows: groups[k]! })),
   counts: { total: 4, waiting: 1, ready: 1, working: 1, resolved: 1 },
-};
+});
+
+const login = row("w1", "Login form", { status: "waiting", asks: "Remember the email?", askKind: "question" });
+const docs = row("w4", "API docs", { proposal });
+const sync = row("w2", "Sync layer", { status: "working", step: { text: "Editing store.ts", count: 3 } });
+const insights = row("w3", "Insights tab", { line: "## Report", said: "Built the chart." });
+const spike = row("w5", "Old spike", { resolved: true });
+const view = viewOf({ waiting: [login], ready: [docs], working: [sync], idle: [insights], resolved: [spike] });
 
 const actions = (over: Partial<NodeActions> = {}) =>
   ({ approveMerge: vi.fn(), declineMerge: vi.fn(() => Promise.resolve()), reviewMerge: vi.fn(), setReview: vi.fn(), ...over }) as unknown as NodeActions;
 
-const show = (docked: string | null = null, a = actions()) => {
+type Props = Partial<Parameters<typeof ThreadsTab>[0]>;
+const show = (props: Props = {}, a = actions()) => {
   const onOpen = vi.fn();
   const onResolve = vi.fn();
-  render(
+  const ui = (p: Props) => (
     <NodeActionsContext.Provider value={a}>
-      <ThreadsTab lead="lead" view={view} docked={docked} onOpen={onOpen} onResolve={onResolve} />
-    </NodeActionsContext.Provider>,
+      <ThreadsTab lead="lead" view={view} docked={null} onOpen={onOpen} onResolve={onResolve} {...p} />
+    </NodeActionsContext.Provider>
   );
-  return { onOpen, onResolve, a };
+  const r = render(ui(props));
+  return { onOpen, onResolve, a, update: (p: Props) => r.rerender(ui(p)) };
 };
 const card = (name: string) => screen.getByRole("article", { name });
+/** The buttons a row shows without opening anything: all but the row itself and its "…". */
+const shown = (name: string) =>
+  within(card(name))
+    .queryAllByRole("button")
+    .map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "")
+    .filter((label) => label !== `Open ${name}` && label !== `Actions for ${name}`);
+const openMenu = (name: string) => {
+  fireEvent.click(screen.getByRole("button", { name: `Actions for ${name}` }));
+  return screen.getByRole("menu", { name: `${name} actions` });
+};
+const items = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((b) => b.textContent);
 
+beforeEach(() => {
+  vi.mocked(api.mergeTestsInfo).mockResolvedValue(noTests);
+});
 afterEach(cleanup);
 
 describe("a coordinator's Threads tab", () => {
-  it("groups the threads as Claude's projects do, each card saying what it needs", () => {
+  it("groups the threads, each row with at most one plain line under its name", () => {
     show();
-    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Waiting on you1", "Ready to merge1", "Working1", "Idle1"]);
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Waiting on you1", "Ready to merge1", "Working1", "Idle1", "Resolved1"]);
     expect(card("Login form")).toHaveTextContent("Remember the email?");
     expect(card("Sync layer")).toHaveTextContent("Editing store.ts · 3 steps");
     expect(card("Insights tab")).toHaveTextContent("Built the chart.");
-    expect(card("API docs")).toHaveTextContent("lantern/api-docs");
+    expect(card("Insights tab")).not.toHaveTextContent("Report");
     expect(card("API docs")).toHaveTextContent("2 commits · +30 −4");
-    // Resolved threads fold away until asked for.
+    expect(card("API docs")).not.toHaveTextContent("lantern/api-docs");
+    for (const name of ["Login form", "API docs", "Sync layer", "Insights tab"]) expect(card(name).querySelectorAll(".tp-line")).toHaveLength(1);
+    // Resolved threads fold away until asked for, and the explanation is no longer a paragraph.
     expect(screen.queryByText("Old spike")).toBeNull();
+    expect(screen.queryByText(/A thread is resolved when/)).toBeNull();
   });
 
-  it("opens a thread from its card, and says a docked question is in the box instead of offering to open it", () => {
+  it("shows a button only on what needs the person, one per row", () => {
+    show();
+    expect(shown("Login form")).toEqual(["Answer"]);
+    expect(shown("API docs")).toEqual(["Merge into main"]);
+    expect(shown("Sync layer")).toEqual([]);
+    expect(shown("Insights tab")).toEqual([]);
+    expect(screen.getByRole("button", { name: "Merge into main" })).toHaveTextContent(/^Merge$/);
+  });
+
+  it("opens a thread from anywhere on its row", () => {
     const { onOpen } = show();
-    fireEvent.click(within(card("Login form")).getByRole("button", { name: "Open thread" }));
-    expect(onOpen).toHaveBeenCalledWith("w1");
     fireEvent.click(screen.getByRole("button", { name: "Open Sync layer" }));
     expect(onOpen).toHaveBeenCalledWith("w2");
-    cleanup();
-    show("w1");
-    expect(card("Login form")).toHaveTextContent("Its question is in your box");
-    expect(within(card("Login form")).queryByRole("button", { name: "Open thread" })).toBeNull();
   });
 
-  it("merges a ready branch, shows its diff, and resolves or reopens threads", () => {
-    const { onOpen, onResolve, a } = show();
-    fireEvent.click(within(card("API docs")).getByRole("button", { name: "See the diff" }));
+  it("answers a question in the box, and opens a thread that asks for something else", () => {
+    const onAnswer = vi.fn();
+    const first = show({ onAnswer });
+    fireEvent.click(within(card("Login form")).getByRole("button", { name: "Answer" }));
+    expect(onAnswer).toHaveBeenCalledWith("w1");
+    expect(first.onOpen).not.toHaveBeenCalled();
+    cleanup();
+
+    const approval = row("w1", "Login form", { status: "waiting", asks: "Asks to use Bash", askKind: "approval" });
+    const second = show({ onAnswer, view: viewOf({ waiting: [approval] }) });
+    onAnswer.mockClear();
+    fireEvent.click(within(card("Login form")).getByRole("button", { name: "Answer" }));
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(second.onOpen).toHaveBeenCalledWith("w1");
+    cleanup();
+
+    const third = show();
+    fireEvent.click(within(card("Login form")).getByRole("button", { name: "Answer" }));
+    expect(third.onOpen).toHaveBeenCalledWith("w1");
+  });
+
+  it("says a docked question is in the box instead of offering to answer it", () => {
+    show({ docked: "w1" });
+    expect(card("Login form")).toHaveTextContent("Its question is in your box");
+    expect(shown("Login form")).toEqual([]);
+  });
+
+  it("keeps each row's other actions in its menu", () => {
+    const { a, onOpen, onResolve } = show();
+    expect(items(openMenu("API docs"))).toEqual(["Open", "See the diff", "Details", "Resolve"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "See the diff" }));
     expect(a.reviewMerge).toHaveBeenCalledWith("w4");
-    fireEvent.click(within(card("API docs")).getByRole("button", { name: "Merge into main" }));
-    expect(a.approveMerge).toHaveBeenCalledWith("w4");
-    fireEvent.click(within(card("Insights tab")).getByRole("button", { name: "Resolve" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    expect(items(openMenu("Insights tab"))).toEqual(["Open", "Resolve"]);
+    expect(screen.getByRole("menuitem", { name: "Resolve" })).toHaveAttribute("title", expect.stringContaining("A thread is resolved when its branch is merged or when you mark it done."));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Resolve" }));
     expect(onResolve).toHaveBeenCalledWith("w3", true);
-    fireEvent.click(screen.getByRole("button", { name: /Resolved · 1/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Old spike" }));
+
+    expect(items(openMenu("Login form"))).toEqual(["Open"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
+    expect(onOpen).toHaveBeenCalledWith("w1");
+    expect(items(openMenu("Sync layer"))).toEqual(["Open"]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("opens the same menu on a right click, and closes it from its button", () => {
+    show();
+    // False: the event's default (the webview's own menu) was prevented.
+    expect(fireEvent.contextMenu(card("Insights tab"), { clientX: 40, clientY: 60 })).toBe(false);
+    expect(items(screen.getByRole("menu", { name: "Insights tab actions" }))).toEqual(["Open", "Resolve"]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    const more = screen.getByRole("button", { name: "Actions for Insights tab" });
+    fireEvent.pointerDown(more);
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    fireEvent.pointerDown(more);
+    fireEvent.click(more);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("keeps the menu open while something else scrolls, and drops it when its own list does", () => {
+    show();
+    openMenu("Insights tab");
+    // The chat beside the pane scrolls all the time while Claude writes.
+    const chat = document.body.appendChild(document.createElement("div"));
+    fireEvent.scroll(chat);
+    expect(screen.getByRole("menu", { name: "Insights tab actions" })).toBeInTheDocument();
+    chat.remove();
+    fireEvent.scroll(document.querySelector(".tp-list")!);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("folds resolved threads, which open and reopen", () => {
+    const { onOpen, onResolve } = show();
+    const fold = screen.getByRole("button", { name: /Resolved/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(fold);
+    fireEvent.click(screen.getByRole("button", { name: "Open Old spike" }));
     expect(onOpen).toHaveBeenCalledWith("w5");
-    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+    expect(shown("Old spike")).toEqual([]);
+    expect(items(openMenu("Old spike"))).toEqual(["Open", "Reopen"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reopen" }));
     expect(onResolve).toHaveBeenCalledWith("w5", false);
   });
 
+  it("merges a ready branch from its button", async () => {
+    const { a } = show();
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
+    expect(a.approveMerge).toHaveBeenCalledWith("w4");
+    expect(screen.getByRole("button", { name: "Merging…" })).toBeDisabled();
+  });
+
+  it("asks once more before merging over failed tests", async () => {
+    vi.mocked(api.mergeTestsInfo).mockResolvedValue(failedTests);
+    const { a } = show();
+    await waitFor(() => expect(card("API docs")).toHaveTextContent("1 test failed"));
+    fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Tests failed: merge anyway?" });
+    expect(a.approveMerge).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Merge into main" })).toBeNull();
+    expect(within(ask).getByRole("button", { name: "Go back" })).toHaveFocus();
+    fireEvent.click(within(ask).getByRole("button", { name: "Go back" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Merge anyway" }));
+    expect(a.approveMerge).toHaveBeenCalledWith("w4");
+  });
+
+  it("asks before merging while tests still run", async () => {
+    vi.mocked(api.mergeTestsInfo).mockResolvedValue({ ...noTests, running: { command: ["npm", "test"], elapsed_ms: 10, last_line: "" } });
+    const { a } = show();
+    await waitFor(() => expect(card("API docs")).toHaveTextContent("tests running"));
+    fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
+    expect(screen.getByRole("alertdialog", { name: "Tests are still running: merge anyway?" })).toBeInTheDocument();
+    expect(a.approveMerge).not.toHaveBeenCalled();
+  });
+
+  it("says why a merge did not happen, in full, and offers to try again", async () => {
+    const stuck = row("w4", "API docs", { proposal: { ...proposal, problem: "main has uncommitted changes in a.md" } });
+    const { a } = show({ view: viewOf({ ready: [stuck] }) });
+    expect(screen.getByRole("alert")).toHaveTextContent("main has uncommitted changes in a.md");
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(a.approveMerge).toHaveBeenCalledWith("w4");
+  });
+
+  it("keeps the account line and its Try again, in place of an idle row's words", () => {
+    const onRetryAccount = vi.fn();
+    const moved = row("w3", "Insights tab", { said: "Built the chart.", account: { text: "Still on Work: the move failed.", failed: true } });
+    show({ view: viewOf({ idle: [moved] }), onRetryAccount });
+    expect(card("Insights tab")).toHaveTextContent("Still on Work: the move failed.");
+    expect(card("Insights tab")).not.toHaveTextContent("Built the chart.");
+    fireEvent.click(screen.getByRole("button", { name: "Try moving Insights tab again" }));
+    expect(onRetryAccount).toHaveBeenCalledWith("w3");
+  });
+
+  it("keeps a failed, working or parked thread's own line, with the account under it", () => {
+    const account = { text: "Still on Work. It moves to Home as soon as it's done.", failed: false };
+    const broke = row("w6", "Release notes", { status: "failed", said: "Halfway.", account });
+    const parked = row("w7", "Webhooks", { dot: "parked", said: "I started the build.", account });
+    const busy = row("w2", "Sync layer", { status: "working", step: { text: "Editing store.ts", count: 3 }, account });
+    show({ view: viewOf({ working: [busy], idle: [broke, parked] }) });
+    for (const [name, line] of [["Release notes", "Stopped on an error"], ["Webhooks", "Waiting on a background job"], ["Sync layer", "Editing store.ts · 3 steps"]]) {
+      expect(card(name).querySelector(".tp-line")).toHaveTextContent(line);
+      expect(card(name)).toHaveTextContent(account.text);
+    }
+  });
+
+  it("merges once from a row, and offers only Open, while the tests are looked at again", async () => {
+    vi.mocked(api.mergeTestsInfo).mockResolvedValue(failedTests);
+    const { a } = show();
+    await waitFor(() => expect(card("API docs")).toHaveTextContent("1 test failed"));
+    let answer!: (i: MergeTestsInfo) => void;
+    vi.mocked(api.mergeTestsInfo).mockReturnValue(new Promise((r) => (answer = r)));
+    const merge = screen.getByRole("button", { name: "Merge into main" });
+    fireEvent.click(merge);
+    fireEvent.click(merge);
+    expect(merge).toBeDisabled();
+    expect(items(openMenu("API docs"))).toEqual(["Open"]);
+    await act(async () => answer({ ...noTests }));
+    expect(a.approveMerge).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives green only to a branch waiting to merge", () => {
+    show();
+    expect(card("API docs").querySelector(".tp-glyph .node-dot")).toHaveClass("ready");
+    expect(card("Insights tab").querySelector(".tp-glyph .node-dot")).toHaveClass("idle");
+    expect(card("Insights tab").querySelector(".tp-glyph .node-dot")).not.toHaveClass("ready");
+  });
+
+  it("shows no age on a row with a button, so the button has the row's side to itself", () => {
+    const since = Date.now() - 6 * 60_000;
+    show({ view: viewOf({ waiting: [{ ...login, since }], ready: [{ ...docs, since }], idle: [{ ...insights, since }] }) });
+    expect(card("Login form").querySelector(".tp-age")).toBeNull();
+    expect(card("API docs").querySelector(".tp-age")).toBeNull();
+    expect(card("Insights tab").querySelector(".tp-age")).toHaveTextContent("6m");
+  });
+
+  it("never shows a command in a question, and says so of a failed or silent thread", () => {
+    const ask = row("w1", "Login form", { status: "waiting", asks: "Run `git push -f origin main`?", askKind: "question" });
+    const bold = row("w9", "Sign in", { status: "waiting", asks: "Call it **Sign in** or `Log in`?", askKind: "question" });
+    const broke = row("w6", "Release notes", { status: "failed", said: "Halfway." });
+    const asleep = row("w7", "Webhooks", { label: "Asleep", line: "Waiting to start" });
+    show({ view: viewOf({ waiting: [ask, bold], idle: [broke, asleep] }) });
+    expect(card("Login form")).toHaveTextContent("Has a question for you");
+    expect(card("Login form")).not.toHaveTextContent("git push");
+    expect(card("Sign in")).toHaveTextContent("Call it Sign in or Log in?");
+    expect(card("Release notes")).toHaveTextContent("Stopped on an error");
+    expect(card("Webhooks").querySelector(".tp-line")).toBeNull();
+    expect(card("Webhooks")).not.toHaveTextContent("Waiting to start");
+  });
+
+  it("marks only a row that changed group, so it alone moves", () => {
+    const other = row("w6", "Docs", { said: "Done." });
+    const { update } = show({ view: viewOf({ working: [sync], idle: [other] }) });
+    expect(document.querySelector(".tp-row.moved")).toBeNull();
+    update({ view: viewOf({ idle: [{ ...sync, status: "idle", step: null }, other] }) });
+    expect(card("Sync layer")).toHaveClass("moved");
+    expect(card("Docs")).not.toHaveClass("moved");
+    // Once it has moved, a later update leaves it where it is without starting again.
+    fireEvent.animationEnd(card("Sync layer"));
+    update({ view: viewOf({ idle: [{ ...sync, status: "idle", step: null, said: "Synced." }, other] }) });
+    expect(card("Sync layer")).not.toHaveClass("moved");
+  });
+
   it("says how a coordinator hands out work before it has a thread", () => {
-    render(<ThreadsTab lead="lead" view={null} docked={null} onOpen={vi.fn()} onResolve={vi.fn()} />);
+    show({ view: null });
     expect(screen.getByText("No threads yet")).toBeInTheDocument();
+    // The settings stay with no thread open: an approvals switch left on must be in sight.
+    expect(screen.getByRole("group", { name: "Thread settings" })).toBeInTheDocument();
   });
 });
 
 describe("a coordinator's Suggested tab", () => {
-  it("lists what the coordinator suggests, and says nothing runs until the user starts one", () => {
-    render(<SuggestedTab lead="lead" suggestions={[{ id: "s1", name: "Flaky test sweep", why: "Three tests failed twice this week.", brief: "" } as never]} />);
+  const suggestion = { id: "s1", name: "Flaky test sweep", why: "Three tests failed **twice** this week.", brief: "" } as never;
+
+  it("lists what the coordinator suggests with one button each, and says nothing runs until the user starts one", async () => {
+    render(<SuggestedTab lead="lead" suggestions={[suggestion]} />);
     expect(screen.getByText("Start the ones you want; nothing runs until you do.")).toBeInTheDocument();
-    expect(screen.getByText("Three tests failed twice this week.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Dismiss Flaky test sweep" })).toBeEnabled();
+    expect(card("Flaky test sweep")).toHaveTextContent("Three tests failed twice this week.");
+    expect(shown("Flaky test sweep")).toEqual(["Start"]);
+    expect(items(openMenu("Flaky test sweep"))).toEqual(["Dismiss"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Dismiss" }));
+    expect(api.dismissSuggested).toHaveBeenCalledWith("lead", "s1");
+    // It folds away on the Mac's yes, and the tab says it is empty.
+    expect(await screen.findByText("Nothing suggested")).toBeInTheDocument();
+  });
+
+  it("says Started on the Mac's yes, not before, then folds the row away", async () => {
+    let yes!: () => void;
+    vi.mocked(api.startSuggested).mockReturnValueOnce(new Promise<string>((res) => (yes = () => res("w1"))));
+    const { rerender } = render(<SuggestedTab lead="lead" suggestions={[suggestion]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(api.startSuggested).toHaveBeenCalledWith("lead", "s1");
+    // The Mac's list loses it before the reply: the row is held, and says nothing it doesn't know.
+    rerender(<SuggestedTab lead="lead" suggestions={[]} />);
+    expect(shown("Flaky test sweep")).toEqual(["Starting…"]);
+    await act(async () => yes());
+    expect(shown("Flaky test sweep")).toEqual(["Started"]);
+    expect(await screen.findByText("Nothing suggested", {}, { timeout: 2000 })).toBeInTheDocument();
+  });
+
+  it("says what went wrong when one can't start", async () => {
+    vi.mocked(api.startSuggested).mockRejectedValueOnce("No room for another thread.");
+    render(<SuggestedTab lead="lead" suggestions={[suggestion]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("No room for another thread.");
+  });
+
+  it("does not show an old refusal on the next suggestion", async () => {
+    vi.mocked(api.startSuggested).mockRejectedValueOnce("No room for another thread.");
+    const { rerender } = render(<SuggestedTab lead="lead" suggestions={[suggestion]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await screen.findByRole("alert");
+    // Answered somewhere else: the row folds away.
+    rerender(<SuggestedTab lead="lead" suggestions={[]} />);
+    expect(await screen.findByText("Nothing suggested", {}, { timeout: 2000 })).toBeInTheDocument();
+    rerender(<SuggestedTab lead="lead" suggestions={[{ id: "s2", name: "Docs sweep", why: "Three links are dead.", brief: "" }]} />);
+    expect(screen.getByText("Docs sweep")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says when there is nothing suggested", () => {

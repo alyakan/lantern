@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { stackIndex, type AskCard } from "../lib/threads";
 import type { MergeProposal } from "../store";
+import { AgentText } from "./AgentText";
+import { useCardMenu } from "./CardCopy";
 import { ReadyToMergeHost } from "./ThreadHeader";
 
 /** Who asks, in a few words: "Ship card asks", "Ship card · Ready to merge", "Ship card · Stopped". */
@@ -50,6 +52,8 @@ export function ThreadAsks({ cards, proposals = [], onAnswer, onOpen }: { cards:
   // The sheet reads the proposal as it is now (merged, a problem), the one it was opened with only if the lead dropped it.
   const live = merging && ([...proposals].reverse().find((p) => p.worker === merging.worker) ?? merging);
   const sheet = live && <ReadyToMergeHost proposal={live} onClose={() => setMerging(null)} />;
+  // Who asks and what, in full (the card shows two lines of it).
+  const copy = useCardMenu("Thread card", () => (card ? [[card.kind === "question" ? "Copy question" : "Copy", () => `${askKicker(card)}\n${card.text}`]] : []));
   if (!card) return <>{sheet}</>;
   const many = cards.length > 1;
   const act = () => {
@@ -61,9 +65,10 @@ export function ThreadAsks({ cards, proposals = [], onAnswer, onOpen }: { cards:
     <>
       <section className={`asks${many ? " stacked" : ""} ${card.kind}`} aria-label={many ? `${cards.length} threads need you` : "A thread needs you"}>
         <div className="ask">
-          <div className={`ask-text ${way}`} key={card.key} role="group" aria-live="polite">
+          <div className={`ask-text ${way}`} key={card.key} role="group" aria-live="polite" {...copy.handlers}>
             <span className="ask-kicker">{askKicker(card)}</span>
-            <span className="ask-words">{card.text}</span>
+            {/* Only a question is prose to format: a tool's name, an error or a branch's words stay as written. */}
+            <span className="ask-words">{card.kind === "question" ? <AgentText>{card.text}</AgentText> : card.text}</span>
           </div>
           {many && (
             <span className="ask-pager" role="group" aria-label="Threads that need you">
@@ -81,6 +86,7 @@ export function ThreadAsks({ cards, proposals = [], onAnswer, onOpen }: { cards:
           </button>
         </div>
       </section>
+      {copy.node}
       {sheet}
     </>
   );

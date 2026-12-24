@@ -55,6 +55,8 @@ const CODEX_MODEL_OPTIONS = [{ value: "default", resolved_model: "gpt-5-codex", 
 const FILE = `${FOLDER}/src/client/retry.ts`;
 // With &hot the Lead's context is well used (a 200k window at 64%) and so is a started agent's: for the Context list and Compact.
 const HOT = typeof location !== "undefined" && new URLSearchParams(location.search).has("hot");
+/** `&panel` (or `&panel=edge`): a coordinator with many threads, for the side panel (see panelScene.ts). */
+const PANEL = typeof location !== "undefined" ? new URLSearchParams(location.search).get("panel") : null;
 // With &more the demo turn also writes a test file and hits a failing typecheck, for the file tabs and failure count.
 const MORE = new URLSearchParams(location.search).has("more");
 const TEST_FILE = `${FOLDER}/src/client/retry.test.ts`;
@@ -97,6 +99,12 @@ function listDir(dir: string) {
 }
 
 const sleep =(ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Start and Dismiss on a suggested thread, for filming: `&slow=800` takes that long, `&refuse` says no. */
+async function answerSlowly() {
+  const flags = new URLSearchParams(location.search);
+  await sleep(Number(flags.get("slow") ?? 0));
+  if (flags.has("refuse")) throw "No room for another thread. Close one first.";
+}
 // Events carry their chat's slot, like the real backend's. One for a window that is already gone (a test that ended before
 // a scripted turn did, a closed browser tab) has nobody to reach and is dropped, rather than failing in the background.
 /** Each chat's automatic turns in a row, and the cap on them (src-tauri/src/auto_turns.rs). */
@@ -907,7 +915,7 @@ const NO_ASK = typeof location !== "undefined" && new URLSearchParams(location.s
 const THREAD_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("threadask");
 const pendingInterrupt: Record<string, () => void> = {};
 /** The threads in the middle of a turn, which don't follow their coordinator to another account until it ends. */
-const mockBusy = new Set<string>();
+const mockBusy = new Set<string>(typeof location === "undefined" ? [] : new URLSearchParams(location.search).getAll("movebusy"));
 /** ?movefails=w1: that thread's claude doesn't start on the other account the first time (its name or id, or part of one). */
 const mockMoveFails = new Set(typeof location === "undefined" ? [] : new URLSearchParams(location.search).getAll("movefails"));
 
@@ -1448,6 +1456,13 @@ function autoplay(allow: boolean, openOnly: boolean, history = false) {
       return;
     }
     if (openOnly) return;
+    if (PANEL !== null) {
+      // The project's menu, as the user opens it, then "Start a coordinator": its threads are seeded when it starts.
+      const header = await until(() => document.querySelector<HTMLElement>(".sb-header"));
+      header.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      (await until(() => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => /coordinator/i.test(b.textContent ?? "")))).click();
+      return;
+    }
     let box = await untilOr(() => document.querySelector<HTMLTextAreaElement>(".composer textarea:not(:disabled)"), 2500);
     if (!box) {
       openChat();
@@ -2259,6 +2274,19 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           if ((a.settings as { orchestrator?: boolean } | undefined)?.orchestrator) mockLeads.add(String(a.slot));
           else mockLeads.delete(String(a.slot));
           if ((a.settings as { coordinator?: boolean } | undefined)?.coordinator) mockCoordinators.add(String(a.slot));
+          // &panel: the coordinator gets a day's worth of threads, for the side panel's own pictures (see panelScene.ts).
+          if (PANEL !== null && (a.settings as { coordinator?: boolean } | undefined)?.coordinator) {
+            const main = String(a.slot);
+            // What the scene suggests is the mock's to start and dismiss.
+            const seeded = (slot: string) => {
+              const send = sendTo(slot);
+              return (event: Parameters<typeof send>[0]) => {
+                if (event.kind === "thread_suggestions") mockSuggestions[slot] = event.suggestions;
+                return send(event);
+              };
+            };
+            setTimeout(() => void import("./panelScene").then((m) => m.seedPanelScene(main, seeded, FOLDER, PANEL)), 300);
+          }
           setTimeout(() => {
             // Codex has no skills or slash commands, and models of its own.
             const codex = slotProvider[String(a.slot)] === "codex";
@@ -2394,24 +2422,26 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "orchestra_adopt_chat":
         case "orchestra_adopt_asleep":
           return null;
-        case "orchestra_dismiss_suggested": {
-          const main = String(a.main);
-          mockSuggestions[main] = (mockSuggestions[main] ?? []).filter((x) => x.id !== a.id);
-          void sendTo(main)({ kind: "thread_suggestions", suggestions: mockSuggestions[main] });
-          return null;
-        }
-        case "orchestra_start_suggested": {
-          const main = String(a.main);
-          const picked = (mockSuggestions[main] ?? []).find((x) => x.id === a.id);
-          if (!picked) throw "That suggestion is gone.";
-          mockSuggestions[main] = mockSuggestions[main].filter((x) => x.id !== a.id);
-          void sendTo(main)({ kind: "thread_suggestions", suggestions: mockSuggestions[main] });
-          const id = `w${++mockSpawned}`;
-          slotProvider[id] = "claude";
-          void sendTo(main)({ kind: "agent_spawned", provider: providerInfo("claude"), worker: id, name: picked.name, brief: picked.brief, folder: `/Users/you/Library/Application Support/lantern/worktrees/web-app/${id}`, branch: `lantern/${id}`, base: "main", isolation: "worktree", mode: slotMode[main] === "auto" ? "auto" : "ask" });
-          void sleep(150).then(() => sendTo(id)({ kind: "thinking", parent: null }));
-          return id;
-        }
+        case "orchestra_dismiss_suggested":
+          return answerSlowly().then(() => {
+            const main = String(a.main);
+            mockSuggestions[main] = (mockSuggestions[main] ?? []).filter((x) => x.id !== a.id);
+            void sendTo(main)({ kind: "thread_suggestions", suggestions: mockSuggestions[main] });
+            return null;
+          });
+        case "orchestra_start_suggested":
+          return answerSlowly().then(() => {
+            const main = String(a.main);
+            const picked = (mockSuggestions[main] ?? []).find((x) => x.id === a.id);
+            if (!picked) throw "That suggestion is gone.";
+            mockSuggestions[main] = mockSuggestions[main].filter((x) => x.id !== a.id);
+            void sendTo(main)({ kind: "thread_suggestions", suggestions: mockSuggestions[main] });
+            const id = `w${++mockSpawned}`;
+            slotProvider[id] = "claude";
+            void sendTo(main)({ kind: "agent_spawned", provider: providerInfo("claude"), worker: id, name: picked.name, brief: picked.brief, folder: `/Users/you/Library/Application Support/lantern/worktrees/web-app/${id}`, branch: `lantern/${id}`, base: "main", isolation: "worktree", mode: slotMode[main] === "auto" ? "auto" : "ask" });
+            void sleep(150).then(() => sendTo(id)({ kind: "thinking", parent: null }));
+            return id;
+          });
         case "orchestra_spawn": {
           const id = `w${++mockSpawned}`;
           const worktree = a.isolation === "worktree";

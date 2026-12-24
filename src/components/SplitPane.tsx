@@ -4,7 +4,7 @@ import { clampRatio } from "../lib/layout";
 // The chat pane: Step by step's header (the flavour badge and three page dots) has to fit. Keep
 // in sync with .split-left in styles.css.
 const MIN_LEFT = 384;
-// The side pane: its tabs (Changes, Files, Plan, Activity, Tests, Network) and the Changes filter have to fit on one row.
+// The side pane: room for a few of its tabs beside the ⋯ menu (the rest go into it) and for a diff.
 const MIN_RIGHT = 420;
 const DURATION = 220; // keep in sync with .split-side.animating in styles.css
 

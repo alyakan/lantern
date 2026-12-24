@@ -25,6 +25,8 @@ struct NeedsYouHero: View {
             Button { open(false) } label: { words }
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens all of it")
+                // Touch and hold copies what it asks, whole (the card cuts it short), and opens and answers nothing.
+                .copies([("Copy", hero.code ?? ""), ("Copy Card", card)], margin: 10)
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.lantern(.footnote))
@@ -69,6 +71,11 @@ struct NeedsYouHero: View {
             in: RoundedRectangle(cornerRadius: 26, style: .continuous)
         )
         .animation(.smooth(duration: 0.25), value: problem)
+    }
+
+    /// What waits, as plain text ("" once the Mac has stopped listing it: the card is only showing its check).
+    private var card: String {
+        model.sync.state.waiting.first { $0.requestId == hero.requestId }.map { cardText($0.toolName, $0.input, chatProvider: providerAsking(model.sync.state, $0.requestId)) } ?? ""
     }
 
     private var words: some View {

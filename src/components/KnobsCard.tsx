@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useSlot } from "../lib/slot";
+import { useRequestCopy } from "./CardCopy";
 import { answerWords, changedCount, choicesFor, chosenNow, keepWords, KEEP_ANSWER, knobShown, knobsOf, knobStep, looseKnobs, type Knob, type KnobAnimation } from "../lib/shape";
 import type { ChatItem } from "../store";
 
@@ -20,6 +21,7 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
   const slot = useSlot();
   const view = knobsOf(item.input);
   const open = item.decision === null;
+  const copy = useRequestCopy(item);
   const [values, setValues] = useState<Record<string, number>>(() => Object.fromEntries((view?.tweaks ?? []).map((k) => [k.id, k.value])));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -151,9 +153,12 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
   }
   if (!open) {
     return (
-      <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`}>
-        <span className="decision">{item.withdrawn ? "Not answered:" : `${item.decision === "allowed" ? answerWords(item.note, []) : "You put it back"}:`}</span> <span>{view.title}</span>
-      </div>
+      <>
+        <div className={`permission-done ${item.withdrawn ? "withdrawn" : item.decision}`} {...copy.handlers}>
+          <span className="decision">{item.withdrawn ? "Not answered:" : `${item.decision === "allowed" ? answerWords(item.note, []) : "You put it back"}:`}</span> <span>{view.title}</span>
+        </div>
+        {copy.node}
+      </>
     );
   }
 
@@ -219,8 +224,12 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
   );
 
   return (
-    <div className="permission plan-card knobs-card">
-      <div className="permission-title">Tune {view.app}</div>
+    <>
+    <div className="permission plan-card knobs-card" {...copy.handlers}>
+      <div className="card-head">
+        <div className="permission-title">Tune {view.app}</div>
+        {copy.button}
+      </div>
       <div className="approval-action">{view.title}</div>
       {view.instructions && (
         <p className="kn-do">
@@ -295,5 +304,7 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
         <button onClick={() => onDecide(item.id, false)}>Put it back as it was</button>
       </div>
     </div>
+    {copy.node}
+    </>
   );
 }

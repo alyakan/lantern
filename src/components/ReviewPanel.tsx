@@ -38,6 +38,7 @@ import { useProjectPulls } from "../lib/useProjectPulls";
 import { board, chatBranch, type PullAct } from "../lib/pulls";
 import type { ProjectPulls } from "../types";
 import { PaneTabsMenu, type TabBadge } from "./PaneTabsMenu";
+import { useTabOverflow } from "../lib/useTabOverflow";
 import { commentsMessage, type CommentControls } from "../lib/diffComments";
 import { CommentBar } from "./DiffComments";
 import { matchChanged, type PageFindings, type Verdict } from "../lib/review";
@@ -136,7 +137,7 @@ interface Props {
    * with Changes and Pull requests after them. `docked`: the thread whose question waits in the coordinator's box; `openKey`
    * changes to bring Threads up (the threads line over the box was clicked).
    */
-  coordinator?: { lead: string; view: ThreadsView | null; suggestions: ThreadSuggestion[]; docked: string | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; openKey?: number };
+  coordinator?: { lead: string; view: ThreadsView | null; suggestions: ThreadSuggestion[]; docked: string | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void; openKey?: number };
   selected: string | null;
   follow: boolean;
   refreshKey: number;
@@ -249,16 +250,21 @@ export function ReviewPanel(props: Props) {
   const allRevert = scopeRevert !== null && scopeRevert !== "unknown" && !(scopeRevert.scope === "turn" && scopeRevert.turn !== null) ? scopeRevert : null;
   const revertOff = scopeRevert === "unknown" ? "This step's changes aren't known: the chat was reopened after it." : (rv?.blocked ?? null);
   const fileRevert = rv && scopeRevert !== null ? { off: revertOff, onFile: (file: ChangedFile) => scopeRevert !== "unknown" && setReverting({ title: `Revert ${basename(relativeTo(file.path, props.folder))}?`, files: [file], request: scopeRevert }) } : undefined;
-  // With many tabs pinned in a narrow pane the strip scrolls: the open tab is brought into view.
-  useEffect(() => {
-    document.getElementById(tabId(tab))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [tab]);
   // The strip: the pinned tabs, then the open one if it isn't pinned, so you always see where you are.
   const base = coord ? COORD_STRIP : pinned;
   const strip = base.includes(tab) ? base : [...base, tab];
   // The tab whose panel shows: none of these while a coordinator's own tab is open.
   const shownTab: Tab | null = coordTab ? null : tab;
   const waiting = coord?.view?.counts.waiting ?? 0;
+  // In a narrow pane the tabs that don't fit go into the ⋯ menu, whole; the open one always shows.
+  const tabRow = useRef<HTMLDivElement>(null);
+  const away = useTabOverflow(tabRow, coordTab ?? tab);
+  const coordTabs = coord
+    ? [
+        { id: "threads" as const, label: "Threads", count: waiting, title: "This project's threads, by what they need" },
+        { id: "suggested" as const, label: "Suggested", count: coord.suggestions.length, title: "Threads the coordinator suggests: nothing runs until you start one" },
+      ]
+    : [];
   // ⌘1 to ⌘9 open the strip's tabs in order, each named for its tab in the palette, and the panel with them when it is put
   // away (as Xcode's navigator does). Not while it is hidden.
   const label = (n: number) => TABS.find((t) => t.id === strip[n - 1])?.label;
@@ -280,56 +286,66 @@ export function ReviewPanel(props: Props) {
   useAction("pane-tab-9", () => openTab(9), can(9), label(9) && `Show ${label(9)}`);
   return (
     <aside className="review">
-      <div className="pane-tabs">
-        {/* Arrow keys move between the tabs and open the one reached, as the ARIA tabs pattern has it. */}
-        <div
-          className="pane-tabs-track"
-          role="tablist"
-          aria-label="Side panel"
-          onKeyDown={(e) => {
-            const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-            const to = moveFocus(e, tabs);
-            if (to !== null) tabs[to].click();
-          }}
-        >
-          {coord && (
-            <>
-              <button id="review-threads-tab" role="tab" tabIndex={coordTab === "threads" ? 0 : -1} aria-selected={coordTab === "threads"} className={coordTab === "threads" ? "active" : ""} title="This project's threads, by what they need" onClick={() => setCoordTab("threads")}>
-                Threads
-                {waiting > 0 && <span className="tab-count attention">{waiting}</span>}
-              </button>
-              <button id="review-suggested-tab" role="tab" tabIndex={coordTab === "suggested" ? 0 : -1} aria-selected={coordTab === "suggested"} className={coordTab === "suggested" ? "active" : ""} title="Threads the coordinator suggests: nothing runs until you start one" onClick={() => setCoordTab("suggested")}>
-                Suggested
-                {coord.suggestions.length > 0 && <span className="tab-count attention">{coord.suggestions.length}</span>}
-              </button>
-            </>
-          )}
-          {strip.map((id) => (
-            <button key={id} id={tabId(id)} role="tab" tabIndex={shownTab === id ? 0 : -1} aria-selected={shownTab === id} className={shownTab === id ? "active" : ""} title={base.includes(id) ? TAB_TITLE[id] : "Not pinned: shown here until you open another tab"} onClick={() => setTab(id)}>
-              {TABS.find((t) => t.id === id)!.label}
-              {badges[id] && <span className={`tab-count${badges[id].failed ? " failed" : ""}`}>{badges[id].text}</span>}
-            </button>
-          ))}
-        </div>
-        <PaneTabsMenu pinned={pinned} onPinned={setPinned} current={tab} badges={badges} onOpen={setTab} />
-        {shownTab === "changes" && props.onScope && <ScopeMenu {...props} onScope={props.onScope} />}
-        {shownTab === "changes" && (props.worktrees || props.worktree) && <WorktreeSwitcher folder={props.folder} worktree={props.worktree} worktrees={props.worktrees} />}
-        {shownTab === "changes" && props.onShip && count > 0 && (
-          <button className="ghost ship-it" onClick={props.onShip} title="Commit, push and open a pull request: you check each step first">
-            Ship it…
-          </button>
-        )}
-        {shownTab === "changes" && allRevert && rv && count > 0 && (
-          <button
-            className="ghost revert-all"
-            aria-label="Revert all"
-            disabled={!!revertOff}
-            title={revertOff ?? (allRevert.scope === "session" ? "Put every file this chat changed back to how it was before the chat began" : "Put the files your last message changed back to how they were before it")}
-            onClick={() => setReverting({ title: allRevert.scope === "session" ? "Revert all of this chat's changes?" : "Revert the last message's changes?", files: props.files, request: allRevert })}
+      <div className="pane-head">
+        {/* The tabs have a line of their own, so no tab's controls can move or squeeze them. */}
+        <div className="pane-tabs" ref={tabRow}>
+          {/* Arrow keys move between the tabs and open the one reached, as the ARIA tabs pattern has it. */}
+          <div
+            className="pane-tabs-track"
+            role="tablist"
+            aria-label="Side panel"
+            onKeyDown={(e) => {
+              const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(.overflowed)')];
+              const to = moveFocus(e, tabs);
+              if (to !== null) tabs[to].click();
+            }}
           >
-            <RevertIcon />
-            <span className="revert-all-label">Revert all</span>
-          </button>
+            {coordTabs.map((t) => (
+              <button key={t.id} id={`review-${t.id}-tab`} data-tab={t.id} role="tab" tabIndex={coordTab === t.id ? 0 : -1} aria-selected={coordTab === t.id} className={tabClass(coordTab === t.id, away.has(t.id))} title={t.title} onClick={() => setCoordTab(t.id)}>
+                <TabLabel text={t.label} />
+                {t.count > 0 && <span className="tab-count attention">{t.count}</span>}
+              </button>
+            ))}
+            {strip.map((id) => (
+              <button key={id} id={tabId(id)} data-tab={id} role="tab" tabIndex={shownTab === id ? 0 : -1} aria-selected={shownTab === id} className={tabClass(shownTab === id, away.has(id))} title={base.includes(id) ? TAB_TITLE[id] : "Not pinned: shown here until you open another tab"} onClick={() => setTab(id)}>
+                <TabLabel text={TABS.find((t) => t.id === id)!.label} />
+                {badges[id] && <span className={`tab-count${badges[id].failed ? " failed" : ""}`}>{badges[id].text}</span>}
+              </button>
+            ))}
+          </div>
+          <PaneTabsMenu
+            pinned={pinned}
+            onPinned={setPinned}
+            current={tab}
+            badges={badges}
+            onOpen={setTab}
+            away={away}
+            extra={coordTabs.filter((t) => away.has(t.id)).map((t) => ({ id: t.id, label: t.label, badge: t.count > 0 ? `${t.count}` : null, onOpen: () => setCoordTab(t.id) }))}
+          />
+        </div>
+        {shownTab === "changes" && (props.onScope || props.worktrees || props.worktree || ((props.onShip || (allRevert && rv)) && count > 0)) && (
+          <div className="pane-toolbar" role="group" aria-label="Changes controls">
+            {props.onScope && <ScopeMenu {...props} onScope={props.onScope} />}
+            {(props.worktrees || props.worktree) && <WorktreeSwitcher folder={props.folder} worktree={props.worktree} worktrees={props.worktrees} />}
+            <div className="spacer" />
+            {props.onShip && count > 0 && (
+              <button className="ghost ship-it" onClick={props.onShip} title="Commit, push and open a pull request: you check each step first">
+                Ship it…
+              </button>
+            )}
+            {allRevert && rv && count > 0 && (
+              <button
+                className="ghost revert-all"
+                aria-label="Revert all"
+                disabled={!!revertOff}
+                title={revertOff ?? (allRevert.scope === "session" ? "Put every file this chat changed back to how it was before the chat began" : "Put the files your last message changed back to how they were before it")}
+                onClick={() => setReverting({ title: allRevert.scope === "session" ? "Revert all of this chat's changes?" : "Revert the last message's changes?", files: props.files, request: allRevert })}
+              >
+                <RevertIcon />
+                <span className="revert-all-label">Revert all</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
       {rv?.undo && (
@@ -359,7 +375,7 @@ export function ReviewPanel(props: Props) {
       )}
       {coord && coordTab === "threads" && (
         <div className="tab-body" role="tabpanel" aria-labelledby="review-threads-tab">
-          <ThreadsTab lead={coord.lead} view={coord.view} docked={coord.docked} onOpen={coord.onOpen} onResolve={coord.onResolve} onRetryAccount={coord.onRetryAccount} />
+          <ThreadsTab lead={coord.lead} view={coord.view} docked={coord.docked} onOpen={coord.onOpen} onResolve={coord.onResolve} onRetryAccount={coord.onRetryAccount} onAnswer={coord.onAnswer} />
         </div>
       )}
       {coord && coordTab === "suggested" && (
@@ -438,6 +454,17 @@ export function ReviewPanel(props: Props) {
         />
       </div>
     </aside>
+  );
+}
+
+const tabClass = (active: boolean, away: boolean) => [active ? "active" : "", away ? "overflowed" : ""].filter(Boolean).join(" ");
+
+/** A tab's name, keeping the width it has when bold, so picking a tab moves no other one. */
+function TabLabel({ text }: { text: string }) {
+  return (
+    <span className="tab-label" data-label={text}>
+      {text}
+    </span>
   );
 }
 
