@@ -2398,7 +2398,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         // ?mock&space: the first thread's build files were cleared as it slept, and the second's branch is merged.
         case "thread_space": {
           if (!new URLSearchParams(location.search).has("space")) return {};
-          const known: Record<string, unknown> = { w1: { cleared: 16_200_000_000, offer: null }, w2: { cleared: 640_000_000, offer: { bytes: 1_240_000_000, ignored: [".env", ".lantern/proof/", "dist/", "node_modules/", "src-tauri/target/"] } }, w3: { cleared: 0, offer: null } };
+          const known: Record<string, unknown> = { w1: { cleared: 16_200_000_000, offer: null, aside: null }, w2: { cleared: 640_000_000, offer: { bytes: 1_240_000_000, ignored: [".env", ".lantern/proof/", "dist/", "node_modules/", "src-tauri/target/", "~/Library/Developer/Xcode/DerivedData/App-aaa/"] }, aside: null }, w3: { cleared: 0, offer: null, aside: null } };
           return known;
         }
         case "remove_thread_worktree":

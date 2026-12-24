@@ -14,11 +14,12 @@ export function ThreadSpace({ row }: { row: ThreadRow }) {
   // Kept here: a worktree that couldn't be removed may not be offered any more.
   const [problem, setProblem] = useState<string | null>(null);
   const offer = row.space?.offer ?? null;
+  const said = row.space ? spaceText(row.space) : "";
   return (
     <>
-      {row.space && (
+      {said && (
         <div className="thread-account">
-          <span>{spaceText(row.space)}</span>
+          <span>{said}</span>
           {offer && !asking && (
             <button type="button" aria-label={`Remove ${row.name}'s worktree…`} onClick={() => (setProblem(null), setAsking(true))}>
               Remove…
@@ -26,6 +27,7 @@ export function ThreadSpace({ row }: { row: ThreadRow }) {
           )}
         </div>
       )}
+      {row.space?.aside && <p className="tp-problem">Its worktree couldn't be put back in its place. It is whole, in {row.space.aside}.</p>}
       {offer && asking && <Confirm row={row} offer={offer} onClose={() => setAsking(false)} onProblem={setProblem} />}
       {problem && row.status === "idle" && (
         <p className="tp-problem" role="alert">

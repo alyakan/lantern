@@ -2,20 +2,38 @@
 //! call comes from the main agent's own helper and not from some other process of the same user (a worker's shell, say),
 //! which can read everything a secret passed on a command line or in a file would be in.
 
-/// The parent of `pid`, if it is running.
+/// What the kernel says of `pid`, if it is running (and the user's).
 #[cfg(target_os = "macos")]
-fn parent_of(pid: u32) -> Option<u32> {
+fn info_of(pid: u32) -> Option<libc::proc_bsdinfo> {
     // SAFETY: `info` is plain data the kernel fills in, and the size passed is its own.
     unsafe {
         let mut info: libc::proc_bsdinfo = std::mem::zeroed();
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
         let got = libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, &mut info as *mut _ as *mut libc::c_void, size);
-        (got == size).then_some(info.pbi_ppid)
+        (got == size).then_some(info)
     }
+}
+
+/// The parent of `pid`, if it is running.
+#[cfg(target_os = "macos")]
+fn parent_of(pid: u32) -> Option<u32> {
+    info_of(pid).map(|info| info.pbi_ppid)
 }
 
 #[cfg(not(target_os = "macos"))]
 fn parent_of(_pid: u32) -> Option<u32> {
+    None
+}
+
+/// When `pid` was started (microseconds since 1970), if it is running. An id is used again once its process has gone, so only
+/// the two together name one process.
+#[cfg(target_os = "macos")]
+pub fn started_at(pid: u32) -> Option<u64> {
+    info_of(pid).map(|info| info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn started_at(_pid: u32) -> Option<u64> {
     None
 }
 

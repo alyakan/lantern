@@ -231,14 +231,19 @@ describe("a coordinator's Threads tab", () => {
   });
 
   it("says quietly that a sleeping thread's build files were cleared, under its own words", () => {
-    show({ view: viewOf({ idle: [row("w3", "Insights tab", { said: "Built the chart.", space: { cleared: 16_200_000_000, offer: null } })] }) });
+    show({ view: viewOf({ idle: [row("w3", "Insights tab", { said: "Built the chart.", space: { cleared: 16_200_000_000, offer: null, aside: null } })] }) });
     expect(card("Insights tab")).toHaveTextContent("Built the chart.");
     expect(card("Insights tab")).toHaveTextContent("Cleared 16 GB of build files");
     expect(shown("Insights tab")).toEqual([]);
   });
 
+  it("says where a worktree is that couldn't be put back in its place", () => {
+    show({ view: viewOf({ idle: [row("w3", "Insights tab", { space: { cleared: 0, offer: null, aside: "/w/.removing/1-1/app/insights-w3" } })] }) });
+    expect(card("Insights tab")).toHaveTextContent("Its worktree couldn't be put back in its place. It is whole, in /w/.removing/1-1/app/insights-w3.");
+  });
+
   describe("the offer to remove a merged thread's worktree", () => {
-    const merged = row("w3", "Insights tab", { branch: "lantern/insights", space: { cleared: 0, offer: { bytes: 1_240_000_000, ignored: [".env", "a", "b", "c", "d"] } } });
+    const merged = row("w3", "Insights tab", { branch: "lantern/insights", space: { cleared: 0, offer: { bytes: 1_240_000_000, ignored: [".env", "a", "b", "c", "d"] }, aside: null } });
     const ask = () => fireEvent.click(screen.getByRole("button", { name: "Remove Insights tab's worktree…" }));
 
     it("asks first, naming what it frees, what stays and what goes with it, and removes nothing on Keep it", () => {
@@ -273,7 +278,7 @@ describe("a coordinator's Threads tab", () => {
       const a = actions({ removeMergedWorktree: vi.fn(() => Promise.resolve()) });
       const tree = (ignored: string[]) => (
         <NodeActionsContext.Provider value={a}>
-          <ThreadSpace row={{ ...merged, space: { cleared: 0, offer: { bytes: 1_240_000_000, ignored } } }} />
+          <ThreadSpace row={{ ...merged, space: { cleared: 0, offer: { bytes: 1_240_000_000, ignored }, aside: null } }} />
         </NodeActionsContext.Provider>
       );
       const { rerender } = render(tree([".env"]));

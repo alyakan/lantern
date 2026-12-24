@@ -16,9 +16,9 @@ pub fn landing(repo: &Path, branch: &str, path_env: Option<&str>) -> Option<Land
     Some(Landing { tip: tip_of(repo, branch, path_env).ok()?, there })
 }
 
-/// Whether `branch` has work of its own and all of it is in the remote's default branch now: merged as it is, or with every
-/// change in it there to the letter, as after a rebase or a squash. The user is told "merged", so whatever leaves a doubt says
-/// no: main went on changing the same lines, a squash was reverted, or the last commit made here was thrown away.
+/// Whether `branch` has work of its own and every change in it is in the remote's default branch now, to the letter: merged,
+/// rebased or squashed. The user is told "merged", so whatever leaves a doubt says no: main went on changing the same lines,
+/// the merge was reverted, or the last commit made here was thrown away.
 pub fn landed(repo: &Path, branch: &str, path_env: Option<&str>) -> bool {
     if !usable_ref(branch) {
         return false;
@@ -27,28 +27,48 @@ pub fn landed(repo: &Path, branch: &str, path_env: Option<&str>) -> bool {
     // The branch's own log says what was committed on it: one that only moved onto newer work has nothing to merge.
     let made = |what: &str| ["commit", "cherry-pick", "revert", "am"].iter().any(|w| what.strip_prefix(w).is_some_and(|rest| rest.starts_with([':', ' '])));
     let log = run(repo, &["reflog", "show", "--format=%H %gs", &format!("refs/heads/{branch}")], path_env).unwrap_or_default();
-    let Some((newest, _)) = log.lines().filter_map(|l| l.split_once(' ')).find(|(_, what)| made(what)) else { return false };
-    let holds = |commit: &str| is_in(repo, commit, &there, path_env) || merges_to_nothing(repo, commit, &there, path_env);
-    holds(&tip) && (is_in(repo, newest, &tip, path_env) || holds(newest))
+    let own: Vec<&str> = log.lines().filter_map(|l| l.split_once(' ')).filter(|(_, what)| made(what)).map(|(commit, _)| commit).collect();
+    let Some(newest) = own.first() else { return false };
+    let is_in = |commit: &str, other: &str| run(repo, &["merge-base", "--is-ancestor", commit, other], path_env).is_ok();
+    let holds = |commit: &str| {
+        if !is_in(commit, &there) {
+            return merges_to_nothing(repo, commit, None, &there, path_env);
+        }
+        // Main has the commit itself, but it may have been reverted since: its changes are what counts, from where it came in.
+        let first = || own.iter().rev().find(|c| is_in(c, commit)).and_then(|c| run(repo, &["rev-parse", "--verify", "-q", &format!("{c}^")], path_env).ok());
+        forked_from(repo, commit, &there, path_env).or_else(first).is_some_and(|from| merges_to_nothing(repo, commit, Some(&from), &there, path_env))
+    };
+    holds(&tip) && (is_in(newest, &tip) || holds(newest))
 }
 
-fn is_in(repo: &Path, commit: &str, other: &str, path_env: Option<&str>) -> bool {
-    run(repo, &["merge-base", "--is-ancestor", commit, other], path_env).is_ok()
+/// Where the work of `commit`, which `there` has, left the line that a merge brought it into. None when no merge did: main
+/// simply went on from it.
+fn forked_from(repo: &Path, commit: &str, there: &str, path_env: Option<&str>) -> Option<String> {
+    // Every commit after it, the oldest first, each with its parents.
+    let after = run(repo, &["rev-list", "--ancestry-path", "--topo-order", "--reverse", "--parents", &format!("{commit}..{there}")], path_env).ok()?;
+    let have: std::collections::HashSet<&str> = after.lines().filter_map(|l| l.split(' ').next()).chain([commit]).collect();
+    let line = after.lines().map(|l| l.split(' ').collect::<Vec<_>>()).find(|c| c.len() > 2 && !have.contains(c[1]))?;
+    run(repo, &["merge-base", line[1], commit], path_env).ok()
 }
 
-/// Whether merging `commit` into `there` would change nothing, though it has changes of its own.
-fn merges_to_nothing(repo: &Path, commit: &str, there: &str, path_env: Option<&str>) -> bool {
+/// Whether merging what `commit` changed since `from` into `there` would change nothing, though it has changes of its own.
+/// Without `from`, since it left `there`.
+fn merges_to_nothing(repo: &Path, commit: &str, from: Option<&str>, there: &str, path_env: Option<&str>) -> bool {
     let tree = |of: &str| run(repo, &["rev-parse", "--verify", "-q", &format!("{of}^{{tree}}")], path_env).ok();
-    // A merge driver of the user's own may keep one side whatever the other says.
+    // A merge driver of the user's own may keep one side whatever the other says: none is run, and a file that needs one is a
+    // conflict.
     let Ok(config) = run(repo, &["config", "--list", "--name-only"], path_env) else { return false };
-    if config.lines().any(|name| name.starts_with("merge.") && name.ends_with(".driver")) {
+    let drivers: Vec<String> = config.lines().filter(|name| name.starts_with("merge.") && name.ends_with(".driver")).map(|name| format!("{name}=/usr/bin/false")).collect();
+    if drivers.iter().any(|d| d.matches('=').count() > 1) {
         return false;
     }
-    let Ok(fork) = run(repo, &["merge-base", there, commit], path_env) else { return false };
+    let Some(fork) = from.map(String::from).or_else(|| run(repo, &["merge-base", there, commit], path_env).ok()) else { return false };
     let (Some(before), Some(mine), Some(theirs)) = (tree(&fork), tree(commit), tree(there)) else { return false };
+    let base = from.map(|from| format!("--merge-base={from}"));
+    let config = drivers.iter().flat_map(|d| ["-c", d.as_str()]);
+    let args: Vec<&str> = config.chain(["-c", "merge.renormalize=false", "merge-tree", "--write-tree", "--no-messages"]).chain(base.as_deref()).chain([there, commit]).collect();
     // A conflict is an error here.
-    let merged = run(repo, &["-c", "merge.renormalize=false", "merge-tree", "--write-tree", "--no-messages", there, commit], path_env);
-    before != mine && merged.is_ok_and(|m| m == theirs)
+    before != mine && run(repo, &args, path_env).is_ok_and(|merged| merged == theirs)
 }
 
 #[cfg(test)]
@@ -198,6 +218,53 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_that_was_reverted_has_not_landed_until_it_is_back() {
+        let (_dir, repo) = with_a_job();
+        commit(&repo, "c", "other");
+        g(&repo, &["merge", "-q", "--no-ff", "-m", "in", "job"]);
+        commit(&repo, "d", "after");
+        push(&repo);
+        assert!(landed(&repo, "job", None));
+        g(&repo, &["revert", "--no-edit", "-m", "1", "HEAD~1"]);
+        push(&repo);
+        assert!(!landed(&repo, "job", None));
+        g(&repo, &["revert", "--no-edit", "HEAD"]);
+        push(&repo);
+        assert!(landed(&repo, "job", None));
+    }
+
+    /// The offer is only for what is certain: it is gone for good once main has gone on in the same lines.
+    #[test]
+    fn a_merge_whose_lines_main_changed_since_is_not_told_from_a_reverted_one() {
+        let (_dir, repo) = with_a_job();
+        g(&repo, &["merge", "-q", "--no-ff", "-m", "in", "job"]);
+        push(&repo);
+        assert!(landed(&repo, "job", None));
+        commit(&repo, "b", "two\n");
+        push(&repo);
+        assert!(!landed(&repo, "job", None));
+    }
+
+    #[test]
+    fn work_pushed_straight_to_main_and_reverted_there_has_not_landed() {
+        let (_dir, repo) = with_a_job();
+        g(&repo, &["merge", "-q", "--ff-only", "job"]);
+        push(&repo);
+        assert!(landed(&repo, "job", None));
+        // Another branch's merge after it says nothing of this one.
+        g(&repo, &["checkout", "-q", "-b", "next"]);
+        commit(&repo, "n", "next");
+        g(&repo, &["checkout", "-q", "main"]);
+        g(&repo, &["merge", "-q", "--no-ff", "-m", "next", "next"]);
+        push(&repo);
+        assert!(landed(&repo, "job", None));
+        // The first of its two commits.
+        g(&repo, &["revert", "--no-edit", "job~1"]);
+        push(&repo);
+        assert!(!landed(&repo, "job", None));
+    }
+
+    #[test]
     fn a_change_that_differs_only_in_its_spaces_is_another_change() {
         let (_dir, repo) = with_a_job();
         g(&repo, &["branch", "spaced"]);
@@ -217,8 +284,11 @@ mod tests {
         commit(&repo, "a", "fn a() {\n1\n2\n5\n}\n");
         push(&repo);
         assert!(!landed(&repo, "job", None));
-        // A real merge is one all the same.
-        g(&repo, &["merge", "-q", "--no-ff", "-X", "ours", "-m", "in", "job"]);
+        // Work that is all there is found all the same.
+        let (_dir, repo) = with_a_job();
+        commit(&repo, ".gitattributes", "* merge=ours\n");
+        g(&repo, &["config", "merge.ours.driver", "true"]);
+        g(&repo, &["merge", "-q", "--no-ff", "-m", "in", "job"]);
         push(&repo);
         assert!(landed(&repo, "job", None));
     }

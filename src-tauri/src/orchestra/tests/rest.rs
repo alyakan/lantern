@@ -318,7 +318,7 @@ fn land(w: &World) {
     git(repo, &["push", "-q"]);
 }
 
-type Folders = HashMap<String, PathBuf>;
+type Folders = super::super::rest::Chats;
 
 impl World {
     async fn round(&self) {
@@ -347,9 +347,14 @@ async fn a_merged_threads_worktree_is_offered_while_it_sleeps_and_no_longer() {
     assert_eq!(offer.ignored, ["target/"]);
     // Not in another chat's list, and not while another chat of the window's is in it, asleep or not. Its own is no other.
     assert!(w.rests.space(&w.o, "s2", &Folders::new()).is_empty());
-    let chats = |slot: &str| Folders::from([(slot.to_string(), folder.join("src"))]);
+    let at = |slot: &str, place: String| Folders::from([(slot.to_string(), vec!["/elsewhere".to_string(), place])]);
+    let chats = |slot: &str| at(slot, folder.join("src").to_str().unwrap().to_string());
     assert!(w.rests.space(&w.o, "s1", &chats("u1"))["w1"].offer.is_none());
     assert!(w.rests.space(&w.o, "s1", &chats("w1"))["w1"].offer.is_some());
+    // One that was put in it may have named it by its branch or its folder's name.
+    for (name, free) in [("lantern/login-form", false), (folder.file_name().unwrap().to_str().unwrap(), false), ("other", true)] {
+        assert_eq!(w.rests.space(&w.o, "s1", &at("u1", name.into()))["w1"].offer.is_some(), free, "{name}");
+    }
     // The moment it works again it is gone, and it doesn't come back with the next sleep unless it is still so.
     w.rests.works(&folder, true);
     set_status(&w.o, "w1", Status::Working);
@@ -426,7 +431,7 @@ async fn removing_a_merged_threads_worktree_keeps_the_branch_and_tells_the_lead(
     assert!(w.host.stopped.lock().unwrap().is_empty(), "nor is it put to sleep for it");
     w.o.rest_agent("w1").await.unwrap();
     w.round().await;
-    let chats = Folders::from([("u1".to_string(), folder.clone())]);
+    let chats = Folders::from([("u1".to_string(), vec![folder.to_str().unwrap().to_string()])]);
     assert!(remove(named(), chats).await.unwrap_err().contains("chat is open"));
     write(&repo.join(".git/info/exclude"), ".env\n");
     write(&folder.join(".env"), "KEY=1");
@@ -469,4 +474,24 @@ async fn a_thread_can_be_woken_while_a_removed_worktree_is_being_deleted() {
     deleting.await.unwrap();
     round.await.unwrap();
     assert!(!w.home.join("worktrees/.clearing").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_threads_row_says_where_its_worktree_is_when_it_couldnt_be_put_back() {
+    let (w, target) = world().await;
+    let folder = target.parent().unwrap().to_path_buf();
+    w.o.rest_agent("w1").await.unwrap();
+    // Lantern quit in the middle of removing it, and somebody made a folder in its place.
+    let made_in = w.home.join("worktrees");
+    let at = made_in.join(".removing/1-1").join(folder.strip_prefix(&made_in).unwrap());
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::rename(&folder, &at).unwrap();
+    write(&folder.join("new.txt"), "mine");
+    let aside = || w.rests.space(&w.o, "s1", &Folders::new()).remove("w1").and_then(|s| s.aside);
+    w.rests.sweep(&w.o).await.await.unwrap();
+    assert_eq!(aside(), Some(at.clone()));
+    assert!(at.join("Cargo.toml").exists() && w.changes.load(Ordering::SeqCst) == 1);
+    std::fs::remove_dir_all(&folder).unwrap();
+    w.rests.sweep(&w.o).await.await.unwrap();
+    assert!(aside().is_none() && folder.join("Cargo.toml").exists());
 }

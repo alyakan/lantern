@@ -10,19 +10,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const cleared: ThreadSpace = { cleared: 16_200_000_000, offer: null };
+const cleared: ThreadSpace = { cleared: 16_200_000_000, offer: null, aside: null };
 
 describe("what a thread's worktree takes, in words", () => {
   it("says what was cleared, what can go, or both", () => {
     expect(spaceText(cleared)).toBe("Cleared 16 GB of build files");
-    expect(spaceText({ cleared: 0, offer: { bytes: 1_240_000_000, ignored: [] } })).toBe("Merged, its worktree takes 1.2 GB");
-    expect(spaceText({ cleared: 640_000_000, offer: { bytes: 26_000_000, ignored: [] } })).toBe("Cleared 640 MB of build files · Merged, its worktree takes 26 MB");
+    expect(spaceText({ cleared: 0, offer: { bytes: 1_240_000_000, ignored: [] }, aside: null })).toBe("Merged, its worktree takes 1.2 GB");
+    expect(spaceText({ cleared: 640_000_000, offer: { bytes: 26_000_000, ignored: [] }, aside: null })).toBe("Cleared 640 MB of build files · Merged, its worktree takes 26 MB");
   });
 });
 
-it("knows the folder of every open chat, the sleeping ones too", () => {
-  const slots = { s1: { folder: "/p", status: "idle" }, u1: { folder: "/wt", status: "asleep" }, n1: { folder: null, status: "idle" } };
-  expect(openFolders({ slots } as unknown as Chats)).toEqual({ s1: "/p", u1: "/wt" });
+it("knows the places of every open chat, the sleeping ones too: its folder, and the worktree it was put in", () => {
+  const entered = [{ type: "tool", name: "mcp__lantern__enter_worktree", status: "done", summary: "login-form-w1" }];
+  const slots = {
+    s1: { folder: "/p", status: "idle", sessionId: "a", items: [] },
+    u1: { folder: "/wt", status: "asleep", sessionId: null, items: [] },
+    n1: { folder: null, status: "idle", sessionId: null, items: [] },
+    // Asleep, its slot in the backend is gone: what Lantern saved for its session says where it was, else its transcript does.
+    u2: { folder: "/p", status: "asleep", sessionId: "b", items: [] },
+    u3: { folder: "/p", status: "asleep", sessionId: "c", items: entered },
+    // The user took it out again.
+    u4: { folder: "/p", status: "asleep", sessionId: "d", items: entered },
+  };
+  expect(openFolders({ slots } as unknown as Chats, { b: "/wt", d: "" })).toEqual({ s1: ["/p"], u1: ["/wt"], u2: ["/p", "/wt"], u3: ["/p", "login-form-w1"], u4: ["/p"] });
 });
 
 describe("useThreadSpace", () => {
@@ -30,17 +40,17 @@ describe("useThreadSpace", () => {
     let changed = () => {};
     vi.spyOn(api, "onRestsChanged").mockImplementation((cb) => ((changed = cb), Promise.resolve(() => {})));
     const ask = vi.spyOn(api, "threadSpace").mockResolvedValue({ w1: cleared });
-    const { result, rerender } = renderHook(({ lead, key, folders }) => useThreadSpace(lead, key, folders), { initialProps: { lead: "s1", key: "w1:asleep", folders: { s1: "/p" } as Record<string, string> } });
+    const { result, rerender } = renderHook(({ lead, key, folders }) => useThreadSpace(lead, key, folders), { initialProps: { lead: "s1", key: "w1:asleep", folders: { s1: ["/p"] } as Record<string, string[]> } });
     await waitFor(() => expect(result.current).toEqual({ w1: cleared }));
     ask.mockResolvedValue({});
     await act(async () => changed());
     expect(result.current).toEqual({});
     ask.mockReturnValue(new Promise(() => {}));
-    rerender({ lead: "s1", key: "w1:busy", folders: { s1: "/p" } });
+    rerender({ lead: "s1", key: "w1:busy", folders: { s1: ["/p"] } });
     expect(ask).toHaveBeenCalledTimes(3);
     // A chat opened in some folder: maybe one of these worktrees.
-    rerender({ lead: "s1", key: "w1:busy", folders: { s1: "/p", u1: "/wt" } });
-    expect(ask).toHaveBeenLastCalledWith("s1", { s1: "/p", u1: "/wt" });
+    rerender({ lead: "s1", key: "w1:busy", folders: { s1: ["/p"], u1: ["/wt"] } });
+    expect(ask).toHaveBeenLastCalledWith("s1", { s1: ["/p"], u1: ["/wt"] });
     rerender({ lead: "s2", key: "w7:idle", folders: {} });
     expect(ask).toHaveBeenLastCalledWith("s2", {});
     expect(ask).toHaveBeenCalledTimes(5);

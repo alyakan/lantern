@@ -56,7 +56,7 @@ describe("the Threads line over a chat's box", () => {
 
   it("says what a sleeping thread's worktree gave back, and offers a merged one's removal", async () => {
     const c = set(three(), "w1", { agentAsleep: true });
-    const { actions } = mount(c, "s1", { space: { w1: { cleared: 16_200_000_000, offer: { bytes: 90_000_000, ignored: [] } } } });
+    const { actions } = mount(c, "s1", { space: { w1: { cleared: 16_200_000_000, offer: { bytes: 90_000_000, ignored: [] }, aside: null } } });
     fireEvent.click(line());
     expect(screen.getByText("Cleared 16 GB of build files · Merged, its worktree takes 90 MB")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove Login form's worktree…" }));

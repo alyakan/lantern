@@ -10,6 +10,7 @@
 use super::scan::{self, Env};
 use super::{clean, run_program, Kind};
 use crate::git::{self, At, Checked};
+use crate::process::started_at;
 use std::collections::HashSet;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -230,6 +231,25 @@ fn derived_data(env: &Env, root: &Path) -> Vec<Output> {
     rd.flatten().map(|e| e.path()).filter(|p| workspace_of(p).is_some_and(|w| lies_in(&w, root))).filter_map(|p| output(env, Kind::Cache, &p, xcode_parts)).collect()
 }
 
+/// Xcode's own build folders for the projects in the worktree `root`, whole, and what each takes: for when that worktree goes,
+/// and nothing can use them any more. One with a repository in it that Xcode didn't download is left, and so is one that
+/// can't be read.
+pub(super) fn whole_derived_data(env: &Env, root: &Path) -> Vec<Part> {
+    let Ok(rd) = std::fs::read_dir(env.home.join("Library/Developer/Xcode/DerivedData")) else { return vec![] };
+    let theirs = rd.flatten().map(|e| e.path()).filter(|p| workspace_of(p).is_some_and(|w| lies_in(&w, root)));
+    let whole = |path: PathBuf| {
+        let folder = clean::guard(env, Kind::Cache, &path).ok().filter(|f| !scan::holds_mount(f))?;
+        let top = std::fs::symlink_metadata(&folder).ok().filter(|m| m.is_dir())?;
+        let all: Option<Vec<PathBuf>> = std::fs::read_dir(&folder).ok()?.map(|e| Some(e.ok()?.path())).collect();
+        let parts = all?.into_iter().filter(|p| p.file_name().is_some_and(|n| n != "SourcePackages")).collect();
+        survey(&Output { folder: folder.clone(), parts }, &mut HashSet::new())?;
+        Some(Part { id: (top.dev(), top.ino()), bytes: scan::usage(&folder, &Default::default()).bytes, path: folder })
+    };
+    let mut all: Vec<Part> = theirs.filter_map(whole).collect();
+    all.sort_by(|a, b| a.path.cmp(&b.path));
+    all
+}
+
 /// Something to move, which one it was when it was looked at, and what it takes.
 #[derive(Debug)]
 pub(super) struct Part {
@@ -293,14 +313,22 @@ pub(super) fn clearing_folder(made_in: &Path) -> Option<PathBuf> {
     let clearing = std::fs::canonicalize(made_in).ok()?.join(CLEARING);
     let _ = std::fs::create_dir(&clearing);
     std::fs::symlink_metadata(&clearing).ok().filter(|m| m.is_dir())?;
-    let dir = clearing.join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let dir = clearing.join(format!("{}-{}", this_lantern(), NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir(&dir).ok().map(|_| dir)
 }
 
-/// Whether the Lantern whose process id begins `name` is still running.
+/// This process, as the folders it moves things to begin: its id, and when it was started, since another one gets the id later.
+pub(super) fn this_lantern() -> String {
+    let pid = std::process::id();
+    format!("{pid}-{}", started_at(pid).unwrap_or_default())
+}
+
+/// Whether the Lantern that made the folder `name` (see `this_lantern`) is still running.
 pub(super) fn runs(name: &str) -> bool {
-    // SAFETY: signal 0 sends nothing; it only asks whether the process is there.
-    name.split('-').next().and_then(|pid| pid.parse::<i32>().ok()).is_some_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
+    let mut parts = name.split('-');
+    let mut next = || parts.next().and_then(|n| n.parse::<u64>().ok());
+    let (pid, started) = (next().and_then(|pid| u32::try_from(pid).ok()), next());
+    pid.is_some_and(|pid| started.is_some() && started_at(pid) == started)
 }
 
 /// What an earlier Lantern moved aside and didn't get to delete (it quit meanwhile, say). Not what this one, or another that is
@@ -783,7 +811,7 @@ pub(crate) mod tests {
         let finish = || left_behind(&t.made_in).into_iter().map(Aside::delete).count();
         write(&t.made_in.join(".clearing/1-0/debug/app"), "x");
         // This one is at it now.
-        let ours = t.made_in.join(format!(".clearing/{}-7/debug/app", std::process::id()));
+        let ours = t.made_in.join(format!(".clearing/{}-7/debug/app", this_lantern()));
         write(&ours, "x");
         assert_eq!(finish(), 1);
         assert!(!t.made_in.join(".clearing/1-0").exists() && ours.exists());

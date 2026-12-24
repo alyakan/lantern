@@ -4621,17 +4621,17 @@ async fn orchestra_approve_merge(state: State<'_, AppState>, worker: String) -> 
 }
 
 /// What to say of the worktrees of chat `main`'s sleeping threads, by slot: the build output cleared as one slept, and that its
-/// worktree can go once its work is merged. `chats` are the folders of the window's open chats, the sleeping ones too, which only
-/// the window knows. `rests-changed` says to ask again.
+/// worktree can go once its work is merged. `chats` are the places of the window's open chats, the sleeping ones too, which
+/// only the window knows. `rests-changed` says to ask again.
 #[tauri::command]
-async fn thread_space(state: State<'_, AppState>, main: String, chats: std::collections::HashMap<String, std::path::PathBuf>) -> Result<std::collections::HashMap<String, orchestra::rest::Space>, String> {
+async fn thread_space(state: State<'_, AppState>, main: String, chats: orchestra::rest::Chats) -> Result<std::collections::HashMap<String, orchestra::rest::Space>, String> {
     Ok(state.rests.space(&state.orchestra, &main, &chats))
 }
 
 /// Removes the worktree of a sleeping thread whose work is merged, when the user says so on its row, which named the files `named`
 /// that go with it; its branch is kept. The window then closes its chat.
 #[tauri::command]
-async fn remove_thread_worktree(state: State<'_, AppState>, worker: String, named: Vec<String>, chats: std::collections::HashMap<String, std::path::PathBuf>) -> Result<(), String> {
+async fn remove_thread_worktree(state: State<'_, AppState>, worker: String, named: Vec<String>, chats: orchestra::rest::Chats) -> Result<(), String> {
     // Not waited for: it is out of its place, and deleting it takes a while.
     state.orchestra.remove_merged(&state.rests, &worker, named, chats).await.map(drop)
 }

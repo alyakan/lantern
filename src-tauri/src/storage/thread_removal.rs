@@ -2,9 +2,10 @@
 //! be lost is what isn't in git, and what only git's record of the worktree leads to. Everything of that kind is either named
 //! to the user first or keeps the worktree: an offer that is missing costs some disk space, a lost file is gone.
 //!
-//! It is all or nothing. The whole folder is moved out of its place in one step, git's record of it goes in another, and only
-//! then is anything deleted (see `Aside`). When git's record can't go, the folder is moved back; when Lantern quits in
-//! between, the next one does that (`unfinished`).
+//! It is all or nothing. The whole folder is moved out of its place in one step (to `REMOVING`), git's record of it goes in
+//! another, and only then is the folder moved to where things are deleted (see `Aside`). So where it is says how far that got,
+//! whoever else changed git's records meanwhile: what is in `REMOVING` always goes back to its place, now when git's record
+//! can't go, or at the next launch when Lantern quit in between (`put_back`), and is never deleted.
 
 use super::scan::{self, Env};
 use super::threads::{self, Aside, Output, Part, Place, Rest};
@@ -12,7 +13,7 @@ use crate::git::{self, At, Checked};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-/// Where a worktree is between the two steps: `<this>/<process id>/<repository>/<worktree>`, beside the worktrees.
+/// Where a worktree is between the steps: `<this>/<whose, see threads::this_lantern>/<repository>/<worktree>`, beside the worktrees.
 const REMOVING: &str = ".removing";
 /// More than this that isn't in git can't be read through before saying yes, so it isn't offered.
 const NAMES: usize = 12;
@@ -22,8 +23,16 @@ const NAMES: usize = 12;
 pub struct Offer {
     /// What it takes on disk now.
     pub bytes: u64,
-    /// Everything in it that git ignores, by name (a folder ends in `/`): it is nowhere else, and goes with it.
+    /// Everything in it that git ignores, by name (a folder ends in `/`), and Xcode's folders for it (`~/Library/…/`): it is
+    /// nowhere else, and goes with it.
     pub ignored: Vec<String>,
+}
+
+const TOO_MANY: &str = "There is more in it that isn't in git than can be named.";
+
+/// In a name, it would read as another one.
+fn odd(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{fffd}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// What a worktree is like now, as far as can be asked again in the moment it goes.
@@ -54,10 +63,8 @@ fn look(env: &Env, place: &Place, branch: &str, made_in: &Path) -> Result<Look, 
     }
     let list = run(&["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])?;
     let ignored: Vec<String> = list.split('\0').filter(|n| !n.is_empty() && n.rsplit('/').next() != Some(".DS_Store")).map(String::from).collect();
-    // A name that would read as another one.
-    let odd = |c: char| c.is_control() || matches!(c, '\u{fffd}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     if ignored.len() > NAMES || ignored.iter().any(|n| n.contains(odd)) {
-        return Err("There is more in it that isn't in git than can be named.".into());
+        return Err(TOO_MANY.into());
     }
     if scan::holds_mount(checked.root()) {
         return Err("Another disk is mounted in it.".into());
@@ -65,14 +72,16 @@ fn look(env: &Env, place: &Place, branch: &str, made_in: &Path) -> Result<Look, 
     Ok(Look { checked, tip, ignored })
 }
 
-/// Whether no program has anything open in it. What can't be told is a program.
-fn quiet(root: &Path, lsof: &dyn Fn() -> Option<String>) -> Result<(), String> {
-    let free = lsof().and_then(|open| threads::in_use(&[root], &open)) == Some(false);
+/// Whether no program has anything open in it, or in Xcode's folders for it. What can't be told is a program.
+fn quiet(root: &Path, xcode: &[Part], lsof: &dyn Fn() -> Option<String>) -> Result<(), String> {
+    let folders: Vec<&Path> = std::iter::once(root).chain(xcode.iter().map(|p| p.path.as_path())).collect();
+    let free = lsof().and_then(|open| threads::in_use(&folders, &open)) == Some(false);
     free.then_some(()).ok_or("A program is using the worktree, or Lantern couldn't check.".into())
 }
 
-/// All there is to ask of a worktree before it may go, what costs least first, and what it takes on disk.
-fn examine(env: &Env, place: &Place, branch: &str, made_in: &Path, lsof: &dyn Fn() -> Option<String>) -> Result<(Look, u64), String> {
+/// All there is to ask of a worktree before it may go, what costs least first: what it is like, Xcode's folders for it, and
+/// what they and it take on disk and are called.
+fn examine(env: &Env, place: &Place, branch: &str, made_in: &Path, lsof: &dyn Fn() -> Option<String>) -> Result<(Look, Vec<Part>, Offer), String> {
     if !git::landed(&place.repo, branch, env.path_env.as_deref()) {
         return Err("Its branch isn't merged.".into());
     }
@@ -81,19 +90,22 @@ fn examine(env: &Env, place: &Place, branch: &str, made_in: &Path, lsof: &dyn Fn
     if env.in_use.iter().any(|f| f.starts_with(root)) {
         return Err("A chat is at work in it.".into());
     }
-    quiet(root, lsof)?;
+    quiet(root, &[], lsof)?;
     // Git says nothing of a clone or another worktree in a folder it ignores, and neither does a folder nobody can read.
     let inside: Option<Vec<PathBuf>> = std::fs::read_dir(root).ok().and_then(|rd| rd.map(|e| Some(e.ok()?.path())).collect());
     let all = inside.map(|all| Output { folder: root.to_path_buf(), parts: all.into_iter().filter(|p| p.file_name().is_some_and(|n| n != ".git")).collect() });
     let parts = all.and_then(|all| threads::survey(&all, &mut Default::default())).ok_or("Another repository or worktree is inside it, or a folder that can't be read.")?;
-    let bytes = parts.iter().map(|p| p.bytes).sum();
-    Ok((seen, bytes))
+    let xcode = threads::whole_derived_data(env, root);
+    let called = |p: &Part| p.path.strip_prefix(&env.home).ok().and_then(|p| p.to_str()).filter(|p| !p.contains(odd)).map(|p| format!("~/{p}/"));
+    let ignored: Vec<String> = seen.ignored.iter().cloned().map(Some).chain(xcode.iter().map(called)).collect::<Option<_>>().filter(|all: &Vec<_>| all.len() <= NAMES).ok_or(TOO_MANY)?;
+    let bytes = parts.iter().chain(&xcode).map(|p| p.bytes).sum();
+    Ok((seen, xcode, Offer { bytes, ignored }))
 }
 
 /// Whether the worktree at `place`, whose thread works on `branch`, could be removed without losing work: one Lantern made,
 /// with that branch merged (see `git::landed`), nothing running in it, and nothing in it that isn't in git but what is named.
 pub fn offer(env: &Env, place: &Place, branch: &str, made_in: &Path, lsof: &dyn Fn() -> Option<String>) -> Result<Offer, String> {
-    examine(env, place, branch, made_in, lsof).map(|(seen, bytes)| Offer { bytes, ignored: seen.ignored })
+    examine(env, place, branch, made_in, lsof).map(|(_, _, offer)| offer)
 }
 
 /// Takes a merged thread's worktree away: the user said so, shown the files `named`. Everything is asked again first, and what
@@ -102,11 +114,11 @@ pub fn offer(env: &Env, place: &Place, branch: &str, made_in: &Path, lsof: &dyn 
 pub fn remove(env: &Env, place: &Place, branch: &str, named: &[String], rest: &Rest, gone: &dyn Fn()) -> Result<Aside, String> {
     let nothing = |e: String| format!("{e} Nothing was removed.");
     let unnamed = |ignored: &[String]| match ignored.iter().find(|f| !named.contains(f)) {
-        Some(f) => Err(format!("{f} is in it, which isn't in git and wasn't named before.")),
+        Some(f) => Err(format!("{f} would go with it, which isn't in git and wasn't named before.")),
         None => Ok(()),
     };
-    let (seen, bytes) = examine(env, place, branch, rest.made_in, rest.lsof).map_err(nothing)?;
-    unnamed(&seen.ignored).map_err(nothing)?;
+    let (seen, xcode, offer) = examine(env, place, branch, rest.made_in, rest.lsof).map_err(nothing)?;
+    unnamed(&offer.ignored).map_err(nothing)?;
     let mut done = Err("The thread is no longer asleep. Nothing was removed.".to_string());
     (rest.hold)(&mut || {
         let still = look(env, place, branch, rest.made_in).and_then(|now| {
@@ -114,37 +126,49 @@ pub fn remove(env: &Env, place: &Place, branch: &str, named: &[String], rest: &R
                 return Err("Its branch moved on.".into());
             }
             unnamed(&now.ignored)?;
-            quiet(now.checked.root(), rest.lsof)
+            quiet(now.checked.root(), &xcode, rest.lsof)
         });
         done = still.map_err(nothing).and_then(|_| take_away(&seen.checked, rest.made_in));
-        if done.is_ok() {
+        if let Ok(dir) = &done {
             gone();
+            for (n, part) in xcode.iter().enumerate() {
+                threads::move_aside(part, &dir.join((n + 1).to_string()));
+            }
         }
     });
-    let gone = done?;
-    // From here it only has to be deleted, by the next Lantern if not by this one.
-    let dir = threads::clearing_folder(rest.made_in).filter(|dir| std::fs::rename(&gone, dir.join("0")).is_ok());
-    drop_empty(&gone);
-    Ok(Aside { bytes, dir: dir.unwrap_or(gone) })
+    Ok(Aside { bytes: offer.bytes, dir: done? })
 }
 
-/// Moves the worktree out of its place and has git forget it, or leaves both as they were: where it is now.
+/// Moves the worktree out of its place, has git forget it, and moves it to a folder that is to be deleted: that folder. Or
+/// leaves both as they were.
 fn take_away(wt: &Checked, made_in: &Path) -> Result<PathBuf, String> {
     let nothing = |e: String| format!("{e} Nothing was removed.");
     let root = wt.root();
     let (made_in, meta) = std::fs::canonicalize(made_in).and_then(|m| Ok((m, std::fs::symlink_metadata(root)?))).map_err(|e| nothing(format!("{e}.")))?;
     let removing = made_in.join(REMOVING);
     let _ = std::fs::create_dir(&removing);
-    let to = root.strip_prefix(&made_in).ok().map(|rel| removing.join(std::process::id().to_string()).join(rel));
+    let to = root.strip_prefix(&made_in).ok().map(|rel| removing.join(threads::this_lantern()).join(rel));
     let to = to.filter(|_| std::fs::symlink_metadata(&removing).is_ok_and(|m| m.is_dir())).filter(|to| to.parent().is_some_and(|up| std::fs::create_dir_all(up).is_ok()));
     let part = Part { path: root.to_path_buf(), id: (meta.dev(), meta.ino()), bytes: 0 };
-    let Some(to) = to.filter(|to| threads::move_aside(&part, to)) else { return Err(nothing("The folder can't be moved.".into())) };
-    let Err(e) = git::forget_worktree(wt) else { return Ok(to) };
-    if std::fs::rename(&to, root).is_err() {
-        return Err(format!("{e} The worktree couldn't be put back in its place: it is whole, in {}, and Lantern puts it back the next time it starts.", to.display()));
+    let (Some(to), Some(dir)) = (to, threads::clearing_folder(&made_in)) else { return Err(nothing("The folder can't be moved.".into())) };
+    let undone = |e: String| {
+        let _ = std::fs::remove_dir(&dir);
+        let _ = dir.parent().map(std::fs::remove_dir);
+        drop_empty(&to);
+        Err(e)
+    };
+    if !threads::move_aside(&part, &to) {
+        return undone(nothing("The folder can't be moved.".into()));
+    }
+    let whole = format!("It is whole, in {}, and stays there until Lantern can put it back, which it tries at each start.", to.display());
+    if let Err(e) = git::forget_worktree(wt) {
+        return undone(if std::fs::rename(&to, root).is_ok() { nothing(e) } else { format!("{e} And the worktree couldn't be put back in its place. {whole}") });
+    }
+    if std::fs::rename(&to, dir.join("0")).is_err() {
+        return undone(format!("Git has forgotten the worktree, but its folder can't be deleted. {whole}"));
     }
     drop_empty(&to);
-    Err(nothing(e))
+    Ok(dir)
 }
 
 /// Deletes the empty folders `gone` was in, up to `REMOVING`.
@@ -156,40 +180,51 @@ fn drop_empty(gone: &Path) {
     }
 }
 
-/// Ends the removals an earlier Lantern quit in the middle of: a worktree git still knows goes back to its place, and one it
-/// has forgotten is to be deleted. What can't be told stays where it is. For launch.
-pub fn unfinished(made_in: &Path) -> Vec<Aside> {
-    let Ok(made_in) = std::fs::canonicalize(made_in) else { return vec![] };
-    let removing = made_in.join(REMOVING);
-    if !std::fs::symlink_metadata(&removing).is_ok_and(|m| m.is_dir()) {
-        return vec![];
-    }
-    let folders = |dir: &Path| threads::inside(dir).into_iter().filter(|(_, _, is_dir)| *is_dir);
-    let mut forgotten = vec![];
-    for (_, by, _) in folders(&removing).filter(|(pid, _, _)| !threads::runs(pid)) {
-        for (repo, worktrees, _) in folders(&by) {
-            for (name, at, _) in folders(&worktrees) {
-                let place = made_in.join(&repo).join(name);
-                let record = std::fs::read_to_string(at.join(".git")).ok().and_then(|p| Some(PathBuf::from(p.trim().strip_prefix("gitdir:")?.trim()))).filter(|p| p.is_absolute());
-                // Its repository is there, so whether it has the record can be told (it may be on a disk that isn't).
-                let Some(record) = record.filter(|r| r.ancestors().nth(2).is_some_and(Path::is_dir)) else { continue };
-                if !record.is_dir() {
-                    forgotten.extend(threads::clearing_folder(&made_in).filter(|dir| std::fs::rename(&at, dir.join("0")).is_ok()).map(|dir| Aside { bytes: 0, dir }));
-                } else if git::worktree_gone(&place) {
-                    let _ = std::fs::create_dir_all(place.parent().unwrap_or(&made_in));
-                    let _ = std::fs::rename(&at, &place);
+/// The folders in `REMOVING`, one for each Lantern that was removing something.
+fn removers(made_in: &Path) -> Vec<(String, PathBuf)> {
+    let Some(removing) = std::fs::canonicalize(made_in).ok().map(|m| m.join(REMOVING)).filter(|r| std::fs::symlink_metadata(r).is_ok_and(|m| m.is_dir())) else { return vec![] };
+    folders(&removing)
+}
+
+fn folders(dir: &Path) -> Vec<(String, PathBuf)> {
+    threads::inside(dir).into_iter().filter(|(_, _, is_dir)| *is_dir).map(|(name, path, _)| (name, path)).collect()
+}
+
+/// Puts back the worktrees an earlier Lantern moved out of their place and then quit, whatever git knows of them now: whether
+/// there were any. One whose place is taken stays where it is (see `aside`). For launch.
+pub fn put_back(made_in: &Path) -> bool {
+    let Ok(made_in) = std::fs::canonicalize(made_in) else { return false };
+    let mut any = false;
+    for (_, by) in removers(&made_in).into_iter().filter(|(by, _)| !threads::runs(by)) {
+        // A repository's folder is a real one, and never one of Lantern's own here, such as where things are deleted.
+        for (repo, worktrees) in folders(&by).into_iter().filter(|(repo, _)| !repo.starts_with('.')) {
+            let repo = made_in.join(repo);
+            let _ = std::fs::create_dir(&repo);
+            if !std::fs::symlink_metadata(&repo).is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
+            for (name, at) in folders(&worktrees) {
+                any = true;
+                // Over nothing or an empty folder; a rename onto anything else fails, and changes nothing.
+                if std::fs::rename(&at, repo.join(name)).is_ok() {
+                    drop_empty(&at);
                 }
-                drop_empty(&at);
             }
         }
     }
-    forgotten
+    any
+}
+
+/// Where the worktree whose place is `root` is instead, when it was being removed and couldn't be put back.
+pub fn aside(made_in: &Path, root: &Path) -> Option<PathBuf> {
+    let place = Path::new(root.parent()?.file_name()?).join(root.file_name()?);
+    removers(made_in).into_iter().map(|(_, by)| by.join(&place)).find(|at| std::fs::symlink_metadata(at).is_ok_and(|m| m.is_dir()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::scan::tests::git;
-    use super::super::threads::tests::{asleep, cargo_target, quiet, thread, write, Thread};
+    use super::super::threads::tests::{asleep, cargo_target, derived, quiet, thread, write, Thread};
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
@@ -407,7 +442,7 @@ mod tests {
         // Folders git can't delete from: it would stop halfway, with its record gone.
         mode(&target.join("debug"), 0o500);
         assert!(t.remove(&t.named()).unwrap() >= 100_000);
-        assert!(!t.place.root.exists() && !t.made_in.join(REMOVING).exists());
+        assert!(!t.place.root.exists() && !t.made_in.join(REMOVING).exists() && !t.made_in.join(threads::CLEARING).exists());
         assert!(git(&t.w.repo, &["branch", "--list", "lantern/job"]).contains("lantern/job"));
         let list = git(&t.w.repo, &["worktree", "list"]);
         assert!(!list.contains("job-w1") && list.contains("away"), "{list}");
@@ -490,32 +525,103 @@ mod tests {
         not(t.remove(&[".env".into()]), "isn't merged");
     }
 
+    /// What a removal by the process `by` leaves when it is cut short between the two moves.
+    fn cut_short(t: &Thread, by: &str) -> PathBuf {
+        let at = t.made_in.join(REMOVING).join(by).join("app/job-w1");
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::rename(&t.place.root, &at).unwrap();
+        at
+    }
+
     #[test]
-    fn a_removal_lantern_quit_in_the_middle_of_is_undone_or_finished_at_the_next_launch() {
+    fn a_worktree_with_a_relative_link_to_its_repository_goes_back_too() {
         let t = merged();
-        let aside = |pid: &str| t.made_in.join(REMOVING).join(pid).join("app/job-w1");
-        let quit = |pid: &str| {
-            std::fs::create_dir_all(aside(pid).parent().unwrap()).unwrap();
-            std::fs::rename(&t.place.root, aside(pid)).unwrap();
-        };
-        let launch = || unfinished(&t.made_in).into_iter().map(|a| a.delete().1).collect::<Vec<_>>();
-        // Moved aside, and git still knows it: it goes back.
-        quit("1");
-        assert!(launch().is_empty() && t.is_whole());
+        git(&t.w.repo, &["config", "worktree.useRelativePaths", "true"]);
+        git(&t.w.repo, &["worktree", "repair", t.place.root.to_str().unwrap()]);
+        let link = std::fs::read_to_string(t.place.root.join(".git")).unwrap();
+        assert!(link.starts_with("gitdir: ../"), "{link}");
+        assert!(t.offer().is_ok());
+        cut_short(&t, "1");
+        assert!(put_back(&t.made_in));
+        assert!(t.is_whole());
+    }
+
+    #[test]
+    fn a_worktree_whose_record_somebody_else_dropped_goes_back_and_is_never_deleted() {
+        let t = merged();
+        ignore(&t, ".env\n");
+        write(&t.place.root.join(".env"), "KEY=1");
+        cut_short(&t, "1");
+        git(&t.w.repo, &["worktree", "prune", "--expire=now"]);
+        assert!(put_back(&t.made_in));
+        assert!(t.place.root.join(".env").exists() && !t.made_in.join(REMOVING).exists() && !t.made_in.join(threads::CLEARING).exists());
+    }
+
+    #[test]
+    fn a_process_id_another_program_has_now_holds_nothing_back() {
+        let t = merged();
+        let mut other = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        cut_short(&t, &other.id().to_string());
+        assert!(put_back(&t.made_in));
+        let _ = (other.kill(), other.wait());
+        assert!(t.is_whole());
+    }
+
+    #[test]
+    fn xcodes_folder_for_a_removed_worktree_goes_with_it_and_is_named_and_counted() {
+        let t = merged();
+        let home = &t.w.env.home;
+        let before = t.offer().unwrap().bytes;
+        // What the clear at its sleep leaves of one, and what else may be there.
+        let mine = derived(home, "App-aaa", &t.place.root.join("App.xcodeproj"));
+        std::fs::remove_dir_all(mine.join("Build")).unwrap();
+        write(&mine.join("SourcePackages/checkouts/dep/.git/HEAD"), "ref: refs/heads/main");
+        write(&mine.join("Logs/Test/run.xcresult"), &"x".repeat(200_000));
+        let main = derived(home, "App-bbb", &t.w.repo.join("App.xcodeproj"));
+        let cloned = derived(home, "App-ccc", &t.place.root.join("Other.xcodeproj"));
+        write(&cloned.join("mine/.git/HEAD"), "ref: refs/heads/main");
+        let offer = t.offer().unwrap();
+        assert_eq!(offer.ignored, ["~/Library/Developer/Xcode/DerivedData/App-aaa/"]);
+        assert!(offer.bytes >= before + 200_000);
+        // Not agreed to, or Xcode has the project open: both stay.
+        assert!(t.remove(&[]).unwrap_err().contains("App-aaa"));
+        let open = format!("p1\nn{}/Logs/x\n", mine.display());
+        assert!(t.remove_with(&offer.ignored, &|| Some(open.clone()), &asleep).unwrap_err().contains("program"));
+        assert!(t.is_whole() && mine.exists());
+        assert!(t.remove(&offer.ignored).unwrap() >= before + 200_000);
+        assert!(!t.place.root.exists() && !mine.exists() && main.exists() && cloned.exists());
+    }
+
+    #[test]
+    fn a_removal_lantern_quit_in_the_middle_of_is_undone_at_the_next_launch_or_kept_and_found() {
+        let t = merged();
+        assert!(!put_back(&t.made_in) && aside(&t.made_in, &t.place.root).is_none());
+        cut_short(&t, "1");
+        assert!(put_back(&t.made_in) && t.is_whole());
         // Another Lantern is at it now.
-        let ours = std::process::id().to_string();
-        quit(&ours);
-        assert!(launch().is_empty() && aside(&ours).exists());
-        std::fs::rename(aside(&ours), &t.place.root).unwrap();
+        let at = cut_short(&t, &threads::this_lantern());
+        assert!(!put_back(&t.made_in) && at.exists());
+        std::fs::rename(&at, &t.place.root).unwrap();
         std::fs::remove_dir_all(t.made_in.join(REMOVING)).unwrap();
-        // Something else is in its place: both stay.
-        quit("1");
+        // Something else is in its place: both stay, and where it is can be said.
+        let at = cut_short(&t, "1");
         write(&t.place.root.join("new.txt"), "mine");
-        assert!(launch().is_empty() && aside("1").join("feature.txt").exists() && t.place.root.join("new.txt").exists());
+        assert!(put_back(&t.made_in));
+        assert!(at.join("feature.txt").exists() && t.place.root.join("new.txt").exists());
+        assert_eq!(aside(&t.made_in, &t.place.root), Some(std::fs::canonicalize(&at).unwrap()));
+        // What isn't a repository's folder is never moved: not to where things are deleted, nor through a link.
+        let elsewhere = t.w.env.home.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::create_dir_all(t.made_in.join(threads::CLEARING)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, t.made_in.join("link")).unwrap();
+        let odd = [".clearing/2-2", "link/x"].map(|p| t.made_in.join(REMOVING).join("1").join(p));
+        odd.iter().for_each(|p| write(&p.join("mine.txt"), "mine"));
+        put_back(&t.made_in);
+        assert!(odd.iter().all(|p| p.join("mine.txt").exists()));
+        std::fs::remove_dir_all(t.made_in.join(REMOVING).join("1/.clearing")).unwrap();
+        std::fs::remove_dir_all(t.made_in.join(REMOVING).join("1/link")).unwrap();
+        // Until the place is free.
         std::fs::remove_dir_all(&t.place.root).unwrap();
-        // Git's record is gone, so everything had been checked and agreed: it is finished.
-        git(&t.w.repo, &["worktree", "remove", t.place.root.to_str().unwrap()]);
-        assert_eq!(launch(), [None]);
-        assert!(!t.made_in.join(REMOVING).exists() && !t.place.root.exists());
+        assert!(put_back(&t.made_in) && t.is_whole() && aside(&t.made_in, &t.place.root).is_none());
     }
 }

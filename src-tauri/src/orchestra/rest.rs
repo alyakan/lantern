@@ -66,7 +66,13 @@ pub struct Space {
     pub cleared: u64,
     /// Its work is merged, so its worktree can go.
     pub offer: Option<Offer>,
+    /// Its worktree was being removed when that failed or Lantern quit, and something is in its place: where it is instead.
+    pub aside: Option<PathBuf>,
 }
+
+/// The places the window's open chats are in, asleep or not, by slot: a chat's folder, and the worktree it was put in, as it
+/// was named (its path, its folder's name or its branch, see workdir.rs).
+pub type Chats = HashMap<String, Vec<String>>;
 
 /// The clears of one app: what was cleared (saved, so a thread woken after a relaunch still hears of it) and what is due.
 pub struct Rests {
@@ -168,15 +174,16 @@ impl Rests {
         (self.changed)();
     }
 
-    /// What to say of the worktrees of `main`'s threads, by slot: only the threads there is something to say of. `chats` are the
-    /// folders of the chats the window has open, asleep or not: a worktree another one of them is in isn't offered.
-    pub fn space(&self, o: &Orchestra, main: &str, chats: &HashMap<String, PathBuf>) -> HashMap<String, Space> {
-        let alone: std::collections::HashSet<String> = o.resting().into_iter().map(|r| r.slot).collect();
+    /// What to say of the worktrees of `main`'s threads, by slot: only the threads there is something to say of. A worktree
+    /// that another one of `chats` is in isn't offered.
+    pub fn space(&self, o: &Orchestra, main: &str, chats: &Chats) -> HashMap<String, Space> {
+        let alone: HashMap<String, String> = o.resting().into_iter().map(|r| (r.slot, r.branch)).collect();
+        let made_in = o.host.worktree_root();
         let of = |(slot, root): (String, PathBuf)| {
             let cleared = self.of(&root).map_or(0, |(_, k)| k.bytes);
             let offer = self.looked.lock().unwrap().get(&real(&root)).and_then(|l| l.offer.clone());
-            let offer = offer.filter(|_| alone.contains(&slot) && !visited(chats, &slot, &root));
-            (slot, Space { cleared, offer })
+            let offer = offer.filter(|_| alone.get(&slot).is_some_and(|branch| !visited(chats, &slot, &root, branch)));
+            (slot, Space { cleared, offer, aside: thread_removal::aside(&made_in, &root) })
         };
         o.asleep_in_worktrees(main).into_iter().map(of).filter(|(_, s)| *s != Space::default()).collect()
     }
@@ -245,7 +252,10 @@ impl Rests {
     /// the handle does.
     pub async fn sweep(self: &Arc<Self>, o: &Arc<Orchestra>) -> JoinHandle<()> {
         let made_in = o.host.worktree_root();
-        let left = tokio::task::spawn_blocking(move || thread_removal::unfinished(&made_in).into_iter().chain(threads::left_behind(&made_in)).collect::<Vec<_>>()).await.unwrap_or_default();
+        let (moved, left) = tokio::task::spawn_blocking(move || (thread_removal::put_back(&made_in), threads::left_behind(&made_in))).await.unwrap_or_default();
+        if moved {
+            (self.changed)();
+        }
         self.stuck.lock().unwrap().extend(left);
         self.discard(vec![])
     }
@@ -332,9 +342,10 @@ impl Rests {
     }
 }
 
-/// Whether one of `chats`, but for the thread `slot` itself, is in the worktree `root`.
-fn visited(chats: &HashMap<String, PathBuf>, slot: &str, root: &Path) -> bool {
-    chats.iter().any(|(chat, folder)| chat != slot && real(folder).starts_with(real(root)))
+/// Whether one of `chats`, but for the thread `slot` itself, is in the worktree `root`, which is on `branch`.
+fn visited(chats: &Chats, slot: &str, root: &Path, branch: &str) -> bool {
+    let is_it = |place: &String| if Path::new(place).is_absolute() { real(Path::new(place)).starts_with(real(root)) } else { place == branch || root.file_name().is_some_and(|n| n == place.as_str()) };
+    chats.iter().any(|(chat, places)| chat != slot && places.iter().any(is_it))
 }
 
 impl Worker {
@@ -381,7 +392,7 @@ impl Orchestra {
     /// The user had the worktree of a sleeping thread whose work is merged removed, from its row, which named the files `named`
     /// that go with it: everything is asked again (see `thread_removal::remove`), the branch is kept, and the thread leaves the
     /// list, since it has nowhere left to work. The main agent is told. `chats`: see `Rests::space`.
-    pub async fn remove_merged(self: &Arc<Self>, rests: &Arc<Rests>, worker: &str, named: Vec<String>, chats: HashMap<String, PathBuf>) -> Result<JoinHandle<()>, String> {
+    pub async fn remove_merged(self: &Arc<Self>, rests: &Arc<Rests>, worker: &str, named: Vec<String>, chats: Chats) -> Result<JoinHandle<()>, String> {
         let (main, name, wt) = self.worktree_of(worker)?;
         // Not while a clear is at it.
         let _one = rests.round.lock().await;
@@ -390,7 +401,7 @@ impl Orchestra {
         let (o, r, slot) = (self.clone(), rests.clone(), worker.to_string());
         let done = tokio::task::spawn_blocking(move || {
             let root = real(&found.place.root);
-            if visited(&chats, &slot, &root) {
+            if visited(&chats, &slot, &root, &found.branch) {
                 return Err("Another chat is open in its worktree. Close it first. Nothing was removed.".to_string());
             }
             let env = Env::for_threads(r.home.clone(), path_env, (r.running)());
