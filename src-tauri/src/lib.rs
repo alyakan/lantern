@@ -405,13 +405,15 @@ fn route_hooks(s: &Arc<Slot>, event: ui_event::UiEvent, tell: impl Fn(ui_event::
                 hooks::TurnEnd::SendPost(message) => {
                     let s = s.clone();
                     tauri::async_runtime::spawn(async move {
+                        // Under an id too: a photo queued before it may be joined into its record.
+                        let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), None);
                         let sent = match s.session.lock().await.as_mut() {
-                            Some(claude) => claude.send(&message).await,
+                            Some(claude) => claude.send_as(&message, Vec::new(), record.as_deref()).await,
                             None => Err("No Claude session is running".into()),
                         };
                         match sent {
                             // The window shows the hook where it was sent (as a message of Lantern's own, see sent_by).
-                            Ok(()) => tell(UiEvent::UserText { text: message, at: now_ms(), sent_by: Some("lantern".into()), images: 0, record: None }),
+                            Ok(()) => tell(UiEvent::UserText { text: message, at: now_ms(), sent_by: Some("lantern".into()), images: 0, record }),
                             // Not sent: the user's turn ends now, as it would have without a post-hook.
                             Err(_) => {
                                 if let Some(held) = s.hooks.post_failed() {
@@ -1981,17 +1983,20 @@ impl orchestra::Host for AppHost {
             // The main agent's mode may have been lowered while this one started (the mode it was given was read before):
             // checked again now that it runs, so a restart that missed it can't leave it freer than its main agent.
             lower_worker(&self.app, &state, &req.slot, main_ceiling(&state, &parent_slot)).await;
-            send_text(&self.app, &req.slot, &s, &req.brief, Vec::new(), None).await.map(|_| ())?;
+            let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), None);
+            send_text(&self.app, &req.slot, &s, &req.brief, Vec::new(), record.as_deref()).await.map(|_| ())?;
             // Kept with its conversation, as its coordinator's later messages are: moved to another provider, the thread is handed it.
-            state.conversations.observe(&req.slot, &mut ui_event::UiEvent::AgentMessage { from: "main agent".into(), text: req.brief.clone() });
+            state.conversations.observe(&req.slot, &mut ui_event::UiEvent::AgentMessage { from: "main agent".into(), text: req.brief.clone(), record });
             Ok(())
         })
     }
 
-    fn send_to<'a>(&'a self, slot: &'a str, text: String) -> orchestra::Fut<'a, Result<(), String>> {
+    fn send_to<'a>(&'a self, slot: &'a str, text: String) -> orchestra::Fut<'a, Result<Option<String>, String>> {
         Box::pin(async move {
             let s = self.app.state::<AppState>().slots.get(slot)?;
-            send_text(&self.app, slot, &s, &text, Vec::new(), None).await.map(|_| ())
+            let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), None);
+            send_text(&self.app, slot, &s, &text, Vec::new(), record.as_deref()).await?;
+            Ok(record)
         })
     }
 
@@ -7356,6 +7361,11 @@ mod hooks_flow_tests {
         let seen = until_turn_done(&mut rx).await;
         // The hook was sent after the user's message, and the window was told where (as a message of Lantern's own).
         assert_eq!(sent_to_claude(dir.path()), vec!["do it".to_string(), hooks::post_message("Update the brain if needed")]);
+        // It went under an id, which its event carries: a photo queued before it may be joined into its record.
+        let went: serde_json::Value = serde_json::from_str(std::fs::read_to_string(dir.path().join("stdin.txt")).unwrap().lines().nth(1).unwrap()).unwrap();
+        let carried = seen.iter().find_map(|e| if let UiEvent::UserText { record, .. } = e { record.clone() } else { None });
+        assert!(carried.as_deref().is_some_and(pictures::is_id), "{seen:?}");
+        assert_eq!(went["uuid"].as_str(), carried.as_deref());
         assert!(seen.iter().any(|e| matches!(e, UiEvent::UserText { text, sent_by: Some(by), .. } if hooks::post_text(text) == Some("Update the brain if needed") && by == "lantern")), "{seen:?}");
         // Exactly one end for both turns, and it came after the hook's own events (the fixture's turn, twice).
         assert_eq!(seen.iter().filter(|e| matches!(e, UiEvent::TurnDone { .. })).count(), 1);

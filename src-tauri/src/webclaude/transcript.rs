@@ -113,7 +113,7 @@ pub fn entries(events: &[UiEvent]) -> Vec<Value> {
                 v
             }
             UiEvent::AgentStarted { subagent_type, description, .. } => json!({"helper_started": description, "kind": subagent_type}),
-            UiEvent::AgentMessage { from, text } => json!({"from": from, "text": text}),
+            UiEvent::AgentMessage { from, text, .. } => json!({"from": from, "text": text}),
             UiEvent::PermissionRequested { tool_name, .. } => json!({"asked_permission": tool_name}),
             UiEvent::PermissionResolved { allow, .. } => json!({"permission": if *allow { "allowed" } else { "denied" }}),
             UiEvent::ShellStarted { command, .. } => json!({"user_ran": command}),
@@ -198,7 +198,7 @@ mod tests {
             UiEvent::ToolFinished { parent: None, tool_use_id: "t1".into(), is_error: true, output: m() },
             UiEvent::EditApplied { parent: None, tool_use_id: "t2".into(), path: m(), created: true, hunks: vec![Hunk { old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: vec![m(), m()] }], original: None },
             UiEvent::AgentStarted { tool_use_id: "a1".into(), subagent_type: m(), description: m(), model: Some(m()) },
-            UiEvent::AgentMessage { from: m(), text: m() },
+            UiEvent::AgentMessage { from: m(), text: m(), record: None },
             UiEvent::PermissionRequested { request_id: "p1".into(), tool_name: m(), input: serde_json::json!({"command": MARK}) },
             UiEvent::ShellStarted { id: "sh".into(), command: m() },
             UiEvent::TurnDone { is_error: true, result: Some(m()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None },

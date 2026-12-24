@@ -233,8 +233,12 @@ fn joined(said: &[UiEvent], at: usize, find: impl Fn(&str) -> Option<Vec<Option<
     // The pictures of the unwritten messages: those ahead of this one, its own, and all of them.
     let (mut ahead, mut mine, mut unwritten) = (0, 0, 0);
     for (i, event) in said.iter().enumerate().skip(start).take_while(|(_, e)| !ends_a_turn(e)) {
-        let UiEvent::UserText { images, record, .. } = event else { continue };
-        let images = *images as usize;
+        let (images, record) = match event {
+            UiEvent::UserText { images, record, .. } => (*images as usize, record),
+            // A coordinator's note is a message too, with no pictures of its own.
+            UiEvent::AgentMessage { record, .. } => (0, record),
+            _ => continue,
+        };
         // Words only are looked up too: a record under them holds pictures when earlier messages were joined into it.
         match record.as_deref().and_then(&find) {
             // Written on its own: what was joined starts after it.
@@ -562,6 +566,14 @@ mod tests {
         let under = id(&said[1]).unwrap_or_else(|| SECOND.into());
         let (_dir, file) = joined(&under, &[1]);
         assert_eq!(gets(&file, &said, true, &id(&said[0]).unwrap(), 1), Ok(pngs(&[1])));
+    }
+
+    /// A thread's coordinator writes to it mid-turn: that note is a message claude joins into too.
+    #[test]
+    fn a_photo_followed_by_a_coordinators_note_is_found_under_the_notes_id() {
+        let note: UiEvent = serde_json::from_value(json!({"kind": "agent_message", "from": "main agent", "text": "and the tests", "record": SECOND})).unwrap();
+        let (_dir, file) = joined(SECOND, &[1]);
+        assert_eq!(gets(&file, &[sent(FIRST, 1), note, turn_done(), turn_done()], true, FIRST, 1), Ok(pngs(&[1])));
     }
 
     /// Five messages of four joined: the record is read short, so whose picture is whose can't be counted from its end.

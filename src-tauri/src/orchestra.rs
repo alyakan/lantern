@@ -222,7 +222,7 @@ pub trait Host: Send + Sync + 'static {
     /// Creates the worker's chat, starts its claude in `folder` in Auto mode, and sends it its brief.
     fn spawn_worker(&self, req: SpawnRequest) -> Fut<'_, Result<(), String>>;
     /// Sends a message into a chat's claude, the way the user's own messages go.
-    fn send_to<'a>(&'a self, slot: &'a str, text: String) -> Fut<'a, Result<(), String>>;
+    fn send_to<'a>(&'a self, slot: &'a str, text: String) -> Fut<'a, Result<Option<String>, String>>;
     /// Stops a chat's claude and keeps the chat.
     fn stop<'a>(&'a self, slot: &'a str) -> Fut<'a, ()>;
     /// Starts a chat's claude again on the conversation it had when `stop` ended it.
@@ -1862,8 +1862,8 @@ impl Orchestra {
         // A chat the user moved under the main agent was never told it is a thread: it is told who this is from.
         let adopted = self.inner.lock().unwrap().workers.get(id).is_some_and(|w| w.adopted);
         let from = if adopted { ADOPTED_FROM } else { "[From the lead]" };
-        self.host.send_to(id, format!("{from} {text}")).await?;
-        self.host.emit(id, UiEvent::AgentMessage { from: "main agent".into(), text });
+        let record = self.host.send_to(id, format!("{from} {text}")).await?;
+        self.host.emit(id, UiEvent::AgentMessage { from: "main agent".into(), text, record });
         {
             let mut inner = self.inner.lock().unwrap();
             if let Some(w) = inner.workers.get_mut(id) {
@@ -1961,7 +1961,7 @@ impl Orchestra {
             w.request = None;
         }
         // Said where the user reads the thread: who allowed it, and why.
-        self.host.emit(&id, UiEvent::AgentMessage { from: "main agent".into(), text: format!("Allowed by the coordinator: {reason}") });
+        self.host.emit(&id, UiEvent::AgentMessage { from: "main agent".into(), text: format!("Allowed by the coordinator: {reason}"), record: None });
         Ok(format!("Allowed thread {id}'s request ({on}). It carries on by itself; you hear of it as usual when its turn ends."))
     }
 
