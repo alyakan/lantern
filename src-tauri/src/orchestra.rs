@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod merge_runs;
+pub mod rest;
 mod scope;
 mod story;
 mod text;
@@ -376,6 +377,9 @@ struct Worker {
     /// agent sees it and can read its saved conversation; a message has the window wake it (see `Host::wake_chat`). Cleared
     /// when its chat opens (`adopt`).
     dormant: bool,
+    /// Asleep because it had nothing to do for as long as Settings says, and its worktree's build output wasn't looked at since
+    /// (see rest.rs). A thread put to sleep for another reason (a changed key) may be in the middle of its work.
+    rested: bool,
     /// What it works on, in a line: the start of its brief (empty when that isn't known, as for a chat from an earlier run).
     area: String,
     /// What decides whether the end of its turn wakes the main agent (see `observe`).
@@ -738,6 +742,7 @@ impl Orchestra {
                 reserved: false,
                 adopted: false,
                 dormant: false,
+                rested: false,
                 area: String::new(),
                 notice: Notice::default(),
                 story: story::Story::new(),
@@ -870,6 +875,7 @@ impl Orchestra {
         }
         w.status = Status::Asleep;
         w.dormant = true;
+        w.rested = true;
         w.session_id = Some(session_id.to_string());
         w.adopted = user_chat;
         Ok(())
@@ -1232,6 +1238,7 @@ impl Orchestra {
                     reserved: false,
                     adopted: false,
                     dormant: false,
+                    rested: false,
                     area: untrusted(brief.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), 160),
                     notice: Notice::default(),
                     story: story::Story::new(),
@@ -1690,7 +1697,7 @@ impl Orchestra {
         let slept = {
             let mut inner = self.inner.lock().unwrap();
             // Only if nothing changed it while its claude was stopping.
-            inner.workers.get_mut(slot).filter(|w| w.status == Status::Idle).map(|w| w.status = Status::Asleep).is_some()
+            inner.workers.get_mut(slot).filter(|w| w.status == Status::Idle).map(|w| (w.status, w.rested) = (Status::Asleep, false)).is_some()
         };
         if slept {
             self.host.emit(slot, UiEvent::AgentAsleep { asleep: true });

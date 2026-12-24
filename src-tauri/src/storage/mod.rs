@@ -10,6 +10,7 @@ mod clean;
 pub mod memory;
 pub mod phone;
 pub(crate) mod scan;
+pub mod threads;
 
 use serde::Serialize;
 use serde_json::{json, Value};

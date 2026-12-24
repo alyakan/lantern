@@ -229,6 +229,13 @@ describe("a coordinator's Threads tab", () => {
     expect(onRetryAccount).toHaveBeenCalledWith("w3");
   });
 
+  it("says quietly that a sleeping thread's build files were cleared, under its own words", () => {
+    show({ view: viewOf({ idle: [row("w3", "Insights tab", { said: "Built the chart.", space: { cleared: 16_200_000_000 } })] }) });
+    expect(card("Insights tab")).toHaveTextContent("Built the chart.");
+    expect(card("Insights tab")).toHaveTextContent("Cleared 16 GB of build files");
+    expect(shown("Insights tab")).toEqual([]);
+  });
+
   it("keeps a failed, working or parked thread's own line, with the account under it", () => {
     const account = { text: "Still on Work. It moves to Home as soon as it's done.", failed: false };
     const broke = row("w6", "Release notes", { status: "failed", said: "Halfway.", account });

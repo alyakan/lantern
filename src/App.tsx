@@ -143,9 +143,10 @@ import { ThreadsBar } from "./components/ThreadsBar";
 import { ThreadHeader } from "./components/ThreadHeader";
 import { useThreadShortcuts } from "./lib/useThreadShortcuts";
 import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
+import { useThreadSpace } from "./lib/threadSpace";
 import { PAUSED_REFUSAL } from "./lib/autoTurns";
 import { AutoPausedBar } from "./components/AutoPausedBar";
-import { hasThreads, parentOf, parkedToSeed, threadsOf } from "./lib/threads";
+import { hasThreads, parentOf, parkedToSeed, restKey, threadsOf } from "./lib/threads";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
 import { windowKey, windowOf, withEndpointWindows } from "./lib/contextShare";
@@ -3160,8 +3161,7 @@ export default function App() {
       // Asleep first, so the end of its process (which closing it makes) is not taken for a crash.
       to(slot)({ type: "sleep", folder: s.folder!, sessionId: s.sessionId!, title: chatTitle(s, titles), ...(saved[slot] ? { saved: saved[slot]! } : {}) });
     }
-    // Agents first, then the Lead that knows them.
-    for (const slot of [...slots].reverse()) api.closeSession(slot).catch(() => {});
+    (slots.length > 1 ? api.sleepTeam(slots) : api.closeSession(slots[0])).catch(() => {});
   };
   const sleepSweep = () => {
     const alone = Object.entries(chats.slots).flatMap(([slot, s]) => (canSleep(s, { active: slot === active || slot === paneShown || slot === threadFiles?.slot, agent: !!chats.agents[slot], threads: hasThreads(chats, slot), routine: slot in routineSlots.current }) ? [slot] : []));
@@ -3255,10 +3255,12 @@ export default function App() {
 
   // The chat's threads, for the line over its box; a thread's way back to the chat that started it; and the New Thread form,
   // open for one chat (it closes when another is on screen).
+  const threadSpace = useThreadSpace(active, restKey(chats, active));
   const threads = threadsOf(
     chats,
     active,
     Object.fromEntries(Object.entries(threadAccounts.behind).flatMap(([slot, b]) => (chats.agents[slot]?.parent === active ? [[slot, lineOf(b, accountOf(active) ?? "", accountName)]] : []))),
+    threadSpace,
   );
   const threadParent = parentOf(chats, active, (slot) => chatTitle(chats.slots[slot], titles));
   // What a thread's header reads again for: its status, its checklist, a test run and its merge proposal, not every line it writes.

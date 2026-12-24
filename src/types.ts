@@ -316,6 +316,12 @@ export interface RelocateOutcome {
   rules: number;
 }
 
+/** What a sleeping thread's row says of its worktree (the backend's orchestra::rest::Space). */
+export interface ThreadSpace {
+  /** The bytes of build output cleared as it slept. */
+  cleared: number;
+}
+
 /** What closing a worker would throw away (the backend's CloseCheck): asked before anything is stopped or removed. */
 export interface CloseCheck {
   /** It has a worktree of its own; a worker in the shared folder only gets stopped. */

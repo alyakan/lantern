@@ -27,7 +27,7 @@ pub(super) struct Story {
     /// Paths of pictures it mentioned (absolute, as it wrote them), oldest first. Untrusted until `resolved`.
     pub(super) shots: Vec<String>,
     /// What its worktree held once it was merged, counted once: walking a tree with its `target` and `node_modules` is slow, and a
-    /// phone asks for the story often. What tidying up would free; nothing changes the worktree after the merge.
+    /// phone asks for the story often. What tidying up would free; only clearing its build output changes the worktree after the merge (see `Orchestra::recount`).
     pub(super) tidy_bytes: Option<u64>,
 }
 

@@ -40,6 +40,8 @@ const wrappers: [string, () => unknown, unknown[]][] = [
     ["apply_preset", { slot: "s1", model: "opus", effort: "high", advisor: null, subagentModel: "haiku", pluginsOff: true }],
   ],
   ["closeSession", () => api.closeSession("s1"), ["close_session", { slot: "s1" }]],
+  ["threadSpace", () => api.threadSpace("s1"), ["thread_space", { main: "s1" }]],
+  ["sleepTeam", () => api.sleepTeam(["s1", "w1"]), ["sleep_team", { slots: ["s1", "w1"] }]],
   ["setModel", () => api.setModel("s1", null), ["set_model", { slot: "s1", model: null }]],
   ["sendMessage", () => api.sendMessage("s1", "hi"), ["send_message", { slot: "s1", text: "hi" }]],
   // Lantern's own messages (an agents' note to a Lead) say so, so the user's hooks aren't run for them.

@@ -22,7 +22,7 @@ function three(): Chats {
   return c;
 }
 
-function mount(chats: Chats, slot: string, extra: { newOpen?: boolean; onNewOpen?: (open: boolean) => void; onAnswer?: (slot: string) => void } = {}) {
+function mount(chats: Chats, slot: string, extra: { newOpen?: boolean; onNewOpen?: (open: boolean) => void; onAnswer?: (slot: string) => void; space?: Parameters<typeof threadsOf>[3] } = {}) {
   const store = createChatStore();
   store.set(chats.slots);
   const onOpen = vi.fn();
@@ -32,7 +32,7 @@ function mount(chats: Chats, slot: string, extra: { newOpen?: boolean; onNewOpen
   render(
     <ChatStoreContext.Provider value={store}>
       <NodeActionsContext.Provider value={actions}>
-        <ThreadsBar slot={slot} view={threadsOf(chats, slot)} parent={parent} canStart={!parent} onOpen={onOpen} newOpen={extra.newOpen ?? false} onNewOpen={extra.onNewOpen ?? (() => {})} onResolve={onResolve} onAnswer={extra.onAnswer} />
+        <ThreadsBar slot={slot} view={threadsOf(chats, slot, {}, extra.space)} parent={parent} canStart={!parent} onOpen={onOpen} newOpen={extra.newOpen ?? false} onNewOpen={extra.onNewOpen ?? (() => {})} onResolve={onResolve} onAnswer={extra.onAnswer} />
       </NodeActionsContext.Provider>
     </ChatStoreContext.Provider>,
   );
@@ -52,6 +52,12 @@ describe("the Threads line over a chat's box", () => {
     mount(three(), "s1");
     expect(line().textContent).toContain("1 working · 1 needs you · 3 threads");
     expect(line().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("says what a sleeping thread's worktree gave back", () => {
+    mount(set(three(), "w1", { agentAsleep: true }), "s1", { space: { w1: { cleared: 16_200_000_000 } } });
+    fireEvent.click(line());
+    expect(screen.getByText("Cleared 16 GB of build files")).toBeInTheDocument();
   });
 
   it("opens to the threads grouped Waiting on you, Working, Idle, and a row goes to its thread", () => {

@@ -171,6 +171,12 @@ impl Slots {
         slots.iter().filter(|s| s.session.try_lock().map(|g| g.is_some()).unwrap_or(true)).filter_map(|s| s.folder().ok()).collect()
     }
 
+    /// The worktrees that running chats work in without having been opened there (see `Slot::work_folder`).
+    pub fn running_worktrees(&self) -> Vec<PathBuf> {
+        let slots: Vec<Arc<Slot>> = self.slots.lock().unwrap().values().cloned().collect();
+        slots.iter().filter(|s| s.session.try_lock().map(|g| g.is_some()).unwrap_or(true)).filter_map(|s| s.work_folder().map(|w| PathBuf::from(w.path))).collect()
+    }
+
     /// Whether a chat that is open (running or asleep) is on the Claude account whose folder is `dir`.
     pub fn uses_config_dir(&self, dir: &std::path::Path) -> bool {
         let slots: Vec<Arc<Slot>> = self.slots.lock().unwrap().values().cloned().collect();

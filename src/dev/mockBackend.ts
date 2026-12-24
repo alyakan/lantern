@@ -2351,6 +2351,8 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           if (mockBusy.has(slot)) return "busy";
           return sleep(500).then(() => (mockMoveFails.delete(slot) ? Promise.reject("Claude Code isn't signed in to that account. Sign in under Settings → Accounts.") : "moved"));
         }
+        case "sleep_team":
+          return null;
         case "close_session":
           delete slotMode[String(a.slot)];
           delete slotProvider[String(a.slot)];
@@ -2393,6 +2395,9 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           if (mockStory[String(a.worker)]) mockStory[String(a.worker)].merged = true;
           if (mockMain) void sendTo(mockMain)({ kind: "merge_resolved", worker: String(a.worker), outcome: "merged", detail: "main" });
           return null;
+        // ?mock&space: the build files of the first two threads were cleared as they slept.
+        case "thread_space":
+          return new URLSearchParams(location.search).has("space") ? { w1: { cleared: 16_200_000_000 }, w2: { cleared: 640_000_000 } } : {};
         case "orchestra_parked_threads":
           return [];
         case "orchestra_decline_merge":

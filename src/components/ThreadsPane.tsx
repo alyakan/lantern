@@ -10,6 +10,7 @@ import { AgentMenu, type AgentMenuItem } from "./AgentMenu";
 import { AgentText } from "./AgentText";
 import { MERGE_ASK, useMergeApproval } from "./MergeCard";
 import { ReadyToMergeHost } from "./ThreadHeader";
+import { ThreadSpace } from "./ThreadSpace";
 import { ApprovalsSwitch } from "./ApprovalsSwitch";
 import { ReviewMenu } from "./ReviewMenu";
 
@@ -164,7 +165,12 @@ function ThreadListRow({ row, group, now, moved, onSettled, onOpen, onResolve, o
       age={row.since && group !== "resolved" && !asks ? elapsed(now - row.since) : null}
       line={line?.text || null}
       tone={line?.tone}
-      account={<ThreadAccount row={row} onRetry={onRetryAccount} />}
+      account={
+        <>
+          <ThreadAccount row={row} onRetry={onRetryAccount} />
+          <ThreadSpace row={row} />
+        </>
+      }
       action={
         asks ? (
           <button type="button" className="tp-primary" onClick={answer}>
@@ -232,7 +238,12 @@ function ReadyRow({ row, group, moved, onSettled, onOpen, onResolve, onRetryAcco
           {tests && <> · {tests}</>}
         </>
       }
-      account={<ThreadAccount row={row} onRetry={onRetryAccount} />}
+      account={
+        <>
+          <ThreadAccount row={row} onRetry={onRetryAccount} />
+          <ThreadSpace row={row} />
+        </>
+      }
       action={
         m.confirming ? null : (
           <button type="button" className="tp-primary" disabled={m.busy || m.checking} onClick={m.onApprove} aria-label={m.busy || retry ? undefined : `Merge into ${proposal.into}`} title={`Merge into ${proposal.into}`}>
